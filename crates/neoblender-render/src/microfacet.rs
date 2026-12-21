@@ -377,14 +377,21 @@ fn save_cached_tables(t: &Tables) {
 
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
-    T.get_or_init(|| {
-        if let Some(cached) = load_cached_tables() {
-            return cached;
+    if let Some(t) = T.get() {
+        return t;
+    }
+    // Built outside the cell (crate::lazy_table): build_tables runs in parallel. Only the stored table is saved.
+    match load_cached_tables() {
+        Some(cached) => {
+            let _ = T.set(cached);
         }
-        let built = build_tables();
-        save_cached_tables(&built);
-        built
-    })
+        None => {
+            if T.set(build_tables()).is_ok() {
+                save_cached_tables(T.get().expect("just stored"));
+            }
+        }
+    }
+    T.get().expect("stored above or by another builder")
 }
 
 #[inline]
@@ -468,7 +475,7 @@ pub(crate) fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl
 /// by their two cosine-weighted means, in the same order as glass_e.
 pub(crate) fn reflection_tables() -> &'static [f32] {
     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
-    DATA.get_or_init(|| {
+    crate::lazy_table::get_or_build(&DATA, || {
         let tab = tables();
         let cells = 2 * RES * RES * RES;
         let rows: Vec<f32> = (0..cells)

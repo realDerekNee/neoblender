@@ -31,6 +31,7 @@ pub mod envmap;
 mod haze;
 mod hdr_exr;
 pub mod image;
+mod lazy_table;
 #[cfg(any(test, target_os = "macos"))]
 mod light_grid;
 mod lightmix;

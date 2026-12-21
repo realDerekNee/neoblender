@@ -82,7 +82,7 @@ fn solve(r: usize) -> Matrix {
 
 pub(crate) fn data() -> &'static [f32] {
     static DATA: OnceLock<Vec<Matrix>> = OnceLock::new();
-    DATA.get_or_init(|| (0..RES).into_par_iter().map(solve).collect())
+    crate::lazy_table::get_or_build(&DATA, || (0..RES).into_par_iter().map(solve).collect())
         .as_flattened()
         .as_flattened()
 }
