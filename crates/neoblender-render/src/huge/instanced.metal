@@ -1643,6 +1643,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             tp/=max(1.e-8f,1.f-prob);
         }
         if(terminal||cl.sw_sum<=0.f)break;
+        // A BSDF hit on an emitter precedes termination. For a continuation
+        // through another surface, the first roulette check is at bounce two.
+        // Compensate the surviving path before next-event estimation, so its
+        // probability also enters the indirect clamp.
+        if(info.depth.x>1u){
+            float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
+            if(random_f(seed)>=survive)break;
+            tp/=survive;
+        }
         // Direct light at the entry is independent of choosing a continuation.
         // Its BSDF PDF includes the probability of staying on the surface.
         // Keep the Sobol light dimension and the full short continuation
@@ -1840,15 +1849,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             tp/=chance;
         }
 #endif
-        if(info.depth.x>3u && info.depth.x<=uint(cam[6].x) && all(info.depth.yzw<=uint3(cam[6].yzw))){
-#if NB_WAVE && !NB_SCATTERING
-            float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
-#else
-            float survive=min(1.f,sqrt(maxc(tp)));
-#endif
-            if(random_f(seed)>=survive)break;
-            tp/=survive;
-        }
         if(dot(ng,wo)<0.f){medium=across;glow=acrossGlow;}
         r=ray(surface_offset(p,ng,wo),wo,0.f,INFINITY);
     }
