@@ -25,6 +25,10 @@ class LiveFilm:
         env = dict(os.environ, NB_LIVE_FILM="1")
         env.pop("NB_FILM_FD", None)
         env.pop("NB_DENOISED_FD", None)
+        env.pop("NB_INSTANCED_GUIDES", None)
+        self.guides = bool(job.get("guides"))
+        if self.guides and not job.get("denoise"):
+            raise ValueError("camera guides require Metal OIDN")
         if job.get("denoise") and not job.get("live_shared", True):
             raise ValueError("Metal OIDN needs a live shared film")
         try:
@@ -39,6 +43,8 @@ class LiveFilm:
                 if job.get("denoise"):
                     self.clean = self.stack.enter_context(shared_film.allocate(self.folder, 1, spec, clean=True))
                     env.update(NB_DENOISED_FD=str(self.clean), NB_OIDN_DEVICE="metal")
+                    if self.guides:
+                        env["NB_INSTANCED_GUIDES"] = "1"
             self.proc = subprocess.Popen(
                 [str(exe), str(self.folder), str(job["spp"]), str(job["seed"]),
                  str(self.count), "live"],
@@ -84,6 +90,8 @@ class LiveFilm:
             result.get("denoiser") != "metal_oidn" or len(result.get("denoise_ms", [])) != self.count
         ):
             raise ValueError("missing Metal OIDN frame data")
+        if bool(result.get("denoise_guides")) != self.guides:
+            raise ValueError("mismatched OIDN guide policy")
         result["shared_film"] = self.fd is not None
         self.close()
         return result

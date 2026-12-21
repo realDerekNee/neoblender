@@ -1104,6 +1104,10 @@ __attribute__((noinline)) device const float4 *eval_queries(SceneAS as,thread co
 }
 #endif
 
+#if NB_CAMERA_GUIDES
+struct CameraFeatures { packed_float3 albedo, normal; };
+static_assert(sizeof(CameraFeatures)==24,"camera guide stride");
+#endif
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
         device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
@@ -1111,6 +1115,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+#if NB_CAMERA_GUIDES
+        device CameraFeatures *features [[buffer(24)]],
+#endif
         constant uint *net [[buffer(14)]],device const float *filter [[buffer(18)]],
 #if NB_DEFER
         device PendingLight *pending [[buffer(17)]],
@@ -1237,6 +1244,14 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         sum.skyMist.w+=1.f;
         if(!sid)sum.emit.w=1.e10f;
     }
+#endif
+#if NB_CAMERA_GUIDES
+    uint guideIndex=index+lane*batch.w*batch.h;
+    // Camera rays own disjoint cells. Indirect queues carry no guide data.
+    if(first==0u && batch.sample==0u)features[guideIndex]=CameraFeatures{};
+    bool wantGuides=true;
+#else
+    bool wantGuides=false;
 #endif
     float4 regs[NB_PROJECT_REGS];
     for(uint step=first;step<96u;++step){
@@ -1426,7 +1441,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         Aov guides={};float4 scatter=0;
         float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
         uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
-        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
+        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,guides,base,rough,ior,n,scatter,profile,info);
         if(camera){
             emission+=tp*cl.emission;
 #if NB_CAMERA_PASSES
@@ -1435,6 +1450,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             bool ambient=cam[5].w>0.f;
 #endif
             float3 opacity=saturate(1.f-tr.xyz);
+#if NB_CAMERA_GUIDES
+            float3 alb=guides.diff_alb+guides.spec_alb;
+            float3 normal=dot(guides.nsum,guides.nsum)>1.e-12f?normalize(guides.nsum):n;
+            float3 local=float3(dot(normal,cam[2].xyz),dot(normal,cam[3].xyz),-dot(normal,cam[1].xyz));
+            CameraFeatures current=features[guideIndex];
+            current.albedo=packed_float3(float3(current.albedo)+saturate(tp*alb));
+            current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
+            features[guideIndex]=current;
+#endif
             if(ambient && any(opacity>0.f)){
                 float2 u=next4(stream,net).xy;
                 float3 x,y;make_frame(n,x,y);

@@ -8,6 +8,7 @@ use std::io::Write;
 mod archive;
 mod features;
 mod footprint;
+mod guides;
 mod moments;
 mod motion;
 mod pipeline;
@@ -562,6 +563,11 @@ fn render_inner<'scope>(
     }
     let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
     let extended_film = spec.camera_passes.is_some() && !profile;
+    let with_guides = std::env::var("NB_INSTANCED_GUIDES").as_deref() == Ok("1");
+    if with_guides && (profile || staged || std::env::var_os("NB_DENOISED_FD").is_none()) {
+        return Err("camera guides require in-frame denoising".into());
+    }
+    let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
     let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
         u8::from(spec.environment.is_some()),
@@ -853,6 +859,15 @@ fn render_inner<'scope>(
     let film = d
         .newBufferWithLength_options(output_size * group as usize, MTLResourceOptions::StorageModeShared)
         .ok_or("film")?;
+    let guide_count = (w * h * group) as usize;
+    let camera_guides = if with_guides {
+        Some(
+            d.newBufferWithLength_options(guide_count * 24, MTLResourceOptions::StorageModeShared)
+                .ok_or("camera guide buffer")?,
+        )
+    } else {
+        None
+    };
     let stages = if wave { depth as usize + 1 } else { 1 };
     let mut peak = d.currentAllocatedSize();
     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
@@ -1241,6 +1256,9 @@ fn render_inner<'scope>(
                                 enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
                                 enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
                             }
+                            if let Some(g) = &camera_guides {
+                                enc.setBuffer_offset_atIndex(Some(g), 0, 24);
+                            }
                             if let Some((weights, ..)) = &reconstruction {
                                 enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             }
@@ -1441,9 +1459,25 @@ fn render_inner<'scope>(
                 .chunks_exact(if extended_film { 64 } else { 48 })
                 .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) * inv))
                 .collect();
-            let (rgb, device) =
-                crate::oidn::denoise_on_profile(w as usize, h as usize, &color, None, None, spp, true, true)
-                    .ok_or("failed to denoise Combined")?;
+            let aux = if let Some(g) = &camera_guides {
+                // The trace command buffer has completed. One six-float record
+                // per camera lane, written only at stage zero in this frame.
+                let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), guide_count) };
+                Some(guides::fold(raw, color.len(), spp)?)
+            } else {
+                None
+            };
+            let (rgb, device) = crate::oidn::denoise_on_profile(
+                w as usize,
+                h as usize,
+                &color,
+                aux.as_ref().map(|a| a.0.as_slice()),
+                aux.as_ref().map(|a| a.1.as_slice()),
+                spp,
+                true,
+                true,
+            )
+            .ok_or("failed to denoise Combined")?;
             if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
                 return Err("invalid Metal OIDN output".into());
             }
@@ -1484,6 +1518,7 @@ fn render_inner<'scope>(
     if clean.is_some() {
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
+        report["denoise_guides"] = json!(with_guides);
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
