@@ -1,0 +1,107 @@
+[before/api-0]
+2026-12-21 16:52:54.506 gpu_bench[48575:7120496] Metal API Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: guide commands=3 pixel_cap=32768 max_ms=9.7475
+hb: gpu guide      15.06 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: guide commands=3 pixel_cap=32768 max_ms=2.6459
+hb: gpu guide       4.77 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[17.136542000000002],"ms":[31.033],"seed":9181,"trace":[13.241375]}
+
+[after/api-0]
+2026-12-21 16:53:41.523 gpu_bench[48847:7124049] Metal API Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: bounded guides samples=8 lanes=0 inflight=1
+nb: guide commands=9 pixel_cap=8192 max_ms=9.7906
+hb: gpu guide      21.84 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: bounded guides samples=8 lanes=0 inflight=1
+nb: guide commands=9 pixel_cap=8192 max_ms=2.6763
+hb: gpu guide       7.27 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[17.252708],"ms":[36.5135],"seed":9181,"trace":[18.700709]}
+
+[before/api-4]
+2026-12-21 16:52:55.696 gpu_bench[48581:7120589] Metal API Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: guide commands=3 pixel_cap=32768 max_ms=1.5969
+hb: gpu guide       3.18 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: guide commands=3 pixel_cap=32768 max_ms=1.0361
+hb: gpu guide       1.99 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[19.283666],"ms":[31.500208],"seed":9181,"trace":[11.43625]}
+
+[after/api-4]
+2026-12-21 16:53:43.996 gpu_bench[48856:7128362] Metal API Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: bounded guides samples=8 lanes=4 inflight=1
+nb: guide commands=9 pixel_cap=8192 max_ms=1.6116
+hb: gpu guide       4.71 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: bounded guides samples=8 lanes=4 inflight=1
+nb: guide commands=9 pixel_cap=8192 max_ms=0.7117
+hb: gpu guide       2.17 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[17.637834],"ms":[33.787416],"seed":9181,"trace":[15.326457999999999]}
+
+[before/shader-0]
+2026-12-21 16:52:56.544 gpu_bench[48591:7120672] Metal API Validation Enabled
+2026-12-21 16:52:56.544 gpu_bench[48591:7120672] Metal GPU Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: guide commands=1 pixel_cap=32768 max_ms=14.4080
+hb: gpu guide      14.41 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: guide commands=1 pixel_cap=32768 max_ms=4.8771
+hb: gpu guide       4.88 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[36.155166],"ms":[64.17645800000001],"seed":9181,"trace":[27.837457999999998]}
+
+[after/shader-0]
+2026-12-21 16:53:44.805 gpu_bench[48859:7128418] Metal API Validation Enabled
+2026-12-21 16:53:44.805 gpu_bench[48859:7128418] Metal GPU Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: bounded guides samples=8 lanes=0 inflight=1
+nb: guide commands=1 pixel_cap=8192 max_ms=22.5255
+hb: gpu guide      22.53 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: bounded guides samples=8 lanes=0 inflight=1
+nb: guide commands=1 pixel_cap=8192 max_ms=4.7836
+hb: gpu guide       4.78 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[31.906375],"ms":[45.516209],"seed":9181,"trace":[13.457917]}
+
+[before/shader-4]
+2026-12-21 16:53:36.353 gpu_bench[48830:7123766] Metal API Validation Enabled
+2026-12-21 16:53:36.353 gpu_bench[48830:7123766] Metal GPU Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: guide commands=1 pixel_cap=32768 max_ms=11.9791
+hb: gpu guide      11.98 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: guide commands=1 pixel_cap=32768 max_ms=1.6561
+hb: gpu guide       1.66 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[32.967749999999995],"ms":[48.989125],"seed":9181,"trace":[15.823125000000001]}
+
+[after/shader-4]
+2026-12-21 16:53:47.431 gpu_bench[48868:7128574] Metal API Validation Enabled
+2026-12-21 16:53:47.431 gpu_bench[48868:7128574] Metal GPU Validation Enabled
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit false)
+nb: bounded guides samples=8 lanes=4 inflight=1
+nb: guide commands=1 pixel_cap=8192 max_ms=4.2198
+hb: gpu guide       4.22 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal wf    shade_tg 1024 tris 6052 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.000, cache_hit true)
+nb: bounded guides samples=8 lanes=4 inflight=1
+nb: guide commands=1 pixel_cap=8192 max_ms=2.8519
+hb: gpu guide       2.85 ms (auxiliary, included in kernel total)
+nb: ray limits traversal=0 shadow=0 bounce=0
+BENCH_HOT {"cap":4,"denoise":[42.069084],"ms":[55.115666],"seed":9181,"trace":[12.873584000000001]}

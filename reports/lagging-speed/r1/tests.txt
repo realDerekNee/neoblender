@@ -1,0 +1,190 @@
+Rust
+running 125 tests
+test adaptive::tests::class_a_is_half_of_every_aligned_four ... ok
+test adaptive::tests::cycles_parameters ... ok
+test adaptive::tests::dilation_keeps_neighbours_active ... ok
+test adaptive::tests::error_matches_cycles_expression ... ok
+test metal_pt::bounded_guide_tiles_cover_every_lane_once ... ok
+test metal_pt::cached_coat_intervals_match_direct_lookup_including_both_endpoints ... ok
+test metal_pt::cached_conductor_uses_the_same_knots_and_direction_on_both_legs ... ok
+test metal_pt::caustics::tests::cohort_blocks_keep_half_buffers_and_stops ... ok
+test metal_pt::caustics::tests::conditional_weight_scales_the_clamped_survivor ... ok
+test metal_pt::caustics::tests::cone_encloses_all_transmitting_objects_and_header_is_disjoint ... ok
+test metal_pt::caustics::tests::core_metal_caustic_mask_density ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::caustics::tests::directional_proposals_have_no_flux_planes ... ok
+test metal_pt::caustics::tests::fused_control_and_cascade_have_identical_eligibility ... ok
+test metal_pt::caustics::tests::integer_cic_keeps_flux_on_grid_boundaries ... ok
+test metal_pt::caustics::tests::interior_ball_is_separated_from_all_emitter_planes ... ok
+test metal_pt::caustics::tests::limited_exchange_is_antisymmetric_and_rejects_extrema ... ok
+test metal_pt::caustics::tests::photon_reconstruction_is_conservative_and_nonnegative ... ok
+test metal_pt::caustics::tests::r7_authored_glass_matches_cycles_on_both_sides ... ok
+test metal_pt::caustics::tests::reciprocal_strips_match_the_full_tables_for_both_directions ... ok
+test metal_pt::caustics::tests::specialize_only_when_all_interfaces_agree ... ok
+test metal_pt::caustics::tests::studio_curve_keeps_ggx_energy_on_both_sides ... ok
+test metal_pt::caustics::tests::unsupported_receivers_and_oversize_sensor_images_use_eye_tracer ... ok
+test metal_pt::caustics::tests::virtual_emitters_require_one_flat_mirror_and_diffuse_receivers ... ok
+test metal_pt::core_metal_bounded_guide_drains_and_never_replays ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_budget_masks ... ignored, run under the shared Metal queue
+test metal_pt::core_metal_caustic_mask ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_diffuse_receivers ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_focus_guards ... ignored, requires a queued Metal ray-tracing GPU
+test metal_pt::core_metal_focus_liquid_neighbors ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_glass_margins_require_a_span_and_dark_neighbours ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_plane_filter ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_plane_filter_gradients ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_plane_proximity ... ignored, requires a queued Metal ray-tracing GPU
+test metal_pt::core_metal_refinement_never_reactivates_a_stopped_pixel ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_reflected_detail_mask ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_stable_glass_requires_uniform_guides_and_both_error_checks ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_surround_requires_consistent_illumination ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::density_cells_keep_all_corner_bytes_in_xyz_order ... ok
+test metal_pt::emitter_coverage_leaves_other_classifiers_and_media_alone ... ok
+test metal_pt::flight_test::concave_intervals_match_cpu ... ignored, run through bench/core/quiet.py on a Metal GPU
+test metal_pt::flight_test::guided_slab_conserves_rgb ... ignored, run through bench/core/quiet.py on a Metal GPU
+test metal_pt::flight_test::sharp_glass_does_not_enable_volume_history ... ignored, hold the shared Metal timing lock
+test metal_pt::geometry_precision_does_not_select_a_volume_estimator ... ok
+test metal_pt::guide_tiles_partition_windows_with_a_fixed_ray_cap ... ok
+test metal_pt::inline_opaque_cache_disjoint ... ok
+test metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::metal_refit_preserves_shared_corners ... ok
+test metal_pt::moving_glass_tests::adaptive_prefix_keeps_a_complete_sample_sequence ... ok
+test metal_pt::moving_glass_tests::full_spp_on_rejected_pixels_even_for_odd_budgets ... ok
+test metal_pt::moving_glass_tests::full_trace_for_large_offscreen_or_ambiguous_refraction ... ok
+test metal_pt::moving_glass_tests::history_budgets_preserve_the_threshold_and_bound_old_radiance ... ok
+test metal_pt::moving_glass_tests::masks_both_endpoints_and_groups_by_object ... ok
+test metal_pt::moving_glass_tests::opaque_upload_keeps_group_indices_and_static_gaps ... ok
+test metal_pt::moving_glass_tests::packed_normals_round_halfway_outward_including_exponent_carry ... ok
+test metal_pt::moving_glass_tests::wavefront_refine_and_prefix_share_the_allocated_batch ... ok
+test metal_pt::opaque_sort_covers_each_live_id_once_with_separate_reservations ... ok
+test metal_pt::projected_rectangles_preserve_support_and_mis_energy ... ok
+test metal_pt::ray_iteration_budgets_cover_all_candidate_loops ... ok
+test metal_pt::shutter_tests::fixed_shutter_specializes_only_proven_features ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_bounds_retries_and_preserves_uneven_budgets ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_keeps_indexed_refits_in_scene_order ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes ... ok
+test metal_pt::single_scatter_specialization_excludes_other_transport ... ok
+test metal_pt::small_area_light_specializations_keep_distinct_cache_slots ... ok
+test metal_pt::stable::tests::only_an_aligned_opaque_uniform_budget_can_borrow ... ok
+test metal_pt::still_curve_intercepts ... ok
+test metal_pt::still_curve_shape_cache_key ... ok
+test metal_pt::still_filter_widths ... ok
+test metal_pt::still_mirror_proposal_requires_reachable_unclipped_emission ... ok
+test metal_pt::temporal::temporal_queue_tests::audit_tiles_cover_partial_rows_and_columns ... ok
+test metal_pt::temporal::temporal_queue_tests::compact_observations_require_complete_history_and_active_work ... ok
+test metal_pt::temporal::temporal_queue_tests::compact_path_totals_match_the_batches_even_across_pool_sizes ... ok
+test metal_pt::temporal::temporal_queue_tests::confirm_only_a_successful_complete_rejection_once ... ok
+test metal_pt::temporal::temporal_queue_tests::dense_repairs_are_disjoint_and_bounded ... ok
+test metal_pt::temporal::temporal_queue_tests::first_flat_measurement_has_an_interior_budget ... ok
+test metal_pt::temporal::temporal_queue_tests::fully_cached_observation_only_dispatches_the_check_prefix ... ok
+test metal_pt::temporal::temporal_queue_tests::light_variants_are_disjoint_and_fall_back_for_large_sets ... ok
+test metal_pt::temporal::temporal_queue_tests::lighting_paths_match_at_probes_and_scale_with_the_request ... ok
+test metal_pt::temporal::temporal_queue_tests::normal_wavefront_batching_is_unchanged ... ok
+test metal_pt::temporal::temporal_queue_tests::only_stationary_coarse_observations_share_radiance ... ok
+test metal_pt::temporal::temporal_queue_tests::ordered_prefix_and_disjoint_suffixes_fit_the_pool ... ok
+test metal_pt::temporal::temporal_queue_tests::probe_row_addresses_match_the_shader_for_partial_tiles ... ok
+test metal_pt::temporal::temporal_queue_tests::probes_can_be_the_only_repair ... ok
+test metal_pt::temporal::temporal_queue_tests::range_checks_reject_excess_counts_and_inverted_budgets ... ok
+test metal_pt::temporal::temporal_queue_tests::refreshed_observation_never_aliases_the_history_check ... ok
+test metal_pt::transport::tests::secondary_slot_covers_only_a_map_and_occupied_packets ... ok
+test metal_pt::transport::tests::sensor_cell_mass_is_normalized_on_every_grid ... ok
+test metal_pt::typed_empty_buffers_fit_the_metal_argument ... ok
+test metal_pt::wavefront_allows_the_last_physical_specular_hit ... ok
+test metal_pt::wavefront_diffuse_and_ray_visibility_are_independent ... ok
+test metal_still::glass_midpoints_keep_half_buffers_balanced ... ok
+test metal_still::glass_schedule_never_skips_or_overshoots_a_check ... ok
+test metal_still::local_gain_flat_delta_and_border ... ok
+test metal_still::second_decision_is_bounded_and_opt_in ... ok
+test metal_still::tests::bands_cover_the_film_without_crossing_a_row ... ok
+test metal_still::tests::benchmark_stops_before_a_second_metal_submission ... ok
+test metal_still::tests::explicit_serial_drains_each_submission_for_legacy_and_core ... ok
+test metal_still::tests::only_transient_failures_replay_once ... ok
+test metal_still::tests::packing_preserves_sample_groups_and_checkpoints ... ok
+test metal_still::tests::reference_backoff_needs_an_idle_interval ... ok
+test metal_still::tests::serial_720p_limits_group_size_for_both_paths ... ok
+test metal_still::tests::short_pilot_respects_fixed_samples_and_only_restores_explicit_requests ... ok
+test metal_still::tests::small_wavefronts_preserve_resolve_groups_and_reference_boundaries ... ok
+test metal_still::tests::split_only_with_room_for_the_whole_wavefront_pass ... ok
+test metal_still::tests::still_dispatch_budget_is_bounded ... ok
+test metal_still::tile_budget_busy_time_needs_completed_commands_and_a_wall_limit ... ok
+test metal_still::tile_budget_early_checks_never_cross_an_explicit_cap ... ok
+test metal_still::tile_budget_glass_floor_is_explicit_and_never_overrides_regular_schedules ... ok
+test metal_still::tile_budget_glass_strips_never_expand_or_skip_the_packed_tail ... ok
+test metal_still::tile_budget_neighbors_do_not_override_ordinary_minima_or_glass ... ok
+test metal_still::tile_budget_only_raises_with_sustained_headroom ... ok
+test metal_still::tile_budget_opaque_tail_never_exceeds_a_single_strip ... ok
+test metal_still::tile_budget_partial_rows_use_only_real_paths ... ok
+test metal_still::tile_budget_split_gap_never_shortens_the_desktop_pause ... ok
+test metal_still::tile_budget_texture_full_queue_and_compaction ... ok
+test metal_still::tile_budget_walk_packets_cover_partial_tails_without_aliasing ... ok
+test metal_still::tile_budget_walk_preserves_all_samples_and_commands ... ok
+test metal_still::trace_rows_cover_dense_and_compacted_sample_ranges_once ... ok
+test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok
+test pathtracer::transport::tests::r7_strict_closure_constants_do_not_escape_into_product ... ok
+test pathtracer::transport::tests::r7_volume_steps_are_independent_of_surface_limits ... ok
+test pathtracer::transport::tests::r8_light_selection_is_per_scene_and_never_overrides_reference ... ok
+test pathtracer::transport::tests::r8_packet_shift_is_independent_of_light_selection ... ok
+test result: ok. 105 passed; 0 failed; 20 ignored; 0 measured; 327 filtered out; finished in 0.13s
+running 1 test
+test metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 451 filtered out; finished in 1.61s
+running 15 tests
+test metal_pt::core_metal_bounded_guide_drains_and_never_replays ... ok
+test metal_pt::core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples ... ok
+test metal_pt::core_metal_budget_masks ... ok
+test metal_pt::core_metal_caustic_mask ... ok
+test metal_pt::core_metal_diffuse_receivers ... ok
+test metal_pt::core_metal_focus_guards ... ok
+test metal_pt::core_metal_focus_liquid_neighbors ... ok
+test metal_pt::core_metal_glass_margins_require_a_span_and_dark_neighbours ... ok
+test metal_pt::core_metal_plane_filter ... ok
+test metal_pt::core_metal_plane_filter_gradients ... ok
+test metal_pt::core_metal_plane_proximity ... ok
+test metal_pt::core_metal_refinement_never_reactivates_a_stopped_pixel ... ok
+test metal_pt::core_metal_reflected_detail_mask ... ok
+test metal_pt::core_metal_stable_glass_requires_uniform_guides_and_both_error_checks ... ok
+test metal_pt::core_metal_surround_requires_consistent_illumination ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 437 filtered out; finished in 0.13s
+running 4 tests
+test metal_pt::caustics::tests::core_metal_caustic_mask_density ... ok
+test metal_pt::flight_test::concave_intervals_match_cpu ... ok
+test metal_pt::flight_test::guided_slab_conserves_rgb ... ok
+test metal_pt::flight_test::sharp_glass_does_not_enable_volume_history ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 448 filtered out; finished in 4.77s
+exit 0
+end 61.06 lag-speed/checks bound
+
+Python
+test_cleanup_on_blender_error (test_direct_wall.DirectWallTest.test_cleanup_on_blender_error) ... ok
+test_one_draw_then_save (test_direct_wall.DirectWallTest.test_one_draw_then_save) ... ok
+test_reject_changed_seed (test_direct_wall.DirectWallTest.test_reject_changed_seed) ... ok
+test_repeated_or_missing_render_is_rejected (test_direct_wall.DirectWallTest.test_repeated_or_missing_render_is_rejected) ... ok
+test_every_limit_and_control_matters_on_both_engines (test_scene_profile.SceneProfile.test_every_limit_and_control_matters_on_both_engines) ... ok
+test_metal_requires_effective_receipt (test_scene_profile.SceneProfile.test_metal_requires_effective_receipt) ... ok
+test_shared_override_does_not_count_as_matching (test_scene_profile.SceneProfile.test_shared_override_does_not_count_as_matching) ... ok
+test_mixed_devices_are_rejected (test_product_controls.ProductControls.test_mixed_devices_are_rejected) ... ok
+test_reference_and_control_must_correspond (test_product_controls.ProductControls.test_reference_and_control_must_correspond) ... ok
+test_saved_studio_controls_are_preserved (test_product_controls.ProductControls.test_saved_studio_controls_are_preserved) ... ok
+test_bias_is_separate (test_equal_noise.EqualNoise.test_bias_is_separate) ... ok
+test_invalid_inputs (test_equal_noise.EqualNoise.test_invalid_inputs) ... ok
+test_missing_or_contradictory_evidence (test_equal_noise.EqualNoise.test_missing_or_contradictory_evidence) ... ok
+test_missing_receipt_fields_or_boolean_times_do_not_score (test_equal_noise.EqualNoise.test_missing_receipt_fields_or_boolean_times_do_not_score) ... ok
+test_no_partial_leaderboard (test_equal_noise.EqualNoise.test_no_partial_leaderboard) ... ok
+test_noise_is_relative_to_actual_control (test_equal_noise.EqualNoise.test_noise_is_relative_to_actual_control) ... ok
+test_perfume_needs_positive_visual_review (test_equal_noise.EqualNoise.test_perfume_needs_positive_visual_review) ... ok
+test_real_scene_exact_limits_and_noise_identity (test_equal_noise.EqualNoise.test_real_scene_exact_limits_and_noise_identity) ... ok
+test_recipe_integrity (test_equal_noise.EqualNoise.test_recipe_integrity) ... ok
+test_each_view_and_metric_matters (test_split_reference.SplitReference.test_each_view_and_metric_matters) ... ok
+test_overlap_and_timed_seed_rejected (test_split_reference.SplitReference.test_overlap_and_timed_seed_rejected) ... ok
+test_reference_must_be_complete (test_split_reference.SplitReference.test_reference_must_be_complete) ... ok
+test_strict_boundary_and_finite (test_split_reference.SplitReference.test_strict_boundary_and_finite) ... ok
+test_all_boundaries (test_guide_validation.GuideValidation.test_all_boundaries) ... ok
+test_metal_gpu_banner_still_requires_api_banner (test_guide_validation.GuideValidation.test_metal_gpu_banner_still_requires_api_banner) ... ok
+test_no_silent_fallback (test_guide_validation.GuideValidation.test_no_silent_fallback) ... ok
+test_wrong_flags_rejected (test_guide_validation.GuideValidation.test_wrong_flags_rejected) ... ok
+
+----------------------------------------------------------------------
+Ran 27 tests in 0.067s
+
+OK
