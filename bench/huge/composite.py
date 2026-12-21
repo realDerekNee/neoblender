@@ -185,6 +185,8 @@ for i in range(job["count"]):
         )
         with handle as source:
             planes[layer] = unpack(source, w, h, budgets[layer], group)
+        if live:
+            live[layer].combined(planes[layer])
     normalized = time.perf_counter()
     for layer, group in images.items():
         for j, node in group.items():
@@ -241,6 +243,11 @@ print(
     json.dumps(
         {
             "rows": rows,
+            "version": bpy.app.build_hash.decode(),
+            "camera": sc.camera.name,
+            "frame": sc.frame_current,
+            "exposure": sc.view_settings.exposure,
+            "gamma": sc.view_settings.gamma,
             **({"trace": next(iter(traces.values())), "layer_traces": traces} if live else {}),
             "constant": constant,
             **({"first_ms": (done - single) * 1000} if single is not None else {}),

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 
 
 def stride(width, height, pixel_bytes=48):
-    if pixel_bytes not in (48, 64):
+    if pixel_bytes not in (12, 48, 64):
         raise ValueError("invalid film stride")
     size = width * height * pixel_bytes
     if min(width, height) <= 0:
@@ -26,14 +26,15 @@ def size(width, height, count, pixel_bytes=48):
 
 
 @contextmanager
-def allocate(snapshot, count, meta=None):
+def allocate(snapshot, count, meta=None, *, clean=False):
     import _posixshmem
 
     if meta is None:
         meta = json.loads((snapshot / "native.json").read_text())
     if meta.get("border"):
         raise ValueError("shared handoff requires full frames")
-    length = size(meta["width"], meta["height"], count, 64 if meta.get("camera_passes") else 48)
+    pixel_bytes = 12 if clean else (64 if meta.get("camera_passes") else 48)
+    length = size(meta["width"], meta["height"], count, pixel_bytes)
     # No path or long-lived name. Only these two children get a descriptor.
     name = "/nb" + secrets.token_hex(12)
     fd = _posixshmem.shm_open(name, os.O_CREAT | os.O_EXCL | os.O_RDWR, mode=0o600)

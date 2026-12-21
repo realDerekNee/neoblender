@@ -41,6 +41,7 @@ def main(job):
             received = time.perf_counter()
             with handle as film:
                 pixels = unpack(film, w, h, job["spp"], {0})[0]
+            live.combined({0: pixels})
             normalized = time.perf_counter()
             image.pixels.foreach_set(pixels.ravel())
             image.update()

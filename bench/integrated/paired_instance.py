@@ -58,7 +58,8 @@ def run(args):
     blend = args.blend.resolve(strict=True)
     base = args.work.resolve()
     phase = args.action
-    dest = base / (f"pair-{args.seed}-{args.spp}" if phase == "pair" else phase)
+    suffix = "-oidn" if args.metal_oidn else ""
+    dest = base / (f"pair-{args.seed}-{args.spp}{suffix}" if phase == "pair" else phase)
     dest.mkdir(parents=True, exist_ok=False)
     source = digest(blend)
     cfg = dict(scene=blend.stem, blend=str(blend), height=1080, profile=args.profile)
@@ -125,11 +126,13 @@ def run(args):
     if not active and len(layers) != 1:
         raise ValueError("an inactive compositor needs one output layer")
     post = blender("post", "composite.py" if active else "plain_output.py",
-                   dict(cfg, live=True, use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
+                   dict(cfg, live=True, denoise=args.metal_oidn, use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
                         layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
                    "compositor_entry.py" if active else None)
-    if any(post[k] != control[k] for k in ("configured", "project_device")):
-        raise ValueError("changed compositor")
+    if any(post[k] != control[k] for k in ("configured", "project_device", "version")):
+        raise ValueError("changed compositor or Blender build")
+    if any(post[k] != controls[k] for k in ("camera", "frame", "view", "look", "exposure", "gamma")):
+        raise ValueError("changed camera or display controls")
     for name, trace in post.get("layer_traces", {layers[0]: post["trace"]}).items():
         override, = [samples for layer, enabled, samples in controls["layers"] if layer == name and enabled]
         budget = layer_samples(post.get("layer_mode", "USE"), args.spp, override)
@@ -140,7 +143,7 @@ def run(args):
     wall = [r["ms"] for r in post["rows"]]
     neo_ms, cy_ms = warm(wall), warm(cr["ms"])
     result = dict(source_sha256=source, ref=hashlib.sha256(target).hexdigest(), seed=args.seed,
-                  cap=args.spp, neo=neo, cycles=cy, wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
+                  cap=args.spp, metal_oidn=args.metal_oidn, neo=neo, cycles=cy, wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
                   cycles_warm_ms=cy_ms, quality=passes(neo, cy), time=neo_ms <= cy_ms,
                   passed=passes(neo, cy) and neo_ms <= cy_ms)
     (dest / "score.json").write_text(json.dumps(result, indent=2))
@@ -155,5 +158,6 @@ if __name__ == "__main__":
     p.add_argument("--blender", default="/Applications/Blender.app/Contents/MacOS/Blender")
     p.add_argument("--profile", choices=["scene"], required=True)
     p.add_argument("--seed", type=int, default=17431)
+    p.add_argument("--metal-oidn", action="store_true", help="denoise Image inside the measured frame")
     p.add_argument("--spp", type=int, default=12)
     print(json.dumps(run(p.parse_args()), indent=2))
