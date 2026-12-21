@@ -1,4 +1,0 @@
-phone 1024-100 pilot-4096-96 74.603 30.206 2.4698
-stage 64-100 pilot-48-0 68.78 19.138 3.594
-perfume 96-100 pilot-128-0 101.957 55.68 1.8311
-validated 210 frames 33 settings 9 numeric pairings

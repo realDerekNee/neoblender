@@ -1,5 +1,0 @@
-revision,scene,size,spp,api_validation,gpu_validation,status
-3a48599,phone_dark,161x91,4,enabled,enabled,API assertion in render at buffer 9 meshl 16 bytes supplied vs 32 required
-typed_binding,phone_dark,161x91,4,enabled,enabled,passed
-typed_binding,perfume_glass,161x91,4,enabled,enabled,passed
-typed_binding,speaker_light,161x91,4,enabled,enabled,passed

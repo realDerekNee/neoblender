@@ -1,5 +1,7 @@
 # 第九轮复验
 
+> 下面命令读取的 `reports/renderer-volume/` 证据不在 `v0.2-dev` 上，留在 `explore/renderer-integrated`。先恢复：`git checkout 9ef956ac -- reports/renderer-volume`（[在线查看](https://github.com/realDerekNee/neoblender/tree/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume)）。
+
 这组实验沿用第八轮的本机数据目录。先按 [第八轮说明](../v8/REPLAY.md) 准备场景、原始光路设置、八个独立种子生成的两半参考、原始 2048 参考、旧版构建和时间记录。独立种子对照要保留第八轮的 pilot 测试二进制。脚本按原文件的 SHA-256 校验四个工程，使用 1920 × 1080、AgX 和工程里的光路参数。曝光和光源与生成参考的脚本一致。
 
 从仓库根目录执行。先定义下列变量和 run_volume_batch。用正式内核时跳过 wisp 的构建，直接看下节。历史 wisp 是审查移植前的实现，需用 a995474 的代码单独构建。队列沿用 v7 的进程检查、内存保护、磁盘检查和共享 GPU 锁。每个短进程都独立申请，用完先释放再冷却。遇到其他工作抢占时丢弃本批计时并重做。日志中的退出码 75 或 77 属于这些无效批次。出现其他异常会写入 target/vol9/stop，先查日志和设备状态再决定是否恢复。

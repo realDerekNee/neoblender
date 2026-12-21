@@ -1,5 +1,0 @@
-4716e3ce6b4aa66901d8d97a82801932ce2f8d9b R10: skip duplicate exit attenuation in directional Metal closures
-4c57f2b163f3804c5bb7a12cb25f6e555f60630a R10: isolate the volume proposal bit from source-hit precision on large coordinates
-1f3bc3aa8be3a85049b0e268c2517b3ae5a04fe0 Route explicit Blender graphs and legacy strands through the checked fused Metal interpreter
-ab3feae59e6e311d8a9a99f7f0f0fde9788403ea R10: preserve triangle corner addresses, bump shadows and strand sampling in prepared node exports
-5af3ee1b04b21e3bf04e7808090040399c672eba R10: restore the projected small-rig light proposal for folded graphs and strand azimuths

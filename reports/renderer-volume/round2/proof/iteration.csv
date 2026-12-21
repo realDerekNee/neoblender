@@ -1,5 +1,0 @@
-scene,take,ms,psnr,ssim,detail,outliers,p99,mae,bias_rgb
-phone,phone_fixed/035,1201.556292,50.533,0.997016,41.846,218,2.0,0.2182,-0.011 / -0.007 / -0.029
-phone,film/phone/035,1124.241959,52.211,0.997088,44.394,81,2.0,0.2114,-0.002 / -0.001 / -0.026
-perfume,nested_before_phase/perfume/no_guide,2707.0935,36.573,0.945055,30.144,4889,14.0,2.0262,-1.669 / -1.286 / -0.852
-perfume,nested_before_roulette/perfume/warm,2662.3465,38.823,0.945539,30.735,4416,10.0,1.4337,-0.084 / -0.089 / 0.000

@@ -17,6 +17,9 @@ def table(folder, name):
         return list(csv.DictReader(f))
 
 
+@unittest.skipUnless(
+    ROOT.is_dir(), "reports/renderer-core stays on explore/renderer-integrated: git checkout 9ef956ac -- reports/renderer-core"
+)
 class Reports(unittest.TestCase):
     def test_actual_frames_and_calls(self):
         folder = ROOT / "round60"

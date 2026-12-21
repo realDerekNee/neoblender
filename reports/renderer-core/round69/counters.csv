@@ -1,9 +1,0 @@
-scene,run,n,spp,traversal,shadow,bounce,drift
-perfume_glass,base,4,192,0,0,0,0
-perfume_glass,fast,4,192,0,0,0,0
-perfume_glass,low,4,160,0,0,0,0
-perfume_glass,old,4,192,0,0,0,0
-phone_dark,base,4,128,0,0,0,0
-phone_dark,fast,4,128,0,0,0,51789
-phone_dark,low,4,96,0,0,0,0
-phone_dark,old,4,128,0,0,0,0

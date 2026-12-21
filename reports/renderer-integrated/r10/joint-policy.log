@@ -1,4 +1,0 @@
-running 1 test
-test oidn::full_joint_requires_two_guides_and_preserves_exposure ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 0.00s

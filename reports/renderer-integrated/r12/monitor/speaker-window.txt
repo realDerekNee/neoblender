@@ -1,3 +1,0 @@
-Sun Dec 20 08:22:19 PST 2026
-58148 55852       00:02 /opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python $WORKSPACE/.worktrees/nb-integrated-r4/bench/integrated/locked.py --batch-child 40139 /Applications/Blender.app/Contents/MacOS/Blender -
-58183 58148       00:01 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 4 $WORKSPACE/neoblender-renderer/round1/eq5/blend/speaker_light.blend --python-exit-code 1 -P $WORKSPACE/.worktrees/nb-integrated-r4/.integrate/worker12.py -- {"in

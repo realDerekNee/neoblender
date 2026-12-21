@@ -1,2 +1,0 @@
-scene,frame_ms,denoise_ms,trace_ms,primary_cumulative_ms,paths_cumulative_ms,hit_ms,hit_pct,material_direct_ms,material_direct_pct,bounce_ms,bounce_pct,shadow_ms,shadow_pct,unresolved_ms,unresolved_pct
-classroom,5462.309521,461.15552049999997,4983.111978500001,1065.0779375,4551.176104,229.048917,4.596503510020409,836.0290205,16.77724731266542,3486.0981665,69.95825463166439,431.93587450000086,8.667994545649778,0.0,0.0

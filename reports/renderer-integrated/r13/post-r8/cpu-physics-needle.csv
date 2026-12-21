@@ -1,7 +1,0 @@
-run,branch,check,value,limit,unit,passed,note
-cpu-physics,integrated13,nonfinite,0.0,0,channels,True,
-cpu-physics,integrated13,negative,0.0,0,channels,True,
-cpu-physics,integrated13,isolated,0.0,0,pixels,True,
-cpu-physics,integrated13,tinyvirtual_17431,0.027779423058760244,5,%,True,
-cpu-physics,integrated13,tinyvirtual_69061,-0.007906660334955351,5,%,True,
-cpu-physics,integrated13,tinyvirtual_91387,0.0678846462146998,5,%,True,

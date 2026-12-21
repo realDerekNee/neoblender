@@ -1,1 +1,0 @@
-{"task": "round11-tea", "inode": 147479738, "wait": 165.53002320800442, "begin": 1797706497.7065, "pid": 32770, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "end": 1797707310.8225589, "wall": 813.1160588264465}

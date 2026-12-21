@@ -233,7 +233,7 @@ impl Boundary {
         }
         self.crossings(p, [1., 0.321_17, 0.163_49], 0., f32::INFINITY).inside
     }
-    /// Integral over [after,end]. An outward crossing adds its clipped
+    /// Integral over \[after,end\]. An outward crossing adds its clipped
     /// distance, an inward crossing subtracts it. Hits beyond end determine
     /// the initial winding, including rays which start and end inside.
     pub fn crossings(&self, o: V, d: V, after: f32, end: f32) -> Crossings {

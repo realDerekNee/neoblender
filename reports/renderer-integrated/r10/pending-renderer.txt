@@ -1,7 +1,0 @@
-explore/renderer-core 22cd798ea88e09389aa86cf3fdb55d992dc0b19d 0 crate files
-render-studio 6c2d9493b93b51071b1400e2ff3776565ddbe69f 0 crate files
-explore/renderer-caustics 8a0719aaf3713b9b79ea9c4c7a99a6961517f6e4 4 crate files crates/neoblender-render/src/metal_caustics.rs crates/neoblender-render/src/metal_pt.metal crates/neoblender-render/src/metal_pt.rs crates/neoblender-render/src/pathtracer.rs
-explore/video-denoise d13a43c3e4faddcfe80bbffbc6f71a8a8791f701 5 crate files crates/neoblender-render/src/metal_pt.rs crates/neoblender-render/src/metal_temporal.metal crates/neoblender-render/src/metal_temporal.rs crates/neoblender-render/src/video_edge.rs crates/neoblender-render/src/video_temporal.rs
-explore/volume-light 06b11e8417a27fe09608974b50f01a75c9abb3fc 0 crate files
-explore/production-scenes dbefb91e407043c8f98d2e4d5973abbae317c184 4 crate files crates/neoblender-render/examples/production.rs crates/neoblender-render/src/metal_pt.metal crates/neoblender-render/src/metal_pt.rs crates/neoblender-render/src/pathtracer/prepared.rs
-explore/video-10x fb46bbb8b6e688b61d0d2d1b0dc14c0ea023637a 0 crate files

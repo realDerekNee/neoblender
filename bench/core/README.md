@@ -1,5 +1,7 @@
 # 可选的渲染内核原型
 
+> 下面命令读取的 `reports/renderer-core/` 证据不在 `v0.2-dev` 上，留在 `explore/renderer-integrated`。先恢复：`git checkout 9ef956ac -- reports/renderer-core`（[在线查看](https://github.com/realDerekNee/neoblender/tree/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-core)）。
+
 在原版 CLI、MCP 或 HTTP 进程启动前设置 `NB_RENDER_CORE=1`。场景、材质和普通渲染的入口不变。预览和成片共用追踪器。保留默认的 12 次反弹和对高光、透明材质的处理。独立的分灯光采集 API 会自动启用内核。
 
 ## Agent 如何改灯
@@ -662,7 +664,7 @@ done
 
 ## 第 95–96 轮的玻璃暗区验证
 
-从第 90 轮画面选定暗区后，先用第 84、94 轮未滤波裁片、90 轮成片及 95 轮两线程 CPU 输出定位停采偏差。其后在 `8fcfb771` 冻结 [Metal 计划](../../reports/renderer-core/round96/PLAN.md)，保留新的 1877、7937、16381 三颗种子。第 96 轮以 `ref48` 为主选，不因成绩更换角色。只延长首表面玻璃路径的开关在默认设置下关闭。显式设 `NB_RENDER_CORE=1 NB_CORE_CHECK_EARLY=1 NB_ADAPTIVE_MIN=4 NB_CORE_GLASS_MIN=48` 后，水平投影带先保留到 8。此后首次相交记录过透射材质的像素和一圈邻居保留到 48。96 为额外对照，两个下限都受请求采样上限约束。
+从第 90 轮画面选定暗区后，先用第 84、94 轮未滤波裁片、90 轮成片及 95 轮两线程 CPU 输出定位停采偏差。其后在 `8fcfb771` 冻结 [Metal 计划](https://github.com/realDerekNee/neoblender/blob/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-core/round96/PLAN.md)，保留新的 1877、7937、16381 三颗种子。第 96 轮以 `ref48` 为主选，不因成绩更换角色。只延长首表面玻璃路径的开关在默认设置下关闭。显式设 `NB_RENDER_CORE=1 NB_CORE_CHECK_EARLY=1 NB_ADAPTIVE_MIN=4 NB_CORE_GLASS_MIN=48` 后，水平投影带先保留到 8。此后首次相交记录过透射材质的像素和一圈邻居保留到 48。96 为额外对照，两个下限都受请求采样上限约束。
 
 **第 96 轮遇到设备恢复，整批计时撤销，GPU 入口已禁用。** 7fd4ca87 的 R6 原生验收、两项 Metal 掩码测试与三颗 Cycles 参考都在此之前完整写出。第七个 Neo 任务缺少完成回执，连同已写出的浮点图一并排除。只复查前六个完整任务的图像，不计算任何倍数，不输出使用配置。
 
@@ -700,4 +702,4 @@ python3 bench/core/trace_portable.py reports/renderer-core/round90 reports/rende
 "$PY" bench/core/trace_amber_reference.py "$OUT"
 ```
 
-[第 97 轮报告](../../reports/renderer-core/round97/REPORT.md)的压缩包保留三张未滤波 EXR。第 96 轮图像只读取 `patches.zip` 中的完整回执裁片，后续调试应保持该批速度作废。
+[第 97 轮报告](https://github.com/realDerekNee/neoblender/blob/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-core/round97/REPORT.md)的压缩包保留三张未滤波 EXR。第 96 轮图像只读取 `patches.zip` 中的完整回执裁片，后续调试应保持该批速度作废。

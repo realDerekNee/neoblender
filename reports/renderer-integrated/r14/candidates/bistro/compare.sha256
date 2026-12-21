@@ -1,8 +1,0 @@
-8aab09135f7964ad4188f5963161bb94d205b2dd9c87062b787f620588963345  ../../neoblender-renderer/integrated/r14/candidates/bistro/fifo-ab.sh
-68189b4fc74a1c1df6adfccdf49378bc7bafda5a46a04e7b129a232f85d1d9ed  ../../neoblender-renderer/integrated/r14/candidates/bistro/locked-ab.sh
-39cff2cdb8c565481817fbef5a89ec2e3b84166aa3be03e0aa07192efc9bfdfe  ../../neoblender-renderer/integrated/r14/candidates/bistro/compare14.py
-d63223fed1a0c19eb2e48d40649551ff31cb3c304771c9e35f3e1083b8393610  ../../neoblender-renderer/integrated/r14/candidates/bistro/inspect14.py
-3dbaee974a957f44b92539e21688a0523ccc93668ba6ef8f900ebf20ec543e0b  ../../neoblender-renderer/integrated/r14/candidates/bistro/scalar14.py
-f3a0ee381bd9246e756306dcdcd82914dd7a541ea11037676c1ad8081a254c76  .integrate/bistro14/bench/production/capture.py
-3c5b9eaa6cb054eb538085545666e97453b62d1d1519eb8ff351004f2ddf3b4a  .integrate/bistro14/bench/production/materials.py
-59575cf4b32d1febe823eb4ca28ff1545b2466e8a8d5b8c3c783396cf3de1cbb  .integrate/bistro14/bench/production/cycles.py

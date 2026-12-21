@@ -1,2 +1,0 @@
-file,frame,lost,reason,region,retry
-auto-103-0.mp4,103,0.10423775,"Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang) at crop (1712,944,208,96) samples 0+24/24",3,0.019769333

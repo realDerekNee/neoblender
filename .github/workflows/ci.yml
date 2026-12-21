@@ -1,102 +1,68 @@
 name: CI
 
+# Temporary (scratch/freeze2-linux-scan): reproduce the neoblender-render unit-test hang seen in run 50754423620
+# and print every thread's stack. Same build as CI's Linux job; nothing here is meant for v0.2-dev.
 on:
   workflow_dispatch:
-  push:
-    branches: [main, v0.2-dev]
-  pull_request:
-    branches: [main, v0.2-dev]
 
 env:
-  CARGO_TERM_COLOR: always
+  CARGO_TERM_COLOR: never
 
 jobs:
-  lint:
-    name: Format, Clippy & Rustdoc
+  hang:
+    name: Render unit tests in a loop, thread stacks on a hang (Linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
-      - name: Check formatting
-        continue-on-error: true
-        run: cargo fmt --all -- --check
-      - name: Run clippy
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets --keep-going -- -A clippy::all -D clippy::correctness -D clippy::suspicious -D warnings
-      - name: Build rustdoc
-        continue-on-error: true
-        env:
-          RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --workspace --keep-going
-      - name: NVIDIA backend compiles without a GPU (stub build of --features cuda)
-        continue-on-error: true
-        run: cargo clippy -p neoblender-render -p neoblender-cli --features neoblender-render/cuda --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious -D warnings
-
-  test-linux:
-    name: Core tests & CLI (Linux x86_64)
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 58
     env:
       HB_DEVICE: cpu
+      # Line tables only, so the stacks have file:line; optimisation is unchanged.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      - name: Install video encoder for integration tests
-        continue-on-error: true
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - name: Run unit and integration tests (core crates)
-        continue-on-error: true
+      - name: Install gdb
+        run: sudo apt-get update && sudo apt-get install -y gdb
+      - name: Build the workspace tests as CI does
         run: |
-          cargo build --release --workspace --all-targets --exclude neoblender-bridge --keep-going || true
-          cargo test --release --workspace --exclude neoblender-bridge --no-fail-fast
-      - name: Build release CLI binary
-        continue-on-error: true
-        run: cargo build --release -p neoblender-cli --bin neoblender
-      - name: Verify incremental placement, protected outputs and GLB animation
-        continue-on-error: true
-        run: python3 bench/agent_delivery.py --runs 1 --out /tmp/nb-delivery
-      - name: Smoke test native bpy entry
-        continue-on-error: true
-        run: ./target/release/neoblender bpy examples/05_bpy_compat.py --native-only --out /tmp/native.glb
-      - name: Smoke test CLI on showcase scenes
-        continue-on-error: true
+          cargo test --release --workspace --exclude neoblender-bridge --no-run --message-format=json > build.json
+          python3 - <<'PY' > bin.txt
+          import json
+          for line in open("build.json"):
+              try:
+                  m = json.loads(line)
+              except ValueError:
+                  continue
+              if (m.get("reason") == "compiler-artifact" and m.get("executable")
+                      and m["target"]["name"] == "neoblender_render" and "lib" in m["target"]["kind"]
+                      and m["profile"]["test"]):
+                  print(m["executable"])
+          PY
+          cat bin.txt
+          test -s bin.txt
+      - name: Loop the render unit tests; on a hang print every thread's stack
         run: |
-          for s in examples/01_precision_flange.nb examples/02_studio_product_turntable.nb examples/03_robot_arm_ik.nb examples/04_architectural_pavilion.nb; do
-            ./target/release/neoblender eval "$s" --lint
+          bin=$(tail -1 bin.txt)
+          end=$((SECONDS + 42 * 60))
+          i=0
+          while [ $SECONDS -lt $end ]; do
+            i=$((i + 1))
+            cache=$(mktemp -d)   # fresh table cache every time: both OnceLock tables are built on first use
+            NB_CACHE_DIR=$cache "$bin" > run.log 2>&1 &
+            pid=$!
+            for t in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              echo "HANG on iteration $i (still running after 120 s; a normal run takes about 9 s)"
+              grep -E 'has been running|running [0-9]+ tests' run.log || true
+              echo "===== gdb: thread apply all bt ====="
+              sudo gdb -p $pid -batch -ex "set pagination off" -ex "thread apply all bt" 2>&1
+              kill -9 $pid
+              echo "HANG REPRODUCED"
+              exit 0
+            fi
+            wait $pid || { echo "iteration $i: test binary failed"; tail -30 run.log; }
+            rm -rf "$cache"
+            [ $((i % 10)) -eq 0 ] && echo "iteration $i done at ${SECONDS}s"
           done
-
-      - name: Install locked three.js interop dependencies
-        continue-on-error: true
-        working-directory: interop/three
-        run: npm ci --no-audit --no-fund
-      - name: Browser capture regression tests
-        continue-on-error: true
-        working-directory: interop/three
-        env:
-          NEOBLENDER_CHROME: /usr/bin/google-chrome
-        run: npm test
-      - name: Native three.js interop smoke test
-        continue-on-error: true
-        env:
-          NEOBLENDER_CHROME: /usr/bin/google-chrome
-        run: |
-          ./target/release/neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out /tmp/three-capture.json --width 160 --height 120 --frames 2 --json > /tmp/three-import-status.json
-          ./target/release/neoblender render /tmp/three-capture.json --pathtrace /tmp/three-preview.png --samples 2 --device cpu --out /tmp/three-scene.glb --json > /tmp/three-render-status.json
-          ./target/release/neoblender three export /tmp/three-capture.json --out /tmp/three-viewer --json > /tmp/three-export-status.json
-          test -s /tmp/three-viewer/scene.glb
-          python3 - <<'PYJSON'
-          import json, pathlib
-          for name in ('import', 'render', 'export'):
-              report = json.loads(pathlib.Path(f'/tmp/three-{name}-status.json').read_text())
-              assert report['schema'] == 'neoblender-cli-v1' and report['ok'], report
-              assert report['artifacts'], report
-              for artifact in report['artifacts']:
-                  artifact_path = pathlib.Path(artifact['path'])
-                  assert artifact_path.is_file() and artifact_path.stat().st_size == artifact['bytes'] > 0, artifact
-          PYJSON
+          echo "NO HANG in $i iterations"

@@ -1,1 +1,0 @@
-{'matched': 1, 'count': 8, 'subset_neo_s': 4.800879875, 'subset_cycles_s': 1.3989109999965876, 'subset_speedup': 0.2913863784180994, 'linear_gate': None, 'temporal_gate': None, 'full_speedup': None}

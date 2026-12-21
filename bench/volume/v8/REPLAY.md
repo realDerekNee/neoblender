@@ -1,5 +1,7 @@
 # 第八轮复验
 
+> 下面命令读取的 `reports/renderer-volume/` 证据不在 `v0.2-dev` 上，留在 `explore/renderer-integrated`。先恢复：`git checkout 9ef956ac -- reports/renderer-volume`（[在线查看](https://github.com/realDerekNee/neoblender/tree/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume)）。
+
 在 explore/volume-light 上运行，工作目录为仓库根目录。沿用前轮 Mac Studio 的 Blender 5.3、缓存和目录布局。盲测只在封包时读完整的新参考。下列命令分别执行，不要把整段 shell 包进同一把 GPU 锁。先准备下文所述的 matched 和 pilot 两个构建。matched 也要先跑 window8.py，供重复实验复用。
 
 ```sh

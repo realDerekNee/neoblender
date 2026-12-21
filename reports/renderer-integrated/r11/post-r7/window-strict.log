@@ -1,9 +1,0 @@
-verified idle Studio worker 72020 (602, 31071, 16928, 123883, 44, 7582034625, 1119104933386500, 4)
-2026-12-20T07:30:56 lock 1629 neoblender_render-9c81fd1e4ee86814 NB_PHYSICS_REFERENCE 1
-
-running 1 test
-test tests::gpu_matches_cpu_in_a_window ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 385 filtered out; finished in 4.70s
-
-2026-12-20T07:31:01 end 1629 0

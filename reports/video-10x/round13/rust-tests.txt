@@ -1,7 +1,0 @@
-test metal_pt::shutter_tests::fixed_shutter_specializes_only_proven_features ... ok
-test metal_pt::shutter_tests::gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes ... ok
-test metal_pt::shutter_tests::gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete ... ok
-test metal_pt::stable::tests::only_an_aligned_opaque_uniform_budget_can_borrow ... ok
-test metal_pt::shutter_tests::gpu_matches_cpu_shutter_bounds_retries_and_preserves_uneven_budgets ... ok
-test pathtracer::uniform_shutter_tests::only_identical_shutter_poses_can_be_coalesced ... ok
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 162 filtered out; finished in 0.00s

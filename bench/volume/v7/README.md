@@ -1,5 +1,7 @@
 # 体积第七轮复现
 
+> 本轮脚本（`complete.py`、`inspect_stages.py`、`measure.py`、`phone.py`）读取的 `reports/renderer-volume/` 证据不在 `v0.2-dev` 上，留在 `explore/renderer-integrated`。先恢复：`git checkout 9ef956ac -- reports/renderer-volume`（[在线查看](https://github.com/realDerekNee/neoblender/tree/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume)）。
+
 从仓库根目录执行。需要本机 Blender 5.3、Metal 光追、渲染库已有的 OIDN 环境，以及装好 NumPy、SciPy 和 Pillow 的 Python。与第五、六轮共用原始 DSL、IR、Cycles EXR 批次与带种子的计时账本。不要用空目录覆盖断点。
 
 ```sh

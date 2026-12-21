@@ -1,2 +1,0 @@
-scene,recipe,n,ms,original,display_ok,linear_n,linear_ok,max_abs_mean_pct,max_abs_channel_pct,isolated,misses_vs_cycles
-perfume_glass,core,3,1212.549167,0,0,3,3,0.4907618035348227,1.080982370547523,24,"psnr(3),ssim(3),edge_db(3),outliers(3)"

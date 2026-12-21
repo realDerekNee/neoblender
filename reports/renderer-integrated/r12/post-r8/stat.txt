@@ -1,9 +1,0 @@
- bench/production/capture.py                        |  2 +-
- bench/production/materials.py                      |  7 +++
- crates/neoblender-ir/src/scene.rs                  |  2 +
- crates/neoblender-render/src/metal_pt.metal        | 41 ++++++++++++---
- crates/neoblender-render/src/pathtracer.rs         | 60 ++++++++++++++++++++--
- .../neoblender-render/src/pathtracer/transport.rs  | 15 +++++-
- neoblender_bridge/compiler.py                      |  1 +
- neoblender_bridge/cycles_settings.py               |  2 +-
- 8 files changed, 114 insertions(+), 16 deletions(-)

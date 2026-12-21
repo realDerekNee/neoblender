@@ -1,3 +1,0 @@
-scene,trial,device,profile,controls,depth,width,height,seeds,parts,raw_spp,first_s,hot_s,trace_s,denoise_s
-monster,cycles_32,['Apple M4 Pro (GPU - 20 cores)'],scene,"[0.0, 10.0, 1.0]","[18, 6, 6, 18, 0, 12]",1080,1080,"[42, 42, 42]",4,512,3.5083893751725554,2.318286707974039,,
-monster,neo_32,metal,scene,"[0.0, 10.0, 1.0]","[18, 6, 6, 18, 0, 12]",1080,1080,"[42, 42, 42]",4,512,7.510242625,3.9845006455000003,3.7102694375,0.266106979

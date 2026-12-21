@@ -1,8 +1,0 @@
-{
-  "bytes": 4550472123,
-  "after": {
-    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
-    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1098413.\nPages active:                                1098961.\nPages inactive:                              1579568.\nPages speculative:                              6152.\nPages throttled:                                   0.\nPages wired down:                             244751.\nPages purgeable:                                3499.\n\"Translation faults\":                    22682742200.\nPages copy-on-write:                      1548840465.\nPages zero filled:                       24463376697.\nPages reactivated:                          34323031.\nPages purged:                               10079292.\nFile-backed pages:                           1387661.\nAnonymous pages:                             1297020.\nPages stored in compressor:                   244319.\nPages occupied by compressor:                 119820.\nDecompressions:                             15400416.\nCompressions:                              250854826.\nPageins:                                   102054380.\nPageouts:                                       2082.\nSwapins:                                       49622.\nSwapouts:                                     203602.",
-    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
-  }
-}

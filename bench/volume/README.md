@@ -1,6 +1,6 @@
 # 光束、雾与烟
 
-[本轮画面与数据](../../reports/renderer-volume/round1/REPORT.md) · [暗场光束](beam.nb) · [均匀雾](haze.nb) · [舞台烟](smoke.nb) · [窗格](window.nb) · [瓶内发光板](liquid.nb) · [瓶外条灯](outside.nb)
+[本轮画面与数据](https://github.com/realDerekNee/neoblender/blob/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume/round1/REPORT.md) · [暗场光束](beam.nb) · [均匀雾](haze.nb) · [舞台烟](smoke.nb) · [窗格](window.nb) · [瓶内发光板](liquid.nb) · [瓶外条灯](outside.nb)
 
 ```python
 env("dark_studio", strength=0, fog=0.23, fog_size=(5,3,3), fog_center=(0,0,1.4), smoke_scale=2.8, smoke_phase=1.3, fog_color=#ffffff, fog_anisotropy=0.35, volume_bounces=2)

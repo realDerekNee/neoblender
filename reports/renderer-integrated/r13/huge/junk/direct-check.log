@@ -1,7 +1,0 @@
-test_corruption (__main__.Plain.test_corruption) ... ok
-test_normalization_orientation_and_pass (__main__.Plain.test_normalization_orientation_and_pass) ... ok
-
-----------------------------------------------------------------------
-Ran 2 tests in 0.030s
-
-OK

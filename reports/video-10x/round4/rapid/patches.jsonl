@@ -1,1 +1,0 @@
-{"frame": 150, "reason": "test rejection after encoding", "input": "auto-120-0.mp4", "replacement": "auto-150-0.mp4", "output": "repair-auto-120-0.mp4", "reused": 16, "render": 0.4366390840150416, "encode": 0.3112180829048157, "ok": true, "sha256": "c631ffb5f2d2efd0f3b72c449824b936b479e38e49111e43a1d3f48f88b2c140", "cost": 0.9477023339131847}

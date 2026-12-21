@@ -1,4 +1,0 @@
-running 1 test
-test metal_pt::wavefront_diffuse_and_ray_visibility_are_independent ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.00s

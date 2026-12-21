@@ -1,4 +1,0 @@
-lib.rs 0 1202 3 1 // Up to 1024 when asked (`-s`): 64 spp with the v | samples: movie_spp,
-lib.rs 1 1220 2 1 // Path-traced frames use the same view transform  | let st = neoblender_render::video::render_video_mp4_wi
-lib.rs 2 1234 2 3 look, | neoblender_render::ViewTransform::AgX,
-BENCHMARKS.md 0 105 2 1 - `NB_ANIM_MOVING_GLASS=strict` restores full samp | - `NB_ANIM_MOVING_GLASS=strict` restores full sampling

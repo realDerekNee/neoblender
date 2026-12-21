@@ -1,6 +1,0 @@
-duplicate rejected duplicate decoded RGB
-nan rejected invalid RGBA
-outlier rejected inconsistent chunk
-overlap rejected missing or overlapping chunks
-missing rejected missing or overlapping chunks
-PASS distinct pixels with equal float means

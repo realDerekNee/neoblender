@@ -7,6 +7,8 @@ from pathlib import Path
 from statistics import median
 
 base = Path(__file__).resolve().parents[2] / "reports" / "renderer-core"
+if not base.is_dir():
+    raise unittest.SkipTest("reports/renderer-core stays on explore/renderer-integrated: git checkout 9ef956ac -- reports/renderer-core")
 stages = sorted(
     int(p.parent.name[5:])
     for p in base.glob("round*/measurements.csv")

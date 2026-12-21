@@ -8118,7 +8118,8 @@ impl AnimSequenceRenderer {
                 match gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
-                    Window::full(w, h),
+                    w,
+                    h,
                     s_cursor,
                     s_cnt,
                     self.samples,
@@ -8158,7 +8159,8 @@ impl AnimSequenceRenderer {
                 match gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
-                    Window::full(w, h),
+                    w,
+                    h,
                     0,
                     self.samples,
                     self.samples,

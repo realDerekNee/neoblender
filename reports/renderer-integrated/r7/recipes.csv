@@ -1,7 +1,0 @@
-scene,recipe,n,ms,original,display_ok,linear_n,linear_ok,max_abs_mean_pct,max_abs_channel_pct,isolated,misses_vs_cycles
-phone_dark,core,3,219.729208,0,0,3,0,3.9355713132740777,4.517095372967672,0,"psnr(3),ssim(3),edge_db(3),outliers(3)"
-phone_dark,fixed256,3,1925.1050830000001,0,0,3,0,3.922565924679211,4.716379034999907,2,"psnr(3),ssim(3),edge_db(3),outliers(3)"
-perfume_glass,core,3,908.742292,0,0,3,0,147.25185785830496,186.29583561562924,27,"psnr(3),ssim(3),edge_db(3),outliers(3)"
-perfume_glass,fixed512,3,5074.856041,0,0,3,0,146.68490671734878,185.65022703387024,27,"psnr(3),ssim(3),edge_db(3),outliers(3)"
-speaker_light,paced64,3,1018.6216669999999,0,0,0,0,,,,"psnr(3),ssim(3),edge_db(3),outliers(3)"
-water,cascade,3,1290.282167,2,0,3,3,0.08535743011813812,0.15094451426059807,8,glass_p99(3)

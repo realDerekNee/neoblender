@@ -1,4 +1,0 @@
-scene,studio_eq5_device,spp,studio_first_ms,metal_points,psnr,ssim,max_delta,changed_pixels,same_png
-phone_dark,metal,8192,37691.919,51,104.7659,1.0,1,5,False
-perfume_glass,metal,8192,53142.016,51,160.0,1.0,0,0,True
-speaker_light,metal,8192,98107.2,51,,,,,

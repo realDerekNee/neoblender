@@ -1,1 +1,0 @@
-{"denoise":false,"denoise_ms":0.0,"denoiser":"none","device":"metal","eval_ms":11.7515,"first_ms":26197.447582999997,"h":360,"mode":"still","png":"bounded8192/lanterns_8192spp.png","scene":"lanterns","spp":8192,"trace_ms":0.0,"w":640,"warm_ms":0.0}

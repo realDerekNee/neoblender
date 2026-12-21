@@ -1,7 +1,0 @@
-task,inode,wait,begin,pid,exclusive,shlock,method,end,wall
-pilot-washer,147180300,326.40449987503234,1797705244.055457,96434,True,True,"PID hard link + fcntl.flock LOCK_EX, second fd verified",1797705270.8809679,26.82551074028015
-motion and sampling control,147250531,159.53710462502204,1797705436.067575,69704,True,True,"PID hard link + fcntl.flock LOCK_EX, second fd verified",1797705443.242626,7.175050973892212
-round11-pendant,147315105,0.5184506250079721,1797705600.528527,32770,True,True,"PID hard link + fcntl.flock LOCK_EX, second fd verified",1797706332.174945,731.646418094635
-round11-tea,147479738,165.53002320800442,1797706497.7065,32770,True,True,"PID hard link + fcntl.flock LOCK_EX, second fd verified",1797707310.8225589,813.1160588264465
-round11-quay,147679122,8.8877618330298,1797707319.725317,32770,True,True,"PID hard link + fcntl.flock LOCK_EX, second fd verified",1797709679.2997591,2359.5744421482086
-pilot-flacon,147249455,4588.475747583085,1797709859.3207731,96434,True,True,"PID hard link + fcntl.flock LOCK_EX, second fd verified",1797709881.290675,21.96990180015564

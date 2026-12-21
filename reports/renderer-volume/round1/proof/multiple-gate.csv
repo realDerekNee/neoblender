@@ -1,6 +1,0 @@
-scene,gate,cy_ms,nb,samples,nb_ms,ratio
-beam,64,213.304,multi,256,94.82,2.25
-haze,64,271.416,,,,
-smoke,64,405.572,,,,
-liquid,64,431.002,multihigh,512,178.867,2.41
-window,64,304.715,multi,64,33.587,9.07

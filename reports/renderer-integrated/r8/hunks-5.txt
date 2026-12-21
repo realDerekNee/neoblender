@@ -1,2 +1,0 @@
-metal_pt.metal 0 4407 2 1 if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, | if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s,
-metal_pt.metal 1 4670 1 1 if ((P.limits.w ? (st.bounce > ((P.guide_mode&8u)  | if (rr && !survive_surface(st.tp, s, interval_mass)) r

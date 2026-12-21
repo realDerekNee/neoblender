@@ -1,9 +1,0 @@
-verified idle Studio worker 72020 (602, 31043, 16916, 123791, 44, 7551695750, 1118854496843541, 4)
-2026-12-20T07:26:46 lock 1629 production NB_PHYSICS_REFERENCE 0
-nb: Metal failure trace command 38, host seconds kernel [1118861.318538,1118861.318627] gpu [1118861.318960,1118861.321999]
-
-thread 'main' (43748675) panicked at crates/neoblender-render/examples/production.rs:652:18:
-called `Result::unwrap()` on an `Err` value: "Metal trace command 38 failed (2) [fused spp 2..3 rows 504..576]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-2026-12-20T07:26:53 end 1629 -6
-DISCARD set() Metal command buffer error

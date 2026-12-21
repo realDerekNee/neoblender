@@ -1,7 +1,0 @@
-verified idle Studio worker 72020 (602, 50896, 25466, 189302, 44, 9999458666, 1139760846298250, 4)
-2026-12-20T13:15:12 lock 56242 production NB_PHYSICS_REFERENCE 0
-
-thread 'main' (45319426) panicked at crates/neoblender-render/examples/production.rs:20:9:
-assertion failed: path.is_file()
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-2026-12-20T13:15:12 end 56242 -6

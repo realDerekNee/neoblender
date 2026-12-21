@@ -1,6 +1,0 @@
-
-running 1 test
-test pathtracer::volume_probe::volume_probe ... PROBE /Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/vol13/probe-frame 3087.104167 412.25975
-ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 403 filtered out; finished in 3.50s
