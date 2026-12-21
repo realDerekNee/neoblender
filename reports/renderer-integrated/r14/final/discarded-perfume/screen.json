@@ -1,0 +1,95 @@
+{
+  "eligible": false,
+  "reason": "ticket returned 76, Metal hang",
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "owner": "72645",
+  "ref": "400e940d1179d75544249198d8f04ad3b103e09edda038767c39c10ac8f57457",
+  "cy_display": "aa1b3427d3ac40cab9854372a5e8c776f319c096ec9c7e6a8165d591bd8e53f5",
+  "cycles_mae": {
+    "dark": 4.208630148202735,
+    "right": 3.65143199880042,
+    "reflection": 2.3271971706454466
+  },
+  "pairs": [
+    {
+      "image": "auto0.001-512-2027.png",
+      "sha256": "55bb1bfe0ebd26b5b0479299c29fa95c01f724dbe099302ceae6db9023821d3b",
+      "display": "c2e4039e4b71b81ffcf98d041628269262627e6f19bbfc4f4cdb1cfa1f4750bf",
+      "mae": {
+        "dark": 23.759682305739787,
+        "right": 6.096776128355076,
+        "reflection": 2.572938402593575
+      }
+    },
+    {
+      "image": "auto0.001-512-365.png",
+      "sha256": "fd54add052efb8ed0900a5867eb5b3ddf884ac87894b709eed0079a5a006c0d2",
+      "display": "e34bd5de5544e3d70e498a9aa705152b066f739f2373375ed482a5fd1195a9f7",
+      "mae": {
+        "dark": 23.75550642757717,
+        "right": 5.731114110061479,
+        "reflection": 2.6211258473327437
+      }
+    },
+    {
+      "image": "auto0.003-320-2027.png",
+      "sha256": "65eb4a03f60f7d6e6c4389e9a79bd3736dcbcdaa240d161d6a5644108682e5ea",
+      "display": "1c3f41be2a414c4844455dfb446e4d7985eeb8e7f54335fc7e3eccd52bfbb680",
+      "mae": {
+        "dark": 23.33750921149595,
+        "right": 6.491437996701155,
+        "reflection": 3.287332743884468
+      }
+    },
+    {
+      "image": "auto0.003-320-365.png",
+      "sha256": "8e5bad034600d96436813be22091f6bfc001342b3f1e25783993869e94a5b027",
+      "display": "a44c2bf832bc729c1edb068333174b124d25a8d4e5e18c556aeff590f58e62eb",
+      "mae": {
+        "dark": 23.534266764922624,
+        "right": 6.150727245464088,
+        "reflection": 3.216646035956381
+      }
+    },
+    {
+      "image": "auto0.003-320-7919.png",
+      "sha256": "b2f1d41000279d144faad54a55aec8eb81d0775018c6bef3b90720d23f8f6904",
+      "display": "300afa7bb77990c423762eb52d69ed9cb43497b681f448e1841d07ad65ef103a",
+      "mae": {
+        "dark": 22.688037337263573,
+        "right": 6.49632628579997,
+        "reflection": 3.269207191276157
+      }
+    },
+    {
+      "image": "auto0.006-240-2027.png",
+      "sha256": "faf74e07d2b517f1ab41436ac166f22793945af6bc71199819ae202c2f455b1a",
+      "display": "dd45b447912f033f3176e313f88fec008af0a941a6984d7e327be70b3ab109f7",
+      "mae": {
+        "dark": 23.28608859412102,
+        "right": 6.588484030589294,
+        "reflection": 4.3944709696433835
+      }
+    },
+    {
+      "image": "auto0.006-240-365.png",
+      "sha256": "48feb744ff08df465182f4dde30ca79490e17b929073953418d3062c4d12c3f5",
+      "display": "7bb9910725c64c454d532ad4196f95c63af006668c45eff5f82441521eea5127",
+      "mae": {
+        "dark": 23.182264799803487,
+        "right": 6.340650772229719,
+        "reflection": 4.485570291777188
+      }
+    },
+    {
+      "image": "auto0.006-240-7919.png",
+      "sha256": "f32dc463854246560f4ab735f30625f3d8419641fd25b13df44eda5fdde53d03",
+      "display": "1cc666ed3f8777901706f7ec7359028314addc26d9c41fa46721e00a313ce23d",
+      "mae": {
+        "dark": 22.09596331777614,
+        "right": 6.603118908382067,
+        "reflection": 4.391759504862953
+      }
+    }
+  ]
+}

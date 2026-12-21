@@ -1,0 +1,110 @@
+{
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "owner": "73727",
+  "clean": true,
+  "tag": "auto0.05",
+  "seed": 365,
+  "cap": 48,
+  "scene": "speaker_light",
+  "input": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "reference": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+  "raw": "844349e6f335374bbd232bf2d3fc3f31ad25ecf38a5183a0051541f16cef6b4e",
+  "display": "0da29c614687af518ede41ffd98501ef55d1c7434dc81de78e008d82abbc381a",
+  "linear": {
+    "noise_pct": 0.795475150556823,
+    "nrmse_pct": 0.7996677196185668,
+    "bias_pct": -0.0678948250662231,
+    "rgb_pct": [
+      -0.1375619243484234,
+      0.008881168957608418,
+      -0.0742147182245854
+    ],
+    "worst_pct": 0.1375619243484234,
+    "negative": 0,
+    "psnr": 41.250818618640885
+  },
+  "image": {
+    "noise_pct": 0.3867884991279445,
+    "nrmse_pct": 0.38902113450472053,
+    "bias_pct": 0.04220254007044939,
+    "rgb_pct": [
+      0.039667126885804066,
+      0.04670374343229977,
+      0.0402413605972355
+    ],
+    "worst_pct": 0.04670374343229977,
+    "negative": 0,
+    "psnr": 50.88714053917332
+  },
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": 5,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE_MIN": 1,
+    "NB_ADAPTIVE": 0.05,
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "row": {
+    "denoise": true,
+    "denoise_ms": 204.35741700000003,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 1.051666,
+    "first_denoise_ms": 440.957333,
+    "first_ms": 1071.9127079999998,
+    "first_trace_ms": 622.8964169999999,
+    "h": 720,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final/stills/speaker_light/auto0.05-48-365/speaker_light_48spp.png",
+    "scene": "speaker_light",
+    "spp": 48,
+    "trace_ms": 540.735166,
+    "w": 1280,
+    "warm_ms": 752.467625,
+    "steps": {
+      "cap": 48,
+      "denoise": [
+        204.352167,
+        204.503,
+        204.35741700000003
+      ],
+      "ms": [
+        751.508417,
+        753.050667,
+        752.467625
+      ],
+      "seed": 365,
+      "trace": [
+        539.790792,
+        541.179083,
+        540.735166
+      ]
+    },
+    "active": [
+      [
+        16,
+        807711,
+        921600
+      ],
+      [
+        32,
+        556279,
+        921600
+      ]
+    ],
+    "avg_spp": 39.68038194444445
+  }
+}
