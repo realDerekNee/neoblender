@@ -34,6 +34,17 @@ if (
     or bpy.app.autoexec_fail
 ):
     raise RuntimeError("project load failed")
+layer_name = req.get("view_layer", "")
+if layer_name:
+    layer = bpy.context.scene.view_layers[layer_name]
+    if not layer.use:
+        raise ValueError("inactive view layer")
+    bpy.context.window.view_layer = layer
+    if getattr(layer, "world_override", None):
+        bpy.context.scene.world = layer.world_override
+else:
+    layer = bpy.context.view_layer
+material_override = layer.material_override
 opened = time.perf_counter()
 alpha = bpy.context.scene.render.film_transparent
 # The export-only configuration sets its own view. Preserve the actual
@@ -378,7 +389,7 @@ def mesh_object(o, mesh):
     hi = np.array([row.max() for row in p.T])
     ids = []
     for slot, loops in slots:
-        mat = o.material_slots[slot].material
+        mat = material_override or o.material_slots[slot].material
         m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
         if (
@@ -482,7 +493,7 @@ def path_source(o, ps):
     n = n or parents
     if not n:
         return
-    return md, parents, first, n, o.material_slots[s.material - 1].material
+    return md, parents, first, n, material_override or o.material_slots[s.material - 1].material
 
 
 @timed
@@ -680,6 +691,10 @@ def lamp(o, m):
         )
 
 
+environment = None
+camera_passes = None
+
+
 def camera(o):
     m = o.matrix_world.normalized()
     c = o.data
@@ -696,10 +711,15 @@ def camera(o):
     aperture = (
         0.0005 * c.lens / max(0.00001, dof.aperture_fstop) if dof.use_dof else 0.0
     )
-    bg = active(sc.world.node_tree, "OUTPUT_WORLD")
-    if bg.type != "BACKGROUND" or bg.inputs[1].is_linked:
-        raise ValueError("linked environment")
-    sky = np.asarray(color(bg.inputs[0])) * bg.inputs[1].default_value
+    bg = active(sc.world.node_tree, "OUTPUT_WORLD") if sc.world and sc.world.node_tree else None
+    if environment:
+        sky = [0., 0., 0.]
+    elif not bg:
+        sky = list(sc.world.color) if sc.world else [0., 0., 0.]
+    elif bg.type == "BACKGROUND" and not bg.inputs[1].is_linked:
+        sky = np.asarray(color(bg.inputs[0])) * bg.inputs[1].default_value
+    else:
+        raise ValueError("linked environment requires directional capture")
     cy = sc.cycles
     return [
         [*m.translation, c.clip_start],
@@ -762,7 +782,7 @@ def publish_programs(dg, cam):
         face = mesh.attributes.get("material_index")
         slots = np.unique(data(face.data, "value", 1, np.int32)) if face else [0]
         for slot in slots:
-            program(o.material_slots[int(slot)].material)
+            program(material_override or o.material_slots[int(slot)].material)
     hint = {
         "inputs": {
             "depth": cam[6][0],
@@ -786,6 +806,8 @@ class Export(bpy.types.RenderEngine):
         global complete
         try:
             assert dg.mode == "RENDER"
+            if layer_name and dg.view_layer.name != layer_name:
+                raise ValueError(f"requested {layer_name}, got {dg.view_layer.name}")
             parts["depsgraph"] = time.perf_counter() - opened
             cam = camera(dg.scene_eval.camera)
             if incremental:
@@ -849,6 +871,9 @@ class Export(bpy.types.RenderEngine):
                     "light_tree": bool(sc.cycles.use_light_tree),
                     "stats": stats,
                     "camera": cam,
+                    "environment": environment,
+                    "camera_passes": camera_passes,
+                    "view_layer": dg.view_layer.name,
                     "notes": warnings,
                     "channel_bindings": channel_bindings,
                     "frame": sc.frame_current,
@@ -944,7 +969,7 @@ elif req.get("precompile") and req.get("staged") and not incremental:
         before_evaluation = True
         (out / "graph").touch(exist_ok=False)
 if not restored and incremental:
-    bpy.ops.render.render()
+    bpy.ops.render.render(layer=layer_name)
 elif not restored:
     with (
         (out / "corners.bin").open("x+b") as geom,
@@ -955,7 +980,7 @@ elif not restored:
         (out / "instances.bin").open("xb") as transforms,
         StrandWriter(roots, points, intercept, stats) as strands,
     ):
-        bpy.ops.render.render()
+        bpy.ops.render.render(layer=layer_name)
 if (
     not complete
     or not (out / ("delta.json" if incremental else "native.json")).is_file()

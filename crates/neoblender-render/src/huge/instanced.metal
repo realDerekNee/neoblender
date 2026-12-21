@@ -7,7 +7,14 @@ struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootUV;}
 struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,objectID;};
 struct Corner{packed_float3 p,n;float2 uv;};
 struct LampData{float4 center,x,y,z,power,weights;};
-struct Frame{float4 rgb,emit,ao;};
+struct Frame{
+    float4 rgb,emit,ao;
+#if NB_CAMERA_PASSES
+    // xyz = camera-visible background, w = filtered mist. The otherwise
+    // constant emit.w stores the first camera sample's unfiltered depth.
+    float4 skyMist;
+#endif
+};
 #ifdef NB_REPLAY
 // One bounded record per pixel and path step, excluding visibility, AO and
 // subsurface probe rays. Replay never feeds the scored film.
@@ -442,14 +449,71 @@ inline bool reference_lamp(bool shadow, bool spatial, uint mask){
 #endif
     return !spatial && restricted_lamp(mask);
 }
+#if NB_WORLD
+// Rows run north to south. Wrap only longitude. Evaluate the interpolated
+// radiance and the piecewise constant proposal at the very same direction.
+inline float4 world_lookup(thread const SceneBuffers &b,float3 d){
+    float4 meta=b.cam[11];
+    uint w=uint(meta.y),h=uint(meta.z);
+    device const float *px=b.tables+uint(meta.x);
+    float u=fract(.5f-atan2(d.y,d.x)/TAU_F)*float(w);
+    float v=atan2(length(d.xy),d.z)*(float(h)/PI_F);
+    uint cell=min(uint(v),h-1u)*w+min(uint(u),w-1u);
+    float2 st=float2(u,v)-.5f;
+    int2 ij=int2(floor(st));
+    uint x=uint(ij.x+int(w))%w,x1=(x+1u)%w;
+    uint y=uint(max(0,ij.y))*w,y1=uint(min(int(h)-1,ij.y+1))*w;
+    float2 f=fract(st);
+    device const packed_float4 *rgb=reinterpret_cast<device const packed_float4 *>(px);
+    float3 a=mix(float4(rgb[y+x]).xyz,float4(rgb[y+x1]).xyz,f.x);
+    float3 c=mix(float4(rgb[y1+x]).xyz,float4(rgb[y1+x1]).xyz,f.x);
+    return float4(mix(a,c,f.y),px[4u*cell+3u]);
+}
+
+inline float3 world_direction(thread const SceneBuffers &b,float3 u){
+    float4 meta=b.cam[11];
+    uint w=uint(meta.y),h=uint(meta.z),n=w*h;
+    uint idx=min(uint(u.x*float(n)),n-1u);
+    device const float *alias=b.tables+uint(meta.x)+4u*n+2u*idx;
+    float p=alias[0];
+    bool keep=u.y<p;
+    uint k=keep?idx:uint(alias[1]);
+    float fx=keep?u.y/max(1.e-20f,p):(u.y-p)/max(1.e-20f,1.f-p);
+    uint j=k/w;
+    float phi=(.5f-(float(k-j*w)+fx)/float(w))*TAU_F;
+    // Uniform in solid angle within the selected texel, including poles.
+    bool south=j>=h-j;
+    float row=float(south?h-j-1u:j),delta=.5f*PI_F/float(h);
+    float a=sin(row*delta),c=sin((row+1.f)*delta);
+    float q=mix(a*a,c*c,south?1.f-u.z:u.z);
+    float r=2.f*sqrt(max(0.f,q*(1.f-q)));
+    return float3(r*cos(phi),r*sin(phi),(1.f-2.f*q)*(south?-1.f:1.f));
+}
+#endif
+
 struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u){
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true){
     SampledLamp v={};
     float total=0;
     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
+#if NB_WORLD
+    float world=surface?b.cam[11].w:0.f;
+    total+=world;
+#endif
     v.total=total;
     if(total<=0.f)return v;
     float f=total*u.x;
+#if NB_WORLD
+    if(world>0.f && (f<world || count==0u)){
+        v.dir=world_direction(b,float3(f/world,u.yz));
+        float4 sky=world_lookup(b,v.dir);
+        v.misPdf=sky.w*(world/total);
+        v.le=sky.xyz/max(1.e-20f,v.misPdf);
+        v.dist=INFINITY;v.shadow=true;v.mask=14u;
+        return v;
+    }
+    f-=world;
+#endif
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
         float a=light_importance(l,p,receiver);
@@ -698,7 +762,13 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 float weight=wx*wy;
                 Frame path=paths[a];
                 sum.rgb+=weight*path.rgb;
+#if NB_CAMERA_PASSES
+                sum.skyMist+=weight*path.skyMist;
+                sum.emit.xyz+=weight*path.emit.xyz;
+                if(!batch.sample && !lane && !x && !y)sum.emit.w=path.emit.w;
+#else
                 sum.emit+=weight*path.emit;
+#endif
                 sum.ao.xyz+=weight*path.ao.xyz;
             }
         }
@@ -753,6 +823,9 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
             sum.rgb+=extra.rgb;
             sum.emit+=extra.emit;
             sum.ao.xyz+=extra.ao.xyz;
+#if NB_CAMERA_PASSES
+            sum.skyMist+=extra.skyMist;
+#endif
         }
         for(uint j=0;j<uint(extra.ao.w);j++){
             PendingLight ticket=pending[index+(j*NB_GROUP+lane)*pixels];
@@ -777,6 +850,9 @@ kernel void fold_samples(device Frame *film [[buffer(0)]], constant uint &pixels
         sum.rgb+=extra.rgb;
         sum.emit+=extra.emit;
         sum.ao+=extra.ao;
+#if NB_CAMERA_PASSES
+        sum.skyMist+=extra.skyMist;
+#endif
     }
     film[index]=sum;
 }
@@ -1066,6 +1142,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         scatters=task.scatters;
     }
 #endif
+#if NB_CAMERA_PASSES
+    uint filmSlot=index+lane*batch.w*batch.h;
+#if NB_WAVE
+    if(stage){
+        sum.skyMist=film[filmSlot].skyMist;
+        sum.emit.w=film[filmSlot].emit.w;
+    }else
+#endif
+    {
+        sum.skyMist.w+=1.f;
+        if(!sid)sum.emit.w=1.e10f;
+    }
+#endif
     float4 regs[NB_PROJECT_REGS];
     for(uint step=first;step<96u;++step){
         // The BSDF direction at the last vertex is still a direct-light
@@ -1114,6 +1203,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
+#if NB_CAMERA_PASSES
+        if(!stage){
+            film[filmSlot].skyMist=sum.skyMist;
+            film[filmSlot].emit.w=sum.emit.w;
+        }
+#endif
         return;
         }
 #endif
@@ -1123,8 +1218,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver),hitLimit);
         }
         if(h.type==intersection_type::none){
+#if NB_WORLD
+            float4 sky=world_lookup(b,r.direction);
+            float mis=previousTotal>0.f && previousPdf>0.f?
+                pair_balance(previousPdf,sky.w*cam[11].w/previousTotal):1.f;
+            float3 background=tp*sky.xyz*mis;
+#else
+            float3 background=tp*cam[5].xyz;
+#endif
+#if NB_CAMERA_PASSES
+            if(camera)sum.skyMist.xyz+=background;
+#endif
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
-            else L+=clipped(tp*cam[5].xyz,hitLimit);
+            else L+=clipped(background,hitLimit);
             break;
         }
         auto mesh=shape(b,h);
@@ -1147,7 +1253,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
             if(maxc(span.weight)>0.f){
                 float3 p=r.origin+span.t*r.direction;
-                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz);
+                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,0u,false);
                 if((lamp.mask&32u)&&maxc(lamp.le)>0.f){
                     float g=span.g;
                     float den=max(1.e-7f,1.f+g*g-2.f*g*dot(r.direction,lamp.dir));
@@ -1219,7 +1325,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
         if(camera){
             emission=tp*cl.emission;
+#if NB_CAMERA_PASSES
+            // Only surviving camera paths reach this point. Transparent
+            // traversal and lens jitter therefore match the noisy film.
+            float distance=length(q.p-cam[0].xyz);
+            if(!sid)sum.emit.w=distance;
+            float mist=saturate((distance-cam[12].x)*cam[12].y);
+            mist=cam[12].z==2.f?mist*mist:cam[12].z==.5f?sqrt(mist):mist;
+            sum.skyMist.w-=avg3(tp)*(1.f-mist);
+            if(cam[12].w>0.f){
+#else
             if(cam[5].w>0.f){
+#endif
                 float3 x,y;make_frame(n,x,y);
                 float2 v=next4(stream,net).xy;
                 float3 dir=to_world(sample_cos_hemisphere(v.x,v.y),x,y,n);
@@ -1408,7 +1525,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         r=ray(surface_offset(p,ng,wo),wo,0.f,INFINITY);
     }
     if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
+#if NB_CAMERA_PASSES
+    sum.emit.xyz+=emission;
+#else
     sum.emit+=float4(emission,1);
+#endif
     sum.ao+=float4(ao,1);
 #if NB_DEFER
     sum.ao.w=float(queued);

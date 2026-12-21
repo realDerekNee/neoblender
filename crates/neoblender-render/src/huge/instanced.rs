@@ -13,6 +13,7 @@ mod motion;
 mod pipeline;
 mod registers;
 mod shared;
+mod world;
 
 // Specialize small layouts, not texture IDs or constants. If any program
 // needs the VM, zero selects the interpreted branch of the same kernel.
@@ -99,6 +100,10 @@ struct Spec {
     #[serde(default)]
     border: Option<[u32; 4]>,
     camera: [[f32; 4]; 10],
+    #[serde(default)]
+    environment: Option<[u32; 2]>,
+    #[serde(default)]
+    camera_passes: Option<[f32; 4]>,
     lamps: Vec<[[f32; 4]; 6]>,
     #[serde(default)]
     light_tree: bool,
@@ -526,6 +531,12 @@ fn render_inner<'scope>(
         return Err("invalid diagnostic window".into());
     }
     let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
+    let extended_film = spec.camera_passes.is_some() && !profile;
+    let debug = format!(
+        "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
+        u8::from(spec.environment.is_some()), u8::from(extended_film)
+    );
+    let world = world::append(dir, spec.environment, &mut shading)?;
     let c = &spec.stats;
     if spec.basis != "catmull_rom"
         || w == 0
@@ -777,8 +788,11 @@ fn render_inner<'scope>(
     if spec.border.is_some() {
         camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     }
+    camera.resize(11, [0.; 4]);
+    camera.push(world);
+    camera.push(spec.camera_passes.unwrap_or_default());
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
-    let output_size = (w * h) as usize * 48;
+    let output_size = (w * h) as usize * if extended_film { 64 } else { 48 };
     let film = d
         .newBufferWithLength_options(output_size * group as usize, MTLResourceOptions::StorageModeShared)
         .ok_or("film")?;
@@ -974,7 +988,7 @@ fn render_inner<'scope>(
         d,
         output_size,
         runs,
-        reconstruct && spec.border.is_none() && !profile && !staged,
+        reconstruct && !extended_film && spec.border.is_none() && !profile && !staged,
     )?;
     let reconstruction = if reconstruct {
         let weights = d
@@ -1520,6 +1534,8 @@ mod tests {
     fn delta_must_preserve_bindings_and_indices() {
         let m = material(0);
         let mut spec = Spec {
+            environment: None,
+            camera_passes: None,
             basis: "catmull_rom".into(),
             width: 16,
             height: 16,

@@ -40,9 +40,13 @@ def compositor_active(scene):
     return bool(scene.render.use_compositing and scene.compositing_node_group is not None)
 
 
+PASS_INDEX = {"Image": 0, "Emission": 1, "Ambient Occlusion": 2, "Environment": 3,
+              "Mist": 4, "Depth": 5, "Noisy Image": 6, "Alpha": 7}
+
+
 def input_passes(tree):
     """Resolve the actual supported Render Layers connections, including optional passes."""
-    supported = {"Image": 0, "Emission": 1, "Ambient Occlusion": 2}
+    supported = PASS_INDEX
     channels = set()
     for link in tree.links:
         if link.from_node.type != "R_LAYERS":
@@ -51,6 +55,6 @@ def input_passes(tree):
         if name not in supported:
             raise ValueError(f"unrepresentable render pass {name}")
         channels.add(supported[name])
-    if 0 not in channels:
-        raise ValueError("missing Combined")
+    if not channels:
+        raise ValueError("missing render passes")
     return channels
