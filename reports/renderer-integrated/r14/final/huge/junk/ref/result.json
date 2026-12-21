@@ -1,0 +1,224 @@
+{
+  "result": {
+    "transport": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        2160,
+        1080
+      ],
+      "max_bounces": 4,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 6,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 1,
+      "blur_glossy": 0.5,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 0.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Extended",
+      "camera": "SplashScreen Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "Medium High Contrast",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": false,
+      "layers": [
+        [
+          "Completo",
+          true,
+          0
+        ],
+        [
+          "Viewport",
+          false,
+          0
+        ]
+      ]
+    },
+    "persistent": true,
+    "cpu_threads": [
+      "FIXED",
+      6
+    ],
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "project": {
+      "name": "Extended",
+      "scenes": [
+        "Extended",
+        "Original"
+      ],
+      "version": [
+        3,
+        0,
+        0
+      ],
+      "camera": "SplashScreen Camera",
+      "frame": 1,
+      "engine": "CYCLES",
+      "resolution": [
+        2160,
+        1080,
+        100
+      ],
+      "layers": [
+        [
+          "Completo",
+          true
+        ],
+        [
+          "Viewport",
+          false
+        ]
+      ],
+      "objects": 62,
+      "materials": 37,
+      "trees": 42,
+      "nodes": {
+        "ShaderNodeOutputMaterial": 37,
+        "ShaderNodeBsdfPrincipled": 36,
+        "ShaderNodeMapping": 33,
+        "ShaderNodeTexCoord": 33,
+        "ShaderNodeTexImage": 145,
+        "ShaderNodeNormalMap": 34,
+        "ShaderNodeInvert": 3,
+        "ShaderNodeValToRGB": 5,
+        "ShaderNodeMix": 8,
+        "ShaderNodeLightPath": 1,
+        "ShaderNodeMath": 1,
+        "ShaderNodeMixShader": 3,
+        "ShaderNodeBsdfTransparent": 1,
+        "ShaderNodeBsdfHair": 2,
+        "ShaderNodeBsdfDiffuse": 1,
+        "ShaderNodeEmission": 5,
+        "ShaderNodeAddShader": 5,
+        "NodeGroupOutput": 5,
+        "NodeGroupInput": 4,
+        "GeometryNodeSetShadeSmooth": 2,
+        "GeometryNodeInputMeshEdgeAngle": 1,
+        "GeometryNodeInputEdgeSmooth": 1,
+        "GeometryNodeInputShadeSmooth": 1,
+        "FunctionNodeBooleanMath": 1,
+        "FunctionNodeCompare": 1,
+        "CompositorNodeRLayers": 2,
+        "CompositorNodeViewer": 2,
+        "CompositorNodeGroup": 3,
+        "CompositorNodeSetAlpha": 3,
+        "CompositorNodeBlur": 2,
+        "CompositorNodeEllipseMask": 1,
+        "CompositorNodeRelativeToPixel": 2,
+        "CompositorNodeLensdist": 1,
+        "CompositorNodeFilter": 1,
+        "CompositorNodeColorBalance": 1,
+        "CompositorNodeBrightContrast": 1,
+        "CompositorNodePremulKey": 2,
+        "ShaderNodeGamma": 2
+      },
+      "glass": [],
+      "images": 148,
+      "missing": [],
+      "particles": [
+        [
+          "ParticleSettings.002",
+          0,
+          200
+        ],
+        [
+          "ParticleSettings.006",
+          0,
+          200
+        ]
+      ],
+      "texts": [
+        [
+          "space_view3d.py",
+          false
+        ],
+        [
+          "Text",
+          false
+        ]
+      ],
+      "script_fail": false,
+      "script_reason": "",
+      "linked": [],
+      "compositor": [
+        "CompositorNodeRLayers",
+        "CompositorNodeViewer",
+        "CompositorNodeGroup",
+        "CompositorNodeSetAlpha",
+        "NodeGroupOutput"
+      ],
+      "original": {
+        "samples": 256,
+        "max_bounces": 4,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 6,
+        "transmission_bounces": 12,
+        "transparent_max_bounces": 8,
+        "volume_bounces": 1,
+        "blur_glossy": 0.5,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 0.0,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+        "use_denoising": false,
+        "use_adaptive_sampling": false
+      }
+    },
+    "rows": [
+      {
+        "ms": [
+          21296.14062490873
+        ],
+        "seed": 233,
+        "spp": 256,
+        "rgb_sha256": "f89f37c9a8ebb879f44424923c455f6e62c610557ea2f72b110cf6a72b525d42"
+      },
+      {
+        "ms": [
+          18716.935916105285
+        ],
+        "seed": 9941,
+        "spp": 256,
+        "rgb_sha256": "bee4ff9e95e81d435027034d1a95f7157060049a927db373d4c7b872a8547fca"
+      }
+    ],
+    "blender": "5.3.0",
+    "version": "02f0899d78e3",
+    "open_ms": 183.72333305887878,
+    "prep_ms": 212.5735420268029,
+    "first_footprint": 19345746432,
+    "build_queries": null,
+    "metal": null
+  },
+  "peak": [
+    20558654600,
+    20737519880
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1257891.\nPages active:                                1082197.\nPages inactive:                              1452549.\nPages speculative:                               101.\nPages throttled:                                   0.\nPages wired down:                             227786.\nPages purgeable:                               14246.\n\"Translation faults\":                    23378716492.\nPages copy-on-write:                      1574462273.\nPages zero filled:                       25247714932.\nPages reactivated:                          35006292.\nPages purged:                               10173169.\nFile-backed pages:                           1275435.\nAnonymous pages:                             1259412.\nPages stored in compressor:                   258514.\nPages occupied by compressor:                 127141.\nDecompressions:                             15416239.\nCompressions:                              250874745.\nPageins:                                   108475747.\nPageouts:                                       2092.\nSwapins:                                       49729.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

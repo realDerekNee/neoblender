@@ -1,5 +1,7 @@
 # NeoBlender R14 冻结前报告
 
+[09:00 起的 R14 正式实测](final/REPORT.md)单独列出。下文只记录冻结前预跑。
+
 **正式冻结提交为 `556902f7f6995a235da414600b6c153308e971a6`**，已推至 `explore/renderer-integrated`。物理审查和 Mac mini 定稿共用此提交。后续报告提交仅补证据，不改变计时版本。[冻结标识](freeze.txt) · [48 项移植复核](audit/ports-556902f7.csv) · [入口检查](audit/safety-freeze.json) · [冻结后离线核验](audit/release-check.log)
 
 **两项取得完整的预跑配对，两个项目都慢于 Cycles。十项总成绩未成立，不发布几何平均或最差项。** 预跑中 Junk Shop 的追踪耗时最值得优先处理。R13 的香水 1.88× 已撤回，Spring 的 3.57× 也不带到本轮。

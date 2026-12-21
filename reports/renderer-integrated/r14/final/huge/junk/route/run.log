@@ -1,0 +1,10 @@
+verified idle Studio worker 72020 (602, 59210, 29038, 216683, 44, 11696647083, 1153312031831791, 4)
+2026-12-20T17:01:03 lock 66659 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T17:01:04 end 66659 0
+MEMORY_BYTES 0 178865280
+
+00:00.206  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend"
+PROJECT_INPUTS {"light_inputs": [], "world_input": false, "compositor": false, "camera": "SplashScreen Camera", "frame": 1}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

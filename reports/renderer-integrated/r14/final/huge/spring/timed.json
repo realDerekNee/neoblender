@@ -1,0 +1,25 @@
+{
+  "backend": "instanced",
+  "scene": "spring",
+  "cap": 12,
+  "seed": 17431,
+  "owner": "67636",
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "clean": true,
+  "source": {
+    "source": "spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend",
+    "sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+    "size": 146864990
+  },
+  "cy_ms": [
+    14836.189292138442,
+    12801.391999935731,
+    11827.91579188779
+  ],
+  "ms": [
+    3507.1186250840283,
+    3651.2889170355943,
+    3544.874916945164
+  ],
+  "preflight_only": false
+}

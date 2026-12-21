@@ -1,0 +1,15 @@
+verified idle Studio worker 72020 (602, 59266, 29062, 216867, 44, 11712448708, 1153463903066166, 4)
+2026-12-20T17:03:35 lock 67636 instanced NB_PHYSICS_REFERENCE 0
+Ready for build 1498.1 MiB
+Pipeline 534.5 ms, acceleration structures 1266.8 ms
+Ready to trace at 1284.9 ms
+samples 4 GPU 1106.4 ms
+samples 8 GPU 2206.8 ms
+samples 4 GPU 1174.9 ms
+samples 8 GPU 2362.7 ms
+samples 4 GPU 1167.8 ms
+samples 8 GPU 2285.1 ms
+2026-12-20T17:03:47 end 67636 0
+MEMORY_BYTES 10540074736 10812001136
+
+RESULT {"apple9":true,"archive":{"bytes":1891760,"entries":["trace_instanced","resolve_instanced","reconstruct_instanced"],"errors":[],"fallback":false,"ir_ms":468.237375,"key":"00000001000003ff-c5ae7bf4257d86f98d0df288dd674043","matched_preview":false,"status":"hit","total_ms":475.52812500000005,"write_ms":0.0},"attribute_wait_ms":0.000083,"bootstrap_ms":0.0,"border":null,"bvh_ready_ms":1266.7986660000001,"compact":true,"continuations":[],"cycles_directional":true,"device":"Apple M4 Pro","effective_controls":[[3.0,4.0,4.0,12.0],[64.0,0.0,1.0,1.2999999523162842],[0.0,10.0,0.0,0.0]],"geometry_wait_ms":0.000042,"handoff_ms":[15.289583,13.878667,13.966417],"height":1080,"intervals":[[1153464.1433880418,1153464.5804234168],[1153464.6194060417,1153464.88685825],[1153464.9199700002,1153465.155859625],[1153465.159094125,1153465.168411625],[1153465.1699371669,1153465.17782525]],"load_ms":1284.8943749999999,"lobe_slots":4,"max_registers":48,"metal":9611722752,"metal_rt":true,"ms":[3317.3362920000004,3458.0998329999998,3352.0385],"pipeline_ready_ms":534.4857079999999,"prep_ms":164.238541,"query":true,"replay":null,"resolve_ms":[372.12483305484056,375.90341665782034,384.5793749205768],"ribbon":true,"sample_group":4,"scattering":false,"seed":17431,"setup_ms":47.944125,"shadow_variants":6,"shadow_vm":false,"shared_film":false,"shared_filter":true,"specialized_layouts":26,"spp":12,"staged":false,"stages":1,"texture_ms":17.865333,"timestamps":[],"trace_ms":[3247.8469163179398,3455.8735417667776,3349.757916526869],"width":2164}

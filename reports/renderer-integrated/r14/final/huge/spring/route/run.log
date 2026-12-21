@@ -1,0 +1,12 @@
+verified idle Studio worker 72020 (602, 59245, 29053, 216798, 44, 11707563375, 1153410575030500, 4)
+2026-12-20T17:02:42 lock 67636 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/project_mode14.py:24: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  compositor=bool(sc.render.use_compositing and sc.compositing_node_group is not None),
+2026-12-20T17:02:43 end 67636 0
+MEMORY_BYTES 907364272 1086229552
+
+00:00.219  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend"
+PROJECT_INPUTS {"light_inputs": [], "world_input": false, "compositor": true, "camera": "Camera", "frame": 5}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
