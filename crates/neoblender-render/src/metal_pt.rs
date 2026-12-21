@@ -1290,6 +1290,7 @@ const MAX_RECT_ENTRIES: u32 = 8;
 struct ShadeSpec {
     inline_rays: bool,
     fixed_lobes: bool,
+    directional: bool,
     rect_entries: u32,
     projected: bool,
     animation_lights: u32,
@@ -1305,6 +1306,7 @@ impl ShadeSpec {
         Self {
             inline_rays: false,
             fixed_lobes,
+            directional: false,
             rect_entries: if eligible { entries } else { 0 },
             projected: eligible && rect == 2,
             animation_lights: 0,
@@ -1312,6 +1314,12 @@ impl ShadeSpec {
     }
 
     fn cache_group(self) -> usize {
+        if self.directional {
+            // The authored variant only uses ordinary slots and the original
+            // light proposal. Keep it disjoint from reference and animation PSOs.
+            debug_assert!(self.fixed_lobes && !self.inline_rays && !self.projected && self.animation_lights == 0);
+            return WF_BASE_GROUPS + self.rect_entries as usize;
+        }
         let layout = if self.animation_lights != 0 {
             2 * MAX_RECT_ENTRIES + self.animation_lights
         } else if self.projected {
@@ -1320,7 +1328,7 @@ impl ShadeSpec {
             self.rect_entries
         };
         let key = (self.fixed_lobes as usize) | ((layout as usize) << 1);
-        key + usize::from(self.inline_rays) * (2 + 4 * MAX_RECT_ENTRIES as usize + 2 * FIXED_LIGHTS)
+        key + usize::from(self.inline_rays) * WF_GROUPS
     }
 }
 
@@ -1624,7 +1632,10 @@ fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u
 // Specialize the short selection loop only for small animation light sets.
 // Slot zero retains the run-time count and the complete large-panel MIS path.
 const FIXED_LIGHTS: usize = 4;
-const WF_VARIANTS: usize = 512 * (1 + 2 * MAX_RECT_ENTRIES as usize + FIXED_LIGHTS);
+const WF_BASE_GROUPS: usize = 2 * (1 + 2 * MAX_RECT_ENTRIES as usize + FIXED_LIGHTS);
+const WF_GROUPS: usize = WF_BASE_GROUPS + 1 + MAX_RECT_ENTRIES as usize;
+// Six scene bits, two transport bits and two fog bits per shade layout.
+const WF_VARIANTS: usize = WF_GROUPS << 10;
 
 fn fixed_light_count(n: u32) -> u32 {
     if n as usize <= FIXED_LIGHTS {
@@ -1884,6 +1895,7 @@ impl Gpu {
                 );
             }
             fc.setConstantValue_type_atIndex(NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18);
+            fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
         }
         let func = self
             .lib
@@ -2352,7 +2364,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..(WF_VARIANTS * 4 * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2924,20 +2936,29 @@ fn inline_mode() -> u8 {
 
 #[test]
 fn inline_opaque_cache_disjoint() {
-    let stride = 2 + 4 * MAX_RECT_ENTRIES as usize + 2 * FIXED_LIGHTS;
+    let stride = WF_GROUPS;
     let mut slots = std::collections::BTreeSet::new();
     for inline_rays in [false, true] {
         for fixed_lobes in [false, true] {
             for k in 0..=2 * MAX_RECT_ENTRIES {
                 let projected = k > MAX_RECT_ENTRIES;
                 let rect_entries = if projected { k - MAX_RECT_ENTRIES } else { k };
-                let spec = ShadeSpec { inline_rays, fixed_lobes, rect_entries, projected, animation_lights: 0 };
+                let spec = ShadeSpec { inline_rays, fixed_lobes, rect_entries, projected, ..Default::default() };
                 assert_eq!(spec.cache_group() / stride, usize::from(inline_rays));
+                assert!(slots.insert(spec.cache_group()));
+            }
+            for animation_lights in 1..=FIXED_LIGHTS as u32 {
+                let spec = ShadeSpec { inline_rays, fixed_lobes, animation_lights, ..Default::default() };
                 assert!(slots.insert(spec.cache_group()));
             }
         }
     }
-    assert_eq!(slots.len(), 2 * (stride - 2 * FIXED_LIGHTS));
+    assert_eq!(slots.len(), 2 * WF_BASE_GROUPS);
+    for rect_entries in 0..=MAX_RECT_ENTRIES {
+        let spec = ShadeSpec { fixed_lobes: true, directional: true, rect_entries, ..Default::default() };
+        assert!(slots.insert(spec.cache_group()));
+        assert!((spec.cache_group() + 1) << 10 <= WF_VARIANTS);
+    }
 }
 
 fn curve_specialization() -> bool {
@@ -5455,15 +5476,18 @@ fn render_attempt(
                 crate::pathtracer::filter_glossy()
             );
         }
+        // The scene owns its directional BSDF, including blur and caustic
+        // exclusions. Only specialize the already selected closure model.
+        // The caustic proposal and delta helpers address packed slot zero.
+        let simple = !ctx.delta_glass && !train && !studio && transport.is_none();
+        let directional = !core && authored && simple && di == 0 && !has_volume && !has_transparent
+            && !textured && !raster && !nodes && ordinary_lobes(&mats)
+            && crate::pathtracer::reciprocal_bsdf()
+            && neoblender_ir::envvar::var("STILL_SPECIALIZE").as_deref() == Ok("1");
         let mut shade = ShadeSpec::for_still(
-            // Caustic proposal and delta helpers address packed slot zero.
-            core && !ctx.delta_glass
-                && !train
-                && !studio
-                && transport.is_none()
-                && fixed
-                && ordinary_lobes(&mats),
+            directional || (core && simple && fixed && ordinary_lobes(&mats)),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
+                _ if directional => 1,
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
                 Ok("1" | "2") if core && di == 0 => 1,
                 // Constant loop bounds, same light proposals and PDFs.
@@ -5473,6 +5497,10 @@ fn render_attempt(
             &lights,
             params.n_sel,
         );
+        shade.directional = directional;
+        if dbg && directional {
+            eprintln!("nb: specialized directional BSDF");
+        }
         let inline = if walk {
             3
         } else if glass_walk() == 0
