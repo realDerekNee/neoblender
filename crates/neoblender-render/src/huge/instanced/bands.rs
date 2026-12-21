@@ -6,6 +6,7 @@ pub(super) const HIGH_MS: f64 = 1.25 * TARGET_MS;
 
 pub(super) struct Scheduler {
     capacity: u32,
+    pilot_rows: u32,
     rows: u32,
 }
 
@@ -14,7 +15,18 @@ impl Scheduler {
         // Start small before the device has supplied any timing evidence.
         // The first submission is real work, including on a cold frame.
         let rows = ((1 << 16) / paths_per_row).clamp(1, capacity);
-        Self { capacity, rows }
+        Self {
+            capacity,
+            pilot_rows: rows,
+            rows,
+        }
+    }
+
+    /// Compaction replaces mostly empty sensor rows with full job rows.
+    /// Discard the sparse throughput estimate, but keep a lower limit
+    /// already learned on a slow device. The first jobs are real samples.
+    pub(super) fn start_packed(&mut self) {
+        self.rows = self.rows.min(self.pilot_rows);
     }
 
     pub(super) fn next_rows(&self, remaining: u32) -> u32 {
@@ -179,6 +191,23 @@ mod tests {
         assert_eq!(fast.iter().sum::<u32>(), 3 * 1080);
         assert_eq!(slow.iter().sum::<u32>(), 3 * 1080);
         assert!(slow.iter().all(|&n| n as f64 * 1.5 <= TARGET_MS * 1.25));
+    }
+
+    #[test]
+    fn packed_work_restarts_at_most_at_pilot_size_then_uses_feedback() {
+        let mut s = Scheduler::for_frame(256, 4096);
+        let pilot = s.next_rows(256);
+        s.observe(pilot, 3.);
+        assert_eq!(s.next_rows(256), 2 * pilot);
+        s.start_packed();
+        assert_eq!(s.next_rows(256), pilot);
+        s.observe(pilot, 72.);
+        assert_eq!(s.next_rows(256), pilot / 2);
+        s.start_packed();
+        assert_eq!(s.next_rows(256), pilot / 2);
+        s.observe(pilot / 2, 10.);
+        assert_eq!(s.next_rows(256), pilot);
+        assert_eq!(s.next_rows(3), 3);
     }
 
     #[test]
