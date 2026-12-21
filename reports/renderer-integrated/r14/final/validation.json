@@ -1,0 +1,42 @@
+{
+  "build": "556902f7f6995a235da414600b6c153308e971a6",
+  "branch": "explore/renderer-integrated",
+  "freeze_subject": "FREEZE R14 Mac mini renderer with R10 and guarded scene dispatch [skip ci]",
+  "verified_ports_and_baseline": 48,
+  "checked_links": 119,
+  "renderer_unchanged": true,
+  "internal_receipts": 10,
+  "valid_tickets": 8,
+  "total_wait_s": 0,
+  "total_held_s": 1312,
+  "max_held_s": 308,
+  "certified": [
+    "junk",
+    "spring",
+    "monster",
+    "classroom",
+    "phone_dark",
+    "speaker_light"
+  ],
+  "readme_missing": [
+    "perfume",
+    "barcelona-pavilion",
+    "lone-monk",
+    "racing-car",
+    "scanlands"
+  ],
+  "internal_aggregate": null,
+  "readme_status": "incomplete",
+  "scorer_errors": {},
+  "sha256": {
+    "summary.csv": "ee13fc82c7c518124f16d6a4f6fe713682fce631ea51497d4321ea9ecc8aa166",
+    "verified.json": "9db63bc91d1a2d9d23d1005ac76941132673b9d9f8ed3a1fc1e9100e61a6aff3",
+    "certified.csv": "6f5f3b24919ebf9f9572acc385ca82d87ab19bca90acb259c17580263e644e80",
+    "tickets.csv": "ed4d1aebfb0e577eafe90d3b9b364c4ea26173de474c0699fbc2e384d91d5fc1",
+    "faults.json": "a11799c28e9a3fe1f860ccb79e741d91db31e6020a60c75d912c2a62696590e8",
+    "internal.json": "38e0b9de817f645c4bec37c0d4a3e58baecccb040f5718dc069a72c7385a0bed",
+    "results.json": "81670980672aef924d6d85d76735aba1dbf7e1a880e3d75d8785d44b36ddb50a",
+    "readme-scenes.csv": "0e51ddc41792d51e5419e6d6c61a79b3df0bca49f4436747d71e762f3f8c26fe",
+    "residuals.csv": "df691b21b67e6c69755f4ffa6deac9d36c9e5085be5778307ec8e9b3094af95c"
+  }
+}
