@@ -1,0 +1,25 @@
+{
+  "backend": "production",
+  "scene": "monster",
+  "cap": 12,
+  "seed": 17431,
+  "owner": "69211",
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "clean": true,
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend",
+    "sha256": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "size": 78093208
+  },
+  "cy_ms": [
+    2843.8977918121964,
+    1922.8214588947594,
+    1924.8457080684602
+  ],
+  "ms": [
+    3430.50325,
+    1539.1306249999998,
+    1553.316125
+  ],
+  "preflight_only": false
+}

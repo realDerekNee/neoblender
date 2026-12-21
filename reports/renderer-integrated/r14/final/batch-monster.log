@@ -17,3 +17,7 @@ Sun Dec 20 17:05:27 2026 start cycles 318 remaining
 Sun Dec 20 17:05:36 2026 Cycles [1080, 1080] [2843.8977918121964, 1922.8214588947594, 1924.8457080684602]
 Sun Dec 20 17:05:36 2026 start capture 309 remaining
 Sun Dec 20 17:05:53 2026 start trace 293 remaining
+Sun Dec 20 17:06:14 2026 integrated including handoff and compositor [5551.90725, 3529.034292, 3549.4025]
+Sun Dec 20 17:06:14 2026 start ref 272 remaining
+Sun Dec 20 17:06:46 2026 start trace-12 240 remaining
+Sun Dec 20 17:06:56 2026 integrated including handoff and compositor [3430.50325, 1539.1306249999998, 1553.316125]
