@@ -397,7 +397,7 @@ impl Shadows {
     }
     fn source(&self) -> String {
         let mut out = format!(
-            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n",
+            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n#define NB_SCATTER_QUEUE_HOPS {SCATTER_QUEUE_HOPS}u\n",
             u8::from(self.fallback),
             u8::from(self.scattering)
         );
@@ -412,6 +412,21 @@ impl Shadows {
         }
         out.push_str("default:return float3(0);}}\n");
         out
+    }
+}
+
+// In scattering media the continuation queue thins out quickly. Sort
+// only the first two indirect hits, then keep tracing the remaining tail
+// in the last kernel. This never changes the transport bounce limit.
+const SCATTER_QUEUE_HOPS: usize = 2;
+
+fn wave_stages(wave: bool, scattering: bool, depth: usize) -> usize {
+    if !wave {
+        1
+    } else if scattering {
+        1 + depth.min(SCATTER_QUEUE_HOPS)
+    } else {
+        1 + depth
     }
 }
 
@@ -993,7 +1008,12 @@ fn render_inner<'scope>(
     } else {
         None
     };
-    let stages = if wave { depth as usize + 1 } else { 1 };
+    let stages = wave_stages(wave, shadows.scattering, depth as usize);
+    // A shared footprint can spread one outlier to adjacent pixels.
+    // The adaptive inverse-CDF path has independent footprints instead.
+    let scattered_guides = with_guides && reconstruct && wave && shadows.scattering;
+    let shared_scatter = scattered_guides && noise_target.is_none();
+    let primary_match = scattered_guides && noise_target.is_some() && !extended_film;
     let mut peak = d.currentAllocatedSize();
     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
     let prep = start.elapsed().as_secs_f64() * 1e3;
@@ -1778,7 +1798,7 @@ fn render_inner<'scope>(
                     }
                 });
                 let mut guided = None;
-                if let Some(stats) = stats.filter(|_| wave && shadows.scattering) {
+                if let Some(stats) = stats.filter(|_| shared_scatter) {
                     let (albedo, normal) = aux.as_ref().ok_or("missing camera guides")?;
                     guided = Some(guides::reduce_scattered(w as usize, &color, stats, albedo, normal));
                 }
@@ -1802,7 +1822,9 @@ fn render_inner<'scope>(
                         guides::reduce_residual(w as usize, &mut rgb, stats);
                     }
                     if with_guides && extended_film {
-                        guides::match_radiance(&color, &mut rgb)?;
+                        guides::match_radiance(&color, &mut rgb, None)?;
+                    } else if primary_match {
+                        guides::match_radiance(&color, &mut rgb, stats)?;
                     }
                 }
                 if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
@@ -1868,7 +1890,8 @@ fn render_inner<'scope>(
         if with_guides {
             report["filter_isolated"] = json!(path_stats.is_some());
             report["variance_filter"] = json!(path_stats.is_some());
-            report["scattered_filter"] = json!(path_stats.is_some() && wave && shadows.scattering);
+            report["scattered_filter"] = json!(shared_scatter);
+            report["primary_match"] = json!(primary_match);
         }
     }
     if let Some(goal) = noise_target {
@@ -1902,6 +1925,20 @@ mod tests {
             assert!(!homogeneous(&graph));
         }
         assert!(!homogeneous(&json!({})));
+    }
+
+    #[test]
+    fn sparse_tails_stop_sorting_before_the_transport_limit() {
+        assert_eq!(wave_stages(false, true, 8), 1);
+        assert_eq!(wave_stages(true, false, 12), 13);
+        for depth in 1..=12 {
+            assert_eq!(wave_stages(true, true, depth), 1 + depth.min(2));
+        }
+        let medium = Shadows {
+            scattering: true,
+            ..Shadows::default()
+        };
+        assert!(medium.source().contains("#define NB_SCATTER_QUEUE_HOPS 2u"));
     }
 
     #[test]

@@ -235,16 +235,23 @@ pub(super) fn reduce_scattered(
 /// Keep a filtered beauty layer on the same linear scale as the raw passes
 /// it will be composited with. Estimate each gain from this frame alone,
 /// before curves or glare. Leave the raw film and guide planes untouched.
-pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result<()> {
-    if raw.len() != clean.len() || raw.is_empty() {
+///
+/// For independent camera samples in media, only match first-hit light.
+/// Using the same primary fraction p for both estimates and the update
+/// restores sum(p * raw) while leaving (1 - p) * clean alone. This
+/// avoids putting indirectly lit outliers back into the filtered beauty.
+pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]], primary: Option<&[PathStats]>) -> Result<()> {
+    if raw.len() != clean.len() || raw.is_empty() || primary.is_some_and(|p| p.len() != raw.len()) {
         return Err("invalid color planes".into());
     }
     let mut source = [0.; 3];
     let mut filtered = [0.; 3];
-    for (a, b) in raw.iter().zip(clean.iter()) {
+    let weight = |i: usize| primary.map_or(1., |p| p[i].primary_share);
+    for (i, (a, b)) in raw.iter().zip(clean.iter()).enumerate() {
+        let p = f64::from(weight(i));
         for c in 0..3 {
-            source[c] += f64::from(a[c]);
-            filtered[c] += f64::from(b[c]);
+            source[c] += p * f64::from(a[c]);
+            filtered[c] += p * f64::from(b[c]);
         }
     }
     let mut scale = [1.; 3];
@@ -256,9 +263,10 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result
             scale[c] = (source[c] / filtered[c]) as f32;
         }
     }
-    for v in clean {
+    for (i, v) in clean.iter_mut().enumerate() {
+        let p = weight(i);
         for c in 0..3 {
-            v[c] *= scale[c];
+            v[c] *= (1. - p) + p * scale[c];
         }
     }
     Ok(())
@@ -339,10 +347,28 @@ mod tests {
     fn filtered_layer_preserves_channel_sums_and_spatial_ratios() {
         let raw = [[0., 2., 0.], [4., 1., 0.]];
         let mut clean = [[0.5, 2., 0.], [1.5, 4., 0.]];
-        match_radiance(&raw, &mut clean).unwrap();
+        match_radiance(&raw, &mut clean, None).unwrap();
         assert_eq!(clean, [[1., 1., 0.], [3., 2., 0.]]);
-        assert!(match_radiance(&raw, &mut clean[..1]).is_err());
-        assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1]).is_err());
+        assert!(match_radiance(&raw, &mut clean[..1], None).is_err());
+        assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1], None).is_err());
+    }
+
+    #[test]
+    fn primary_match_leaves_indirect_outliers_out_of_the_gain() {
+        let stats = [0., 0.5, 1.].map(|primary_share| PathStats {
+            primary_share,
+            ..Default::default()
+        });
+        for exposure in [0.03125, 1., 64.] {
+            let raw = [[1.0e5 * exposure; 3], [4. * exposure; 3], [4. * exposure; 3]];
+            let mut clean = [[2. * exposure; 3]; 3];
+            assert!(match_radiance(&raw, &mut clean, Some(&stats[..1])).is_err());
+            match_radiance(&raw, &mut clean, Some(&stats)).unwrap();
+            assert_eq!(clean, [[2. * exposure; 3], [3. * exposure; 3], [4. * exposure; 3]]);
+        }
+        let mut black = [[0.; 3]; 3];
+        match_radiance(&[[1.; 3]; 3], &mut black, Some(&stats)).unwrap();
+        assert_eq!(black, [[0.; 3]; 3]);
     }
 
     #[test]

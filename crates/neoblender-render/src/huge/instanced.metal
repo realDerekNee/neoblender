@@ -1504,8 +1504,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
 #endif
 #if NB_WAVE
-        // Shade coherent camera hits immediately. Regroup indirect paths.
-        if(!terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+        // Falling through on the last queue hop shades this same hit
+        // and all subsequent bounces in the current path loop.
+        bool regroup=!NB_SCATTERING || stage<NB_SCATTER_QUEUE_HOPS;
+        if(regroup && !terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
         uint bin=hash_u32(shape(b,h).program)&63u;
         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
         uint dest=0;
