@@ -62,6 +62,20 @@ class FilmPlanesTest(unittest.TestCase):
             ):
                 unpack(raw, 191, 77, 12, [0])
 
+    def test_every_nonempty_subset(self):
+        raw = np.random.default_rng(613).random((13, 7, 3, 4), dtype=np.float32)
+        for loader in (film_planes._native, None):
+            with patch.object(film_planes, "_native", loader):
+                for bits in range(1, 8):
+                    indices = {i for i in range(3) if bits & (1 << i)}
+                    result = unpack(raw, 7, 13, 12, iter(indices))
+                    self.assertEqual(set(result), indices)
+                    for i in indices:
+                        np.testing.assert_array_equal(result[i], raw[::-1, :, i] / 12)
+                for invalid in ([], [-1], [0, 3]):
+                    with self.assertRaises(ValueError):
+                        unpack(raw, 7, 13, 12, invalid)
+
     def test_empty_bad_spp_nonfinite_and_wrong_size(self):
         raw = np.zeros((8, 2, 3, 4), "<f4")
         for spp, unused in [(1, 0), (0, 1), (1, np.inf), (1, np.nan)]:

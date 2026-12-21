@@ -33,7 +33,8 @@ def open_film(path, width, height):
 
 def unpack(source, width, height, samples, channels):
     """Flip in place in the destination coordinate system. No bpy calls here."""
-    if samples < 1 or set(channels) not in ({0}, {0, 1, 2}):
+    channels = set(channels)
+    if not np.isfinite(samples) or samples < 1 or not channels or not channels <= {0, 1, 2}:
         raise ValueError("invalid native film configuration")
     raw = np.ndarray((height, width, 3, 4), dtype="<f4", buffer=source)
     planes = {i: np.empty((height, width, 4), np.float32) for i in channels}
@@ -59,7 +60,7 @@ def unpack(source, width, height, samples, channels):
             raise ValueError("nonfinite native passes")
         for j, plane in planes.items():
             np.divide(rows[::-1, :, j], scale, out=plane[height - y1 : height - y0])
-        return planes[0][height - y1 : height - y0, :, :3].max()
+        return rows[:, :, 0, :3].max()
 
     stride = max(1, (height + 7) // 8)
     spans = [(i, min(height, i + stride)) for i in range(0, height, stride)]
