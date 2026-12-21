@@ -151,7 +151,11 @@ fn load(out: &Path, spec: &Value) -> Scene {
         let mut attr_start = 0u32;
         if attribute {
             assert!(left < (1 << 24) / 3, "inexact node corner index");
-            assert_ne!(block.get(2).and_then(Value::as_bool), Some(true), "overlay and node corner conflict");
+            assert_ne!(
+                block.get(2).and_then(Value::as_bool),
+                Some(true),
+                "overlay and node corner conflict"
+            );
         }
         while left > 0 {
             let n = left.min(65536) as usize;
@@ -272,8 +276,12 @@ fn main() {
     let start = Instant::now();
     let scene = load(out, &spec);
     let path_limits = json!([
-        spec["bounces"], spec["limits"]["bounces"][1], spec["limits"]["bounces"][0],
-        spec["limits"]["bounces"][2], scene.environment.volume_bounces, spec["limits"]["transparent_bounces"]
+        spec["bounces"],
+        spec["limits"]["bounces"][1],
+        spec["limits"]["bounces"][0],
+        spec["limits"]["bounces"][2],
+        scene.environment.volume_bounces,
+        spec["limits"]["transparent_bounces"]
     ]);
     let frame = EvaluatedFrame::default();
     let opts = PathTraceOptions {

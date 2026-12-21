@@ -485,11 +485,7 @@ impl<'a> PreparedMetalStill<'a> {
     }
 
     /// Attach validated Blender surface programs to a prepared production still.
-    pub fn with_material_nodes(
-        mut self,
-        root: &std::path::Path,
-        snapshot: &serde_json::Value,
-    ) -> Result<Self, String> {
+    pub fn with_material_nodes(mut self, root: &std::path::Path, snapshot: &serde_json::Value) -> Result<Self, String> {
         // The node exporter always writes both resource counts. A folded
         // graph still uses the exporter's light proposal, without a UV atlas.
         let descriptions = &snapshot["materials"];
@@ -699,10 +695,7 @@ impl<'a> PreparedMetalStill<'a> {
     }
 
     /// Constant Mix Shader with a second Fresnel-modulated dielectric.
-    pub fn with_dielectric_pairs(
-        self,
-        pairs: &std::collections::BTreeMap<String, [f32; 14]>,
-    ) -> Result<Self, String> {
+    pub fn with_dielectric_pairs(self, pairs: &std::collections::BTreeMap<String, [f32; 14]>) -> Result<Self, String> {
         let values = pairs
             .iter()
             .map(|(name, input)| {
@@ -1338,8 +1331,14 @@ mod tests {
         assert!(lamp(Some(0)) < 5);
         assert!(lamp(Some(1)) > 30);
         assert_eq!(lamp(None), lamp(Some(1)));
-        let direct_only = PathTraceOptions { max_bounces: 0, ..opts.clone() };
-        let profile = AreaProfile { no_shadow: true, ..Default::default() };
+        let direct_only = PathTraceOptions {
+            max_bounces: 0,
+            ..opts.clone()
+        };
+        let profile = AreaProfile {
+            no_shadow: true,
+            ..Default::default()
+        };
         let mut direct = PreparedMetalStill::new(&through, &ev, &direct_only, [0.; 2], 0., &[profile])
             .unwrap()
             .with_limits(limits, &Default::default())
@@ -1357,7 +1356,11 @@ mod tests {
         };
         disk.lights[0].energy = 8.;
         let disk_image = |max_bounces, no_mis| {
-            let profile = AreaProfile { max_bounces, no_mis, ..Default::default() };
+            let profile = AreaProfile {
+                max_bounces,
+                no_mis,
+                ..Default::default()
+            };
             PreparedMetalStill::new(&disk, &ev, &opts, [0.; 2], 0., &[profile])
                 .unwrap()
                 .with_limits(limits, &Default::default())

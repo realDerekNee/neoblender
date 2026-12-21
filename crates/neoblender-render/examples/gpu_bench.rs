@@ -42,8 +42,7 @@ fn main() {
     // The benchmark DSL carries geometry. Attach the original .blend
     // integrator settings separately, including explicit zero limits.
     if let Ok(raw) = std::env::var("NB_BENCH_CYCLES") {
-        let cycles: neoblender_ir::CyclesSettings = serde_json::from_str(&raw)
-            .expect("expected Cycles settings JSON");
+        let cycles: neoblender_ir::CyclesSettings = serde_json::from_str(&raw).expect("expected Cycles settings JSON");
         session.scene.cycles = Some(cycles);
         eprintln!("bench-cycles: {}", serde_json::to_string(&cycles).unwrap());
     }
@@ -113,7 +112,10 @@ fn main() {
                     assert_eq!(rgb.len(), w as usize * h as usize);
                     let bytes: Vec<u8> = rgb.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
                     std::fs::write(out.join(format!("{stem}_{spp}spp.f32")), bytes).unwrap();
-                    eprintln!("BENCH_HOT {}", serde_json::json!({"ms":times,"trace":trace,"denoise":den,"seed":seed,"cap":spp}));
+                    eprintln!(
+                        "BENCH_HOT {}",
+                        serde_json::json!({"ms":times,"trace":trace,"denoise":den,"seed":seed,"cap":spp})
+                    );
                 }
                 let st = stats.unwrap();
                 let png = out.join(format!("{stem}_{spp}spp.png"));

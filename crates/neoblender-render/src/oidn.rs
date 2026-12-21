@@ -940,7 +940,9 @@ pub(crate) fn denoise_scaled(
                     };
                 }
                 if quality && policy == OidnDevice::PreferMetalPacked {
-                    if let Some(plan) = full_joint(gpu_key, policy, neoblender_ir::envvar::var("CORE_NET").ok().as_deref()) {
+                    if let Some(plan) =
+                        full_joint(gpu_key, policy, neoblender_ir::envvar::var("CORE_NET").ok().as_deref())
+                    {
                         let mut alb = albedo?.to_vec();
                         let mut nrm = normal?.to_vec();
                         still_band::joint(w, &mut alb, &mut nrm, 16.);

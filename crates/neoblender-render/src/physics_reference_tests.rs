@@ -238,7 +238,11 @@ fn physics_rough_glass_splits_recovered_power() {
         assert!(l.kind == LobeKind::Glass);
         // Reverse both directions and the surface normal. For radiance
         // transport reciprocity includes a factor eta^2 on transmission.
-        let back = Lobe { eta: 1. / eta, n: neg(l.n), ..l };
+        let back = Lobe {
+            eta: 1. / eta,
+            n: neg(l.n),
+            ..l
+        };
         let mut traversed = 0;
         for i in 1..=1024 {
             let wo = neg(direction(radical_inverse(i, 2), 2. * PI * radical_inverse(i, 3)));
@@ -248,8 +252,10 @@ fn physics_rough_glass_splits_recovered_power() {
                 let x = x / -wo[2];
                 let y = y * eta * eta / wi[2];
                 assert!(x.is_finite() && y.is_finite());
-                if x > 0. { traversed += 1; }
-                assert!((x-y).abs() < 0.001 * x.max(y) + 1e-5, "{x} vs {y}");
+                if x > 0. {
+                    traversed += 1;
+                }
+                assert!((x - y).abs() < 0.001 * x.max(y) + 1e-5, "{x} vs {y}");
             }
         }
         assert!(traversed > 32);
@@ -265,7 +271,13 @@ fn physics_two_sided_rough_glass_power() {
     let mut worst = 0_f64;
     for eta in [1.17, 1.5, 2.] {
         for roughness in [0.78, 0.94] {
-            let m = Material { ior: eta, base_color: [1.; 3], transmission: 1., roughness, ..Default::default() };
+            let m = Material {
+                ior: eta,
+                base_color: [1.; 3],
+                transmission: 1.,
+                roughness,
+                ..Default::default()
+            };
             for mu in [0.25, 0.71, 1.] {
                 let wi = direction(mu, 0.);
                 let c = closure(&m, wi);
@@ -275,10 +287,14 @@ fn physics_two_sided_rough_glass_power() {
                     let u = [2, 3, 5, 7].map(|b| radical_inverse(i, b));
                     if let Some((_, value, pdf, label)) = sample_closure(&c, wi, u, None) {
                         let v = f64::from(avg(value) / pdf) / f64::from(N);
-                        if label == Label::Transmit { t += v; } else { r += v; }
+                        if label == Label::Transmit {
+                            t += v;
+                        } else {
+                            r += v;
+                        }
                     }
                 }
-                worst = worst.max((r+t-1.).abs());
+                worst = worst.max((r + t - 1.).abs());
                 println!("glass r={roughness} eta={eta} mu={mu} R={r:.6} T={t:.6}");
                 if eta == 1.5 && roughness == 0.94 && mu == 1. {
                     // Independent normal-incidence, projected-solid-angle
@@ -295,22 +311,28 @@ fn physics_two_sided_rough_glass_power() {
 #[ignore = "NB_PHYSICS_REFERENCE=1"]
 fn physics_delta_glass_has_mass_and_no_continuous_density() {
     assert!(physics_reference());
-    let mat = Material { base_color: [1.; 3], transmission: 1., roughness: 0., ior: 1.5, ..Default::default() };
+    let mat = Material {
+        base_color: [1.; 3],
+        transmission: 1.,
+        roughness: 0.,
+        ior: 1.5,
+        ..Default::default()
+    };
     let wi = direction(0.8, 0.);
     let c = closure(&mat, wi);
     let (fr, ct) = fresnel_dielectric(wi[2], 1.5);
-    for (p, label, z, mass) in [(0.,Label::Mirror,0.8,fr), (0.9,Label::Refract,-ct,1.-fr)] {
-        let (wo, f, pdf, kind) = sample_closure(&c, wi, [0.,0.3,0.7,p], None).unwrap();
+    for (p, label, z, mass) in [(0., Label::Mirror, 0.8, fr), (0.9, Label::Refract, -ct, 1. - fr)] {
+        let (wo, f, pdf, kind) = sample_closure(&c, wi, [0., 0.3, 0.7, p], None).unwrap();
         assert!(kind == label);
-        assert!((pdf-mass).abs() < 1e-6);
-        assert!((wo[2]-z).abs() < 1e-6);
-        assert!((avg(f)/pdf - 1.).abs() < 1e-6);
-        assert_eq!(eval_closure(&c, wi, wo), ([0.;3], 0.));
+        assert!((pdf - mass).abs() < 1e-6);
+        assert!((wo[2] - z).abs() < 1e-6);
+        assert!((avg(f) / pdf - 1.).abs() < 1e-6);
+        assert_eq!(eval_closure(&c, wi, wo), ([0.; 3], 0.));
     }
     let mut internal = c;
     internal.lobes[0].eta = 1. / 1.5;
-    let (wo, _, pdf, kind) = sample_closure(&internal, direction(0.1, 0.), [0.99;4], None).unwrap();
-    assert!(kind==Label::Mirror && wo[2]>0. && pdf==1.);
+    let (wo, _, pdf, kind) = sample_closure(&internal, direction(0.1, 0.), [0.99; 4], None).unwrap();
+    assert!(kind == Label::Mirror && wo[2] > 0. && pdf == 1.);
 }
 
 #[test]
@@ -345,23 +367,28 @@ fn physics_conductor_spectral_balance() {
     let mut worst = 0_f32;
     for roughness in [0.46, 0.78, 0.94, 1.] {
         let m = Material {
-            base_color: [0.22,0.42,0.71], roughness, metallic: 1., ..Default::default()
+            base_color: [0.22, 0.42, 0.71],
+            roughness,
+            metallic: 1.,
+            ..Default::default()
         };
-        for mu in [0.2,0.7,1.] {
+        for mu in [0.2, 0.7, 1.] {
             let wi = direction(mu, 0.);
             let c = closure(&m, wi);
             let l = c.lobes[0];
-            let fss = m.base_color.map(|v| v+(1.-v)/21.);
+            let fss = m.base_color.map(|v| v + (1. - v) / 21.);
             let goal = energy_multiplier(l.alpha, mu, fss);
-            let mut raw = [0_f64;3];
-            let mut balanced = [0_f64;3];
+            let mut raw = [0_f64; 3];
+            let mut balanced = [0_f64; 3];
             const N: u32 = 32768;
             for i in 1..=N {
-                let h = sample_vndf(wi, l.alpha, radical_inverse(i,2), radical_inverse(i,3));
-                let wo = sub(scale(h, 2.*dot(wi,h)), wi);
-                if wo[2] <= 0. { continue; }
-                let (f, pdf) = eval_lobe(&l,wi,wo,false);
-                let (g, _) = compensated_lobe(&c,&l,wi,wo,false);
+                let h = sample_vndf(wi, l.alpha, radical_inverse(i, 2), radical_inverse(i, 3));
+                let wo = sub(scale(h, 2. * dot(wi, h)), wi);
+                if wo[2] <= 0. {
+                    continue;
+                }
+                let (f, pdf) = eval_lobe(&l, wi, wo, false);
+                let (g, _) = compensated_lobe(&c, &l, wi, wo, false);
                 for k in 0..3 {
                     raw[k] += (f[k] / pdf) as f64;
                     balanced[k] += (g[k] / pdf) as f64;

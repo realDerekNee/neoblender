@@ -394,7 +394,10 @@ fn history_budget(spp: u32, base_override: Option<u32>) -> (u32, u32, u32) {
 #[cfg(test)]
 fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bool) -> usize {
     let transport = crate::pathtracer::transport::Transport {
-        diffuse: 4, glossy: 4, transparent: 8, ..Default::default()
+        diffuse: 4,
+        glossy: 4,
+        transparent: 8,
+        ..Default::default()
     };
     transport.steps(max_bounce, alpha, transmission, physics)
 }
@@ -887,7 +890,10 @@ fn interfaces<'a>(ctx: &'a Ctx<'_>) -> Option<&'a neoblender_ir::Interfaces> {
 }
 // A 3D texture reuses the grid's native unorm bytes. Hardware trilinear
 // filtering keeps the number of quadrature points and their positions.
-fn density_texture(dev: &ProtocolObject<dyn MTLDevice>, data: &[u8]) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+fn density_texture(
+    dev: &ProtocolObject<dyn MTLDevice>,
+    data: &[u8],
+) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
     let [width, height, depth] = neoblender_ir::FOG_GRID;
     assert_eq!(data.len(), width * height * depth);
     let desc = MTLTextureDescriptor::new();
@@ -911,7 +917,12 @@ fn density_texture(dev: &ProtocolObject<dyn MTLDevice>, data: &[u8]) -> Option<R
     // replaceRegion copies all bytes before returning.
     unsafe {
         image.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
-            region, 0, 0, NonNull::from(&data[0]).cast(), width, width * height,
+            region,
+            0,
+            0,
+            NonNull::from(&data[0]).cast(),
+            width,
+            width * height,
         );
     }
     Some(image)
@@ -1726,21 +1737,31 @@ impl Gpu {
             self.dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
                 .map_err(|e| format!("Metal graph compile: {}", e.localizedDescription()))
         }).as_ref().map_err(Clone::clone)?;
-        let key = flags.iter().enumerate().fold(0usize, |k, (i, &b)| k | ((b as usize) << i));
-        let psos = self.node_psos.get_or_init(|| (0..512).map(|_| OnceLock::new()).collect());
-        psos[key].get_or_init(|| {
-            let fc = MTLFunctionConstantValues::new();
-            unsafe {
-                for (i, value) in flags.iter().chain([false].iter()).enumerate() {
-                    fc.setConstantValue_type_atIndex(NonNull::from(value).cast(), MTLDataType::Bool, i);
+        let key = flags
+            .iter()
+            .enumerate()
+            .fold(0usize, |k, (i, &b)| k | ((b as usize) << i));
+        let psos = self
+            .node_psos
+            .get_or_init(|| (0..512).map(|_| OnceLock::new()).collect());
+        psos[key]
+            .get_or_init(|| {
+                let fc = MTLFunctionConstantValues::new();
+                unsafe {
+                    for (i, value) in flags.iter().chain([false].iter()).enumerate() {
+                        fc.setConstantValue_type_atIndex(NonNull::from(value).cast(), MTLDataType::Bool, i);
+                    }
+                    fc.setConstantValue_type_atIndex(NonNull::from(&0u32).cast(), MTLDataType::UInt, 10);
                 }
-                fc.setConstantValue_type_atIndex(NonNull::from(&0u32).cast(), MTLDataType::UInt, 10);
-            }
-            let f = lib.newFunctionWithName_constantValues_error(&NSString::from_str("render"), &fc)
-                .map_err(|e| format!("Metal graph specialization: {}", e.localizedDescription()))?;
-            self.dev.newComputePipelineStateWithFunction_error(&f)
-                .map_err(|e| format!("Metal graph pipeline: {}", e.localizedDescription()))
-        }).as_deref().map_err(Clone::clone)
+                let f = lib
+                    .newFunctionWithName_constantValues_error(&NSString::from_str("render"), &fc)
+                    .map_err(|e| format!("Metal graph specialization: {}", e.localizedDescription()))?;
+                self.dev
+                    .newComputePipelineStateWithFunction_error(&f)
+                    .map_err(|e| format!("Metal graph pipeline: {}", e.localizedDescription()))
+            })
+            .as_deref()
+            .map_err(Clone::clone)
     }
     fn make_spec_pso_features(
         &self,
@@ -2057,7 +2078,10 @@ impl Gpu {
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
-            | (((((shade.cache_group() << 2) | fog_mode as usize) << 2) | ((mesh_volume as usize) << 1) | transport as usize) << 6);
+            | (((((shade.cache_group() << 2) | fog_mode as usize) << 2)
+                | ((mesh_volume as usize) << 1)
+                | transport as usize)
+                << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -2217,7 +2241,10 @@ fn init() -> Result<Gpu, String> {
     }
     let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
     let stage = std::env::var("NB_STILL_STAGE_PROBE").ok();
-    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
+    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none())
+        .then(|| load_precompiled_library(&dev))
+        .flatten()
+    {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -2230,12 +2257,20 @@ fn init() -> Result<Gpu, String> {
         // A scene's pinned clamp / glossy filter values (render_settings) replace the shader's built-in constants.
         let pinned = format!(
             "{}{}",
-            neoblender_ir::envvar::var_os("CLAMP_VALUE")
-                .map_or(String::new(), |_| format!("#define NB_CLAMP_VALUE {:?}f\n", crate::pathtracer::clamp_value())),
-            neoblender_ir::envvar::var_os("FILTER_VALUE")
-                .map_or(String::new(), |_| format!("#define NB_FILTER_VALUE {:?}f\n", crate::pathtracer::filter_value())),
+            neoblender_ir::envvar::var_os("CLAMP_VALUE").map_or(String::new(), |_| format!(
+                "#define NB_CLAMP_VALUE {:?}f\n",
+                crate::pathtracer::clamp_value()
+            )),
+            neoblender_ir::envvar::var_os("FILTER_VALUE").map_or(String::new(), |_| format!(
+                "#define NB_FILTER_VALUE {:?}f\n",
+                crate::pathtracer::filter_value()
+            )),
         );
-        let pinned = if crate::pathtracer::source().is_some() { String::new() } else { pinned };
+        let pinned = if crate::pathtracer::source().is_some() {
+            String::new()
+        } else {
+            pinned
+        };
         let mut src = format!(
             "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
@@ -2352,7 +2387,9 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..(WF_VARIANTS * 4 * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..(WF_VARIANTS * 4 * if inline_mode() == 0 { 1 } else { 2 }))
+            .map(|_| OnceLock::new())
+            .collect(),
         tab,
         sobol,
         ftab,
@@ -2931,7 +2968,13 @@ fn inline_opaque_cache_disjoint() {
             for k in 0..=2 * MAX_RECT_ENTRIES {
                 let projected = k > MAX_RECT_ENTRIES;
                 let rect_entries = if projected { k - MAX_RECT_ENTRIES } else { k };
-                let spec = ShadeSpec { inline_rays, fixed_lobes, rect_entries, projected, animation_lights: 0 };
+                let spec = ShadeSpec {
+                    inline_rays,
+                    fixed_lobes,
+                    rect_entries,
+                    projected,
+                    animation_lights: 0,
+                };
                 assert_eq!(spec.cache_group() / stride, usize::from(inline_rays));
                 assert!(slots.insert(spec.cache_group()));
             }
@@ -2980,7 +3023,7 @@ fn direction_records(mats: &[MatG], conductors: bool) -> Option<Vec<MatG>> {
             && m.base[..3].iter().all(|x| (0.0..=1.).contains(x))
         {
             let data = out.get_or_insert_with(|| mats.to_vec());
-            data[i].pa = (data.len()-i) as f32;
+            data[i].pa = (data.len() - i) as f32;
             data[i].flags = 1 << 31;
             let sample = |k: usize| {
                 let x = (k.min(CURVE_LEN - 1) as f32) / (CURVE_LEN - 1) as f32;
@@ -3218,7 +3261,8 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         proc_: if mi.has_proc { proc_ } else { 0 },
         pscale,
         pa,
-        flags: (mi.bump.is_some() as u32) | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1)
+        flags: (mi.bump.is_some() as u32)
+            | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1)
             | ((m.ray_hidden & 31) << 24),
     }
 }
@@ -3807,7 +3851,9 @@ fn render_attempt(
             }
         }
     }
-    let explicit_nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty() || s.legacy_hair.is_some());
+    let explicit_nodes = still
+        .as_ref()
+        .is_some_and(|s| !s.nodes.is_empty() || s.legacy_hair.is_some());
     let mut strand_colors_start = 0u32;
     let mut objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     // Append two records after the existing transforms. They participate in
@@ -3831,8 +3877,7 @@ fn render_attempt(
             m.pscale = objinv.len() as f32;
             objinv.push(params);
         }
-        for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs, metal]) in
-            &state.pairs
+        for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs, metal]) in &state.pairs
         {
             let m = &mut mats[index];
             if m.flags & (1 | 64 | 256 | 512 | 1024 | 4096 | 16384) != 0
@@ -3922,15 +3967,16 @@ fn render_attempt(
     }
     // A legacy production snapshot can also contain integrated-only flags.
     // Only opt into the folded-graph sampler for a compatible node export.
-    let nodes = explicit_nodes || still.as_ref().is_some_and(|state| {
-        state.graph_export
-            && state.heights.is_empty()
-            && ctx.fog_box.is_none()
-            && state.no_shadow.is_empty()
-            && state.strand_colors.is_empty()
-            && !state.curves.as_ref().is_some_and(|c| c.cubic)
-            && mats.iter().all(|m| m.flags & !(0xfff | CURVE_PARAMETERS) == 0)
-    });
+    let nodes = explicit_nodes
+        || still.as_ref().is_some_and(|state| {
+            state.graph_export
+                && state.heights.is_empty()
+                && ctx.fog_box.is_none()
+                && state.no_shadow.is_empty()
+                && state.strand_colors.is_empty()
+                && !state.curves.as_ref().is_some_and(|c| c.cubic)
+                && mats.iter().all(|m| m.flags & !(0xfff | CURVE_PARAMETERS) == 0)
+        });
     if let Some(state) = still.as_ref().filter(|_| nodes) {
         // The node-aware fused shader has its own high material flag bits.
         // Never reinterpret integrated-only programs or packed visibility.
@@ -3945,10 +3991,7 @@ fn render_attempt(
                 m.pscale = offset;
             }
         }
-        if ctx.fog_box.is_some()
-            || !state.no_shadow.is_empty()
-            || mats.iter().any(|m| m.flags & !0xfff != 0)
-        {
+        if ctx.fog_box.is_some() || !state.no_shadow.is_empty() || mats.iter().any(|m| m.flags & !0xfff != 0) {
             return Err("incompatible production features in a node scene".into());
         }
         let (align, atlas_start) = crate::material_nodes::atlas_layout(
@@ -4523,7 +4566,11 @@ fn render_attempt(
         && allow_mirror_connection(limits.map_or([0.; 2], |v| v.clamp), &lights[..source_count])
     {
         // A negative signed height distinguishes a plane from a glass cone.
-        if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
+        if ls.mirror_plane[3] > 0. {
+            ls.mirror_plane.map(|x| -x)
+        } else {
+            ls.mirror_plane
+        }
     } else if crate::pathtracer::physics_reference() {
         [0.; 4]
     } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
@@ -4743,11 +4790,9 @@ fn render_attempt(
     let fog_pilot = use_wf
         && !has_transmission
         && ctx.volume_bounces == 0
-        && ctx
-            .fog_box
-            .as_ref()
-            .is_some_and(|b| b.liquid.is_none()
-                && (b.smoke_scale == 0. || (params.single_fog_mode() == 2 && spp <= 256)));
+        && ctx.fog_box.as_ref().is_some_and(|b| {
+            b.liquid.is_none() && (b.smoke_scale == 0. || (params.single_fog_mode() == 2 && spp <= 256))
+        });
     let liquid_pilot = use_wf
         && has_transmission
         && ctx
@@ -4791,10 +4836,11 @@ fn render_attempt(
     // the photon map has no representation for per-event clamping. Keep
     // authored caustic exclusions and filters on the general wavefront.
     let authored = params.transport.directional != 0;
-    let sharp_transport = !authored || (params.transport.caustics == 3
-        && params.transport.inv_blur == 0.
-        && params.transport.direct == 0.
-        && params.transport.indirect == 0.);
+    let sharp_transport = !authored
+        || (params.transport.caustics == 3
+            && params.transport.inv_blur == 0.
+            && params.transport.direct == 0.
+            && params.transport.indirect == 0.);
     let studio_scene = core
         && sharp_transport
         && use_wf
@@ -4840,7 +4886,9 @@ fn render_attempt(
                 _ => false,
             };
     let early = if core
-        && use_wf && !caustic && !studio_scene
+        && use_wf
+        && !caustic
+        && !studio_scene
         && !raster
         && !has_volume
         && !has_transparent
@@ -4895,7 +4943,9 @@ fn render_attempt(
     };
     // Broad transitions cost less than the specular peaks within them.
     let edge_samples = if liquid_pilot { 320 } else { 896 };
-    if rim || (liquid_pilot && prefix.is_some()) { params.replay_stride_minus_one |= 2; }
+    if rim || (liquid_pilot && prefix.is_some()) {
+        params.replay_stride_minus_one |= 2;
+    }
     let refinement =
         |key| crate::metal_still::refine_stop(prefix, spp, use_wf, neoblender_ir::envvar::var(key).ok().as_deref());
     let refine = refinement("CORE_REFINE").map(|regular| {
@@ -4988,8 +5038,18 @@ fn render_attempt(
                 done >= 16 && done.is_power_of_two()
             } else {
                 prefix.map_or_else(
-                    || (neighbor && done == 1) || first.is_some_and(|n| done >= n && matches!(done, 4 | 8)) || adaptive.is_some_and(|a| a.is_check(done)),
-                    |n| n == done || done == receiver || (rim && done == edge_samples) || Some(done) == refine || Some(done) == surround,
+                    || {
+                        (neighbor && done == 1)
+                            || first.is_some_and(|n| done >= n && matches!(done, 4 | 8))
+                            || adaptive.is_some_and(|a| a.is_check(done))
+                    },
+                    |n| {
+                        n == done
+                            || done == receiver
+                            || (rim && done == edge_samples)
+                            || Some(done) == refine
+                            || Some(done) == surround
+                    },
                 )
             }
     };
@@ -5372,11 +5432,12 @@ fn render_attempt(
                 params.aperture
             );
             Some(
-                STUDIO[11 * usize::from(authored) + if mirror {
-                    10
-                } else {
-                    usize::from(directions) + 2 * (usize::from(curves.is_some()) + class)
-                }]
+                STUDIO[11 * usize::from(authored)
+                    + if mirror {
+                        10
+                    } else {
+                        usize::from(directions) + 2 * (usize::from(curves.is_some()) + class)
+                    }]
                 .get_or_init(|| {
                     g.make_spec_pso_features(
                         "studio_eye",
@@ -5457,12 +5518,7 @@ fn render_attempt(
         }
         let mut shade = ShadeSpec::for_still(
             // Caustic proposal and delta helpers address packed slot zero.
-            core && !ctx.delta_glass
-                && !train
-                && !studio
-                && transport.is_none()
-                && fixed
-                && ordinary_lobes(&mats),
+            core && !ctx.delta_glass && !train && !studio && transport.is_none() && fixed && ordinary_lobes(&mats),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
                 Ok("1" | "2") if core && di == 0 => 1,
@@ -5577,9 +5633,18 @@ fn render_attempt(
         let history_stop = prefix.unwrap_or(128).min(128);
         let pilot = crate::pathtracer::volume_pilot_samples(params.medium.liquid_offset != 0).min(history_stop);
         let update_flight = if !crate::pathtracer::physics_unclamped() && flight_history.is_some() {
-            Some(wfc.ok_or("flight guide requires wavefront pipelines")?.flight.get_or_init(|| Ok([
-                g.make_plain_pso("wf_flight_rows")?, g.make_plain_pso("wf_flight_columns")?,
-            ])).as_ref().map_err(|e| e.clone())?)
+            Some(
+                wfc.ok_or("flight guide requires wavefront pipelines")?
+                    .flight
+                    .get_or_init(|| {
+                        Ok([
+                            g.make_plain_pso("wf_flight_rows")?,
+                            g.make_plain_pso("wf_flight_columns")?,
+                        ])
+                    })
+                    .as_ref()
+                    .map_err(|e| e.clone())?,
+            )
         } else {
             None
         };
@@ -5750,7 +5815,9 @@ fn render_attempt(
             && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
         // The one-sample pilot is independent of the ordinary four-sample
         // split, and is allowed only on the exterior of the glass span.
-        let margin = glass_error && walk && first == Some(4)
+        let margin = glass_error
+            && walk
+            && first == Some(4)
             && neoblender_ir::envvar::var("CORE_GLASS_MARGIN").as_deref() == Ok("1");
         let next_stop = |start| if margin && start == 0 { 1 } else { next_stop(start) };
         let check_now = |done| (margin && done == 1) || check_now(done);
@@ -5943,8 +6010,16 @@ fn render_attempt(
             let params_ptr = NonNull::new(&params as *const Params as *mut c_void).unwrap();
             let params_len = std::mem::size_of::<Params>();
 
-            let strip = MTLSize { width: 64, height: 1, depth: 1 };
-            let tg8 = MTLSize { width: 8, height: 8, depth: 1 };
+            let strip = MTLSize {
+                width: 64,
+                height: 1,
+                depth: 1,
+            };
+            let tg8 = MTLSize {
+                width: 8,
+                height: 8,
+                depth: 1,
+            };
             // The studio walk generates its own camera ray. Its only
             // persistent per-path record is the ordinary WfOut.
             if !studio {
@@ -6280,10 +6355,7 @@ fn render_attempt(
                 },
                 if coherent { strip } else { tg8 },
             );
-            if (pilot..=history_stop).contains(&s0)
-                && (s0.is_power_of_two() || s0 == history_stop)
-                && s0 < spp
-            {
+            if (pilot..=history_stop).contains(&s0) && (s0.is_power_of_two() || s0 == history_stop) && s0 < spp {
                 if let Some(passes) = update_flight {
                     for pass in passes {
                         enc.setComputePipelineState(pass);
@@ -6292,8 +6364,16 @@ fn render_attempt(
                             enc.setBuffer_offset_atIndex(flight_history.as_deref(), 0, 1);
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
-                            MTLSize { width: w as usize, height: h as usize, depth: 1 },
-                            MTLSize { width: 8, height: 8, depth: 1 },
+                            MTLSize {
+                                width: w as usize,
+                                height: h as usize,
+                                depth: 1,
+                            },
+                            MTLSize {
+                                width: 8,
+                                height: 8,
+                                depth: 1,
+                            },
                         );
                     }
                 }
@@ -6306,7 +6386,10 @@ fn render_attempt(
                 // after that resolve, then publish the next list.
                 let mut p = params;
                 p.replay_offset = 0;
-                adaptive_gpu.as_ref().unwrap().encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
+                adaptive_gpu
+                    .as_ref()
+                    .unwrap()
+                    .encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
                 joined += 1;
             }
             let timed = serial_tiles.then(|| cb.clone());
@@ -6372,7 +6455,9 @@ fn render_attempt(
                     gpu.active_count(&params)?
                 } else {
                     let (cb, n) = gpu.check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
-                    if dbg && eye.is_some() { eye_checks.push(passes.commands.len()); }
+                    if dbg && eye.is_some() {
+                        eye_checks.push(passes.commands.len());
+                    }
                     passes.submitted(cb)?;
                     if profile_passes {
                         pass_labels.push(0usize);
@@ -6708,7 +6793,12 @@ fn render_attempt(
         // the 16-byte fault counters was allocated and zeroed above.
         let shards = unsafe {
             std::slice::from_raw_parts(
-                controls.contents().as_ptr().cast::<u8>().add(offset + 16).cast::<[u32; HIST_WORDS]>(),
+                controls
+                    .contents()
+                    .as_ptr()
+                    .cast::<u8>()
+                    .add(offset + 16)
+                    .cast::<[u32; HIST_WORDS]>(),
                 HIST_SHARDS,
             )
         };
@@ -8194,8 +8284,7 @@ impl GpuAnimSession {
         // traversal bounds depend on this pose only, even on the last frame.
         // Retain both slots and their independent accumulation leases. Static
         // holds returned above and other scene types keep the periodic refit.
-        let do_rebuild = (self.has_transmission && self.has_transparent)
-            || self.refit_count % 24 == 0;
+        let do_rebuild = (self.has_transmission && self.has_transparent) || self.refit_count % 24 == 0;
         let cb = self.g.queue.commandBuffer().ok_or("command buffer")?;
         let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
         for g_idx in 0..2 {
@@ -8341,12 +8430,17 @@ impl GpuAnimSession {
             replay_stride_minus_one: 0,
             replay_offset: 0,
             glass_guide: if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf())
-            && self.mirror_plane[..3].iter().any(|&x| x != 0.) {
-            // A negative signed height distinguishes a plane from a glass cone.
-            if self.mirror_plane[3] > 0. { self.mirror_plane.map(|x| -x) } else { self.mirror_plane }
-        } else if crate::pathtracer::physics_reference() {
-            [0.; 4]
-        } else {
+                && self.mirror_plane[..3].iter().any(|&x| x != 0.)
+            {
+                // A negative signed height distinguishes a plane from a glass cone.
+                if self.mirror_plane[3] > 0. {
+                    self.mirror_plane.map(|x| -x)
+                } else {
+                    self.mirror_plane
+                }
+            } else if crate::pathtracer::physics_reference() {
+                [0.; 4]
+            } else {
                 [0.; 4]
             },
         }
@@ -8385,8 +8479,8 @@ impl GpuAnimSession {
         let npx = (w as usize) * (h as usize);
         let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
         let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
-        let has_volume = self.medium.liquid[1][3] > 0.
-            || (self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0));
+        let has_volume =
+            self.medium.liquid[1][3] > 0. || (self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0));
         let use_wf = self.texture_data.is_none()
             && (repair.is_some()
                 || match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
@@ -8567,7 +8661,14 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
-                ShadeSpec { animation_lights: if repair.is_some() { fixed_light_count(params.n_sel) } else { 0 }, ..Default::default() },
+                ShadeSpec {
+                    animation_lights: if repair.is_some() {
+                        fixed_light_count(params.n_sel)
+                    } else {
+                        0
+                    },
+                    ..Default::default()
+                },
                 false,
                 params.medium.liquid_offset != 0,
                 params.single_fog_mode(),
@@ -9795,7 +9896,8 @@ impl GpuAnimSession {
                     // SAFETY: all trace writers have completed and the lease
                     // covers four 32-bit components per film pixel.
                     let raw = unsafe { std::slice::from_raw_parts(buf.contents().as_ptr().cast::<u8>(), npx * 16) };
-                    let mut file = std::fs::File::create_new(dir.join(format!("{name}.f32"))).map_err(|e| e.to_string())?;
+                    let mut file =
+                        std::fs::File::create_new(dir.join(format!("{name}.f32"))).map_err(|e| e.to_string())?;
                     std::io::Write::write_all(&mut file, raw).map_err(|e| e.to_string())?;
                 }
             }
@@ -10324,7 +10426,13 @@ fn core_metal_focus_liquid_neighbors() {
             let mut mask = AdaptiveGpu::new(g, 17, true).unwrap();
             mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 17]).unwrap();
             let mut sums = [[0f32; 4]; 17];
-            let total = if strong { 800. } else if rim && rare { 4. * n } else { 3. * n };
+            let total = if strong {
+                800.
+            } else if rim && rare {
+                4. * n
+            } else {
+                3. * n
+            };
             sums[center] = [
                 total,
                 total,
@@ -10828,7 +10936,14 @@ fn core_metal_budget_masks() {
             let params = Params {
                 width: w as u32,
                 height: h as u32,
-                guide_mode: 0x1800 | if pilot && floor == 8 { 0x8080 } else if pilot { 0 } else { 0x8000 },
+                guide_mode: 0x1800
+                    | if pilot && floor == 8 {
+                        0x8080
+                    } else if pilot {
+                        0
+                    } else {
+                        0x8000
+                    },
                 adaptive_threshold: 0.25,
                 sample_count: samples,
                 adaptive_min_spp: 16,
@@ -10927,8 +11042,14 @@ fn core_metal_budget_masks() {
         // A hot centre cannot change its own target. A dark neighbourhood
         // needs a 64-sample prefix even when both halves are exactly zero.
         for (lum, second, expected, cap) in [
-            (0f32, 0f32, 64, 0), (8., 8., 16, 0), (8., 24., 32, 0), (8., 56., 64, 0),
-            (0., 0., 64, 32), (8., 8., 32, 32), (8., 24., 64, 48), (8., 56., 64, 48),
+            (0f32, 0f32, 64, 0),
+            (8., 8., 16, 0),
+            (8., 24., 32, 0),
+            (8., 56., 64, 0),
+            (0., 0., 64, 32),
+            (8., 8., 32, 32),
+            (8., 24., 64, 48),
+            (8., 56., 64, 48),
         ] {
             let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
             mask.glass_error = true;
@@ -10961,24 +11082,28 @@ fn core_metal_budget_masks() {
             mask.glass_error = true;
             mask.terminal_budget = 32;
             let params = Params {
-                width: w as u32, height: w as u32, guide_mode: 0x9880,
-                adaptive_threshold: 0.1, sample_start: 16, sample_count: 16,
+                width: w as u32,
+                height: w as u32,
+                guide_mode: 0x9880,
+                adaptive_threshold: 0.1,
+                sample_start: 16,
+                sample_count: 16,
                 ..Default::default()
             };
-            let mut rgb = vec![[0f32;4];n];
-            rgb[n/2][0]=128.;
-            let c=buf_with(&g.dev, &rgb).unwrap();
-            let aux=buf_with(&g.dev, &vec![[0f32,0.,0.,32.];n]).unwrap();
-            let mut guides=vec![[0f32;4];n];
-            guides[n/2+2][0]=32.;
-            let normals=buf_with(&g.dev,&guides).unwrap();
-            let mut half=vec![[0f32;4];n];
-            half[n/2-1][3]=if mixed {1.} else {0.};
-            mask.half_sum=buf_with(&g.dev,&half).unwrap();
-            crate::metal_still::run(true,0,|a|mask.check(g,&params,&c,&aux,&normals,a)).unwrap();
-            let tags=unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), n) };
-            assert_eq!(tags[n/2],u32::from(mixed));
-            assert_eq!(tags[n/2+1],1);
+            let mut rgb = vec![[0f32; 4]; n];
+            rgb[n / 2][0] = 128.;
+            let c = buf_with(&g.dev, &rgb).unwrap();
+            let aux = buf_with(&g.dev, &vec![[0f32, 0., 0., 32.]; n]).unwrap();
+            let mut guides = vec![[0f32; 4]; n];
+            guides[n / 2 + 2][0] = 32.;
+            let normals = buf_with(&g.dev, &guides).unwrap();
+            let mut half = vec![[0f32; 4]; n];
+            half[n / 2 - 1][3] = if mixed { 1. } else { 0. };
+            mask.half_sum = buf_with(&g.dev, &half).unwrap();
+            crate::metal_still::run(true, 0, |a| mask.check(g, &params, &c, &aux, &normals, a)).unwrap();
+            let tags = unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), n) };
+            assert_eq!(tags[n / 2], u32::from(mixed));
+            assert_eq!(tags[n / 2 + 1], 1);
         }
         // Projected interval [25,61] plus eight pixels on either side.
         assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);

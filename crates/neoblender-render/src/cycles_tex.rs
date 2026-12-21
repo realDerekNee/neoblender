@@ -509,7 +509,10 @@ mod tests {
 
     #[test]
     fn grain_keeps_the_mean_colour_and_spans_the_amount() {
-        let proc = ProceduralTex::Grain { scale: 3000.0, amount: 0.08 };
+        let proc = ProceduralTex::Grain {
+            scale: 3000.0,
+            amount: 0.08,
+        };
         let base = [0.4f32, 0.5, 0.6];
         let (mut sum, mut lo, mut hi) = (0.0f64, f32::MAX, f32::MIN);
         let n = 20_000;

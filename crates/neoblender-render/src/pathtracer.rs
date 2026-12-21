@@ -15,7 +15,7 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{eval_height, material_bump, graph_from_fac, noise_graph_fac, noise_graph_roughness};
+use crate::cycles_tex::{eval_height, graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
@@ -102,13 +102,23 @@ pub fn apply_render_settings(_scene: &Scene) {}
 /// Indirect clamp value: the scene's (`apply_render_settings`) or the built-in 30.
 pub(crate) fn clamp_value() -> f32 {
     static OPT: OnceLock<f32> = OnceLock::new();
-    *OPT.get_or_init(|| neoblender_ir::envvar::var("CLAMP_VALUE").ok().and_then(|v| v.parse().ok()).unwrap_or(30.))
+    *OPT.get_or_init(|| {
+        neoblender_ir::envvar::var("CLAMP_VALUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(30.)
+    })
 }
 
 /// Filter Glossy value: the scene's or the built-in 1.
 pub(crate) fn filter_value() -> f32 {
     static OPT: OnceLock<f32> = OnceLock::new();
-    *OPT.get_or_init(|| neoblender_ir::envvar::var("FILTER_VALUE").ok().and_then(|v| v.parse().ok()).unwrap_or(1.))
+    *OPT.get_or_init(|| {
+        neoblender_ir::envvar::var("FILTER_VALUE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1.)
+    })
 }
 
 pub(crate) fn physics_unclamped() -> bool {
@@ -1088,8 +1098,8 @@ fn build_light_table(
     // Prepared emission-map estimators use the same radiance-weighted
     // triangle table for forward draws, reverse MIS and portal mixtures.
     // Their sampling proxy is not a Cycles mesh-light distribution.
-    let flat_lights = transport::Transport::resolve(scene).flat_lights != 0
-        && (!sample_emission_maps || mesh.is_empty());
+    let flat_lights =
+        transport::Transport::resolve(scene).flat_lights != 0 && (!sample_emission_maps || mesh.is_empty());
     let mut emitted_power = 0.0f32;
     let mut mesh_weights = Vec::with_capacity(mesh.len());
     let mut acc = 0.0f32;
@@ -1184,8 +1194,13 @@ fn build_light_table(
             let m = &info.m;
             // A constant metal socket on a cutout, a transmission mix or
             // a texture-driven surface is not evidence of a planar mirror.
-            if m.metallic >= 1. && m.roughness == 0. && info.transparency == 0.
-                && m.transmission == 0. && info.maps.is_none() && !info.has_proc && info.bump.is_none()
+            if m.metallic >= 1.
+                && m.roughness == 0.
+                && info.transparency == 0.
+                && m.transmission == 0.
+                && info.maps.is_none()
+                && !info.has_proc
+                && info.bump.is_none()
             {
                 let a = cross(tri.e1, tri.e2);
                 let area2 = dot(a, a);
@@ -1862,7 +1877,9 @@ fn build_closure(
     blur: f32,
     tangent: Option<[f32; 3]>,
 ) -> Closure {
-    build_closure_for_ray(false, 3, mi, base, rough, metallic, emission, n, ng, wi, backfacing, blur, tangent)
+    build_closure_for_ray(
+        false, 3, mi, base, rough, metallic, emission, n, ng, wi, backfacing, blur, tangent,
+    )
 }
 
 fn build_closure_for_ray(
@@ -1883,7 +1900,9 @@ fn build_closure_for_ray(
     let reciprocal = reciprocal_bsdf() && !directional;
     let m = &mi.m;
     let t = tables();
-    let mut c = Closure { directional, caustics,
+    let mut c = Closure {
+        directional,
+        caustics,
         lobes: [EMPTY_LOBE; MAX_LOBES],
         n: 0,
         sw_sum: 0.0,
@@ -2219,7 +2238,11 @@ fn eval_lobe_for_ray(directional: bool, l: &Lobe, wi: [f32; 3], wo: [f32; 3], ge
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if !directional && (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+            if !directional
+                && (physics_reference() || reciprocal_bsdf())
+                && is_trans
+                && (chi * cho >= 0. || chi * dot(h, n) <= 0.)
+            {
                 return ([0.; 3], 0.);
             }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
@@ -2351,7 +2374,9 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
         return (0., 0.);
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
-        if l.eta == 1. { return (0., 0.); }
+        if l.eta == 1. {
+            return (0., 0.);
+        }
         return crate::microfacet::glass_reflection_loss(l.alpha, mu, l.eta);
     } else {
         tables().e(l.alpha, mu)
@@ -2372,7 +2397,9 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
         return ([0.; 3], 0.);
     }
     let (mut f, mut pdf) = eval_lobe_for_ray(c.directional, l, wi, wo, trans);
-    if c.directional { return (f, pdf); }
+    if c.directional {
+        return (f, pdf);
+    }
     if !reciprocal_bsdf() {
         return (f, pdf);
     }
@@ -2435,7 +2462,10 @@ fn eval_closure_masked(c: &Closure, wi: [f32; 3], wo: [f32; 3], hidden: u32) -> 
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
-    for l in c.lobes[..c.n].iter().filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0) {
+    for l in c.lobes[..c.n]
+        .iter()
+        .filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0)
+    {
         let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2457,7 +2487,9 @@ enum Label {
 fn physics_matched_glass_uses_discrete_mass() {
     let n = [0., 0., 1.];
     let wi = [0.6, 0., 0.8];
-    let mut c = Closure { directional: false, caustics: 3,
+    let mut c = Closure {
+        directional: false,
+        caustics: 3,
         lobes: [EMPTY_LOBE; MAX_LOBES],
         n: 0,
         ng: n,
@@ -2522,7 +2554,9 @@ fn sample_delta_glass(c: &Closure, wi: [f32; 3], u: f32) -> Option<([f32; 3], [f
 #[test]
 fn delta_glass_fresnel_mass_tir_and_tint() {
     let n = [0., 0., 1.];
-    let mut c = Closure { directional: false, caustics: 3,
+    let mut c = Closure {
+        directional: false,
+        caustics: 3,
         lobes: [EMPTY_LOBE; MAX_LOBES],
         n: 0,
         sw_sum: 0.,
@@ -2671,7 +2705,9 @@ fn sample_closure(
         return Some((wo, mul(l.weight, tint), l.sw / c.sw_sum, Label::Mirror));
     }
     if l.kind == LobeKind::Glass && l.eta == 1.0 {
-        if c.caustics & 2 == 0 { return None; }
+        if c.caustics & 2 == 0 {
+            return None;
+        }
         // Only the lobe-selection mass enters throughput. H = -(wi + wo)
         // would be zero, or dominated by normalization roundoff.
         return Some((
@@ -2702,7 +2738,9 @@ fn sample_closure(
                 label = Label::Refract;
             }
         }
-        if (dot(c.ng, wo) < 0.) != (label == Label::Refract) || mass <= 0. { return None; }
+        if (dot(c.ng, wo) < 0.) != (label == Label::Refract) || mass <= 0. {
+            return None;
+        }
         if l.kind == LobeKind::Glass && c.caustics & (if label == Label::Refract { 2 } else { 1 }) == 0 {
             return None;
         }
@@ -2716,7 +2754,9 @@ fn sample_closure(
     let mut u = u;
     let (loss, _) = if !c.directional && reciprocal_bsdf() {
         residual_energy(l, dot(l.n, wi).max(0.))
-    } else { (0., 0.) };
+    } else {
+        (0., 0.)
+    };
     let prob = loss.min(0.9);
     let (wo, label) = match l.kind {
         _ if u[1] < prob => {
@@ -3087,7 +3127,11 @@ fn add_path_contribution<const SPLIT: bool>(
     c: [f32; 3],
     bounce: i32,
 ) {
-    let bounce = if out.sharp_caustics && transport.directional == 0 { 0 } else { bounce };
+    let bounce = if out.sharp_caustics && transport.directional == 0 {
+        0
+    } else {
+        bounce
+    };
     add_clamped(transport, &mut out.l, c, bounce);
     if SPLIT {
         add_clamped(transport, &mut split.color[branch as usize], c, bounce);
@@ -3146,8 +3190,22 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     };
     let mut split = GlassSplitSample::default();
     add_path_contribution::<true>(Transport::default(), &mut out, Other, &mut split, [1.0, 2.0, 3.0], 0);
-    add_path_contribution::<true>(Transport::default(), &mut out, Reflection, &mut split, [20.0, 30.0, 40.0], 2);
-    add_path_contribution::<true>(Transport::default(), &mut out, Transmission, &mut split, [0.5, 1.0, 0.0], 1);
+    add_path_contribution::<true>(
+        Transport::default(),
+        &mut out,
+        Reflection,
+        &mut split,
+        [20.0, 30.0, 40.0],
+        2,
+    );
+    add_path_contribution::<true>(
+        Transport::default(),
+        &mut out,
+        Transmission,
+        &mut split,
+        [0.5, 1.0, 0.0],
+        1,
+    );
     let sum = add(add(split.color[0], split.color[1]), split.color[2]);
     for k in 0..3 {
         assert!((sum[k] - out.l[k]).abs() < 1e-6);
@@ -3168,9 +3226,9 @@ mod volume;
 #[cfg(target_os = "macos")]
 pub(crate) use volume::pilot_samples as volume_pilot_samples;
 #[cfg(test)]
-mod volume_probe;
-#[cfg(test)]
 mod volume_branch;
+#[cfg(test)]
+mod volume_probe;
 
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
@@ -3471,7 +3529,8 @@ fn specular_guide(
                     .then(|| principled_tangent(ctx, tri.obj_idx, p, n))
                     .flatten();
                 let cl = build_closure_for_ray(
-                    ctx.transport.directional != 0, 3,
+                    ctx.transport.directional != 0,
+                    3,
                     mi,
                     surf.base,
                     surf.rough,
@@ -4112,11 +4171,20 @@ fn trace_path<const SPLIT: bool>(
                     }
                     #[cfg(test)]
                     let before = c_lt;
-                    if !ctx.sharp_caustics && bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp)
-                    {
+                    if !ctx.sharp_caustics && bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
                         if let Some(b) = medium {
                             let sample = !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;
-                            c_lt = volume::forward_emitter_with_limit(ctx.transport.indirect, b, o, d, t, tp, c_lt, sigma_t, sample);
+                            c_lt = volume::forward_emitter_with_limit(
+                                ctx.transport.indirect,
+                                b,
+                                o,
+                                d,
+                                t,
+                                tp,
+                                c_lt,
+                                sigma_t,
+                                sample,
+                            );
                         }
                     }
                     #[cfg(test)]
@@ -4146,7 +4214,14 @@ fn trace_path<const SPLIT: bool>(
                         n_vol as f32,
                         u32::from(terminate_next) as f32,
                     ]);
-                    add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c_lt, bounce as i32 - 1);
+                    add_path_contribution::<SPLIT>(
+                        ctx.transport,
+                        &mut out,
+                        split.branch,
+                        split,
+                        c_lt,
+                        bounce as i32 - 1,
+                    );
                     if aov_open {
                         out.albedo = path_guide(aov_tp, le, hdr);
                         aov_open = false;
@@ -4184,7 +4259,14 @@ fn trace_path<const SPLIT: bool>(
                                     let ph = hg_phase(dot(d, ls.dir), volume::phase(medium, pv, ctx.fog_anisotropy));
                                     // Phase continuations suppress emitter hits already covered here.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
-                                    add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c, bounce as i32);
+                                    add_path_contribution::<SPLIT>(
+                                        ctx.transport,
+                                        &mut out,
+                                        split.branch,
+                                        split,
+                                        c,
+                                        bounce as i32,
+                                    );
                                 }
                             }
                         }
@@ -4264,7 +4346,14 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
-            add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
+            add_path_contribution::<SPLIT>(
+                ctx.transport,
+                &mut out,
+                split.branch,
+                split,
+                scale(mul(tp, le), w),
+                bounce as i32 - 1,
+            );
             if aov_open {
                 out.albedo = path_guide(aov_tp, le, hdr);
             }
@@ -4289,7 +4378,11 @@ fn trace_path<const SPLIT: bool>(
         prev_alpha = false;
         // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles); a surface this ray
         // type does not see (ray visibility) passes it always.
-        let pass = if mi.m.ray_hidden & rtype != 0 { 1.0 } else { mi.alpha_pass(tri, Some([h.u, h.v])) };
+        let pass = if mi.m.ray_hidden & rtype != 0 {
+            1.0
+        } else {
+            mi.alpha_pass(tri, Some([h.u, h.v]))
+        };
         if pass > 0.0 {
             let ua = s.next1();
             if ua < pass {
@@ -4381,7 +4474,9 @@ fn trace_path<const SPLIT: bool>(
                 bounce += 1;
                 n_gloss += 1;
                 diffuse_ray = false;
-                if bounce > ctx.max_bounce || (!physics_reference() && n_gloss > ctx.transport.glossy) { break; }
+                if bounce > ctx.max_bounce || (!physics_reference() && n_gloss > ctx.transport.glossy) {
+                    break;
+                }
                 o = offset_origin(p, ng, wo);
             } else {
                 tp = mul(tp, surf.base);
@@ -4399,11 +4494,13 @@ fn trace_path<const SPLIT: bool>(
 
         // Filter glossy
         let blur_pdf = ctx.transport.inv_blur * min_ray_pdf;
-        let blur = if ctx.transport.inv_blur > 0. && (ctx.transport.directional != 0 || !ctx.sharp_caustics) && blur_pdf < 1.0 {
-            (1.0 - blur_pdf).sqrt() * 0.5
-        } else {
-            0.0
-        };
+        let blur =
+            if ctx.transport.inv_blur > 0. && (ctx.transport.directional != 0 || !ctx.sharp_caustics) && blur_pdf < 1.0
+            {
+                (1.0 - blur_pdf).sqrt() * 0.5
+            } else {
+                0.0
+            };
 
         let cl = build_closure_for_ray(
             ctx.transport.directional != 0,
@@ -4426,7 +4523,8 @@ fn trace_path<const SPLIT: bool>(
         // Source raster ambient is not a specular environment. Preserve its
         // diffuse term on camera-visible surfaces without injecting a GI source.
         if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
-            add_path_contribution::<SPLIT>(ctx.transport,
+            add_path_contribution::<SPLIT>(
+                ctx.transport,
                 &mut out,
                 split.branch,
                 split,
@@ -4460,7 +4558,8 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
-            add_path_contribution::<SPLIT>(ctx.transport,
+            add_path_contribution::<SPLIT>(
+                ctx.transport,
                 &mut out,
                 split.branch,
                 split,
@@ -4972,7 +5071,14 @@ fn prepare_still(
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
-        volume_bounces: if physics_reference() { scene.environment.volume_bounces.min(4) } else { scene.cycles.map_or_else(|| source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume), |c| c.volume_bounces) },
+        volume_bounces: if physics_reference() {
+            scene.environment.volume_bounces.min(4)
+        } else {
+            scene.cycles.map_or_else(
+                || source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
+                |c| c.volume_bounces,
+            )
+        },
         fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
@@ -5360,7 +5466,14 @@ impl Progressive {
                 .raster_lighting
                 .as_ref()
                 .is_some_and(|r| r.direct_rough),
-            volume_bounces: if physics_reference() { scene.environment.volume_bounces.min(4) } else { scene.cycles.map_or_else(|| source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume), |c| c.volume_bounces) },
+            volume_bounces: if physics_reference() {
+                scene.environment.volume_bounces.min(4)
+            } else {
+                scene.cycles.map_or_else(
+                    || source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
+                    |c| c.volume_bounces,
+                )
+            },
             fog_box: scene.environment.fog_box.clone(),
             fog_density: scene.environment.fog_density.max(0.0),
             fog_color: scene.environment.fog_color,
@@ -5740,7 +5853,8 @@ fn render_cpu_impl<const SPLIT: bool>(
     };
     let primary = ctx.volume_bounces > 0
         && ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
-        && !physics_unclamped() && spp >= 16;
+        && !physics_unclamped()
+        && spp >= 16;
     if let (Some(a), false) = (adaptive, SPLIT) {
         return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
     }
@@ -5755,7 +5869,11 @@ fn render_cpu_impl<const SPLIT: bool>(
     let mut prior = vec![];
     let mut start = 0;
     while start < spp {
-        let end = if !primary || start >= 128 { spp } else { (2 * start).max(step).min(spp) };
+        let end = if !primary || start >= 128 {
+            spp
+        } else {
+            (2 * start).max(step).min(spp)
+        };
         color
             .par_chunks_mut(wu)
             .zip(albedo.par_chunks_mut(wu))
@@ -5797,7 +5915,9 @@ fn render_cpu_impl<const SPLIT: bool>(
                     ra[px] = scale(sa, inv_spp);
                     rn[px] = scale(sn, inv_spp);
                     if let Some(row) = split_row.as_mut() {
-                        if end == spp { stats.finish(spp); }
+                        if end == spp {
+                            stats.finish(spp);
+                        }
                         row[px] = stats;
                     }
                 }
@@ -6705,10 +6825,7 @@ fn display_agx_floor(w: u32, h: u32, hdr: &[[f32; 3]]) -> ImageBuffer {
         .zip(hdr.par_chunks(1024))
         .for_each(|(block, src)| {
             for (dst, &pixel) in block.chunks_exact_mut(4).zip(src) {
-                let p = if pixel[0] <= AGX_FLOOR_BOUND
-                    && pixel[1] <= AGX_FLOOR_BOUND
-                    && pixel[2] <= AGX_FLOOR_BOUND
-                {
+                let p = if pixel[0] <= AGX_FLOOR_BOUND && pixel[1] <= AGX_FLOOR_BOUND && pixel[2] <= AGX_FLOOR_BOUND {
                     black
                 } else {
                     display_rgba8(pixel, ViewTransform::AgX, 0.)
@@ -6716,7 +6833,11 @@ fn display_agx_floor(w: u32, h: u32, hdr: &[[f32; 3]]) -> ImageBuffer {
                 dst.copy_from_slice(&p);
             }
         });
-    ImageBuffer { width: w, height: h, rgba }
+    ImageBuffer {
+        width: w,
+        height: h,
+        rgba,
+    }
 }
 
 #[test]
@@ -6731,8 +6852,20 @@ fn agx_floor_bound_and_rgba_are_exact() {
         return;
     }
     let values = [
-        -0.1, 0., 1e-8, AGX_FLOOR_BOUND.next_down(), AGX_FLOOR_BOUND, AGX_FLOOR_BOUND.next_up(),
-        limit, limit * 1.05, 0.2, 1., 55., f32::NAN, f32::INFINITY, f32::NEG_INFINITY,
+        -0.1,
+        0.,
+        1e-8,
+        AGX_FLOOR_BOUND.next_down(),
+        AGX_FLOOR_BOUND,
+        AGX_FLOOR_BOUND.next_up(),
+        limit,
+        limit * 1.05,
+        0.2,
+        1.,
+        55.,
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
     ];
     let mut hdr = Vec::new();
     for r in values {
@@ -7398,7 +7531,14 @@ impl AnimSequenceRenderer {
                     .raster_lighting
                     .as_ref()
                     .is_some_and(|r| r.direct_rough),
-                volume_bounces: if physics_reference() { scene.environment.volume_bounces.min(4) } else { scene.cycles.map_or_else(|| source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume), |c| c.volume_bounces) },
+                volume_bounces: if physics_reference() {
+                    scene.environment.volume_bounces.min(4)
+                } else {
+                    scene.cycles.map_or_else(
+                        || source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
+                        |c| c.volume_bounces,
+                    )
+                },
                 fog_box: scene.environment.fog_box.clone(),
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
@@ -7722,11 +7862,12 @@ impl AnimSequenceRenderer {
                 gpu.begin_stable_shutter(frame_index, packet, self.samples, ap_main);
                 // Scalar control retains the uniform-pose proof, but does not
                 // reorder or group any of the original tracing dispatches.
-                let packet = if packet > 1 && neoblender_ir::envvar::var("ANIM_PACKET_PROGRAM").as_deref() == Ok("scalar") {
-                    1
-                } else {
-                    packet
-                };
+                let packet =
+                    if packet > 1 && neoblender_ir::envvar::var("ANIM_PACKET_PROGRAM").as_deref() == Ok("scalar") {
+                        1
+                    } else {
+                        packet
+                    };
                 if width > 1 {
                     eprintln!("ordered_packet {packet} mask {}", gpu.packet_program().unwrap_or(0));
                 }
@@ -8118,7 +8259,14 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
-        volume_bounces: if physics_reference() { scene.environment.volume_bounces.min(4) } else { scene.cycles.map_or_else(|| source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume), |c| c.volume_bounces) },
+        volume_bounces: if physics_reference() {
+            scene.environment.volume_bounces.min(4)
+        } else {
+            scene.cycles.map_or_else(
+                || source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
+                |c| c.volume_bounces,
+            )
+        },
         fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
@@ -8363,7 +8511,9 @@ fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
             ..EMPTY_LOBE
         };
         assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
-        let mut c = Closure { directional: false, caustics: 3,
+        let mut c = Closure {
+            directional: false,
+            caustics: 3,
             lobes: [EMPTY_LOBE; MAX_LOBES],
             n: 0,
             ng: n,

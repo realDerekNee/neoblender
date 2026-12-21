@@ -7,7 +7,9 @@
 //! the diffuse substrate rather than treating them as absorbed by a
 //! colorless coat. This is a diffuse redistribution approximation.
 
-use super::{fresnel_dielectric, fresnel_dielectric_fss, ggx_lambda, layer_reflection, multi_tint, sample_vndf, COAT_IOR};
+use super::{
+    fresnel_dielectric, fresnel_dielectric_fss, ggx_lambda, layer_reflection, multi_tint, sample_vndf, COAT_IOR,
+};
 use crate::microfacet::{lerp_idx, radical_inverse2, sample_glass_table, tables, RES};
 use rayon::prelude::*;
 use std::sync::OnceLock;

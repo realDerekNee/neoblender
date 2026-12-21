@@ -833,7 +833,13 @@ pub struct RayVisibility {
 
 impl Default for RayVisibility {
     fn default() -> Self {
-        Self { camera: true, diffuse: true, glossy: true, transmission: true, shadow: true }
+        Self {
+            camera: true,
+            diffuse: true,
+            glossy: true,
+            transmission: true,
+            shadow: true,
+        }
     }
 }
 

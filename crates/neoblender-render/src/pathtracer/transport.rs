@@ -26,17 +26,26 @@ impl Transport {
         let rs = scene.render_settings;
         if values.is_none() && (rs.clamp_indirect.is_some() || rs.filter_glossy.is_some()) {
             let mut c = CyclesSettings::default();
-            if let Some(n) = rs.clamp_indirect { c.sample_clamp_indirect = n; }
-            if let Some(n) = rs.filter_glossy { c.blur_glossy = n; }
+            if let Some(n) = rs.clamp_indirect {
+                c.sample_clamp_indirect = n;
+            }
+            if let Some(n) = rs.filter_glossy {
+                c.blur_glossy = n;
+            }
             values = Some(c);
         }
         if scene.cycles.is_none() && !super::physics_reference() {
             if let Some(r) = super::source() {
                 values = Some(CyclesSettings {
-                    max_bounces: r.max, diffuse_bounces: r.diffuse, glossy_bounces: r.glossy,
-                    transmission_bounces: r.transmission, volume_bounces: r.volume,
-                    transparent_max_bounces: r.transparent, sample_clamp_indirect: r.indirect,
-                    blur_glossy: r.blur, ..CyclesSettings::default()
+                    max_bounces: r.max,
+                    diffuse_bounces: r.diffuse,
+                    glossy_bounces: r.glossy,
+                    transmission_bounces: r.transmission,
+                    volume_bounces: r.volume,
+                    transparent_max_bounces: r.transparent,
+                    sample_clamp_indirect: r.indirect,
+                    blur_glossy: r.blur,
+                    ..CyclesSettings::default()
                 });
             }
         }
@@ -47,13 +56,19 @@ impl Transport {
         if super::physics_reference() {
             requested.max(1)
         } else {
-            scene.cycles.map_or_else(|| super::source().map_or(requested, |r| r.max), |c| c.max_bounces)
+            scene
+                .cycles
+                .map_or_else(|| super::source().map_or(requested, |r| r.max), |c| c.max_bounces)
         }
     }
 
     fn new(source: Option<CyclesSettings>, reference: bool, unclamped: bool) -> Self {
         let c = if reference {
-            CyclesSettings { glossy_bounces: 12, blur_glossy: 0., ..Default::default() }
+            CyclesSettings {
+                glossy_bounces: 12,
+                blur_glossy: 0.,
+                ..Default::default()
+            }
         } else {
             source.unwrap_or_default()
         };
@@ -78,7 +93,11 @@ impl Transport {
     pub fn clamp(self, rgb: [f32; 3], bounce: i32) -> [f32; 3] {
         let limit = if bounce > 0 { self.indirect } else { self.direct };
         let sum = rgb[0].abs() + rgb[1].abs() + rgb[2].abs();
-        if limit > 0. && sum > limit { super::scale(rgb, limit / sum) } else { rgb }
+        if limit > 0. && sum > limit {
+            super::scale(rgb, limit / sum)
+        } else {
+            rgb
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -101,7 +120,10 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn r7_volume_steps_are_independent_of_surface_limits() {
-        let c = Transport { volume: 3, ..Default::default() };
+        let c = Transport {
+            volume: 3,
+            ..Default::default()
+        };
         assert_eq!(c.steps(12, false, false, false), 5);
         assert_eq!(c.steps(1, false, false, false), 3);
         assert_eq!(c.steps(12, false, false, true), 14);
@@ -135,7 +157,10 @@ mod tests {
         assert_eq!(std::mem::offset_of!(Transport, flat_lights), 40);
         assert_eq!(std::mem::offset_of!(Transport, packet_shift), 44);
         for enabled in [false, true] {
-            let scene = CyclesSettings { use_light_tree: enabled, ..Default::default() };
+            let scene = CyclesSettings {
+                use_light_tree: enabled,
+                ..Default::default()
+            };
             let mut t = Transport::new(Some(scene), false, false);
             assert_eq!(t.packet_shift, 0);
             t.packet_shift = 3;
@@ -157,7 +182,8 @@ mod tests {
     fn r7_defaults_distinguish_omitted_values_and_zero() {
         let partial: CyclesSettings = serde_json::from_str(
             r#"{"glossy_bounces":0,"sample_clamp_direct":0.25,"blur_glossy":2.0,"caustics_refractive":false}"#,
-        ).unwrap();
+        )
+        .unwrap();
         let a = Transport::new(Some(partial), false, false);
         assert_eq!((a.glossy, a.indirect, a.caustics, a.inv_blur), (0, 30., 1, 0.5));
         assert_eq!(a.clamp([2., -1., 0.], -1), [0.5, -0.25, 0.]);
@@ -165,7 +191,10 @@ mod tests {
         let b = Transport::new(None, false, false);
         assert_eq!((b.glossy, b.inv_blur, b.caustics), (4, 1., 3));
         assert_eq!(b.clamp([100.; 3], 0), [100.; 3]);
-        assert_eq!(Transport::new(Some(partial), true, false), Transport::new(None, true, true));
+        assert_eq!(
+            Transport::new(Some(partial), true, false),
+            Transport::new(None, true, true)
+        );
         assert_eq!(std::mem::size_of::<Transport>(), 48);
     }
 }

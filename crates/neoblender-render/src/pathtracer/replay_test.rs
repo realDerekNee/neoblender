@@ -66,7 +66,10 @@ fn consume_forward_rays() {
         let transport = Transport::resolve(&session.scene);
         let max_bounce = Transport::depth(&session.scene, 12);
         let env = &session.scene.environment;
-        let volume_limit = session.scene.cycles.map_or(env.volume_bounces.min(4), |c| c.volume_bounces);
+        let volume_limit = session
+            .scene
+            .cycles
+            .map_or(env.volume_bounces.min(4), |c| c.volume_bounces);
         let b = env.fog_box.as_ref().unwrap();
         let mut writer = BufWriter::new(std::fs::File::create(path.with_extension("new")).unwrap());
         let data = std::fs::read(&path).unwrap();

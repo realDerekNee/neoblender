@@ -796,7 +796,10 @@ impl SceneSession {
                     "restyle(\"{id}\"): no object with that id (a shot's copies are named part__shot1, part__shot2, ...)"
                 ));
             };
-            let args = EvalArgs { pos: vec![Value::String(mat)], kw };
+            let args = EvalArgs {
+                pos: vec![Value::String(mat)],
+                kw,
+            };
             let new_mat = self.material_binding(&args, false)?;
             if let Some(o) = self.scene.objects.get_mut(&id) {
                 o.material_id = new_mat;
@@ -3439,7 +3442,10 @@ impl SceneSession {
                 let mut bits = if a.pos.len() > 1 {
                     let only = a.pos[1].as_str("rays")?;
                     let mut b = 0u32;
-                    for w in only.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+                    for w in only
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|w| !w.is_empty())
+                    {
                         let Some((_, bit)) = RayVisibility::NAMES.iter().find(|(n, _)| *n == w) else {
                             return Err(format!(
                                 "ray_visibility: unknown ray type \"{w}\" (camera, diffuse, glossy, transmission, shadow)"
@@ -3479,7 +3485,9 @@ impl SceneSession {
                 // material() keywords, applied after the shots, so a line-up copy can differ from the others.
                 let id = a.str_or(0, "id", "")?;
                 if a.kw.is_empty() {
-                    return Err(format!("restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"));
+                    return Err(format!(
+                        "restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"
+                    ));
                 }
                 self.restyles.push((id, a.kw.clone()));
                 Ok(Value::Unit)

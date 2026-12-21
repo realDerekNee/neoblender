@@ -1770,7 +1770,11 @@ impl IncrementalSceneTris {
         self.slots.iter().all(|slot| {
             !slot.is_skinned
                 && scene.objects.get(&slot.id).is_some_and(|obj| {
-                    frame.object_world.get(&slot.id).copied().unwrap_or_else(|| obj.transform.to_mat4())
+                    frame
+                        .object_world
+                        .get(&slot.id)
+                        .copied()
+                        .unwrap_or_else(|| obj.transform.to_mat4())
                         == slot.last_world
                 })
         })

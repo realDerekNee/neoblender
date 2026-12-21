@@ -66,7 +66,13 @@ pub(super) fn studio_class(mats: &[MatG]) -> usize {
         if !(alpha < 0.035) {
             return 0;
         }
-        let k = if m.base[3] == 0. { 3 } else if alpha <= 1e-4 { 2 } else { 1 };
+        let k = if m.base[3] == 0. {
+            3
+        } else if alpha <= 1e-4 {
+            2
+        } else {
+            1
+        };
         class = Some(class.map_or(k, |v: usize| v.min(k)));
     }
     class.unwrap_or(0)
@@ -155,7 +161,11 @@ pub(super) fn studio_curves(mats: &[MatG], directional: bool) -> Vec<[f32; 4]> {
                 let base = m.base[k].clamp(0., 1.);
                 let color = if glass {
                     let tint = base.sqrt();
-                    if directional { tint } else { tint + (1. - tint) * f }
+                    if directional {
+                        tint
+                    } else {
+                        tint + (1. - tint) * f
+                    }
                 } else if side == 0 {
                     base + (1. - base) / 21.
                 } else {
@@ -770,7 +780,11 @@ mod tests {
                         };
                         peak = peak.max((loss - at(0, side)).abs()).max((avg - at(0, side + 2)).abs());
                     }
-                    let gains = if a > 1e-4 { crate::pathtracer::conductor::gain(a, mu, tint) } else { [1.; 3] };
+                    let gains = if a > 1e-4 {
+                        crate::pathtracer::conductor::gain(a, mu, tint)
+                    } else {
+                        [1.; 3]
+                    };
                     for (k, g) in gains.iter().enumerate() {
                         peak = peak.max((at(1, k) - g).abs() / g.max(1.));
                     }

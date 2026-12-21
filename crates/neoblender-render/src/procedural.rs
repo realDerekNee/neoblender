@@ -135,7 +135,8 @@ pub fn eval_material_albedo(mat: &Material, world_pos: Vec3, uv: [f64; 2]) -> [f
         ProceduralTex::None => mat.base_color,
         ProceduralTex::Grain { scale, amount } => {
             let f = crate::cycles_tex::grain_fac([px, py, pz], scale);
-            mat.base_color.map(|c| (c * (1.0 + amount * (2.0 * f - 1.0))).clamp(0.0, 1.0))
+            mat.base_color
+                .map(|c| (c * (1.0 + amount * (2.0 * f - 1.0))).clamp(0.0, 1.0))
         }
         ProceduralTex::Noise { scale, detail, color2 } => {
             let s = scale.max(1e-4);

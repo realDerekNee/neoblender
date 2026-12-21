@@ -50,14 +50,14 @@ mod schedule;
 pub use schedule::ScheduleStats;
 pub mod tonemap;
 // No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
-#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
-pub mod oidn;
-pub mod outline;
-pub mod pathtracer;
 #[cfg(all(feature = "huge-scenes", target_os = "macos"))]
 pub mod huge;
 #[cfg(target_os = "macos")]
 mod material_nodes;
+#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
+pub mod oidn;
+pub mod outline;
+pub mod pathtracer;
 pub mod procedural;
 pub mod region;
 pub mod studio;
@@ -74,8 +74,8 @@ pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
 pub use look::{apply_look, apply_look_in_frame};
 pub use outline::{compare_reference, decode_reference, Align, CompareOptions, CompareReport, ReferenceImage};
-pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::apply_render_settings;
+pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer,
@@ -1642,7 +1642,11 @@ mod tests {
                     let psnr = -10. * (sum as f64 / (a.rgba.len() as f64 * 255. * 255.)).max(1e-16).log10();
                     worst = worst.min(psnr);
                     if let Some(dir) = &dest {
-                        if (i == 7 && w == 321) || (case == "glass" && i == 11) || (case == "reuse" && i == 4) || sum > 0 {
+                        if (i == 7 && w == 321)
+                            || (case == "glass" && i == 11)
+                            || (case == "reuse" && i == 4)
+                            || sum > 0
+                        {
                             for (mode, image) in [("serial", a), ("batch", b)] {
                                 image
                                     .save_png(&dir.join(format!("{case}_{direct}_{i}_{mode}.png")))

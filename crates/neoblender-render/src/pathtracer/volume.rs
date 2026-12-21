@@ -192,7 +192,17 @@ pub(super) fn forward_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sig
     forward_emitter_with_limit(transport.indirect, b, o, d, end, tp, c, sigma, sample)
 }
 
-pub(super) fn forward_emitter_with_limit(limit: f32, b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sigma: V, sample: bool) -> V {
+pub(super) fn forward_emitter_with_limit(
+    limit: f32,
+    b: &FogBox,
+    o: V,
+    d: V,
+    end: f32,
+    tp: V,
+    c: V,
+    sigma: V,
+    sample: bool,
+) -> V {
     let Some((lo, hi)) = segment(b, o, d, end) else {
         return c;
     };
@@ -353,7 +363,11 @@ pub(crate) fn pilot_samples(mesh: bool) -> u32 {
     // Early estimates near curved interfaces are dominated by a few
     // high-weight reflection paths. Do not feed that variance back into
     // subsequent escape probabilities before a complete 64-sample block.
-    if mesh { 64 } else { 16 }
+    if mesh {
+        64
+    } else {
+        16
+    }
 }
 
 /// Statistics used only for sampling the next primary volume flight.
@@ -384,9 +398,7 @@ impl PrimaryHistory {
         } else {
             1.
         };
-        std::array::from_fn(|i| {
-            (self.scattered[i] / self.total[i].max(1e-12)).clamp(0., 1.) / lost.max(1e-6)
-        })
+        std::array::from_fn(|i| (self.scattered[i] / self.total[i].max(1e-12)).clamp(0., 1.) / lost.max(1e-6))
     }
 
     pub fn record(&mut self, sample: &PrimarySample, rgb: V) {
@@ -407,7 +419,7 @@ impl PrimaryHistory {
 pub(super) fn primary_priors(history: &[PrimaryHistory], w: usize) -> Vec<V> {
     use rayon::prelude::*;
     // Gaussian, sigma 1.5 px. The normalizer cancels in the ratio.
-    let kernel: [f32; 6] = std::array::from_fn(|r| (-((r*r) as f32) / 4.5).exp());
+    let kernel: [f32; 6] = std::array::from_fn(|r| (-((r * r) as f32) / 4.5).exp());
     let filter = |src: &[PrimaryHistory], index: usize, x: usize, n: usize, step: usize| {
         let mut p = src[index];
         p.total = [0.; 3];
@@ -420,9 +432,15 @@ pub(super) fn primary_priors(history: &[PrimaryHistory], w: usize) -> Vec<V> {
         }
         p
     };
-    let tmp: Vec<_> = (0..history.len()).into_par_iter().map(|i| filter(history, i, i % w, w, 1)).collect();
+    let tmp: Vec<_> = (0..history.len())
+        .into_par_iter()
+        .map(|i| filter(history, i, i % w, w, 1))
+        .collect();
     let h = history.len() / w;
-    (0..history.len()).into_par_iter().map(|i| filter(&tmp, i, i / w, h, w).prior()).collect()
+    (0..history.len())
+        .into_par_iter()
+        .map(|i| filter(&tmp, i, i / w, h, w).prior())
+        .collect()
 }
 
 // First sample scatter vs escape; on escape, remap only that variate. The
@@ -430,7 +448,13 @@ pub(super) fn primary_priors(history: &[PrimaryHistory], w: usize) -> Vec<V> {
 // Charging transmission by the actual escape PDF matters under a subsequent
 // nonlinear indirect-light cap even if two proposals agree without the cap.
 fn flight_span(
-    ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32, draw: &mut f32,
+    ext: V,
+    scatter: V,
+    len: f32,
+    tp: V,
+    weight: &mut V,
+    select: f32,
+    draw: &mut f32,
     prior: Option<V>,
 ) -> Option<f32> {
     let tr = scale(ext, -len).map(f32::exp);
@@ -449,7 +473,11 @@ fn flight_span(
             if lost[i] <= 0. {
                 return 0.;
             }
-            let guided = if prior[0] < 0. { 0.5 } else { (prior[i] * max_loss).min(1.) };
+            let guided = if prior[0] < 0. {
+                0.5
+            } else {
+                (prior[i] * max_loss).min(1.)
+            };
             0.25 * lost[i] + 0.75 * guided
         })
     } else {
@@ -781,9 +809,7 @@ mod tests {
     #[test]
     fn forward_zero_limit_preserves_the_open_contribution() {
         let b = slab();
-        let rgb = forward_emitter_with_limit(
-            0., &b, [0.; 3], [1., 0., 0.], 0.5, [0.25; 3], [20.; 3], [1.; 3], false,
-        );
+        let rgb = forward_emitter_with_limit(0., &b, [0.; 3], [1., 0., 0.], 0.5, [0.25; 3], [20.; 3], [1.; 3], false);
         assert_eq!(rgb, [10.; 3]);
     }
 
@@ -792,11 +818,25 @@ mod tests {
         use neoblender_ir::{CyclesSettings, Scene};
         let b = slab();
         for (cap, expected) in [(10., 5.), (0., 10.), (4., 2.), (10., 5.)] {
-            let settings = CyclesSettings { sample_clamp_indirect: cap, ..Default::default() };
-            let scene = Scene { cycles: Some(settings), ..Default::default() };
+            let settings = CyclesSettings {
+                sample_clamp_indirect: cap,
+                ..Default::default()
+            };
+            let scene = Scene {
+                cycles: Some(settings),
+                ..Default::default()
+            };
             let transport = super::super::Transport::resolve(&scene);
             let result = forward_emitter_with_limit(
-                transport.indirect, &b, [0.; 3], [1., 0., 0.], 0.5, [0.25; 3], [20.; 3], [1.; 3], false,
+                transport.indirect,
+                &b,
+                [0.; 3],
+                [1., 0., 0.],
+                0.5,
+                [0.25; 3],
+                [20.; 3],
+                [1.; 3],
+                false,
             );
             assert_eq!(result, [expected_forward(10., expected); 3]);
         }
@@ -1277,7 +1317,14 @@ fn guided_primary_preserves_each_channel_of_both_measures() {
                 let mut w = [1.; 3];
                 let mut draw = (j as f32 + 0.5) / 1024.;
                 let hit = flight_span(
-                    ext, scatter, distance, [1., 0.7, 1.5], &mut w, (i as f32 + 0.5) / 512., &mut draw, prior,
+                    ext,
+                    scatter,
+                    distance,
+                    [1., 0.7, 1.5],
+                    &mut w,
+                    (i as f32 + 0.5) / 512.,
+                    &mut draw,
+                    prior,
                 );
                 if let Some(t) = hit {
                     assert!((0.0..=distance).contains(&t));
