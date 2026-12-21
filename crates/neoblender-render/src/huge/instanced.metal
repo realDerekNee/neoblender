@@ -185,6 +185,14 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         q.t=safe_normalize(q.du-dot(q.n,q.du)*q.n);
         q.b=cross(q.n,q.t)*sign(dot(cross(q.n,q.t),q.dv));
     }
+#if NB_GENERATED_SHIFT
+    // Differentiate interpolated rest positions in the *deformed* tangent
+    // plane. This also covers a non-uniform scale or a mirrored instance.
+    float3 face=cross(x,y);
+    float inv=NODE_STEP_SIZE/max(dot(face,face),1.e-30f);
+    float3 du=cross(y,face)*inv,dv=cross(face,x)*inv;
+    q.restStep=float4(dot(q.t,du),dot(q.t,dv),dot(q.b,du),dot(q.b,dv));
+#endif
     q.axis=q.t;
     return q;
 }

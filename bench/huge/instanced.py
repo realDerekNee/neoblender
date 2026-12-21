@@ -61,6 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
 from atlas_surface import Surface
+from generated_coords import bind_generated, from_rest, request_rest_positions
 from export_cache import (
     AtlasWriter,
     link_snapshot,
@@ -434,6 +435,10 @@ def mesh_object(o, mesh):
         mat = material_override or o.material_slots[slot].material
         m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
+        rest = from_rest(getattr(o, "original", None), mesh, graph)
+        if rest is not None:
+            bind_generated(m)
+            stats["generated_rest"] = stats.get("generated_rest", 0) + 1
         if (
             graph.get("original_coordinates")
             or mat.displacement_method != "BUMP"
@@ -489,7 +494,7 @@ def mesh_object(o, mesh):
                 out / f"attr{len(materials) - 1}.rgba"
             )
         for kind, name in m["channels"]:
-            v = channel(mesh, kind, name, cn, idx)
+            v = rest[cn[idx]] if kind == "generated" else channel(mesh, kind, name, cn, idx)
             rgba = np.zeros((n, 4), np.float32)
             rgba[:, 3] = 1
             rgba[:, : v.shape[1]] = v
@@ -965,6 +970,7 @@ published_atlas = published_at = layout_at = geometry_at = manifest_at = None
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
+request_rest_positions(bpy.data.objects)
 bpy.utils.register_class(Export)
 sc.render.engine = Export.bl_idname
 set_controls()
