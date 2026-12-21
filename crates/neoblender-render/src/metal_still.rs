@@ -46,6 +46,97 @@ pub(super) fn glass_mid_stop(start: u32, spp: u32) -> u32 {
     spp.min(if start < mid { mid } else { high })
 }
 
+// wf_resolve stores sum(RGB) and sum(luminance^2). Estimate variance of
+// the *mean*, using the actual adaptive count rather than the sample cap.
+pub(super) fn mean_variance(sum: [f32; 4], n: f32) -> f32 {
+    if n < 16. || !n.is_finite() || !sum.iter().all(|x| x.is_finite()) {
+        return f32::INFINITY;
+    }
+    let y = (0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2]) / n;
+    ((sum[3] / n - y * y) / (n - 1.)).max(0.)
+}
+
+/// Keep denoised radiance where too few light paths have arrived.
+/// In well sampled pixels restore only a residual larger than two standard
+/// errors. A very dim sample with low variance can be a missed reflection.
+/// There we estimate one common RGB gain from nearby similar intensities.
+pub(super) fn glass_detail(w: usize, raw: &[[f32; 3]], variance: &[f32], filtered: &mut [[f32; 3]]) {
+    use rayon::prelude::*;
+    assert!(w > 0 && raw.len() == filtered.len() && raw.len() == variance.len() && raw.len() % w == 0);
+    let h = raw.len() / w;
+    let luminance = |v: &[f32; 3]| 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    let luma: Vec<_> = raw.iter().zip(filtered.iter()).map(|(a, b)| [luminance(a), luminance(b)]).collect();
+    filtered.par_iter_mut().enumerate().for_each(|(i, dst)| {
+        let [y, z] = luma[i];
+        let v = variance[i];
+        if !v.is_finite() || !y.is_finite() || !z.is_finite() || z <= 0. || y < 0. {
+            return;
+        }
+        if y > z * 0.5 && y * y > 4. * v {
+            let d = y - z;
+            let signal = (d * d - 4. * v).max(0.);
+            let gain = signal / (signal + 4. * v + 1.0e-10);
+            if gain.is_finite() && gain > 0. {
+                for (ch, val) in dst.iter_mut().zip(raw[i]) {
+                    *ch += gain * (val - *ch);
+                }
+            }
+            return;
+        }
+        // Weighted radiance ratio, with a prior centred at unity. Estimate
+        // the variance of the sum with squared weights, allowing for missing
+        // hits by scaling that variance up when the observed signal is low.
+        const R: usize = 8;
+        let (cx, cy) = (i % w, i / w);
+        let (mut support, mut a, mut b, mut s) = (0., 0., 0., 0.);
+        for py in cy.saturating_sub(R)..=(cy + R).min(h - 1) {
+            for px in cx.saturating_sub(R)..=(cx + R).min(w - 1) {
+                let (dx, dy) = (cx.abs_diff(px), cy.abs_diff(py));
+                if dx * dx + dy * dy > R * R {
+                    continue;
+                }
+                let j = py * w + px;
+                let [p, q] = luma[j];
+                if q <= 0. || p < 0. || !variance[j].is_finite() {
+                    continue;
+                }
+                let r = z.min(q) / (z.max(q) + 1.0e-8);
+                let weight = r * r;
+                support += weight;
+                a += weight * p;
+                b += weight * q;
+                s += weight * weight * variance[j];
+            }
+        }
+        if support > 4. && a * a >= 4. * s && a > 0.5 * b && a < 2. * b {
+            let prior = b * b / 16.;
+            let uncertainty = s * (b / a).max(1.);
+            let gain = 1. + prior / (prior + uncertainty + 1.0e-12) * (a - b) / (b + 1.0e-6);
+            if gain.is_finite() {
+                for ch in dst {
+                    *ch *= gain;
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn glass_detail_rejects_missed_paths_and_unstable_estimates() {
+    let v = mean_variance([16., 16., 16., 32.], 16.);
+    assert!((v - 1. / 15.).abs() < 1e-6);
+    assert!(mean_variance([0.; 4], 0.).is_infinite());
+    let mut estimate = [[1.; 3]; 4];
+    glass_detail(2, &[[1.0e-6; 3], [12.; 3], [2.; 3], [1.; 3]], &[0., 144., 0., 0.], &mut estimate);
+    assert_eq!(estimate, [[1.; 3], [1.; 3], [2.; 3], [1.; 3]]);
+    let mut dark = [[0.01; 3]; 81];
+    glass_detail(9, &[[1.0e-6; 3]; 81], &[1.0e-14; 81], &mut dark);
+    assert_eq!(dark, [[0.01; 3]; 81]);
+    let mut flat = [[1.; 3]; 81];
+    glass_detail(9, &[[0.9; 3]; 81], &[0.25; 81], &mut flat);
+    assert!(flat.iter().flatten().all(|v| *v > 0.9 && *v < 1.));
+}
+
 /// Correct local OIDN gain in linear radiance. Instead of reintroducing
 /// individual path outliers, use the ratio of integrated signal over the
 /// same support. Every gain is a convex blend with unity. No image or

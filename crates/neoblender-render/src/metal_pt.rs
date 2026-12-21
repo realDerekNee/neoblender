@@ -460,6 +460,8 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
 }
 
 pub(crate) struct GpuImage {
+    /// Per-pixel variance estimate for the mean of a complete adaptive still.
+    pub variance: Option<Vec<f32>>,
     /// Completed one-check volume film. Counts use the actual pilot
     /// schedule, never an estimate from the requested sample ceiling.
     pub volume_focus: Option<(u32, Vec<u16>)>,
@@ -6990,6 +6992,14 @@ fn render_attempt(
         return Ok(None);
     }
     let has_guides = !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let glass_detail = has_guides && !core && use_wf && !nodes && !raster && !nn
+        && !has_volume && !has_transparent && has_transmission && !crate::pathtracer::physics_reference()
+        && npx == film_npx && progress.stride == 0 && adaptive.is_some() && spp >= 64
+        && neoblender_ir::envvar::var("STILL_GLASS_DETAIL").as_deref() == Ok("1")
+        && mats.iter().any(|m| m.p1[2] > 0.5 && m.base[3] == 0.);
+    if glass_detail && dbg {
+        eprintln!("nb: variance-aware glass detail");
+    }
     let mut guide_commands = 0;
     let mut guide_limit = GUIDE_PIXELS;
     if has_guides {
@@ -7208,6 +7218,14 @@ fn render_attempt(
     let need = plan.is_some() || denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
     let out = if need {
         GpuImage {
+            variance: glass_detail
+                .then(|| {
+                    // The wavefront already accumulated squared luminance and the
+                    // count for each pixel. Both shared buffers have retired.
+                    let c = unsafe { std::slice::from_raw_parts(acc_c.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                    let a = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                    c.iter().zip(a).map(|(v, n)| crate::metal_still::mean_variance(*v, n[3])).collect()
+                }),
             volume_focus: prefix.filter(|_| has_volume).map(|base| {
                 // The GPU has finished. The same float4 is read below for
                 // normalization. Keep the count only for focused volumes.
@@ -7256,6 +7274,7 @@ fn render_attempt(
         }
     } else {
         GpuImage {
+            variance: None,
             volume_focus: None,
             groups: vec![],
             depth: vec![],
