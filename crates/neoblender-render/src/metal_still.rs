@@ -503,6 +503,57 @@ fn tile_budget_partial_rows_use_only_real_paths() {
     }
 }
 
+// A camera-visible emitter may leave just a handful of non-contiguous
+// pixels in the queue. Bound the actual dispatch grid separately from
+// the film allocation. Neither limit may depend on a GPU-written count.
+pub(super) const EMITTER_PATHS: usize = 65_536;
+
+pub(super) fn emitter_groups(
+    lanes: usize,
+    start: usize,
+    span: usize,
+    depth: usize,
+    capacity: usize,
+    budget: usize,
+) -> Result<usize, String> {
+    // The shader uses pid = sample * lanes + lane_idx. A small tile at
+    // the end of a large pass still addresses the full pass allocation.
+    if depth == 0 || lanes > capacity.min(u32::MAX as usize) / depth || start >= lanes || span == 0 {
+        return Err("invalid emitter wavefront span".into());
+    }
+    let paths = (lanes - start).min(span) * depth;
+    if paths > budget.min(EMITTER_PATHS) {
+        return Err("emitter wavefront dispatch exceeds path limit".into());
+    }
+    Ok(paths.div_ceil(64))
+}
+
+#[test]
+fn emitter_tiles_cover_odd_sparse_queues_and_bound_absolute_path_ids() {
+    let width = 1280;
+    for lanes in [1, 63, 64, 65, 2811, 4394, 16385, 921600] {
+        for depth in [1, 2, 4, 8] {
+            let cap = lanes * depth;
+            let mut start = 0;
+            while start < lanes {
+                let rows = compact_rows(width, lanes - start, depth, EMITTER_PATHS).unwrap();
+                let span = rows * width;
+                let groups = emitter_groups(lanes, start, span, depth, cap, EMITTER_PATHS).unwrap();
+                let count = span.min(lanes - start) * depth;
+                assert!((count..=EMITTER_PATHS).contains(&(groups * 64)));
+                assert!(groups * 64 - count < 64);
+                assert!(emitter_groups(lanes, start, span, depth, cap - 1, EMITTER_PATHS).is_err());
+                start += span.min(lanes - start);
+            }
+            assert_eq!(start, lanes);
+        }
+    }
+    for (lanes, start, span, depth) in [(0, 0, 1, 1), (1, 1, 1, 1), (4, 0, 0, 1), (32, 0, 32, 0),
+        (65537, 0, 65537, 1), (usize::MAX, 0, 1, 2)] {
+        assert!(emitter_groups(lanes, start, span, depth, usize::MAX, EMITTER_PATHS).is_err());
+    }
+}
+
 pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
     if budget == 0 {
         return Ok(remaining);
@@ -991,10 +1042,10 @@ impl<'a> Passes<'a> {
         self.limit = 1;
     }
 
-    // Explicit serial mode also applies to a core-off control. Reducing
-    // batch size alone leaves the entire command stream outstanding.
+    // Explicit serialization and single-command isolation also apply to
+    // a core-off control. Batch size alone never drains the stream.
     fn must_drain(&self, pending: usize) -> bool {
-        (self.attempt.core || self.attempt.serial) && pending >= self.limit
+        (self.attempt.core || self.attempt.serial || self.limit == 1) && pending >= self.limit
     }
 
     pub(super) fn count_serial_gpu_time(&mut self) {
@@ -1146,6 +1197,12 @@ mod tests {
             let queue = Passes::new(&ordinary, false, false, false);
             assert!(!queue.must_drain(1));
             assert_eq!(queue.must_drain(3), core);
+            let mut isolated = Passes::new(&ordinary, false, false, false);
+            isolated.isolate();
+            assert!(isolated.must_drain(1));
+            let guarded = Passes::new(&ordinary, false, false, true);
+            assert!(guarded.must_drain(1));
+            assert!(guarded.pacing.is_some());
         }
     }
 
