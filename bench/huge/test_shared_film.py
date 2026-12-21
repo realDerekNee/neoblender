@@ -37,6 +37,27 @@ class SharedFilmTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 film.reader(fd, 512, 2, 1, 0, 48)
 
+    @unittest.skipUnless(sys.platform == "darwin", "POSIX shm on the Metal host")
+    def test_denoised_plane_preserves_noisy_alpha_and_camera(self):
+        import numpy as np
+        from live_film import LiveFilm
+
+        spec = dict(width=2, height=2, camera_passes=[0, 1, 1, 0])
+        with film.allocate(None, 1, spec, clean=True) as fd:
+            values = np.arange(12, dtype="<f4").reshape(2, 2, 3)
+            with mmap.mmap(fd, 48) as buf:
+                buf[:] = values.tobytes()
+            worker = LiveFilm.__new__(LiveFilm)
+            worker.w = worker.h = 2
+            worker.clean = fd
+            planes = {i: np.full((2, 2, 4), 0.5, np.float32) for i in (0, 3, 4, 6)}
+            worker.combined(planes)
+            np.testing.assert_array_equal(planes[0][:, :, :3], values[::-1])
+            np.testing.assert_array_equal(planes[0][:, :, 3], 0.5)
+            for i in (3, 4, 6):
+                np.testing.assert_array_equal(planes[i], 0.5)
+            worker.combined({6: planes[6]})
+
     def test_full_take_budget(self):
         self.assertEqual(film.size(2164, 1080, 25), 25 * film.stride(2164, 1080))
 

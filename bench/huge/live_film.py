@@ -4,9 +4,11 @@ import json
 import os
 import subprocess
 from contextlib import ExitStack
+from pathlib import Path
+
+import numpy as np
 
 import shared_film
-from pathlib import Path
 
 
 class LiveFilm:
@@ -18,9 +20,13 @@ class LiveFilm:
         self.w, self.h = job["width"], job["height"]
         self.stack = ExitStack()
         self.fd = None
+        self.clean = None
         self.proc = None
         env = dict(os.environ, NB_LIVE_FILM="1")
         env.pop("NB_FILM_FD", None)
+        env.pop("NB_DENOISED_FD", None)
+        if job.get("denoise") and not job.get("live_shared", True):
+            raise ValueError("Metal OIDN needs a live shared film")
         try:
             if job.get("live_shared", True):
                 if spec is None:
@@ -30,10 +36,13 @@ class LiveFilm:
                     raise ValueError("live film dimensions")
                 self.fd = self.stack.enter_context(shared_film.allocate(self.folder, 1, spec))
                 env["NB_FILM_FD"] = str(self.fd)
+                if job.get("denoise"):
+                    self.clean = self.stack.enter_context(shared_film.allocate(self.folder, 1, spec, clean=True))
+                    env.update(NB_DENOISED_FD=str(self.clean), NB_OIDN_DEVICE="metal")
             self.proc = subprocess.Popen(
                 [str(exe), str(self.folder), str(job["spp"]), str(job["seed"]),
                  str(self.count), "live"],
-                env=env, pass_fds=() if self.fd is None else (self.fd,),
+                env=env, pass_fds=tuple(fd for fd in (self.fd, self.clean) if fd is not None),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             )
             self._expect("READY")
@@ -58,6 +67,12 @@ class LiveFilm:
         from film_planes import open_film
         return open_film(self.folder / f"live-{index}.film", self.w, self.h)
 
+    def combined(self, planes):
+        """Only Image sees the filtered color. Preserve alpha, Noisy Image and data passes."""
+        if self.clean is not None and 0 in planes:
+            with shared_film.reader(self.clean, self.w, self.h, 1, 0, 12) as buf:
+                planes[0][:, :, :3] = np.ndarray((self.h, self.w, 3), "<f4", buffer=buf)[::-1]
+
     def finish(self):
         output, _ = self.proc.communicate(timeout=30)
         if self.proc.returncode or not output.startswith("RESULT "):
@@ -65,6 +80,10 @@ class LiveFilm:
         result = json.loads(output[7:])
         if len(result["ms"]) != self.count:
             raise ValueError("incomplete live frame count")
+        if self.clean is not None and (
+            result.get("denoiser") != "metal_oidn" or len(result.get("denoise_ms", [])) != self.count
+        ):
+            raise ValueError("missing Metal OIDN frame data")
         result["shared_film"] = self.fd is not None
         self.close()
         return result

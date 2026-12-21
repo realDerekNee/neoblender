@@ -536,7 +536,8 @@ fn render_inner<'scope>(
     let extended_film = spec.camera_passes.is_some() && !profile;
     let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
-        u8::from(spec.environment.is_some()), u8::from(extended_film)
+        u8::from(spec.environment.is_some()),
+        u8::from(extended_film)
     );
     let world = world::append(dir, spec.environment, &mut shading)?;
     let c = &spec.stats;
@@ -991,10 +992,14 @@ fn render_inner<'scope>(
     let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
     let mapped = shared::frames(
         d,
+        "NB_FILM_FD",
         output_size,
         if live { 1 } else { runs },
         (live || reconstruct) && spec.border.is_none() && !profile && !staged,
     )?;
+    // Independent storage keeps the original sums available to Noisy Image.
+    let clean = shared::frames(d, "NB_DENOISED_FD", (w * h) as usize * 12, 1, live && mapped.is_some())?;
+    let mut denoise_ms = Vec::new();
     let reconstruction = if reconstruct {
         let weights = d
             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
@@ -1361,7 +1366,11 @@ fn render_inner<'scope>(
                 // The renderer and reader own this slot in strict alternation.
                 // A monolithic shader also has private per-lane scratch.
                 unsafe {
-                    std::ptr::copy_nonoverlapping(pixels.as_ptr(), buffer.contents().as_ptr().cast::<u8>(), output_size);
+                    std::ptr::copy_nonoverlapping(
+                        pixels.as_ptr(),
+                        buffer.contents().as_ptr().cast::<u8>(),
+                        output_size,
+                    );
                 }
             }
         } else {
@@ -1370,6 +1379,29 @@ fn render_inner<'scope>(
                 .map_err(|e| e.to_string())?;
         }
         handoff.push(write_start.elapsed().as_secs_f64() * 1e3);
+        if let Some(slot) = &clean {
+            let start = Instant::now();
+            if crate::oidn::device_kind() != Some("metal") {
+                return Err("instanced denoising requires Metal OIDN".into());
+            }
+            let inv = 1.0 / spp as f32;
+            let color: Vec<[f32; 3]> = pixels
+                .chunks_exact(if extended_film { 64 } else { 48 })
+                .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) * inv))
+                .collect();
+            let (rgb, device) =
+                crate::oidn::denoise_on_profile(w as usize, h as usize, &color, None, None, spp, true, true)
+                    .ok_or("failed to denoise Combined")?;
+            if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                return Err("invalid Metal OIDN output".into());
+            }
+            // The second unlinked mapping is exactly one RGB frame. Its consumer
+            // cannot resume until FILM and finishes reading before the next FRAME.
+            unsafe {
+                std::ptr::copy_nonoverlapping(rgb.as_ptr(), slot[0].contents().as_ptr().cast::<[f32; 3]>(), rgb.len());
+            }
+            denoise_ms.push(start.elapsed().as_secs_f64() * 1e3);
+        }
         if live {
             println!("FILM {i}");
         }
@@ -1397,6 +1429,10 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    if clean.is_some() {
+        report["denoise_ms"] = json!(denoise_ms);
+        report["denoiser"] = json!("metal_oidn");
+    }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
     report["camera_passes"] = json!(spec.camera_passes);
