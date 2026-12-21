@@ -1,0 +1,144 @@
+diff --git a/crates/neoblender-render/src/lazy_table.rs b/crates/neoblender-render/src/lazy_table.rs
+new file mode 100644
+index 00000000..58f0216e
+--- /dev/null
++++ b/crates/neoblender-render/src/lazy_table.rs
+@@ -0,0 +1,58 @@
++//! Lookup tables built on first use, possibly in parallel, without holding a `OnceLock` while they are built.
++//!
++//! `OnceLock::get_or_init(|| rows.into_par_iter()...)` can hang a whole rayon pool. A worker that waits for its
++//! parallel build inside `get_or_init` keeps running other rayon jobs meanwhile; if one of them needs the same table,
++//! it waits for the initialisation that the same thread is in the middle of, and never returns. Everything else in
++//! the pool then waits behind it (CI saw unrelated tests hang alongside the render tests).
++
++use std::sync::OnceLock;
++
++/// The table in `cell`, built by `build` on first use. `build` runs outside the cell: a caller that needs the table
++/// while it is being built (another thread, or a job the building thread picked up) builds it too instead of waiting.
++/// The first value stored is kept and later ones are dropped, so `build` must be deterministic; every table here is a
++/// pure function of constants.
++pub(crate) fn get_or_build<T>(cell: &OnceLock<T>, build: impl FnOnce() -> T) -> &T {
++    if let Some(value) = cell.get() {
++        return value;
++    }
++    let _ = cell.set(build());
++    cell.get().expect("set above or by another builder")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use rayon::prelude::*;
++    use std::cell::Cell;
++
++    thread_local!(static DEPTH: Cell<u32> = const { Cell::new(0) });
++
++    // The building thread itself asks for the table, as a rayon job it steals would. With `get_or_init` this waits
++    // forever; here the inner call builds its own copy and both callers get the stored one.
++    #[test]
++    fn a_builder_that_needs_its_own_table_returns() {
++        static TABLE: OnceLock<Vec<u32>> = OnceLock::new();
++        fn table() -> &'static [u32] {
++            get_or_build(&TABLE, || {
++                DEPTH.with(|d| d.set(d.get() + 1));
++                if DEPTH.with(|d| d.get()) == 1 {
++                    assert_eq!(table().len(), 64);
++                }
++                (0..64u32).into_par_iter().map(|i| i * i).collect()
++            })
++        }
++        assert_eq!(table()[7], 49);
++        assert_eq!(DEPTH.with(|d| d.get()), 2);
++    }
++
++    #[test]
++    fn concurrent_first_uses_agree() {
++        static TABLE: OnceLock<Vec<u64>> = OnceLock::new();
++        let seen: Vec<usize> = (0..256)
++            .into_par_iter()
++            .map(|_| get_or_build(&TABLE, || (0..4096u64).into_par_iter().map(|i| i * 3).collect()).as_ptr() as usize)
++            .collect();
++        assert!(seen.iter().all(|&p| p == seen[0]));
++        assert_eq!(TABLE.get().unwrap()[4095], 12285);
++    }
++}
+diff --git a/crates/neoblender-render/src/lib.rs b/crates/neoblender-render/src/lib.rs
+index 7eefdb67..f5cb1b96 100644
+--- a/crates/neoblender-render/src/lib.rs
++++ b/crates/neoblender-render/src/lib.rs
+@@ -31,6 +31,7 @@ pub mod envmap;
+ mod haze;
+ mod hdr_exr;
+ pub mod image;
++mod lazy_table;
+ #[cfg(any(test, target_os = "macos"))]
+ mod light_grid;
+ mod lightmix;
+diff --git a/crates/neoblender-render/src/microfacet.rs b/crates/neoblender-render/src/microfacet.rs
+index c367bfe9..31f5371c 100644
+--- a/crates/neoblender-render/src/microfacet.rs
++++ b/crates/neoblender-render/src/microfacet.rs
+@@ -377,14 +377,21 @@ fn save_cached_tables(t: &Tables) {
+ 
+ pub fn tables() -> &'static Tables {
+     static T: OnceLock<Tables> = OnceLock::new();
+-    T.get_or_init(|| {
+-        if let Some(cached) = load_cached_tables() {
+-            return cached;
++    if let Some(t) = T.get() {
++        return t;
++    }
++    // Built outside the cell (crate::lazy_table): build_tables runs in parallel. Only the stored table is saved.
++    match load_cached_tables() {
++        Some(cached) => {
++            let _ = T.set(cached);
+         }
+-        let built = build_tables();
+-        save_cached_tables(&built);
+-        built
+-    })
++        None => {
++            if T.set(build_tables()).is_ok() {
++                save_cached_tables(T.get().expect("just stored"));
++            }
++        }
++    }
++    T.get().expect("stored above or by another builder")
+ }
+ 
+ #[inline]
+@@ -468,7 +475,7 @@ pub(crate) fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl
+ /// by their two cosine-weighted means, in the same order as glass_e.
+ pub(crate) fn reflection_tables() -> &'static [f32] {
+     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
+-    DATA.get_or_init(|| {
++    crate::lazy_table::get_or_build(&DATA, || {
+         let tab = tables();
+         let cells = 2 * RES * RES * RES;
+         let rows: Vec<f32> = (0..cells)
+diff --git a/crates/neoblender-render/src/pathtracer/coat.rs b/crates/neoblender-render/src/pathtracer/coat.rs
+index 0f65ba9a..ceb9e55d 100644
+--- a/crates/neoblender-render/src/pathtracer/coat.rs
++++ b/crates/neoblender-render/src/pathtracer/coat.rs
+@@ -78,7 +78,7 @@ fn blocked_row(i: usize) -> [[f32; RES]; RES] {
+ /// Independent of the product cache. Metal consumes the same float buffer.
+ pub(crate) fn data() -> &'static [f32] {
+     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
+-    DATA.get_or_init(|| {
++    crate::lazy_table::get_or_build(&DATA, || {
+         let rows: Vec<_> = (0..RES * RES).into_par_iter().map(blocked_row).collect();
+         let mut values = Vec::with_capacity((RES + 1) * SLICE);
+         for c in 0..RES {
+diff --git a/crates/neoblender-render/src/pathtracer/conductor.rs b/crates/neoblender-render/src/pathtracer/conductor.rs
+index efe84c3c..8502c642 100644
+--- a/crates/neoblender-render/src/pathtracer/conductor.rs
++++ b/crates/neoblender-render/src/pathtracer/conductor.rs
+@@ -82,7 +82,7 @@ fn solve(r: usize) -> Matrix {
+ 
+ pub(crate) fn data() -> &'static [f32] {
+     static DATA: OnceLock<Vec<Matrix>> = OnceLock::new();
+-    DATA.get_or_init(|| (0..RES).into_par_iter().map(solve).collect())
++    crate::lazy_table::get_or_build(&DATA, || (0..RES).into_par_iter().map(solve).collect())
+         .as_flattened()
+         .as_flattened()
+ }

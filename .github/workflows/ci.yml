@@ -17,13 +17,15 @@ jobs:
       HB_DEVICE: cpu
       # Line tables only, so the stacks have file:line; optimisation is unchanged.
       CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      # The release profile strips symbols; keep them so gdb can name the frames.
+      CARGO_PROFILE_RELEASE_STRIP: "false"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
       - name: Install gdb
-        run: sudo apt-get update && sudo apt-get install -y gdb
+        run: sudo apt-get update && sudo apt-get install -y gdb ffmpeg
       - name: Build the workspace tests as CI does
         run: |
           cargo test --release --workspace --exclude neoblender-bridge --no-run --message-format=json > build.json
@@ -56,7 +58,69 @@ jobs:
               echo "HANG on iteration $i (still running after 120 s; a normal run takes about 9 s)"
               grep -E 'has been running|running [0-9]+ tests' run.log || true
               echo "===== gdb: thread apply all bt ====="
-              sudo gdb -p $pid -batch -ex "set pagination off" -ex "thread apply all bt" 2>&1
+              sudo gdb -p $pid -batch -ex "set pagination off" -ex "set print frame-arguments none" -ex "thread apply all bt" 2>&1
+              kill -9 $pid
+              echo "HANG REPRODUCED"
+              exit 0
+            fi
+            wait $pid || { echo "iteration $i: test binary failed"; tail -30 run.log; }
+            rm -rf "$cache"
+            [ $((i % 10)) -eq 0 ] && echo "iteration $i done at ${SECONDS}s"
+          done
+          echo "NO HANG in $i iterations"
+
+  fixed:
+    name: Same loop with the reflection-table fix applied (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 58
+    env:
+      HB_DEVICE: cpu
+      # Line tables only, so the stacks have file:line; optimisation is unchanged.
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      # The release profile strips symbols; keep them so gdb can name the frames.
+      CARGO_PROFILE_RELEASE_STRIP: "false"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Install gdb
+        run: sudo apt-get update && sudo apt-get install -y gdb ffmpeg
+      - name: Apply the fix under test
+        run: git apply .github/hang-fix.patch && git diff --stat
+      - name: Build the workspace tests as CI does
+        run: |
+          cargo test --release --workspace --exclude neoblender-bridge --no-run --message-format=json > build.json
+          python3 - <<'PY' > bin.txt
+          import json
+          for line in open("build.json"):
+              try:
+                  m = json.loads(line)
+              except ValueError:
+                  continue
+              if (m.get("reason") == "compiler-artifact" and m.get("executable")
+                      and m["target"]["name"] == "neoblender_render" and "lib" in m["target"]["kind"]
+                      and m["profile"]["test"]):
+                  print(m["executable"])
+          PY
+          cat bin.txt
+          test -s bin.txt
+      - name: Loop the render unit tests; on a hang print every thread's stack
+        run: |
+          bin=$(tail -1 bin.txt)
+          end=$((SECONDS + 42 * 60))
+          i=0
+          while [ $SECONDS -lt $end ]; do
+            i=$((i + 1))
+            cache=$(mktemp -d)   # fresh table cache every time: both OnceLock tables are built on first use
+            NB_CACHE_DIR=$cache "$bin" > run.log 2>&1 &
+            pid=$!
+            for t in $(seq 1 120); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+            if kill -0 $pid 2>/dev/null; then
+              echo "HANG on iteration $i (still running after 120 s; a normal run takes about 9 s)"
+              grep -E 'has been running|running [0-9]+ tests' run.log || true
+              echo "===== gdb: thread apply all bt ====="
+              sudo gdb -p $pid -batch -ex "set pagination off" -ex "set print frame-arguments none" -ex "thread apply all bt" 2>&1
               kill -9 $pid
               echo "HANG REPRODUCED"
               exit 0
