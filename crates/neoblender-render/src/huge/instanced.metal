@@ -289,7 +289,8 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
     return result;
 }
 #endif
-__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium,float2 weights=float2(1.f,0.f)){
+__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium,
+        uint transparent,float2 weights=float2(1.f,0.f)){
 #ifdef NB_REPLAY
     if(b.variant==6u)return 1.f;
 #endif
@@ -305,7 +306,9 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
 #if NB_PAIR_VISIBILITY
     float3 diffuse=1;
 #endif
-    uint crossed=0u;
+    // The shadow starts on the incoming path. Every previous transparent
+    // bounce consumes one slot in the same project limit.
+    uint crossed=transparent;
     while(it.next()){
         ProjectHit h={};
         h.type=it.get_candidate_intersection_type();
@@ -324,7 +327,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         }
         if((mesh.flags&4u)||++crossed>uint(b.cam[7].x))return 0.f;
         if(mesh.flags&8u)continue;
-        NodeRay info={};info.flags=2u;
+        NodeRay info={};info.flags=2u;info.transparent=transparent;
         auto q=project_point(b,h,r,info,window);
         device const float4 *g=b.programs+mesh.program;
         float3 tr=shadow_graph(g,q);
@@ -355,7 +358,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
     // A shadow spawned inside a scattering region must traverse the remaining
     // distance in that region even when its very first crossing is an exit.
     float3 vis=1;float at=0;
-    for(uint j=0;j<=uint(b.cam[7].x);++j){
+    for(uint j=transparent;j<=uint(b.cam[7].x);++j){
 #ifdef NB_REPLAY
         b.counts[0].y++;
 #endif
@@ -372,7 +375,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         auto mesh=shape(b,hit);
         if(!mesh.flags||(mesh.flags&4u))return 0.f;
         if(!(mesh.flags&8u)){
-        NodeRay info={};info.flags=2u;
+        NodeRay info={};info.flags=2u;info.transparent=j;
 #ifdef NB_REPLAY
         b.counts[0].z++;
 #endif
@@ -774,10 +777,11 @@ inline float2 pupil(float2 u,float4 controls){
     float2 start=float2(cos(a),sin(a)),stop=float2(cos(a+angle),sin(a+angle));
     return mix(start,stop,fract(t))*sqrt(u.y);
 }
-inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,float2 film,uint medium){
+inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,
+        float2 film,uint medium,uint transparent){
     if(!light.shadow)return float3(1);
     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
-    return transmit_scene(as,b,shadow,film,medium);
+    return transmit_scene(as,b,shadow,film,medium,transparent);
 }
 #if NB_FOOTPRINT
 // Inverse CDF and relative left/right filter weights at this camera sample.
@@ -874,7 +878,7 @@ struct PendingLight {
     packed_float3 direction;
     float limit;
     packed_float3 power;
-    uint more;
+    uint transparent;
     float2 window;
     float2 weights;
 };
@@ -897,7 +901,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
     for(uint j=0;j<uint(sum.ao.w);j++){
         PendingLight ticket=pending[slot+j*NB_GROUP*pixels];
         ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
-        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.weights);
+        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.transparent,ticket.weights);
         sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
     }
     film[slot]=sum;
@@ -918,7 +922,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
         for(uint j=0;j<uint(extra.ao.w);j++){
             PendingLight ticket=pending[index+(j*NB_GROUP+lane)*pixels];
             ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
-            float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.weights);
+            float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.transparent,ticket.weights);
             sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
         }
     }
@@ -1313,7 +1317,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // The BSDF direction at the last vertex is still a direct-light
         // sample. It can reach a lamp, environment or emissive surface, but
         // must never spawn a new scattering event beyond the bounce budget.
-        bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw));
+        bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw))||
+                      (info.transparent>0u&&info.transparent>=uint(cam[7].x));
         bool camera=mask==1u;
         // A hit after a BSDF draw belongs to the previous lighting event.
         // The first such hit is still direct light. A newly sampled lamp at
@@ -1432,7 +1437,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     float den=max(1.e-7f,1.f+g*g-2.f*g*dot(r.direction,lamp.dir));
                     float phase=.25f*INV_PI_F*(1.f-g*g)/(den*sqrt(den));
                     ray shadow(p,lamp.dir,0.f,lamp.dist*.99995f);
-                    float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium):float3(1);
+                    float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium,info.transparent):float3(1);
                     L+=clipped(tp*span.weight*lamp.le*vis*phase,limit);
                 }
                 // The sampled collision also receives indirect illumination.
@@ -1531,6 +1536,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             features[guideIndex]=current;
 #endif
             if(ambient && any(opacity>0.f)){
+#if NB_COMBINED_ONLY
+                // Reserve AO's Sobol group even if the frame consumer
+                // only reads Combined. Keep all subsequent paths identical.
+                stream.group++;
+#else
                 float2 u=next4(stream,net).xy;
                 // Cycles surface_shader_ao uses the diffuse BSDF normals,
                 // never the last evaluated (possibly glossy) normal. The
@@ -1546,10 +1556,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 float3 aoN=is_zero(diffuseN)?q.n:normalize(diffuseN);
                 float3 x,y;make_frame(aoN,x,y);
                 float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),x,y,aoN);
-                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,medium);
+                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,medium,info.transparent);
                 // Match Cycles' integrate_surface_ao: incoming path weight
                 // times surface alpha, before the transparent branch draw.
                 ao+=tp*opacity*visible;
+#endif
             }
         }
         L+=clipped(tp*cl.emission,hitLimit);
@@ -1599,7 +1610,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 if(maxc(light.le)>0.f){
                     float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
                     float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
-                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
+                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),limit);
                 }
             }
             float4 sample_disk=next4(stream,net);
@@ -1666,7 +1677,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 if(lamp.shadow){
                     uint slot=index+((queued++)*NB_GROUP+lane)*(batch.w*batch.h);
                     pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
-                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,weights};
+                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),info.transparent,window,weights};
                 }else L+=clipped(tp*bsdf*lamp.le,limit);
 #else
                 // For dim unobstructed contributions, sample visibility
@@ -1678,7 +1689,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 if(limit==0.f)test=clamp(128.f*maxc(energy),.03125f,1.f);
 #endif
                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
-                    float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium);
+                    float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium,info.transparent);
                     L+=clipped(energy*vis,limit)/test;
                 }
 #endif

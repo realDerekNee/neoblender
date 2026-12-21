@@ -12,7 +12,7 @@ import shared_film
 
 
 class LiveFilm:
-    def __init__(self, job, spec=None):
+    def __init__(self, job, spec=None, *, combined_only=False):
         root = Path(__file__).resolve().parents[2]
         exe = root / "target/release/examples/instanced"
         self.folder = Path(job["source"])
@@ -22,7 +22,7 @@ class LiveFilm:
         self.fd = None
         self.clean = None
         self.proc = None
-        env = dict(os.environ, NB_LIVE_FILM="1")
+        env = dict(os.environ, NB_LIVE_FILM="combined" if combined_only else "1")
         env.pop("NB_FILM_FD", None)
         env.pop("NB_DENOISED_FD", None)
         env.pop("NB_INSTANCED_GUIDES", None)

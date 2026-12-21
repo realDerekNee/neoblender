@@ -39,7 +39,8 @@ def check(folder, blender, baseline=None):
     run("build", command + ["-P", BENCH / "integrated/instance_query_fixture.py", "--", inputs])
     results, films = {}, {}
     mixed = ("toward", "away", "short", "wide")
-    for name in ("global", "local", "narrow", "paired", "alpha", *mixed):
+    budgets = ("budget2", "budget3")
+    for name in ("global", "local", "narrow", "paired", "alpha", *mixed, *budgets):
         out = folder / name
         out.mkdir()
         cfg = dict(scene=name, blend=str(inputs / f"{name}.blend"), height=HEIGHT, out=str(out),
@@ -54,10 +55,10 @@ def check(folder, blender, baseline=None):
             data, = run(name + "-" + tag, [binary, out, str(SPP), "17431", "1", tag])
             if not (data["metal_rt"] and data["spp"] == SPP and data["seed"] == 17431):
                 raise ValueError("invalid query test configuration")
-            if name not in (*mixed, "alpha") and not data["material_queries"]:
+            if name not in (*mixed, "alpha", *budgets) and not data["material_queries"]:
                 raise ValueError("missing instance material queries")
             raw = np.fromfile(out / f"{tag}-0.film", "<f4").reshape(HEIGHT, WIDTH, -1) / SPP
-            if not np.isfinite(raw).all() or raw[:, :, :3].max() <= 0:
+            if not np.isfinite(raw).all() or (name != "budget2" and raw[:, :, :3].max() <= 0):
                 raise ValueError("empty or nonfinite test output")
             return raw
 
@@ -69,6 +70,13 @@ def check(folder, blender, baseline=None):
             checks = pixels[8:-8, 8:-8][:, :, [0, 3, 4, 8, 9, 10]]
             np.testing.assert_allclose(checks, 0.25, atol=2e-5)
             row["max_coverage_error"] = float(abs(checks - 0.25).max())
+        elif name in budgets:
+            center = films[name][8:-8, 8:-8]
+            row["mean"] = float(center.mean())
+            if name == "budget2":
+                np.testing.assert_allclose(center, 0.0, atol=2e-5)
+            elif row["mean"] < 0.1:
+                raise ValueError("transparent shadow lost the last allowed crossing")
         elif baseline and name not in mixed:
             old = trace(baseline, "baseline")
             row["max_change"] = float(abs(old - pixels).max())
