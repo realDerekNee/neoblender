@@ -2,9 +2,19 @@
 from pathlib import Path
 import atexit,ctypes as ct,os,sys,subprocess as sp,shutil
 
-def retired(pid,authenticated,snapshot):
+def retired(pid,authenticated,snapshot,parent=None):
     # A live PID without a verified parent/command is never whitelisted.
-    if pid not in authenticated or pid in snapshot:return False
+    if pid not in authenticated:return False
+    if pid in snapshot:
+        if parent is None:return False
+        status=sp.run(['ps','-p',str(int(pid)),'-o','ppid=,state='],text=True,capture_output=True)
+        fields=status.stdout.split()
+        if status.returncode==0:
+            if len(fields)!=2 or fields[0]!=str(parent) or not fields[1].startswith('Z'):return False
+            print('REAPING_AUTHENTICATED_CHILD',pid,parent,file=sys.stderr,flush=True)
+            return True
+        # An authenticated PID may have exited between these snapshots.
+        # Still require kernel confirmation below. Never ignore a live PID.
     try:
         os.kill(int(pid),0)
     except ProcessLookupError:
@@ -55,7 +65,7 @@ def install(api):
         remaining=[]
         for pid,n in busy:
             if n=='instanced' and pid in own:continue
-            if n=='instanced' and retired(pid,seen.values(),snapshot):
+            if n=='instanced' and retired(pid,seen.values(),snapshot,job.pid):
                 print('RETIRED_LAYER',pid,file=sys.stderr,flush=True)
                 continue
             remaining.append((pid,n))

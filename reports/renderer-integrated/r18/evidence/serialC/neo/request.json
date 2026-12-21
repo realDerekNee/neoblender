@@ -1,0 +1,34 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/sensor/neoblender",
+    "eval",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/frames-8k7ok6e7/v13/film.nb",
+    "--width",
+    "1920",
+    "--height",
+    "1080",
+    "--samples",
+    "64",
+    "--mp4-pathtrace",
+    "--mp4",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/frames-8k7ok6e7/film/temporal.mp4",
+    "--json"
+  ],
+  "owner": "40920",
+  "head": "d5a4b61710167d4e18298ad73b07f552a8a5341f",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_WAVEFRONT": 1,
+    "NB_ANIM_PIPELINE": 0,
+    "NB_ANIM_GPU_PIPELINE": 0,
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_SCENE_TRANSPORT": "0.0,30.0,1.0,12,4,4,12,0,8",
+    "NB_VIDEO_RGB": 1,
+    "NB_VIDEO_DENOISE": "temporal",
+    "NB_VIDEO_LINEAR_DIR": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/frames-8k7ok6e7/film"
+  },
+  "program": "6a7334de5be2b1c41d438408f75061444cd6490b94e05b46517d9af989a5bcab"
+}

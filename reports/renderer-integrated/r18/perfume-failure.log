@@ -1,0 +1,62 @@
+verified idle Studio worker 72020 ((602, 64001, 31126, 232456, 44, 17689870666, 1197172339299291, 4), (3, 0, 0, 0))
+2026-12-21T05:12:03 lock 57134 gpu_bench NB_PHYSICS_REFERENCE 0
+hb: bvh               1.94 ms
+hb: mats+env          0.06 ms
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: lights+tables     0.13 ms
+hb: metal library 958.27 ms
+hb: metal init     1002.74 ms
+hb: metal-nn init    3.25 ms (shader compile 0.40 ms, 13 pipelines)
+nb: Metal core=false source_query=false refittable=false lights=5 selection=0
+hb: upload            9.23 ms
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)
+hb: adaptive after   16 spp:  32.7% of pixels still active
+nb: active 301815/921600 after 16
+hb: adaptive after   32 spp:  30.0% of pixels still active
+nb: active 276453/921600 after 32
+hb: adaptive after   48 spp:  28.1% of pixels still active
+nb: active 258556/921600 after 48
+hb: adaptive after   64 spp:  26.6% of pixels still active
+nb: active 245365/921600 after 64
+hb: adaptive after   80 spp:  25.5% of pixels still active
+nb: active 234829/921600 after 80
+hb: adaptive after   96 spp:  24.6% of pixels still active
+nb: active 226416/921600 after 96
+hb: adaptive after  112 spp:  23.8% of pixels still active
+nb: active 219183/921600 after 112
+hb: adaptive after  128 spp:  23.1% of pixels still active
+nb: active 213103/921600 after 128
+hb: adaptive after  144 spp:  22.5% of pixels still active
+nb: active 207766/921600 after 144
+hb: adaptive after  160 spp:  22.0% of pixels still active
+nb: active 203141/921600 after 160
+hb: adaptive after  176 spp:  21.6% of pixels still active
+nb: active 199338/921600 after 176
+hb: adaptive after  192 spp:  21.2% of pixels still active
+nb: active 195598/921600 after 192
+hb: adaptive after  208 spp:  20.8% of pixels still active
+nb: active 191918/921600 after 208
+hb: adaptive after  224 spp:  20.5% of pixels still active
+nb: active 188874/921600 after 224
+hb: adaptive after  240 spp:  20.2% of pixels still active
+nb: active 186032/921600 after 240
+hb: adaptive after  256 spp:  19.9% of pixels still active
+nb: active 183631/921600 after 256
+hb: adaptive after  272 spp:  19.7% of pixels still active
+nb: active 181546/921600 after 272
+hb: adaptive after  288 spp:  19.4% of pixels still active
+nb: active 179174/921600 after 288
+hb: adaptive after  304 spp:  19.2% of pixels still active
+nb: active 177230/921600 after 304
+nb: commands n=99 p50=21.5488 p99=38.6581 max=42.7140 span=42.7140 ms
+nb: bounded guides samples=8 lanes=4 inflight=1
+nb: Metal encoder status: (
+    "<errorState: MTLCommandEncoderErrorStateCompleted, label: (null), debugSignposts: (null)>",
+    "<errorState: MTLCommandEncoderErrorStateAffected, label: ideal guide mark, debugSignposts: (null)>",
+    "<errorState: MTLCommandEncoderErrorStatePending, label: ideal guide compact, debugSignposts: (null)>"
+)
+GPU benchmark failed before CPU fallback (Metal trace command 130 failed (2) [ideal guide 0+180 1280x6 samples=8 lanes=4 bounded=true]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+2026-12-21T05:12:06 end 57134 1
+DISCARD set() Metal command buffer error

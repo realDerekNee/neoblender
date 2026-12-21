@@ -1,0 +1,84 @@
+{
+  "base": "18ba97c3d0c8fff7e3a34b4313f631bdf5eda51e",
+  "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+  "ancestry": 39,
+  "internal": 3,
+  "eligible": 6,
+  "faster": 4,
+  "geomean": null,
+  "worst_ratio": null,
+  "promoted": 0,
+  "host": 477,
+  "cargo": [
+    758,
+    1,
+    56,
+    0
+  ],
+  "physical": [
+    {
+      "hardware": "metalC",
+      "role": "physics",
+      "checks": "common",
+      "pass_count": 45,
+      "sha256": "f625d6ddbf1a9360926a964f82ef06674fa79544b2d3c3cd715285b68e0ef5a9"
+    },
+    {
+      "hardware": "metalC",
+      "role": "physics",
+      "checks": "needle",
+      "pass_count": 6,
+      "sha256": "8dcd81f26e2e64020fbfe5b47ac89c2d9da7993e8d94208d28b198b270fa4498"
+    },
+    {
+      "hardware": "metalC",
+      "role": "product",
+      "checks": "common",
+      "pass_count": 45,
+      "sha256": "2d5d6a20eed0fcc67cbb7918df74b0c4828b042eb118c4b134f1708a94df4d67"
+    },
+    {
+      "hardware": "metalC",
+      "role": "product",
+      "checks": "needle",
+      "pass_count": 6,
+      "sha256": "16d92dfd7b47481b14ddd50a2b783bd5f3d421455789893ff9cb1566cf33fb59"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "physics",
+      "checks": "common",
+      "pass_count": 45,
+      "sha256": "6327a83efac05003f1bb7a25b20694d0d6e2cbfac5c301af12b5675771c30691"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "physics",
+      "checks": "needle",
+      "pass_count": 6,
+      "sha256": "bc18e53726e402ad43d8ca217e203b7f91d1120fff5ddf4579f3cfdb931f37c2"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "product",
+      "checks": "common",
+      "pass_count": 45,
+      "sha256": "226d6274353383853bbbeecbd7f845fba6444e601d49e146cafdd158e540ca9a"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "product",
+      "checks": "needle",
+      "pass_count": 6,
+      "sha256": "cc05c7f70fcbb0db11c1bb19baa1077c314fbd50229edf73419381c178488361"
+    }
+  ],
+  "tickets": 73,
+  "nonzero_returns": 26,
+  "max_s": 300,
+  "wait_s": 12,
+  "held_s": 5318,
+  "buffers": 635,
+  "released_bytes": 12479583954,
+  "remaining_score_buffers": 0
+}

@@ -1,0 +1,22 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/matched/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/mSynth-bq781l9g/global",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "37201",
+  "head": "85351d87a11ec06e8b49ed87714a4a4310e2b065",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "c6b927ea7221ecff7fbe8f46cdc15a03337f40a0446b1b7c734f4ae373d19814"
+}

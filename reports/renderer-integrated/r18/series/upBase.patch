@@ -1,0 +1,140 @@
+diff --git a/bench/integrated/test_integration.py b/bench/integrated/test_integration.py
+index 33ad3abb..f80cdcf1 100644
+--- a/bench/integrated/test_integration.py
++++ b/bench/integrated/test_integration.py
+@@ -32,7 +32,17 @@ class Integration(unittest.TestCase):
+         self.assertIn("P.strand_colors_start - 1u", metal)
+         self.assertIn("FC_FOG_MODE [[function_constant(18)]]", metal)
+         self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
+-        self.assertIn("WF_VARIANTS * 4", host)
++        # Now two fog bits are part of each shade group. Verify the address layout,
++        # not the former spelling of the outer allocation multiplier.
++        self.assertIn("WF_VARIANTS: usize = WF_GROUPS << 10;", host)
++        self.assertIn("((source_query as usize) << 5)", host)
++        self.assertIn("((shade.cache_group() << 2) | fog_mode as usize) << 2", host)
++        self.assertIn("((mesh_volume as usize) << 1) | transport as usize) << 6", host)
++        self.assertIn("wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 }))", host)
++        for group in (0, 1, 3):
++            slots = {((((group << 2) | fog) << 2 | transport) << 6) | scene
++                     for fog in range(4) for transport in range(4) for scene in range(64)}
++            self.assertEqual(slots, set(range(group << 10, (group + 1) << 10)))
+ 
+     def test_material_features_preserve_all_ray_visibility_masks(self):
+         for name, bit in (("MATERIAL_TINTED_GLOSS", 29), ("MATERIAL_NOISE_BUMP", 30),
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 22890738..62accab3 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1118,6 +1118,7 @@ fn render_inner<'scope>(
+     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
+     let pso = pipe("trace_instanced")?;
+     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
++    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+     let rows = if wave {
+         wave_rows(w, h, group, shadows.scattering || features.queries)
+     } else if !profile && !split {
+@@ -1234,7 +1235,6 @@ fn render_inner<'scope>(
+     // Optional diagnostic. Force independent GPU timestamps around the
+     // queue scan / permutation, each path stage and the final film filter.
+     // Separate command buffers add overhead; never mix these with timings.
+-    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+     let mut timestamps = Vec::new();
+     let mut frame_updates = Vec::new();
+     // Optional lockstep benchmark. The compositor owns the wall clock,
+@@ -1661,6 +1661,7 @@ fn render_inner<'scope>(
+     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+     report["film_ao"] = json!(ao_pass);
+     report["wave_bands"] = json!(bands);
++    report["deferred"] = json!(deferred);
+     report["combined_only"] = json!(combined_only);
+     report["submission_ms"] = json!(submission_ms);
+     if clean.is_some() {
+diff --git a/crates/neoblender-render/src/pathtracer.rs b/crates/neoblender-render/src/pathtracer.rs
+index 80aa31a7..2b3c93bb 100644
+--- a/crates/neoblender-render/src/pathtracer.rs
++++ b/crates/neoblender-render/src/pathtracer.rs
+@@ -1791,7 +1791,9 @@ enum LobeKind {
+ struct Lobe {
+     kind: LobeKind,
+     n: [f32; 3],
++    // Filtered roughness controls the sampling distribution and shape.
+     alpha: f32,
++    // Intrinsic alpha for layer energy and guides, matching Metal Lobe.intrinsic.
+     guide_alpha: f32,
+     /// ior used for Fresnel (relative for glass: inverted on back faces)
+     eta: f32,
+@@ -2303,7 +2305,7 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+     let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
+     let mut exit = 1.0_f32;
+     if let Some(l) = coat {
+-        exit -= l.weight[0] * layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
++        exit -= l.weight[0] * layer_reflection(l.guide_alpha, dot(wo, l.n).abs(), l.eta);
+         if kind == LobeKind::Spec {
+             let entry = 1. - l.sw;
+             return if entry > 0. { exit.min(entry) / entry } else { 0. };
+@@ -2317,9 +2319,9 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+     let mut returned_mean = 0.;
+     if let Some(l) = spec {
+         let mu = dot(wo, l.n).abs();
+-        let mut escaped = layer_reflection(l.alpha, mu, l.eta);
++        let mut escaped = layer_reflection(l.guide_alpha, mu, l.eta);
+         if let Some(upper) = coat {
+-            let (blocked, mean) = coat::loss(l.alpha, mu, l.eta, upper.alpha);
++            let (blocked, mean) = coat::loss(l.guide_alpha, mu, l.eta, upper.guide_alpha);
+             if exit > 0. {
+                 escaped = (escaped - upper.weight[0] * blocked / exit).max(0.);
+             }
+@@ -2336,10 +2338,10 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+     let mut spec_sum = 0.;
+     for i in 0..16 {
+         let mu = ((i as f32 + 0.5) / 16.).sqrt();
+-        let r = coat.map_or(0., |l| layer_reflection(l.alpha, mu, l.eta));
++        let r = coat.map_or(0., |l| layer_reflection(l.guide_alpha, mu, l.eta));
+         coat_sum += r;
+         if let Some(l) = spec {
+-            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
++            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.guide_alpha, mu, l.eta);
+         }
+     }
+     let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16. + returned_mean;
+@@ -2347,14 +2349,14 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+ }
+ 
+ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
+-    if l.kind == LobeKind::Diffuse || l.alpha <= 1e-4 {
++    if l.kind == LobeKind::Diffuse || l.guide_alpha <= 1e-4 {
+         return (0., 0.);
+     }
+     let (e, ea) = if l.kind == LobeKind::Glass {
+         if l.eta == 1. { return (0., 0.); }
+-        return crate::microfacet::glass_reflection_loss(l.alpha, mu, l.eta);
++        return crate::microfacet::glass_reflection_loss(l.guide_alpha, mu, l.eta);
+     } else {
+-        tables().e(l.alpha, mu)
++        tables().e(l.guide_alpha, mu)
+     };
+     ((1. - e).max(0.), (1. - ea).max(0.))
+ }
+@@ -2364,7 +2366,7 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
+ // Pure reflection gets the complementary energy as a symmetric additive lobe.
+ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
+     let mu = if l.eta >= 1. { dot(l.n, wi) } else { -dot(l.n, wo) };
+-    glass_energy_multiplier(l.alpha, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
++    glass_energy_multiplier(l.guide_alpha, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
+ }
+ 
+ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
+@@ -2383,10 +2385,10 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
+     pdf *= 1. - p;
+     let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
+     if l.kind == LobeKind::Metal && l.aniso.is_none() {
+-        if !trans && mu > 0. && l.alpha > 1e-4 {
++        if !trans && mu > 0. && l.guide_alpha > 1e-4 {
+             pdf += p * mu * FRAC_1_PI;
+-            let x = conductor::gain(l.alpha, dot(l.n, wi), l.f0);
+-            let y = conductor::gain(l.alpha, mu, l.f0);
++            let x = conductor::gain(l.guide_alpha, dot(l.n, wi), l.f0);
++            let y = conductor::gain(l.guide_alpha, mu, l.f0);
+             f = mul(f, mul(x, y));
+         }
+     } else if trans && l.kind == LobeKind::Glass && l.eta != 1. {

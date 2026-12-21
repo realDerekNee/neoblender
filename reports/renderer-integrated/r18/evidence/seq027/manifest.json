@@ -1,0 +1,48 @@
+{
+  "label": "seq027",
+  "task": "shot18",
+  "owner": "45676",
+  "rc": 0,
+  "files": [
+    [
+      "256/request.json",
+      846,
+      "9643ded42124b819c6954a4882ff1c66dfbb9d50f20c29c4d8b7285011663029"
+    ],
+    [
+      "256/run.log",
+      5122,
+      "90d97b580780384614d1a9b04e44dc0d92855dfc4c0acc88d061dfb9f4c2382d"
+    ],
+    [
+      "96/request.json",
+      845,
+      "8201b1a393bb06771eed325f968ff6055491bd94e923bba8bed6a526a7bbec3a"
+    ],
+    [
+      "96/run.log",
+      5081,
+      "349c8dd1eb7777ed90787290f3aaa312669352963d975c4474f2b03a9b17357f"
+    ],
+    [
+      "cycles-256.json",
+      1891,
+      "d8e567287acb046dbf22d0c8520dda20f2102d3dd6c95f89bd85712d854766ae"
+    ],
+    [
+      "cycles-96.json",
+      1868,
+      "058420f1e6d35d2166742724c1a8765f0f387e92439b8e284de74d0a91e8427f"
+    ],
+    [
+      "part.json",
+      31111,
+      "a87bbd004542de428235224ed3a70e474191ef93639c492b38abb51042e5cacc"
+    ],
+    [
+      "released.csv",
+      6524,
+      "a1ef2fb419af69c5c3bf91526293ad5769a281e5b0c3e7e84a3cebf5ffefcfd9"
+    ]
+  ]
+}

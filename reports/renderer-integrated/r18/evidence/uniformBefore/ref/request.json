@@ -1,0 +1,32 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/seed14.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/src/bench/huge/project.py",
+    "--",
+    "{\"scene\": \"perfume_glass\", \"blend\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/perfume_glass.blend\", \"height\": 1080, \"profile\": \"scene\", \"src\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/perfume_glass.blend\", \"backend\": \"cycles\", \"cycles_control\": true, \"rigs\": false, \"debug\": false, \"compositor\": \"project\", \"dest\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/uniformBefore-usk1sylw/ref\", \"sweep\": \"256:233:1,256:9941:1\"}"
+  ],
+  "owner": "54991",
+  "head": "2d1c110f5209106742f2563bd99fcce75797064b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

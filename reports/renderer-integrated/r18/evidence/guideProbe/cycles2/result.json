@@ -1,0 +1,149 @@
+{
+  "result": {
+    "transport": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1920,
+        1080
+      ],
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": true,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "AUTOMATIC",
+      "scene": "Scene",
+      "camera": "shot",
+      "frame": 0,
+      "view": "AgX",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": false,
+      "layers": [
+        [
+          "ViewLayer",
+          true,
+          0
+        ]
+      ]
+    },
+    "persistent": true,
+    "cpu_threads": [
+      "FIXED",
+      4
+    ],
+    "configured": [
+      "GPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "GPU",
+      "AUTO"
+    ],
+    "saved_engine": "BLENDER_EEVEE",
+    "pinned_seed_channels": 0,
+    "project": {
+      "name": "Scene",
+      "scenes": [
+        "Scene"
+      ],
+      "version": [
+        5,
+        3,
+        31
+      ],
+      "camera": "shot",
+      "frame": 0,
+      "engine": "CYCLES",
+      "resolution": [
+        1920,
+        1080,
+        100
+      ],
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "objects": 11,
+      "materials": 6,
+      "trees": 6,
+      "nodes": {
+        "ShaderNodeOutputMaterial": 6,
+        "ShaderNodeBsdfPrincipled": 6
+      },
+      "glass": [],
+      "images": 1,
+      "missing": [],
+      "particles": [],
+      "texts": [],
+      "script_fail": false,
+      "script_reason": "",
+      "linked": [],
+      "compositor": [],
+      "original": {
+        "samples": 32,
+        "max_bounces": 12,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 4,
+        "transmission_bounces": 12,
+        "transparent_max_bounces": 8,
+        "volume_bounces": 0,
+        "blur_glossy": 1.0,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+        "use_denoising": false,
+        "use_adaptive_sampling": false
+      }
+    },
+    "rows": [
+      {
+        "ms": [
+          1483.3871668670326,
+          1082.5795829296112,
+          1086.4078749436885
+        ],
+        "seed": 7927,
+        "spp": 32,
+        "rgb_sha256": "f094d1ddc3898db02b68ce0ac1734f7ffcb0a61d1cfb1986e3fad12452d19855"
+      }
+    ],
+    "blender": "5.3.0",
+    "version": "02f0899d78e3",
+    "open_ms": 5.614874884486198,
+    "prep_ms": 33.653083024546504,
+    "first_footprint": 7114901208,
+    "build_queries": null,
+    "metal": null
+  },
+  "peak": [
+    7114917592,
+    7294438232,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1618103.\nPages active:                                 909389.\nPages inactive:                              1249806.\nPages speculative:                             18969.\nPages throttled:                                   0.\nPages wired down:                             253386.\nPages purgeable:                               12377.\n\"Translation faults\":                    24809128978.\nPages copy-on-write:                      1610038508.\nPages zero filled:                       26802877346.\nPages reactivated:                          35286309.\nPages purged:                               10472799.\nFile-backed pages:                           1199944.\nAnonymous pages:                              978220.\nPages stored in compressor:                   199414.\nPages occupied by compressor:                  98012.\nDecompressions:                             15480324.\nCompressions:                              250887537.\nPageins:                                   119659554.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

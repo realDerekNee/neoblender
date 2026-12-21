@@ -1,0 +1,164 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index bc4255f0..6977c4a4 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -436,6 +436,13 @@ inline float3 receiver_dir(uint k){
+     return (float3(uint3(k,k>>8,k>>16)&255u)-128.f)*(1.f/127.f);
+ }
+ #define NB_SURFACE_PROPOSAL (NB_DEFER || (NB_WAVE && !NB_SCATTERING))
++inline uint lamp_kind(constant LampData &l){
++#ifdef NB_FIXED_LAMP_KIND
++    return NB_FIXED_LAMP_KIND;
++#else
++    return uint(l.center.w);
++#endif
++}
+ inline float light_importance(constant LampData &l,float3 p,uint receiver){
+ #if NB_SURFACE_PROPOSAL
+     // The low 24 bits encode direction. Preserve the lobe restriction in
+@@ -453,7 +460,7 @@ inline float light_importance(constant LampData &l,float3 p,uint receiver){
+     constexpr float radius=.25f;
+     constexpr float floorWeight=.045f;
+ #endif
+-    uint kind=uint(l.center.w);
++    uint kind=lamp_kind(l);
+     if(kind==2u)return power*(receiver?max(.08f,-dot(receiver_dir(receiver),l.z.xyz)):1.f);
+     float3 d=l.center.xyz-p;
+     float r2=dot(d,d);
+@@ -571,6 +578,9 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
+ struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
+ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f){
+     SampledLamp v={};
++#ifdef NB_FIXED_LAMP_COUNT
++    count=NB_FIXED_LAMP_COUNT;
++#endif
+     float total=0;
+     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
+ #if NB_WORLD
+@@ -597,7 +607,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
+         if(a<=0.f)continue;
+         f-=a;
+         if(f>0.f)continue;
+-        uint kind=uint(l.center.w);
++        uint kind=lamp_kind(l);
+         v.mask=uint(l.power.w);v.shadow=l.z.w>0.f;
+         v.le=l.power.xyz*(total/a);
+         if(kind==2u){
+@@ -656,11 +666,18 @@ inline float lamp_hit_pdf(uint label,float pdf){
+ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
+                          float start,float end,uint mask,float pdf,bool spatialMis,uint receiver){
+     float3 radiance=0;
++#ifdef NB_FIXED_LAMP_COUNT
++    count=NB_FIXED_LAMP_COUNT;
++#endif
++#if defined(NB_FIXED_LAMP_KIND) && NB_FIXED_LAMP_KIND==2u
++    // No directional emitter can precede a finite surface hit.
++    if(isfinite(end))return radiance;
++#endif
+     if(total<=0.f)return radiance;
+     for(uint i=0;i<count;i++){
+         constant LampData &l=b.lights[i];
+         if((uint(l.power.w)&mask)==0u)continue;
+-        uint kind=uint(l.center.w);
++        uint kind=lamp_kind(l);
+         float3 center=l.center.xyz-p;
+         float area,jac,scale=1.f;
+         if(kind==2u){
+@@ -697,6 +714,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
+     return radiance;
+ }
+ inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mask){
++#ifdef NB_FULL_SURFACE_LIGHTS
++    return eval_closure(cl,wi,wo);
++#else
+     if((mask&14u)==14u)return eval_closure(cl,wi,wo);
+     bool trans=dot(cl.ng,wo)<0.f;
+     float4 result=0;
+@@ -713,6 +733,7 @@ inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mas
+     }
+     result.w/=cl.sw_sum;
+     return result;
++#endif
+ }
+ 
+ inline float diffusion_return(float3 tint){
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 62accab3..bbf7b874 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -422,6 +422,27 @@ fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
+     (budget / w / lanes).clamp(1, h)
+ }
+ 
++/// Specialize only properties shared by every emitter after live edits.
++/// A variable count avoids unrolling long lists or keying the pipeline
++/// archive by arbitrary scene sizes. Position, color and power stay dynamic.
++fn lamp_defines(lamps: &[[[f32; 4]; 6]]) -> String {
++    let mut code = String::new();
++    if lamps.len() <= 1 {
++        code.push_str(&format!("#define NB_FIXED_LAMP_COUNT {}u\n", lamps.len()));
++    }
++    if let Some(first) = lamps.first() {
++        let kind = first[0][3];
++        if (0.0..=4.0).contains(&kind) && kind.fract() == 0. && lamps.iter().all(|l| l[0][3] == kind) {
++            code.push_str(&format!("#define NB_FIXED_LAMP_KIND {}u\n", kind as u32));
++        }
++    }
++    // The environment is always visible to all three surface components.
++    if lamps.iter().all(|l| l[4][3] as u32 & 14 == 14) {
++        code.push_str("#define NB_FULL_SURFACE_LIGHTS 1\n");
++    }
++    code
++}
++
+ /// Bound simultaneous sample storage. Batches keep independent path state,
+ /// never borrow a sample from another pixel, and preserve summation order.
+ fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) -> u32 {
+@@ -626,6 +647,8 @@ fn render_inner<'scope>(
+         u8::from(spec.environment.is_some()),
+         u8::from(extended_film)
+     );
++    let light_code = lamp_defines(&spec.lamps);
++    let debug = format!("{debug}{light_code}");
+     let ranged = !spec.lamp_ranges.is_empty();
+     if ranged
+         && (spec.lamp_ranges.len() != spec.lamps.len()
+@@ -1677,6 +1700,7 @@ fn render_inner<'scope>(
+     }
+     report["pixel_filter"] = json!(spec.pixel_filter);
+     report["environment"] = json!(spec.environment);
++    report["lamp_defines"] = json!(light_code);
+     report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] > 0.).count());
+     report["camera_passes"] = json!(spec.camera_passes);
+     report["material_queries"] = json!(features.queries);
+@@ -1718,6 +1742,30 @@ mod tests {
+         assert_eq!(wave_rows(320, 180, 1, true), 180);
+     }
+ 
++    #[test]
++    fn lamp_specialization_requires_uniform_kind_and_complete_visibility() {
++        let mut sun = [[0.; 4]; 6];
++        sun[0][3] = 2.;
++        sun[4][3] = 62.;
++        let mut area = sun;
++        area[0][3] = 0.;
++        assert!(lamp_defines(&[]).contains("NB_FIXED_LAMP_COUNT 0u"));
++        let single = lamp_defines(&[sun]);
++        assert!(single.contains("NB_FIXED_LAMP_COUNT 1u"));
++        assert!(single.contains("NB_FIXED_LAMP_KIND 2u"));
++        assert!(single.contains("NB_FULL_SURFACE_LIGHTS"));
++        let many = lamp_defines(&[area, area]);
++        assert!(!many.contains("NB_FIXED_LAMP_COUNT"));
++        assert!(many.contains("NB_FIXED_LAMP_KIND 0u"));
++        let mixed = lamp_defines(&[sun, area]);
++        assert!(!mixed.contains("NB_FIXED_LAMP_KIND"));
++        assert!(mixed.contains("NB_FULL_SURFACE_LIGHTS"));
++        area[4][3] = 6.;
++        assert!(lamp_defines(&[sun, area]).is_empty());
++        area[0][3] = 1.5;
++        assert!(!lamp_defines(&[area]).contains("NB_FIXED_LAMP_KIND"));
++    }
++
+     #[test]
+     fn batching_respects_the_sampling_budget_and_working_set() {
+         const HD: u32 = 2160 * 1080;

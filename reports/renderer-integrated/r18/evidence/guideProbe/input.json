@@ -1,0 +1,19 @@
+{
+  "diagnostic": true,
+  "uniform": true,
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/perfume_glass.blend",
+    "sha256": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+    "size": 290568
+  },
+  "scene": "perfume_glass",
+  "owner": "55898",
+  "tree": "25fa9488878e25d43153294c1b934f81e0da7a30",
+  "binary": "e355cc18cd1497f2543fe2d2f9935e5a849cd303b66c96642d8637aab2ef5244",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1632650.\nPages active:                                 897372.\nPages inactive:                              1247441.\nPages speculative:                             18950.\nPages throttled:                                   0.\nPages wired down:                             253240.\nPages purgeable:                               15449.\n\"Translation faults\":                    24807261169.\nPages copy-on-write:                      1609963726.\nPages zero filled:                       26799175642.\nPages reactivated:                          35286151.\nPages purged:                               10472435.\nFile-backed pages:                           1197439.\nAnonymous pages:                              966324.\nPages stored in compressor:                   199414.\nPages occupied by compressor:                  98012.\nDecompressions:                             15480286.\nCompressions:                              250887537.\nPageins:                                   119650897.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "aovProbe"
+}

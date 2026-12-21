@@ -1,0 +1,28 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/frames-8k7ok6e7/v13/film.blend",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "2",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r18/sensorCycles18.py",
+    "--",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/frames-8k7ok6e7/film",
+    "256",
+    "80",
+    "97"
+  ],
+  "owner": "51887",
+  "head": "d5a4b61710167d4e18298ad73b07f552a8a5341f",
+  "exclusive_preflight": true,
+  "flags": {
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

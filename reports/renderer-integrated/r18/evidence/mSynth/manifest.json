@@ -1,0 +1,73 @@
+{
+  "label": "mSynth",
+  "task": "synth18",
+  "owner": "37201",
+  "rc": 250,
+  "files": [
+    [
+      "buffers.csv",
+      282,
+      "b0bacc155573681c1c6263ee6877a3c6c011e83b71f73af6206e73056f38b5a2"
+    ],
+    [
+      "build/request.json",
+      792,
+      "697826c4736a1c6b608d5a1dd36bab99995287a197891235674efb4fe5b2d86f"
+    ],
+    [
+      "build/run.log",
+      2647,
+      "980d91bdeea765047c1da039633b41f505eee3334cb8c8a3809b2f89ff645585"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5356,
+      "b5ab3186d25bcec179a42841aa4bc3d833dacf906dd0b5282e9f3d5842b4f775"
+    ],
+    [
+      "global-candidate/request.json",
+      659,
+      "82bae724d095ca1045f30e90efc873faf20ee6c33f78e0a19a73f667d88b70c1"
+    ],
+    [
+      "global-candidate/run.log",
+      2905,
+      "e817371d562bb604c56614fb41dbbec706c56ac6cb447ab1a39b791fd875dee7"
+    ],
+    [
+      "global-capture/request.json",
+      1333,
+      "c4e78e505a3fc005377085298bc4e38dd959a41fe2963cdb3254483bd0c9b9db"
+    ],
+    [
+      "global-capture/run.log",
+      1680,
+      "afc880564f1c8c2798785e1bcf084ba8b63080ebb32a242a63f664d9887c8538"
+    ],
+    [
+      "global-matched/request.json",
+      657,
+      "bd1be24ec276e481fa16a49e91d20bc1cc4aa1fa7f6897e88a7ce79eb51b06a7"
+    ],
+    [
+      "global-matched/run.log",
+      931,
+      "3b61d348b703d0f1c91818709316720231607939f7e4f4da95ddf1e3a3d42a41"
+    ],
+    [
+      "global-test.json",
+      4438,
+      "0efccfc54e257e67379702f707cc8de9e0f505ca4376e119032e1cfe78b34cb6"
+    ]
+  ]
+}

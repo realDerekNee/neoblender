@@ -1,0 +1,19 @@
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/cargo/release/deps/neoblender_render-1f8b5e209a56d32e)
+
+running 12 tests
+test huge::instanced::tests::batching_respects_the_sampling_budget_and_working_set ... ok
+test huge::instanced::tests::lamp_specialization_requires_uniform_kind_and_complete_visibility ... ok
+test huge::instanced::tests::last_segment_must_keep_emission_and_any_unknown ... ok
+test huge::instanced::tests::homogeneous_extinction_requires_position_independent_operands ... ok
+test huge::instanced::tests::wave_commands_bound_all_sample_lanes_even_on_the_last_band ... ok
+test huge::instanced::tests::medium_dispatch_keeps_sparse_ids_and_shared_layouts ... ok
+test huge::instanced::tests::shadow_proof_rejects_variable_null_weights ... ok
+test huge::instanced::tests::only_constant_zero_density_can_skip_shadow_extinction ... ok
+test huge::instanced::tests::variant_keeps_short_layouts_and_interprets_long_ones ... ok
+test huge::instanced::tests::specialize_only_live_shadow_inputs ... ok
+test huge::instanced::tests::shadow_specialization_tracks_only_relevant_visibility_tests ... ok
+test huge::instanced::tests::delta_must_preserve_bindings_and_indices ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 457 filtered out; finished in 0.00s
+

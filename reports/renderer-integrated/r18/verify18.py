@@ -114,9 +114,9 @@ if valid('waterNew'):
     assert [x['seed'] for x in z['rows']]==[171,353,7919]
     rows.append(printrow('water','waterNew',main,m(x['ms'] for x in z['rows']),z['cy_ms'],[(x['linear'],z['cycles']) for x in z['rows']]))
 other=[]
-for k,label in [('classroom','classC'),('monster','monsterC'),('spring','springC'),('junk','junkC'),('lone-monk','loneC'),('barcelona-pavilion','barcaC'),('racing-car','raceC'),('scanlands','scanC'),('classroom','mClass'),('monster','mMonster')]:
+for k,label in [('classroom','classC'),('monster','monsterC'),('spring','springC'),('junk','junkC'),('lone-monk','loneC'),('barcelona-pavilion','barcaC'),('racing-car','raceC'),('scanlands','scanC'),('classroom','mClass'),('monster','mMonster'),('monster','rMonster')]:
     if not valid(label):continue
-    stage='matched' if label.startswith('m') else 'candidate'
+    stage={'mMonster':'paired','mClass':'paired','rMonster':'reach'}.get(label,'candidate')
     z=add(k,label,[read(f) for f in sorted((e/label).glob('quality-*.json'))],stage,label!='springC', 'one seed only' if label=='springC' else '')
     (rows if stage=='candidate' else other).append(z)
 csvfile('instance-cost.csv',detail)

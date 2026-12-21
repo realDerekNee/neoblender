@@ -1,0 +1,13 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index b1f4edc1..b948110f 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1760,7 +1760,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 Lobe mirror=cl.lobes[j];
+                 if(mirror.kind!=K_METAL || cl.lobes[1u-j].kind!=K_GLASS)continue;
+                 float3 reflected=reflect(-wi,mirror.n);
+-                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u);
++                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u,false);
+                 float extra=mirror.sw*min(16.f,maxc(incident));
+                 cl.sw_sum+=extra;
+                 cl.lobes[j].sw+=extra;

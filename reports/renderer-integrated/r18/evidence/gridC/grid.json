@@ -1,0 +1,162 @@
+[
+  {
+    "name": "m16-paced0-compact0",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 23,
+    "max_paths": 50304,
+    "active": [
+      [
+        32,
+        482
+      ],
+      [
+        48,
+        482
+      ],
+      [
+        64,
+        482
+      ]
+    ],
+    "digest": "a037b92397eea00c8926ce8038c2abacab5a3edcec5802ef9a0c582dac8d7a16"
+  },
+  {
+    "name": "m16-paced0-compact1",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 14,
+    "max_paths": 33536,
+    "active": [
+      [
+        32,
+        482
+      ],
+      [
+        48,
+        482
+      ],
+      [
+        64,
+        482
+      ]
+    ],
+    "digest": "a037b92397eea00c8926ce8038c2abacab5a3edcec5802ef9a0c582dac8d7a16"
+  },
+  {
+    "name": "m16-paced1-compact0",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 20,
+    "max_paths": 58688,
+    "active": [
+      [
+        32,
+        482
+      ],
+      [
+        48,
+        482
+      ],
+      [
+        64,
+        482
+      ]
+    ],
+    "digest": "2921d766424794b31e4c970feb4682ac9bcc887ad20b57b17392b47b2749a2ad"
+  },
+  {
+    "name": "m16-paced1-compact1",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 14,
+    "max_paths": 58688,
+    "active": [
+      [
+        32,
+        482
+      ],
+      [
+        48,
+        482
+      ],
+      [
+        64,
+        482
+      ]
+    ],
+    "digest": "2921d766424794b31e4c970feb4682ac9bcc887ad20b57b17392b47b2749a2ad"
+  },
+  {
+    "name": "m32-paced0-compact0",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 19,
+    "max_paths": 50304,
+    "active": [
+      [
+        48,
+        494
+      ],
+      [
+        64,
+        494
+      ]
+    ],
+    "digest": "37db3f63792a7f3c13a9ecebf9eb4275df58f0297cc9b533094a7cd640497b03"
+  },
+  {
+    "name": "m32-paced0-compact1",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 13,
+    "max_paths": 50304,
+    "active": [
+      [
+        48,
+        494
+      ],
+      [
+        64,
+        494
+      ]
+    ],
+    "digest": "37db3f63792a7f3c13a9ecebf9eb4275df58f0297cc9b533094a7cd640497b03"
+  },
+  {
+    "name": "m32-paced1-compact0",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 20,
+    "max_paths": 58688,
+    "active": [
+      [
+        48,
+        494
+      ],
+      [
+        64,
+        494
+      ]
+    ],
+    "digest": "37db3f63792a7f3c13a9ecebf9eb4275df58f0297cc9b533094a7cd640497b03"
+  },
+  {
+    "name": "m32-paced1-compact1",
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "owner": "56853",
+    "commands": 16,
+    "max_paths": 58688,
+    "active": [
+      [
+        48,
+        494
+      ],
+      [
+        64,
+        494
+      ]
+    ],
+    "digest": "37db3f63792a7f3c13a9ecebf9eb4275df58f0297cc9b533094a7cd640497b03"
+  }
+]

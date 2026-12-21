@@ -1,0 +1,33 @@
+{
+  "label": "seq080",
+  "task": "shot18",
+  "owner": "51887",
+  "rc": 76,
+  "files": [
+    [
+      "256/request.json",
+      846,
+      "411fa6eb7bf6ebe09bd9f7c286596b42b8bf5c8007bc8e55ef8d588598d4fdc7"
+    ],
+    [
+      "256/run.log",
+      5806,
+      "024c85eeaa9ab481e1eae1fc0ee7b93669427e0c195f17d14783632b2c7059b9"
+    ],
+    [
+      "96/request.json",
+      845,
+      "9c564df6ac1a15267c63815c515645979b5783994ca3cdbbb2b6821b30655a50"
+    ],
+    [
+      "96/run.log",
+      4886,
+      "09236d7360dd0d3628745ae30c75861584ed52316abfbd3f88c6c1912f28cf9c"
+    ],
+    [
+      "cycles-96.json",
+      1849,
+      "b6802119c675274fb46d7611b23577a3354a7c3df23a29702585f0294d2c4e53"
+    ]
+  ]
+}

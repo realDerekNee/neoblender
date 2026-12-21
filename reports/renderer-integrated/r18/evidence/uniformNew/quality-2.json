@@ -1,0 +1,67 @@
+{
+  "diagnostic": true,
+  "uniform": true,
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/perfume_glass.blend",
+    "sha256": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+    "size": 290568
+  },
+  "scene": "perfume_glass",
+  "owner": "54301",
+  "tree": "2e9db19e29c3d9034d79714ac4c2ddbba6751b3e",
+  "binary": "a463ab0b75327c840d77a78f19479d5dd978e31af6ccc64035d71743063976f9",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1629039.\nPages active:                                 893527.\nPages inactive:                              1254742.\nPages speculative:                             19011.\nPages throttled:                                   0.\nPages wired down:                             253334.\nPages purgeable:                               12377.\n\"Translation faults\":                    24800809363.\nPages copy-on-write:                      1609758500.\nPages zero filled:                       26790709184.\nPages reactivated:                          35285151.\nPages purged:                               10471175.\nFile-backed pages:                           1204790.\nAnonymous pages:                              962490.\nPages stored in compressor:                   199415.\nPages occupied by compressor:                  98012.\nDecompressions:                             15480115.\nCompressions:                              250887537.\nPageins:                                   119632303.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "up362",
+  "order": 2,
+  "cy_raw": "412903f6aebc5d6e2dc78a3c0191b998ada4a37d5a616adfdac57c5a0bcbe897",
+  "neo_raw": "53640f52635ef18bca725c3eb44c611a4951ce7e83eee17ada6888ff4b834de6",
+  "reference": "4aa8531b567556d26a93ac849b7c26bcc7e0bd60f5cbb7132b477a5f05198a9b",
+  "seed": 7927,
+  "cap": 12,
+  "budgets": {
+    "ViewLayer": 12
+  },
+  "neo": {
+    "noise_pct": 13.945060461456357,
+    "nrmse_pct": 13.980859513103896,
+    "bias_pct": 4.893943015020016,
+    "rgb_pct": [
+      4.230681450596157,
+      5.271955565472036,
+      5.955424602270103
+    ],
+    "worst_pct": 5.955424602270103,
+    "negative": 0,
+    "psnr": 12.442693119161046
+  },
+  "cycles": {
+    "noise_pct": 7.890025566468394,
+    "nrmse_pct": 7.890025594575632,
+    "bias_pct": 0.0019019329743403864,
+    "rgb_pct": [
+      0.0039159885937734866,
+      0.0005765641101912655,
+      -0.0010248339353458216
+    ],
+    "worst_pct": 0.0039159885937734866,
+    "negative": 0,
+    "psnr": 17.411802313014377
+  },
+  "ms": [
+    691.9450829736888,
+    584.2604171484709,
+    587.6797919627279
+  ],
+  "cy_ms": [
+    1475.7873751223087,
+    1082.375624915585,
+    1088.9114160090685
+  ],
+  "warm": 585.9701045555994,
+  "cy_warm": 1085.6435204623267,
+  "quality": false
+}

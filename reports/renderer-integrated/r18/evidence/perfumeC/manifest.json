@@ -1,0 +1,48 @@
+{
+  "label": "perfumeC",
+  "task": "perfume18",
+  "owner": "57134",
+  "rc": 76,
+  "files": [
+    [
+      "batch/bounded-320-365/request.json",
+      1187,
+      "4e3d6de288754c683d44d95cd0400bf958d9478c3156fc4acdf2e3ae5786d3b8"
+    ],
+    [
+      "batch/bounded-320-365/run.log",
+      3345,
+      "0f6f1e6bde02b9a5145f8b27a005cb4837f968a9a6b28907c761581190b05a54"
+    ],
+    [
+      "batch/cycles/audit.json",
+      619,
+      "c7a5fc97923cc3e0e8f6d9aa7fff7db4da375c03dff6b7df46fbde22b3d230e2"
+    ],
+    [
+      "batch/cycles/perfume_glass_cycles_512spp.png",
+      3694108,
+      "58f2843993438fe42431e0965759b7edbb24c75568c26053149d5f09ca68915f"
+    ],
+    [
+      "batch/cycles/record.json",
+      2691,
+      "eb5f74ac15e06b3eaf8bf9d24eb8d0d923e0081b90c9f66043235bfb55c19ecc"
+    ],
+    [
+      "batch/cycles/request.json",
+      1096,
+      "7ea3b049eaaacaef6585751537d572927901c33ff0adbede6e02e5f024fab99c"
+    ],
+    [
+      "batch/cycles/run.log",
+      1546,
+      "647a3a6f5b67f21565795464b811e96c524226935627e96942c320698e5d4bc7"
+    ],
+    [
+      "buffers.csv",
+      112,
+      "66413c404666b120aa8bec458766a27b2309273e264af0f49a9b37133657d188"
+    ]
+  ]
+}

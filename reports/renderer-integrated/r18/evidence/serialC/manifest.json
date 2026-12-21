@@ -1,0 +1,63 @@
+{
+  "label": "serialC",
+  "task": "shot18",
+  "owner": "40920",
+  "rc": 0,
+  "files": [
+    [
+      "export/request.json",
+      609,
+      "8117e37b9294c0f9a66f621bf4009a89012fdb682861ceeb83302d9b7e2d6359"
+    ],
+    [
+      "export/run.log",
+      501,
+      "b33b12795d3b84e1afd087279734be5ac0cfc3515a83fb18810755dfb899c9be"
+    ],
+    [
+      "neo/request.json",
+      1156,
+      "c225961307c7038002b065c16aa2d6271602a2a97265e989dc29735a01484c40"
+    ],
+    [
+      "neo/run.log",
+      43509,
+      "e85072a835efb5f3c7037acf9e3c1711f22c1fa506174d639bcb83033a5bf7f6"
+    ],
+    [
+      "neo-0.png",
+      753024,
+      "f16bce60ed7c7a9d82342b6b2bd977bc6425e46b567effbbb307763275a012b1"
+    ],
+    [
+      "neo-180.png",
+      928474,
+      "236b4baecb362c63c70e1b4772765932fc1675d19555f4aabb1f277e197789d5"
+    ],
+    [
+      "neo-90.png",
+      835634,
+      "fb557f81694646e08610abf6c8fe2c35b32cf3522d4707a664b7a69cf99d93e8"
+    ],
+    [
+      "released.csv",
+      88,
+      "275be3e5dd0080071c2b5fdc2f279ba0b2ced4fc9f8a55e42603260354214239"
+    ],
+    [
+      "saved-controls.json",
+      712,
+      "36db8d0e448e66f214377c90dd55aa89943706fd086a0f8114e5a735210e6a6b"
+    ],
+    [
+      "serial.json",
+      37079,
+      "67419966d8381a357921ab70586ec4dd3b64733ccaf3a28521e7e5d327c5a02b"
+    ],
+    [
+      "source.json",
+      816,
+      "ea3e75849f842bcfa8ad9f98d4b6b88f43e6546ff428aabdda096eed432ef635"
+    ]
+  ]
+}
