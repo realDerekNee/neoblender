@@ -144,6 +144,8 @@ constant uint WF_LOBE_LIMIT = is_function_constant_defined(FC_WF_LOBE_LIMIT) ? F
 // Procedural base, roughness and bump do not change the lobe kinds.
 // The other packed pipeline has its own material contract.
 constant bool WF_PLAIN_OPAQUE = WF_LOBE_LIMIT != 0u && !FC_HAS_TRANSMISSION;
+constant bool FC_WF_BUMP_VISIBILITY [[function_constant(22)]];
+constant bool WF_BUMP_VISIBILITY = is_function_constant_defined(FC_WF_BUMP_VISIBILITY) ? FC_WF_BUMP_VISIBILITY : false;
 #endif
 
 // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
@@ -1073,6 +1075,15 @@ inline uint label_ray(uint label) {
 // Its artificial width must not feed the directional energy tables or
 // the exit attenuation of an overlying layer. Retain both widths.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; };
+#ifdef NB_PACKED_LOBES
+inline void set_bump_reference(thread Lobe &l, float3 reference_n) {
+    if (l.kind == K_DIFFUSE) {
+        // Use the same diffuse masking model as an explicit bump map.
+        l.eta = 0.f;
+        l.tint = reference_n;
+    }
+}
+#endif
 struct Closure {
 #if !NB_REF
     bool directional;
@@ -9173,9 +9184,16 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             float3 base = m.base.xyz;
             float rough = m.base.w;
+#ifdef NB_PACKED_LOBES
+            float3 reference_n = float3(0);
+#endif
             if (!SIMPLE_SURFACES && m.proc != 0u) {
                 float3 co = xform_point(c, tri.obj, p);
                 if ((m.flags & 1u) != 0u && min_ray_pdf >= 1.0f) {
+#ifdef NB_PACKED_LOBES
+                    if (WF_PLAIN_OPAQUE && WF_BUMP_VISIBILITY)
+                        reference_n = backfacing ? -n : n;
+#endif
                     float4 hg = eval_height_grad(m, co);
                     graph_from_fac(m, hg.x, base, rough);
                     float strength = m.p2.z, distance = m.p2.w;
@@ -9196,6 +9214,15 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             Aov aov; aov.weighted=false;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
             Closure cl = build_closure(P.transport.directional != 0, diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, m.p2.x, m.p1.y, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false, n, n);
+#ifdef NB_PACKED_LOBES
+            // Diffuse is last if present. Keep the packed slots statically
+            // addressed and leave glossy tint, sample weights and AOVs alone.
+            if (WF_PLAIN_OPAQUE && WF_BUMP_VISIBILITY && !is_zero(reference_n)) {
+                if (cl.n == 1u) set_bump_reference(cl.lobes[0], reference_n);
+                if (WF_LOBE_LIMIT >= 2u && cl.n == 2u) set_bump_reference(cl.lobes[1], reference_n);
+                if (WF_LOBE_LIMIT >= 3u && cl.n == 3u) set_bump_reference(cl.lobes[2], reference_n);
+            }
+#endif
 
             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
