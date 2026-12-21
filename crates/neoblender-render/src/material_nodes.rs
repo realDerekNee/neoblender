@@ -332,6 +332,7 @@ impl Program {
                 Some("strand") if instanced => (40, 0),
                 Some("window") if instanced => (41, 0),
                 Some("channel_data") if instanced => (42, 0),
+                Some("hosek_sky") if instanced => (43, 1),
                 _ => return Err("unknown node operation".into()),
             };
             let packed = op[0] == "image8";
@@ -364,6 +365,7 @@ impl Program {
                     .as_f64()
                     .is_some_and(|width| width >= 0.0 && (width as f32).is_finite()),
                 24 | 31 | 39 => payload == 257,
+                43 => mode == 0 && payload == 11,
                 10 => (2..=64).contains(&payload) && payload % 2 == 0,
                 _ => payload == 0,
             };
@@ -537,6 +539,17 @@ mod tests {
         assert_eq!(load(&d).unwrap().rows[8][3], -1.);
         d["node_graph"]["bump_map_correction"] = json!(0);
         assert!(load(&d).is_err());
+    }
+
+    #[test]
+    fn sky_requires_direction_and_all_xyz_coefficients() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[1,1,1,1]]],["hosek_sky",0,[0],vec![[1.;4];11]]],
+            "leaves":[[7,0,vec![0;28]]]}});
+        let read = |v: &Value| Program::read_instanced(Path::new("."), v, &mut Atlas::default());
+        assert!(read(&d).is_ok());
+        d["node_graph"]["ops"][1][3].as_array_mut().unwrap().pop();
+        assert!(read(&d).is_err());
     }
 
     #[test]

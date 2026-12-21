@@ -635,7 +635,10 @@ fn render_inner<'scope>(
             || spec
                 .lamp_ranges
                 .iter()
-                .any(|v| !v.iter().all(|x| x.is_finite()) || v[1] < 0.))
+                .any(|v| {
+                    !v.iter().all(|x| x.is_finite())
+                        || (v[1] < 0. && (v[0] < 0. || ![-1., -2., -3.].contains(&v[1])))
+                }))
     {
         return Err("invalid light distance ranges".into());
     }
@@ -1649,7 +1652,7 @@ fn render_inner<'scope>(
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
     report["lamp_defines"] = json!(light_code);
-    report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] > 0.).count());
+    report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] != 0.).count());
     report["camera_passes"] = json!(spec.camera_passes);
     report["material_queries"] = json!(features.queries);
     if updates.is_some() {

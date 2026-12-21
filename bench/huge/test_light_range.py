@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as Node
 
-from light_range import emission_profile
+from light_range import emission_profile, light_strength
 
 
 def value(x):
@@ -24,6 +24,18 @@ class LightRangeTests(unittest.TestCase):
     def test_unlinked_and_direct_emission_keep_constant_energy(self):
         for root in (None, self.em):
             self.assertEqual(emission_profile(root), (root, [0., 0., 1., 1.]))
+
+    def test_linked_falloff_strength_and_smoothing(self):
+        constant = [0., 0., 1., 1.]
+        node = Node(type="LIGHT_FALLOFF", mute=False, inputs={"Strength": value(5), "Smooth": value(.7)})
+        for n, output in enumerate(("Quadratic", "Linear", "Constant")):
+            source = link(node, output)
+            self.assertEqual(light_strength(source, constant, False), (5, [.7, -1 - n, 0., 0.]))
+            self.assertEqual(light_strength(source, constant, True), (5, constant))
+            with self.assertRaises(ValueError):
+                light_strength(source, [0, 1, 0, 1], False)
+        node.inputs["Smooth"] = value(0.)
+        self.assertEqual(light_strength(link(node, "Quadratic"), constant, False), (5, constant))
 
     def test_distance_and_both_mix_orders(self):
         self.assertEqual(emission_profile(self.mix), (self.em, [1., .5, 1., 0.]))

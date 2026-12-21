@@ -42,3 +42,19 @@ def emission_profile(root):
     if first.is_linked:
         a, b = 1. - a, 1. - b
     return emission, [lo * reach, 1. / ((hi - lo) * reach), a, b]
+
+def light_strength(socket, profile, distant):
+    """Convert Light Falloff to a power of ray length and optional smoothing."""
+    if not socket.is_linked:
+        return _value(socket), profile
+    node = _link(socket, "LIGHT_FALLOFF")
+    strength = _value(node.inputs["Strength"])
+    smooth = max(0.0, _value(node.inputs["Smooth"]))
+    power = ("Quadratic", "Linear", "Constant").index(socket.links[0].from_socket.name)
+    if distant or (not power and not smooth):
+        return strength, profile
+    if profile[1]:
+        raise ValueError("combined light falloff and range")
+    # Positive slope is a Smoother Step. Negative tags -1..-3 encode
+    # the three Light Falloff outputs in the same four-word record.
+    return strength, [smooth, -1.0 - power, 0.0, 0.0]

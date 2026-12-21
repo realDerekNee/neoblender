@@ -20,6 +20,11 @@ struct LampData{
 inline float lamp_range(constant LampData &l,float distance){
     float4 m=l.range;
     if(m.y==0.f)return 1.f;
+    if(m.y<0.f){
+        float d2=distance*distance;
+        float gain=m.y==-1.f?1.f:m.y==-2.f?distance:d2;
+        return m.x>0.f ? gain*(d2/(m.x+d2)) : gain;
+    }
     float t=saturate((distance-m.x)*m.y);
     float f=t*t*t*(t*(6.f*t-15.f)+10.f);
     return saturate(mix(m.z,m.w,f));

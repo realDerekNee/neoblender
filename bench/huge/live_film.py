@@ -49,7 +49,7 @@ class LiveFilm:
             if job.get("live_shared", True):
                 if spec is None:
                     spec = json.loads((self.folder / "native.json").read_text())
-                self.distance_lights = sum(v[1] > 0 for v in spec.get("lamp_ranges", []))
+                self.distance_lights = sum(v[1] != 0 for v in spec.get("lamp_ranges", []))
                 self.pixel_bytes = 64 if spec.get("camera_passes") else 48
                 if (self.w, self.h) != (spec["width"], spec["height"]):
                     raise ValueError("live film dimensions")

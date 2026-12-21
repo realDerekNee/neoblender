@@ -61,7 +61,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
 from atlas_surface import Surface
-from light_range import emission_profile
+from light_range import emission_profile, light_strength
+from mesh_displacement import displace_mesh, needs_displacement
 from generated_coords import bind_generated, from_rest, request_rest_positions
 from export_cache import (
     AtlasWriter,
@@ -247,7 +248,10 @@ def update_snapshot(dg, cam):
     else:
         lamps.extend(snapshot["lamps"])
     for change in edits.get("materials", []):
-        program(bpy.data.materials[change["name"]].evaluated_get(dg))
+        mat = bpy.data.materials[change["name"]].evaluated_get(dg)
+        if needs_displacement(mat):
+            raise ValueError("displacement edit requires full capture")
+        program(mat)
     if atlas.written or atlas.hits:
         raise ValueError("changed texture set, capture again")
     delta = patch_scene(snapshot, cam, lamps, programs)
@@ -434,24 +438,25 @@ def mesh_object(o, mesh):
     # Axis reductions on a strided view avoid the general 3-way ufunc loop.
     lo = np.array([row.min() for row in p.T])
     hi = np.array([row.max() for row in p.T])
+    groups = [(material_override or o.material_slots[slot].material, loops) for slot, loops in slots]
+    original_points = p
+    p, moved = displace_mesh(p, cn, groups, lambda: data(mesh.vertices, "normal", 3))
+    if moved:
+        stats["displaced_vertices"] = stats.get("displaced_vertices", 0) + moved
+        if batch:
+            # The original record may also be used with a different material override.
+            record = (p, *record[1:])
     ids = []
-    for slot, loops in slots:
-        mat = material_override or o.material_slots[slot].material
+    for mat, loops in groups:
         m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
         rest = from_rest(getattr(o, "original", None), mesh, graph)
+        if moved and rest is None and "Generated" in graph["needs"]:
+            rest = np.divide(original_points - lo, hi - lo,
+                             out=np.full_like(original_points, 0.5), where=hi != lo)
         if rest is not None:
             bind_generated(m)
             stats["generated_rest"] = stats.get("generated_rest", 0) + 1
-        if (
-            graph.get("original_coordinates")
-            or mat.displacement_method != "BUMP"
-            and any(
-                n.type == "OUTPUT_MATERIAL" and n.inputs["Displacement"].is_linked
-                for n in mat.node_tree.nodes
-            )
-        ):
-            raise ValueError("unevaluated true displacement " + mat.name)
         idx = loops.ravel()
         n = len(idx)
         uv = (
@@ -717,9 +722,8 @@ def lamp(o, m):
         raise ValueError("unsupported distance light shape")
     rgb = np.array(light.color) * light.energy * 2**light.exposure
     if em:
-        if em.type != "EMISSION" or em.inputs[1].is_linked:
-            raise ValueError("linked light " + o.name)
-        rgb *= np.array(color(em.inputs[0])) * em.inputs[1].default_value
+        strength, profile = light_strength(em.inputs[1], profile, light.type == "SUN")
+        rgb *= np.array(color(em.inputs[0])) * strength
     k = ["AREA", "POINT", "SUN", "SPOT"].index(light.type)
     axis = m.col[0].xyz
     other = m.col[1].xyz
