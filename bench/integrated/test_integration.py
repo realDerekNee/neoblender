@@ -58,6 +58,7 @@ class Integration(unittest.TestCase):
         self.assertIn("((shade.cache_group() << 2) | fog_mode as usize) << 2", host)
         self.assertIn("((mesh_volume as usize) << 1) | transport as usize) << 6", host)
         self.assertIn("wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 }))", host)
+        self.assertRegex(host, r"self\.wf_packed\s*\.get_or_init\(\|\| \(0\.\.\(3 << 10\)\)")
         for group in (0, 1, 3):
             slots = {((((group << 2) | fog) << 2 | transport) << 6) | scene
                      for fog in range(4) for transport in range(4) for scene in range(64)}
