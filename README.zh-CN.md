@@ -1,6 +1,6 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：给 Agent 用的路径追踪，45 项物理检查全部对上 Cycles。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
+  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：和 Cycles 同画质，5 个已知场景更快；没调过的新工程还在追。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
 </p>
 <!-- /results:hero -->
 
