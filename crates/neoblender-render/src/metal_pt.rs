@@ -1091,6 +1091,8 @@ struct AdaptiveGpu {
     bright_glass: bool,
     error_aware: bool,
     indices: Option<Buffer>,
+    // Diagnostic readback only. Keep the device's actual index buffer private.
+    index_readback: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
     own: Buffer,
@@ -1118,6 +1120,7 @@ impl AdaptiveGpu {
             bright_glass: false,
             error_aware: false,
             indices: compact.then(|| private(npx * 4)).transpose()?,
+            index_readback: None,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
             active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
@@ -1136,11 +1139,36 @@ impl AdaptiveGpu {
         normals: &Buffer,
         attempt: &Attempt,
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
-        let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
+        let cb = if self.index_readback.is_some() {
+            let desc = MTLCommandBufferDescriptor::new();
+            desc.setErrorOptions(MTLCommandBufferErrorOption::EncoderExecutionStatus);
+            g.queue.commandBufferWithDescriptor(&desc)
+        } else {
+            g.queue.commandBuffer()
+        }.ok_or("adaptive command buffer")?;
         self.encode_check(&cb, p, c, a, normals)?;
+        if let (Some(dst), Some(src)) = (&self.index_readback, &self.indices) {
+            let blit = cb.blitCommandEncoder().ok_or("emitter indices blit")?;
+            blit.setLabel(Some(&NSString::from_str("emitter index verification")));
+            // SAFETY: buffers are both npx words. The dilate pass precedes this copy.
+            unsafe {
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(src, 0, dst, 0, src.length());
+            }
+            blit.endEncoding();
+        }
         cb.commit();
         attempt.wait(&cb, "adaptive", (p.sample_start + p.sample_count) as usize)?;
         let n = self.active_count(p)?;
+        if let Some(dst) = &self.index_readback {
+            let npx = p.width as usize * p.height as usize;
+            // SAFETY: completed shared buffers. Only the live prefix is defined.
+            let (mask, list) = unsafe {
+                (std::slice::from_raw_parts(self.active.contents().as_ptr().cast::<u32>(), npx),
+                 std::slice::from_raw_parts(dst.contents().as_ptr().cast::<u32>(), n))
+            };
+            check_emitter_indices(mask, list)?;
+            eprintln!("nb: verified emitter indices after {} live={n}", p.sample_start + p.sample_count);
+        }
         Ok((cb, n))
     }
 
@@ -1178,6 +1206,9 @@ impl AdaptiveGpu {
             counts.write([0, left, right, flags]);
         }
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
+        if self.index_readback.is_some() {
+            enc.setLabel(Some(&NSString::from_str("emitter adaptive check")));
+        }
         let bind = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>| unsafe {
             enc.setBytes_length_atIndex(
                 NonNull::new(p as *const Params as *mut c_void).unwrap(),
@@ -1209,6 +1240,9 @@ impl AdaptiveGpu {
         );
         enc.endEncoding();
         let enc = cb.computeCommandEncoder().ok_or("adaptive dilate encoder")?;
+        if self.index_readback.is_some() {
+            enc.setLabel(Some(&NSString::from_str("emitter adaptive dilate")));
+        }
         enc.setComputePipelineState(&self.dilate);
         bind(&enc);
         unsafe {
@@ -3083,6 +3117,31 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
     // q_exact is free only for opaque geometry. The grid light sampler
     // can exchange samples between lanes and must keep the original order.
     !transmission && !transparent && !volume && ordinary_lights
+}
+
+fn check_emitter_indices(mask: &[u32], list: &[u32]) -> Result<(), String> {
+    let mut expected: Vec<_> = mask.iter().map(|&v| v != 0).collect();
+    for &pixel in list {
+        let i = pixel as usize;
+        if i >= expected.len() || !expected[i] {
+            return Err(format!("invalid, duplicate or retired emitter pixel {pixel}"));
+        }
+        expected[i] = false;
+    }
+    if expected.contains(&true) {
+        return Err("missing active emitter pixel".into());
+    }
+    Ok(())
+}
+
+#[test]
+fn emitter_list_must_permute_only_live_indices() {
+    let mask = [1, 0, 1, 1, 0];
+    assert!(check_emitter_indices(&mask, &[3, 0, 2]).is_ok());
+    assert!(check_emitter_indices(&[0, 0], &[]).is_ok());
+    for bad in [&[0, 2, 2][..], &[0, 1, 2], &[0, 2, 5], &[0, 3]] {
+        assert!(check_emitter_indices(&mask, bad).is_err());
+    }
 }
 
 fn can_track_emitters(p: &Params, transmission: bool, transparent: bool, volume: bool) -> bool {
@@ -5471,9 +5530,10 @@ fn render_attempt(
     }
     // Encoder status is opt-in. Metal can add instrumentation overhead,
     // so ordinary runs and GPU timers use ordinary command buffers.
-    let diagnostic = core
+    let diagnostic = (core || track_emitters)
         .then(|| neoblender_ir::envvar::var("CORE_DIAGNOSTICS").ok())
-        .flatten();
+        .flatten()
+        .filter(|mode| core || matches!(mode.as_str(), "1" | "encoders"));
     // Short replays only. A failed command identifies the individual dispatch
     // and bounce. Never use these serialized times as production results.
     let isolate_stages = use_wf && diagnostic.as_deref() == Some("stages");
@@ -5492,7 +5552,10 @@ fn render_attempt(
             .ok_or("command buffer")
     };
     progress.backed_off |= attempt.recovering();
-    let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
+    // The opt-in emitter path also runs with CORE=0. Retire the command
+    // before reusing the queues and control words, including the dense
+    // prefix. Don't change the film's accumulation group to do so.
+    let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off || track_emitters);
     // A fresh compact pilot is mandatory. Never reroute a resumed film,
     // animation or diagnostic through a different intersection pipeline.
     let walk = glass_walk() != 0
@@ -5524,6 +5587,10 @@ fn render_attempt(
     }
     if details.is_some() {
         passes.isolate();
+        if track_emitters && compact {
+            let mask = adaptive_gpu.as_mut().ok_or("missing emitter mask")?;
+            mask.index_readback = Some(buf_with(dev, &vec![0u32; npx]).ok_or("emitter index staging")?);
+        }
     }
     let mut pass_labels = Vec::new();
     // Retain indices only for the debug counters. Never split the eye
@@ -6020,8 +6087,8 @@ fn render_attempt(
         }
         let mut shaded_paths = 0u64;
         let mut live = npx;
-        let serial_tiles =
-            attempt.recovering() && (core || neoblender_ir::envvar::var_os("CORE_TRACE_PATHS").is_some());
+        let serial_tiles = track_emitters
+            || (attempt.recovering() && (core || neoblender_ir::envvar::var_os("CORE_TRACE_PATHS").is_some()));
         let path_cap = if serial_tiles {
             neoblender_ir::envvar::var("CORE_TRACE_PATHS")
                 .ok()
@@ -6031,9 +6098,10 @@ fn render_attempt(
         } else {
             0
         };
+        let path_cap = if track_emitters { path_cap.min(crate::metal_still::EMITTER_PATHS) } else { path_cap };
         // A short, already-serial opaque pass can run the error check
-        // behind its final resolve. Do not raise its path or time limits.
-        let join = serial_tiles
+        // behind its final resolve. Keep emitter checks separate.
+        let join = serial_tiles && !track_emitters
             && ((flat_end > 0 && !has_transmission) || walk)
             && !profile_passes
             && diagnostic.is_none()
@@ -6159,7 +6227,11 @@ fn render_attempt(
             if next_row == 0 {
                 pass_cap = budget.min(need_paths);
             }
-            let samples = if packed {
+            let samples = if track_emitters {
+                // Do not combine additional groups at the sparse transition.
+                // The same physical pixels get the same ordered samples.
+                film_batch
+            } else if packed {
                 let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
                 if has_volume {
                     // A sparse set of surviving rays may concentrate on
@@ -6211,7 +6283,7 @@ fn render_attempt(
             if guarded_glass {
                 budget = crate::metal_still::glass_tile_cap(budget, s0);
             }
-            let rows = if join && packed {
+            let rows = if (join || track_emitters) && packed {
                 crate::metal_still::compact_rows(w as usize, lanes - next_row * w as usize, depth, budget)?
             } else {
                 crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?
@@ -6220,10 +6292,26 @@ fn render_attempt(
             let first_row = next_row;
             next_row += rows;
             let pass_end = s0 + params.sample_count;
+            // This path is strictly opaque, with at most one surface shadow
+            // per path. Intersect, shade and shadow check ctrl[2], ctrl[2]
+            // and ctrl[1] before fetching. Dispatch a fixed upper bound so
+            // no mutable indirect arguments are consumed, even at zero live
+            // secondary rays. The exact/volume paths retain their old grids.
+            let direct_groups = if track_emitters {
+                Some(crate::metal_still::emitter_groups(
+                    lanes, first_row * w as usize, rows * w as usize, depth, need_paths, budget,
+                )?)
+            } else {
+                None
+            };
             let begin_encoding = clock.then(std::time::Instant::now);
             let new_command = || -> Result<_, String> {
                 let cb = trace_command()?;
-                if core {
+                if let Some(groups) = direct_groups {
+                    cb.setLabel(Some(&NSString::from_str(&format!(
+                        "emitter spp {s0}..{pass_end} live {live} lanes {lanes} rows {first_row}+{rows} groups {groups}"
+                    ))));
+                } else if core {
                     cb.setLabel(Some(&NSString::from_str(&format!(
                         "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows}",
                         params.sample_start
@@ -6256,7 +6344,7 @@ fn render_attempt(
                         if isolate_stages || stage_encoders {
                             let stage = ["queues", "intersect", "shade", "shadow", "exact"][$label];
                             let label = NSString::from_str(&format!(
-                                "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows} step {} {stage}",
+                                "wf spp {}..{pass_end} live {live} lanes {lanes} rows {first_row}+{rows} step {} {stage}",
                                 params.sample_start, $step
                             ));
                             if isolate_stages {
@@ -6348,6 +6436,19 @@ fn render_attempt(
                 width: 64,
                 height: 1,
                 depth: 1,
+            };
+            let dispatch_queue = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, offset: usize| {
+                if let Some(width) = direct_groups {
+                    enc.dispatchThreadgroups_threadsPerThreadgroup(MTLSize { width, height: 1, depth: 1 }, wf_tg);
+                } else {
+                    // SAFETY: offsets 16 and 32 select the prepared 3-word
+                    // intersection and visibility grids in the control block.
+                    unsafe {
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &ctrl, offset, wf_tg,
+                        );
+                    }
+                }
             };
             let bind_shading = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, q_in: &Buffer, q_out: &Buffer| unsafe {
                 let bufs: [(&Buffer, usize); 24] = [
@@ -6503,9 +6604,7 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
                         enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
                         enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
-                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                            &ctrl, 16, wf_tg,
-                        );
+                        dispatch_queue(&enc, 16);
                     }
                 }
                 if !walk && (has_transmission || has_transparent) && step > 0 {
@@ -6550,14 +6649,12 @@ fn render_attempt(
                     }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     bind_shading(&enc, q_in, q_out);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &ctrl, 16, wf_tg,
-                    );
+                    dispatch_queue(&enc, 16);
                 }
 
                 split_pass!(2usize, step);
 
-                // wf_shadow (indirect threadgroup count updated atomically by wf_shade)
+                // wf_shadow (one surface ray per path, plus volume rays only on the indirect path)
                 if inline & 2 == 0 {
                     enc.setComputePipelineState(&wfs.shadow);
                     unsafe {
@@ -6572,9 +6669,7 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
                         enc.setBuffer_offset_atIndex(Some(flight_history.as_ref().unwrap_or(&acc_c)), 0, 10);
-                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                            &ctrl, 32, wf_tg,
-                        );
+                        dispatch_queue(&enc, 32);
                     }
                 }
                 split_pass!(3usize, step);
@@ -6583,7 +6678,7 @@ fn render_attempt(
             // 4. wf_resolve
             if isolate_stages || stage_encoders {
                 let label = NSString::from_str(&format!(
-                    "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows} resolve",
+                    "wf spp {}..{pass_end} live {live} lanes {lanes} rows {first_row}+{rows} resolve",
                     params.sample_start
                 ));
                 if isolate_stages {
@@ -6651,6 +6746,9 @@ fn render_attempt(
                 encode_ms += t.elapsed().as_secs_f64() * 1000.;
             }
             passes.before_commit();
+            if track_emitters && details.is_some() {
+                eprintln!("nb: submit tile={} {}", tile_count + 1, cb.label().ok_or("missing emitter label")?);
+            }
             let begin_commit = clock.then(std::time::Instant::now);
             cb.commit();
             if let Some(t) = begin_commit {
@@ -6672,6 +6770,20 @@ fn render_attempt(
                 let elapsed = (command.GPUEndTime() - command.GPUStartTime()) * 1000.;
                 let paths = (lanes - first_row * w as usize).min(rows * w as usize) * depth;
                 tile_count += 1;
+                if track_emitters {
+                    // SAFETY: the shared control block contains >=20 u32s.
+                    // This stream retires each command before the next writer.
+                    let words = unsafe { std::slice::from_raw_parts(ctrl.contents().as_ptr().cast::<u32>(), 20) };
+                    if words[..3].iter().any(|&n| n as usize > paths) {
+                        return Err(format!("invalid emitter queue counts after tile {tile_count}: {:?}", &words[..3]));
+                    }
+                    if details.is_some() {
+                        eprintln!(
+                            "nb: completed tile={tile_count} paths={paths} last_queues={:?} gpu_ms={elapsed:.4}",
+                            &words[..3]
+                        );
+                    }
+                }
                 max_paths = max_paths.max(paths);
                 max_ms = max_ms.max(elapsed);
                 if guarded_glass && s0 >= 4 {
