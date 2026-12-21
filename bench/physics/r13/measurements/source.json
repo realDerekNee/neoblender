@@ -1,0 +1,141 @@
+{
+  "base": "556902f7f6995a235da414600b6c153308e971a6",
+  "head": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+  "steps": [
+    {
+      "step": 0,
+      "name": "freeze",
+      "commit": "556902f7f6995a235da414600b6c153308e971a6",
+      "compare_with": "b01d63c0f4e8ca4da93e9744a49aa64746971833",
+      "crates": "8c3bae168e26d03c4e93182226979f96911a69d5",
+      "src": "a1b1a9f44860c0268d0826441d2a42c7287e2c0c",
+      "capture": "68ede4a568bedd5229f78b6ab5b5a6b5573d08ea",
+      "production": "f0b482bf322a75425576b79e6859a134b95a9f2d",
+      "shader": "b833e06f4c3407e01d208f12bbf15682469ede61",
+      "files": []
+    },
+    {
+      "step": 1,
+      "name": "normal",
+      "commit": "a993c29e2993f7c326bd18b6eac5bb07b13adf89",
+      "compare_with": "ef3aa97d908f3f1d2b2e1d6b68450f22caeef109",
+      "crates": "834363b13e30c6457ab6552cd5dcc930c7d98374",
+      "src": "a1546acd98dba11acec011bd047dd1bac2a3999c",
+      "capture": "bc5c5fe779f3fcb3418aba6b067306c8d8112d17",
+      "production": "00a52417c47b75ae9aea50a7071c6c09c5ea837f",
+      "shader": "52defa8ec07299e8541385e6f32609db9fd5aec1",
+      "files": [
+        "bench/production/materials.py",
+        "bench/production/normal_boundary_probe.py",
+        "crates/neoblender-render/examples/production.rs",
+        "crates/neoblender-render/src/metal_pt.metal",
+        "crates/neoblender-render/src/metal_pt.rs",
+        "crates/neoblender-render/src/pathtracer/prepared.rs"
+      ]
+    },
+    {
+      "step": 2,
+      "name": "glass",
+      "commit": "e89f5b49d5e9d8977a80488b17a737793d3fbe73",
+      "compare_with": "a28834e1fbfa8ce27d513614c6cc91a64455c2e4",
+      "crates": "7b728166420e4ec360ace53fc5f0cd1a88e0bd7a",
+      "src": "4a7a0ecb54167d5a285947a002e4f212a3721253",
+      "capture": "bc5c5fe779f3fcb3418aba6b067306c8d8112d17",
+      "production": "00a52417c47b75ae9aea50a7071c6c09c5ea837f",
+      "shader": "f17a85c395f6af8a2cf90f4eec068193a4463c90",
+      "files": [
+        "crates/neoblender-render/src/metal_pt.metal",
+        "crates/neoblender-render/src/pathtracer.rs"
+      ]
+    },
+    {
+      "step": 3,
+      "name": "lamp_uv",
+      "commit": "61e2b953fac6d8e85ad06763231461cc44e47b89",
+      "compare_with": "80946530b61cab0c2f21686319c7f7b9b7cd7f52",
+      "crates": "ac4728fce2c3c00b7a0d86aefb293cc3a10a8032",
+      "src": "bbbf569cd0a4c3278d1663bb99deaeee8ed9ad05",
+      "capture": "161e791bd06282ea46342795b50cad1cd301787d",
+      "production": "8c38fab7921b9e9bb98c2adb37325d4581855699",
+      "shader": "bfd20de0b22c7eda8e68e3f02765478f00fbbc73",
+      "files": [
+        "bench/production/capture.py",
+        "bench/production/lamp_shape_probe.py",
+        "bench/production/materials.py",
+        "bench/production/surface_maps.py",
+        "bench/production/test_source_colors.py",
+        "crates/neoblender-render/examples/production.rs",
+        "crates/neoblender-render/src/metal_pt.metal",
+        "crates/neoblender-render/src/metal_pt.rs",
+        "crates/neoblender-render/src/pathtracer/prepared.rs"
+      ]
+    },
+    {
+      "step": 4,
+      "name": "blue",
+      "commit": "0b6148a98c530ce3e41fa5eba7e99609e4b1c4a4",
+      "compare_with": "35466ba107dc6f1fbdf358016cc2e3ad72ecd11b",
+      "crates": "5a19f2dcfb7ab04698460c86d7c60ad25887e1d2",
+      "src": "fc5f0713a33b304807c0843224208acf4cef645a",
+      "capture": "d87436c7c237fd6c622a519fce7dd694a408556a",
+      "production": "8c38fab7921b9e9bb98c2adb37325d4581855699",
+      "shader": "abba3b5dc399c84dcbe8393232e14e0588f4302c",
+      "files": [
+        "bench/production/height_fields.py",
+        "bench/production/materials.py",
+        "bench/production/test_height_fields.py",
+        "crates/neoblender-render/src/metal_pt.metal",
+        "crates/neoblender-render/src/pathtracer/prepared.rs"
+      ]
+    },
+    {
+      "step": 5,
+      "name": "walk",
+      "commit": "74eded51aade73e0e25a0a775287f2ee14672e25",
+      "compare_with": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+      "crates": "b7b435d6150fee93aa35a1aa74b575ff34b3aa84",
+      "src": "31dce468aac0a3af446ba19b9f11b5ae356fe41a",
+      "capture": "d87436c7c237fd6c622a519fce7dd694a408556a",
+      "production": "8c38fab7921b9e9bb98c2adb37325d4581855699",
+      "shader": "2cd185a28e6ce8f55a5b11bad2431754cdb6bd77",
+      "files": [
+        "crates/neoblender-render/src/metal_pt.metal"
+      ]
+    },
+    {
+      "step": 6,
+      "name": "exposure",
+      "commit": "106807c4d60a99938cdf3f47dd421657cb1985db",
+      "compare_with": "e8c773946e09ccfddf8fddba89ef50954460f8f9",
+      "crates": "3ec29caa50b2bf610ca44983db7077457aefedce",
+      "src": "31dce468aac0a3af446ba19b9f11b5ae356fe41a",
+      "capture": "307da141ee57618750048f76c75b47359e28fba9",
+      "production": "1be67d7e123fae03b550f52021a26d3b6d3a7c36",
+      "shader": "2cd185a28e6ce8f55a5b11bad2431754cdb6bd77",
+      "files": [
+        "bench/production/capture.py",
+        "bench/production/cycles.py",
+        "crates/neoblender-render/examples/production.rs",
+        "crates/neoblender-render/examples/production/film.rs"
+      ]
+    },
+    {
+      "step": 7,
+      "name": "scalar",
+      "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+      "compare_with": "ae4b13f93d6b18b54953c0b565be0f896a6eab66",
+      "crates": "3ec29caa50b2bf610ca44983db7077457aefedce",
+      "src": "31dce468aac0a3af446ba19b9f11b5ae356fe41a",
+      "capture": "c4620778965d3adc0d2e8c91a2cb5142a082e821",
+      "production": "1be67d7e123fae03b550f52021a26d3b6d3a7c36",
+      "shader": "2cd185a28e6ce8f55a5b11bad2431754cdb6bd77",
+      "files": [
+        "bench/production/materials.py"
+      ]
+    }
+  ],
+  "bundle": "806df9ef35f12e33c75cc90209132083b9015ace88b5382da73ea24e6f578e7c",
+  "film": "aa74ad26fe6ab41fffe9a8831044a3ab43161c421a6a1b7bd62c376eceb1274d",
+  "scalar": "bf9d277a64f538b9e829589038adc896e35e77cd0e2917b903308e7a9c5d86d9",
+  "first_frame_patch": "76a305d3a87d1e455ab196dcfd1eb6aea66832396014c95d3d06aef56269704b"
+}
