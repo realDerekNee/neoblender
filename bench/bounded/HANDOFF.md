@@ -1,10 +1,12 @@
 # 给今晚集成线
 
+**R22 已接入，无需重复应用。** 集成线的提交为 `ed40f255ac0624ecfaf0f51481ffb3ab1acd3fab`，使用了本线 `7dfd0a83` 的 R4 移植。已核对该提交与 `--stage r22` 的补丁指纹相同。到集成线 `f4e5d498` 为止，这七个文件没有后续改动。Mac Studio 使用正常构建即启用保护。
+
 ## 先选对树
 
 常规源码从 `0fef68d8` 开出，顺序为 `fa9c3570`（统一 Metal 调度）、`9279941e`（实例遍历保护）、`642e1dec`（保存续跑前检查原地光线）。这三笔适用于分支起点的常规源码。R20、R21 报告中的实验树有额外改动，在实验树上只用下方生成的**一份**完整补丁。不要再叠三笔常规源码提交。
 
-**今晚 R22 用 `--stage r22`**。在本线工作树根目录运行，确保同一仓库已有集成线的 `120fbf53` 及其祖先。脚本全程使用临时索引，只输出一份新文件。R22 直接从提交树生成，省去历史报告的还原。R20 和 R21 的选项需要归档提交 `ad730ab0` 和它记录的历史基底。
+**仅在复核未接入的 R22 基底时用 `--stage r22`**。在本线工作树根目录运行，确保同一仓库已有集成线的 `120fbf53` 及其祖先。脚本全程使用临时索引，只输出一份新文件。R22 直接从提交树生成，省去历史报告的还原。R20 和 R21 的选项需要归档提交 `ad730ab0` 和它记录的历史基底。
 
 ```sh
 python3 -B bench/bounded/port.py target/bounded.patch --stage r22
@@ -33,6 +35,12 @@ cargo test --locked --release -p neoblender-render --features huge-scenes,bench-
 - 实例普通路径随 RESULT 返回 `submissions`，每项依次为帧、样本组、阶段、起始行、行数、续跑段、GPU 毫秒。阶段 0 追踪，阶段 1 可见性。额外的测量构建可按 [说明](README.md) 链接观察器，设置 `NB_GPU_LOG` 到新的 TSV 即可覆盖同一 Metal 类上的第三方提交。正常构建无需设置。不要开启分阶段插桩 `NB_INSTANCED_TIMESTAMPS` 来代替实际 command buffer 的时间。
 - `NB_COMPARE_R20` 仅在 `--control` 生成的实验副本里有意义。只用于同样受保护的普通稠密波前对照。不要带入正式构建。场景的采样、采样上限、导图模式及降噪配置继续沿用集成线。
 - 正式成绩在 **Mac Studio** 验收。设备独占票内相同导出、参数和种子按 ABAB、BABA 反转顺序。每进程首帧另列，比较手机、音箱和 Junk Shop 的热帧中位数，逐个要求新版不高于对照。计入预滤、降噪与交接。危险配置只运行受保护代码。另验每条完整 GPU 起止区间严格小于 100 ms，包含准备、冷帧和 OIDN。缺失终点、错误、保护触发或整帧回退均不晋级。MacBook 本机数据不能替代这一步。
+
+## Studio 计分和限时复核
+
+在 `f4e5d498` 上，`bench/unified/engine.py` 的 `pair` 同票测 Cycles 与 Neo，取得 `cycles_frames` 和 `neo_frames`。单看这对结果无法判断限时前后的 Neo 热帧变化。另用同票两臂的 Neo 记录运行 `python3 -B bench/bounded/pairs.py <证据目录> --require phone speaker junk`。已有事故的旧配置不可用作对照。
+
+统一入口 `plan.clean_env` 会清除外部 `NB_*`。入口内部的 `NB_GUIDE_BOUNDED` 只选导图路径，主调度与遍历保护不依赖它。逐条全覆盖审计要在独立测量副本按 [README](README.md) 链接观察器，把 `NB_GPU_LOG` 传给各自的测量子进程，每个进程用新文件。直接在外层导出该变量不会让统一计分自动采齐 OIDN。已在 `f4e5d498` 的源码副本核对插桩位置。尚无该版本在 Studio 上的时间戳和新旧热帧对照。
 
 ## Scanlands 到哪一步
 

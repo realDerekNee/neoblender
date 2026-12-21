@@ -2,7 +2,7 @@
 
 [集成补丁和开关](HANDOFF.md) · [复核与测量](README.md) · [场景](evidence/summary.csv) · [帧](evidence/frames.csv) · [阶段](evidence/phases.csv) · [全部提交](evidence/commands.csv.gz) · [运行条件与摘要](evidence/runs.json)
 
-**交接状态**　MacBook M4 Max 本机诊断。正式热帧成绩留待 Mac Studio 验收。禁用清单本轮未改。Scanlands 加了循环与距离保护，未查明驱动挂起的根因。
+**交接状态**　集成线已在 `ed40f255` 接入保护，至 `f4e5d498` 七个相关文件未变，无需再打补丁。本文数字为 MacBook M4 Max 本机诊断。正式热帧成绩留待 Mac Studio 验收。禁用清单本轮未改。Scanlands 加了循环与距离保护，未查明停顿根因。
 
 ## 判据
 
