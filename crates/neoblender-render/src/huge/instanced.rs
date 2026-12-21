@@ -1490,24 +1490,15 @@ fn render_inner<'scope>(
                 .chunks_exact(if extended_film { 64 } else { 48 })
                 .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) * inv))
                 .collect();
-            let aux = if let Some(g) = &camera_guides {
+            let (mut rgb, device) = if let Some(g) = &camera_guides {
                 // The trace command buffer has completed. One six-float record
                 // per camera lane, written only at stage zero in this frame.
                 let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), guide_count) };
-                Some(guides::fold(raw, color.len(), spp)?)
+                let (albedo, normal) = guides::fold(raw, color.len(), spp)?;
+                crate::oidn::denoise_camera_film(w as usize, h as usize, &color, &albedo, &normal)
             } else {
-                None
-            };
-            let (mut rgb, device) = crate::oidn::denoise_on_profile(
-                w as usize,
-                h as usize,
-                &color,
-                aux.as_ref().map(|a| a.0.as_slice()),
-                aux.as_ref().map(|a| a.1.as_slice()),
-                spp,
-                true,
-                true,
-            )
+                crate::oidn::denoise_on_profile(w as usize, h as usize, &color, None, None, spp, true, true)
+            }
             .ok_or("failed to denoise Combined")?;
             if with_guides && extended_film {
                 guides::match_radiance(&color, &mut rgb)?;
@@ -1555,6 +1546,9 @@ fn render_inner<'scope>(
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
         report["denoise_guides"] = json!(with_guides);
+        if with_guides {
+            report["guide_filter"] = json!("oidn_high_noisy_aux");
+        }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
