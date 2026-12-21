@@ -6631,7 +6631,11 @@ fn finish_render(
     #[cfg(target_os = "macos")]
     if let Some(variance) = variance.filter(|_| stats.denoiser == "oidn-quality-metal") {
         let start = Instant::now();
-        crate::metal_still::glass_detail(w as usize, &color, &variance, &mut final_hdr);
+        if neoblender_ir::envvar::var("STILL_GLASS_DETAIL").as_deref() == Ok("edge") {
+            crate::metal_still::edge_detail(w as usize, &color, &variance, &mut final_hdr);
+        } else {
+            crate::metal_still::glass_detail(w as usize, &color, &variance, &mut final_hdr);
+        }
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1e3;
     }
     #[cfg(not(target_os = "macos"))]
