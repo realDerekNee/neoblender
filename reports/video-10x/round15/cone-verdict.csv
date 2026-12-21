@@ -1,0 +1,2 @@
+scene,passed,strict_psnr,strict_all,base,wall,speed,avg_spp,motion_safe_groups,continuous,global_gate,edge_gate,areas,center,main_psnr,main_ssim,main_tmae,extra_psnr,extra_ssim,extra_tmae
+cone,True,True,True,690.4083896342199,94.97736414335668,7.269188778413909,9.37415465454604,12,True,True,True,,-0.1512221850831168,0.6519412568801357,0.00029641627687793104,0.9650567594970703,0.6826063366598021,0.000316587605428853,0.9681955330714359

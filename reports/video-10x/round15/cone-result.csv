@@ -1,0 +1,2 @@
+scene,base,wall,speed,base_render,render,base_retries,retries,valid_paths,observed,guide,geometry_queries,avg_spp,path_ratio,counts_ok,continuous,distribution,main,extra,gate,accepted,ten_x,worst
+cone,690.4083896342199,94.97736414335668,7.269188778413909,687.1824787519872,94.22818087763153,12,0,4665179302,4609883302,55296000,497664000,9.37415465454604,6.827282283951109,True,True,2=88742451 4=275154308 12=72103874 40=61663367,True,True,True,True,False,160

@@ -1,0 +1,2 @@
+scene,first,surface,pilot_paths,film_paths,same_paths,same_group_bytes,same_counters,source_matches,decoded_matches,decoded_mae,decoded_max,pilot,film
+cone,100,False,384519024,384519024,True,True,True,20,20,0.0,0,566c20517a11e43e23fb0af71317d4fad67ed51c6b095ff970fdccff45b63d16,566c20517a11e43e23fb0af71317d4fad67ed51c6b095ff970fdccff45b63d16

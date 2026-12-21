@@ -1,0 +1,13 @@
+scene,stream,log,first,action,frame,attempt_sample,failed_process_s,discarded_readbacks,reason
+cone,base,020/stock-020-0.log,20,restart_frame,28,57,,,"nb: retrying Metal shutter from sample zero at sample 57 (shutter replay mismatch at (63, 55))"
+cone,base,020/stock-020-0.log,20,restart_frame,29,54,,,"nb: retrying Metal shutter from sample zero at sample 54 (shutter replay mismatch at (63, 55))"
+cone,base,060/stock-060-0.log,60,restart_frame,68,57,,,nb: retrying Metal shutter from sample zero at sample 57 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cone,base,060/stock-060-0.log,60,restart_frame,78,8,,,"nb: retrying Metal shutter from sample zero at sample 8 (shutter replay mismatch at (63, 55))"
+cone,base,080/stock-080-0.log,80,restart_frame,80,1,,,"nb: retrying Metal shutter from sample zero at sample 1 (shutter replay mismatch at (63, 55))"
+cone,base,100/stock-100-0.log,100,restart_frame,109,37,,,"nb: retrying Metal shutter from sample zero at sample 37 (shutter replay mismatch at (63, 55))"
+cone,base,100/stock-100-0.log,100,restart_frame,115,49,,,"nb: retrying Metal shutter from sample zero at sample 49 (shutter replay mismatch at (63, 55))"
+cone,base,120/stock-120-0.log,120,restart_frame,124,32,,,"nb: retrying Metal shutter from sample zero at sample 32 (shutter replay mismatch at (63, 55))"
+cone,base,120/stock-120-0.log,120,restart_frame,130,9,,,nb: retrying Metal shutter from sample zero at sample 9 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cone,base,140/stock-140-0.log,140,restart_frame,152,42,,,"nb: retrying Metal shutter from sample zero at sample 42 (shutter replay mismatch at (63, 55))"
+cone,base,180/stock-180-0.log,180,restart_frame,198,43,,,"nb: retrying Metal shutter from sample zero at sample 43 (shutter replay mismatch at (63, 55))"
+cone,base,200/stock-200-0.log,200,restart_frame,205,53,,,"nb: retrying Metal shutter from sample zero at sample 53 (shutter replay mismatch at (63, 55))"
