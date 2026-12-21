@@ -5577,7 +5577,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     entry = to_world(sample_cos_hemisphere(u.y,u.z),t,b,-ng);
                 }
                 if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s,limits)) return false;
-                walk_exit = true;
+                // The cosine-entry walk is also a fallback for unsupported
+                // Blender profiles. Preserve its existing departure model.
+                // Only the refracted walk uses the narrow-gap continuation.
+                walk_exit = refract_entry;
                 tri = c.tris[h.tri];
                 // As in Cycles the exiting segment is reversed before
                 // shading. Its original direction is now the incoming Wi.
