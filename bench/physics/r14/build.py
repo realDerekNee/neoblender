@@ -2,7 +2,7 @@
 from pathlib import Path
 import hashlib,json,os,shutil,subprocess as sp,sys
 J=Path(__file__).resolve().parent
-R=J.parents[2]
+R=J.parent.parent.parent
 U=R/"target/r14"
 D=J/"evidence"
 def read(p):return json.loads(p.read_text())
