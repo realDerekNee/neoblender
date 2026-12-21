@@ -284,6 +284,8 @@ def render():
     # The timing seed, like the sample budget, is supplied by the sweep.
     # Animated seeds can otherwise collapse independent references to one.
     seed_channels = pin_timing_seed(sc) if job.get("cycles_control") and job["backend"] == "cycles" else 0
+    if job.get("unified"):
+        c.use_sample_subset = False
     c.use_adaptive_sampling = False
     c.use_denoising = False
     c.time_limit = 0
@@ -320,6 +322,7 @@ def render():
         return dict(
             backend=c.device,
             rt=prefs.metalrt,
+            **({"use_sample_subset": c.use_sample_subset} if job.get("unified") else {}),
             devices=devices,
             optimization=prefs.kernel_optimization_level,
             res=[w, h],

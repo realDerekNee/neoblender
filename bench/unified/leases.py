@@ -1,0 +1,179 @@
+"""The Studio production queue. Importing this file has no hardware side effects."""
+from contextlib import contextmanager
+from datetime import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess as sp
+import sys
+import tempfile
+import time
+
+from plan import HUGE, ROOT, check, independent, write
+
+sys.path.append(str(HUGE))
+from studio_queue import turn
+
+LOCK = Path("/Users/derek/Documents/.gpu-bench.lock")
+LIMIT = 570
+FAIL = re.compile(r"kIOGPU|InnocentVictim|ImpactingInteractivity|GPU Hang|GPU error/recovery|"
+                  r"MTLCommandBufferError|Metal (?:command buffer error|retry)|GPU benchmark failed|"
+                  r"CPU fallback|falling back to CPU|device lost|hardware exception|out of GPU memory", re.I)
+
+
+@contextmanager
+def lease(lock):
+    queue = lock.parent / ".gpu-queue"
+    check(queue.is_dir() and lock.name == ".gpu-bench.lock", "Studio queue missing")
+    with turn(lock) as first, tempfile.NamedTemporaryFile(dir=queue, prefix=".unified-") as f:
+        f.write(f"{os.getpid()}\n".encode())
+        f.flush()
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            if first():
+                try:
+                    os.link(f.name, lock)
+                except FileExistsError:
+                    pass
+                else:
+                    try:
+                        if first():
+                            yield
+                            return
+                    finally:
+                        check(lock.exists() and os.path.samefile(f.name, lock), "lost GPU lease")
+                        lock.unlink()
+            time.sleep(.25)
+
+
+def competitors(child=None):
+    table = sp.check_output(["ps", "-ax", "-o", "pid=,ppid=,comm="], text=True)
+    tree = {}
+    for line in table.splitlines():
+        fields = line.split(maxsplit=2)
+        if len(fields) == 3:
+            pid, parent, cmd = fields
+            tree[int(pid)] = (int(parent), Path(cmd).name)
+    owned = {child, os.getpid()}
+    for _ in range(10):
+        more = {p for p,(pp,_) in tree.items() if pp in owned} - owned
+        if not more:
+            break
+        owned |= more
+    names = {"blender","neoblender","gpu_bench","instanced","production","cycles","volume_frames",
+             "physics_probe","cargo","rustc","hbprobe","ffmpeg","volume_ir"}
+    return [(p,n) for p,(_,n) in tree.items() if p not in owned and n.lower() in names]
+
+
+def device_messages(start, end):
+    wall = lambda x: datetime.fromtimestamp(x).strftime("%Y-%m-%d %H:%M:%S")
+    pred = 'process != "log" AND (' + ' OR '.join('eventMessage CONTAINS[c] "'+w+'"' for w in
+           ["kIOGPU","GPU error/recovery","ImpactingInteractivity","GPU Hang","MTLCommandBufferError"]) + ')'
+    log = sp.check_output(["/usr/bin/log","show","--style","compact","--start",wall(start),
+                           "--end",wall(end+1),"--predicate",pred], text=True, timeout=25)
+    return [line[:650] for line in log.splitlines() if FAIL.search(line)][:12]
+
+
+class Ticket:
+    def __init__(self, directory, label):
+        self.path = directory
+        self.meta = dict(ticket=label, pid=os.getpid(), queued=time.time(), commands=[], valid=False,
+                         device=False, competitors=[])
+
+    def call(self, tag, args, env):
+        independent(env)
+        check(time.monotonic() < self.stop, "no lease time left")
+        log = self.path / (tag + ".log")
+        cmd = list(map(str, args))
+        row = {"argv": cmd, "log":log.name, "start":time.time(),
+               "flags":{k:v for k,v in env.items() if k.startswith(("NB_","HB_")) or k=="SEED"}}
+        self.meta["commands"].append(row)
+        with log.open("xb") as f:
+            proc = sp.Popen(cmd, stdout=f, stderr=sp.STDOUT, start_new_session=True, cwd=ROOT, env=env)
+            row["pid"] = proc.pid
+            try:
+                while proc.poll() is None:
+                    if time.monotonic() >= self.stop:
+                        self.meta["device"] = True
+                        raise TimeoutError("570s Studio lease budget")
+                    try:
+                        proc.wait(timeout=.75)
+                    except sp.TimeoutExpired:
+                        self.meta["competitors"] += competitors(proc.pid)
+            finally:
+                if proc.poll() is None:
+                    try:
+                        os.killpg(proc.pid,signal.SIGTERM)
+                        proc.wait(timeout=2)
+                    except sp.TimeoutExpired:
+                        os.killpg(proc.pid,signal.SIGKILL)
+                        proc.wait()
+                    except ProcessLookupError:
+                        proc.wait()
+                row.update(end=time.time(), rc=proc.returncode)
+        logtext = log.read_text(errors="replace")
+        if FAIL.search(logtext):
+            self.meta["device"] = True
+            raise RuntimeError("GPU error, retry or fallback in "+log.name)
+        check(proc.returncode == 0, "worker failed "+log.name)
+        check(not self.meta["competitors"], "external render, encode or compilation in lease")
+        return logtext
+
+
+class StopDevice(RuntimeError):
+    pass
+
+
+class Queue:
+    def __init__(self, output):
+        self.dir = output / "tickets"
+        self.dir.mkdir(exist_ok=True)
+        self.streak = 0
+        self.lock = LOCK
+
+    @contextmanager
+    def take(self, name):
+        path = self.dir / name
+        path.mkdir()
+        t = Ticket(path, name)
+        rec = t.meta
+        print("FIFO",name,flush=True)
+        try:
+            with lease(self.lock):
+                rec["take"] = time.time()
+                begin = time.monotonic()
+                t.stop = begin + LIMIT - 6
+                try:
+                    rec["competitors"] = competitors()
+                    check(not rec["competitors"],"busy before first command")
+                    yield t
+                    rec["competitors"] += competitors()
+                    check(rec["commands"] and not rec["competitors"],"empty or contested ticket")
+                    check(time.monotonic()-begin < LIMIT,"lease overrun")
+                    rec["valid"] = True
+                finally:
+                    rec["held"] = time.monotonic() - begin
+                    rec["end"] = time.time()
+        except BaseException as e:
+            rec.update(valid=False,error=str(e))
+            raise
+        finally:
+            if "end" in rec:
+                try:
+                    rec["events"] = device_messages(rec["take"],rec["end"])
+                    rec["device"] |= bool(rec["events"])
+                except Exception as e:
+                    rec.update(valid=False,diagnostic_error=str(e))
+                if rec["device"]:
+                    rec["valid"] = False
+                    self.streak += 1
+                elif rec["valid"]:
+                    self.streak = 0
+            rec["device_streak"] = self.streak
+            write(path / "lease.json", rec)
+            if self.streak >= 2 or "diagnostic_error" in rec:
+                raise StopDevice(f"Stop all GPU work, see {path}/lease.json")
+        check(rec["valid"], "unusable Studio ticket "+name)

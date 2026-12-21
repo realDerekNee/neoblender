@@ -1,0 +1,171 @@
+"""Joint per-seed gates on the actual timed films. No cross-machine or cross-arm joins."""
+import math
+from statistics import median
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from plan import check, checksum, data, digest, write
+from detail_gate import sharpness
+from equal_noise import score, passes
+from paired_instance import warm
+
+
+def crop_results(boxes, neo, cy, ref, panel=None, zoom=1):
+    check(boxes and all(x.shape==ref.shape and x.ndim==3 and x.shape[-1]==3 and x.dtype==np.uint8
+                        for x in (neo,cy,ref)), "unregistered or incompatible films")
+    rows=[]
+    if panel:
+        col=max(x[3] for x in boxes)*zoom+12
+        sheet=Image.new("RGB",(col*4,sum(x[4]*zoom+44 for x in boxes)),"#161a21")
+        draw=ImageDraw.Draw(sheet)
+        top=0
+    for i,(title,x,y,w,h) in enumerate(boxes):
+        check(w>1 and h>1 and x>=0 and y>=0 and x+w<=ref.shape[1] and y+h<=ref.shape[0],"bad rectangle")
+        a,b,r=(v[y:y+h,x:x+w] for v in (neo,cy,ref))
+        da,db=(v.astype(np.int32)-r for v in (a,b))
+        n,c=(int((v*v).sum(dtype=np.int64)) for v in (da,db))
+        edges=sharpness(a,b,r)
+        rows.append(dict(index=i,box=[title,x,y,w,h],neo_sse=n,cycles_sse=c,neo_rmse=math.sqrt(n/r.size),
+                         cycles_rmse=math.sqrt(c/r.size),neo_mae=float(abs(da).mean()),cycles_mae=float(abs(db).mean()),
+                         **edges,rmse_pass=n<=c,passed=n<=c and edges["sharpness_pass"] is True))
+        if panel:
+            draw.text((4,top+1),f"{i+1}. {title}   x{x} y{y}  {w} x {h}",fill="white")
+            for j,(label,arr) in enumerate([("Reference",r),("Cycles",b),("Neo",a),
+                                            ("|Neo-ref| x4",np.minimum(abs(da)*4,255).astype(np.uint8))]):
+                im=Image.fromarray(arr)
+                if zoom!=1:
+                    im=im.resize((zoom*w,zoom*h),resample=Image.Resampling.NEAREST)
+                draw.text((4+col*j,top+17),label,fill="#d0e6ff")
+                sheet.paste(im,(4+col*j,top+34))
+            top+=44+h*zoom
+    if panel:
+        sheet.save(panel)
+    return rows
+
+
+def temporal(triple, previous):
+    a,b,ref=[v.astype(np.int16) for v in triple]
+    h,w,_=ref.shape
+    err=[a-ref,b-ref]
+    def mse(d):
+        return float(np.square(d,dtype=np.float32).mean(dtype=np.float64))
+    def mae(d):
+        return float(np.abs(d).mean())
+    metrics=dict(full_mse=list(map(mse,err)),center_mae=[mae(e[h//4:h*3//4,w//4:w*3//4]) for e in err])
+    if previous is not None:
+        prev_ref,prev_err=previous
+        mask=np.any(abs(ref-prev_ref)>16,axis=2)
+        if mask.any():
+            metrics["moving_mae"]=[mae(e[mask]) for e in err]
+        metrics["adjacent_mse"]=[mse(e-p) for e,p in zip(err,prev_err)]
+    return dict(errors=metrics,passed=all(n<=c for n,c in metrics.values())),(ref,err)
+
+
+def measure(ctx,seed,previous):
+    a,b,row=ctx.pair(seed)
+    row["neo"]=score(a,ctx.ref)
+    row["cycles"]=score(b,ctx.ref)
+    row["linear"]=passes(row["neo"],row["cycles"])
+    files=[ctx.out/name for name in (f"neo-{seed}.png",f"cycles-{seed}.png","reference.png")]
+    triple=[]
+    for path in files:
+        with Image.open(path) as im:
+            check(im.mode=="RGB" and im.size==(ctx.w,ctx.h) and im.format=="PNG","bad display film")
+            triple.append(np.array(im))
+    panel=ctx.out/f"detail-{seed}.png"
+    row["crops"]=crop_results(ctx.boxes,*triple,panel,ctx.job.get("zoom",1))
+    row["display"]={p.name:digest(p) for p in files+[panel]}
+    if ctx.job["frames"]>1:
+        row["temporal"],previous=temporal(triple,previous)
+    row["passed"]=qualifies(row,ctx.job["frames"]>1)
+    write(ctx.out/f"seed-{seed}.json",row)
+    return previous
+
+
+def qualifies(row,motion):
+    if not row.get("fresh") or not passes(row["neo"],row["cycles"]) or not row.get("crops"):
+        return False
+    for box in row["crops"]:
+        n,c,e=box["neo_dot"],box["cycles_dot"],box["reference_dot"]
+        if (e<=0 or (50*(c-n)>e and 10*n<9*e) or box["neo_sse"]>box["cycles_sse"]):
+            return False
+    if motion:
+        m=row["temporal"]["errors"]
+        if (not {"full_mse","center_mae"}.issubset(m) or (row["frame"] and "adjacent_mse" not in m)
+                or not all(math.isfinite(n) and math.isfinite(c) and 0<=n<=c for n,c in m.values())):
+            return False
+    return True
+
+
+def inspect_ticket(out, name, pair=False):
+    root=out/"tickets"/name
+    x=data(root/"lease.json")
+    check(x["ticket"]==name and x["valid"] and 0<x["held"]<570 and not x["events"] and
+          not x["competitors"] and not x["device"] and x["commands"],"bad lease "+name)
+    if pair:
+        names=[c["log"] for c in x["commands"]]
+        check(names in (["cycles.log","native.log"],["cycles.log","post.log"]),"unpaired timings")
+    for cmd in x["commands"]:
+        check(cmd["rc"]==0 and cmd["start"]>=x["take"] and cmd["end"]<=x["end"]
+              and cmd["flags"].get("NB_STILL_EXACT_GUIDES")=="0"
+              and cmd["flags"].get("HB_STILL_EXACT_GUIDES")=="0","bad command, clock or reuse")
+
+
+def result(job,out,identity):
+    folder=out/job["id"]
+    binding=data(folder/"input.json")
+    check(binding["run"]==identity and binding["job"]==checksum(job),"mixed build or input")
+    frames=job["frames"]
+    rows=[]
+    boxes=None
+    for frame in range(frames):
+        here=folder/f"{frame:03}"
+        ref=data(here/"reference.json")
+        from plan import complete
+        complete(list(map(tuple,ref["samples"])),job)
+        check(len(ref["tickets"])==len(ref["samples"])+1 and len(ref["inputs"])==len(ref["samples"]),
+              "incomplete high-sample reference")
+        for ticket in ref["tickets"]:
+            inspect_ticket(out,ticket)
+        if boxes is None:
+            boxes=ref["boxes"]
+        check(boxes and boxes==ref["boxes"],"changed preregistered crops")
+        for seed in job["seeds"]:
+            row=data(here/f"seed-{seed}.json")
+            key=f"{job['id']}-{frame:03}-pair{seed}"
+            check(row["ticket"]==key and row["seed"]==seed and row["frame"]==frame and
+                  row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
+                  "unbound pair")
+            inspect_ticket(out,key,True)
+            inspect_ticket(out,key+"-display")
+            for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:
+                check(digest(here/f)==row["display"][f],"changed evidence")
+            check(row["display"]["reference.png"]==ref["display"],"different reference")
+            for side in ("neo","cycles"):
+                check(warm(row[side+"_frames"])==row[side+"_ms"],"clock mismatch")
+            check(qualifies(row,frames>1)==row["passed"],"score mismatch")
+            rows.append(row)
+    # Median across seeds, sum of complete frames only for the ordered phone sequence.
+    outrow=dict(pairs=len(rows),passed_pairs=sum(r["passed"] for r in rows),
+                linear=sum(r["linear"] for r in rows),
+                boxes=sum(len(r["crops"]) for r in rows),
+                joint=sum(c["passed"] for r in rows for c in r["crops"]))
+    for side in ("neo","cycles"):
+        outrow[side+"_first"]=median(r[side+"_frames"][0] for r in rows if r["frame"]==0)
+        outrow[side+"_hot"]=sum(median(r[side+"_ms"] for r in rows if r["frame"]==f) for f in range(frames))
+    visual=True
+    if job.get("visual_review"):
+        review=folder/"review.json"
+        outrow["review_key"]=checksum([identity,[r["display"] for r in rows]])
+        doc=data(review) if review.exists() else {}
+        visual=doc.get("key")==outrow["review_key"] and all(doc.get(k) is True for k in
+                                                            ("interior","right_rim","reflection"))
+    quality=all(r["passed"] for r in rows) and visual
+    outrow.update(quality=quality,visual=visual,ratio=None,
+                  reason="ok" if quality else "pending visual review" if all(r["passed"] for r in rows)
+                  else "linear, detail or motion failed")
+    if quality:
+        outrow["ratio"]=outrow["cycles_hot"]/outrow["neo_hot"]
+    return outrow

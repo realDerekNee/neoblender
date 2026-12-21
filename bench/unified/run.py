@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Studio-only R22 runner. plan, verify and summary never start an engine."""
+import argparse
+import fcntl
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARGET, check, checksum,
+                  data, digest, read, samples, sequence, write, clean_env)
+from engine import Frame
+from leases import LOCK, Queue, StopDevice
+from quality import measure, result
+
+EXE=Path("/Applications/Blender.app/Contents/MacOS/Blender")
+PAYLOAD=["neoblender","libnbmesh.dylib","libnbplanes.dylib"] + [
+    "examples/"+s for s in ("production","gpu_bench","volume_ir","volume_frames","instanced")]
+GIB=1<<30
+
+
+def source_tree():
+    meta=data(ROOT/"KIT.json")
+    check(re.fullmatch(r"[a-f0-9]{40}",meta["revision"]),"wrong source id")
+    for key,value in meta["sha256"].items():
+        check(digest(ROOT/key)==value,"source changed "+key)
+    for folder in ("bench","neoblender_bridge","crates"):
+        for p in (ROOT/folder).rglob("*"):
+            if p.is_file() and p.name not in (".DS_Store",) and "__pycache__" not in p.parts:
+                check(str(p.relative_to(ROOT)) in meta["sha256"],"unregistered file "+str(p))
+    return meta["revision"]
+
+
+def check_assets(assets):
+    expected=data(HERE/"assets.json")
+    for path,sha in expected.items():
+        local=(assets/path).resolve(strict=True)
+        check(local.is_relative_to(assets.resolve()) and digest(local)==sha,"input mismatch "+path)
+    for job in sequence()["development"]:
+        for field in ("source","blend","ir"):
+            if field in job:
+                check(expected[job[field]]==job[field+"_sha256"], "wrong development source")
+    return checksum(expected)
+
+
+def build_info():
+    bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
+    check(data(ROOT/"target/r22-build.json")==dict(binary=bins,revision=source_tree()),"different build")
+    return bins
+
+
+def studio_info(exe):
+    check(sys.platform=="darwin" and platform.machine()=="arm64","native macOS ARM required")
+    def call(*args):
+        return subprocess.check_output(args,text=True,env=clean_env(),timeout=30)
+    info,=json.loads(call("/usr/sbin/system_profiler","SPHardwareDataType","-json"))["SPHardwareDataType"]
+    check(info["machine_name"]=="Mac Studio","release locked to Mac Studio")
+    check(int(call("/usr/sbin/sysctl","-n","hw.memsize"))>=64*GIB,"need 64 GiB")
+    sdk=call(str(exe),"--version")
+    check(sdk.startswith("Blender 5.3.0\n") and re.search(r"build hash:\s*"+VERSION+r"\b",sdk),
+          "Blender must be 5.3.0 "+VERSION)
+    uid=info.get("platform_UUID") or info.get("serial_number")
+    check(uid and (LOCK.parent/".gpu-queue").is_dir(),"missing Studio identity or queue")
+    oidn=exe.resolve().parents[1]/"Resources/lib/libOpenImageDenoise.dylib"
+    check(oidn.is_file(),"missing bundled OIDN")
+    return dict(model=info["machine_name"],chip=info["chip_type"],machine=checksum(uid),
+                os=platform.mac_ver()[0],version=VERSION,blender=digest(exe),oidn=digest(oidn))
+
+
+def card(output,plan,identity):
+    records=[]
+    for kind in ("development","holdout"):
+        for job in plan[kind]:
+            folder=output/job["id"]
+            answer=dict(ratio=None,quality=False,reason="not run")
+            if (folder/"failure.json").exists():
+                answer["reason"]=data(folder/"failure.json")["error"]
+            elif (folder/"done.json").exists():
+                try:
+                    answer=result(job,output,identity)
+                except Exception as e:
+                    answer["reason"]="invalid evidence "+str(e)
+            elif folder.exists():
+                answer["reason"]="incomplete"
+            records.append(dict(group=kind,scene=job["id"],**answer))
+    return records
+
+
+def publish(output,plan,run):
+    rows=card(output,plan,checksum(run))
+    dev=rows[:14]
+    internal=[r for r in dev if r["scene"] not in ("racing-car","lone-monk","barcelona-pavilion","scanlands")]
+    check(len(internal)==10,"incomplete internal list")
+    doc=dict(revision=run["revision"],scenes=rows,all_won=all((r["ratio"] or 0)>=1 for r in rows),
+             groups={})
+    for name,group in [("internal10",internal),("development14",dev),("sealed4",rows[14:])]:
+        ok=[r for r in group if r["ratio"] is not None]
+        metrics=dict(qualified=len(ok),size=len(group),at_least_parity=sum(r["ratio"]>=1 for r in ok))
+        if len(ok)==len(group):
+            worst=min(group,key=lambda x:x["ratio"])
+            metrics.update(geomean=math.exp(sum(math.log(x["ratio"]) for x in group)/len(group)),
+                           worst=worst["scene"],minimum=worst["ratio"])
+        doc["groups"][name]=metrics
+    write(output/"SCORES.json",doc)
+    lines=["# Mac Studio · "+run["revision"],"",
+           "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
+           "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
+    for row in rows:
+        def ms(key):
+            return f"{row[key]:.2f}" if key in row else "—"
+        def fraction(num,den):
+            return f"{row[num]}/{row[den]}" if num in row else "—"
+        ratio="—" if row["ratio"] is None else f"{row['ratio']:.3f}×"
+        reason=row["reason"].replace("|","/").replace("\n"," ")[:220]
+        lines.append("|"+"|".join([row["scene"],ms("cycles_first"),ms("neo_first"),ms("cycles_hot"),
+                                  ms("neo_hot"),fraction("linear","pairs"),fraction("joint","boxes"),
+                                  ratio,reason])+"|")
+    for key,g in doc["groups"].items():
+        note=f"\n{key} 通过 {g['qualified']}/{g['size']}，同质不慢于 Cycles 共 {g['at_least_parity']} 项"
+        if "geomean" in g:
+            note+=f"，几何平均 {g['geomean']:.3f}×，最慢 {g['worst']} {g['minimum']:.3f}×"
+        lines.append(note+"。")
+    (output/"SCORES.md").write_text("\n".join(lines)+"\n")
+    print(json.dumps(doc["groups"]),flush=True)
+
+
+def run_job(job,assets,output,queue,run,exe):
+    source=assets/job["source"]
+    if "size_bytes" in job:
+        check(source.stat().st_size==job["size_bytes"],"held project size mismatch")
+    sha=digest(source)
+    check(sha==job.get("source_sha256",sha),"changed scene")
+    base=output/job["id"]
+    write(base/"input.json",dict(run=checksum(run),source=sha,job=checksum(job)))
+    boxes=None
+    previous={}
+    for f in range(job["frames"]):
+        check(shutil.disk_usage(output).free>24*GIB,"less than 24 GiB free")
+        out=base/f"{f:03}"
+        out.mkdir()
+        with tempfile.TemporaryDirectory(dir=output/".scratch") as tmp:
+            ctx=Frame(job,f,out,Path(tmp),queue,exe,assets)
+            ctx.reference(boxes)
+            boxes=ctx.boxes
+            for seed in job["seeds"]:
+                previous[seed]=measure(ctx,seed,previous.get(seed))
+    check(digest(source)==sha,"scene changed while running")
+    result(job,output,checksum(run))
+    write(base/"done.json",dict(completed=time.time()))
+
+
+def select_stage(options,plan,run):
+    if options.action=="suite":
+        return plan["development"],options.assets
+    check(options.freeze and options.freeze==run["revision"]==run["freeze"],"same predeclared freeze required")
+    check(options.holdouts is not None,"--holdouts required")
+    for job in plan["development"]:
+        root=options.output/job["id"]
+        check((root/"done.json").is_file() and not (root/"failure.json").exists(),
+              "all fourteen need completed measurement receipts before holdouts")
+        result(job,options.output,checksum(run))
+    return plan["holdout"],options.holdouts
+
+
+def execute(options,plan,revision,assets,binaries):
+    out=options.output
+    check(options.freeze is None or options.freeze==revision,"freeze id mismatch")
+    check(options.action=="suite" or (out/"run.json").is_file(),"missing development run")
+    machine=studio_info(options.blender)
+    binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
+                 studio=machine,flags=FRESH,camera=[CAMERA_CAP,NOISE_TARGET])
+    if (out/"run.json").exists():
+        run=data(out/"run.json")
+        check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")
+    else:
+        check(not any(x.name!=".owner" for x in out.iterdir()),"output directory not empty")
+        run=dict(binding,started=time.time())
+        write(out/"run.json",run)
+    check(not (out/"STOP.json").exists(),"device stop recorded, inspect tickets")
+    jobs,assets_dir=select_stage(options,plan,run)
+    queue=Queue(out)
+    (out/".scratch").mkdir(exist_ok=True)
+    for job in jobs:
+        base=out/job["id"]
+        if base.exists():
+            check((base/"done.json").exists() or (base/"failure.json").exists(),
+                  "partial prior job, no automatic retry")
+            continue
+        base.mkdir()
+        try:
+            run_job(job,assets_dir,out,queue,run,options.blender)
+        except Exception as exc:
+            write(base/"failure.json",dict(error=str(exc),type=type(exc).__name__))
+            print(job["id"],"unscored",exc,flush=True)
+            if isinstance(exc,StopDevice):
+                write(out/"STOP.json",dict(reason=str(exc),at=time.time()))
+                raise
+        finally:
+            publish(out,plan,run)
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("action",choices=["plan","verify","suite","holdout","summary","stamp"])
+    parser.add_argument("--assets",type=Path,default=ROOT/"inputs")
+    parser.add_argument("--output",type=Path,default=ROOT/"results")
+    parser.add_argument("--blender",type=Path,default=EXE)
+    parser.add_argument("--freeze",help="Full predeclared code commit, required from the first ticket for holdout eligibility")
+    parser.add_argument("--holdouts",type=Path)
+    opt=parser.parse_args()
+    for key in ("assets","output","blender","holdouts"):
+        if getattr(opt,key) is not None:
+            setattr(opt,key,getattr(opt,key).resolve())
+    plan=sequence()
+    if opt.action=="plan":
+        for k,rows in plan.items():
+            for j in rows:
+                print(k,j["id"],j["frames"],len(j["seeds"]),len(samples(j)))
+        return
+    if opt.action=="summary":
+        run=data(opt.output/"run.json")
+        check(run["suite"]==checksum(plan) and run["revision"]==source_tree(),"mixed scorecard")
+        publish(opt.output,plan,run)
+        return
+    revision=source_tree()
+    if opt.action=="stamp":
+        write(ROOT/"target/r22-build.json",dict(revision=revision,
+              binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
+        return
+    assets=check_assets(opt.assets)
+    binaries=build_info()
+    if opt.action=="verify":
+        print("Verified sources, 14 development inputs and binaries",revision)
+        return
+    opt.output.mkdir(parents=True,exist_ok=True)
+    with (opt.output/".owner").open("a") as owner:
+        fcntl.flock(owner,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        execute(opt,plan,revision,assets,binaries)
+
+
+if __name__=="__main__":
+    main()

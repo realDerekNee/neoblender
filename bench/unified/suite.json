@@ -1,0 +1,336 @@
+{
+  "development": [
+    {
+      "id": "phone_dark",
+      "source": "native/phone_dark.nb",
+      "source_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+      "size": [
+        1280,
+        720
+      ],
+      "seeds": [
+        365,
+        2027,
+        7919
+      ],
+      "frames": 1,
+      "ref": 8192,
+      "cycles": 256,
+      "denoise": true,
+      "threshold": 0.05,
+      "backend": "native",
+      "volume": false,
+      "blend": "native/phone_dark.blend",
+      "blend_sha256": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc"
+    },
+    {
+      "id": "perfume_glass",
+      "source": "native/perfume_glass.nb",
+      "source_sha256": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+      "size": [
+        1920,
+        1080
+      ],
+      "seeds": [
+        73,
+        389,
+        607
+      ],
+      "frames": 1,
+      "ref": 16384,
+      "cycles": 4096,
+      "denoise": true,
+      "threshold": 0.01,
+      "backend": "native",
+      "volume": false,
+      "blend": "native/perfume_glass.blend",
+      "blend_sha256": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+      "windows": [
+        "glass-windows.json",
+        "glass-handoff.json"
+      ],
+      "zoom": 2,
+      "visual_review": true
+    },
+    {
+      "id": "speaker_light",
+      "source": "native/speaker_light.nb",
+      "source_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+      "size": [
+        1280,
+        720
+      ],
+      "seeds": [
+        365,
+        2027,
+        7919,
+        1709,
+        8867,
+        3209
+      ],
+      "frames": 1,
+      "ref": 8192,
+      "cycles": 32,
+      "denoise": true,
+      "threshold": 0.01,
+      "backend": "native",
+      "volume": false,
+      "blend": "native/speaker_light.blend",
+      "blend_sha256": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+      "speaker_regions": true
+    },
+    {
+      "id": "classroom",
+      "backend": "instance",
+      "source": "projects/classroom/classroom.blend",
+      "source_sha256": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080
+    },
+    {
+      "id": "monster",
+      "backend": "instance",
+      "source": "projects/monster/monster_under_the_bed_sss_demo_by_metin_seven.blend",
+      "source_sha256": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080
+    },
+    {
+      "id": "spring",
+      "backend": "instance",
+      "source": "projects/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend",
+      "source_sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080
+    },
+    {
+      "id": "junk-shop",
+      "backend": "instance",
+      "source": "projects/junk-shop/x/junkshop/main.blend",
+      "source_sha256": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080
+    },
+    {
+      "id": "lone-monk",
+      "backend": "instance",
+      "source": "projects/lone-monk/lone-monk_cycles_and_exposure-node_demo.blend",
+      "source_sha256": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080,
+      "legacy": "Lone Monk"
+    },
+    {
+      "id": "barcelona-pavilion",
+      "backend": "instance",
+      "source": "projects/barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend",
+      "source_sha256": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080,
+      "legacy": "Barcelona Pavilion"
+    },
+    {
+      "id": "racing-car",
+      "backend": "instance",
+      "source": "projects/racing-car/x/splash-pokedstudio.blend",
+      "source_sha256": "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080,
+      "legacy": "Racing car"
+    },
+    {
+      "id": "scanlands",
+      "backend": "instance",
+      "source": "projects/scanlands/blender-3.3-splash.blend",
+      "source_sha256": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
+      "frames": 1,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "height": 1080,
+      "legacy": "Scanlands",
+      "windows": [
+        "scanlands-windows.json"
+      ]
+    },
+    {
+      "id": "volume",
+      "source": "native/035.nb",
+      "source_sha256": "4e252d9965466be57885076948523229308cba0c88f8ead778611248faa7d79f",
+      "size": [
+        1920,
+        1080
+      ],
+      "seeds": [
+        42,
+        17431,
+        7927
+      ],
+      "frames": 1,
+      "ref": 4096,
+      "cycles": 1024,
+      "denoise": false,
+      "threshold": 0,
+      "backend": "native",
+      "volume": true,
+      "ir": "native/volume.json",
+      "ir_sha256": "a8caaa86077fcfa4dfcddaf92e0461a1e87e8152755d1b0126eb1e2d7cf8e4d7",
+      "windows": [
+        "volume-windows.json"
+      ]
+    },
+    {
+      "id": "water",
+      "source": "native/water.nb",
+      "source_sha256": "d41c1861d425a860588904be64c2747256f4ee46b4751dd406aee42300e94e12",
+      "size": [
+        640,
+        360
+      ],
+      "seeds": [
+        171,
+        353,
+        7919
+      ],
+      "frames": 1,
+      "ref": 8192,
+      "cycles": 8192,
+      "denoise": false,
+      "threshold": 0,
+      "backend": "native",
+      "volume": false,
+      "ir": "native/water.json",
+      "ir_sha256": "e8cb78a9ffc59be0106c534d6a4f4818d4fbbce93f4ce5e9cb9cb82df6b6b059",
+      "reference_seed": 117
+    },
+    {
+      "id": "film",
+      "source": "native/film.nb",
+      "source_sha256": "3028b47754e6e1baf8d6be4f194ff59c49f8cd821cfe52c58a59b9ed3701240c",
+      "size": [
+        1920,
+        1080
+      ],
+      "seeds": [
+        0
+      ],
+      "frames": 181,
+      "ref": 256,
+      "cycles": 96,
+      "denoise": true,
+      "threshold": 0,
+      "backend": "native",
+      "volume": false,
+      "ir": "native/film.json",
+      "ir_sha256": "6e680a13d42679a483ca2d903f981fdd2022984afe81f46f0312209b2fd2c422",
+      "reference_seed": 587
+    }
+  ],
+  "holdout": [
+    {
+      "id": "gaku",
+      "title": "Gaku",
+      "source": "gaku/blender-4.0-splash.blend",
+      "size_bytes": 33844223,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "frames": 1,
+      "height": 1080,
+      "backend": "instance"
+    },
+    {
+      "id": "red-autumn-forest",
+      "title": "Red Autumn Forest",
+      "source": "red-autumn-forest/blender-2.91-splash.blend",
+      "size_bytes": 69359275,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "frames": 1,
+      "height": 1080,
+      "backend": "instance"
+    },
+    {
+      "id": "white-lands",
+      "title": "White Lands",
+      "source": "white-lands/blender-splash-3-2-v2-640d7b753da44f1a8c9629209b46305a.blend",
+      "size_bytes": 64442094,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "frames": 1,
+      "height": 1080,
+      "backend": "instance"
+    },
+    {
+      "id": "overgrown",
+      "title": "Overgrown",
+      "source": "overgrown/blender-5.3-splash.blend",
+      "size_bytes": 336974572,
+      "seeds": [
+        17431,
+        7927
+      ],
+      "ref": 512,
+      "cycles": 32,
+      "frames": 1,
+      "height": 1080,
+      "backend": "instance"
+    }
+  ]
+}

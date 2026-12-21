@@ -1,0 +1,225 @@
+"""Exact same-ticket worker pairs. The file type alone selects the renderer."""
+import json
+import os
+from pathlib import Path
+import sysconfig
+
+import numpy as np
+
+from plan import (HERE, ROOT, INTEGRATED, HUGE, VERSION, check, clean_env, complete,
+                  data, digest, regions, samples, write, camera_plan)
+from paired_instance import check_pair, read, warm
+from scene_profile import flag, require_effective
+import volume_camera
+from release_policy import select_backend
+
+STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
+         "bpy.app.build_hash.decode()=='02f0899d78e3'; print('UNIFIED_BLENDER_02f0899d78e3')")
+
+
+def flags(scratch):
+    return dict(clean_env(), NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
+                NB_CLAMP_INDIRECT="1", NB_PHYSICS_REFERENCE="0", INTEGRATED_FOOTPRINT="1",
+                NB_STILL_OPAQUE_LOBES="1", NB_STILL_LOBE_LIMIT="1", NB_STILL_SIMPLE_DIFFUSE="0",
+                NB_GUIDE_BOUNDED="1", NB_GUIDE_COMPACT="4", NB_OIDN_PREFILTER="accurate",
+                TMPDIR=str(scratch))
+
+
+def jsonlines(text, prefix):
+    return [json.loads(line[len(prefix):]) for line in text.splitlines() if line.startswith(prefix)]
+
+
+def blender(ticket, exe, tag, script, job, env, hook=None):
+    args = [exe, "-b", "--factory-startup", "-Y", "-t", "6", "--python-exit-code", "1",
+            "--python-expr", STAMP]
+    if hook:
+        args.extend(["-P", INTEGRATED/"compat"/hook])
+    args.extend(["-P",script,"--",json.dumps(job)])
+    log = ticket.call(tag,args,env)
+    check("UNIFIED_BLENDER_02f0899d78e3" in log.splitlines(), "wrong Blender")
+    result, = jsonlines(log, "RESULT ")
+    write(ticket.path/(tag+".json"), result)
+    return result
+
+
+def config(job, assets, frame, scratch):
+    source = assets / job["source"]
+    instance = select_backend(source)=="instanced"
+    check(instance == (job["backend"]=="instance"), "inconsistent input and renderer")
+    cfg = dict(scene="integrated", profile="scene", scratch=str(scratch))
+    if instance:
+        cfg.update(height=job["height"],blend=str(source))
+    else:
+        cfg.update(frames=job["frames"],frame=frame,size=job["size"],volume=job["volume"],denoise=job["denoise"],
+                   threshold=job["threshold"],cycles=job["cycles"])
+        if "blend" in job:
+            cfg["blend"] = str(assets/job["blend"])
+        else:
+            cfg["ir"]=str(assets/job["ir"])
+        saved = data(HERE/"controls.json")[job["id"]]
+        flag(saved)
+        cfg["saved"] = saved
+    return cfg
+
+
+class Frame:
+    def __init__(self, job, frame, folder, scratch, queue, exe, assets):
+        self.job,self.frame,self.out,self.temp,self.queue,self.exe = job,frame,folder,scratch,queue,exe
+        self.source = assets/job["source"]
+        self.cfg = config(job,assets,frame,scratch)
+        self.env = flags(scratch)
+        self.instance = job["backend"]=="instance"
+        self.label = f"{job['id']}-{frame:03}"
+        self.reference_tickets = []
+
+    def bg(self, ticket, tag, script, opts, hook=None):
+        return blender(ticket,self.exe,tag,script,dict(self.cfg, **opts),self.env,hook)
+
+    def cycles(self, ticket, entry, reference):
+        seed,n,offset,count = entry
+        runs=1 if reference else 3
+        if self.instance:
+            check(offset==0 and count==n,"partial layer compositor")
+            row=self.bg(ticket,"cycles",HUGE/"project.py",
+                        dict(src=str(self.source),backend="cycles",rigs=False,debug=False,
+                             dest=str(self.temp),compositor="project",sweep=f"{n}:{seed}:{runs}",
+                             cycles_control=True,unified=True))
+            t=row["transport"]
+            check(row["blender"]=="5.3.0" and row["version"]==VERSION and row["persistent"]
+                  and t["backend"]=="GPU" and t["rt"]=="ON" and t["devices"]
+                  and not t["use_adaptive_sampling"] and not t["use_denoising"]
+                  and t.get("use_sample_subset") is False, "unexpected Cycles mode")
+            r,=row["rows"]
+            check((r["seed"],r["spp"])==(seed,n),"wrong project control")
+            path=self.temp/f"{n}-{seed}.rgb"
+            ident={k:row[k] for k in ("version","configured","project_device","transport")}
+        else:
+            path=self.temp/"cycles.rgb"
+            row=self.bg(ticket,"cycles",HERE/"blender_job.py",
+                        dict(task="cycles",dest=str(path),reference=reference,range=entry,runs=runs))
+            check(tuple(row["sample_range"])==entry and row["transport"]["saved"]==self.cfg["saved"],
+                  "bad Cycles sample receipt")
+            r=row
+            ident=row["transport"]
+            t=ident
+        check(len(r["ms"])==runs and all(x>0 and np.isfinite(x) for x in r["ms"]),"missing clocks")
+        if hasattr(self,"identity"):
+            check(ident==self.identity,"controls changed since first reference")
+        else:
+            self.identity=ident
+            self.transport=t
+            self.w,self.h=t["res"]
+            self.shape=(self.h,self.w,3)
+            self.view=({k:t[k] for k in ("camera","frame","view","look","exposure","gamma")}
+                       if self.instance else t["view"])
+        return row,r,path
+
+    def display(self, ticket, tag, files):
+        images=[(str(path),digest(path),str(self.out/(name+".png"))) for name,path in files]
+        result=self.bg(ticket,tag,HERE/"blender_job.py",
+                       dict(task="display",images=images,view=self.view,size=[self.w,self.h],frames=self.job["frames"]))
+        check(result["view"]==self.view and result["count"]==len(files),"incomplete display conversion")
+
+    def reference(self, registered=None):
+        from PIL import Image
+        parts=[]
+        hashes=set()
+        accum=None
+        for index,entry in enumerate(samples(self.job)):
+            tag=self.label+f"-ref{index:02}"
+            with self.queue.take(tag) as t:
+                _,r,path=self.cycles(t,entry,True)
+            self.reference_tickets.append(tag)
+            check(r["rgb_sha256"] not in hashes,"reference samples repeated")
+            hashes.add(r["rgb_sha256"])
+            image=read(path,self.shape,r["rgb_sha256"])
+            path.unlink()
+            if accum is None:
+                accum=np.zeros_like(image)
+            accum+=image*entry[3]
+            parts.append(entry)
+        complete(parts,self.job)
+        self.ref=accum/self.job["ref"]
+        check(np.isfinite(self.ref).all(),"nonfinite reference")
+        path=self.temp/"mean.rgb"
+        self.ref.astype("<f4").tofile(path)
+        tag=self.label+"-view"
+        with self.queue.take(tag) as t:
+            self.display(t,"display",[("reference",path)])
+        self.reference_tickets.append(tag)
+        with Image.open(self.out/"reference.png") as img:
+            check(img.mode=="RGB" and img.size==(self.w,self.h),"mismatched display target")
+            self.boxes=regions(self.job,np.asarray(img)) if registered is None else registered
+        self.refhash=digest(path)
+        write(self.out/"reference.json",dict(samples=parts,transport=self.identity,
+              tickets=self.reference_tickets,sha256=self.refhash,boxes=self.boxes,
+              display=digest(self.out/"reference.png"),inputs=sorted(hashes)))
+        if self.instance:
+            self.capture()
+
+    def capture(self):
+        self.layers={}
+        for i,(name,active,_) in enumerate(self.transport["layers"]):
+            if not active:
+                continue
+            folder=self.temp/f"layer{i}"
+            folder.mkdir()
+            with self.queue.take(self.label+f"-export{i}") as t:
+                self.bg(t,"capture",HUGE/"instanced.py",
+                        dict(view_layer=name,out=str(folder),bulk_mesh=True,edits=None,seal=False,
+                             pillow=sysconfig.get_paths()["purelib"]), "instance_entry.py")
+            self.layers[name]=str(folder)
+        check(self.layers and (self.transport["compositor"] or len(self.layers)==1),"invalid layer coverage")
+
+    def instanced(self,t,seed,control):
+        cap,guides=camera_plan(self.transport)
+        active=self.transport["compositor"]
+        post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),
+                     dict(live=True,live_shared=True,denoise=guides,guides=guides,uniform=True,
+                          use_denoising=self.transport["use_denoising"],seed=seed,width=self.w,spp=cap,
+                          count=3,layer_sources=self.layers,source=next(iter(self.layers.values())),
+                          out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
+        check_pair(control,post,cap,seed,guides,guides,True)
+        traces=post["layer_traces"] if active else {"Combined":post["trace"]}
+        means={k:[fr["mean"] for fr in tr["adaptive"]["frames"]] for k,tr in traces.items()}
+        timings=[r["ms"] for r in post["rows"]]
+        return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means
+
+    def native(self,t,seed):
+        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"])
+        env=dict(self.env,**{k:str(v) for k,v in opts.items()},SEED=str(seed))
+        if self.job["frames"]>1:
+            env["NB_BENCH_FRAME"]=str(self.frame)
+        args=[ROOT/"target/release/examples/gpu_bench","still",self.source,self.w,self.h,cap,3,self.temp]
+        log=t.call("native",args,env)
+        require_effective(log,self.cfg["saved"])
+        rows=jsonlines(log,"CAMERA_RECEIPT ")
+        means=[volume_camera.verify(r,self.w,self.h,cap) for r in rows]
+        hot,=jsonlines(log,"BENCH_HOT ")
+        result,=[json.loads(s) for s in log.splitlines() if s.startswith("{") and '"first_ms"' in s]
+        check(result["device"]=="metal" and result["denoiser"]=="oidn-quality-metal"
+              and (result["w"],result["h"],result["spp"])==(self.w,self.h,cap)
+              and result["denoise"] and hot["seed"]==seed and hot["cap"]==cap and len(means)==3,
+              "wrong native film or missing pilot")
+        if self.job["frames"]>1:
+            check(result["frame"]==self.frame,"timeline mismatch")
+        times=[result["first_ms"],*hot["ms"]]
+        write(t.path/"native.json",dict(result=result,hot=hot,camera=rows))
+        path=self.temp/f"{self.source.stem}_{cap}spp.f32"
+        return path,digest(path),times,{"Combined":means}
+
+    def pair(self,seed):
+        label=self.label+f"-pair{seed}"
+        with self.queue.take(label) as t:
+            control,cr,cp=self.cycles(t,(seed,self.job["cycles"],0,self.job["cycles"]),False)
+            npth,sha,times,means=self.instanced(t,seed,control) if self.instance else self.native(t,seed)
+        # Read only the last complete timed films. Do all visual conversion on a separate lease.
+        neo=read(npth,self.shape,sha)
+        cy=read(cp,self.shape,cr["rgb_sha256"])
+        paths=[("neo-"+str(seed),npth),("cycles-"+str(seed),cp)]
+        with self.queue.take(label+"-display") as t:
+            self.display(t,"display",paths)
+        meta=dict(ticket=label,seed=seed,frame=self.frame,sha256=[sha,cr["rgb_sha256"],self.refhash],
+                  samples=means,neo_frames=times,cycles_frames=cr["ms"],
+                  neo_ms=warm(times),cycles_ms=warm(cr["ms"]),fresh=True)
+        return neo,cy,meta
