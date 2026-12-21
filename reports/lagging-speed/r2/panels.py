@@ -28,6 +28,7 @@ def panel(tag,batch,items):
             if case=='ref':p=D/'mixed/p/display/ref8192.png'
             elif case=='raw':p=D/f'mixed/p/display/raw-{seed}.png'
             elif case=='cy':p=img(D/batch/'p'/'cy')
+            elif case in ('lazy','reflect'):p=img(D/f'mirrorguide/p/{case}-{seed}')
             elif case in ('full','integrated'):p=img(D/f'pairedguide/p/{case}-{seed}')
             else:p=actual(batch,case,seed)
             im=Image.open(p).convert('RGB')
@@ -69,5 +70,6 @@ def panel(tag,batch,items):
 if __name__=='__main__':
     panel('guides','detail',[('Ref 8192','ref'),('Raw','raw'),('Ideal','full'),('Traced','integrated')])
     panel('variants','detail',[('Ref 8192','ref'),('Cycles 512','cy'),('Neo','A'),('Guides','B'),('Detail','C'),('Both','D')])
+    if (D/'mirrorguide/p').exists():panel('mirror','mirrorguide',[('Ref 8192','ref'),('Raw','raw'),('Standard','lazy'),('Reflection','reflect')])
     if len(sys.argv)>1:panel('final',sys.argv[1],[('Ref 8192','ref'),('Cycles 512','cy'),('Neo 192','A'),('Speed','C'),('Detail 192','B'),('Detail 384','D')])
     if len(sys.argv)>2:panel('corner',sys.argv[2],[('Ref 8192','ref'),('Cycles 512','cy'),('Neo 320','A'),('Speed 320','B'),('Detail 320','C')])

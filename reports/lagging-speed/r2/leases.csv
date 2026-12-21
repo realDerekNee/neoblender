@@ -34,3 +34,15 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 96644-0,emitter smoke s safe,2026-12-21T20:03:07.110+08:00,2026-12-21T20:03:07.279+08:00,0.24,[],[],[],rejected,False
 99434-0,"media corner p bound lazy+limit 3 {""C"":""lazy+limit+detail""}",2026-12-21T20:03:07.362+08:00,2026-12-21T20:03:07.550+08:00,0.26,[],[],[],rejected,False
 469-0,perf archived p agx,2026-12-21T20:03:07.631+08:00,2026-12-21T20:03:09.812+08:00,2.26,[],[],[],accepted,False
+5179-0,perf mirrorguide p reflect,2026-12-21T20:26:08.842+08:00,2026-12-21T20:28:05.342+08:00,116.58,[],[],[],accepted,False
+12927-0,checks safe,2026-12-21T20:28:05.927+08:00,2026-12-21T20:29:26.435+08:00,80.59,[],[],[],accepted,False
+12940-0,emitter smoke s safe,2026-12-21T20:29:26.517+08:00,2026-12-21T20:29:37.498+08:00,11.06,[],[],[],accepted,False
+12954-0,checks lazy,2026-12-21T20:29:37.581+08:00,2026-12-21T20:29:45.994+08:00,8.49,[],[],[],accepted,False
+12967-0,"ab library h limited+e lazy+e 3 {""C"":""bare""}",2026-12-21T20:29:46.077+08:00,2026-12-21T20:31:55.567+08:00,129.57,[],[],[],accepted,True
+12981-0,"media corner p bound lazy+limit 3 {""C"":""lazy+limit+detail""}",2026-12-21T20:31:55.651+08:00,2026-12-21T20:33:14.609+08:00,79.04,[],[],[],accepted,True
+19213-0,emitter twice s safe,2026-12-21T20:39:14.091+08:00,2026-12-21T20:39:25.343+08:00,11.34,[],[],[],accepted,False
+20431-0,checks plain,2026-12-21T20:39:25.429+08:00,2026-12-21T20:40:41.839+08:00,76.49,[],[],[],accepted,False
+20445-0,"ab exact h safe+e plain+e 3 {""C"":""bare""}",2026-12-21T20:40:41.921+08:00,2026-12-21T20:42:39.128+08:00,117.28,[],[],[],accepted,True
+20481-0,emitter finalgrid s plain,2026-12-21T20:42:39.210+08:00,2026-12-21T20:42:50.230+08:00,11.1,[],[],[],accepted,False
+22969-0,ab direct h bare plain+e 3,2026-12-21T20:43:17.788+08:00,2026-12-21T20:44:50.629+08:00,92.92,[],[],[],accepted,True
+22988-0,ab shift h plain+e safe+e 3,2026-12-21T20:44:50.711+08:00,2026-12-21T20:46:11.386+08:00,80.75,[],[],[],accepted,True

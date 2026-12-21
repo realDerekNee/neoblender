@@ -1,5 +1,5 @@
 """Compare all bytes after resolving only the two optional still macros."""
-import hashlib, subprocess, sys, pathlib
+import ast, hashlib, subprocess, sys, pathlib
 path='crates/neoblender-render/src/metal_pt.metal'
 def generic(code):
     emit=True
@@ -32,3 +32,12 @@ if __name__=='__main__':
     actual=generic(candidate.decode())
     assert actual==baseline
     print('exact match',len(actual),hashlib.sha256(actual).hexdigest())
+
+    if len(sys.argv)>2:
+        out=pathlib.Path(sys.argv[2])
+        ranges=ast.literal_eval((out/'still_ranges.rs').read_text().removeprefix('&'))
+        assert all(0 <= a <= b <= len(candidate) for a,b in ranges)
+        assert all(b <= c for (_,b),(c,_) in zip(ranges,ranges[1:]))
+        assembled=b''.join(candidate[a:b] for a,b in ranges)
+        assert baseline==assembled==(out/'metal_pt.metal').read_bytes()
+        print('runtime and offline bodies match baseline',len(ranges),'ranges')
