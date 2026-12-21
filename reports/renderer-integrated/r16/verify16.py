@@ -232,6 +232,26 @@ def verify():
     assert len({x['scope'] for x in matrix})==10
     assert sum(int(x['wait_s']) for x in leases)==2 and sum(int(x['lease_s']) for x in leases)==5640
     assert all(int(x['lease_s'])<=570 for x in leases)
+    doc=(R/'REPORT.md').read_text()
+    overview=(R/'OVERVIEW.md').read_text()
+    panel=overview.split('|工程|数据来源|',1)[1].split('## 达标项',1)[0]
+    assert panel.strip() in doc
+    lines=[s for s in panel.splitlines() if s.startswith('|') and not s.startswith('|---')]
+    assert len(lines)==14 and len({s.split('|')[1] for s in lines})==14
+    for i,row in enumerate(lines):
+        name,src,cy,ne,delta,ratio=row.split('|')[1:7]
+        assert src==('R16' if i<10 else 'R14 F2')
+        matches=[a for a in qualified if a['name']==name]
+        if not matches:
+            assert ratio=='无分'
+        else:
+            a,=matches
+            assert src=='R16' and ratio==format(float(a['ratio']),'.3f')+'×'
+            assert cy==format(float(a['cy_ms'])/1000,'.4f') and ne==format(float(a['neo_ms'])/1000,'.4f')
+    assert len(lines)==sum('无分' in x for x in lines)+len(qualified)
+    for file in R.glob('*.md'):
+        for link in re.findall(r'\]\(([^)]+)\)',file.read_text()):
+            assert (R/link.split('#')[0]).is_file(),(file.name,link)
     print('PASS',len(leases),'leases,',len(clean),'clean,',sum(map(len,results.values())),
           'seed records,',len(gates),'matched stages,',len(matrix),'cells,',len(passed),
           'eligible,',len(shortlist),'not slower, 0 default promotions')
