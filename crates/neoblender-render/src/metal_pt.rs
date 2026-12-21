@@ -9855,6 +9855,48 @@ impl GpuAnimSession {
 #[cfg(test)]
 #[test]
 #[ignore = "requires an idle Metal ray-tracing GPU"]
+fn layered_transmission_keeps_unlit_samples_and_their_neighbours() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let check = |mode: u32, marker: Option<usize>, done: u32| {
+            let params = Params {
+                width: 5,
+                height: 5,
+                guide_mode: 0x800 | mode,
+                sample_start: done - 16,
+                sample_count: 16,
+                adaptive_min_spp: 16,
+                adaptive_threshold: 0.015,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 25, mode & 0x1000 != 0).unwrap();
+            // Even perfect agreement between two black halves is insufficient
+            // once any camera path has observed a stack of interfaces.
+            let mut halves = [[0f32; 4]; 25];
+            if let Some(i) = marker {
+                halves[i][3] = 1.;
+            }
+            mask.half_sum = buf_with(&g.dev, &halves).unwrap();
+            let color = buf_with(&g.dev, &[[0f32; 4]; 25]).unwrap();
+            let guides = buf_with(&g.dev, &[[0f32, 0., 0., done as f32]; 25]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &guides, &guides, a)).unwrap();
+            count
+        };
+        for mode in [0, 0x1000, 0x1060] {
+            assert_eq!(check(mode, None, 16), 0);
+            assert_eq!(check(mode, Some(12), 16), 9);
+            assert_eq!(check(mode, Some(0), 16), 4);
+            assert_eq!(check(mode, Some(12), 304), 9);
+        }
+        // The receiver experiment owns this channel and must retain its own stopping rule.
+        assert_eq!(check(0x2000, Some(12), 16), 0);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
 fn core_metal_caustic_mask() {
     objc2::rc::autoreleasepool(|_| {
         let g = gpu().unwrap();
