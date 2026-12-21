@@ -2994,6 +2994,7 @@ constant uint BOUNCE_LIMIT = 64u;
 // counter byte offset and a sort bit here, independent of guide_mode.
 constant uint SORT_OPAQUE = 2u;
 constant uint HDR_PATH_GUIDE = 1u;
+constant uint EMITTER_COVERAGE = 4u; // replay_stride_minus_one, still wavefront only
 
 // Only the auxiliary input is range-limited for storage. Keep the path
 // throughput before converting to half, including transmitted emitters.
@@ -9019,6 +9020,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
             if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
+                // Two agreeing halves can still miss subpixel emitter edges.
+                // Keep an observed primary hit and its regular dilation ring
+                // active. Do not classify reflected or indirect contributions.
+                if (camera_ray && (P.replay_stride_minus_one & EMITTER_COVERAGE) &&
+                    !FC_HAS_VOLUME && !FC_HAS_TRANSMISSION && !FC_HAS_TRANSPARENT &&
+                    !NB_REF && layered_coverage_pass(P))
+                    outs[pid].L.w = 2.f;
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf != 0.0f && P.mesh_entry >= 0) {
                     uint mli = tri_to_mesh[htri];
