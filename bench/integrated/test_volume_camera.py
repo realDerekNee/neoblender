@@ -56,6 +56,10 @@ class VolumeCamera(unittest.TestCase):
         self.assertEqual(
             [r["passed"] for r in windows(plan, a, b, ref)], [False, False]
         )
+        self.assertFalse(any(r["passed"] for r in windows(plan, b, b, ref)))
+        ref[:, ::2, 1] = 128
+        b[:, ::2, 1] = 128
         self.assertTrue(all(r["passed"] for r in windows(plan, b, b, ref)))
+        self.assertFalse(any(r["passed"] for r in windows(plan, a, b, ref)))
         with self.assertRaises(ValueError):
             windows(plan, a[::2], b, ref)

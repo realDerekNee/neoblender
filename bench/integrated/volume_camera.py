@@ -2,6 +2,7 @@
 
 import numpy as np
 import release_policy
+from detail_gate import sharpness
 from scene_profile import flag
 
 
@@ -72,13 +73,17 @@ def windows(plan, candidate, cycles, reference):
         ref = reference[box].astype(np.int32)
 
         a, b = errors(candidate, box, ref), errors(cycles, box, ref)
+        edges = sharpness(candidate[box], cycles[box], ref)
         results.append(
             {
                 "window": label,
                 "values": ref.size,
+                **edges,
                 "neo": a,
                 "cycles": b,
-                "passed": a[0] <= b[0] and a[1] <= b[1],
+                "passed": a[0] <= b[0]
+                and a[1] <= b[1]
+                and edges["sharpness_pass"] is True,
             }
         )
     if not results:

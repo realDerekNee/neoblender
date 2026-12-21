@@ -1,39 +1,27 @@
-"""Offline fidelity of signed display gradients on a registered native crop."""
+"""Validate native crops and expose the shared edge gate to external replays."""
 
 import numpy as np
-
-
-def projection_terms(image, reference):
-    """Inner product and energy, including only pairs within the window."""
-    if (
-        image.shape != reference.shape
-        or reference.ndim != 3
-        or reference.shape[2] != 3
-        or min(reference.shape[:2]) < 2
-        or image.dtype != np.uint8
-        or reference.dtype != np.uint8
-    ):
-        raise ValueError("expected two native RGB8 crops")
-    numerator = energy = 0
-    for axis in (0, 1):
-        ref = np.diff(reference.astype(np.int32), axis=axis)
-        test = np.diff(image.astype(np.int32), axis=axis)
-        numerator += int((test * ref).sum(dtype=np.int64))
-        energy += int((ref * ref).sum(dtype=np.int64))
-    if not energy:
-        raise ValueError("flat reference has no measurable gradient")
-    return numerator, energy
+from detail_gate import sharpness
 
 
 def edge_check(neo, cycles, reference):
-    """Cycles calibrates the reference, never the threshold."""
-    a, energy = projection_terms(neo, reference)
-    b, _ = projection_terms(cycles, reference)
+    """Give self-contained receipts for the shared RGB projection."""
+    for frame in (neo, cycles, reference):
+        if (
+            frame.shape != reference.shape
+            or frame.ndim != 3
+            or frame.shape[2] != 3
+            or frame.dtype != np.uint8
+        ):
+            raise ValueError("expected native RGB8 crops")
+    result = sharpness(neo, cycles, reference)
+    if not result["reference_dot"]:
+        raise ValueError("flat reference has no measurable gradient")
     return dict(
-        neo_dot=a,
-        cycles_dot=b,
-        ref_energy=energy,
-        neo_gain=a / energy,
-        cycles_gain=b / energy,
-        sharp=10 * a >= 9 * energy,
+        neo_dot=result["neo_dot"],
+        cycles_dot=result["cycles_dot"],
+        ref_energy=result["reference_dot"],
+        neo_gain=result["neo_projection"],
+        cycles_gain=result["cycles_projection"],
+        sharp=result["sharpness_pass"],
     )
