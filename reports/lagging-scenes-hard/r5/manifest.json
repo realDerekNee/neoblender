@@ -1,0 +1,68 @@
+{
+  "render": "1472fe82b703b51c8126bc9662479ada67710a48",
+  "uniform": "e112645824dfe0a6439519c7c92e3e489a765a32",
+  "allocator": "410cc8da19f51df4597241c3620e446dfbd637d224a0af17996e5cc108247451",
+  "input": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "binaries": {
+    "instanced": "d7a1465b47c3fa87e4329411ed064498dfeac8a7d456b5d5c9787e7c0907f3dd",
+    "gpu_bench": "38c22eb57b1d981f5b8fe5c9dea752690c773f8ee273b1500e3f57fcea37fb94"
+  },
+  "timed": {
+    "73": {
+      "start": "2026-12-21T10:59:53-0800",
+      "ticket": "r-r5-final-pair-73",
+      "cycles": {
+        "linear_sha256": "316aadfcf2705a4364d2697992d8e858ca7f3d8749e5f214f353887fec59daec",
+        "png_sha256": "cb6b94d251cd594b463736fb2694c5c8ecf1a5d07b8fda1f8e59e6c46b1bcc69"
+      },
+      "before": {
+        "linear_sha256": "d730e114ab21986ec6220c1c3ec957279e4254e4932d37fd03f052f05b7387da",
+        "png_sha256": "d02b49a00450865d8926ce1bd4c8cdf109eff2e0c6a9d3bdace18b84472623a6"
+      },
+      "candidate": {
+        "linear_sha256": "ca33500df6bdc23d992f2efea1a505719b9793a97a16e775ca5350573cc25369",
+        "png_sha256": "77a94de15e7d42ef7fcef065800509c250001dfbbe27a5224f8532bcec7469c1"
+      }
+    },
+    "389": {
+      "start": "2026-12-21T10:59:05-0800",
+      "ticket": "r-r5-final-pair-389",
+      "cycles": {
+        "linear_sha256": "b2f3b2d7ffd8a77aeeae8c0c5cc19f0bda3b0e1c7628adc2647862e1f4424c7a",
+        "png_sha256": "1b21935bfe9b27ab53d6c47bb75b864646b07e2a047a45bfd3f3022ca091020d"
+      },
+      "before": {
+        "linear_sha256": "457bd49ab641c5638451c5cb27b1a6b9c8494b81904b650875fc969d186da8b8",
+        "png_sha256": "7bd246cdd2d315b424ad4b64160a79fcef7364e3b267c7d97fcf97a8069bdf2b"
+      },
+      "candidate": {
+        "linear_sha256": "251347558900b5ffe7b3ed0bb4687f18f5fea5c117fc87858d42507cd0370fcf",
+        "png_sha256": "1a08ec2fb4a2b8e53e4894649545baf54479e24edde9120db25746dd1af0cabb"
+      }
+    },
+    "607": {
+      "start": "2026-12-21T11:01:15-0800",
+      "ticket": "r-r5-final-pair-607",
+      "cycles": {
+        "linear_sha256": "7ff5d1cf4e84181fd65f98ae0c1bf56d0cc828de18be15b358b4fd188a1e6374",
+        "png_sha256": "77438b4afcc2b8fb64ca584169e755e83f9760e02518286585026a246fa550cb"
+      },
+      "before": {
+        "linear_sha256": "bebc6535f4e62d4c020aa394e3ed7d19d0f7ef546d70bb326e4cd95831dcacfe",
+        "png_sha256": "51df0b28a4de94842c7f3ab0200b74d3ee666c3b5b59485636302a1d8581425c"
+      },
+      "candidate": {
+        "linear_sha256": "6146a72e86faada27241249ef825bf0e11e113184ad853643b06fcf9bf43d410",
+        "png_sha256": "7a5153384ac28373086f1fe7e4b05524c50af5d9ef8931eac7af9c1c844e1a14"
+      }
+    }
+  },
+  "reference": {
+    "gold": {
+      "linear_sha256": "dcf05fb13266d08721a776ec4f5207d5d8f3903d2e26fe9a8af31a8aa01d46e2",
+      "png_sha256": "e249039d808208b2e713821b881553de9243be95fe6303ab36b7e82d9b7e32d2"
+    }
+  },
+  "plan.json": "b377ceeae4d3a29f137ae92bcf811a8d1bd148cdac85611bc3a0b7ec818a7bd6",
+  "glass-handoff.json": "ba8140f036f81b1b894a4ddea926cefb5fa1017bf22a945cf59369625d29f920"
+}

@@ -34,6 +34,11 @@ the original absolute error requirement and also requires the shared
 squared-error test on each of the six windows. Compare both integer sums
 before rounding. This also rejects isolated large errors.
 
+Each box must also pass the [shared signed edge test](UNIFORM_CAMERA.md#edge-retention-amended-in-r5)
+on that seed. Compare Neo to its paired Cycles projection minus 0.02 or
+to 0.90. Either bound suffices. A flat reference requires exact RGB.
+The earlier band-pass diagnostic remains useful for inspection.
+
 From this directory, with NumPy and Pillow installed, use the original
 pair directories and the frozen manifest.
 

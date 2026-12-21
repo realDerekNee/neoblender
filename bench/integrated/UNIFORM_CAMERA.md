@@ -127,6 +127,7 @@ each seed and box before rounding, using integer sums.
 
 Do not divide by Cycles or clip negative gradients.
 A zero reference energy has no measurable edges. Report null for both
-projections and the sharpness test, retain the squared error, and withhold
-a pass for that box. Timed pixels, coordinates and image transforms stay
+projections and the sharpness test. Keep the squared error and record
+`flat_exact`. A flat reference box passes only if Neo reproduces every
+reference RGB value. Timed pixels, coordinates and image transforms stay
 unchanged. The unscaled sheet lists display RMSE and edge retention.
