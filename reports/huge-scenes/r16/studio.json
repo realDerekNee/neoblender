@@ -1,0 +1,1347 @@
+{
+  "benchmark": {
+    "scene": {
+      "camera": [
+        [
+          4.496359825134277,
+          -8.036633491516113,
+          0.6349354982376099,
+          0.10000000149011612
+        ],
+        [
+          -0.6173258423805237,
+          0.7602722644805908,
+          0.20222485065460205,
+          8.730000495910645
+        ],
+        [
+          0.7763159275054932,
+          0.630344033241272,
+          3.376346649019979e-05,
+          0.0624300852055835
+        ],
+        [
+          0.12744556367397308,
+          -0.1570112109184265,
+          0.9793391227722168,
+          100.0
+        ],
+        [
+          -0.6407167197070576,
+          -0.3203583598535288,
+          0.6407167197070576,
+          0.3203583598535288
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          4,
+          4,
+          6,
+          12
+        ],
+        [
+          8,
+          1,
+          0.5,
+          1.5
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        [
+          10.0,
+          6,
+          1.0,
+          0.0
+        ]
+      ],
+      "version": [
+        3,
+        0,
+        0
+      ],
+      "objects": 62,
+      "volumes": [],
+      "media": {},
+      "lights": 17,
+      "width": 2160,
+      "height": 1080,
+      "native_sha": "a7c75dfe7a8f6142432a0c6d24a62d5a29fc01096c6e256e8c6c8fc1da8b3c50",
+      "stats": {
+        "degenerate": 0,
+        "points": 3286400,
+        "corners": 20368320,
+        "extra": 0,
+        "strands": 3200,
+        "triangles": 6789440,
+        "expanded": 6789440,
+        "placements": 38,
+        "mesh_records": 36
+      },
+      "cycles": {
+        "backend": "GPU",
+        "rt": "ON",
+        "devices": [
+          "Apple M5 Max (GPU - 40 cores)"
+        ],
+        "optimization": "FULL",
+        "res": [
+          2160,
+          1080
+        ],
+        "max_bounces": 4,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 6,
+        "transmission_bounces": 12,
+        "transparent_max_bounces": 8,
+        "volume_bounces": 1,
+        "blur_glossy": 0.5,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 0.0,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+        "use_denoising": false,
+        "use_adaptive_sampling": false,
+        "use_light_tree": false,
+        "caustics_reflective": true,
+        "caustics_refractive": true,
+        "sampling_pattern": "TABULATED_SOBOL",
+        "scene": "Extended",
+        "camera": "SplashScreen Camera",
+        "frame": 1,
+        "view": "Filmic",
+        "look": "Medium High Contrast",
+        "exposure": 0.0,
+        "gamma": 1.0,
+        "compositor": false,
+        "layers": [
+          [
+            "Completo",
+            true,
+            0
+          ],
+          [
+            "Viewport",
+            false,
+            0
+          ]
+        ]
+      },
+      "cpu_threads": [
+        "FIXED",
+        6
+      ],
+      "cycles_peak": 21062136288,
+      "cycles_source": "619cc30cdaca2a46e2767b00c8384d59e962f36afc3e81e1ae8e61e45058e425",
+      "refs": [
+        "2b30fd1ab61156c14900f3370470cb095209f0c33d584cf2a04d51a6614b9ea0",
+        "bcba8ac19538637e1a7ee2be2cc9192518b91e314925223b1183eaf1621dd38a"
+      ]
+    },
+    "results": {
+      "r12": {
+        "code": "r12",
+        "project": "benchmark",
+        "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+        "product": "c787cc68cf3c77450f787742d6a6b756ef996bf0bdb259c3e64b9a0d8a0e0914",
+        "exe": "ee29adf78fc545b11a9c529ad4499d76b8ceef2ada910a02ff079b0ba8b8c164",
+        "key": "00000001000005ab-4bd5d16c34f8485cf3a1642e9b3fe98c",
+        "stages": [
+          "trace_instanced",
+          "resolve_instanced",
+          "reconstruct_instanced"
+        ],
+        "metadata": {
+          "scattering": false,
+          "query": true,
+          "stages": 1,
+          "sample_group": 4,
+          "shared_film": false,
+          "shared_filter": true,
+          "continuations": [],
+          "device": "Apple M5 Max",
+          "metal_rt": true,
+          "metal": 9056403456,
+          "seed": 17431,
+          "spp": 12,
+          "effective_controls": [
+            [
+              4.0,
+              4.0,
+              6.0,
+              12.0
+            ],
+            [
+              8.0,
+              1.0,
+              0.5,
+              1.5
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ]
+          ],
+          "width": 2160,
+          "height": 1080,
+          "specialized_layouts": 15,
+          "shadow_vm": false,
+          "cycles_directional": true
+        },
+        "peak": 11318598016,
+        "quality": {
+          "neo": {
+            "noise_pct": 27.258772530188676,
+            "nrmse_pct": 27.26167149791091,
+            "bias_pct": 0.8373746532361508,
+            "rgb_pct": [
+              1.0372971394945396,
+              0.7837961074603064,
+              0.5944347196732714
+            ],
+            "worst_pct": 1.0372971394945396,
+            "negative": 0,
+            "psnr": 30.32039011947823
+          },
+          "cycles": {
+            "noise_pct": 30.563543973674946,
+            "nrmse_pct": 30.563544286316603,
+            "bias_pct": 0.009591981022274777,
+            "rgb_pct": [
+              0.008414769005259297,
+              0.006562948539688396,
+              0.014781875449957843
+            ],
+            "worst_pct": 0.014781875449957843,
+            "negative": 0,
+            "psnr": 29.32736541331836
+          },
+          "passes": true,
+          "split": {
+            "noise_pct": 13.952120737982693,
+            "nrmse_pct": 13.95213004821886,
+            "bias_pct": -0.036520885672864885,
+            "rgb_pct": [
+              -0.03128300194764724,
+              -0.042317803386432755,
+              -0.037947281038162105
+            ],
+            "worst_pct": 0.042317803386432755,
+            "negative": 0,
+            "psnr": 36.1155466693007
+          },
+          "reference": "af484dd155b861dd46ea5ca2fbfb1585295424b3097dd54db571a68bc139ab64"
+        },
+        "frames": [
+          {
+            "index": 0,
+            "cy": 4698.591917054728,
+            "gpu": 1190.9519161563367,
+            "main": 1117.3564579803497,
+            "resolve": 73.595458175987,
+            "host": 1350.5720829999998,
+            "io": 12.250375,
+            "post": 19.082499900832772,
+            "total": 1381.9049579008326
+          },
+          {
+            "index": 1,
+            "cy": 1169.9028329458088,
+            "gpu": 1204.1106668766588,
+            "main": 1129.2539583519101,
+            "resolve": 74.85670852474868,
+            "host": 1205.611459,
+            "io": 10.620541000000001,
+            "post": 13.069957960397005,
+            "total": 1229.301957960397
+          },
+          {
+            "index": 2,
+            "cy": 1146.65558305569,
+            "gpu": 1212.8040415700525,
+            "main": 1137.5108330976218,
+            "resolve": 75.2932084724307,
+            "host": 1214.343917,
+            "io": 11.591458000000001,
+            "post": 12.976250145584345,
+            "total": 1238.9116251455844
+          }
+        ],
+        "warm": {
+          "cy": 1158.2792080007493,
+          "gpu": 1208.4573542233557,
+          "main": 1133.382395724766,
+          "resolve": 75.0749584985897,
+          "host": 1209.977688,
+          "io": 11.105999500000001,
+          "post": 13.023104052990675,
+          "total": 1234.1067915529907,
+          "stage_ratio": 0.9385567083243903
+        },
+        "post_passes": [
+          0
+        ]
+      },
+      "stock": {
+        "code": "stock",
+        "project": "benchmark",
+        "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+        "product": "ed9a735225fd75eeb70ac62bf1fd4160c8f9e47879e71c83b7e80aa1816bbec3",
+        "exe": "482cb637b6dc342d7c1f7c63b83a95fa38250a705185d17df0d4a8f0436a9f4f",
+        "key": "00000001000005ab-f864c72efda9e4b1bac3248b2d5dd0ca",
+        "stages": [
+          "trace_instanced",
+          "resolve_instanced",
+          "reconstruct_instanced"
+        ],
+        "metadata": {
+          "scattering": false,
+          "query": true,
+          "stages": 1,
+          "sample_group": 4,
+          "shared_film": false,
+          "shared_filter": true,
+          "continuations": [],
+          "device": "Apple M5 Max",
+          "metal_rt": true,
+          "metal": 9056403456,
+          "seed": 17431,
+          "spp": 12,
+          "effective_controls": [
+            [
+              4.0,
+              4.0,
+              6.0,
+              12.0
+            ],
+            [
+              8.0,
+              1.0,
+              0.5,
+              1.5
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ]
+          ],
+          "width": 2160,
+          "height": 1080,
+          "specialized_layouts": 15,
+          "shadow_vm": false,
+          "cycles_directional": true
+        },
+        "peak": 11310569760,
+        "quality": {
+          "neo": {
+            "noise_pct": 26.89391745700539,
+            "nrmse_pct": 26.894741701857765,
+            "bias_pct": -0.4774630853124954,
+            "rgb_pct": [
+              -0.3495675930360936,
+              -0.5450256937777516,
+              -0.5954619012428779
+            ],
+            "worst_pct": 0.5954619012428779,
+            "negative": 0,
+            "psnr": 30.43809217156344
+          },
+          "cycles": {
+            "noise_pct": 30.563543973674946,
+            "nrmse_pct": 30.563544286316603,
+            "bias_pct": 0.009591981022274777,
+            "rgb_pct": [
+              0.008414769005259297,
+              0.006562948539688396,
+              0.014781875449957843
+            ],
+            "worst_pct": 0.014781875449957843,
+            "negative": 0,
+            "psnr": 29.32736541331836
+          },
+          "passes": true,
+          "split": {
+            "noise_pct": 13.952120737982693,
+            "nrmse_pct": 13.95213004821886,
+            "bias_pct": -0.036520885672864885,
+            "rgb_pct": [
+              -0.03128300194764724,
+              -0.042317803386432755,
+              -0.037947281038162105
+            ],
+            "worst_pct": 0.042317803386432755,
+            "negative": 0,
+            "psnr": 36.1155466693007
+          },
+          "reference": "af484dd155b861dd46ea5ca2fbfb1585295424b3097dd54db571a68bc139ab64"
+        },
+        "frames": [
+          {
+            "index": 0,
+            "cy": 4698.591917054728,
+            "gpu": 1251.5219163615257,
+            "main": 1177.3222915362567,
+            "resolve": 74.19962482526898,
+            "host": 1399.92175,
+            "io": 12.075292,
+            "post": 14.486874919384718,
+            "total": 1426.4839169193847
+          },
+          {
+            "index": 1,
+            "cy": 1169.9028329458088,
+            "gpu": 1258.2064580637962,
+            "main": 1182.3692915495485,
+            "resolve": 75.83716651424766,
+            "host": 1259.720708,
+            "io": 9.886249999999999,
+            "post": 14.018082991242409,
+            "total": 1283.6250409912425
+          },
+          {
+            "index": 2,
+            "cy": 1146.65558305569,
+            "gpu": 1257.8189584892243,
+            "main": 1182.3590835556388,
+            "resolve": 75.45987493358552,
+            "host": 1259.4992089999998,
+            "io": 11.234041999999999,
+            "post": 13.364207930862904,
+            "total": 1284.0974589308628
+          }
+        ],
+        "warm": {
+          "cy": 1158.2792080007493,
+          "gpu": 1258.0127082765102,
+          "main": 1182.3641875525936,
+          "resolve": 75.64852072391659,
+          "host": 1259.6099585,
+          "io": 10.560146,
+          "post": 13.691145461052656,
+          "total": 1283.8612499610526,
+          "stage_ratio": 0.9021841013083672
+        },
+        "post_passes": [
+          0
+        ]
+      },
+      "wave": {
+        "code": "wave",
+        "project": "benchmark",
+        "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+        "product": "96d4bdb958fedab659c8c364eaacc6d99a3b9d59c2e471d4fde79cbf3be9054d",
+        "exe": "3709dba8e7637e5a52c493eb0e619c93847a1700198b57338125fbb1304892b2",
+        "key": "00000001000005ab-4ea60e4b1064d7628b4347b7c3375b92",
+        "stages": [
+          "trace_instanced",
+          "order_paths",
+          "dispatch_paths",
+          "reconstruct_instanced"
+        ],
+        "metadata": {
+          "scattering": false,
+          "query": true,
+          "stages": 5,
+          "sample_group": 4,
+          "shared_film": false,
+          "shared_filter": true,
+          "continuations": [
+            [
+              4366436,
+              2595510,
+              1705168,
+              144639
+            ],
+            [
+              4366436,
+              2595510,
+              1705168,
+              144639
+            ],
+            [
+              4366436,
+              2595510,
+              1705168,
+              144639
+            ]
+          ],
+          "device": "Apple M5 Max",
+          "metal_rt": true,
+          "metal": 9728278528,
+          "seed": 17431,
+          "spp": 12,
+          "effective_controls": [
+            [
+              4.0,
+              4.0,
+              6.0,
+              12.0
+            ],
+            [
+              8.0,
+              1.0,
+              0.5,
+              1.5
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ]
+          ],
+          "width": 2160,
+          "height": 1080,
+          "specialized_layouts": 15,
+          "shadow_vm": false,
+          "cycles_directional": true
+        },
+        "peak": 11910109592,
+        "quality": {
+          "neo": {
+            "noise_pct": 26.894111718058806,
+            "nrmse_pct": 26.894936227659766,
+            "bias_pct": -0.47753700017146655,
+            "rgb_pct": [
+              -0.34952628585345535,
+              -0.5451109370013635,
+              -0.5956978063987326
+            ],
+            "worst_pct": 0.5956978063987326,
+            "negative": 0,
+            "psnr": 30.438029347999034
+          },
+          "cycles": {
+            "noise_pct": 30.563543973674946,
+            "nrmse_pct": 30.563544286316603,
+            "bias_pct": 0.009591981022274777,
+            "rgb_pct": [
+              0.008414769005259297,
+              0.006562948539688396,
+              0.014781875449957843
+            ],
+            "worst_pct": 0.014781875449957843,
+            "negative": 0,
+            "psnr": 29.32736541331836
+          },
+          "passes": true,
+          "split": {
+            "noise_pct": 13.952120737982693,
+            "nrmse_pct": 13.95213004821886,
+            "bias_pct": -0.036520885672864885,
+            "rgb_pct": [
+              -0.03128300194764724,
+              -0.042317803386432755,
+              -0.037947281038162105
+            ],
+            "worst_pct": 0.042317803386432755,
+            "negative": 0,
+            "psnr": 36.1155466693007
+          },
+          "reference": "af484dd155b861dd46ea5ca2fbfb1585295424b3097dd54db571a68bc139ab64"
+        },
+        "frames": [
+          {
+            "index": 0,
+            "cy": 4698.591917054728,
+            "gpu": 688.035124912858,
+            "main": 688.035124912858,
+            "resolve": 0.0,
+            "host": 845.1532090000001,
+            "io": 13.404041,
+            "post": 13.394084060564637,
+            "total": 871.9513340605647
+          },
+          {
+            "index": 1,
+            "cy": 1169.9028329458088,
+            "gpu": 683.685458265245,
+            "main": 683.685458265245,
+            "resolve": 0.0,
+            "host": 684.57075,
+            "io": 11.134792,
+            "post": 15.46962489373982,
+            "total": 711.1751668937397
+          },
+          {
+            "index": 2,
+            "cy": 1146.65558305569,
+            "gpu": 686.1326249781996,
+            "main": 686.1326249781996,
+            "resolve": 0.0,
+            "host": 687.0472920000001,
+            "io": 33.13225,
+            "post": 13.713999884203076,
+            "total": 733.8935418842032
+          }
+        ],
+        "warm": {
+          "cy": 1158.2792080007493,
+          "gpu": 684.9090416217223,
+          "main": 684.9090416217223,
+          "resolve": 0.0,
+          "host": 685.809021,
+          "io": 22.133521,
+          "post": 14.591812388971448,
+          "total": 722.5343543889715,
+          "stage_ratio": 1.6030783878508807
+        },
+        "post_passes": [
+          0
+        ]
+      }
+    },
+    "drift": {
+      "exact": false,
+      "same_pixels": 1056962,
+      "changed_pixels": 1275838,
+      "mean_abs": 1.7683497861519002e-06,
+      "peak": 0.11659589409828186,
+      "energy_change_pct": -7.426946825317415e-05,
+      "nrmse_pct": 0.0860813591478478,
+      "max_error_xy": [
+        763,
+        668
+      ],
+      "linear_abs_gt": {
+        "1e-05": 61550,
+        "0.0001": 11395,
+        "0.001": 1040,
+        "0.01": 28,
+        "0.1": 1
+      },
+      "quantiles": {
+        "0.9": 6.891787052154541e-07,
+        "0.99": 4.13582287728774e-05,
+        "0.999": 0.00050903456844384,
+        "0.9999": 0.0028532174438243435
+      },
+      "png_max": 35,
+      "png_max_xy": [
+        662,
+        165
+      ],
+      "png_gt": {
+        "0": 6997,
+        "1": 485,
+        "2": 206,
+        "4": 72,
+        "8": 12,
+        "16": 3
+      }
+    }
+  },
+  "splash": {
+    "scene": {
+      "camera": [
+        [
+          4.496359825134277,
+          -8.036633491516113,
+          0.6349354982376099,
+          0.10000000149011612
+        ],
+        [
+          -0.6173258423805237,
+          0.7602722644805908,
+          0.20222485065460205,
+          8.730000495910645
+        ],
+        [
+          0.7763159275054932,
+          0.630344033241272,
+          3.376346649019979e-05,
+          0.0624300852055835
+        ],
+        [
+          0.12744556367397308,
+          -0.1570112109184265,
+          0.9793391227722168,
+          100.0
+        ],
+        [
+          -0.6407167197070576,
+          -0.3203583598535288,
+          0.6407167197070576,
+          0.3203583598535288
+        ],
+        [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        [
+          4,
+          4,
+          6,
+          12
+        ],
+        [
+          8,
+          1,
+          0.5,
+          1.5
+        ],
+        [
+          0.0,
+          0.0,
+          1.0,
+          1.0
+        ],
+        [
+          10.0,
+          6,
+          1.0,
+          0.0
+        ]
+      ],
+      "version": [
+        2,
+        82,
+        1
+      ],
+      "objects": 63,
+      "volumes": [
+        [
+          "Smoke.001",
+          [
+            "Smoke"
+          ]
+        ]
+      ],
+      "media": {
+        "Smoke": [
+          13
+        ]
+      },
+      "lights": 17,
+      "width": 2160,
+      "height": 1080,
+      "native_sha": "acae64e210e1cd9fbf4c636108756a6cc327e07f18ea37e7d997a78cfa62ee99",
+      "stats": {
+        "degenerate": 0,
+        "points": 3286400,
+        "corners": 20580672,
+        "extra": 0,
+        "strands": 3200,
+        "triangles": 6860224,
+        "expanded": 6860224,
+        "placements": 39,
+        "mesh_records": 37
+      },
+      "cycles": {
+        "backend": "GPU",
+        "rt": "ON",
+        "devices": [
+          "Apple M5 Max (GPU - 40 cores)"
+        ],
+        "optimization": "FULL",
+        "res": [
+          2160,
+          1080
+        ],
+        "max_bounces": 4,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 6,
+        "transmission_bounces": 12,
+        "transparent_max_bounces": 8,
+        "volume_bounces": 1,
+        "blur_glossy": 0.5,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 0.0,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+        "use_denoising": false,
+        "use_adaptive_sampling": false,
+        "use_light_tree": false,
+        "caustics_reflective": true,
+        "caustics_refractive": true,
+        "sampling_pattern": "TABULATED_SOBOL",
+        "scene": "Extended",
+        "camera": "SplashScreen Camera",
+        "frame": 1,
+        "view": "Filmic",
+        "look": "Medium High Contrast",
+        "exposure": 0.0,
+        "gamma": 1.0,
+        "compositor": true,
+        "layers": [
+          [
+            "Completo",
+            true,
+            0
+          ],
+          [
+            "Viewport",
+            false,
+            0
+          ]
+        ]
+      },
+      "cpu_threads": [
+        "FIXED",
+        6
+      ],
+      "cycles_peak": 21888774480,
+      "cycles_source": "45c082bd393f2e0b5bda6895792b13bb82e0cd93117960c2063fb7bfb993835c",
+      "refs": [
+        "f7256b486ba5343c9945e89a3e2aa001e91d3196a048f1fb8acf1486b6715f25",
+        "e553b5bc17c025f3f5aa999a064b7b7d1ef2973e8c7757c3d370d5b8db17e030"
+      ]
+    },
+    "results": {
+      "r12": {
+        "code": "r12",
+        "project": "splash",
+        "source": "33191670ef370dcaa5fa2483c7d75abc9b8ce106ecea33cd155dbfc95ff649d2",
+        "product": "4e58196dd8d5461510176a37e6cd316c1a3055ee7fec8b2759188173006114bb",
+        "exe": "ee29adf78fc545b11a9c529ad4499d76b8ceef2ada910a02ff079b0ba8b8c164",
+        "key": "00000001000005ab-37b719bb7ffb6d2f6ce5b1baadcebf36",
+        "stages": [
+          "trace_instanced",
+          "order_paths",
+          "dispatch_paths",
+          "reconstruct_instanced"
+        ],
+        "metadata": {
+          "scattering": true,
+          "query": false,
+          "stages": 5,
+          "sample_group": 4,
+          "shared_film": false,
+          "shared_filter": true,
+          "continuations": [
+            [
+              4369552,
+              826818,
+              247298,
+              110871
+            ],
+            [
+              4369552,
+              826818,
+              247298,
+              110871
+            ],
+            [
+              4369552,
+              826818,
+              247298,
+              110871
+            ]
+          ],
+          "device": "Apple M5 Max",
+          "metal_rt": true,
+          "metal": 9741631488,
+          "seed": 17431,
+          "spp": 12,
+          "effective_controls": [
+            [
+              4.0,
+              4.0,
+              6.0,
+              12.0
+            ],
+            [
+              8.0,
+              1.0,
+              0.5,
+              1.5
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ]
+          ],
+          "width": 2160,
+          "height": 1080,
+          "specialized_layouts": 16,
+          "shadow_vm": false,
+          "cycles_directional": true
+        },
+        "peak": 11985148288,
+        "quality": {
+          "neo": {
+            "noise_pct": 31.702479964380014,
+            "nrmse_pct": 31.702671104904358,
+            "bias_pct": -0.18602402402594648,
+            "rgb_pct": [
+              -0.03935035874448443,
+              -0.2374000842979181,
+              -0.3393331577821519
+            ],
+            "worst_pct": 0.3393331577821519,
+            "negative": 0,
+            "psnr": 29.114685950890703
+          },
+          "cycles": {
+            "noise_pct": 37.876652414445935,
+            "nrmse_pct": 37.87718253121741,
+            "bias_pct": -0.3726842987231315,
+            "rgb_pct": [
+              -0.2945220303966505,
+              -0.27652786241343663,
+              -0.5934578045264404
+            ],
+            "worst_pct": 0.5934578045264404,
+            "negative": 0,
+            "psnr": 27.569049718122812
+          },
+          "passes": true,
+          "split": {
+            "noise_pct": 17.59199590828883,
+            "nrmse_pct": 17.592004394756195,
+            "bias_pct": -0.03312009478102037,
+            "rgb_pct": [
+              -0.03122873722151953,
+              -0.035178893569492865,
+              -0.03352500872609662
+            ],
+            "worst_pct": 0.035178893569492865,
+            "negative": 0,
+            "psnr": 34.19403079631602
+          },
+          "reference": "03c0a68a3c0635fb47aa29b59f9a4f7016014bf361042825b999c893245f9d57"
+        },
+        "frames": [
+          {
+            "index": 0,
+            "cy": 5402.511249994859,
+            "gpu": 534.2930417973548,
+            "main": 534.2930417973548,
+            "resolve": 0.0,
+            "host": 686.251833,
+            "io": 12.904083,
+            "post": 53.61920897848904,
+            "total": 752.7751249784891
+          },
+          {
+            "index": 1,
+            "cy": 2167.9502921178937,
+            "gpu": 532.8801248688251,
+            "main": 532.8801248688251,
+            "resolve": 0.0,
+            "host": 533.802,
+            "io": 10.438834,
+            "post": 47.52649995498359,
+            "total": 591.7673339549837
+          },
+          {
+            "index": 2,
+            "cy": 2132.322374964133,
+            "gpu": 531.6312084905803,
+            "main": 531.6312084905803,
+            "resolve": 0.0,
+            "host": 532.5470829999999,
+            "io": 10.791208,
+            "post": 45.74520792812109,
+            "total": 589.083498928121
+          }
+        ],
+        "warm": {
+          "cy": 2150.1363335410133,
+          "gpu": 532.2556666797027,
+          "main": 532.2556666797027,
+          "resolve": 0.0,
+          "host": 533.1745415,
+          "io": 10.615020999999999,
+          "post": 46.63585394155234,
+          "total": 590.4254164415523,
+          "stage_ratio": 3.6416730609256565
+        },
+        "post_passes": [
+          0,
+          1,
+          2
+        ]
+      },
+      "stock": {
+        "code": "stock",
+        "project": "splash",
+        "source": "33191670ef370dcaa5fa2483c7d75abc9b8ce106ecea33cd155dbfc95ff649d2",
+        "product": "95a9e4c185735c07a5a96b95a62f4ee341a5ee189489e228983aca0de8012d57",
+        "exe": "482cb637b6dc342d7c1f7c63b83a95fa38250a705185d17df0d4a8f0436a9f4f",
+        "key": "00000001000005ab-e53eaa59a601354981c9bddbc62e754f",
+        "stages": [
+          "trace_instanced",
+          "order_paths",
+          "dispatch_paths",
+          "reconstruct_instanced"
+        ],
+        "metadata": {
+          "scattering": true,
+          "query": false,
+          "stages": 5,
+          "sample_group": 4,
+          "shared_film": false,
+          "shared_filter": true,
+          "continuations": [
+            [
+              4369521,
+              825993,
+              246686,
+              110573
+            ],
+            [
+              4369521,
+              825993,
+              246686,
+              110573
+            ],
+            [
+              4369521,
+              825993,
+              246686,
+              110573
+            ]
+          ],
+          "device": "Apple M5 Max",
+          "metal_rt": true,
+          "metal": 9741631488,
+          "seed": 17431,
+          "spp": 12,
+          "effective_controls": [
+            [
+              4.0,
+              4.0,
+              6.0,
+              12.0
+            ],
+            [
+              8.0,
+              1.0,
+              0.5,
+              1.5
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ]
+          ],
+          "width": 2160,
+          "height": 1080,
+          "specialized_layouts": 16,
+          "shadow_vm": false,
+          "cycles_directional": true
+        },
+        "peak": 11823323472,
+        "quality": {
+          "neo": {
+            "noise_pct": 31.519834888018323,
+            "nrmse_pct": 31.52502818125952,
+            "bias_pct": -1.0889956743234326,
+            "rgb_pct": [
+              -1.0684919157784667,
+              -1.1125001622697717,
+              -1.0920511190519337
+            ],
+            "worst_pct": 1.1125001622697717,
+            "negative": 0,
+            "psnr": 29.163493385200802
+          },
+          "cycles": {
+            "noise_pct": 37.876652414445935,
+            "nrmse_pct": 37.87718253121741,
+            "bias_pct": -0.3726842987231315,
+            "rgb_pct": [
+              -0.2945220303966505,
+              -0.27652786241343663,
+              -0.5934578045264404
+            ],
+            "worst_pct": 0.5934578045264404,
+            "negative": 0,
+            "psnr": 27.569049718122812
+          },
+          "passes": true,
+          "split": {
+            "noise_pct": 17.59199590828883,
+            "nrmse_pct": 17.592004394756195,
+            "bias_pct": -0.03312009478102037,
+            "rgb_pct": [
+              -0.03122873722151953,
+              -0.035178893569492865,
+              -0.03352500872609662
+            ],
+            "worst_pct": 0.035178893569492865,
+            "negative": 0,
+            "psnr": 34.19403079631602
+          },
+          "reference": "03c0a68a3c0635fb47aa29b59f9a4f7016014bf361042825b999c893245f9d57"
+        },
+        "frames": [
+          {
+            "index": 0,
+            "cy": 5402.511249994859,
+            "gpu": 556.16325000301,
+            "main": 556.16325000301,
+            "resolve": 0.0,
+            "host": 685.6926249999999,
+            "io": 11.236209,
+            "post": 51.650292007252574,
+            "total": 748.5791260072525
+          },
+          {
+            "index": 1,
+            "cy": 2167.9502921178937,
+            "gpu": 548.432249808684,
+            "main": 548.432249808684,
+            "resolve": 0.0,
+            "host": 549.322459,
+            "io": 10.038042,
+            "post": 47.02216712757945,
+            "total": 606.3826681275794
+          },
+          {
+            "index": 2,
+            "cy": 2132.322374964133,
+            "gpu": 549.3972501717508,
+            "main": 549.3972501717508,
+            "resolve": 0.0,
+            "host": 550.3601249999999,
+            "io": 9.560041,
+            "post": 46.784832840785384,
+            "total": 606.7049988407853
+          }
+        ],
+        "warm": {
+          "cy": 2150.1363335410133,
+          "gpu": 548.9147499902174,
+          "main": 548.9147499902174,
+          "resolve": 0.0,
+          "host": 549.841292,
+          "io": 9.799041500000001,
+          "post": 46.90349998418242,
+          "total": 606.5438334841824,
+          "stage_ratio": 3.5448985132532638
+        },
+        "post_passes": [
+          0,
+          1,
+          2
+        ]
+      },
+      "wave": {
+        "code": "wave",
+        "project": "splash",
+        "source": "33191670ef370dcaa5fa2483c7d75abc9b8ce106ecea33cd155dbfc95ff649d2",
+        "product": "95a9e4c185735c07a5a96b95a62f4ee341a5ee189489e228983aca0de8012d57",
+        "exe": "3709dba8e7637e5a52c493eb0e619c93847a1700198b57338125fbb1304892b2",
+        "key": "00000001000005ab-043377a04f3f1d164805a128c4fec7dc",
+        "stages": [
+          "trace_instanced",
+          "order_paths",
+          "dispatch_paths",
+          "reconstruct_instanced"
+        ],
+        "metadata": {
+          "scattering": true,
+          "query": false,
+          "stages": 5,
+          "sample_group": 4,
+          "shared_film": false,
+          "shared_filter": true,
+          "continuations": [
+            [
+              4369521,
+              825993,
+              246686,
+              110573
+            ],
+            [
+              4369521,
+              825993,
+              246686,
+              110573
+            ],
+            [
+              4369521,
+              825993,
+              246686,
+              110573
+            ]
+          ],
+          "device": "Apple M5 Max",
+          "metal_rt": true,
+          "metal": 9741631488,
+          "seed": 17431,
+          "spp": 12,
+          "effective_controls": [
+            [
+              4.0,
+              4.0,
+              6.0,
+              12.0
+            ],
+            [
+              8.0,
+              1.0,
+              0.5,
+              1.5
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              1.0
+            ]
+          ],
+          "width": 2160,
+          "height": 1080,
+          "specialized_layouts": 16,
+          "shadow_vm": false,
+          "cycles_directional": true
+        },
+        "peak": 11979856256,
+        "quality": {
+          "neo": {
+            "noise_pct": 31.519834888018323,
+            "nrmse_pct": 31.52502818125952,
+            "bias_pct": -1.0889956743234326,
+            "rgb_pct": [
+              -1.0684919157784667,
+              -1.1125001622697717,
+              -1.0920511190519337
+            ],
+            "worst_pct": 1.1125001622697717,
+            "negative": 0,
+            "psnr": 29.163493385200802
+          },
+          "cycles": {
+            "noise_pct": 37.876652414445935,
+            "nrmse_pct": 37.87718253121741,
+            "bias_pct": -0.3726842987231315,
+            "rgb_pct": [
+              -0.2945220303966505,
+              -0.27652786241343663,
+              -0.5934578045264404
+            ],
+            "worst_pct": 0.5934578045264404,
+            "negative": 0,
+            "psnr": 27.569049718122812
+          },
+          "passes": true,
+          "split": {
+            "noise_pct": 17.59199590828883,
+            "nrmse_pct": 17.592004394756195,
+            "bias_pct": -0.03312009478102037,
+            "rgb_pct": [
+              -0.03122873722151953,
+              -0.035178893569492865,
+              -0.03352500872609662
+            ],
+            "worst_pct": 0.035178893569492865,
+            "negative": 0,
+            "psnr": 34.19403079631602
+          },
+          "reference": "03c0a68a3c0635fb47aa29b59f9a4f7016014bf361042825b999c893245f9d57"
+        },
+        "frames": [
+          {
+            "index": 0,
+            "cy": 5402.511249994859,
+            "gpu": 550.575083354488,
+            "main": 550.575083354488,
+            "resolve": 0.0,
+            "host": 704.150541,
+            "io": 10.689250000000001,
+            "post": 51.4484578743577,
+            "total": 766.2882488743577
+          },
+          {
+            "index": 1,
+            "cy": 2167.9502921178937,
+            "gpu": 547.1448749303818,
+            "main": 547.1448749303818,
+            "resolve": 0.0,
+            "host": 548.079334,
+            "io": 9.368834,
+            "post": 46.12775007262826,
+            "total": 603.5759180726283
+          },
+          {
+            "index": 2,
+            "cy": 2132.322374964133,
+            "gpu": 547.1919586416334,
+            "main": 547.1919586416334,
+            "resolve": 0.0,
+            "host": 548.0950409999999,
+            "io": 9.175583,
+            "post": 45.85704207420349,
+            "total": 603.1276660742034
+          }
+        ],
+        "warm": {
+          "cy": 2150.1363335410133,
+          "gpu": 547.1684167860076,
+          "main": 547.1684167860076,
+          "resolve": 0.0,
+          "host": 548.0871875,
+          "io": 9.2722085,
+          "post": 45.992396073415875,
+          "total": 603.3517920734158,
+          "stage_ratio": 3.5636528502750924
+        },
+        "post_passes": [
+          0,
+          1,
+          2
+        ]
+      }
+    },
+    "drift": {
+      "exact": true,
+      "same_pixels": 2332800,
+      "changed_pixels": 0,
+      "mean_abs": 0.0,
+      "peak": 0.0,
+      "energy_change_pct": 0.0,
+      "nrmse_pct": 0.0,
+      "max_error_xy": [
+        0,
+        0
+      ],
+      "linear_abs_gt": {
+        "1e-05": 0,
+        "0.0001": 0,
+        "0.001": 0,
+        "0.01": 0,
+        "0.1": 0
+      },
+      "quantiles": {
+        "0.9": 0.0,
+        "0.99": 0.0,
+        "0.999": 0.0,
+        "0.9999": 0.0
+      },
+      "png_max": 0,
+      "png_max_xy": [
+        0,
+        0
+      ],
+      "png_gt": {
+        "0": 0,
+        "1": 0,
+        "2": 0,
+        "4": 0,
+        "8": 0,
+        "16": 0
+      }
+    }
+  }
+}

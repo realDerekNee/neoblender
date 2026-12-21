@@ -1,0 +1,22 @@
+{
+  "sha": "556902f7f6995a235da414600b6c153308e971a6",
+  "exe": "482cb637b6dc342d7c1f7c63b83a95fa38250a705185d17df0d4a8f0436a9f4f",
+  "mesh": "b3d53bb3e58285329008e6851d78ee7ef5b6ce804387b10a5039d248ceecb0f1",
+  "cmd": [
+    "cargo",
+    "build",
+    "--offline",
+    "--release",
+    "--locked",
+    "-j2",
+    "-p",
+    "neoblender-render",
+    "--example",
+    "instanced",
+    "--features",
+    "huge-scenes,bench-linear"
+  ],
+  "codegen": 8,
+  "lto": false,
+  "tree": "8c3bae168e26d03c4e93182226979f96911a69d5"
+}

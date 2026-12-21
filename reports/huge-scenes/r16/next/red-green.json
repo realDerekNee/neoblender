@@ -1,0 +1,25 @@
+{
+  "base": "556902f7f6995a235da414600b6c153308e971a6",
+  "patch": {
+    "crates/neoblender-render/src/huge/instanced/pipeline.rs": "e0756aa676e27af955edc142a5cdf770384bf301f4992c23e05cd97f99bb1008",
+    "crates/neoblender-render/src/huge/instanced.metal": "3ebb838366194542c44994712de6d53c8021032a089063137b5703983b7480be"
+  },
+  "test_command": [
+    "cargo",
+    "test",
+    "--release",
+    "--offline",
+    "--locked",
+    "-j2",
+    "-p",
+    "neoblender-render",
+    "--features",
+    "huge-scenes,bench-linear",
+    "--lib",
+    "huge::instanced::pipeline::tests::",
+    "--",
+    "--test-threads=1"
+  ],
+  "red": "2 passed, 1 failed on surface.wave",
+  "green": "3 passed, 0 failed"
+}

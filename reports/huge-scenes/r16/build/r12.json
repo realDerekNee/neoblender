@@ -1,0 +1,20 @@
+{
+  "sha": "b7e765af19457d5d3a8af9c72c9e2c70f271b84e",
+  "exe": "ee29adf78fc545b11a9c529ad4499d76b8ceef2ada910a02ff079b0ba8b8c164",
+  "mesh": "b3d53bb3e58285329008e6851d78ee7ef5b6ce804387b10a5039d248ceecb0f1",
+  "cmd": [
+    "cargo",
+    "build",
+    "--offline",
+    "--release",
+    "--locked",
+    "-j2",
+    "-p",
+    "neoblender-render",
+    "--example",
+    "instanced"
+  ],
+  "codegen": 8,
+  "lto": false,
+  "tree": null
+}
