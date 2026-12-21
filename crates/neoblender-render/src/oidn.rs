@@ -497,8 +497,8 @@ struct Plan {
     output: Handle,
     /// prefilters (Accurate mode) first, main filter last
     filters: Vec<Handle>,
-    // Only for repeated light edits. The two device buffers then contain
-    // the in-place prefilter outputs for exactly these original guides.
+    // When present the two device buffers contain the in-place prefilter
+    // outputs for exactly these original guides, for this entire plan key.
     guides: Option<GuideInputs>,
 }
 unsafe impl Send for Plan {}
@@ -726,6 +726,39 @@ pub(crate) fn prepare_glass_plan(w: usize, h: usize) -> StillPlan {
     StillPlan(job)
 }
 
+fn retain_guides(key: Key, edit: bool, metal_still: bool) -> bool {
+    // At most one snapshot per device. Bound the pair of RGB32F inputs
+    // to 24 MiB for edits, 48 MiB for explicitly requested Metal stills.
+    key.3 == Guides::Prefilter && key.4 && key.5
+        && key.0.checked_mul(key.1).is_some_and(|px| {
+            if edit {
+                px <= 1_048_576
+            } else {
+                metal_still && key.2 == 6 && px <= 2_097_152
+            }
+        })
+}
+
+#[test]
+fn exact_still_guide_limits() {
+    let mut k: Key = (2048, 1024, 6, Guides::Prefilter, true, true, None);
+    assert!(retain_guides(k, false, true));
+    assert!(!retain_guides(k, false, false));
+    assert!(!retain_guides(k, true, true));
+    k.0 += 1;
+    assert!(!retain_guides(k, false, true));
+    k.0 = 1024;
+    assert!(retain_guides(k, true, false));
+    k.2 = 5;
+    assert!(!retain_guides(k, false, true));
+    k.2 = 6;
+    k.3 = Guides::BalancedPrefilter;
+    assert!(!retain_guides(k, false, true));
+    k.3 = Guides::Prefilter;
+    k.5 = false;
+    assert!(!retain_guides(k, false, true));
+}
+
 /// Run `key` on device `d`, building (and caching) its plan if needed.
 unsafe fn run(
     d: &mut Device,
@@ -734,6 +767,20 @@ unsafe fn run(
     color: &[[f32; 3]],
     albedo: Option<&[[f32; 3]]>,
     normal: Option<&[[f32; 3]]>,
+) -> Option<Vec<[f32; 3]>> {
+    let opt_in = !edit && d.kind == "metal"
+        && neoblender_ir::envvar::var("STILL_EXACT_GUIDES").as_deref() == Ok("1");
+    execute_plan(d, edit, key, color, albedo, normal, retain_guides(key, edit, opt_in))
+}
+
+unsafe fn execute_plan(
+    d: &mut Device,
+    edit: bool,
+    key: Key,
+    color: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+    retain: bool,
 ) -> Option<Vec<[f32; 3]>> {
     let api = d.api;
     let dev = d.dev;
@@ -755,11 +802,9 @@ unsafe fn run(
             );
         }
     }
-    // Retain at most one guide pair per device, up to 24 MiB. Never
-    // assume HdrFrame is immutable, and never key one by address.
-    let inputs = albedo
-        .zip(normal)
-        .filter(|_| edit && key.3 == Guides::Prefilter && key.0 * key.1 <= 1_048_576);
+    // Even with a matching plan, check both complete inputs every time.
+    // The caller can change lighting, geometry, material or seed in place.
+    let inputs = albedo.zip(normal).filter(|_| retain);
     let (plan, other) = d.plans.split_last_mut()?;
     if inputs.is_some() {
         for p in other {
@@ -773,6 +818,9 @@ unsafe fn run(
     };
     write(plan.color, color);
     let reuse = inputs.is_some_and(|(a, n)| plan.guides.as_ref().is_some_and(|g| g.matches(a, n)));
+    if dbg && retain {
+        eprintln!("oidn[{}]: exact guide reuse={reuse}", d.kind);
+    }
     if !reuse {
         plan.guides = inputs.map(|(a, n)| GuideInputs {
             albedo: a.to_vec(),
@@ -826,6 +874,41 @@ unsafe fn run(
         return None;
     }
     Some(out)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+#[ignore = "requires an idle Metal GPU with OIDN"]
+fn exact_still_metal_prefilters_match_fresh_filters_after_edits() {
+    let mut dev = gpu_device().unwrap().lock().unwrap();
+    let k: Key = (96, 64, 6, Guides::Prefilter, true, true, None);
+    let mut color = vec![[0.4, 0.3, 0.2]; k.0 * k.1];
+    let mut a = vec![[0.3, 0.6, 0.9]; color.len()];
+    let mut n = vec![[0., 0., 1.]; color.len()];
+    let mut last = None;
+    for step in 0..6 {
+        match step {
+            1 => color.fill([1., 0.5, 0.25]),
+            2 => a[17] = [1., 0., 0.],
+            3 => a[17] = a[0],
+            4 => n[17] = [0., 1., 0.],
+            5 => n[17] = n[0],
+            _ => (),
+        }
+        let matches = dev.plans.iter().find(|p| p.key == k).and_then(|p| p.guides.as_ref())
+            .is_some_and(|inputs| inputs.matches(&a, &n));
+        assert_eq!(matches, step == 1);
+        let mut render = |retain| unsafe {
+            execute_plan(&mut dev, false, k, &color, Some(&a), Some(&n), retain).unwrap()
+        };
+        let got = render(true);
+        assert_eq!(got, render(false));
+        assert_eq!(got, render(true));
+        if step == 1 {
+            assert_ne!(last.as_ref(), Some(&got));
+        }
+        last = Some(got);
+    }
 }
 
 /// Denoise `color` (linear HDR) with optional albedo/normal guides. Returns `None` if OIDN is missing
