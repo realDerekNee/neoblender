@@ -30,10 +30,27 @@ the existing project compositor or plain film job as appropriate.
 
 The uniform policy starts with four samples, rounded up to a whole GPU
 group and capped by the layer budget. At each source pixel it estimates
-variance of the square root of mean linear RGB before reconstruction. Each
-8 by 8 tile pools these variances and uses the smallest complete group
-count that targets a standard error of 0.17 times the square root of the
-frame's mean pilot intensity, up to 48 camera samples.
+variance of the square root of mean linear RGB before reconstruction. The maximum is 48 camera samples. All scenes and layers share the same
+relative standard error target of 0.17. The allocator takes these steps.
+
+1. Compute the average variance per 8 by 8 tile, using unbiased sample
+   variance per pixel. Let D be the whole frame's mean pilot intensity
+   times the squared target.
+2. Estimate the fraction of the frame carrying signal. A tile with area A
+   and pilot energy E contributes min(A, E / D) pixels. Divide the sum by
+   the number of pixels. This makes the estimate continuous, including
+   partial tiles. Dividing this fraction by (1 − target) and saturating
+   at 1 yields f. Use D / sqrt(f) as the adjusted variance target, with
+   finite lower bounds on D and f. This balances the frame mean and the
+   mean over the lit area when a bright subject has a dark surround.
+3. For tiles between the pilot and cap, pool variance with adjacent tiles
+   above the stopping floor and within a factor of four of the local
+   variance. Use the unmodified pilot statistics for every neighbor. This
+   reduces coupling between a tile's noisy early measurements and its
+   stopping decision. Color and guides are never averaged across tiles.
+4. Divide the resulting variance by the adjusted target. Round up to the
+   next whole sample group and enforce both limits.
+
 Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
 the same camera policy, guide mode and version for every project and seed.
 
