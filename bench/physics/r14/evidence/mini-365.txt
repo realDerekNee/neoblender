@@ -1,0 +1,22 @@
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)
+hb: adaptive after   16 spp:  29.4% of pixels still active
+hb: adaptive after   32 spp:  26.5% of pixels still active
+hb: adaptive after   48 spp:  24.5% of pixels still active
+hb: adaptive after   64 spp:  23.0% of pixels still active
+hb: adaptive after   80 spp:  21.8% of pixels still active
+hb: adaptive after   96 spp:  20.8% of pixels still active
+hb: adaptive after  112 spp:  20.0% of pixels still active
+hb: adaptive after  128 spp:  19.3% of pixels still active
+hb: adaptive after  144 spp:  18.7% of pixels still active
+hb: adaptive after  160 spp:  18.2% of pixels still active
+hb: adaptive after  176 spp:  17.7% of pixels still active
+hb: adaptive after  192 spp:  17.3% of pixels still active
+hb: adaptive after  208 spp:  16.9% of pixels still active
+hb: adaptive after  224 spp:  16.6% of pixels still active
+hb: adaptive after  240 spp:  16.2% of pixels still active
+hb: adaptive after  256 spp:  16.0% of pixels still active
+hb: adaptive after  272 spp:  15.7% of pixels still active
+hb: adaptive after  288 spp:  15.5% of pixels still active
+hb: adaptive after  304 spp:  15.2% of pixels still active
+nb: guide commands=29 pixel_cap=32768 max_ms=1.7618
