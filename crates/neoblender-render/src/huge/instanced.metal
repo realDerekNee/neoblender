@@ -8,7 +8,23 @@ struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
 struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootOrVolume;};
 struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,objectID;};
 struct Corner{packed_float3 p,n;float2 uv;};
-struct LampData{float4 center,x,y,z,power,weights;};
+struct LampData{
+    float4 center,x,y,z,power,weights;
+#if NB_LAMP_RANGE
+    float4 range;
+#endif
+};
+#if NB_LAMP_RANGE
+// Mix Shader with a Smoother Step mapping of the actual ray distance.
+// The same profile applies to a sampled point and to a BSDF light hit.
+inline float lamp_range(constant LampData &l,float distance){
+    float4 m=l.range;
+    if(m.y==0.f)return 1.f;
+    float t=saturate((distance-m.x)*m.y);
+    float f=t*t*t*(t*(6.f*t-15.f)+10.f);
+    return saturate(mix(m.z,m.w,f));
+}
+#endif
 struct Frame{
     float4 rgb,emit,ao;
 #if NB_CAMERA_PASSES
@@ -550,7 +566,7 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
 #endif
 
 struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true){
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f){
     SampledLamp v={};
     float total=0;
     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
@@ -563,7 +579,8 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     float f=total*u.x;
 #if NB_WORLD
     if(world>0.f && (f<world || count==0u)){
-        float4 sky=sample_world(b,float2(f/world,u.y),v.dir);
+        float2 skyUV=float2(count?f/world:u.x,skyColumn>=0.f?skyColumn:u.y);
+        float4 sky=sample_world(b,skyUV,v.dir);
         v.misPdf=sky.w*(world/total);
         v.le=sky.xyz/max(1.e-20f,v.misPdf);
         v.dist=INFINITY;v.shadow=true;v.mask=14u;
@@ -606,6 +623,9 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
                 v.misPdf=a/max(1.e-20f,total*jac*area);
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
+#if NB_LAMP_RANGE
+            v.le*=lamp_range(l,v.dist);
+#endif
         }
         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
 #if NB_PAIR_VISIBILITY
@@ -662,6 +682,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
                 area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
             }
             jac=cosine/(t*t);
+#if NB_LAMP_RANGE
+            scale*=lamp_range(l,t);
+#endif
         }
         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
@@ -785,6 +808,10 @@ inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3
     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
     return transmit_scene(as,b,shadow,film,medium);
 }
+#if NB_CAMERA_GUIDES
+struct CameraFeatures { packed_float3 albedo, normal; };
+static_assert(sizeof(CameraFeatures)==24,"camera guide stride");
+#endif
 #if NB_FOOTPRINT
 // Inverse CDF and relative left/right filter weights at this camera sample.
 // Keep centre and border domains separate. These are path samples, not
@@ -810,10 +837,21 @@ inline float4 camera_cell(device const float4 *table, float u, uint cell, uint w
 kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     constant float4 *cam [[buffer(2)]],
     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
+#if NB_CAMERA_GUIDES
+    device const CameraFeatures *samples [[buffer(17)]],device CameraFeatures *camera [[buffer(18)]],
+#endif
     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*batch.w+xy.x;
     Frame sum={};
     if(batch.sample)sum=accum[i];
+#if NB_CAMERA_GUIDES
+    float3 albedo=0.f,normal=0.f;
+    if(batch.sample){
+        CameraFeatures prior=camera[i];
+        albedo=float3(prior.albedo);
+        normal=float3(prior.normal);
+    }
+#endif
     // Deterministic gather on raw independent samples, including all AOVs.
 #if NB_FILTER_GAUSS
     constexpr int extent=2;
@@ -843,6 +881,12 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 sum.ao.w+=weight;
                 Frame path=paths[a];
                 sum.rgb+=weight*path.rgb;
+#if NB_CAMERA_GUIDES
+                // Guide edges must follow the same camera footprints as color.
+                CameraFeatures aux=samples[a];
+                albedo+=weight*float3(aux.albedo);
+                normal+=weight*float3(aux.normal);
+#endif
 #if NB_CAMERA_PASSES
                 sum.skyMist+=weight*path.skyMist;
                 sum.emit.xyz+=weight*path.emit.xyz;
@@ -859,6 +903,10 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     if(batch.sample+NB_GROUP==batch.spp){
         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
         sum.rgb*=factor;
+#if NB_CAMERA_GUIDES
+        albedo*=factor;
+        normal*=factor;
+#endif
         sum.emit.xyz*=factor;
         sum.ao.xyz*=factor;
         sum.ao.w=float(batch.spp);
@@ -869,6 +917,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
 #endif
     }
     accum[i]=sum;
+#if NB_CAMERA_GUIDES
+    camera[i]=CameraFeatures{packed_float3(albedo),packed_float3(normal)};
+#endif
 }
 #endif
 #if NB_DEFER
@@ -1160,10 +1211,6 @@ __attribute__((noinline)) device const float4 *eval_queries(SceneAS as,thread co
 }
 #endif
 
-#if NB_CAMERA_GUIDES
-struct CameraFeatures { packed_float3 albedo, normal; };
-static_assert(sizeof(CameraFeatures)==24,"camera guide stride");
-#endif
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
         device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
@@ -1230,35 +1277,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     film_size=uint2(cam[10].zw);
 #endif
     uint pixel=hash_u32((xy.y*film_size.x+xy.x)^hash_u32(batch.seed));
-    uint seed=hash_u32(pixel^hash_u32(sid+1u));
+    uint seed;
+    float2 window;
+    ray r(float3(0.f),float3(0.f,0.f,1.f),0.f,INFINITY);
     Sampler stream=sampler_new(xy.x,xy.y,batch.seed,sid);
-    float4 cameraSample=next4(stream,net);
-    float2 jitter=cameraSample.xy;
-#if NB_FOOTPRINT
-    device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
-    float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
-    float4 fy=camera_cell(cdf,jitter.y,cell.y,batch.h);
-    // The continuation owns its window but never another filter sample.
-#if NB_WAVE
-    if(!stage)
-#endif
-#if NB_FILTER_GAUSS
-        weights[index+lane*batch.w*batch.h]=half4(float4(fx.x,fy.x,fx.y,fy.y));
-#else
-        weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
-#endif
-    float2 window=(float2(xy)+.5f+float2(fx.x,fy.x))/float2(film_size);
-#else
-    float2 window=(float2(xy)+.5f+cam[7].w*float2(filter_offset_1d(filter,jitter.x),filter_offset_1d(filter,jitter.y)))/float2(film_size);
-#endif
-    window.y=1.f-window.y;
-    float2 plane=mix(cam[4].xy,cam[4].zw,window);
-    float2 lens=pupil(cameraSample.zw,cam[9])*cam[2].w;
-    lens.x*=cam[9].z;
-    float3 delta=cam[2].xyz*lens.x+cam[3].xyz*lens.y;
-    float3 d=normalize(cam[1].xyz+plane.x*cam[2].xyz+plane.y*cam[3].xyz-delta/max(.0001f,cam[1].w));
-    float z=max(1.e-6f,dot(d,cam[1].xyz));
-    ray r(cam[0].xyz+delta,d,cam[0].w/z,cam[3].w/z);
     float3 tp=1,L=0,emission=0,ao=0;
     float alpha=1.f,min_pdf=1.e12f;
     float rouletteScale=1.f;
@@ -1286,8 +1308,36 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #else
         rouletteScale=task.rouletteScale;
 #endif
-    }
+    }else
 #endif
+    {
+        // A continuation already owns a ray, a window and the next Sobol
+        // group. Only the initial camera stage draws a filter/lens sample.
+        seed=hash_u32(pixel^hash_u32(sid+1u));
+        float4 cameraSample=next4(stream,net);
+        float2 jitter=cameraSample.xy;
+#if NB_FOOTPRINT
+        device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
+        float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
+        float4 fy=camera_cell(cdf,jitter.y,cell.y,batch.h);
+#if NB_FILTER_GAUSS
+        weights[index+lane*batch.w*batch.h]=half4(float4(fx.x,fy.x,fx.y,fy.y));
+#else
+        weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
+#endif
+        window=(float2(xy)+.5f+float2(fx.x,fy.x))/float2(film_size);
+#else
+        window=(float2(xy)+.5f+cam[7].w*float2(filter_offset_1d(filter,jitter.x),filter_offset_1d(filter,jitter.y)))/float2(film_size);
+#endif
+        window.y=1.f-window.y;
+        float2 plane=mix(cam[4].xy,cam[4].zw,window);
+        float2 lens=pupil(cameraSample.zw,cam[9])*cam[2].w;
+        lens.x*=cam[9].z;
+        float3 delta=cam[2].xyz*lens.x+cam[3].xyz*lens.y;
+        float3 d=normalize(cam[1].xyz+plane.x*cam[2].xyz+plane.y*cam[3].xyz-delta/max(.0001f,cam[1].w));
+        float z=max(1.e-6f,dot(d,cam[1].xyz));
+        r=ray(cam[0].xyz+delta,d,cam[0].w/z,cam[3].w/z);
+    }
 #if NB_CAMERA_PASSES
     uint filmSlot=index+lane*batch.w*batch.h;
 #if NB_WAVE
@@ -1304,7 +1354,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #if NB_CAMERA_GUIDES
     uint guideIndex=index+lane*batch.w*batch.h;
     // Camera rays own disjoint cells. Indirect queues carry no guide data.
-    if(first==0u && batch.sample==0u)features[guideIndex]=CameraFeatures{};
+    // The reconstruction pass consumes each batch before the lanes are reused.
+    if(first==0u && (NB_FOOTPRINT || batch.sample==0u))features[guideIndex]=CameraFeatures{};
     bool wantGuides=true;
 #else
     bool wantGuides=false;
@@ -1620,13 +1671,20 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             previousSpatialMis=previousSpatialMis||(info.depth.x==0u && cl.n==1);
 #endif
             float4 lu=next4(stream,net);
+            float skyColumn=-1.f;
             // Randomly shifted, evenly spaced light CDF strata for the
             // complete sample budget (including non-powers of two).
             if(camera && !layered){
                 uint shift=hash_u32(pixel^0xdacaf7b3u);
                 lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
+#if NB_WORLD
+                // Scrambled Hammersley pair for the marginal row and
+                // conditional column. Keep the independent Sobol coordinates
+                // for analytic emitters and all later bounces.
+                skyColumn=to_unit(reverse_bits(sid)^hash_u32(pixel^0x85ebca6bu));
+#endif
             }
-            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver);
+            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn);
         }
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);

@@ -23,6 +23,7 @@ class LiveFilm:
         self.clean = None
         self.clean_ao = None
         self.proc = None
+        self.distance_lights = None
         env = dict(os.environ, NB_LIVE_FILM="1")
         env.pop("NB_FILM_FD", None)
         env.pop("NB_DENOISED_FD", None)
@@ -48,6 +49,7 @@ class LiveFilm:
             if job.get("live_shared", True):
                 if spec is None:
                     spec = json.loads((self.folder / "native.json").read_text())
+                self.distance_lights = sum(v[1] > 0 for v in spec.get("lamp_ranges", []))
                 self.pixel_bytes = 64 if spec.get("camera_passes") else 48
                 if (self.w, self.h) != (spec["width"], spec["height"]):
                     raise ValueError("live film dimensions")
@@ -114,6 +116,8 @@ class LiveFilm:
             raise ValueError("mismatched camera guide prefilter policy")
         if bool(result.get("denoise_ao")) != (self.clean_ao is not None):
             raise ValueError("mismatched AO denoising policy")
+        if self.distance_lights is not None and result.get("distance_lights", 0) != self.distance_lights:
+            raise ValueError("distance-dependent light shader mismatch")
         result["shared_film"] = self.fd is not None
         self.close()
         return result

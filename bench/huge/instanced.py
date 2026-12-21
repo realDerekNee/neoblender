@@ -61,6 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
 from atlas_surface import Surface
+from light_range import emission_profile
 from generated_coords import bind_generated, from_rest, request_rest_positions
 from export_cache import (
     AtlasWriter,
@@ -142,6 +143,7 @@ programs = {}
 materials = []
 assets = []
 lamps = []
+lamp_ranges = []
 warnings = []
 channel_bindings = []
 stats = {
@@ -240,6 +242,8 @@ def update_snapshot(dg, cam):
     if edits.get("lights"):
         if [a[0] for a in controls["lights"]] != [a[0] for a in previous["lights"]]:
             raise ValueError("lamp order changed")
+        if active_ranges() != snapshot.get("lamp_ranges", []):
+            raise ValueError("changed distance profile requires full capture")
     else:
         lamps.extend(snapshot["lamps"])
     for change in edits.get("materials", []):
@@ -699,9 +703,18 @@ def flush():
         records.clear()
 
 
+def active_ranges():
+    return lamp_ranges if any(row[1] for row in lamp_ranges) else []
+
+
 def lamp(o, m):
     light = o.data
-    em = active(light.node_tree, "OUTPUT_LIGHT")
+    try:
+        em, profile = emission_profile(active(light.node_tree, "OUTPUT_LIGHT"))
+    except ValueError as error:
+        raise ValueError(f"linked light {o.name} ({error})") from error
+    if profile[1] and light.type not in ("AREA", "POINT"):
+        raise ValueError("unsupported distance light shape")
     rgb = np.array(light.color) * light.energy * 2**light.exposure
     if em:
         if em.type != "EMISSION" or em.inputs[1].is_linked:
@@ -721,6 +734,7 @@ def lamp(o, m):
         k = 4
     if max(rgb) > 0:
         controls["lights"].append([light.name_full, light.energy])
+        lamp_ranges.append(profile)
         lamps.append(
             [
                 [*m.translation, k],
@@ -915,6 +929,7 @@ class Export(bpy.types.RenderEngine):
                     "assets": assets,
                     "materials": materials,
                     "lamps": lamps,
+                    "lamp_ranges": active_ranges(),
                     "light_tree": bool(sc.cycles.use_light_tree),
                     "stats": stats,
                     "camera": cam,

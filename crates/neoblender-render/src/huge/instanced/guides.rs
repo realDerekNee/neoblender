@@ -19,7 +19,7 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
         }
     }
     // Keep subpixel coverage in the length of a mixed foreground/background
-    // normal. OIDN prefilters both noisy guides before using them.
+    // normal. Reconstruction and direct lane sums both use spp units.
     let inv = 1. / spp as f32;
     for (a, b) in albedo.iter_mut().zip(&mut normal) {
         for j in 0..3 {
@@ -46,6 +46,9 @@ mod tests {
         let (albedo, normal) = fold(&lanes, 2, 4).unwrap();
         assert_eq!(albedo, [[0.75, 0.5, 0.], [0., 0., 0.5]]);
         assert_eq!(normal, [[-0.5, 0.25, 0.], [0., 0., 0.5]]);
+        // A single reconstructed record per pixel is already in spp units.
+        let weighted = [[3., 2., 0., -2., 1., 0.], [0., 0., 2., 0., 0., 2.]];
+        assert_eq!(fold(&weighted, 2, 4).unwrap(), (albedo, normal));
         assert!(fold(&lanes, 2, 3).is_err());
         assert!(fold(&lanes, 3, 4).is_err());
         assert!(fold(&[], 2, 4).is_err());
