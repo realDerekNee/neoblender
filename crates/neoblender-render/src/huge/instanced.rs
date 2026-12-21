@@ -580,13 +580,11 @@ fn render_inner<'scope>(
         .map_err(|e| format!("{}: {e}", m["name"]))?;
         features.observe(m);
         let n = code.len();
-        if program.queries {
-            return Err("AO/bevel node query on instanced geometry not supported".into());
-        }
         offsets.push((
             n,
             u32::from(program.medium) * 2
                 + u32::from(program.transparent)
+                + 128 * u32::from(program.queries)
                 + shadows.add(m, &mut program)
                 + 64 * u32::from(may_emit(m))
                 + 32 * u32::from(
@@ -856,7 +854,7 @@ fn render_inner<'scope>(
             Retained::into_super(curve)
         };
         geo.setOpaque(!round || s.stride == 0);
-        if query {
+        if query || features.queries {
             geo.setAllowDuplicateIntersectionFunctionInvocation(false);
         }
         let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();

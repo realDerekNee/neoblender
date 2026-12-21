@@ -362,9 +362,11 @@ class Compiler:
         if t == "WIREFRAME":
             return self.emit("wire", [get(0)], int(n.use_pixel_size))
         if t in ("AMBIENT_OCCLUSION", "BEVEL"):
-            require(not any(op[0] == "occlusion" for op in self.ops), "multiple geometric queries")
+            require(self.instanced or not any(op[0] == "occlusion" for op in self.ops), "multiple geometric queries")
             bevel = t == "BEVEL"
             mode = 2 if bevel else int(out.name == "AO") + 4 * int(n.inside) + 8 * int(n.only_local)
+            if self.instanced and not bevel:
+                mode |= (max(1, min(n.samples, 128)) - 1) << 4
             return self.emit(
                 "occlusion",
                 [

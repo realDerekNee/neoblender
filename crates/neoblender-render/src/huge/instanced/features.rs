@@ -7,6 +7,7 @@ use serde_json::Value;
 pub(super) struct Features {
     pub(super) extended: bool,
     pub(super) emitter: bool,
+    pub(super) queries: bool,
     pub(super) lobes: usize,
 }
 
@@ -18,6 +19,7 @@ impl Features {
             return;
         }
         let ops = graph["ops"].as_array().unwrap();
+        self.queries |= ops.iter().any(|op| op[0] == "occlusion");
         let literal = |i: &Value| -> Option<f32> {
             let op = &ops[i.as_u64()? as usize];
             (op[0] == "constant")

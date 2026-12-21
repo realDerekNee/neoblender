@@ -119,6 +119,7 @@ impl Generator<'_> {
             u8::from(wave),
             features.defines()
         );
+        let debug = format!("{debug}#define NB_NODE_QUERIES {}\n", u8::from(features.queries));
         let reference = crate::pathtracer::physics_reference();
         let unclamped = crate::pathtracer::physics_unclamped();
         let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");

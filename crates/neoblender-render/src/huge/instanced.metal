@@ -4,7 +4,7 @@ using SceneAS=instance_acceleration_structure;
 using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
 struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
 struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootUV;};
-struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,pad;};
+struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,objectID;};
 struct Corner{packed_float3 p,n;float2 uv;};
 struct LampData{float4 center,x,y,z,power,weights;};
 struct Frame{float4 rgb,emit,ao;};
@@ -835,6 +835,124 @@ kernel void order_paths(constant Batch &batch [[buffer(1)]],device const uint *a
     order[slot]=tid;
 }
 #endif
+#if NB_NODE_QUERIES
+// Partitions from the same evaluated placement have different BLAS ids.
+// Preserve that identity across material boundaries and reject sibling copies.
+inline bool same_placement(thread const SceneBuffers &b,uint id,uint candidate){
+    float key=b.places[id].objectID;
+    return candidate==id || (key!=0.f && key==b.places[candidate].objectID);
+}
+inline float3 instance_bevel(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
+        thread const NodePoint &q,float3 normal,float radius,uint samples,Sampler probe,constant uint *net){
+    float3 basis=(q.ng.x==q.ng.y && q.ng.x==q.ng.z)?float3(-1,1,1):float3(1);
+    float3 t=node_unit(cross(basis,q.ng)),v=cross(q.ng,t);
+    float3 sum=0.f;
+    probe.pixel_seed=hash_combine(probe.pixel_seed,0x4245564cu);
+    uint group=probe.group,first=probe.sample_index*samples;
+    for(uint j=0;j<samples;j++){
+        probe.group=group;
+        probe.sample_index=first+j;
+        float2 u=next4(probe,net).xy;
+        // Three disk projections with probabilities 1/2, 1/4 and 1/4.
+        float3 axis=q.ng,x=t,y=v;
+        float phase=2.f*u.x;
+        if(u.x>=.5f){
+            bool side=u.x<.75f;
+            axis=side?t:v;x=side?q.ng:t;y=side?v:q.ng;
+            phase=fract(4.f*u.x);
+        }
+        float lo=0.f,hi=1.f;
+        for(uint k=0;k<12u;k++){
+            float r=.5f*(lo+hi);
+            if(r*r*(10.f+r*(-20.f+r*(15.f-4.f*r)))<u.y)lo=r;else hi=r;
+        }
+        float r=.5f*(lo+hi),extent=radius*sqrt(max(0.f,1.f-r*r));
+        float3 origin=q.p+axis*extent+radius*r*(x*cos(TAU_F*phase)+y*sin(TAU_F*phase));
+        ray segment(origin,-axis,0.f,2.f*extent);
+        intersection_params ip;
+        ip.force_opacity(forced_opacity::non_opaque);
+        intersection_query<triangle_data,instancing,curve_data> it;
+        it.reset(segment,as,63u,ip);
+        while(it.next()){
+            if(it.get_candidate_intersection_type()!=intersection_type::triangle)continue;
+            uint id=it.get_candidate_instance_id();
+            if(!same_placement(b,h.instance_id,id))continue;
+            ProjectHit face={};
+            face.instance_id=id;face.type=intersection_type::triangle;
+            face.primitive_id=it.get_candidate_primitive_id();
+            face.distance=it.get_candidate_triangle_distance();
+            face.triangle_barycentric_coord=it.get_candidate_triangle_barycentric_coord();
+            NodePoint s=project_point(b,face,segment,NodeRay{},float2(0));
+            float3 pdf=abs(float3(.5f*dot(s.ng,q.ng),.25f*dot(s.ng,t),.25f*dot(s.ng,v)));
+            float projected=u.x<.5f?pdf.x:(u.x<.75f?pdf.y:pdf.z);
+            float falloff=saturate(1.f-length(s.p-q.p)/radius)/(1.f-r);
+            float weight=falloff*falloff*falloff*projected/max(1.e-8f,dot(pdf,pdf));
+            sum+=weight*(s.back?-s.n:s.n);
+        }
+    }
+    if(is_zero(sum))return normal;
+    return node_unit(normal+node_unit(q.back?-sum:sum)-q.n);
+}
+
+inline float instance_ao(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
+        thread const NodePoint &q,float3 n,float radius,uint mode,Sampler probe,constant uint *net){
+    if(mode&4u)n=-n;
+    float3 x,y;make_frame(n,x,y);
+    uint samples=(mode>>4u)+1u,visible=0;
+    uint group=probe.group,first=probe.sample_index*samples;
+    probe.pixel_seed=hash_combine(probe.pixel_seed,0x414f5241u);
+    for(uint j=0;j<samples;j++){
+        probe.group=group;probe.sample_index=first+j;
+        float2 u=next4(probe,net).xy;
+        float3 d=to_world(sample_cos_hemisphere(u.x,u.y),x,y,n);
+        ray segment(surface_offset(q.p,q.ng,d),d,0.f,radius);
+        // Skip self and unrelated objects without committing them. An
+        // unrelated occluder may be closer than a valid local occluder.
+        intersection_params ip;
+        ip.force_opacity(forced_opacity::non_opaque);
+        intersection_query<triangle_data,instancing,curve_data> it;
+        it.reset(segment,as,(mode&8u)?63u:16u,ip);
+        bool blocked=false;
+        while(it.next()){
+            uint id=it.get_candidate_instance_id();
+            if(id==h.instance_id && it.get_candidate_primitive_id()==h.primitive_id)continue;
+            if((mode&8u) && !same_placement(b,h.instance_id,id))continue;
+            blocked=true;break;
+        }
+        visible+=uint(!blocked);
+    }
+    return float(visible)/float(samples);
+}
+
+// Resolve each query as its instruction executes. Reading compacted
+// registers at the end of the graph would use overwritten inputs.
+__attribute__((noinline)) device const float4 *eval_queries(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
+        thread const NodePoint &q,device const float4 *g,thread float4 *regs,
+        Sampler stream,constant uint *net,float min_pdf){
+    device const float4 *op=g+12;
+    for(uint i=0;i<uint(g[11].x);i++){
+        uint code=uint(op->x),mode=uint(op->y),len=uint(op->z),slot=uint(op->w);
+        uint4 ids=uint4(op[1]);
+        if(code==37u){
+            float radius=regs[ids.x].x;
+            float3 normal=node_unit(regs[ids.y].xyz);
+            if(is_zero(normal))normal=q.n;
+            float3 value;
+            if(mode&2u){
+                uint count=uint(clamp(regs[ids.z].x,1.f,128.f));
+                value=radius>0.f && min_pdf>=8.f?instance_bevel(as,b,h,q,normal,radius,count,stream,net):normal;
+            }else{
+                float ao=radius>0.f?instance_ao(as,b,h,q,normal,radius,mode,stream,net):1.f;
+                value=((mode&1u)?float3(1):regs[ids.z].xyz)*ao;
+            }
+            regs[slot]=float4(value,1);
+        }else node_op(g,q,regs,slot,code,mode,len,ids,uint4(op[2]),uint2(op[3].xy),op+4);
+        op+=4+len;
+    }
+    return op;
+}
+#endif
+
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
         device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
@@ -1064,7 +1182,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
 #endif
         device const float4 *g=programs+mesh.program;
-        device const float4 *leaf=node_eval(g,q,regs);
+        device const float4 *leaf;
+#if NB_NODE_QUERIES
+        if(mesh.flags&128u)leaf=eval_queries(as,b,h,q,g,regs,stream,net,min_pdf);
+        else
+#endif
+            leaf=node_eval(g,q,regs);
         if(mesh.flags&2u){
             float3 add=regs[uint(leaf[6].w)].xyz*regs[uint(leaf[7].x)].x;
             glow=max(0.f,glow+(q.back?-add:add));
