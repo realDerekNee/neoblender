@@ -4,6 +4,8 @@
 
 ## 唯一版本
 
+本轮已在台北 08:16 推送 `556902f7f6995a235da414600b6c153308e971a6`。先看[冻结后复核日志](audit/release-check.log)，再在采集时重新校验。冻结提交内的预跑标识为 1458ecdc，正式身份已在其后仅含报告的提交中记入 freeze.txt 和 revision.txt。二进制与采集器的哈希未动，视频输入描述仅变更 head，对应源描述文件的校验和随之更新。
+
 [冻结标识](freeze.txt)必须与 [revision.txt](revision.txt) 一致，并对应集成分支上标题以 `FREEZE ` 开头的提交。其后只允许追加本轮报告。物理线从该 SHA 在 Studio 另做审查。Mac mini 的速度对照只认本机。参见[计分](METHOD.md)、[控制项](saved-controls.json)、[程序摘要](bench.sha256)和[采集器摘要](delivery.sha256)。定稿严禁重编、重设控制项、重签清单或拿预跑数字填空。
 
 在 `.worktrees/nb-integrated-r4` 执行。程序实际在 `.integrate/rc14`，不要误用上一级同名旧脚本。NEO 和 Cycles 原图及原始计时在共享 `integrated/r14/final/`。仅当首次启动时才创建该目录，不能先手工创建或复制原票。

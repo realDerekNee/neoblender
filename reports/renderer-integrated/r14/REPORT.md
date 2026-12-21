@@ -1,5 +1,7 @@
 # NeoBlender R14 冻结前报告
 
+**正式冻结提交为 `556902f7f6995a235da414600b6c153308e971a6`**，已推至 `explore/renderer-integrated`。物理审查和 Mac mini 定稿共用此提交。后续报告提交仅补证据，不改变计时版本。[冻结标识](freeze.txt) · [48 项移植复核](audit/ports-556902f7.csv) · [入口检查](audit/safety-freeze.json) · [冻结后离线核验](audit/release-check.log)
+
 **两项取得完整的预跑配对，两个项目都慢于 Cycles。十项总成绩未成立，不发布几何平均或最差项。** 预跑中 Junk Shop 的追踪耗时最值得优先处理。R13 的香水 1.88× 已撤回，Spring 的 3.57× 也不带到本轮。
 
 本报告用于 2026 年 12 月 21 日台北 09:00 前交接。冻结前的渲染代码为 5af3ee1b，预跑标识为 1458ecdc。设备是 Mac mini M4 Pro，20 核 GPU，统一内存 64 GiB，Blender 5.3.0 构建 02f0899d78e3。计时双方各自对照同一张高样本 Cycles 图。所有 Neo 种子的线性噪声均须低于或等于同票 Cycles，整图绝对偏差至多 2%，最差通道至多 3%。另外检查物理、适用的时序及视觉缺陷。[完整口径](METHOD.md) · [GPU 证据](PILOTS.md) · [原始表](summary.csv)

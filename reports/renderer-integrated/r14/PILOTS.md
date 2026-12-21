@@ -26,7 +26,7 @@
 ## Monster
 
 - 票 [95947](batch-monster.log)取得 Cycles 32，但实例导出因连接的灯光节点报错，没有 Neo 成绩。随后用原有 production 快照做[离线控制核验](audit/monster-capture-compat.json)，9 盏灯的有限衰减距离已捕获。旧快照中圆盘灯仍近似为等面积矩形，不把它算成已修。新采集器将按实际节点选择能解析这类灯光的入口。
-- [23853](batch-monster_graph.log)遇外部 ffmpeg 37647，未启动。保留对新入口的离线断言，尚无本轮 Monster 的 GPU 通过证据。
+- [23853](batch-monster_graph.log)遇外部 ffmpeg 37647，未启动。截至该票，只验证了离线分流。其后有新入口的 GPU 换序记录，见页末，仍缺同一冻结版的 Cycles 配对。
 
 ## 手机下一档与音箱参考
 
