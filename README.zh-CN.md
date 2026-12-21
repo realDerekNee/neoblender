@@ -16,9 +16,6 @@
 <!-- /results:scoreboard -->
 
 <!-- results:compare -->
-<p align="center"><img src="docs/images/readme/compare-zh.jpg" width="100%" alt="Spring（Blender Studio）第 5 帧，2164×1080：线左边 NeoBlender 3.5 s，线右边 Cycles 12.8 s，画面一致。"></p>
-
-<p align="center">Spring © Blender Foundation | cloud.blender.org/spring，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。为本对比重新渲染、拼接并加了标注。</p>
 <!-- /results:compare -->
 
 <!-- results:records -->

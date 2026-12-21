@@ -16,9 +16,6 @@
 <!-- /results:scoreboard -->
 
 <!-- results:compare -->
-<p align="center"><img src="docs/images/readme/compare-en.jpg" width="100%" alt="Spring (Blender Studio), frame 5, 2164×1080: left of the line NeoBlender in 3.5 s, right of it Cycles in 12.8 s; the image is the same."></p>
-
-<p align="center">Spring © Blender Foundation | cloud.blender.org/spring, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Rendered, split and labelled for this comparison.</p>
 <!-- /results:compare -->
 
 <!-- results:records -->
