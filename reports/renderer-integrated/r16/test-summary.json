@@ -1,0 +1,47 @@
+{
+  "workspace": [
+    743,
+    0,
+    54,
+    0
+  ],
+  "python": {
+    "bench/production": 86,
+    "bench/volume/v5": 4,
+    "bench/video_denoise": 39,
+    "bench/eval/tests": 7,
+    "reports/video-10x/round3": 4,
+    "reports/video-10x/round10": 4,
+    "reports/video-10x/round12": 5,
+    "reports/video-10x/round13": 4,
+    "bench/volume/sampling_test.py": 1,
+    "bench/integrated/compat": 6,
+    "bench/core": 57,
+    "bench/caustics": 42,
+    "bench/integrated": 68,
+    "bench/volume/v9": 5,
+    "bench/huge": 108
+  },
+  "python_passed": 440,
+  "additional": [
+    "bvh-timing",
+    "clear-0",
+    "clear-1",
+    "cli-roundtrip",
+    "core-animation",
+    "fog-strict",
+    "metal-correctness",
+    "switch-0",
+    "switch-1",
+    "switch-2",
+    "terminal-strict-0",
+    "terminal-strict-1",
+    "test_camera_clip",
+    "test_editable_booleans",
+    "vol-probe",
+    "volume-window",
+    "wasm-timing",
+    "workspace"
+  ],
+  "physics_sets": 24
+}

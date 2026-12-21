@@ -1,0 +1,23 @@
+--- a/bench/integrated/test_integration.py
++++ b/bench/integrated/test_integration.py
+@@ -23,7 +23,19 @@
+         self.assertEqual(early.count("survive_surface(st.tp, s, interval_mass)"), 1)
+         self.assertIn("rr = false;", early)
+         emission = metal.index("st.tp * cl.emission * w", end)
+-        self.assertLess(emission, metal.index("if (rr && !survive_surface", emission))
++        # The transparency split carries shadow-only paths on a copy of
++        # the sampler. Neither emission nor termination can run twice.
++        guarded = metal.index("if (!shadow_only && !is_zero(cl.emission)", end)
++        terminal = metal.index("if (!shadow_only && st.terminate_next) return false", emission)
++        roulette = metal.index("if (!shadow_only && rr && !survive_surface(st.tp, s, interval_mass))", terminal)
++        fork = metal.index("Sampler light_rng = s;", roulette)
++        shadow = metal.index("if (shadow_only && !FC_HAS_VOLUME && rr && !survive_surface(direct_tp, light_rng, interval_mass))", fork)
++        self.assertLess(guarded, emission)
++        self.assertLess(emission, terminal)
++        self.assertLess(terminal, roulette)
++        self.assertIn("float3 direct_tp = st.tp;", metal[fork:shadow])
++        self.assertLess(shadow, metal.index("next4(light_rng, c.sobol)", fork))
++        self.assertNotIn("survive_surface(", metal[end:emission])
+
+     def test_curve_and_fog_features_have_independent_storage(self):
+         self.assertNotIn("m.flags |= 1 << 27", host)
