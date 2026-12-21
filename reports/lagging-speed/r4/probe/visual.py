@@ -56,6 +56,8 @@ def analyze(batch):
     if any(r['arm']=='D' for r in rows):labels.append(('Full','D'))
     if batch.endswith('budget'):
         labels=[('Ref 8192','ref'),('Cycles 512','cy'),('RGB 1280','A'),('Full 1280','B'),('Full 1536','C')]
+    if batch.endswith('balance'):
+        labels=[('Ref 8192','ref'),('Cycles 512','cy'),('RGB 1536','A'),('Full 1408','B'),('Full 1536','C')]
     if batch.endswith('refresh'):
         labels=[('Ref 8192','ref'),('Cycles 512','cy'),('Full 1536','A'),('At 640','B')]
         if batch=='refresh':labels.append(('At 1280','C'))

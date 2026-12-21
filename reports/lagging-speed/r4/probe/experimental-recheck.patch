@@ -1,0 +1,60 @@
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -5651,8 +5651,13 @@
+         {
+             return None;
+         }
+-        let thin = neoblender_ir::envvar::var("STILL_THIN").as_deref() == Ok("1");
+-        crate::metal_still::SpecularBudget::new(a, spp, &from, &kind, thin)
++        let mode = neoblender_ir::envvar::var("STILL_THIN");
++        let budget = crate::metal_still::SpecularBudget::new(a, spp, &from, &kind, mode.as_deref() == Ok("1"))?;
++        Some(if mode.as_deref() == Ok("early") {
++            budget.recheck_after_doubling(a)
++        } else {
++            budget
++        })
+     });
+     let compact = (core || track_emitters || sparse || specular_budget.is_some())
+         && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
+--- a/crates/neoblender-render/src/metal_still.rs
++++ b/crates/neoblender-render/src/metal_still.rs
+@@ -1540,6 +1540,17 @@
+         Some(Self { first, mask, refresh })
+     }
+
++    // Check the same tag/variance predicate on the accumulated film after
++    // another pilot's worth of paths. The normal mask and neighbourhood
++    // veto remain authoritative. Never reactivate a stopped pixel.
++    pub fn recheck_after_doubling(mut self, adaptive: crate::adaptive::Adaptive) -> Self {
++        let done = 2 * self.first; // new() bounds first below 4096
++        if done < self.refresh && adaptive.is_check(done) {
++            self.refresh = done;
++        }
++        self
++    }
++
+     // The adaptive and compact modes already own the high guide bits.
+     // Only a non-replay wavefront with no HDR path guide can borrow this
+     // otherwise zero word. Never use bits 0 or 1 (HDR / volume history).
+@@ -1562,6 +1573,21 @@
+     pub fn check(self, done: u32) -> bool {
+         done <= self.first || done == self.refresh
+     }
++}
++
++#[test]
++fn specular_recheck_keeps_the_pilot_and_caps_the_extension() {
++    let a = crate::adaptive::Adaptive::new(1536, 0.003, 16).unwrap();
++    let original = SpecularBudget::new(a, 1536, "320", "both", false).unwrap();
++    let check = original.recheck_after_doubling(a);
++    assert_eq!(check.word(), original.word());
++    assert_eq!(check.next_stop(304, 336, 1536), 320);
++    assert_eq!(check.next_stop(320, 336, 1536), 640);
++    assert!(check.check(640) && !original.check(640));
++    assert!(!check.check(656));
++    assert_eq!(check.next_stop(640, 656, 1536), 1536);
++    let short = SpecularBudget::new(a, 512, "320", "both", false).unwrap();
++    assert_eq!(short.recheck_after_doubling(a), short);
+ }
+
+ #[test]

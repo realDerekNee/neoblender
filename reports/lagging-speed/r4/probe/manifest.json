@@ -12,7 +12,8 @@
   "r4d": "c5b07611",
   "r4z": "a4e85ec1",
   "trialblock": "a4e85ec1",
-  "trialproduct": "a4e85ec1"
+  "trialproduct": "a4e85ec1",
+  "r4q": "a4e85ec1"
  },
  "changes": {
   "91b30d7ef318eeeaa3cfe53d1f0a92cd5e5dceaeab2b75e4832e9d09dc88cce6-8f9625a8b1738735ff5fc151268124d18c1c33f6bb236c0dd907ee27f95aa2ca": [
@@ -433,6 +434,28 @@
     112,
     "                    let rgb = neoblender_render::pathtracer::take_linear_capture().expect(\"missing final linear frame\");\n",
     "                    let rgb = final_rgb.unwrap();\n"
+   ]
+  ],
+  "020e0c2f19fa8261fef1c5eb0dc0975907c5f42ae56c07344febad9997211fce-09fae3e996de8feef4ad9db6e23d5c0628c851193a9061bbb9327b7154f097a9": [
+   [
+    5653,
+    5655,
+    "        let thin = neoblender_ir::envvar::var(\"STILL_THIN\").as_deref() == Ok(\"1\");\n        crate::metal_still::SpecularBudget::new(a, spp, &from, &kind, thin)\n",
+    "        let mode = neoblender_ir::envvar::var(\"STILL_THIN\");\n        let budget = crate::metal_still::SpecularBudget::new(a, spp, &from, &kind, mode.as_deref() == Ok(\"1\"))?;\n        Some(if mode.as_deref() == Ok(\"early\") {\n            budget.recheck_after_doubling(a)\n        } else {\n            budget\n        })\n"
+   ]
+  ],
+  "501627539a1ffe9477f5890c30a02d4f9a551b6239a27fa8c8e9e97590c3aabc-f39d9c2789ff9f416cc621ac382b8a2b6e20313b3a87fba14b6f903c1d6b8b60": [
+   [
+    1542,
+    1542,
+    "",
+    "    // Check the same tag/variance predicate on the accumulated film after\n    // another pilot's worth of paths. The normal mask and neighbourhood\n    // veto remain authoritative. Never reactivate a stopped pixel.\n    pub fn recheck_after_doubling(mut self, adaptive: crate::adaptive::Adaptive) -> Self {\n        let done = 2 * self.first; // new() bounds first below 4096\n        if done < self.refresh && adaptive.is_check(done) {\n            self.refresh = done;\n        }\n        self\n    }\n\n"
+   ],
+   [
+    1564,
+    1564,
+    "",
+    "}\n\n#[test]\nfn specular_recheck_keeps_the_pilot_and_caps_the_extension() {\n    let a = crate::adaptive::Adaptive::new(1536, 0.003, 16).unwrap();\n    let original = SpecularBudget::new(a, 1536, \"320\", \"both\", false).unwrap();\n    let check = original.recheck_after_doubling(a);\n    assert_eq!(check.word(), original.word());\n    assert_eq!(check.next_stop(304, 336, 1536), 320);\n    assert_eq!(check.next_stop(320, 336, 1536), 640);\n    assert!(check.check(640) && !original.check(640));\n    assert!(!check.check(656));\n    assert_eq!(check.next_stop(640, 656, 1536), 1536);\n    let short = SpecularBudget::new(a, 512, \"320\", \"both\", false).unwrap();\n    assert_eq!(short.recheck_after_doubling(a), short);\n"
    ]
   ]
  }
