@@ -2,7 +2,6 @@
 from pathlib import Path
 from math import pi
 
-import json
 import bpy
 import numpy as np
 
@@ -32,10 +31,10 @@ def panorama(scene, out):
         r = sky.render
         r.engine = "CYCLES"
         sky.cycles.device = "GPU"
-        sky.cycles.samples = 1
+        sky.cycles.samples = 4
         sky.cycles.use_adaptive_sampling = sky.cycles.use_denoising = False
         sky.cycles.pixel_filter_type = "BOX"
-        r.resolution_x, r.resolution_y, r.resolution_percentage = 1024, 512, 100
+        r.resolution_x, r.resolution_y, r.resolution_percentage = 2048, 1024, 100
         r.use_compositing = r.use_sequencer = False
         r.image_settings.file_format = "OPEN_EXR"
         r.image_settings.color_depth = "32"
@@ -49,7 +48,10 @@ def panorama(scene, out):
             image.pixels.foreach_get(data.reshape(-1))
             if not np.isfinite(data).all():
                 raise ValueError("non-finite world texture")
-            return np.average(data[:, :, :3].mean(1), axis=0, weights=np.sin((np.arange(h) + 0.5) * pi / h))
+            # Blender stores the south pole first. The Metal sampler indexes
+            # rows from the north pole and uses the same rotation as production.
+            data[::-1, :, :3].astype("<f4").tofile(Path(out) / "world.rgb")
+            return [w, h]
         finally:
             bpy.data.images.remove(image)
     finally:
@@ -60,18 +62,18 @@ def panorama(scene, out):
 
 def prepare(scope, warn):
     scene = scope["sc"]
-    if not scope["project_post"] or scene.compositing_node_group is None:
-        return
     world = scene.world
-    bg = scope["active"](world.node_tree, "OUTPUT_WORLD") if world else None
-    if bg and bg.type == "BACKGROUND" and not bg.inputs[1].is_linked:
-        return
-    rgb = panorama(scene, scope["out"]) if bg else (world.color[:] if world else (0., 0., 0.))
-    result = bpy.data.worlds.new("Integrated world projection")
-    result.use_nodes = True
-    background = next(n for n in result.node_tree.nodes if n.type == "BACKGROUND")
-    background.inputs[0].default_value = (*rgb, 1.0)
-    background.inputs[1].default_value = 1.0
-    (Path(scope["out"]) / "world_projection.json").write_text(json.dumps(list(map(float, rgb))))
-    scene.world = result
-    warn("linked world + compositor: constant solid-angle mean of the world, directional variation lost")
+    bg = scope["active"](world.node_tree, "OUTPUT_WORLD") if world and world.node_tree else None
+    if bg and (bg.type != "BACKGROUND" or any(s.is_linked for s in bg.inputs[:2])):
+        scope["environment"] = panorama(scene, scope["out"])
+    tree = scene.compositing_node_group if scope["project_post"] else None
+    passes = {link.from_socket.name for link in tree.links
+              if link.from_node.type == "R_LAYERS" and
+              (not scope.get("layer_name") or link.from_node.layer == scope["layer_name"])} if tree else set()
+    if passes & {"Depth", "Mist", "Environment", "Noisy Image", "Ambient Occlusion"}:
+        m = world.mist_settings if world else None
+        exponent = {"LINEAR": 1., "QUADRATIC": 2., "INVERSE_QUADRATIC": .5}
+        scope["camera_passes"] = [
+            m.start if m else 0., 1. / max(1.e-8, m.depth) if m else 1.,
+            exponent[m.falloff] if m else 1., int("Ambient Occlusion" in passes),
+        ]

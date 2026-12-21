@@ -35,7 +35,10 @@ class ReleasePolicy(unittest.TestCase):
                                         from_socket=SimpleNamespace(name=n)) for n in names])
         self.assertEqual(policy.input_passes(tree(["Image", "Emission"])), {0, 1})
         self.assertEqual(policy.input_passes(tree(["Image", "Ambient Occlusion", "Image"])), {0, 2})
-        for bad in (["Image","Depth"], ["Emission"], []):
+        self.assertEqual(policy.input_passes(tree(["Depth", "Mist", "Environment"])), {3, 4, 5})
+        self.assertEqual(policy.input_passes(tree(["Emission"])), {1})
+        self.assertEqual(policy.input_passes(tree(["Noisy Image", "Alpha"])), {6, 7})
+        for bad in (["Image", "Unsupported"], []):
             with self.assertRaises(ValueError):
                 policy.input_passes(tree(bad))
         scene = SimpleNamespace(render=SimpleNamespace(use_compositing=True), compositing_node_group=None)
