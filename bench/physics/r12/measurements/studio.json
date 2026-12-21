@@ -1,0 +1,69 @@
+{
+  "commit": "556902f7f6995a235da414600b6c153308e971a6",
+  "machine": "Mac Studio",
+  "chip": "Apple M5 Max",
+  "memory": "64 GB",
+  "macOS": "27.0.1",
+  "arch": "arm64",
+  "timezone": "Asia/Taipei",
+  "lease": "bench/physics/r11/lease.sh with gpu_fifo.py for both Cycles CPU and Metal",
+  "checkpoint_scope": "target/r11 and bench/physics/r11, includes shared build scratch for this audit only",
+  "build_checkpoint_bytes": 1244594176,
+  "jobs": {
+    "gates": {
+      "last_log_write": "2026-12-21T08:34:34+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": [
+        1121529856,
+        1126088704
+      ],
+      "start_taipei": "2026-12-21T08:33:14+08:00"
+    },
+    "r5": {
+      "last_log_write": "2026-12-21T08:37:05+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": [
+        1126088704,
+        1127723008
+      ],
+      "start_taipei": "2026-12-21T08:34:35+08:00"
+    },
+    "r6": {
+      "last_log_write": "2026-12-21T08:39:42+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": [
+        1127723008,
+        1129783296
+      ],
+      "start_taipei": "2026-12-21T08:37:05+08:00"
+    },
+    "monster": {
+      "last_log_write": "2026-12-21T08:40:27+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": []
+    },
+    "charts": {
+      "last_log_write": "2026-12-21T08:40:31+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": [
+        1129795584,
+        1130455040
+      ]
+    },
+    "surface": {
+      "last_log_write": "2026-12-21T08:40:33+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": [
+        1130455040,
+        1130459136
+      ]
+    },
+    "scalar": {
+      "last_log_write": "2026-12-21T08:50:45+08:00",
+      "exit_code": 0,
+      "working_bytes_at_checkpoints": [
+        50495488
+      ]
+    }
+  }
+}

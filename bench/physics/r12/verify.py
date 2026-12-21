@@ -262,6 +262,15 @@ def check_probes(b):
     for i,color,correct in [(0,[0,223,0],192),(4,[206,223,85],213)]:
         assert a["sockets"][i:i+4]==[color,color,color,[223]*3]
         assert c["sockets"][i:i+4]==[[correct]*3,[correct]*3,color,[223]*3]
+    conversion=js("scalar")
+    assert conversion["device"]=="CPU" and conversion["film"]==1 and conversion["blender"]=="5.3.0"
+    assert [r["name"] for r in conversion["rows"]]==["green","color","gray","G","B"]
+    for r in conversion["rows"]:
+        ref=(r["input"][r["channel"]] if r["channel"] is not None else
+             sum(a*t for a,t in zip(r["input"],[.2126,.7152,.0722])))
+        matches(r["nominal"],ref)
+        matches(r["mean"],ref,.0005)
+        assert r["span"]<1.e-5
     assert run_path(str(HERE/"bistro.py"))["metrics"]()==js("bistro")
     assert js("bistro")["rgba"]["main/wall"]["absolute_gap_reduction_pct"]<0
     lights=js("lamps")

@@ -33,7 +33,7 @@ cp "$J/measurements/$K/"* "$J2/measurements/"
 
 离线包解压到隔离目录后可以直接复核。另在临时副本中修改 r3921 的钳制差，带清单时摘要检查拒绝，移走清单后逐景检查仍拒绝。还原后通过。向 R6 失败包加入额外图片，清单检查关闭时仍被图名比对拒绝。
 
-每张票由 bench/physics/gpu_fifo.py 排队。租约从进入任务持续到 CPU 参考和 Metal 全部退出。lease.sh 用 `while kill -0 "$pid" 2>/dev/null; do sleep 15; done` 和 `wait` 回收同一进程，脚本验锁。驱动在各阶段记录工作区占用，达到 2.45 GB 时停止继续分配。本次仅保留汇总、失败图和复核代码。
+每张票由 bench/physics/gpu_fifo.py 排队。租约从进入任务持续到 CPU 参考和 Metal 全部退出。lease.sh 用 `while kill -0 "$pid" 2>/dev/null; do sleep 15; done` 和 `wait` 回收同一进程，脚本验锁。驱动在各阶段记录工作区占用，达到 2.45 GB 时停止继续分配。本次构建和运行检查点的最大记录为 1,244,594,176 字节，范围为暂存区和 R11 审查目录。另保留的报告、测量表和失败图包仅数 MiB。记录见 [Studio 执行清单](measurements/studio.json)。
 
 ## 已知差异
 
@@ -44,10 +44,12 @@ cp "$J/measurements/$K/"* "$J2/measurements/"
 bash "$J/lease.sh" freeze12-monster "$J2/monster.py"
 bash "$J/lease.sh" freeze12-charts "$J2/capture_probes.py"
 bash "$J/lease.sh" freeze12-surface "$J2/surface_probes.py"
+bash "$J/lease.sh" freeze12-scalar "$J2/scalar_oracle.py"
 "$PY" -B "$J2/verify.py"
 ```
 
 - `freeze.py` 校验 9c420492 的父提交、freeze.txt 与 revision.txt，另行提取三份导出脚本。stock 为冻结版，sockets 为首帧补丁的 Python 导出部分，next 为真实场景五笔。三个目录都在暂存副本里。
 - `compare_sources.py` 将 R11 六个构建的源码和 production 子树与 R30 逐笔记录核对。原始 CSV 复制时只统一换行，保留两个摘要。另测种子只用于估计误差，绝不替代正式分数。
+- `scalar_oracle.py` 用 Blender 世界背景强度隔离隐式转换，并用显式取 G、取 B 和灰色输入作对照。输出用 32 位 EXR，数值和名义 Rec.709 计算并列。
 - `monster.py` 逐张核验 RGB 摘要、参考图摘要和误差平方和，再按固定蒙版复算。Bistro 直接从首帧 R11 的 energy.csv、color-to-value.csv 摘取原表行，文件大小、原表哈希与行数见 [来源](measurements/bistro-provenance.json)。这两项不调用大场景重新渲染。
 - 对照包依赖 R11、R30 的构建和数据。若工具链、输入或并行浮点顺序的变化使摘要不再相同，先查差异，不能视作同一次运行。只核查已发布分数时用上面的离线命令即可。
