@@ -159,6 +159,7 @@ def causal():
     with np.load(proof / "single.npz", allow_pickle=False) as samples:
         original = []
         fixed = []
+        shared = []
         for z in rows("sheet"):
             a = float(z["alpha"])
             analytic = min(3 * a, 1.0) if int(z["cap"]) else 3 * a
@@ -169,6 +170,8 @@ def causal():
             )
             value = samples[name][6:18, 6:18].mean(dtype=float)
             check(value, z["neo"])
+            if z["build"] == "shared":
+                shared.append(abs(analytic - value))
             if z["build"] in ("amounts", "marginal"):
                 (original if z["build"] == "amounts" else fixed).append(
                     abs(analytic - value)
@@ -177,6 +180,8 @@ def causal():
             len(original) == len(fixed) == 36
             and max(original) > 0.45
             and max(fixed) < 1.0e-4
+            and len(shared) == 36
+            and max(shared) < 1.0e-4
         )
         print("analytical sheet", len(fixed), max(original), max(fixed))
     grouped = rows("groups-seeds")
@@ -261,6 +266,68 @@ def causal():
                 check(m[k], row[k])
 
 
+def controls():
+    def img(p):
+        with Image.open(p) as value:
+            a = np.array(value.convert("RGB"))
+            assert a.shape == (1080, 1920, 3)
+            return a
+
+    def error(x, y):
+        return np.sqrt(np.square(x.astype("f8") - y).mean())
+
+    if (proof / "cross.csv").exists():
+        cases = rows("cross")
+        assert len(cases) == len(
+            set((r["scene"], r["build"], r["stage"]) for r in cases)
+        )
+        for r in cases:
+            p = root / "cross"
+            key, stage = r["scene"], r["stage"]
+            src = p / f"{key}-{r['build']}-{stage}.png"
+            gold = p / f"{key}-cycles-2048.png"
+            assert checksum(src) == r["png"] and checksum(gold) == r["target"]
+            a = img(src)
+            b = img(p / f"{key}-amounts-{stage}.png")
+            check(error(a, img(gold)), r["rmse"])
+            check(error(a, b), r["vs_base_rmse"])
+            assert (a != b).any(2).sum() == int(r["changed_pixels"])
+            check(float(r["frame_R"]) - float(r["ref_R"]), r["dR"])
+        print("cross-scene", len(cases))
+    for path in sorted((proof / "audit").glob("probe-*")):
+        for row in load(path / "summary.csv"):
+            tag = row["profile"]
+            for part, field, expected in [
+                ("checks", "common", 45),
+                ("needle", "stress", 6),
+            ]:
+                c = [z for z in load(path / (part + ".csv")) if z["run"] == tag]
+                assert len(c) == expected and sum(
+                    z["passed"] == "True" for z in c
+                ) == int(row[field])
+            print(
+                path.name,
+                tag,
+                row["common"],
+                row["stress"],
+                row["compared"],
+                row["spatial"],
+            )
+    obs = rows("pixel-cases")
+    for z in obs:
+        if z["frame"] != "16" or z["region"] != "glint" or z["test"] != "stop":
+            continue
+        a, b = [
+            img(root / f"images/f16-{z['seed']}-{mode}-{z['stage']}.png")[
+                811:839, 1032:1128
+            ].astype(int)
+            for mode in ("adaptive", "no-prior")
+        ]
+        assert (a != b).any(2).sum() == int(z["different"]) and abs(a - b).max() == int(
+            z["max_abs"]
+        )
+
+
 def film():
     def tile(path, x, y, w, h):
         with Image.open(root / path) as im:
@@ -313,5 +380,6 @@ if __name__ == "__main__":
     manifests()
     optics()
     causal()
+    controls()
     film()
     print("OK")

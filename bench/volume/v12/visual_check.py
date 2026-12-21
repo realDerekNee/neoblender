@@ -67,7 +67,7 @@ def score(d):
 
             for stage in ("raw", "oidn", "final"):
                 variants = {}
-                for m in ("adaptive", "no-prior", "fixed"):
+                for m in ("adaptive", "no-prior", "fixed", "marginal", "shared"):
                     if path(m, stage).exists():
                         variants[m] = read(path(m, stage))
                 for m, a in variants.items():
@@ -87,7 +87,9 @@ def score(d):
                         )
                     if m == "adaptive" and "no-prior" in variants:
                         for name, rect in regions.items():
-                            z = crop(a, rect).astype(int) - crop(variants["no-prior"], rect)
+                            z = crop(a, rect).astype(int) - crop(
+                                variants["no-prior"], rect
+                            )
                             checks.append(
                                 dict(
                                     **key,
@@ -142,7 +144,9 @@ def score(d):
         for (region, m, s), v in col.items():
             a = np.asarray(v)
             if len(v) > 1:
-                dot = np.mean([np.corrcoef(x, y)[0, 1] for x, y in itertools.combinations(v, 2)])
+                dot = np.mean(
+                    [np.corrcoef(x, y)[0, 1] for x, y in itertools.combinations(v, 2)]
+                )
                 coherent.append(
                     dict(
                         frame=f,
@@ -155,16 +159,25 @@ def score(d):
                         seed_pair_corr=dot,
                     )
                 )
-    for k, tab in [("pixel-cases", checks), ("visual", out), ("glint-hits", masks), ("coherence", coherent)]:
+    for k, tab in [
+        ("pixel-cases", checks),
+        ("visual", out),
+        ("glint-hits", masks),
+        ("coherence", coherent),
+    ]:
         if tab:
             save(proof / (k + ".csv"), tab)
 
     stats = []
     for k in ["lit", "runs", "longest", "hit", "extra", "miss"]:
         for t in (150, 165, 180, 195, 210, 225):
-            for m in ("fixed", "no-prior", "adaptive"):
+            for m in ("fixed", "no-prior", "adaptive", "marginal", "shared"):
                 for s in ("raw", "oidn", "final"):
-                    v = [r[k] for r in masks if (r["mode"], r["stage"], r["threshold"]) == (m, s, t)]
+                    v = [
+                        r[k]
+                        for r in masks
+                        if (r["mode"], r["stage"], r["threshold"]) == (m, s, t)
+                    ]
                     if v:
                         stats.append(
                             dict(

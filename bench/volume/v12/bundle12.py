@@ -48,9 +48,15 @@ def records():
         if not (path / "hashes").exists():
             continue
         hashes = [z.split()[0] for z in (path / "uncommitted").read_text().splitlines()]
-        assert len(hashes) == 2 and hashes[0] == hashes[1]
+        assert len(hashes) >= 2 and len(set(hashes)) == 1
         digest = sha(path / "test-core")
-        assert digest == (path / "hashes").read_text().split()[0]
+        checks = {
+            f: h
+            for h, f in (z.split() for z in (path / "hashes").read_text().splitlines())
+        }
+        assert checks["test-core"] == digest and all(
+            sha(path / f) == h for f, h in checks.items()
+        )
         rows.append(
             dict(
                 build=path.name,
@@ -68,7 +74,13 @@ def records():
     for f in proof.glob("*.out"):
         if "test result: ok." in f.read_text():
             shutil.copyfile(f, checks / f.name)
-    for f in ("verify12.py", "intervals.py", "visual_check.py", "replicates.py"):
+    for f in (
+        "verify12.py",
+        "intervals.py",
+        "visual_check.py",
+        "replicates.py",
+        "matched_passes.py",
+    ):
         dest = folder / "reproduce" / f
         dest.parent.mkdir(exist_ok=True)
         shutil.copyfile(u / f, dest)
