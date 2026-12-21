@@ -70,6 +70,7 @@ def prepare(scope, warn):
     passes = {link.from_socket.name for link in tree.links
               if link.from_node.type == "R_LAYERS" and
               (not scope.get("layer_name") or link.from_node.layer == scope["layer_name"])} if tree else set()
+    scope["depth_pass"] = "Depth" in passes
     if passes & {"Depth", "Mist", "Environment", "Noisy Image", "Ambient Occlusion"}:
         m = world.mist_settings if world else None
         exponent = {"LINEAR": 1., "QUADRATIC": 2., "INVERSE_QUADRATIC": .5}

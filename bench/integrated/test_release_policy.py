@@ -4,6 +4,18 @@ import release_policy as policy
 
 
 class ReleasePolicy(unittest.TestCase):
+    def test_depth_must_use_the_connected_layer_cutoff(self):
+        depth = policy.PASS_INDEX["Depth"]
+        for alpha in (0., 0.5, 1.):
+            layer = SimpleNamespace(pass_alpha_threshold=alpha)
+            saved = dict(depth_alpha_threshold=alpha, camera_passes=[0, 1, 1, 0])
+            policy.verify_depth_source({0, depth}, saved, layer)
+            policy.verify_depth_source({0}, {}, layer)
+            for passes, spec in (({0}, saved), ({depth}, {}), ({depth}, dict(saved, camera_passes=None)),
+                                 ({depth}, dict(saved, depth_alpha_threshold=(alpha + .25) % 1.))):
+                with self.assertRaisesRegex(ValueError, "depth cutoff"):
+                    policy.verify_depth_source(passes, spec, layer)
+
     def test_pin_only_the_scenes_comparison_seed(self):
         from types import SimpleNamespace as Item
 
