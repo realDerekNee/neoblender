@@ -203,7 +203,9 @@ inline float4 transparency(device const float4 *g,device const float4 *leaf,thre
         uint type=uint(leaf[0].x);
         float weight=values[uint(leaf[1].x)].x;
         if(type==6u)trans+=weight*max(values[uint(leaf[1].y)].xyz,0.f);
-        else{
+        // An emission closure contributes on arrival. It never competes
+        // with a transparent BSDF for the next path direction.
+        else if(type!=7u){
             float alpha=type==0u?saturate(values[uint(leaf[2].w)].x):1.f;
             other+=weight*alpha;trans+=weight*(1.f-alpha);
         }
@@ -1419,6 +1421,31 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             if(!sid && sum.emit.w==1.e10f)sum.emit.w=dot(delta,cam[1].xyz);
         }
 #endif
+        float3 wi=q.wi,base=0,profile=0;
+        float rough=0,ior=1;
+        Aov guides={};float4 scatter=0;
+        float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
+        uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
+        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
+        if(camera){
+            emission+=tp*cl.emission;
+#if NB_CAMERA_PASSES
+            bool ambient=cam[12].w>0.f;
+#else
+            bool ambient=cam[5].w>0.f;
+#endif
+            float3 opacity=saturate(1.f-tr.xyz);
+            if(ambient && any(opacity>0.f)){
+                float2 u=next4(stream,net).xy;
+                float3 x,y;make_frame(n,x,y);
+                float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),x,y,n);
+                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,medium);
+                // Match Cycles' integrate_surface_ao: incoming path weight
+                // times surface alpha, before the transparent branch draw.
+                ao+=tp*opacity*visible;
+            }
+        }
+        L+=clipped(tp*cl.emission,hitLimit);
         if(mesh.flags&1u){
             float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
             if(random_f(seed)<prob){
@@ -1430,29 +1457,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
             tp/=max(1.e-8f,1.f-prob);
         }
-        float3 wi=q.wi,base=0,profile=0;
-        float rough=0,ior=1;
-        Aov guides={};float4 scatter=0;
-        float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
-        uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
-        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
-        if(camera){
-            emission=tp*cl.emission;
-#if NB_CAMERA_PASSES
-            if(cam[12].w>0.f){
-#else
-            if(cam[5].w>0.f){
-#endif
-                float3 x,y;make_frame(n,x,y);
-                float2 v=next4(stream,net).xy;
-                float3 dir=to_world(sample_cos_hemisphere(v.x,v.y),x,y,n);
-                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,0xffffffffu);
-                // AO is a camera pass. Its incoming path already contains
-                // volume attenuation and continuation sampling weights.
-                ao=tp*visible;
-            }
-        }
-        L+=clipped(tp*cl.emission,hitLimit);
         if(terminal||cl.sw_sum<=0.f)break;
         // Direct light at the entry is independent of choosing a continuation.
         // Its BSDF PDF includes the probability of staying on the surface.
