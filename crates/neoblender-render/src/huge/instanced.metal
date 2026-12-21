@@ -1716,7 +1716,17 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // probability also enters the indirect clamp.
         if(info.depth.x>1u){
             float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
+#if NB_ADAPTIVE
+            // Scramble a separate one-dimensional net for each bounce.
+            // A shared specular chain then stratifies its survival draws
+            // without shifting any BSDF, light or lens dimension.
+            Sampler rr=stream;
+            rr.pixel_seed^=0x69b8fb03u;
+            rr.group=info.depth.x;
+            if(next1(rr)>=survive)break;
+#else
             if(random_f(seed)>=survive)break;
+#endif
             tp/=survive;
         }
         // Direct light at the entry is independent of choosing a continuation.

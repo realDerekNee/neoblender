@@ -1809,24 +1809,33 @@ fn render_inner<'scope>(
                     !noisy_guides,
                 )
                 .ok_or("failed to denoise film pass")?;
+                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                    return Err("invalid Metal OIDN output".into());
+                }
                 if offset == 0 {
                     if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
-                        if primary_match {
-                            // Independent camera samples have no shared footprint to smooth.
-                            guides::retain_primary_detail(&color, &mut rgb, stats);
-                        } else {
+                        if !primary_match {
                             guides::reduce_residual(w as usize, &mut rgb, stats);
                         }
                     }
+                }
+                if let (0, Some((map, ..))) = (offset, &estimate) {
+                    // The same validated map remains immutable until the next frame.
+                    let budgets = unsafe {
+                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                    };
+                    adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
+                }
+                if offset == 0 {
                     if with_guides && extended_film {
                         guides::match_radiance(&color, &mut rgb, None)?;
                     } else if primary_match {
                         guides::match_radiance(&color, &mut rgb, stats)?;
                     }
                 }
-                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
-                    return Err("invalid Metal OIDN output".into());
+                if !rgb.iter().flatten().all(|v| v.is_finite()) {
+                    return Err("non-finite reconstructed film pass".into());
                 }
                 // Each unlinked mapping is exactly one RGB frame. Its consumer
                 // cannot resume until FILM and finishes reading before the next FRAME.
@@ -1888,14 +1897,12 @@ fn render_inner<'scope>(
         if with_guides {
             report["filter_isolated"] = json!(path_stats.is_some());
             report["variance_filter"] = json!(path_stats.is_some() && !primary_match);
-            report["primary_detail"] = json!(primary_match);
             report["scattered_filter"] = json!(shared_scatter);
             report["primary_match"] = json!(primary_match);
         }
     }
     if let Some(goal) = noise_target {
-        report["adaptive"] =
-            json!({"filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+        report["adaptive"] = json!({"detail":"sample_confidence", "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);

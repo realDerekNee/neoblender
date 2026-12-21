@@ -33,7 +33,7 @@ group and capped by the layer budget. At each source pixel it estimates
 variance of the square root of mean linear RGB before reconstruction. Each
 8 by 8 tile pools these variances and uses the smallest complete group
 count that targets a standard error of 0.17 times the square root of the
-frame's mean pilot intensity, up to 32 camera samples.
+frame's mean pilot intensity, up to 48 camera samples.
 Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
 the same camera policy, guide mode and version for every project and seed.
 
@@ -42,6 +42,11 @@ inverse CDF. The color, guides and requested passes share an independent
 sample prefix for each destination. Normalize at the actual stopping
 count and keep the layer cap as the film scale for existing consumers.
 The adaptive receipt includes the filter method and a pixel histogram.
+Keep the guided Combined detail correction inside the denoising clock.
+For a local count n, return at most min(0.5, (n / (n + 32))²) of the
+measured residual. Multiply by the ratio of guided RGB squared magnitude
+to the sum of guided and residual squared magnitudes. This dampens large
+outliers without changing the original AO or Noisy Image planes.
 
 Verify the full set of layer traces with
 `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.
