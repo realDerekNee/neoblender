@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
 from PIL import Image
 
 import detail_gate as gate
@@ -50,9 +51,43 @@ class Details(unittest.TestCase):
             self.assertFalse(result["passed"])
             self.assertEqual(result["boxes"][0]["neo_sse"], 1)
             self.assertEqual(result["boxes"][2]["cycles_sse"], 255**2 * 256 * 192 * 3)
-            self.assertTrue(gate.compare(*self.args, cy, cy, ref)["passed"])
+            self.assertIsNone(result["boxes"][2]["sharpness_pass"])
+            self.assertTrue(result["boxes"][2]["rmse_pass"])
+            self.assertFalse(gate.compare(*self.args, cy, cy, ref)["passed"])
             with Image.open(sheet) as board:
                 self.assertEqual(board.getpixel((0, 26)), (0, 0, 1))
             clean.crop(first[1]).save(neo)
             with self.assertRaises(ValueError):
                 gate.compare(*self.args, neo, cy, ref)
+
+    def test_projection_threshold_and_signed_gradients(self):
+        # 3 channels, both axes, rising and falling edges, energy beyond int32.
+        v = ((np.indices((192, 256)).sum(axis=0) % 2) * 200).astype(np.uint8)
+        ref = np.repeat(v[:, :, None], 3, axis=2)
+        cy = 200 - ref
+        at = gate.sharpness(np.minimum(ref, 180), cy, ref)
+        self.assertTrue(at["sharpness_pass"])
+        self.assertGreater(at["reference_dot"], 2**31)
+        self.assertEqual(at["neo_projection"], 0.9)
+        self.assertEqual(at["cycles_projection"], -1.0)
+        self.assertFalse(gate.sharpness(np.minimum(ref, 179), ref, ref)["sharpness_pass"])
+        self.assertIsNone(gate.sharpness(ref, cy, ref * 0)["neo_projection"])
+
+    def test_rmse_win_cannot_hide_one_soft_box(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ref, cy, neo = [Path(directory) / f"{k}.png" for k in ("ref", "cy", "neo")]
+            image = Image.new("RGB", tuple(self.args[1]))
+            boxes = gate.registered(*self.args)
+            for _, (x, y, _, y1) in boxes:
+                image.paste((100, 50, 200), (x, y, x + 128, y1))
+            image.save(ref)
+            image.save(neo)
+            Image.new("RGB", image.size, "white").save(cy)
+            self.assertTrue(gate.compare(*self.args, neo, cy, ref)["passed"])
+            image.paste((0, 0, 0), boxes[-1][1])
+            image.save(neo)
+            result = gate.compare(*self.args, neo, cy, ref)
+            self.assertFalse(result["passed"])
+            self.assertEqual([b["passed"] for b in result["boxes"]], [True] * 3 + [False])
+            self.assertTrue(all(b["rmse_pass"] for b in result["boxes"]))
+            self.assertEqual(result["boxes"][-1]["neo_projection"], 0)
