@@ -49,3 +49,8 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 12812-1,media holdrefresh p r4z+limit+both1536+full r4q+limit+both1536+full+early 3,2026-12-22T01:23:34.724+08:00,2026-12-22T01:23:34.765+08:00,0.12,"[[""26937"", ""rustc""]]",[],"[[""26937"", ""rustc""]]",rejected,False
 17876-1,"ab holdspeaker s r3d r4z+opaque 3 {""C"":""r4z+opaque+guarded""}",2026-12-22T01:23:49.370+08:00,2026-12-22T01:25:38.862+08:00,109.57,[],[],[],accepted,True
 25768-1,"media balance p r3d+limit+both1536+rgb r4z+limit+both1408+full 3 {""C"":""r4z+limit+both1536+full""}",2026-12-22T01:25:38.949+08:00,2026-12-22T01:26:45.832+08:00,66.96,[],[],[],rejected,False
+29984-0,checks r4k,2026-12-22T01:32:31.632+08:00,2026-12-22T01:33:47.381+08:00,75.83,[],[],[],accepted,False
+30843-0,"ab kernel4 s r3d r4z+opaque 3 {""C"":""r4k+opaque""}",2026-12-22T01:35:03.849+08:00,2026-12-22T01:36:58.582+08:00,114.81,[],[],[],accepted,True
+31193-0,checks r4r,2026-12-22T01:36:58.667+08:00,2026-12-22T01:38:14.933+08:00,76.34,[],"[[""32469"", ""rustc""]]",[],rejected,False
+31962-0,build meterk,2026-12-22T01:40:27.631+08:00,2026-12-22T01:40:52.997+08:00,25.45,[],[],[],accepted,False
+32155-0,"ab holdkernel s r3d r4z+opaque 3 {""C"":""r4k+opaque""}",2026-12-22T01:40:53.084+08:00,2026-12-22T01:42:48.291+08:00,115.29,[],[],[],accepted,True

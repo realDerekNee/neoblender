@@ -46,6 +46,7 @@ test_liquid_pilot_reserves_flight_buffer (test_integration.Integration.test_liqu
 test_material_features_preserve_all_ray_visibility_masks (test_integration.Integration.test_material_features_preserve_all_ray_visibility_masks) ... ok
 test_native_r6_requires_both_profiles_and_all_six_needles (test_integration.Integration.test_native_r6_requires_both_profiles_and_all_six_needles) ... ok
 test_new_constants_and_history_have_independent_storage (test_integration.Integration.test_new_constants_and_history_have_independent_storage) ... ok
+test_packed_opaque_lobes_require_the_material_proof (test_integration.Integration.test_packed_opaque_lobes_require_the_material_proof) ... ok
 test_params_replay_is_appended (test_integration.Integration.test_params_replay_is_appended) ... ok
 test_prepared_roulette_only_on_dark_resolved_surfaces (test_integration.Integration.test_prepared_roulette_only_on_dark_resolved_surfaces) ... ok
 test_product_defaults_use_standard_denoising (test_integration.Integration.test_product_defaults_use_standard_denoising) ... ok
@@ -80,6 +81,6 @@ test_reference_must_be_complete (test_split_reference.SplitReference.test_refere
 test_strict_boundary_and_finite (test_split_reference.SplitReference.test_strict_boundary_and_finite) ... ok
 
 ----------------------------------------------------------------------
-Ran 80 tests in 0.506s
+Ran 81 tests in 0.653s
 
 OK

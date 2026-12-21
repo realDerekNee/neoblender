@@ -59,8 +59,13 @@ def check_run(row,base=None):
             spp=active[0][0]+sum((r[0]-l[0])*l[1]/l[2] for l,r in zip(active,active[1:]+[[int(row['cap'])]]))
             close(row['avg_spp'],spp)
     if code=='s':
-        assert int(row['seed']) in ((1709,8867,3209) if row['batch']=='holdspeaker' else (365,2027,7919))
+        assert int(row['seed']) in ((1709,8867,3209) if row['batch'].startswith('hold') else (365,2027,7919))
         assert int(row['cap'])==80 and opts['NB_ADAPTIVE']==.03
+        if row['batch'] in ('kernel4','holdkernel','rect4','short4','late4','holdshort','plain4','holdplain','holdrect','cost4','holdcost'):
+            assert not opts.get('NB_STILL_PRECISION')
+            assert [a[0] for a in active]==[16,32,48,64] and row['compact']=='False'
+            assert bool(opts.get('NB_STILL_OPAQUE_LOBES'))==(row['arm']!='A')
+            assert not opts.get('NB_STILL_OIDN_BATCH')
         assert not any(k.startswith('NB_STILL_EMITTER') for k in opts)
     if code=='h':
         assert int(row['cap'])==144 and opts['NB_ADAPTIVE']==.017
@@ -92,6 +97,8 @@ def check_run(row,base=None):
         folder=base/row['batch']/code/row['run']
         request=json.loads((folder/'request.json').read_text())
         log=(folder/'log').read_text()
+        if code=='s' and opts.get('NB_STILL_OPAQUE_RECT'):
+            assert log.count('nb: fixed local entries ')==calls==log.count(' projected false')
         if opts.get('NB_STILL_PRECISION'):
             assert log.count('nb: dense opaque precision '+opts['NB_STILL_PRECISION'])==calls
         assert 'reuse=true' not in log and 'tracking camera-visible emitters' not in log
