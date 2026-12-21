@@ -1258,3 +1258,461 @@ mod tests {
         }
     }
 }
+
+/// Restore a bounded fraction of measured RGB only across a supported
+/// discontinuity. Two standard errors on each side must leave a gap.
+/// Use one gain for all channels so the output stays between both estimates.
+pub(super) fn edge_detail(w: usize, raw: &[[f32; 3]], variance: &[f32], filtered: &mut [[f32; 3]]) {
+    use rayon::prelude::*;
+    assert!(w > 0 && raw.len() == filtered.len() && raw.len() == variance.len() && raw.len() % w == 0);
+    let h = raw.len() / w;
+    let lum = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    let measurement: Vec<_> = raw.iter().zip(variance).map(|(p, v)| [lum(p), v.sqrt()]).collect();
+    filtered.par_iter_mut().enumerate().for_each(|(i, dst)| {
+        let [y, se] = measurement[i];
+        let filtered_y = lum(dst);
+        // A rare reflection can miss the light on every path. Its almost
+        // black estimate then has tiny variance despite very high error.
+        if y < 0.5 * filtered_y {
+            return;
+        }
+        let diff = y - filtered_y;
+        if !diff.is_finite() || !se.is_finite() || y <= 4. * se || diff * diff <= 2. * variance[i] {
+            return;
+        }
+        let (col, row) = (i % w, i / w);
+        let (mut hi, mut lo) = (0.0_f32, f32::INFINITY);
+        for py in row.saturating_sub(1)..=(row + 1).min(h - 1) {
+            for px in col.saturating_sub(1)..=(col + 1).min(w - 1) {
+                let [m, s] = measurement[py * w + px];
+                if m.is_finite() && s.is_finite() && m >= 0. {
+                    hi = hi.max(m - 2. * s);
+                    lo = lo.min(m + 2. * s);
+                }
+            }
+        }
+        if hi <= 0. || y <= 0.1 * hi || lo >= 0.6 * hi {
+            return;
+        }
+        let support = ((0.6 * hi - lo) / (0.4 * hi)).min(1.);
+        let gain = support * (1. - 2. * variance[i] / (diff * diff));
+        if gain.is_finite() && gain > 0. {
+            for (channel, measured) in dst.iter_mut().zip(raw[i]) {
+                *channel += gain * (measured - *channel);
+            }
+        }
+    });
+}
+
+#[test]
+fn glass_edges_require_local_contrast_and_precision() {
+    let raw = [[0.01; 3], [0.5; 3], [1.; 3], [2.; 3]];
+    let mut filtered = [[0.1; 3], [0.8; 3], [0.5; 3], [1.; 3]];
+    let original = filtered;
+    edge_detail(2, &raw, &[0., 0.0004, 0.125, f32::NAN], &mut filtered);
+    // Too dark, supported edge, noisy, invalid.
+    assert_eq!(filtered[0], original[0]);
+    assert!(filtered[1][0] > raw[1][0] && filtered[1][0] < original[1][0]);
+    assert_eq!(filtered[2..], original[2..]);
+
+    let mut flat = [[0.25; 3]; 4];
+    edge_detail(1, &[[0.8; 3]; 4], &[0.; 4], &mut flat);
+    assert_eq!(flat, [[0.25; 3]; 4]);
+    let mut singleton = [[0.5; 3]];
+    edge_detail(1, &[[1.; 3]], &[0.], &mut singleton);
+    assert_eq!(singleton, [[0.5; 3]]);
+}
+
+#[test]
+fn near_black_missed_reflections_do_not_punch_holes_in_an_edge() {
+    let raw = [[0.0002; 3], [0.001; 3], [0.004; 3]];
+    let mut filtered = [[0.002; 3], [0.02; 3], [0.004; 3]];
+    let original = filtered;
+    edge_detail(3, &raw, &[1e-10; 3], &mut filtered);
+    assert_eq!(filtered[1], original[1]);
+}
+
+#[test]
+fn edge_recovery_stays_on_the_same_rgb_segment() {
+    let raw = [[0.001; 3], [1., 2., 3.]];
+    let mut filtered = [[0.1; 3], [3., 1., 0.]];
+    edge_detail(2, &raw, &[0., 0.01], &mut filtered);
+    let [r, g, b] = filtered[1];
+    let gain = (3. - r) * 0.5;
+    assert!(gain > 0. && gain <= 1.);
+    assert!((g - 1. - gain).abs() < 1e-5);
+    assert!((b - 3. * gain).abs() < 1e-5);
+}
+
+/// Suppress pairs of bright/dark filter ridges on smooth, high-SNR glass.
+/// An overshoot can affect just one colour channel. Use the stronger of
+/// two orthogonal estimates for each, bounded by the measured channel.
+/// No assumption that the film edge, a flat patch, or a highlight is bad.
+pub(super) fn reduce_ringing(w: usize, raw: &[[f32; 3]], variance: &[f32], filtered: &mut [[f32; 3]]) {
+    use rayon::prelude::*;
+    assert!(w > 0 && raw.len() == filtered.len() && raw.len() == variance.len() && raw.len() % w == 0);
+    let h = raw.len() / w;
+    if w < 9 && h < 9 {
+        return;
+    }
+    let lum = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    // Fixed input snapshot so both orientations and every worker see
+    // the same network output. A zero luminance marks unusable support.
+    let data: Vec<_> = raw
+        .iter()
+        .zip(variance)
+        .zip(filtered.iter())
+        .map(|((p, &v), q)| {
+            let (y, f) = (lum(p), lum(q));
+            let usable = f > 0.
+                && v > 0.
+                && y * y > 16. * v
+                && y >= 0.5 * f
+                && y <= 2. * f
+                && p.iter().chain(q.iter()).all(|c| c.is_finite() && *c >= 0.);
+            (*q, if usable { f } else { 0. }, y)
+        })
+        .collect();
+
+    // Test agreement between the two halves excluding their centre.
+    // Estimate dispersion from the eight local residuals, with a floor
+    // derived from the relative uncertainty of the path luminance.
+    let line = |i: usize, stride: usize, channel: usize| {
+        let f = data[i].1;
+        if f <= 0. {
+            return None;
+        }
+        let mut sides = [0.; 2];
+        let (mut floor, mut sq) = (0., 0.);
+        for k in 1..=4 {
+            for (side, j) in [i - k * stride, i + k * stride].into_iter().enumerate() {
+                let (out, fj, y) = data[j];
+                if (fj - f).abs() > 0.25 * f {
+                    return None;
+                }
+                let measured = raw[j][channel];
+                let residual = measured - out[channel];
+                let scale = (measured / y).max(0.5);
+                floor += variance[j] * scale * scale;
+                sq += residual * residual;
+                sides[side] += residual;
+            }
+        }
+        let sum = sides[0] + sides[1];
+        let var = ((sq - sum * sum * 0.125) * (8. / 7.)).max(floor);
+        let score = sum * sum / var;
+        score.is_finite().then_some((sides, sum, score))
+    };
+    filtered.par_iter_mut().enumerate().for_each(|(i, rgb)| {
+        let (original, f, _) = data[i];
+        if f <= 0. {
+            return;
+        }
+        let (x, y) = (i % w, i / w);
+        for (ch, dst) in rgb.iter_mut().enumerate() {
+            let delta = raw[i][ch] - original[ch];
+            if delta == 0. {
+                continue;
+            }
+            let mut best = 4.;
+            for (along, len, step, across, depth, pitch) in [(x, w, 1, y, h, w), (y, h, w, x, w, 1)] {
+                if along < 4 || along + 4 >= len {
+                    continue;
+                }
+                let Some(([a, b], sum, score)) = line(i, step, ch) else {
+                    continue;
+                };
+                if score <= best || a * delta <= 0. || b * delta <= 0. {
+                    continue;
+                }
+                // Confirm the opposite sign across the putative ridge.
+                // The two estimates of the underlying colour must agree.
+                let opposite = |j: usize| {
+                    line(j, step, ch).is_some_and(|(_, other, confidence)| {
+                        let gap = data[j].0[ch] - original[ch] + (other - sum) * 0.125;
+                        other * sum < 0. && confidence > 2.25 && gap.abs() < 0.15 * original[ch].max(0.5 * f)
+                    })
+                };
+                if (across > 0 && opposite(i - pitch)) || (across + 1 < depth && opposite(i + pitch)) {
+                    best = score;
+                    let correction = sum * 0.125 * (1. - 2. / score);
+                    *dst = original[ch] + correction.abs().min(delta.abs()).copysign(delta);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn paired_residuals_never_spread_to_another_channel() {
+    let raw = [[1.; 3]; 18];
+    for c in 0..3 {
+        let mut out = raw;
+        for (i, p) in out.iter_mut().enumerate() {
+            p[c] = if i < 9 { 1.2 } else { 0.8 };
+        }
+        let before = out;
+        reduce_ringing(9, &raw, &[0.001; 18], &mut out);
+        assert!((1.0..1.1).contains(&out[4][c]));
+        assert!((0.9..=1.0).contains(&out[13][c]));
+        for (i, p) in out.iter().enumerate() {
+            for ch in 0..3 {
+                if ch != c || (i != 4 && i != 13) {
+                    assert_eq!(p[ch], before[i][ch]);
+                }
+            }
+        }
+        let mut noisy = before;
+        let mut var = [0.001; 18];
+        var[1] = f32::NAN;
+        reduce_ringing(9, &raw, &var, &mut noisy);
+        assert_eq!(noisy, before);
+    }
+}
+
+#[test]
+fn paired_residuals_require_neighbours_on_both_sides() {
+    let input = [[1.; 3]; 27];
+    let mut ringing = [[1.; 3]; 27];
+    ringing[..9].fill([1.2; 3]);
+    ringing[9..18].fill([0.8; 3]);
+    let mut corrected = ringing;
+    reduce_ringing(9, &input, &[0.001; 27], &mut corrected);
+    assert!(corrected[4][0] >= 1. && corrected[4][0] < 1.1);
+    assert!(corrected[13][0] <= 1. && corrected[13][0] > 0.9);
+    for i in (0..27).filter(|&i| !matches!(i, 4 | 13)) {
+        assert_eq!(corrected[i], ringing[i]);
+    }
+
+    let rotate = |i: usize| (i % 3) * 9 + i / 3;
+    let mut rotated = std::array::from_fn::<_, 27, _>(|i| ringing[rotate(i)]);
+    reduce_ringing(3, &input, &[0.001; 27], &mut rotated);
+    for i in 0..27 {
+        assert_eq!(rotated[i], corrected[rotate(i)]);
+    }
+    for v in [0., 0.25, f32::NAN] {
+        let mut copy = ringing;
+        reduce_ringing(9, &input, &[v; 27], &mut copy);
+        assert_eq!(copy, ringing);
+    }
+    ringing[9..18].fill([1.; 3]);
+    let mut copy = ringing;
+    reduce_ringing(9, &input, &[0.001; 27], &mut copy);
+    assert_eq!(copy, ringing);
+    // Width or height below the support radius must be a no-op.
+    reduce_ringing(1, &input, &[0.001; 27], &mut copy);
+    assert_eq!(copy, ringing);
+}
+
+/// Correct spatially coherent OIDN residuals on the current film only.
+/// A line fit follows a strong edge. A pooled colour estimate is reserved
+/// for noisy, chromatic surfaces where neither edge direction is usable.
+pub(super) fn glass_residuals(
+    w: usize,
+    raw: &[[f32; 3]],
+    variance: &[f32],
+    filtered: &mut [[f32; 3]],
+    line: bool,
+    chroma: bool,
+) {
+    use rayon::prelude::*;
+    assert!(w > 0 && raw.len() == filtered.len() && raw.len() == variance.len() && raw.len() % w == 0);
+    let h = raw.len() / w;
+    if w < 3 || h < 3 || !(line || chroma) {
+        return;
+    }
+    let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let good = |v: [f32; 3]| v.iter().all(|&x| x.is_finite() && x >= 0.);
+    // Both passes read the same fixed snapshot. Invalid data breaks a
+    // tangent instead of being treated as support on the dark side.
+    let image: Vec<_> = filtered
+        .iter()
+        .zip(raw)
+        .zip(variance)
+        .map(|((&rgb, &src), &v)| {
+            let f = luma(rgb);
+            let valid = v.is_finite() && v >= 0. && good(rgb) && good(src) && f.is_finite();
+            (rgb, if valid { f } else { 0. })
+        })
+        .collect();
+    filtered.par_iter_mut().enumerate().for_each(|(i, dst)| {
+        let (base, f) = image[i];
+        if f <= 0. || variance[i] <= 0. {
+            return;
+        }
+        let (x, y) = (i % w, i / w);
+        let contrast = |pos: usize, len: usize, step: usize| {
+            let left = if pos > 0 { image[i - step].1 } else { f };
+            let right = if pos + 1 < len { image[i + step].1 } else { f };
+            ((left - f).abs().max((right - f).abs()), left > right)
+        };
+        let (dx, left) = contrast(x, w, 1);
+        let (dy, above) = contrast(y, h, w);
+        if line && dx.max(dy) > f.max(3. * dx.min(dy)) {
+            let (along, len, stride, across, width, pitch, negative) = if dx > dy {
+                (y, h, w, x, w, 1, left)
+            } else {
+                (x, w, 1, y, h, w, above)
+            };
+            if across == 0 || across + 1 == width {
+                return;
+            }
+            // Use contiguous samples only. Stop at a corner, a sign
+            // reversal or another edge. Include the centre exactly once.
+            const R: usize = 12;
+            let valid = |j: usize| {
+                let a = image[j].1;
+                let side = if negative { j - pitch } else { j + pitch };
+                a >= 0.4 * f && a <= 2.5 * f && image[side].1 > 1.65 * a && variance[j] > 0.
+            };
+            if !valid(i) {
+                return;
+            }
+            let before = (1..=R.min(along)).take_while(|&k| valid(i - k * stride)).count();
+            let after = (1..=R.min(len - 1 - along))
+                .take_while(|&k| valid(i + k * stride))
+                .count();
+            if before + after + 1 < R {
+                return;
+            }
+            // Least-squares intercept for t = -before .. after. The weights
+            // sum to 1 and cancel the linear term even at a film boundary.
+            let n = (before + after + 1) as f32;
+            let mid = 0.5 * (after as f32 - before as f32);
+            let slope = 12. * mid / (n * n - 1.);
+            let (mut projected, mut noise) = (0., 0.);
+            let mut delta = [0.; 3];
+            for k in 0..=before + after {
+                let j = i - before * stride + k * stride;
+                let coef = (1. - (k as f32 - before as f32 - mid) * slope) / n;
+                let (out, fj) = image[j];
+                projected += coef * fj;
+                noise += coef * coef * variance[j];
+                for ch in 0..3 {
+                    delta[ch] += coef * (raw[j][ch] - out[ch]);
+                }
+            }
+            let measured = projected + luma(delta);
+            if noise > 0.
+                && noise < (0.22 * f).powi(2)
+                && (projected - f).abs() < 0.2 * f
+                && measured > 0.6 * f
+                && measured < 1.4 * f
+                && delta.iter().all(|d| d.is_finite())
+            {
+                let weight = 0.65 * ((0.12 * f).powi(2) / noise).min(1.);
+                for ch in 0..3 {
+                    let limit = 0.25 * base[ch];
+                    dst[ch] += (weight * delta[ch]).clamp(-limit, limit);
+                }
+            }
+            return;
+        }
+        if !chroma {
+            return;
+        }
+        let peak = base[0].max(base[1]).max(base[2]);
+        let trough = base[0].min(base[1]).min(base[2]);
+        if peak <= 1.5 * trough || f * f <= variance[i] || f * f >= 25. * variance[i] || luma(raw[i]) >= 4. * f {
+            return;
+        }
+        // Pool RGB before taking a ratio. Rare paths that miss a light
+        // have very low apparent variance; never use inverse variance to
+        // give such samples a higher weight. Require similar hue and value.
+        const R: usize = 12;
+        let (mut a, mut b) = ([0.; 3], [0.; 3]);
+        let (mut noise, mut count) = (0., 0usize);
+        for yy in y.saturating_sub(R)..=(y + R).min(h - 1) {
+            for xx in x.saturating_sub(R)..=(x + R).min(w - 1) {
+                let j = yy * w + xx;
+                let (other, g) = image[j];
+                if (g - f).abs() >= 0.3 * f || (0..3).any(|ch| (other[ch] * f - base[ch] * g).abs() > 0.35 * peak * g) {
+                    continue;
+                }
+                for ch in 0..3 {
+                    a[ch] += raw[j][ch];
+                    b[ch] += other[ch];
+                }
+                noise += variance[j];
+                count += 1;
+            }
+        }
+        let (p, q) = (luma(a), luma(b));
+        if count * 5 < (2 * R + 1).pow(2) * 2
+            || !p.is_finite()
+            || !q.is_finite()
+            || p <= 0.
+            || noise >= (0.11 * q).powi(2)
+            || (p - q).abs() >= 0.25 * q
+        {
+            return;
+        }
+        // Split the difference between a pure chromaticity correction and
+        // the pooled radiance residual. Limit each channel to a 7.5% move.
+        let scale = 0.5 * (1. + q / p);
+        for ch in 0..3 {
+            let limit = 0.075 * base[ch];
+            dst[ch] += ((scale * a[ch] - b[ch]) * (0.5 * f / q)).clamp(-limit, limit);
+        }
+    });
+}
+
+#[test]
+fn glass_residuals_follow_an_edge_without_crossing_it() {
+    let w = 33;
+    let mut film = vec![[0.2; 3]; w * w];
+    let mut raw = film.clone();
+    let var = vec![0.002; w * w];
+    for y in 0..w {
+        for x in 0..w {
+            let i = y * w + x;
+            if x < 4 {
+                film[i] = [2.; 3];
+                raw[i] = [2.; 3];
+            } else if x == 4 {
+                raw[i] = [0.23 + y as f32 * 0.0005; 3];
+            }
+        }
+    }
+    let transpose = |v: &[[f32; 3]]| (0..w * w).map(|i| v[i % w * w + i / w]).collect::<Vec<_>>();
+    let mut other = transpose(&film);
+    glass_residuals(w, &transpose(&raw), &var, &mut other, true, true);
+    glass_residuals(w, &raw, &var, &mut film, true, true);
+    assert_eq!(film, transpose(&other));
+    for y in 0..w {
+        let i = y * w + 4;
+        assert!((film[i][0] - (0.2 + 0.65 * (raw[i][0] - 0.2))).abs() < 1.0e-6);
+        assert_eq!(film[i + 1], [0.2; 3]);
+        assert_eq!(film[i - 1], [2.; 3]);
+    }
+    // No bridging an interruption in the edge or a hole in the evidence.
+    let mut invalid = raw.clone();
+    invalid[16 * w + 4][0] = f32::NAN;
+    let mut test = film.clone();
+    glass_residuals(w, &invalid, &var, &mut test, true, true);
+    assert_eq!(test[16 * w + 4], film[16 * w + 4]);
+    assert!(test.iter().flatten().all(|x| x.is_finite()));
+}
+
+#[test]
+fn glass_residuals_require_local_signal_and_bound_chromaticity() {
+    let w = 25;
+    let rgb = [0.12, 0.04, 0.01];
+    let mut film = vec![rgb; w * w];
+    let var = vec![0.0008; w * w];
+    let i = w * w / 2;
+    for sample in [rgb, [0.; 3], [2.; 3]] {
+        glass_residuals(w, &vec![sample; w * w], &var, &mut film, true, true);
+        assert_eq!(film[i], rgb);
+    }
+    let raw = vec![[0.15, 0.03, 0.005]; w * w];
+    glass_residuals(w, &raw, &var, &mut film, true, true);
+    assert!(film[i][0] > rgb[0] && film[i][1] < rgb[1]);
+    for ch in 0..3 {
+        assert!((film[i][ch] - rgb[ch]).abs() <= 0.0751 * rgb[ch]);
+    }
+    let orig = vec![rgb; w * w];
+    let mut film = orig.clone();
+    glass_residuals(w, &raw, &vec![f32::INFINITY; w * w], &mut film, true, true);
+    assert_eq!(film, orig);
+}

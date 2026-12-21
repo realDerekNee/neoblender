@@ -4,7 +4,15 @@
 pub(super) const TARGET_MS: f64 = 36.;
 pub(super) const HIGH_MS: f64 = 1.25 * TARGET_MS;
 
+// The private stack can visit several paths at one vertex. Use smaller
+// first and maximum bands even when the preceding rows missed all geometry.
+pub(super) const OPTICAL_MS: f64 = 9.;
+pub(super) fn optical_capacity(width: u32, lanes: u32) -> u32 {
+    ((1 << 13) / width).clamp(1, lanes)
+}
+
 pub(super) struct Scheduler {
+    target: f64,
     capacity: u32,
     pilot_rows: u32,
     rows: u32,
@@ -16,6 +24,17 @@ impl Scheduler {
         // The first submission is real work, including on a cold frame.
         let rows = ((1 << 16) / paths_per_row).clamp(1, capacity);
         Self {
+            capacity,
+            target: TARGET_MS,
+            pilot_rows: rows,
+            rows,
+        }
+    }
+
+    pub(super) fn optical(capacity: u32, width: u32) -> Self {
+        let rows = ((1 << 11) / width).clamp(1, capacity);
+        Self {
+            target: OPTICAL_MS,
             capacity,
             pilot_rows: rows,
             rows,
@@ -40,8 +59,8 @@ impl Scheduler {
         // Shrink immediately on a slow band. Only grow on a full band,
         // at most twofold. The short tail also pays the full-frame resolve,
         // so never extrapolate a throughput increase from it.
-        if gpu_ms > HIGH_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
-            let estimate = (rows as f64 * TARGET_MS / gpu_ms) as u32;
+        if gpu_ms > 1.25 * self.target || (gpu_ms < 0.75 * self.target && rows == self.rows) {
+            let estimate = (rows as f64 * self.target / gpu_ms) as u32;
             self.rows = estimate.clamp(1, self.capacity.min(self.rows * 2));
         }
     }
@@ -114,6 +133,27 @@ mod tests {
             assert_eq!(y, height);
         }
         sizes
+    }
+
+    #[test]
+    fn optical_work_can_split_lanes_without_losing_a_camera_sample() {
+        for (w, h, group) in [(1, 1, 2), (481, 79, 4), (1920, 1080, 4), (8192, 3, 1)] {
+            let capacity = optical_capacity(w, h * group);
+            let mut scheduler = Scheduler::optical(capacity, w);
+            let mut i = 0;
+            while i < h * group {
+                let n = scheduler.next_rows(h * group - i);
+                assert!(n >= 1 && n <= capacity && n * w <= 8192.max(w));
+                scheduler.observe(n, if i % 2 == 0 { 27. } else { 1. });
+                i += n;
+            }
+            assert_eq!(i, h * group);
+        }
+        let mut s = Scheduler::optical(4, 1024);
+        s.observe(2, 27.);
+        assert_eq!(s.next_rows(5), 1);
+        s.observe(1, 1.);
+        assert_eq!(s.next_rows(5), 2);
     }
 
     #[test]

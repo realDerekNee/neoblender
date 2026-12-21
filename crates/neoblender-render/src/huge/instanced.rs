@@ -13,6 +13,7 @@ mod footprint;
 mod guides;
 mod moments;
 mod motion;
+mod optics;
 mod pipeline;
 mod registers;
 mod shared;
@@ -796,7 +797,31 @@ fn render_inner<'scope>(
         adaptive: noise_target.is_some(),
         debug: &debug,
     };
-    let plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
+    let inputs_separate = inputs.separate_channels;
+    let mut plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
+    let optical_tree = noise_target.is_some()
+        && plan.wave
+        && !shadows.scattering
+        && !features.extended
+        && !features.mixed
+        && !features.queries
+        && !features.emitter
+        && !round
+        && !extended_film
+        && !ao_pass
+        && !reference
+        && with_guides
+        && spec.pixel_filter == footprint::Filter::BlackmanHarris
+        && !inputs_separate
+        && optics::ideal_dielectric(&spec.materials);
+    if optical_tree {
+        plan.source.insert_str(0, "#define NB_OPTICAL_TREE 1\n");
+        plan.source = plan
+            .source
+            .replace("// NB_OPTICAL_LIBRARY", include_str!("instanced/optics.metal"));
+        plan.entries
+            .retain(|entry| !matches!(*entry, "dispatch_paths" | "order_paths"));
+    }
     let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));
     let pipeline::Plan {
         group,
@@ -1006,7 +1031,7 @@ fn render_inner<'scope>(
     } else {
         None
     };
-    let stages = wave_stages(wave, shadows.scattering, depth as usize);
+    let stages = wave_stages(wave && !optical_tree, shadows.scattering, depth as usize);
     // A shared footprint can spread one outlier to adjacent pixels.
     // The adaptive inverse-CDF path has independent footprints instead.
     let scattered_guides = with_guides && reconstruct && wave && shadows.scattering;
@@ -1173,21 +1198,27 @@ fn render_inner<'scope>(
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
-    let rows = if wave {
+    // The optical stack stays in one invocation. Batching one lane-row
+    // at a time allows even a single expensive scanline to be split.
+    let dispatch_lanes = if optical_tree { 1 } else { group };
+    let bands_per_row = group / dispatch_lanes;
+    let rows = if optical_tree {
+        bands::optical_capacity(w, h * group)
+    } else if wave {
         wave_rows(w, h, group, shadows.scattering || features.queries)
     } else {
         h
     };
     // Only adaptive waves can dispatch beyond a fully occupied queue's
     // row count. Queue allocation itself is unchanged.
-    let sparse = wave && noise_target.is_some() && rows < h;
+    let sparse = wave && !optical_tree && noise_target.is_some() && rows < h;
     let max_span = if sparse { h } else { rows };
     let mut widths_per_group = Vec::new();
     let mut rows_per_band = Vec::new();
     let mut bands_per_group = Vec::new();
     // Queue entries keep an absolute film address. Ranks and path records
     // are local to a band, so only their peak live span needs storage.
-    let continuations = if wave {
+    let continuations = if wave && !optical_tree {
         let capacity = (w * rows * group) as usize;
         let paths = || {
             d.newBufferWithLength_options(capacity * 192, MTLResourceOptions::StorageModePrivate)
@@ -1352,7 +1383,13 @@ fn render_inner<'scope>(
         let begin = Instant::now();
         // A sparse adaptive tail can fill the queue cheaply. The next
         // frame always starts with a dense pilot, even for a static view.
-        let mut scheduler = wave.then(|| bands::Scheduler::for_frame(max_span, w * group));
+        let mut scheduler = wave.then(|| {
+            if optical_tree {
+                bands::Scheduler::optical(max_span, w)
+            } else {
+                bands::Scheduler::for_frame(max_span, w * group)
+            }
+        });
         let mut row_costs = if sparse { vec![0.; h as usize] } else { Vec::new() };
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
@@ -1413,7 +1450,7 @@ fn render_inner<'scope>(
                     scheduler.start_packed();
                 }
             }
-            let dispatch_rows = if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 };
+            let dispatch_rows = (if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 }) * bands_per_row;
             let widths = if sparse && slots == 0 && sample >= pilot {
                 let map = &estimate.as_ref().ok_or("missing sample map")?.0;
                 let budgets = unsafe {
@@ -1602,15 +1639,27 @@ fn render_inner<'scope>(
                                 MTLSize {
                                     width: w as usize,
                                     height: if phase == 0 || reconstruct {
-                                        (height * group) as usize
+                                        (height * dispatch_lanes) as usize
                                     } else {
                                         h as usize
                                     },
                                     depth: 1,
                                 },
                                 MTLSize {
-                                    width: if phase == 1 { 16 } else { 8 },
-                                    height: if phase == 1 { 8 } else { 4 },
+                                    width: if optical_tree {
+                                        32
+                                    } else if phase == 1 {
+                                        16
+                                    } else {
+                                        8
+                                    },
+                                    height: if optical_tree {
+                                        1
+                                    } else if phase == 1 {
+                                        8
+                                    } else {
+                                        4
+                                    },
                                     depth: 1,
                                 },
                             );
@@ -1912,7 +1961,7 @@ fn render_inner<'scope>(
                 {
                     return Err("invalid Metal OIDN output".into());
                 }
-                if offset == 0 {
+                if offset == 0 && !optical_tree {
                     if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
                         if primary_match {
@@ -1928,7 +1977,17 @@ fn render_inner<'scope>(
                     let budgets = unsafe {
                         std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
                     };
-                    adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
+                    if optical_tree {
+                        optics::reconstruct(
+                            w as usize,
+                            radius,
+                            &color,
+                            &mut rgb,
+                            stats.ok_or("missing optical film statistics")?,
+                        )?;
+                    } else {
+                        adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
+                    }
                 }
                 if offset == 0 {
                     if with_guides && extended_film {
@@ -1983,9 +2042,17 @@ fn render_inner<'scope>(
     // alongside the command timestamps, in frame, sample and row order.
     report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
     if wave && !split && !profile {
-        report["wave_target_ms"] = json!(bands::TARGET_MS);
+        report["wave_target_ms"] = json!(if optical_tree {
+            bands::OPTICAL_MS
+        } else {
+            bands::TARGET_MS
+        });
+        if optical_tree {
+            report["optical_tree"] = json!(true);
+            report["wave_rows_per_pixel"] = json!(bands_per_row);
+        }
         report["wave_capacity_rows"] = json!(max_span);
-        report["wave_capacity_paths"] = json!(rows * w * group);
+        report["wave_capacity_paths"] = json!(rows * w * dispatch_lanes);
         if sparse {
             report["wave_active_widths"] = json!(widths_per_group);
             report["wave_prior_limit_ms"] = json!(bands::HIGH_MS);
@@ -2003,8 +2070,11 @@ fn render_inner<'scope>(
         report["noisy_guides"] = json!(noisy_guides);
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
         if with_guides {
-            report["filter_isolated"] = json!(path_stats.is_some());
-            report["variance_filter"] = json!(path_stats.is_some() && !primary_match);
+            report["filter_isolated"] = json!(path_stats.is_some() && !optical_tree);
+            if optical_tree {
+                report["optical_reconstruction"] = json!("full");
+            }
+            report["variance_filter"] = json!(path_stats.is_some() && !primary_match && !optical_tree);
             report["scattered_filter"] = json!(shared_scatter);
             report["primary_match"] = json!(primary_match);
             report["guide_contrast"] = json!(primary_match);
