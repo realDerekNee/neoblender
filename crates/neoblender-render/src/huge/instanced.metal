@@ -484,7 +484,10 @@ inline float4 world_bilinear(thread const SceneBuffers &b,float2 uv,float sinThe
     device const float *px=b.tables+uint(meta.x);
     float2 st=uv-.5f;
     int2 ij=int2(floor(st));
-    uint x=uint(ij.x+int(w))%w,x1=(x+1u)%w;
+    // Both callers wrap longitude to [0, w). The half-texel shift can
+    // only underflow by one texel. Avoid two integer divisions per lookup.
+    uint x=ij.x<0?w-1u:uint(ij.x);
+    uint x1=x+1u==w?0u:x+1u;
     uint y=uint(max(0,ij.y))*w,y1=uint(min(int(h)-1,ij.y+1))*w;
     float2 f=fract(st);
     device const packed_float4 *rgb=reinterpret_cast<device const packed_float4 *>(px);

@@ -27,6 +27,7 @@ class LiveFilm:
         env.pop("NB_FILM_FD", None)
         env.pop("NB_DENOISED_FD", None)
         env.pop("NB_INSTANCED_GUIDES", None)
+        env.pop("NB_INSTANCED_NOISY_GUIDES", None)
         env.pop("NB_DENOISED_AO_FD", None)
         env.pop("NB_INSTANCED_AO", None)
         # Preserve legacy callers that do not declare a pass set.
@@ -34,6 +35,11 @@ class LiveFilm:
         if passes is not None:
             env["NB_INSTANCED_AO"] = str(int(2 in passes))
         self.guides = bool(job.get("guides"))
+        self.noisy_guides = bool(job.get("uniform"))
+        if self.noisy_guides:
+            if not self.guides:
+                raise ValueError("uniform film requires albedo and normal guides")
+            env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
         if self.guides and not job.get("denoise"):
             raise ValueError("camera guides require Metal OIDN")
         if job.get("denoise") and not job.get("live_shared", True):
@@ -104,6 +110,8 @@ class LiveFilm:
             raise ValueError("missing Metal OIDN frame data")
         if bool(result.get("denoise_guides")) != self.guides:
             raise ValueError("mismatched OIDN guide policy")
+        if bool(result.get("noisy_guides")) != self.noisy_guides:
+            raise ValueError("mismatched camera guide prefilter policy")
         if bool(result.get("denoise_ao")) != (self.clean_ao is not None):
             raise ValueError("mismatched AO denoising policy")
         result["shared_film"] = self.fd is not None

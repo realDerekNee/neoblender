@@ -54,7 +54,7 @@ def warm(frames):
     return statistics.median(frames[1:])
 
 
-def check_pair(control, post, spp, seed, denoise=False, guides=False):
+def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=False):
     """Validate both sides and all layer clocks before reading a scored frame."""
     controls = control["transport"]
     cr, = control["rows"]
@@ -80,6 +80,8 @@ def check_pair(control, post, spp, seed, denoise=False, guides=False):
         check_trace(trace, controls, budget, seed)
         if trace.get("denoiser") != ("metal_oidn" if denoise else None) or bool(trace.get("denoise_guides")) != guides:
             raise ValueError("different denoising policy")
+        if uniform and not (denoise and guides and trace.get("noisy_guides")):
+            raise ValueError("missing uniform camera guides")
         warm(trace["trace_ms"])
         if denoise:
             warm(trace["denoise_ms"])
@@ -170,11 +172,11 @@ def run(args):
     if not active and len(layers) != 1:
         raise ValueError("an inactive compositor needs one output layer")
     post = blender("post", "composite.py" if active else "plain_output.py",
-                   dict(cfg, live=True, denoise=denoise, guides=args.metal_guides,
+                   dict(cfg, live=True, denoise=denoise, guides=args.metal_guides, uniform=uniform,
                         use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
                         layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
                    "compositor_entry.py" if active else None)
-    neo_ms, cy_ms = check_pair(control, post, args.spp, args.seed, denoise, args.metal_guides)
+    neo_ms, cy_ms = check_pair(control, post, args.spp, args.seed, denoise, args.metal_guides, uniform)
     cr, = control["rows"]
     neo = score(read(dest / "2.rgb", target.shape, post["rows"][-1]["sha"]), target)
     cy = score(read(dest / f"32-{args.seed}.rgb", target.shape, cr["rgb_sha256"]), target)
