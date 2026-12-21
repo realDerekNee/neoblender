@@ -1588,3 +1588,163 @@ fn specular_budget_respects_original_checks_and_never_extends_the_cap() {
     assert_eq!(d.word() & 255, 12);
     assert_eq!(d.next_stop(256, 272, 4096), 4096);
 }
+
+/// Suppress pairs of bright/dark filter ridges on smooth, high-SNR glass.
+/// An overshoot can affect just one colour channel. Use the stronger of
+/// two orthogonal estimates for each, bounded by the measured channel.
+/// No assumption that the film edge, a flat patch, or a highlight is bad.
+pub(super) fn reduce_ringing(w: usize, raw: &[[f32; 3]], variance: &[f32], filtered: &mut [[f32; 3]]) {
+    use rayon::prelude::*;
+    assert!(w > 0 && raw.len() == filtered.len() && raw.len() == variance.len() && raw.len() % w == 0);
+    let h = raw.len() / w;
+    if w < 9 && h < 9 {
+        return;
+    }
+    let lum = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    // Fixed input snapshot so both orientations and every worker see
+    // the same network output. A zero luminance marks unusable support.
+    let data: Vec<_> = raw
+        .iter()
+        .zip(variance)
+        .zip(filtered.iter())
+        .map(|((p, &v), q)| {
+            let (y, f) = (lum(p), lum(q));
+            let usable = f > 0.
+                && v > 0.
+                && y * y > 16. * v
+                && y >= 0.5 * f
+                && y <= 2. * f
+                && p.iter().chain(q.iter()).all(|c| c.is_finite() && *c >= 0.);
+            (*q, if usable { f } else { 0. }, y)
+        })
+        .collect();
+
+    // Test agreement between the two halves excluding their centre.
+    // Estimate dispersion from the eight local residuals, with a floor
+    // derived from the relative uncertainty of the path luminance.
+    let line = |i: usize, stride: usize, channel: usize| {
+        let f = data[i].1;
+        if f <= 0. {
+            return None;
+        }
+        let mut sides = [0.; 2];
+        let (mut floor, mut sq) = (0., 0.);
+        for k in 1..=4 {
+            for (side, j) in [i - k * stride, i + k * stride].into_iter().enumerate() {
+                let (out, fj, y) = data[j];
+                if (fj - f).abs() > 0.25 * f {
+                    return None;
+                }
+                let measured = raw[j][channel];
+                let residual = measured - out[channel];
+                let scale = (measured / y).max(0.5);
+                floor += variance[j] * scale * scale;
+                sq += residual * residual;
+                sides[side] += residual;
+            }
+        }
+        let sum = sides[0] + sides[1];
+        let var = ((sq - sum * sum * 0.125) * (8. / 7.)).max(floor);
+        let score = sum * sum / var;
+        score.is_finite().then_some((sides, sum, score))
+    };
+    filtered.par_iter_mut().enumerate().for_each(|(i, rgb)| {
+        let (original, f, _) = data[i];
+        if f <= 0. {
+            return;
+        }
+        let (x, y) = (i % w, i / w);
+        for (ch, dst) in rgb.iter_mut().enumerate() {
+            let delta = raw[i][ch] - original[ch];
+            if delta == 0. {
+                continue;
+            }
+            let mut best = 4.;
+            for (along, len, step, across, depth, pitch) in [(x, w, 1, y, h, w), (y, h, w, x, w, 1)] {
+                if along < 4 || along + 4 >= len {
+                    continue;
+                }
+                let Some(([a, b], sum, score)) = line(i, step, ch) else {
+                    continue;
+                };
+                if score <= best || a * delta <= 0. || b * delta <= 0. {
+                    continue;
+                }
+                // Confirm the opposite sign across the putative ridge.
+                // The two estimates of the underlying colour must agree.
+                let opposite = |j: usize| {
+                    line(j, step, ch).is_some_and(|(_, other, confidence)| {
+                        let gap = data[j].0[ch] - original[ch] + (other - sum) * 0.125;
+                        other * sum < 0. && confidence > 2.25 && gap.abs() < 0.15 * original[ch].max(0.5 * f)
+                    })
+                };
+                if (across > 0 && opposite(i - pitch)) || (across + 1 < depth && opposite(i + pitch)) {
+                    best = score;
+                    let correction = sum * 0.125 * (1. - 2. / score);
+                    *dst = original[ch] + correction.abs().min(delta.abs()).copysign(delta);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn paired_residuals_never_spread_to_another_channel() {
+    let raw = [[1.; 3]; 18];
+    for c in 0..3 {
+        let mut out = raw;
+        for (i, p) in out.iter_mut().enumerate() {
+            p[c] = if i < 9 { 1.2 } else { 0.8 };
+        }
+        let before = out;
+        reduce_ringing(9, &raw, &[0.001; 18], &mut out);
+        assert!((1.0..1.1).contains(&out[4][c]));
+        assert!((0.9..=1.0).contains(&out[13][c]));
+        for (i, p) in out.iter().enumerate() {
+            for ch in 0..3 {
+                if ch != c || (i != 4 && i != 13) {
+                    assert_eq!(p[ch], before[i][ch]);
+                }
+            }
+        }
+        let mut noisy = before;
+        let mut var = [0.001; 18];
+        var[1] = f32::NAN;
+        reduce_ringing(9, &raw, &var, &mut noisy);
+        assert_eq!(noisy, before);
+    }
+}
+
+#[test]
+fn paired_residuals_require_neighbours_on_both_sides() {
+    let input = [[1.; 3]; 27];
+    let mut ringing = [[1.; 3]; 27];
+    ringing[..9].fill([1.2; 3]);
+    ringing[9..18].fill([0.8; 3]);
+    let mut corrected = ringing;
+    reduce_ringing(9, &input, &[0.001; 27], &mut corrected);
+    assert!(corrected[4][0] >= 1. && corrected[4][0] < 1.1);
+    assert!(corrected[13][0] <= 1. && corrected[13][0] > 0.9);
+    for i in (0..27).filter(|&i| !matches!(i, 4 | 13)) {
+        assert_eq!(corrected[i], ringing[i]);
+    }
+
+    let rotate = |i: usize| (i % 3) * 9 + i / 3;
+    let mut rotated = std::array::from_fn::<_, 27, _>(|i| ringing[rotate(i)]);
+    reduce_ringing(3, &input, &[0.001; 27], &mut rotated);
+    for i in 0..27 {
+        assert_eq!(rotated[i], corrected[rotate(i)]);
+    }
+    for v in [0., 0.25, f32::NAN] {
+        let mut copy = ringing;
+        reduce_ringing(9, &input, &[v; 27], &mut copy);
+        assert_eq!(copy, ringing);
+    }
+    ringing[9..18].fill([1.; 3]);
+    let mut copy = ringing;
+    reduce_ringing(9, &input, &[0.001; 27], &mut copy);
+    assert_eq!(copy, ringing);
+    // Width or height below the support radius must be a no-op.
+    reduce_ringing(1, &input, &[0.001; 27], &mut copy);
+    assert_eq!(copy, ringing);
+}
