@@ -1,4 +1,6 @@
 //! Read bench/production's evaluated snapshot. Binary blocks are f32 xyz, normal, uv per corner.
+//! Metal only: elsewhere `main` says so and exits, and the loaders below go unused.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 #[cfg(target_os = "macos")]
 #[path = "production/audit.rs"]
 mod audit;

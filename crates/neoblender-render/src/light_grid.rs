@@ -58,6 +58,7 @@ pub(crate) enum Distribution {
     Balanced,
 }
 impl Distribution {
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn configured() -> Self {
         match neoblender_ir::envvar::var("CORE_GRID").as_deref() {
             Ok("soft") => Self::Soft,
