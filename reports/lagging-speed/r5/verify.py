@@ -76,7 +76,67 @@ def gates(path, all_draws):
     return len(pairs), len(rows)
 
 
+# Four historical windows in the unified catalog, rounded out at 720p by plan.regions().
+WINDOWS = {
+    "顶缘与控制条": (516, 55, 172, 129),
+    "织物网面": (574, 266, 171, 129),
+    "底缘与曲面": (694, 454, 171, 128),
+    "额外高频区": (693, 85, 171, 129),
+    **{k: (x, y, u-x, v-y) for k, (x, y, u, v) in BOXES.items()},
+}
+
+
+def display_checks(rows):
+    assert len(rows) == len(WINDOWS) and {v["name"] for v in rows} == set(WINDOWS)
+    for v in rows:
+        coordinates = tuple(int(v[t]) for t in ("x", "y", "w", "h"))
+        assert coordinates == WINDOWS[v["name"]]
+        n, c, d = (int(v[k]) for k in ("neo_dot", "cycles_dot", "reference_dot"))
+        assert d > 0 and float(v["neo_projection"]) == n / d and float(v["cycles_projection"]) == c / d
+        sharp = 10 * n >= 9 * d or 50 * (c - n) <= d
+        for side in ("neo", "cycles"):
+            pixels = coordinates[2] * coordinates[3]
+            assert math.sqrt(int(v[side + "_sse"]) / (pixels * 3)) == float(v[side + "_rmse"])
+        error = int(v["neo_sse"]) <= int(v["cycles_sse"])
+        assert v["sharpness_pass"] == str(sharp) and v["rmse_pass"] == str(error)
+        assert v["passed"] == str(sharp and error)
+    return sum(v["passed"] == "True" for v in rows)
+
+
+def display():
+    count = 0
+    for path in sorted(ROOT.glob("*-display.csv")):
+        batch = path.name.removesuffix("-display.csv")
+        scores = read(batch + "-gates.csv")
+        cy, = (q for q in scores if q["arm"] == "Cycles")
+        rows = read(path)
+        for q in scores:
+            if q == cy:
+                continue
+            group = [r for r in rows if r["run"] == q["run"]]
+            assert all(v["ticket"] == q["ticket"] and v["neo"] == q["display"] and
+                       v["cycles"] == cy["display"] and v["seed"] == q["seed"] for v in group)
+            display_checks(group)
+        assert len(rows) == len(WINDOWS) * (len(scores) - 1)
+        count += len(rows)
+    print("unified display comparisons", count)
+
+
+def camera():
+    for row in read("camera.csv"):
+        cap = int(row["cap"])
+        assert int(row["pilot"]) == 4
+        assert (cap, round(float(row["target"]), 4)) == {
+            "": (48, .17), "strict48": (48, .03), "strict80": (80, .03)}[row["study"]]
+        hist = {n: int(row["spp" + str(n)]) for n in range(4, 81, 4)}
+        assert all(v >= 0 and (not v or n <= cap) for n, v in hist.items())
+        assert sum(hist.values()) == 1280 * 720
+        assert float(row["mean"]) == sum(n * v for n, v in hist.items()) / (1280 * 720)
+
+
 def validate():
+    display()
+    camera()
     draws = set()
     total = 0
     leases = set()

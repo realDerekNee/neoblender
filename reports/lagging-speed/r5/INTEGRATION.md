@@ -25,3 +25,11 @@
 初次在 `120fbf53` 的隔离副本上只加前两份补丁验证三库路由。票 [70035-0](port-s-wall.csv) 在开关 0 时命中 base、packed，开关 1 时命中 base、simple，正反两序同一种子输出线性及 PNG 全部相同。加入嵌套共面后每次识别 96 对。该票的[细节](port-regions.csv)仍有失败，不能以切换成功推算速度或同画质。
 
 随后切换到 `f4e5d498` 的源码副本，按统一测试的输入散列、工程传输、相机计划和实际样本直方图复核。原有静帧分配与统一相机的证据分开保留。开发测试器每端分别测第一帧和三个热帧。绑定的本机 Blender 是 5.2.3 LTS 候选构建 `e8b7fe175f6f`，打开较新文件有版本提示。正式统一包还需要 Mac Studio 的 Blender 5.3.0 `02f0899d78e3` 实测。
+
+## 最终四补丁本地验算
+
+`5fe33e61` 的 CPU 行带优化已包括在第四份补丁里。只给 `f4e5d498` 源码副本依次应用上述四份补丁，由 `git apply --check --whitespace=error` 和内容哈希检查。按 `huge-scenes,bench-linear,still-metallib`、release、关闭 LTO、8 个 codegen units 构建了 `gpu_bench` 和 `production`。成品内查到 base 1,667,889、packed 1,707,201、simple 1,708,737 字节，分别与本次输出的二进制库逐字节匹配。该副本有一条 `denoise_camera_film` 未使用的警告。
+
+- 本分支最终候选选定的测试共 176 次通过，适配副本上 180 次通过。包括静帧 Metal、采样、几何拆分、颜色校正、透射、焦散、OIDN 及单独点跑的 GPU 测试。只在指定的 Metal 和 OIDN 子组打开 API 校验。未运行所有被忽略的测试。
+- 本分支 `python3 -B -m unittest discover -s bench/integrated -p 'test_*.py'` 82 项通过。独立 MacBook 测试不改变统一入口的硬件和 Blender 版本检查。
+- [同种子交替结果](DETAILS.md)和[逐框记录](REGIONS.md)覆盖旧分配方案，部分检查额外复用统一版 `quality.crop_results` 的代码。按统一相机和两端相同种子所做的开发复核另列，不能替代 Studio 全包回归。

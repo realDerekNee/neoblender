@@ -59,3 +59,7 @@ CN · 保留 | 1124.21 | 1081.55 | 1928.27 | -846.72 | 0.912 / 0.912 | 3.9741 / 
 专门验证热帧的同票交替测试也保留。音箱原版 1132.03、预编译 1156.24、Cycles 1287.35 ms，新旧逐对中位变化 +2.20%。六对 PNG 和线性图逐字节相同。手机分别 643.24、665.79、1741.77 ms，配对 +1.73%，三对线性相同，另外三对输出有小幅波动。两景各六次整图都通过。单凭这两张票不能证明预编译后热帧零退步。
 
 [音箱热帧](prebuilt-s-wall.csv) · [音箱逐框](prebuilt-regions.csv) · [手机热帧](prebuilt-h-wall.csv)
+
+### 排除的复核票
+
+追加验证三项细节组合时，2026-12-22 03:24:06 +0800 的票 77823-0 在最后一个 Cycles 进程异常退出。该进程为 CN 保留应用缓存。操作系统报告 `SIGABRT`，调用栈是 `ShaderCache::compile_thread_func`、`MetalKernelPipeline::compile`、`ccl::path_cache_get`、`LIBMALLOC_POINTER_BEING_FREED_WAS_NOT_ALLOCATED`。该进程日志没有设备恢复证据，无法据此推断其他机器或正式 Blender 的行为。整票七个已完成调用也不计分。
