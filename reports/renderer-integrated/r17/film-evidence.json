@@ -1,0 +1,147 @@
+{
+  "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+  "sha": "0fbbd0b7b011f93af1832dca2e337599ec34a0d5faa8de9809b9bedce7fab4a5",
+  "source": "3028b47754e6e1baf8d6be4f194ff59c49f8cd821cfe52c58a59b9ed3701240c",
+  "movie": "eef1e44ca73279d68c7405379a8a926292f122e7282800c3c11ca3b6859b4c02",
+  "owner": "54652",
+  "neo": {
+    "cpu_frames": 0,
+    "denoiser": "oidn-quality-metal",
+    "frames": 181,
+    "full_spp_frames": 181,
+    "gpu": true,
+    "gpu_pipeline_slots": 1,
+    "height": 1080,
+    "moving_glass_adaptive_frames": 0,
+    "moving_glass_full_frames": 0,
+    "ms": 152965.581166,
+    "requested_spp": 64,
+    "sample_reuse_frames": 0,
+    "schedule": null,
+    "single_frame_gpu_frames": 0,
+    "static_reuse_frames": 0,
+    "temporal_base_spp": 1,
+    "temporal_detail_spp": 64,
+    "temporal_focus_pixels": 37084348,
+    "temporal_guide_divisor": 6,
+    "temporal_guide_paths": 229363200,
+    "temporal_guide_spp": 22,
+    "temporal_history_pixels": 258404298,
+    "temporal_interiors": 0,
+    "temporal_keys": 181,
+    "temporal_min_history_pixels": 1279584,
+    "temporal_motion_frames": 181,
+    "temporal_ms": 0.0,
+    "temporal_observation_paths": 2711635524,
+    "temporal_repair_paths": 0,
+    "temporal_repair_spp": 0,
+    "temporal_repaired_pixels": 0,
+    "timing": {
+      "as_build_gpu_ms": 56.7416250705719,
+      "as_refit_gpu_ms": 134.97933140024543,
+      "deferred_wait_ms": 0.0,
+      "denoise_post_gpu_ms": 248.4733760356903,
+      "ffmpeg_flush_ms": 43.981917,
+      "ffmpeg_pipe_ms": 205.03149899999985,
+      "filter_host_ms": 83917.573749,
+      "geometry_update_ms": 470.9494140000001,
+      "nn_overlap_window_ms": 0.0,
+      "readback_cpu_ms": 1367.9008979999994,
+      "render_cpu_ms": 0.0,
+      "reproject_host_ms": 541.7359520000001,
+      "single_frame_gpu_host_ms": 0.0,
+      "slot_wait_ms": 0.0,
+      "stages_may_overlap": true,
+      "temporal_cpu_ms": 0.0,
+      "tone_post_host_ms": 316.8220010000001,
+      "trace_call_ms": 66073.20178100003,
+      "trace_gpu_ms": 64142.201961018145,
+      "wall_ms": 152965.581166
+    },
+    "trace_ms": 66073.20178100003,
+    "uniform_spp": 64,
+    "width": 1920
+  },
+  "segments": [
+    {
+      "first": 0,
+      "stop": 13,
+      "times": [
+        5.739667458925396,
+        5.089780709007755,
+        5.102401542011648,
+        5.122064666124061,
+        5.1078962078318,
+        5.098976416978985,
+        5.102206792216748,
+        5.095739874988794,
+        5.111447959206998,
+        5.103129042079672,
+        5.109471000032499,
+        5.105299624847248,
+        5.103200749959797
+      ],
+      "seconds": 67.07292520813644,
+      "render": 66.9912820442114,
+      "transport": {
+        "controls": [
+          0.0,
+          30.0,
+          1.0
+        ],
+        "depth": [
+          12,
+          4,
+          4,
+          12,
+          0,
+          8
+        ],
+        "source": {
+          "sample_clamp_direct": 0.0,
+          "sample_clamp_indirect": 30.0,
+          "blur_glossy": 1.0,
+          "max_bounces": 12,
+          "glossy_bounces": 4,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "volume_bounces": 0,
+          "transparent_max_bounces": 8
+        },
+        "device": "GPU",
+        "metal": [
+          "Apple M4 Pro (GPU - 20 cores)"
+        ],
+        "seed": 0,
+        "minimum": [
+          0,
+          0
+        ],
+        "caustics": [
+          true,
+          true
+        ],
+        "frame": 0,
+        "view": "AgX",
+        "dither": 0.0
+      },
+      "device": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "blender": "5.3.0",
+      "spp": 96,
+      "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/reel/v13/film.blend",
+      "movie": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/reel/film/cycles96-000-012.mp4",
+      "owner": "54652",
+      "head": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+      "input_sha256": "5d51b7957e11efe1b397f51ab2cd36bee063222b3531704d91c7e369bad6364d",
+      "clean": true,
+      "movie_sha": "8b8e4ec8151f9ed4510fcd63b8e2bcc1705974e6fb3790f16f504c09aac8efb3"
+    }
+  ],
+  "refs": [],
+  "linear": false,
+  "ratio": null,
+  "cycles_frames": 13,
+  "cycles_s": null
+}

@@ -14,7 +14,13 @@ def gather():
                 assert raw['version']=='02f0899d78e3' and len(raw['ms'])==3 and raw['warm_ms']==max(raw['ms'][1:])
                 assert ref['ms']==raw['warm_ms'] and ref['reference']==sha(d/'raw/linear.npy')
                 cy=med(raw['ms'][1:])
-                for stage in ['raw','chunk0','chunk2048','chunk4096','chunk6144','combine']:job(d/('job-'+stage),owner)
+                if label=='waterPair':
+                    proof=read(d/'reference-proof.json')
+                    assert proof['hash']==ref['reference'] and proof['means']==read(d/'raw/combine.json')['means']
+                    assert len(proof['inputs'])==4 and all(sha(d/'raw'/f"chunk_{int(a['stage'][5:]):06}_2048.exr")==a['digest'] for a in proof['inputs'])
+                    for stage in ('raw','combine'):job(d/('job-'+stage),owner)
+                else:
+                    for stage in ['raw','chunk0','chunk2048','chunk4096','chunk6144','combine']:job(d/('job-'+stage),owner)
                 seeds=[171,353,7919]
             else:
                 assert key=='volume'
@@ -41,6 +47,10 @@ def gather():
                     loc=f/('neo-'+str(a['seed']))
                     req=job(loc,owner,trees[tag],build(tag,'gpu_bench'))
                     assert req['flags']['NB_WAVEFRONT']==1 and req['flags']['NB_RENDER_CORE']==0
+                    if key=='volume':
+                        log=(loc/'run.log').read_text()
+                        assert req['flags']['NB_DEBUG']==1 and 'metal wf ' in log and 'vol true' in log
+                        assert not any(k in req['flags'] for k in ('NB_CLAMP_INDIRECT','NB_PHYSICS_UNCLAMPED'))
                     j=read(loc/'result.json')
                     assert j['clean'] and j['head']==trees[tag] and j['owner']==owner
                     assert j['row']['device']=='metal' and j['hot']['seed']==a['seed']

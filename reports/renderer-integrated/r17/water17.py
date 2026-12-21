@@ -4,6 +4,7 @@ import numpy as np,subprocess as sp
 label,_,key,*names=sys.argv[1:]
 assert key in ('volume','water')
 if key=='volume':raise ValueError('R16 640 fused fault on two snapshots. No more dispatches.')
+raise SystemExit('Archived. The unbounded ideal guide on the transmission candidate caused a GPU hang. Do not replay this suite.')
 start(label)
 before=l.o
 l.o=r/label
@@ -49,11 +50,16 @@ def water(l):
         assert r['device']=='metal' and r['seed']==r['transport']['seed']==seed and len(r['gpus'])==1 and 'Apple M4 Pro' in r['gpus'][0]
         l.write(r,dest/(stage+'.json'))
         return r
+    if label=='waterPair':
+        from water_reference import archive
+        cached=archive(src,f/'raw')
+        redone=cy('combine')
+        assert redone['means']==cached['means'] and l.digest(f/'raw/linear.npy')==cached['hash']
     c=cy('raw')
     assert c['spp']==8192 and min(c['ms'])>0 and not c['adaptive'] and c['denoiser']=='none'
     l.log('water','cycles',c['warm_ms'])
     flags=dict(NB_WAVEFRONT=1,NB_CORE_DIFFUSE=0,NB_RENDER_CORE=0,NB_CORE_TRACE=0,NB_ADAPTIVE=.005,NB_OIDN_PREFILTER='accurate',NB_DEBUG=1,RAYON_NUM_THREADS=5)
-    for stage in ['chunk0','chunk2048','chunk4096','chunk6144','combine']:
+    for stage in [] if label=='waterPair' else ['chunk0','chunk2048','chunk4096','chunk6144','combine']:
         l.require_budget(20)
         cy(stage)
     ref=l.load(f/'raw/linear.npy')

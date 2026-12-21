@@ -2,7 +2,7 @@
 from r1common import *
 import subprocess as sp,re,tempfile,atexit
 label,_,part=sys.argv[1:]
-assert part in ("cargo","drain","cpu")
+assert part in ("cargo","drain","cpu","cpuComplete")
 space()
 start(label)
 here=ram/'auxR1/src'
@@ -16,6 +16,32 @@ tmp.mkdir(mode=0o700,exist_ok=False)
 atexit.register(shutil.rmtree,tmp)
 assert len(str(tmp)+'/nbd-unit-absent-99999/sock/ffffffffffffffff.sock')<104
 env=dict(os.environ,CARGO_TARGET_DIR=str(ram/'r1build'),CARGO_PROFILE_RELEASE_LTO='false',CARGO_PROFILE_RELEASE_CODEGEN_UNITS='8',TMPDIR=str(tmp),RAYON_NUM_THREADS='4')
+def bridge_child(pid,cargo):
+    # The bridge gives its Blender daemon a new process group. Verify the
+    # explicit test-only socket, its owner process, and the full parent chain.
+    cmd=sp.check_output(['ps','-ww','-p',str(pid),'-o','ppid=,command='],text=True).split(None,1)
+    if len(cmd)!=2 or not cmd[0].isdigit():return False
+    parent=cmd[0]
+    if not re.search(r'--socket /tmp/nb_bridge_test_'+parent+r'_\d+/test_daemon\.sock(?:\s|$)',cmd[1]):return False
+    info=sp.check_output(['ps','-ww','-p',parent,'-o','ppid=,comm='],text=True).split(None,1)
+    if len(info)!=2:return False
+    if int(info[0])!=cargo or not info[1].startswith(str(ram/'r1build/release/deps/neoblender_bridge-')):return False
+    l.log('verified bridge test child',pid,parent,cargo)
+    return True
+def cloned_daemon(pid,cargo):
+    # The CLI isolation test launches a daemon in its own session. Accept only
+    # the byte-identical copy in THIS ticket’s private directory and its live owner.
+    exe=Path(sp.check_output(['ps','-ww','-p',str(pid),'-o','comm='],text=True).strip())
+    if not exe.is_absolute() or exe.name!='neoblender-copy' or exe.is_symlink():return False
+    m=re.fullmatch('nbd-builds-([0-9]+)',exe.parent.name)
+    if not m or exe.resolve().parent.parent!=tmp.resolve():return False
+    owner=m.group(1)
+    if os.getsid(int(owner))!=cargo:return False
+    parent=sp.check_output(['ps','-ww','-p',owner,'-o','ppid=,comm='],text=True).split(None,1)
+    if len(parent)!=2 or int(parent[0])!=cargo or not parent[1].startswith(str(ram/'r1build/release/deps/daemon-')):return False
+    if l.digest(exe)!=l.digest(ram/'r1build/release/neoblender'):return False
+    l.log('verified CLI test executable',pid,owner,cargo)
+    return True
 def test(label,cmd,sec):
     path=r/'qa'/('r1-'+label+'.log')
     assert l.timeleft()>sec+4 and not path.exists()
@@ -35,7 +61,14 @@ def test(label,cmd,sec):
                     other=[]
                     for pid,exe in l.api.quiet.competing(sub):
                         try:
-                            if os.getpgid(int(pid))==sub.pid:continue
+                            # Test daemons call process_group(0), retaining our new POSIX session.
+                            if os.getsid(int(pid))==sub.pid:
+                                if exe=='Blender':
+                                    parent=sp.check_output(['ps','-ww','-p',pid,'-o','ppid='],text=True).strip()
+                                    l.log('owned nested Blender',pid,'ppid',parent,'session',sub.pid,'pgid',os.getpgid(int(pid)))
+                                continue
+                            if exe=='neoblender-copy' and cloned_daemon(pid,sub.pid):continue
+                            if exe=='Blender' and bridge_child(pid,sub.pid):continue
                             if exe=='neoblender' and sp.check_output(['ps','-p',pid,'-o','comm='],text=True).strip()==str(ram/'r1build/release/neoblender'):continue
                         except (ProcessLookupError,sp.CalledProcessError):continue
                         other.append((pid,exe))
@@ -66,8 +99,20 @@ if part=='cpu':
     here.mkdir()
     sp.run(['tar','-x','-C',here],input=git('archive',compiled,'Cargo.toml','Cargo.lock','crates','bench','examples','profiles','interop','blender_bridge','neoblender_bridge','docs','README.md','SKILL.md','grammar'),check=True)
     l.write(dict(parent=l.head,tree=compiled,patch=l.digest(patch)),r/'r1cpu.json')
-if part in ('cargo','cpu'):
-    whole,status=test('short-workspace' if part=='cargo' else 'cpu-workspace',base+['--workspace','--no-fail-fast','--','--test-threads=1'],210)
+if part=='cpuComplete':
+    from hashlib import sha1
+    info=l.read(r/'r1cpu.json')
+    assert info['parent']==l.head
+    here=ram/'r1cpu'
+    for item in ('llms.txt','README.zh-CN.md'):
+        assert not (here/item).exists()
+        (here/item).write_bytes(sp.check_output(['git','show',info['tree']+':'+item]))
+    for pair in sp.check_output(['git','ls-tree','-r',info['tree'],'--','crates','llms.txt','README.md','README.zh-CN.md','SKILL.md','Cargo.toml','Cargo.lock']).decode().splitlines():
+        metadata,item=pair.split('\t',1)
+        blob=(here/item).read_bytes()
+        assert sha1(b'blob '+str(len(blob)).encode()+b'\0'+blob).hexdigest()==metadata.split()[-1]
+if part in ('cargo','cpu','cpuComplete'):
+    whole,status=test({'cargo':'clean-workspace','cpu':'cpu-workspace','cpuComplete':'cpu-complete'}[part],base+['--workspace','--no-fail-fast','--','--test-threads=1'],210)
     assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in whole
     raise SystemExit(status)
 tiny,res=test('drain',base+['-p','neoblender-render','--lib','core_metal_bounded_guide_drains_and_never_replays','--','--ignored','--test-threads=1'],100)

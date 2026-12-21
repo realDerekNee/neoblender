@@ -29,6 +29,6 @@ for d in ('cpuQ','cpuAux','metalQ'):
 assert len(proof)==40
 table(proof,r/'physics17.csv')
 print('physics',len(proof),sum(z['count'] for z in proof))
-for key in ('workspace','python-recheck','render-cpucheck','metal-correctness','workspace-cpucheck','huge-native-host'):
+for key in ('r1-clean-workspace','r1-cpu-workspace','r1-cpu-complete','r1-drain','r1-python','workspace','python-recheck','render-cpucheck','metal-correctness','workspace-cpucheck','huge-native-host'):
     for a in rows:
         if a['name']==key:print(key,a['rust'],a['python'],a['error'][:80])

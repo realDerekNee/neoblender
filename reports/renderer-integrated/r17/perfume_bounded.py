@@ -14,7 +14,7 @@ for lvl in ('api','shader'):
         assert len({t['digest'] for t in trial})==1
 assert 'guideDrain' in good.values()
 assert all((r/'qa'/('r1-'+x+'.ok')).exists() for x in ('drain','python'))
-assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in (r/'qa/r1-workspace.log').read_text()
+assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in (r/'qa/r1-clean-workspace.log').read_text()
 pick('auxR1')
 assert all(t['tree']==l.head and t['program']==l.digest(l.binary) for t in evidence if t['stage']=='auxR1')
 guard=(ram/'auxR1/src/crates/neoblender-render/src/metal_pt.rs').read_text()
