@@ -32,7 +32,12 @@ class Integration(unittest.TestCase):
         self.assertIn("P.strand_colors_start - 1u", metal)
         self.assertIn("FC_FOG_MODE [[function_constant(18)]]", metal)
         self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
-        self.assertIn("WF_VARIANTS * 4", host)
+        # Each shade group now owns 6 scene bits, 2 transport bits and 2
+        # independent fog bits. The packed library has its own slot array.
+        self.assertIn("const WF_VARIANTS: usize = WF_GROUPS << 10;", host)
+        self.assertIn("((shade.cache_group() << 2) | fog_mode as usize) << 2", host)
+        self.assertIn("((mesh_volume as usize) << 1) | transport as usize) << 6", host)
+        self.assertRegex(host, r"self\.wf_packed\s*\.get_or_init\(\|\| \(0\.\.\(3 << 10\)\)")
 
     def test_material_features_preserve_all_ray_visibility_masks(self):
         for name, bit in (("MATERIAL_TINTED_GLOSS", 29), ("MATERIAL_NOISE_BUMP", 30),
