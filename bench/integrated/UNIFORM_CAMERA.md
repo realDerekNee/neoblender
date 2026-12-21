@@ -125,14 +125,20 @@ existing boxes and resolve ties in row-major order. The coordinates are
 frozen across devices. Earlier measurements of the fourth crop are
 retrospective checks.
 
-## Edge retention (R4)
+## Edge retention (R22 paired calibration)
 
 For every box and seed, take adjacent signed RGB8 differences horizontally
 and vertically, entirely inside the box. Let R denote the reference
 difference vector, N the candidate, and C the same-ticket Cycles frame.
-Report both dot(N,R)/dot(R,R) and dot(C,R)/dot(R,R). Require
-10 dot(N,R) >= 9 dot(R,R) using the integer sums, in addition to the
-squared-error gate. Do not divide by Cycles or clip negative gradients.
+Report both dot(N,R)/dot(R,R) and dot(C,R)/dot(R,R). Require candidate
+RMSE no higher than paired Cycles. Independently, require at least one
+of these exact conditions on the signed integer sums for each box and seed.
+
+* 50 (dot(C,R) - dot(N,R)) <= dot(R,R)
+* 10 dot(N,R) >= 9 dot(R,R)
+
+The first permits two percentage points below paired Cycles. The second
+accepts at least 90% of reference energy projection. Do not divide by Cycles or clip negative gradients.
 A zero reference energy has no measurable edges. Report null for both
 projections and the sharpness test, retain the squared error, and withhold
 a pass for that box. Timed pixels, coordinates and image transforms stay

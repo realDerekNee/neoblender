@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from plan import HUGE, ROOT, check, independent, write
+from plan import HUGE, ROOT, check, digest, independent, write
 
 sys.path.append(str(HUGE))
 from studio_queue import turn
@@ -173,6 +173,8 @@ class Queue:
                 elif rec["valid"]:
                     self.streak = 0
             rec["device_streak"] = self.streak
+            rec["files"] = {p.name:digest(p) for p in path.iterdir()
+                            if p.is_file() and p.suffix in (".json",".log")}
             write(path / "lease.json", rec)
             if self.streak >= 2 or "diagnostic_error" in rec:
                 raise StopDevice(f"Stop all GPU work, see {path}/lease.json")

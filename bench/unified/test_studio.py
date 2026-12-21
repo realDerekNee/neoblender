@@ -130,6 +130,53 @@ class Studio(unittest.TestCase):
         self.assertFalse(z["all_won"])
         self.assertTrue(all("geomean" not in r for r in z["groups"].values()))
 
+    def test_layered_and_plain_arms_use_uniform_receipts(self):
+        from test_paired_instance import PairedFrameTests
+        fixture=PairedFrameTests()
+        fixture.setUp()
+        control,post=fixture.control,fixture.post
+        post["layer_samples"]["main"]=post["layer_traces"]["main"]["spp"]=plan.CAMERA_CAP
+        for trace in post["layer_traces"].values():
+            hist=[0]*(trace["spp"]+1)
+            hist[4]=hist[8]=320*90
+            receipt=dict(min=4,max=8,mean=6,histogram=hist)
+            trace.update(denoiser="metal_oidn",denoise_ms=[5,2,2],denoise_guides=True,noisy_guides=True,
+                         sample_group=2,shared_filter=False,reconstructed_guides=True,
+                         adaptive=dict(filter="inverse_cdf",detail="sample_confidence",
+                                       target=plan.NOISE_TARGET,tile=8,pilot=4,frames=[receipt]*3))
+        job=next(x for x in self.suite["development"] if x["backend"]=="instance")
+        ctx=engine.Frame(job,0,self.tmp,self.tmp,None,None,self.tmp)
+        ctx.layers={"main":"a","edge":"b"}
+        ctx.transport=control["transport"]
+        ctx.transport["use_denoising"]=False
+        ctx.w=320
+        post["rows"][-1]["sha"]="abc"
+        def bg(ticket,tag,script,opts,hook):
+            self.assertEqual(opts["spp"],48)
+            self.assertTrue(all(opts[x] for x in ("guides","live_shared","denoise","uniform")))
+            self.assertEqual(bool(hook),ctx.transport["compositor"])
+            self.assertEqual(script.name,"composite.py" if hook else "plain_output.py")
+            return post
+        ctx.bg=bg
+        _,sha,times,means=ctx.instanced(None,7,control)
+        self.assertEqual((sha,times,sorted(means)),("abc",[30,8,4],["edge","main"]))
+        ctx.transport["compositor"]=False
+        ctx.transport["layers"]=[["main",True,0]]
+        ctx.layers={"main":"a"}
+        post["trace"]=post["layer_traces"]["main"]
+        self.assertEqual(ctx.instanced(None,7,control)[3],{"Combined":[6,6,6]})
+
+    def test_holdout_metadata_order_and_calibration(self):
+        self.assertEqual([job["title"] for job in self.suite["holdout"]],
+                         ["Gaku","Red Autumn Forest","White Lands","Overgrown"])
+        from detail_gate import edge_pass
+        from fractions import Fraction
+        for e in (1,50,100,2**45+103):
+            for c in (-1,e//2,e,2*e):
+                for n in (c-e//50,c-e//50-1,e*9//10,e*9//10+1):
+                    self.assertEqual(edge_pass(n,c,e),Fraction(n,e)>=min(Fraction(9,10),Fraction(c,e)-Fraction(1,50)))
+        self.assertIsNone(edge_pass(0,0,0))
+
     def test_synthetic_native_pair_and_replay(self):
         src=self.tmp/"test.nb"
         src.write_text("offline fixture")
@@ -177,6 +224,12 @@ class Studio(unittest.TestCase):
         self.assertFalse(list((self.tmp/".scratch").iterdir()))
         with self.assertRaises(ValueError):
             quality.result(job,self.tmp,"other")
+        ref=base/"000"/"reference.json"
+        content=ref.read_bytes()
+        ref.write_bytes(content+b" ")
+        with self.assertRaisesRegex(ValueError,"changed score evidence"):
+            quality.result(job,self.tmp,plan.checksum(runid))
+        ref.write_bytes(content)
         p=base/"000"/"seed-85.json"
         row=plan.data(p)
         row["fresh"]=False

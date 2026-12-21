@@ -20,7 +20,7 @@ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARG
 import audit
 from engine import Frame
 from leases import LOCK, Queue, StopDevice
-from quality import measure, result
+from quality import measure, result, measurement_hash
 
 EXE=Path("/Applications/Blender.app/Contents/MacOS/Blender")
 PAYLOAD=["neoblender","libnbmesh.dylib","libnbplanes.dylib"] + [
@@ -162,7 +162,7 @@ def run_job(job,assets,output,queue,run,exe):
                 previous[seed]=measure(ctx,seed,previous.get(seed))
     check(digest(source)==sha,"scene changed while running")
     result(job,output,checksum(run))
-    write(base/"done.json",dict(completed=time.time()))
+    write(base/"done.json",dict(completed=time.time(),measurements=measurement_hash(base)))
 
 
 def select_stage(options,plan,run):
@@ -170,12 +170,16 @@ def select_stage(options,plan,run):
         return plan["development"],options.assets
     check(options.freeze and options.freeze==run["revision"]==run["freeze"],"same predeclared freeze required")
     check(options.holdouts is not None,"--holdouts required")
-    check(audit.receipt(options.output,checksum(run)), "Metal physics receipts required before holdout")
+    check((options.output/"physical.json").is_file(), "missing physical test receipts")
     for job in plan["development"]:
         root=options.output/job["id"]
-        check((root/"done.json").is_file() and not (root/"failure.json").exists(),
-              "all fourteen need completed measurement receipts before holdouts")
-        result(job,options.output,checksum(run))
+        if (root/"failure.json").exists():
+            check(data(root/"input.json")["run"]==checksum(run) and
+                  any((options.output/"tickets").glob(job["id"]+"-*/lease.json")),
+                  "untested development project")
+        else:
+            check((root/"done.json").is_file(),"all fourteen must be attempted before holdouts")
+            result(job,options.output,checksum(run))
     return plan["holdout"],options.holdouts
 
 

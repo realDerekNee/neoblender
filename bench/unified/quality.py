@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from plan import check, checksum, data, digest, write
-from detail_gate import sharpness
+from detail_gate import sharpness, edge_pass
 from equal_noise import score, passes
 from paired_instance import warm
 
@@ -89,7 +89,7 @@ def qualifies(row,motion):
         return False
     for box in row["crops"]:
         n,c,e=box["neo_dot"],box["cycles_dot"],box["reference_dot"]
-        if (e<=0 or (50*(c-n)>e and 10*n<9*e) or box["neo_sse"]>box["cycles_sse"]):
+        if edge_pass(n,c,e) is not True or box["neo_sse"]>box["cycles_sse"]:
             return False
     if motion:
         m=row["temporal"]["errors"]
@@ -104,6 +104,8 @@ def inspect_ticket(out, name, pair=False):
     x=data(root/"lease.json")
     check(x["ticket"]==name and x["valid"] and 0<x["held"]<570 and not x["events"] and
           not x["competitors"] and not x["device"] and x["commands"],"bad lease "+name)
+    for fname,expected in x["files"].items():
+        check(digest(root/fname)==expected,"changed ticket evidence "+name)
     if pair:
         names=[c["log"] for c in x["commands"]]
         check(names in (["cycles.log","native.log"],["cycles.log","post.log"]),"unpaired timings")
@@ -113,10 +115,16 @@ def inspect_ticket(out, name, pair=False):
               and cmd["flags"].get("HB_STILL_EXACT_GUIDES")=="0","bad command, clock or reuse")
 
 
+def measurement_hash(folder):
+    return checksum({str(p.relative_to(folder)):digest(p) for p in sorted(folder.glob("[0-9][0-9][0-9]/*.json"))})
+
+
 def result(job,out,identity):
     folder=out/job["id"]
     binding=data(folder/"input.json")
     check(binding["run"]==identity and binding["job"]==checksum(job),"mixed build or input")
+    if (folder/"done.json").exists():
+        check(data(folder/"done.json")["measurements"]==measurement_hash(folder),"changed score evidence")
     frames=job["frames"]
     rows=[]
     boxes=None
@@ -139,6 +147,7 @@ def result(job,out,identity):
                   row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
                   "unbound pair")
             inspect_ticket(out,key,True)
+            check(row["linear"]==passes(row["neo"],row["cycles"]),"linear gate changed")
             inspect_ticket(out,key+"-display")
             for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:
                 check(digest(here/f)==row["display"][f],"changed evidence")
