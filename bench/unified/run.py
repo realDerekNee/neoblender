@@ -187,6 +187,9 @@ def execute(options,plan,revision,assets,binaries):
     out=options.output
     check(options.freeze is None or options.freeze==revision,"freeze id mismatch")
     check(options.action=="suite" or (out/"run.json").is_file(),"missing development run")
+    # The upstream instance receipt checker reads this option in the parent.
+    # Bind it to the same policy as its sanitized child environment.
+    os.environ["NB_INSTANCED_DETAIL"]="0"
     machine=studio_info(options.blender)
     binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
                  studio=machine,flags=FRESH,camera=[CAMERA_CAP,NOISE_TARGET])

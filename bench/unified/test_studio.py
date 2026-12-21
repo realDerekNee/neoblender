@@ -28,12 +28,16 @@ class Studio(unittest.TestCase):
     def test_override_by_either_name_denied(self):
         with patch.dict(os.environ,{"NB_STILL_EXACT_GUIDES":"1","HB_STILL_EXACT_GUIDES":"1",
                                     "NB_INSTANCED_NOISE":"0.635","NB_STILL_SPECIALIZE":"1",
-                                    "NB_STILL_SIMPLE_DIFFUSE":"1"}):
+                                    "NB_STILL_SIMPLE_DIFFUSE":"1","NB_STILL_GUIDED_CHROMA":"1",
+                                    "NB_STILL_BUMP_VISIBILITY":"1","NB_STILL_NESTED_FACES":"1",
+                                    "NB_INSTANCED_DETAIL":"1"}):
             env=engine.flags(self.tmp)
             plan.independent(env)
             self.assertNotIn("NB_INSTANCED_NOISE",env)
             self.assertNotIn("NB_STILL_SPECIALIZE",env)
-            self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"0")
+            for key in ("NB_STILL_SIMPLE_DIFFUSE","NB_STILL_GUIDED_CHROMA",
+                        "NB_STILL_BUMP_VISIBILITY","NB_STILL_NESTED_FACES","NB_INSTANCED_DETAIL"):
+                self.assertEqual(env[key],"0")
             for k in plan.FRESH:
                 with self.assertRaises(ValueError):
                     plan.independent({**env,k:"1"})

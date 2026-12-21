@@ -24,6 +24,8 @@ def flags(scratch):
     return dict(base, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
                 NB_CLAMP_INDIRECT="1", NB_PHYSICS_REFERENCE="0", INTEGRATED_FOOTPRINT="1",
                 NB_STILL_OPAQUE_LOBES="1", NB_STILL_LOBE_LIMIT="1", NB_STILL_SIMPLE_DIFFUSE="0",
+                NB_STILL_NESTED_FACES="0", NB_STILL_BUMP_VISIBILITY="0", NB_STILL_GUIDED_CHROMA="0",
+                NB_INSTANCED_DETAIL="0",
                 NB_GUIDE_BOUNDED="1", NB_GUIDE_COMPACT="4", NB_OIDN_PREFILTER="accurate",
                 TMPDIR=str(scratch))
 
@@ -184,6 +186,11 @@ class Frame:
                           out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
         check_pair(control,post,cap,seed,guides,guides,True)
         traces=post["layer_traces"] if active else {"Combined":post["trace"]}
+        # A separate R5 glass diagnostic can report a different reconstruction.
+        # Never accept that binary as the standard unified run.
+        check(all(not tr.get("optical_tree") and not tr.get("optical_reconstruction")
+                  and tr["adaptive"]["detail"]=="sample_confidence" for tr in traces.values()),
+              "isolated diagnostic in the unified run")
         means={k:[fr["mean"] for fr in tr["adaptive"]["frames"]] for k,tr in traces.items()}
         timings=[r["ms"] for r in post["rows"]]
         return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means
