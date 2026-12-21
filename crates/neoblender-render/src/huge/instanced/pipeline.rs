@@ -110,7 +110,7 @@ impl Generator<'_> {
             && !(separate_channels && shadows.ray_dependent != 0);
         let deferred = deferred && !surface_wave;
         let wave = surface_wave
-            || (!profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && within_budget);
+            || (!profile && shadows.scattering && (1.0..=12.).contains(&depth) && depth.fract() == 0. && within_budget);
 
         // The gather is independent of the continuation and shadow queues.
         // Harris fits a 3x3 stencil. For a Gaussian the UI width is
@@ -139,6 +139,7 @@ impl Generator<'_> {
             u8::from(wave),
             features.defines()
         );
+        let debug = format!("{debug}#define NB_MIXED_BOUNDARY {}\n", u8::from(features.mixed));
         let debug = format!("{debug}#define NB_NODE_QUERIES {}\n", u8::from(features.queries));
         let reference = crate::pathtracer::physics_reference();
         let unclamped = crate::pathtracer::physics_unclamped();

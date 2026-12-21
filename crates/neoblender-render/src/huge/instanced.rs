@@ -170,6 +170,17 @@ struct Counts {
 }
 type Device = ProtocolObject<dyn MTLDevice>;
 
+// These operators are functions of other registers only. Any operation
+// consulting a position, texture, time or ray must keep spatial integration.
+fn homogeneous(m: &Value) -> bool {
+    m["node_graph"]["ops"].as_array().is_some_and(|ops| {
+        !ops.is_empty()
+            && ops
+                .iter()
+                .all(|op| matches!(op[0].as_str(), Some("constant" | "math" | "vector" | "scalar")))
+    })
+}
+
 fn read_stream(d: &Device, dir: &Path, name: &str, count: u32, stride: u32) -> Result<Buffer> {
     let n = count as usize * stride as usize;
     if n > 3 << 30 {
@@ -759,6 +770,30 @@ fn render_inner<'scope>(
         {
             return Err("invalid geometry span".into());
         }
+        // Hair uses the last lane for root UVs. A solid triangle can
+        // instead reference the interior shader on the same physical hit.
+        let mut extra = u32::from(spec.materials[s.mat]["channels"][0][0] == "uv");
+        let mut flags = flags;
+        if let Some(id) = spec.materials[s.mat].get("medium_index") {
+            let id = id
+                .as_u64()
+                .filter(|&i| i < spec.materials.len() as u64)
+                .ok_or("bad interior")? as usize;
+            let (start, domain, attr) = offsets[id];
+            if stride != 0
+                || flags & 2 != 0
+                || domain & 2 == 0
+                || attr != 0
+                || domain & 128 != 0
+                || !spec.materials[id]["channels"].as_array().is_some_and(Vec::is_empty)
+            {
+                return Err("invalid interior shader".into());
+            }
+            flags |= 256 | (u32::from(homogeneous(&spec.materials[id])) << 9);
+            extra = u32::try_from(start).map_err(|_| "interior offset")?;
+        } else if flags & 2 != 0 && homogeneous(&spec.materials[s.mat]) {
+            flags |= 512;
+        }
         meta.push([
             s.base,
             s.count,
@@ -767,7 +802,7 @@ fn render_inner<'scope>(
             offset as u32,
             flags,
             index.len() as u32,
-            u32::from(spec.materials[s.mat]["channels"][0][0] == "uv"),
+            extra,
         ]);
         if stride > 0 {
             if index.len() as u64 + (stride - 3) * count > 44000000 {
@@ -1465,6 +1500,17 @@ fn render_inner<'scope>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn homogeneous_extinction_requires_position_independent_operands() {
+        let mut graph = json!({"node_graph":{"ops":[["constant"],["vector"],["math"]]}});
+        assert!(homogeneous(&graph));
+        for name in ["generated", "image", "path", "noise", "occlusion"] {
+            graph["node_graph"]["ops"][0][0] = json!(name);
+            assert!(!homogeneous(&graph));
+        }
+        assert!(!homogeneous(&json!({})));
+    }
 
     #[test]
     fn batching_respects_the_sampling_budget_and_working_set() {

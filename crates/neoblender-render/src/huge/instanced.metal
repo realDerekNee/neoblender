@@ -3,7 +3,9 @@
 using SceneAS=instance_acceleration_structure;
 using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
 struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
-struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootUV;};
+// Last lane is a root UV flag for curves, or the linked interior program
+// offset for triangles with a combined surface/volume boundary.
+struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootOrVolume;};
 struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,objectID;};
 struct Corner{packed_float3 p,n;float2 uv;};
 struct LampData{float4 center,x,y,z,power,weights;};
@@ -142,7 +144,7 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         q.b=cross(q.n,tangent);q.t=tangent;
         float4 root=b.roots[2u*(mesh.channel+strand)];
         q.uv=root.xy;
-        q.strandColor=mesh.rootUV?float4(root.xy,0,1):b.roots[2u*(mesh.channel+strand)+1u];
+        q.strandColor=mesh.rootOrVolume?float4(root.xy,0,1):b.roots[2u*(mesh.channel+strand)+1u];
         // Hair Info Random uses the two-word Jenkins hash of (ordinal, 0).
         // Subtract four from all lanes to reuse the three-word initializer.
         // Old exports use a nonnegative per-system particle index.
@@ -238,10 +240,10 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
     MediumSpan result={};result.T=1;
     ProjectPlacement place=b.places[id];
     ProjectMesh shell=b.mesh[uint(place.mesh)];
-    device const float4 *g=b.programs+shell.program;
+    device const float4 *g=b.programs+((shell.flags&256u)?shell.rootOrVolume:shell.program);
     float3x3 inv=transpose(covectors(float3x3(float3(place.x),float3(place.y),float3(place.z))));
     float3 scale=abs((inv*dir)*g[4].xyz);
-    uint n=uint(clamp(ceil(maxc(scale)*dist*64.f),1.f,128.f));
+    uint n=(shell.flags&512u)?1u:uint(clamp(ceil(maxc(scale)*dist*64.f),1.f,128.f));
     float step=dist/float(n);
     float4 regs[NB_PROJECT_REGS];
     float3 depth=0.f;
@@ -357,6 +359,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
 #endif
         auto q=project_point(b,hit,r,info,window);
         device const float4 *g=b.programs+mesh.program;
+        if(mesh.flags&256u)medium=q.back?0xffffffffu:hit.instance_id;
         if(mesh.flags&16u)vis*=shadow_graph(g,q);
 #if NB_SHADOW_VM || NB_SCATTERING
         else{
@@ -723,10 +726,10 @@ inline float2 pupil(float2 u,float4 controls){
     float2 start=float2(cos(a),sin(a)),stop=float2(cos(a+angle),sin(a+angle));
     return mix(start,stop,fract(t))*sqrt(u.y);
 }
-inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,float2 film){
+inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,float2 film,uint medium){
     if(!light.shadow)return float3(1);
     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
-    return transmit_scene(as,b,shadow,film,0xffffffffu);
+    return transmit_scene(as,b,shadow,film,medium);
 }
 #if NB_FOOTPRINT
 // Inverse CDF and relative left/right filter weights at this camera sample.
@@ -1347,6 +1350,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             continue;
         }
         float3 p=q.p,ng=q.ng,n=q.n;
+        // Reflecting leaves the current medium unchanged. Crossing updates
+        // the volume on the same intersection, independent of ray offsets.
+        uint across=medium;
+        float3 acrossGlow=glow;
+#if NB_MIXED_BOUNDARY
+        if(mesh.flags&256u){
+            across=q.back?0xffffffffu:h.instance_id;
+            float4 interior[NB_PROJECT_REGS];
+            device const float4 *inner=node_eval(programs+mesh.rootOrVolume,q,interior);
+            float3 add=interior[uint(inner[6].w)].xyz*interior[uint(inner[7].x)].x;
+            acrossGlow=max(0.f,glow+(q.back?-add:add));
+        }
+#endif
         float4 tr=0.f;
         if(mesh.flags&1u)tr=transparency(g,leaf,regs);
 #if NB_CAMERA_PASSES
@@ -1366,6 +1382,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             if(random_f(seed)<prob){
                 if(++info.transparent>uint(cam[7].x))break;
                 tp*=tr.xyz/prob;
+                medium=across;glow=acrossGlow;
                 r=ray(surface_offset(p,ng,r.direction),r.direction,0.f,INFINITY);
                 continue;
             }
@@ -1430,7 +1447,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     if(maxc(light.le)>0.f){
                         float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
                         float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
-                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window),limit);
+                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
                     }
                 }
                 float4 sample_disk=next4(stream,net);
@@ -1511,7 +1528,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 if(limit==0.f)test=clamp(128.f*maxc(energy),.03125f,1.f);
 #endif
                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
-                    float3 vis=visibility(as,b,p,ng,lamp,window);
+                    float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium);
                     L+=clipped(energy*vis,limit)/test;
                 }
 #endif
@@ -1569,6 +1586,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             if(random_f(seed)>=survive)break;
             tp/=survive;
         }
+        if(dot(ng,wo)<0.f){medium=across;glow=acrossGlow;}
         r=ray(surface_offset(p,ng,wo),wo,0.f,INFINITY);
     }
     if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
