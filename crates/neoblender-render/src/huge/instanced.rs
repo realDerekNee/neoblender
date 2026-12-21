@@ -1120,6 +1120,9 @@ fn render_inner<'scope>(
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
     let rows = if wave {
         wave_rows(w, h, group, shadows.scattering || features.queries)
+    } else if !profile && !split {
+        // One ray may run the entire path in a single kernel invocation.
+        (65_536u32 / w / group).clamp(1, h)
     } else {
         h
     };
@@ -1295,7 +1298,7 @@ fn render_inner<'scope>(
             for command in 0..bands + u32::from(deferred) {
                 let phase = usize::from(command == bands);
                 let first_row = if phase == 0 { command * rows } else { 0 };
-                let height = rows.min(h - first_row);
+                let height = if phase == 0 { rows.min(h - first_row) } else { h };
                 let last = command + 1 == bands + u32::from(deferred);
                 if let Some((active, ..)) = &continuations {
                     unsafe {
@@ -1314,7 +1317,7 @@ fn render_inner<'scope>(
                         Ok(())
                     };
                     for stage in 0..if phase == 0 { stages } else { 1 } {
-                        let offset = if wave { first_row } else { mode };
+                        let offset = if profile { mode } else { first_row };
                         let params = [w, h, sample, spp, seed, nlights, offset, stage as u32];
                         if stage > 0 {
                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
