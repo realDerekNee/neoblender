@@ -53,16 +53,15 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/images/readme/work-perfume.jpg" alt="石膏台上的玻璃香水瓶，鼠尾草绿的液体、黑色瓶盖，旁边两颗玻璃球投下焦散光斑。"><br><sub><b>香水瓶：玻璃、液体、焦散</b><br>1600×1000, 256 spp · M4 Pro 上 <b>4.1 秒</b></sub></td>
     <td width="50%" align="center"><img src="docs/images/readme/work-product.jpg" alt="面霜罐、磨砂滴管瓶和绿色软管放在石材和石膏台上，一道窗光斜穿画面。"><br><sub><b>护肤品静物：窗光</b><br>1600×1000, 256 spp · M4 Pro 上 <b>5.5 秒</b></sub></td>
-  </tr>
-  <tr>
     <td width="50%" align="center"><img src="docs/images/readme/work-interior.jpg" alt="简约客厅：沙发、落地灯、圆几；低角度的阳光从高窗照进来，在橡木地板和墙上留下光斑。"><br><sub><b>午后阳光的客厅</b><br>1600×1000, 64 spp · M4 Pro 上 <b>1.9 秒</b></sub></td>
-    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="拉丝铝行星齿轮箱，盖子放在一边，太阳轮上一圈黄绿色点缀。"><br><sub><b>行星齿轮箱：拉丝铝</b><br>1600×1000, 64 spp · M4 Pro 上 <b>0.9 秒</b></sub></td>
   </tr>
   <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="拉丝铝行星齿轮箱，盖子放在一边，太阳轮上一圈黄绿色点缀。"><br><sub><b>行星齿轮箱：拉丝铝</b><br>1600×1000, 64 spp · M4 Pro 上 <b>0.9 秒</b></sub></td>
     <td width="50%" align="center"><img src="docs/images/readme/work-robot.jpg" alt="石墨色底座上的白色工业机械臂，伸向一排玻璃块，深色影棚。"><br><sub><b>工业机械臂（IK 与 Blender 一致）</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.4 秒</b></sub></td>
-    <td width="50%" align="center"><img src="docs/images/readme/work-arch.jpg" alt="平屋顶玻璃展亭，木质核心筒，倒映在黄昏天空下的水池里。"><br><sub><b>黄昏的玻璃展亭</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.3 秒</b></sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img width="50%" src="docs/images/readme/work-arch.jpg" alt="平屋顶玻璃展亭，木质核心筒，倒映在黄昏天空下的水池里。"><br><sub><b>黄昏的玻璃展亭</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.3 秒</b></sub></td>
   </tr>
 </table>
 
