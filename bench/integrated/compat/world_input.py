@@ -74,6 +74,6 @@ def prepare(scope, warn):
         m = world.mist_settings if world else None
         exponent = {"LINEAR": 1., "QUADRATIC": 2., "INVERSE_QUADRATIC": .5}
         scope["camera_passes"] = [
-            m.start if m else 0., 1. / max(1.e-8, m.depth) if m else 1.,
+            m.start if m else 0., 1. / m.depth if m and m.depth > 0 else 0.,
             exponent[m.falloff] if m else 1., int("Ambient Occlusion" in passes),
         ]

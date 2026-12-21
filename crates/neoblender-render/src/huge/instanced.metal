@@ -709,9 +709,8 @@ inline float3 clipped(float3 value,float threshold){
     float intensity=avg3(abs(value));
     return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
 }
-// Reuse the renderer-core inverse CDF. The UI width is the support
-// radius of the Blackman-Harris window, e.g. 1.5 covers [-1.5,+1.5].
-inline float bh_offset(device const float *filter,float u){
+// The per-project inverse CDF uses a normalized UI width of 1.5.
+inline float filter_offset_1d(device const float *filter,float u){
     float x=u*1023.f;
     uint i=min(uint(x),1022u);
     return mix(filter[i],filter[i+1],x-float(i))*(1.f/1.5f);
@@ -1107,7 +1106,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
     float2 window=(float2(xy)+.5f+float2(fx.x,fy.x))/float2(film_size);
 #else
-    float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(filter,jitter.x),bh_offset(filter,jitter.y)))/float2(film_size);
+    float2 window=(float2(xy)+.5f+cam[7].w*float2(filter_offset_1d(filter,jitter.x),filter_offset_1d(filter,jitter.y)))/float2(film_size);
 #endif
     window.y=1.f-window.y;
     float2 plane=mix(cam[4].xy,cam[4].zw,window);
@@ -1306,8 +1305,21 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             continue;
         }
         float3 p=q.p,ng=q.ng,n=q.n;
+        float4 tr=0.f;
+        if(mesh.flags&1u)tr=transparency(g,leaf,regs);
+#if NB_CAMERA_PASSES
+        if(camera){
+            // Mist depends on distance, whereas perspective Z is the
+            // projection on the camera axis. Evaluate surface coverage
+            // before roulette so transparent layers contribute exactly once.
+            float3 delta=p-cam[0].xyz;
+            float mist=saturate((length(delta)-cam[12].x)*cam[12].y);
+            mist=cam[12].z==2.f?mist*mist:cam[12].z==.5f?sqrt(mist):mist;
+            sum.skyMist.w-=avg3(tp*saturate(1.f-tr.xyz))*(1.f-mist);
+            if(!sid && sum.emit.w==1.e10f)sum.emit.w=dot(delta,cam[1].xyz);
+        }
+#endif
         if(mesh.flags&1u){
-            float4 tr=transparency(g,leaf,regs);
             float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
             if(random_f(seed)<prob){
                 if(++info.transparent>uint(cam[7].x))break;
@@ -1326,13 +1338,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(camera){
             emission=tp*cl.emission;
 #if NB_CAMERA_PASSES
-            // Only surviving camera paths reach this point. Transparent
-            // traversal and lens jitter therefore match the noisy film.
-            float distance=length(q.p-cam[0].xyz);
-            if(!sid)sum.emit.w=distance;
-            float mist=saturate((distance-cam[12].x)*cam[12].y);
-            mist=cam[12].z==2.f?mist*mist:cam[12].z==.5f?sqrt(mist):mist;
-            sum.skyMist.w-=avg3(tp)*(1.f-mist);
             if(cam[12].w>0.f){
 #else
             if(cam[5].w>0.f){

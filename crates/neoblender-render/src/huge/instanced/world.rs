@@ -27,18 +27,34 @@ fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Resul
     let start = table.len();
     let mut weights = Vec::with_capacity(w * h);
     table.reserve(6 * w * h);
+    for px in bytes.chunks_exact(12) {
+        let channel = |i| f32::from_le_bytes(px[i..i + 4].try_into().unwrap());
+        let [r, g, b] = [channel(0), channel(4), channel(8)];
+        let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.);
+        table.extend([r, g, b, y]);
+    }
+    // Match the bilinear reconstruction, including radiance leaking across
+    // a texel boundary from a small bright source. The integral of the tent
+    // over the central pixel is 3/4, with 1/8 in each neighbour. Applying
+    // solid angle after this separable proposal still gives an exact PDF.
+    let mut horizontal = Vec::with_capacity(w * h);
+    for row in table[start..].chunks_exact(4 * w) {
+        let y = |x: usize| row[4 * x + 3];
+        for x in 0..w {
+            horizontal.push((6. * y(x) + y((x + w - 1) % w) + y((x + 1) % w)) * 0.125);
+        }
+    }
     let mut integral = 0.;
-    for (j, row) in bytes.chunks_exact(12 * w).enumerate() {
-        let theta = PI / h as f64;
+    let theta = PI / h as f64;
+    for j in 0..h {
         let area = TAU / w as f64 * ((j as f64 * theta).cos() - ((j + 1) as f64 * theta).cos());
-        for px in row.chunks_exact(12) {
-            let channel = |i| f32::from_le_bytes(px[i..i + 4].try_into().unwrap());
-            let [r, g, b] = [channel(0), channel(4), channel(8)];
-            let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.) + 1e-6;
-            let weight = area * f64::from(y);
+        for x in 0..w {
+            let y = |row: usize| horizontal[row * w + x];
+            let mass = (6. * y(j) + y(j.saturating_sub(1)) + y((j + 1).min(h - 1))) * 0.125 + 1e-6;
+            let weight = area * f64::from(mass);
             weights.push(weight as f32);
             integral += weight;
-            table.extend([r, g, b, y]);
+            table[start + 4 * (j * w + x) + 3] = mass;
         }
     }
     let power = integral as f32;
@@ -57,6 +73,21 @@ fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bright_source_proposal_wraps_in_longitude_only() {
+        let mut pixels = [0_f32; 48];
+        pixels[..3].fill(1e6);
+        let bytes: Vec<_> = pixels.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut table = Vec::new();
+        distribution(4, 4, &bytes, &mut table).unwrap();
+        let pdf = |x: usize, y: usize| table[4 * (y * 4 + x) + 3];
+        assert!(pdf(0, 0) > pdf(1, 0));
+        assert_eq!(pdf(3, 0), pdf(1, 0));
+        assert!(pdf(3, 1) > 0.001);
+        assert!(pdf(0, 3) < 1e-8);
+        assert_eq!(table[4 * 3], 0.);
+    }
 
     #[test]
     fn alias_mass_matches_spherical_pdf() {

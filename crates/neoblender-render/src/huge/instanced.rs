@@ -104,6 +104,8 @@ struct Spec {
     environment: Option<[u32; 2]>,
     #[serde(default)]
     camera_passes: Option<[f32; 4]>,
+    #[serde(default)]
+    pixel_filter: footprint::Filter,
     lamps: Vec<[[f32; 4]; 6]>,
     #[serde(default)]
     light_tree: bool,
@@ -774,7 +776,7 @@ fn render_inner<'scope>(
     let filter = if reconstruct {
         buf_with(d, &footprint::table(radius))
     } else {
-        buf_with(d, crate::pathtracer::filter_table())
+        buf_with(d, &spec.pixel_filter.inverse())
     }
     .ok_or("pixel filter")?;
     let sobol = buf_with(d, &net).ok_or("Sobol tables")?;
@@ -1384,6 +1386,10 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    report["pixel_filter"] = json!(spec.pixel_filter);
+    report["environment"] = json!(spec.environment);
+    report["camera_passes"] = json!(spec.camera_passes);
+    report["material_queries"] = json!(features.queries);
     if updates.is_some() {
         report["frame_updates"] = Value::Array(frame_updates);
     }
@@ -1536,6 +1542,7 @@ mod tests {
         let mut spec = Spec {
             environment: None,
             camera_passes: None,
+            pixel_filter: Default::default(),
             basis: "catmull_rom".into(),
             width: 16,
             height: 16,

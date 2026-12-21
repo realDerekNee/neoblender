@@ -871,6 +871,7 @@ class Export(bpy.types.RenderEngine):
                     "light_tree": bool(sc.cycles.use_light_tree),
                     "stats": stats,
                     "camera": cam,
+                    "pixel_filter": sc.cycles.pixel_filter_type,
                     "environment": environment,
                     "camera_passes": camera_passes,
                     "view_layer": dg.view_layer.name,
