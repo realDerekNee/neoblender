@@ -1715,14 +1715,59 @@ fn slice_bytes<T>(s: &[T]) -> &[u8] {
 
 /// Hash independent blocks in index order. Light edits still verify the
 /// geometry contents, even if a mutable mesh keeps the same allocation.
-fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u128 {
+fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], parallel: bool) -> u128 {
     use rayon::prelude::*;
     let data = slice_bytes(tris);
-    if !core || data.len() < 1024 * 1024 {
+    if !parallel || data.len() < 1024 * 1024 {
         return fnv1a_128(&[data, classes]);
     }
     let chunks: Vec<u128> = data.par_chunks(256 * 1024).map(|block| fnv1a_128(&[block])).collect();
     fnv1a_128(&[b"geometry-blocks-v1", slice_bytes(&chunks), classes])
+}
+
+// Keep the prepared-still and renderer-core cache domains separate.
+// This is strictly a parallel scan. No caller-provided identity and no
+// previously computed geometry key can replace the current contents.
+fn still_block_key(tris: &[crate::bvh::PackedTri], classes: &[u8]) -> u128 {
+    let key = geometry_key(tris, classes, true);
+    fnv1a_128(&[b"still-geometry-blocks-v1", &key.to_le_bytes()])
+}
+
+#[test]
+fn still_blocks_track_in_place_edits_order_and_material_class() {
+    let tri = crate::bvh::PackedTri {
+        v0: [0.; 3],
+        e1: [1., 0., 0.],
+        e2: [0., 1., 0.],
+        n0: [0., 0., 1.],
+        n1: [0., 0., 1.],
+        n2: [0., 0., 1.],
+        geo_n: [0., 0., 1.],
+        uv0: [0.; 2],
+        uv1: [1., 0.],
+        uv2: [0., 1.],
+        extra_uv: [[0.; 2]; 3],
+        mat_idx: 0,
+        obj_idx: 0,
+    };
+    // Include a partial tail block and a record crossing a block boundary.
+    let mut tris = vec![tri; 8193];
+    let classes = [0, 2];
+    let key = still_block_key(&tris, &classes);
+    assert_ne!(key, geometry_key(&tris, &classes, true));
+    assert_ne!(key, geometry_key(&tris, &classes, false));
+    assert_ne!(key, still_block_key(&tris, &[0, 1]));
+    assert_ne!(key, still_block_key(&tris[1..], &classes));
+    tris.last_mut().unwrap().mat_idx = 1;
+    let last = still_block_key(&tris, &classes);
+    assert_ne!(key, last);
+    let boundary = 256 * 1024 / std::mem::size_of_val(&tri);
+    tris.swap(boundary, 8192);
+    assert_ne!(last, still_block_key(&tris, &classes));
+    tris[boundary] = tri;
+    assert_eq!(key, still_block_key(&tris, &classes));
+    tris[0].v0[0] = 0.01;
+    assert_ne!(key, still_block_key(&tris, &classes));
 }
 
 // Specialize the short selection loop only for small animation light sets.
@@ -4590,6 +4635,16 @@ fn render_attempt(
             let key = geometry_key(tris, &classes, core);
             state.curves.as_ref().map_or(key, |c| c.geometry_key(key))
         }),
+        Some(_)
+            if std::mem::size_of_val(&tris[..]) >= 1024 * 1024
+                && neoblender_ir::envvar::var("STILL_SCENE_BLOCKS").as_deref() == Ok("1") =>
+        {
+            let key = still_block_key(tris, &classes);
+            if dbg {
+                eprintln!("nb: parallel still geometry scan ({} triangles)", tris.len());
+            }
+            key
+        }
         _ => geometry_key(tris, &classes, core),
     };
     let curves = still.as_ref().and_then(|b| b.curves.as_ref());
