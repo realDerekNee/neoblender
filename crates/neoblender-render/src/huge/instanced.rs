@@ -115,6 +115,8 @@ struct Spec {
     pixel_filter: footprint::Filter,
     lamps: Vec<[[f32; 4]; 6]>,
     #[serde(default)]
+    lamp_ranges: Vec<[f32; 4]>,
+    #[serde(default)]
     light_tree: bool,
     materials: Vec<Value>,
     assets: Vec<Shape>,
@@ -604,6 +606,21 @@ fn render_inner<'scope>(
         u8::from(spec.environment.is_some()),
         u8::from(extended_film)
     );
+    let ranged = !spec.lamp_ranges.is_empty();
+    if ranged
+        && (spec.lamp_ranges.len() != spec.lamps.len()
+            || spec
+                .lamp_ranges
+                .iter()
+                .any(|v| !v.iter().all(|x| x.is_finite()) || v[1] < 0.))
+    {
+        return Err("invalid light distance ranges".into());
+    }
+    let debug = if ranged {
+        format!("{debug}#define NB_LAMP_RANGE 1\n")
+    } else {
+        debug
+    };
     let world = world::append(dir, spec.environment, &mut shading)?;
     let c = &spec.stats;
     if spec.basis != "catmull_rom"
@@ -877,7 +894,17 @@ fn render_inner<'scope>(
     if lights.is_empty() {
         lights.push([[0.; 4]; 6]);
     }
-    let lamps = buf_with(d, &lights).ok_or("lamps")?;
+    let lamps = if ranged {
+        let mut rows = Vec::with_capacity(lights.len() * 7);
+        for (lamp, range) in lights.iter().zip(&spec.lamp_ranges) {
+            rows.extend_from_slice(lamp);
+            rows.push(*range);
+        }
+        buf_with(d, &rows)
+    } else {
+        buf_with(d, &lights)
+    }
+    .ok_or("lamps")?;
     let mut camera = spec.camera.to_vec();
     camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     camera.push(world);
@@ -889,9 +916,22 @@ fn render_inner<'scope>(
         .ok_or("film")?;
     let guide_count = (w * h * group) as usize;
     let camera_guides = if with_guides {
+        let storage = if reconstruct {
+            MTLResourceOptions::StorageModePrivate
+        } else {
+            MTLResourceOptions::StorageModeShared
+        };
         Some(
-            d.newBufferWithLength_options(guide_count * 24, MTLResourceOptions::StorageModeShared)
+            d.newBufferWithLength_options(guide_count * 24, storage)
                 .ok_or("camera guide buffer")?,
+        )
+    } else {
+        None
+    };
+    let filtered_guides = if with_guides && reconstruct {
+        Some(
+            d.newBufferWithLength_options((w * h) as usize * 24, MTLResourceOptions::StorageModeShared)
+                .ok_or("reconstructed camera guides")?,
         )
     } else {
         None
@@ -1377,6 +1417,10 @@ fn render_inner<'scope>(
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
+                            if let (Some(raw), Some(out)) = (&camera_guides, &filtered_guides) {
+                                enc.setBuffer_offset_atIndex(Some(raw), 0, 17);
+                                enc.setBuffer_offset_atIndex(Some(out), 0, 18);
+                            }
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
                             MTLSize {
@@ -1492,9 +1536,13 @@ fn render_inner<'scope>(
             let inv = 1.0 / spp as f32;
 
             let aux = if let Some(g) = &camera_guides {
-                // The trace command buffer has completed. One six-float record
-                // per camera lane, written only at stage zero in this frame.
-                let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), guide_count) };
+                // Reconstruction has applied the RGB weights across all lanes.
+                // A direct film keeps one accumulated record per lane instead.
+                let (g, count) = match &filtered_guides {
+                    Some(out) => (out, (w * h) as usize),
+                    None => (g, guide_count),
+                };
+                let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), count) };
                 Some(guides::fold(raw, (w * h) as usize, spp)?)
             } else {
                 None
@@ -1573,9 +1621,11 @@ fn render_inner<'scope>(
         report["denoiser"] = json!("metal_oidn");
         report["denoise_guides"] = json!(with_guides);
         report["noisy_guides"] = json!(noisy_guides);
+        report["reconstructed_guides"] = json!(filtered_guides.is_some());
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
+    report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] > 0.).count());
     report["camera_passes"] = json!(spec.camera_passes);
     report["material_queries"] = json!(features.queries);
     if updates.is_some() {
@@ -1752,6 +1802,7 @@ mod tests {
             border: None,
             camera: [[0.; 4]; 10],
             lamps: vec![],
+            lamp_ranges: vec![],
             light_tree: false,
             materials: vec![m.clone()],
             assets: vec![],

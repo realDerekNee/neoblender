@@ -22,22 +22,30 @@ pub(super) fn append(dir: &Path, size: Option<[u32; 2]>, table: &mut Vec<f32>) -
     // The cosine-weighted BSDF already covers a smooth background.
     // Compete with analytic lights using projected, above-average
     // radiance. Keep support even for a constant non-black map.
+    let projected = projected_power(&table[offset..offset + 4 * count], w as usize, h as usize, power);
+    Ok([offset as f32, w as f32, h as f32, projected])
+}
+
+fn luminance(r: f32, g: f32, b: f32) -> f32 {
+    (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.)
+}
+
+fn projected_power(pixels: &[f32], w: usize, h: usize, power: f32) -> f32 {
+    // Alpha is the joint density in longitude and colatitude, including
+    // the latitude Jacobian. Use RGB for the radiance contrast so the row
+    // solid angle is applied exactly once, even for near-polar emitters.
     let mean = power / std::f32::consts::TAU / 2.;
     let mut excess = 0.;
-    for (j, row) in table[offset..offset + 4 * count]
-        .chunks_exact(4 * w as usize)
-        .enumerate()
-    {
+    for (j, row) in pixels.chunks_exact(4 * w).enumerate() {
         let theta = std::f64::consts::PI / h as f64;
         let area = std::f64::consts::TAU / w as f64 * ((j as f64 * theta).cos() - ((j + 1) as f64 * theta).cos());
         let contrast = row
             .chunks_exact(4)
-            .map(|px| (px[3] * power - mean).max(0.) as f64)
+            .map(|px| (luminance(px[0], px[1], px[2]) - mean).max(0.) as f64)
             .sum::<f64>();
         excess += area * contrast;
     }
-    let projected = 0.25 * (excess as f32).max(1e-4 * power);
-    Ok([offset as f32, w as f32, h as f32, projected])
+    0.25 * (excess as f32).max(1e-4 * power)
 }
 
 fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Result<f32> {
@@ -48,7 +56,7 @@ fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Resul
     for px in bytes.chunks_exact(12) {
         let channel = |i| f32::from_le_bytes(px[i..i + 4].try_into().unwrap());
         let [r, g, b] = [channel(0), channel(4), channel(8)];
-        let y = (0.2126 * r + 0.7152 * g + 0.0722 * b).max(0.);
+        let y = luminance(r, g, b);
         table.extend([r, g, b, y]);
     }
     // Select the centre of a separable tent. Drawing within that tent
@@ -137,6 +145,25 @@ mod tests {
             }
         }
         value
+    }
+
+    #[test]
+    fn projected_sky_contrast_counts_solid_angle_once() {
+        use std::f64::consts::{PI, TAU};
+        let (w, h) = (8_usize, 8_usize);
+        for row in [0, 3, 7] {
+            let mut rgb = vec![0_f32; 3 * w * h];
+            let start = 3 * w * row;
+            rgb[start..start + 3].fill(10.);
+            let bytes: Vec<_> = rgb.into_iter().flat_map(f32::to_le_bytes).collect();
+            let mut table = Vec::new();
+            let power = distribution(w, h, &bytes, &mut table).unwrap();
+            let theta = PI / h as f64;
+            let area = TAU / w as f64 * ((row as f64 * theta).cos() - ((row + 1) as f64 * theta).cos());
+            let expected = 0.25 * area * (10. - f64::from(power) / (4. * PI));
+            let got = projected_power(&table[..w * h * 4], w, h, power);
+            assert!((f64::from(got) - expected).abs() < 1e-6);
+        }
     }
 
     #[test]
