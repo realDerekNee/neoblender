@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+from detail_gate import sharpness
 from paired_instance import check_pair, digest
 from PIL import Image
 
@@ -42,12 +43,14 @@ def compare(spec, target, neo, cycles):
         a, b = (int(np.abs(delta).sum(dtype=np.int64)) for delta in differences)
         u, v = (int(np.square(delta).sum(dtype=np.int64)) for delta in differences)
         count = 3 * w * h
+        edges = sharpness(neo[window], cycles[window], reference)
         rows[name] = {
+            **edges,
             "neo_mae": a / count,
             "cycles_mae": b / count,
             "neo_rmse": math.sqrt(u / count),
             "cycles_rmse": math.sqrt(v / count),
-            "passed": a <= b and u <= v,
+            "passed": a <= b and u <= v and edges["sharpness_pass"] is True,
         }
     if not rows:
         raise ValueError("missing windows")
@@ -61,7 +64,8 @@ def evaluate(spec, pairs):
     results = {}
     for path in pairs:
         score, control, post = (
-            json.loads((path / name).read_text()) for name in ("score.json", "cycles.json", "post.json")
+            json.loads((path / name).read_text())
+            for name in ("score.json", "cycles.json", "post.json")
         )
         seed = score["seed"]
         if seed in results or seed not in spec["seeds"]:
@@ -72,7 +76,9 @@ def evaluate(spec, pairs):
             or not score["uniform"]
         ):
             raise ValueError("different scene, reference or camera policy")
-        check_pair(control, post, score["cap"], seed, denoise=True, guides=True, uniform=True)
+        check_pair(
+            control, post, score["cap"], seed, denoise=True, guides=True, uniform=True
+        )
         if (
             digest(path / "2.rgb") != post["rows"][-1]["sha"]
             or digest(path / f"32-{seed}.rgb") != control["rows"][-1]["rgb_sha256"]
@@ -80,7 +86,11 @@ def evaluate(spec, pairs):
             raise ValueError("timed linear frame changed")
         files = [path / "2.png", path / f"32-{seed}.png"]
         reference = path / "reference-display.png"
-        hashes = {"neo": digest(files[0]), "cycles": digest(files[1]), "reference": digest(reference)}
+        hashes = {
+            "neo": digest(files[0]),
+            "cycles": digest(files[1]),
+            "reference": digest(reference),
+        }
         if score["detail"]["png_sha256"] != hashes:
             raise ValueError("display frames changed after timing")
         target = image(reference, spec)

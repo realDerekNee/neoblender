@@ -47,6 +47,26 @@ def registered(source, size, seed):
     return rects
 
 
+def sharpness(neo, cycles, reference):
+    """Project signed, one-pixel RGB differences onto the same reference edges."""
+    n = c = energy = 0
+    for axis in (0, 1):
+        dn, dc, dr = (np.diff(img.astype(np.int32, copy=False), axis=axis)
+                      for img in (neo, cycles, reference))
+        n += int((dn * dr).sum(dtype=np.int64))
+        c += int((dc * dr).sum(dtype=np.int64))
+        energy += int((dr * dr).sum(dtype=np.int64))
+    # A flat target cannot certify retention. Never award a perfect score for 0/0.
+    return dict(neo_dot=n, cycles_dot=c, reference_dot=energy,
+                neo_projection=n / energy if energy else None,
+                cycles_projection=c / energy if energy else None,
+                sharpness_pass=10 * n >= 9 * energy if energy else None)
+
+
+def projection_label(value):
+    return "n/a" if value is None else f"{100 * value:.2f}%"
+
+
 def compare(source, size, seed, neo, cycles, reference, sheet=None):
     """Score each box separately. Compare integer sums of squares before rounding."""
     rects = registered(source, size, seed)
@@ -64,9 +84,11 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
     for title, xy in rects:
         a, b, ref = [np.asarray(im.crop(xy), np.int32) for im in images]
         n, c = [int(np.square(rgb - ref).sum(dtype=np.int64)) for rgb in (a, b)]
+        edges = sharpness(a, b, ref)
         boxes.append(dict(title=title, xyxy=xy, neo_sse=n, cycles_sse=c,
                           neo_rmse=math.sqrt(n / ref.size), cycles_rmse=math.sqrt(c / ref.size),
-                          passed=n <= c))
+                          rmse_pass=n <= c, **edges,
+                          passed=n <= c and edges["sharpness_pass"] is True))
     if sheet is not None:
         x, y, x1, y1 = rects[0][1]
         w, h = x1 - x, y1 - y
@@ -74,13 +96,15 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
         text = ImageDraw.Draw(result)
         for i, row in enumerate(boxes):
             pos = i * (h + 26)
-            labels = [f"Neo {row['neo_rmse']:.4f}", f"Cycles {row['cycles_rmse']:.4f}",
+            labels = [f"Neo {row['neo_rmse']:.4f}   {projection_label(row['neo_projection'])}",
+                      f"Cycles {row['cycles_rmse']:.4f}   {projection_label(row['cycles_projection'])}",
                       f"Reference    seed {seed}    box {i+1}"]
             for j, (im, label) in enumerate(zip(images, labels)):
                 text.text((j * (w + 4) + 4, pos + 5), label, fill="white")
                 result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
         result.save(sheet)
     return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
+                metric="rgb8-adjacent-projection-v1", min_projection=0.9,
                 plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
 
 
