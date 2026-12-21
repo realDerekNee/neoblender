@@ -66,3 +66,16 @@ Cycles 在原场景增加三个灯组输出，所有灯继续发光。主背光�
 Cycles 同版本源码可对照 [材质闭包的覆盖权重](https://github.com/blender/blender/blob/02f0899d78e3/intern/cycles/kernel/svm/closure.h#L109-L116)和[表面直连光源的先后顺序](https://github.com/blender/blender/blob/02f0899d78e3/intern/cycles/kernel/integrator/shade_surface.h#L865-L886)。[阴影贡献写入](https://github.com/blender/blender/blob/02f0899d78e3/intern/cycles/kernel/film/light_passes.h#L489-L497)使用[三通道绝对值之和](https://github.com/blender/blender/blob/02f0899d78e3/intern/cycles/kernel/film/light_passes.h#L126-L146)，与[设置值乘三](https://github.com/blender/blender/blob/02f0899d78e3/intern/cycles/scene/integrator.cpp#L319-L324)一起决定限制。
 
 对所有表面直接统一放宽上限会把小窗总差推到 +0.006593。再给互补采样的概率同时乘覆盖率，偏差进一步增加。不同光源的互补策略必须同时处理。这两种方案都只用于排查。[各项消融结果](proof/coverage-ci.csv)
+
+## 修复具体补回了哪一段红光
+
+对同一批 Neo CPU 种子，按事件把每条贡献只记在一栏。先分出从表面直连两盏聚光灯的部分，按上游是否已发生过液体散射分开。其他表面直连、所有非表面直连的端点分别归入另外两栏。每种子各栏之和先对回该种子的原图和三个相机分路，再对修后减修前求区间。
+
+| F36 原图 | 已经液体散射、表面直连聚光灯 | 该项配对 95% 区间 | 全部端点的净增量 |
+|---|---:|---:|---:|
+| 12×12，透射 | +0.001209 | [+0.001003, +0.001415] | +0.001218 |
+| 12×12，全部光路 | +0.002730 | [+0.002396, +0.003063] | +0.002806 |
+| 244×124，透射 | +0.001640 | [+0.001248, +0.002032] | +0.001633 |
+| 244×124，全部光路 | +0.003876 | [+0.003512, +0.004240] | +0.003895 |
+
+因此主变化可以定位到已经在液体中散射、随后从表面采聚光灯的路径。大窗透射一行的局部增加超过净增加，另几项合计略减。这里比较的是两版 Neo 同种子估计值，无法据此给 Cycles 的每条内部路径分配误差比例。[逐种子四类端点](proof/trace-effect-seeds.csv) · [配对区间](proof/trace-effect-ci.csv)

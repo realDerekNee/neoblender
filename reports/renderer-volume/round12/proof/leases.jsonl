@@ -1,0 +1,325 @@
+{"op": "grant", "group": "check0", "wait_s": 402.4956250190735, "time": 1797807764.690237, "pid": 56799}
+{"op": "child", "group": "check0", "key": "check0", "wall_s": 3.6935499580577016, "rc": 0, "time": 1797807768.387155, "pid": 56799}
+{"op": "release", "group": "check0", "elapsed_s": 3.6974130421876907, "time": 1797807768.3875892, "pid": 56799}
+{"op": "grant", "group": "ledger-first", "wait_s": 591.8000490665436, "time": 1797808275.67576, "pid": 60473}
+{"op": "child", "group": "ledger-first", "key": "first-check", "wall_s": 0.6043606658931822, "rc": 0, "time": 1797808276.283735, "pid": 60473}
+{"op": "child", "group": "ledger-first", "key": "first-stock", "wall_s": 2.074583583045751, "rc": 75, "time": 1797808278.362266, "pid": 60473}
+{"op": "grant", "group": "f16base", "wait_s": 1047.3999049663544, "time": 1797808845.075389, "pid": 62600}
+{"op": "child", "group": "f16base", "key": "fresh", "wall_s": 35.5565547500737, "rc": 0, "time": 1797808880.6368089, "pid": 62600}
+{"op": "child", "group": "f16base", "key": "f16base-fixed", "wall_s": 6.911723791155964, "rc": 0, "time": 1797808887.552862, "pid": 62600}
+{"op": "child", "group": "f16base", "key": "f16base-adaptive", "wall_s": 6.659134165849537, "rc": 0, "time": 1797808894.216576, "pid": 62600}
+{"op": "release", "group": "f16base", "elapsed_s": 49.1412919589784, "time": 1797808894.216949, "pid": 62600}
+{"op": "grant", "group": "controls-ledger,absorber,opaque-alpha", "wait_s": 1148.892882823944, "time": 1797809459.5666711, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "clean-check", "wall_s": 0.3727859170176089, "rc": 0, "time": 1797809459.943249, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "clean-stock", "wall_s": 13.505490083945915, "rc": 0, "time": 1797809473.452596, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "clean-prior-off", "wall_s": 14.196840499993414, "rc": 0, "time": 1797809487.653832, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "cy-absorber", "wall_s": 16.363982749870047, "rc": 0, "time": 1797809504.0237062, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "absorber", "wall_s": 5.351501416880637, "rc": 0, "time": 1797809509.38685, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "cy-opaque-alpha", "wall_s": 16.73638579202816, "rc": 0, "time": 1797809526.1287, "pid": 68344}
+{"op": "child", "group": "controls-ledger,absorber,opaque-alpha", "key": "opaque-alpha", "wall_s": 4.593114374903962, "rc": 0, "time": 1797809530.726159, "pid": 68344}
+{"op": "release", "group": "controls-ledger,absorber,opaque-alpha", "elapsed_s": 71.1598292500712, "time": 1797809530.7266119, "pid": 68344}
+{"op": "grant", "group": "f36base", "wait_s": 1357.448480129242, "time": 1797810277.224936, "pid": 62600}
+{"op": "child", "group": "f36base", "key": "f36base-fixed", "wall_s": 6.779351665871218, "rc": 0, "time": 1797810284.008628, "pid": 62600}
+{"op": "child", "group": "f36base", "key": "f36base-adaptive", "wall_s": 6.481981083052233, "rc": 0, "time": 1797810290.495163, "pid": 62600}
+{"op": "release", "group": "f36base", "elapsed_s": 13.270605207886547, "time": 1797810290.495561, "pid": 62600}
+{"op": "grant", "group": "cross0", "wait_s": 2002.6592283248901, "time": 1797811091.067452, "pid": 78504}
+{"op": "child", "group": "cross0", "key": "cross0-16-0-no-prior", "wall_s": 7.075480750063434, "rc": 0, "time": 1797811098.147177, "pid": 78504}
+{"op": "child", "group": "cross0", "key": "cross0-16-0-plain-fixed", "wall_s": 6.066032083006576, "rc": 0, "time": 1797811104.21749, "pid": 78504}
+{"op": "child", "group": "cross0", "key": "cross0-16-0-plain-adaptive", "wall_s": 5.996656041126698, "rc": 0, "time": 1797811110.218125, "pid": 78504}
+{"op": "child", "group": "cross0", "key": "cross0-36-0-no-prior", "wall_s": 6.626647833036259, "rc": 0, "time": 1797811116.8489091, "pid": 78504}
+{"op": "child", "group": "cross0", "key": "cross0-36-0-plain-fixed", "wall_s": 6.032456666929647, "rc": 0, "time": 1797811122.8854651, "pid": 78504}
+{"op": "child", "group": "cross0", "key": "cross0-36-0-plain-adaptive", "wall_s": 5.880405290983617, "rc": 0, "time": 1797811128.769562, "pid": 78504}
+{"op": "release", "group": "cross0", "elapsed_s": 37.70259012514725, "time": 1797811128.7701418, "pid": 78504}
+{"op": "grant", "group": "visibility", "wait_s": 2499.6715919971466, "time": 1797812202.075881, "pid": 88059}
+{"op": "child", "group": "visibility", "key": "cy-mute-key", "wall_s": 17.204306124942377, "rc": 0, "time": 1797812219.284626, "pid": 88059}
+{"op": "child", "group": "visibility", "key": "mute-key", "wall_s": 6.656293416162953, "rc": 0, "time": 1797812225.945652, "pid": 88059}
+{"op": "child", "group": "visibility", "key": "cy-no-outer", "wall_s": 15.912327666999772, "rc": 0, "time": 1797812241.8635788, "pid": 88059}
+{"op": "child", "group": "visibility", "key": "no-outer", "wall_s": 6.937957917107269, "rc": 0, "time": 1797812248.8053539, "pid": 88059}
+{"op": "child", "group": "visibility", "key": "cy-scatter-off", "wall_s": 29.67446866701357, "rc": 0, "time": 1797812278.48419, "pid": 88059}
+{"op": "release", "group": "visibility", "elapsed_s": 76.40869233408011, "time": 1797812278.484712, "pid": 88059}
+{"op": "grant", "group": "wide", "wait_s": 3230.6839349269867, "time": 1797813053.7536929, "pid": 90039}
+{"op": "child", "group": "wide", "key": "amounts", "wall_s": 16.16932766698301, "rc": 0, "time": 1797813069.926945, "pid": 90039}
+{"op": "child", "group": "wide", "key": "wide", "wall_s": 8.98620391683653, "rc": 0, "time": 1797813078.917278, "pid": 90039}
+{"op": "child", "group": "wide", "key": "wide0", "wall_s": 27.75991054205224, "rc": 0, "time": 1797813106.681204, "pid": 90039}
+{"op": "child", "group": "wide", "key": "wide1", "wall_s": 26.174212250160053, "rc": 0, "time": 1797813132.859321, "pid": 90039}
+{"op": "child", "group": "wide", "key": "wide2", "wall_s": 26.81908691697754, "rc": 0, "time": 1797813159.682289, "pid": 90039}
+{"op": "release", "group": "wide", "elapsed_s": 105.92870833282359, "time": 1797813159.6827352, "pid": 90039}
+{"op": "grant", "group": "cross8111", "wait_s": 2971.4219748973846, "time": 1797814120.3382301, "pid": 78504}
+{"op": "child", "group": "cross8111", "key": "cross8111-16-8111-fixed", "wall_s": 6.9203552501276135, "rc": 0, "time": 1797814127.263298, "pid": 78504}
+{"op": "child", "group": "cross8111", "key": "cross8111-16-8111-adaptive", "wall_s": 6.636975042056292, "rc": 0, "time": 1797814133.904979, "pid": 78504}
+{"op": "child", "group": "cross8111", "key": "cross8111-16-8111-no-prior", "wall_s": 6.739726917119697, "rc": 0, "time": 1797814140.6493561, "pid": 78504}
+{"op": "child", "group": "cross8111", "key": "cross8111-36-8111-fixed", "wall_s": 6.663582083070651, "rc": 0, "time": 1797814147.3176792, "pid": 78504}
+{"op": "child", "group": "cross8111", "key": "cross8111-36-8111-adaptive", "wall_s": 6.525511208921671, "rc": 0, "time": 1797814153.847965, "pid": 78504}
+{"op": "child", "group": "cross8111", "key": "cross8111-36-8111-no-prior", "wall_s": 6.664876249851659, "rc": 0, "time": 1797814160.5181818, "pid": 78504}
+{"op": "release", "group": "cross8111", "elapsed_s": 40.18169920798391, "time": 1797814160.519966, "pid": 78504}
+{"op": "grant", "group": "ab0", "wait_s": 2881.4307560920715, "time": 1797814420.998816, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-16-0-trial0", "wall_s": 7.939284667139873, "rc": 0, "time": 1797814428.941953, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-16-0-trial1", "wall_s": 6.4594733328558505, "rc": 0, "time": 1797814435.40678, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-16-0-trial2", "wall_s": 7.000041415914893, "rc": 0, "time": 1797814442.412066, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-16-0-trial3", "wall_s": 7.082739917095751, "rc": 0, "time": 1797814449.499451, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-16-0-trial4", "wall_s": 7.088433208875358, "rc": 0, "time": 1797814456.5925848, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-36-0-trial0", "wall_s": 6.5237154581118375, "rc": 0, "time": 1797814463.120718, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-36-0-trial1", "wall_s": 6.45235841604881, "rc": 0, "time": 1797814469.5778072, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-36-0-trial2", "wall_s": 7.033721375046298, "rc": 0, "time": 1797814476.6163259, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-36-0-trial3", "wall_s": 7.067624083952978, "rc": 0, "time": 1797814483.6890051, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "ab0-36-0-trial4", "wall_s": 7.0774534998927265, "rc": 0, "time": 1797814490.7711911, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "F16-glints-500", "wall_s": 0.5052993751596659, "rc": 0, "time": 1797814491.3007748, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "F16-base-200", "wall_s": 0.7763323329854757, "rc": 0, "time": 1797814492.365812, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "F16-left-200", "wall_s": 0.6797117081005126, "rc": 0, "time": 1797814493.381432, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "F16-bottle", "wall_s": 0.6111656660214067, "rc": 0, "time": 1797814494.296583, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "F36-body-200", "wall_s": 0.5383557910099626, "rc": 0, "time": 1797814494.950469, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "F36-bottle", "wall_s": 0.6099423749838024, "rc": 0, "time": 1797814495.833036, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "volume-unit", "wall_s": 0.20658449991606176, "rc": 0, "time": 1797814496.137169, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "transport-unit", "wall_s": 0.11279333312995732, "rc": 0, "time": 1797814496.254949, "pid": 13390}
+{"op": "child", "group": "ab0", "key": "furnace", "wall_s": 0.4086614998523146, "rc": 0, "time": 1797814496.668563, "pid": 13390}
+{"op": "release", "group": "ab0", "elapsed_s": 75.67013345798478, "time": 1797814496.669193, "pid": 13390}
+{"op": "grant", "group": "limits", "wait_s": 2222.679621219635, "time": 1797814759.825835, "pid": 26321}
+{"op": "child", "group": "limits", "key": "cy-muted", "wall_s": 18.859450166113675, "rc": 0, "time": 1797814778.689837, "pid": 26321}
+{"op": "child", "group": "limits", "key": "muted", "wall_s": 7.083030499983579, "rc": 0, "time": 1797814785.778636, "pid": 26321}
+{"op": "child", "group": "limits", "key": "uncapped", "wall_s": 9.650704416912049, "rc": 75, "time": 1797814795.434217, "pid": 26321}
+{"op": "grant", "group": "ablation", "wait_s": 2764.4580867290497, "time": 1797815438.070859, "pid": 28660}
+{"op": "child", "group": "ablation", "key": "cov0", "wall_s": 16.61673529096879, "rc": 0, "time": 1797815473.282811, "pid": 28660}
+{"op": "child", "group": "ablation", "key": "cov1", "wall_s": 16.567274499917403, "rc": 0, "time": 1797815489.8580961, "pid": 28660}
+{"op": "child", "group": "ablation", "key": "cov2", "wall_s": 16.193871709052473, "rc": 0, "time": 1797815506.0572748, "pid": 28660}
+{"op": "child", "group": "ablation", "key": "cov3", "wall_s": 16.708598791155964, "rc": 0, "time": 1797815522.770804, "pid": 28660}
+{"op": "child", "group": "ablation", "key": "cov4", "wall_s": 17.1251935409382, "rc": 0, "time": 1797815539.90133, "pid": 28660}
+{"op": "child", "group": "ablation", "key": "cov7", "wall_s": 17.398246709024534, "rc": 0, "time": 1797815557.3052, "pid": 28660}
+{"op": "release", "group": "ablation", "elapsed_s": 119.23502095812, "time": 1797815557.3059468, "pid": 28660}
+{"op": "grant", "group": "same256", "wait_s": 3656.0763268470764, "time": 1797816440.2542841, "pid": 30721}
+{"op": "child", "group": "same256", "key": "still16", "wall_s": 49.21061083301902, "rc": 0, "time": 1797816489.47199, "pid": 30721}
+{"op": "child", "group": "same256", "key": "still36", "wall_s": 45.78469558386132, "rc": 0, "time": 1797816535.265685, "pid": 30721}
+{"op": "child", "group": "same256", "key": "pair-16-glint", "wall_s": 0.3530056250747293, "rc": 0, "time": 1797816535.6309388, "pid": 30721}
+{"op": "child", "group": "same256", "key": "pair-16-lower", "wall_s": 0.32174316700547934, "rc": 0, "time": 1797816536.058954, "pid": 30721}
+{"op": "child", "group": "same256", "key": "pair-16-left", "wall_s": 0.2931177909485996, "rc": 0, "time": 1797816536.472994, "pid": 30721}
+{"op": "child", "group": "same256", "key": "pair-36-body", "wall_s": 0.2737152921035886, "rc": 0, "time": 1797816536.862782, "pid": 30721}
+{"op": "child", "group": "same256", "key": "pair-36-bottle", "wall_s": 0.6126863330136985, "rc": 0, "time": 1797816537.578967, "pid": 30721}
+{"op": "release", "group": "same256", "elapsed_s": 97.45127570885234, "time": 1797816537.705857, "pid": 30721}
+{"op": "grant", "group": "analytical", "wait_s": 3686.497999191284, "time": 1797816909.813067, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-cycle", "wall_s": 1.641838459065184, "rc": 0, "time": 1797816911.458843, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-amounts-cpu-0-0", "wall_s": 0.43399954214692116, "rc": 0, "time": 1797816911.8963, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-amounts-cpu-0-1", "wall_s": 0.4167852089740336, "rc": 0, "time": 1797816912.3173928, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-amounts-wave-0-0", "wall_s": 1.1694574169814587, "rc": 0, "time": 1797816913.4909399, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-amounts-wave-0-1", "wall_s": 0.22229704190976918, "rc": 0, "time": 1797816913.7171788, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-amounts-mega-0-0", "wall_s": 2.123725041979924, "rc": 0, "time": 1797816915.8449621, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-amounts-mega-0-1", "wall_s": 0.6285969589371234, "rc": 0, "time": 1797816916.478016, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-coverage-cpu-1-0", "wall_s": 0.4366735420189798, "rc": 0, "time": 1797816916.919182, "pid": 36991}
+{"op": "child", "group": "analytical", "key": "sheet-coverage-cpu-1-1", "wall_s": 0.41803325014188886, "rc": 0, "time": 1797816917.34111, "pid": 36991}
+{"op": "release", "group": "analytical", "elapsed_s": 7.5285173340234905, "time": 1797816917.3415759, "pid": 36991}
+{"op": "grant", "group": "cross13763", "wait_s": 2971.321098089218, "time": 1797817153.622158, "pid": 78504}
+{"op": "child", "group": "cross13763", "key": "cross13763-16-13763-fixed", "wall_s": 6.868123916909099, "rc": 0, "time": 1797817160.494644, "pid": 78504}
+{"op": "child", "group": "cross13763", "key": "cross13763-16-13763-adaptive", "wall_s": 6.612186250044033, "rc": 0, "time": 1797817167.111458, "pid": 78504}
+{"op": "child", "group": "cross13763", "key": "cross13763-16-13763-no-prior", "wall_s": 6.720617583952844, "rc": 0, "time": 1797817173.836442, "pid": 78504}
+{"op": "child", "group": "cross13763", "key": "cross13763-36-13763-fixed", "wall_s": 6.638958875089884, "rc": 0, "time": 1797817180.480257, "pid": 78504}
+{"op": "child", "group": "cross13763", "key": "cross13763-36-13763-adaptive", "wall_s": 6.500221540918574, "rc": 0, "time": 1797817186.9849129, "pid": 78504}
+{"op": "child", "group": "cross13763", "key": "cross13763-36-13763-no-prior", "wall_s": 6.642728250008076, "rc": 0, "time": 1797817193.631802, "pid": 78504}
+{"op": "release", "group": "cross13763", "elapsed_s": 40.01030712481588, "time": 1797817193.632513, "pid": 78504}
+{"op": "grant", "group": "limits-resume", "wait_s": 1471.0297400951385, "time": 1797817305.492778, "pid": 80106}
+{"op": "child", "group": "limits-resume", "key": "uncapped", "wall_s": 6.6923835829366, "rc": 75, "time": 1797817312.1910841, "pid": 80106}
+{"op": "grant", "group": "material", "wait_s": 1641.3338179588318, "time": 1797817482.767842, "pid": 80169}
+{"op": "child", "group": "material", "key": "material-check", "wall_s": 3.2839832499157637, "rc": 0, "time": 1797817486.055507, "pid": 80169}
+{"op": "child", "group": "material", "key": "isolated-furnace", "wall_s": 0.3872998331207782, "rc": 0, "time": 1797817486.446754, "pid": 80169}
+{"op": "child", "group": "material", "key": "isolated", "wall_s": 16.19739345810376, "rc": 0, "time": 1797817502.648458, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-36-0", "wall_s": 7.869621083838865, "rc": 0, "time": 1797817510.52228, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-16-0", "wall_s": 6.714637500001118, "rc": 0, "time": 1797817517.241185, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-36-8111", "wall_s": 6.6235167919658124, "rc": 0, "time": 1797817523.868772, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-16-8111", "wall_s": 6.632934542139992, "rc": 0, "time": 1797817530.5058188, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-36-13763", "wall_s": 6.616505332989618, "rc": 0, "time": 1797817537.127536, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-16-13763", "wall_s": 6.638315499993041, "rc": 0, "time": 1797817543.770297, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-36-23791", "wall_s": 6.623063333099708, "rc": 0, "time": 1797817550.3974762, "pid": 80169}
+{"op": "child", "group": "material", "key": "mat-16-23791", "wall_s": 6.642147999955341, "rc": 0, "time": 1797817557.044086, "pid": 80169}
+{"op": "child", "group": "material", "key": "candidate-16-glint", "wall_s": 0.33669575001113117, "rc": 0, "time": 1797817557.404546, "pid": 80169}
+{"op": "child", "group": "material", "key": "candidate-36-body", "wall_s": 0.3461776250042021, "rc": 0, "time": 1797817557.918281, "pid": 80169}
+{"op": "release", "group": "material", "elapsed_s": 75.28996745799668, "time": 1797817558.058037, "pid": 80169}
+{"op": "grant", "group": "replication", "wait_s": 1734.3962638378143, "time": 1797817593.040246, "pid": 80454}
+{"op": "child", "group": "replication", "key": "newwide0", "wall_s": 26.87279170821421, "rc": 0, "time": 1797817619.9166842, "pid": 80454}
+{"op": "child", "group": "replication", "key": "newwide1", "wall_s": 26.814638541080058, "rc": 0, "time": 1797817646.736011, "pid": 80454}
+{"op": "child", "group": "replication", "key": "newwide2", "wall_s": 26.311786249978468, "rc": 0, "time": 1797817673.052138, "pid": 80454}
+{"op": "child", "group": "replication", "key": "trend-fixed", "wall_s": 25.944744458887726, "rc": 0, "time": 1797817699.001369, "pid": 80454}
+{"op": "grant", "group": "analytical", "wait_s": 769.673623085022, "time": 1797817781.463309, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-cycle", "wall_s": 1.6339205000549555, "rc": 0, "time": 1797817783.100571, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-amounts-cpu-0-0", "wall_s": 0.34924704185687006, "rc": 0, "time": 1797817783.454001, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-amounts-cpu-0-1", "wall_s": 0.3481921670027077, "rc": 0, "time": 1797817783.806169, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-amounts-wave-0-0", "wall_s": 0.21963508310727775, "rc": 0, "time": 1797817784.029917, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-amounts-wave-0-1", "wall_s": 0.2058250829577446, "rc": 0, "time": 1797817784.239833, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-amounts-mega-0-0", "wall_s": 0.7252267501316965, "rc": 0, "time": 1797817784.968798, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-amounts-mega-0-1", "wall_s": 0.524794208118692, "rc": 0, "time": 1797817785.497619, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-isolated-cpu-0-0", "wall_s": 0.34473470808006823, "rc": 0, "time": 1797817785.8465059, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-isolated-cpu-0-1", "wall_s": 0.34598741703666747, "rc": 0, "time": 1797817786.1967208, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-isolated-wave-0-0", "wall_s": 1.3847385828848928, "rc": 0, "time": 1797817787.585856, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-isolated-wave-0-1", "wall_s": 0.20647116703912616, "rc": 0, "time": 1797817787.796085, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-isolated-mega-0-0", "wall_s": 1.972998792072758, "rc": 0, "time": 1797817789.773325, "pid": 94022}
+{"op": "child", "group": "analytical", "key": "single-isolated-mega-0-1", "wall_s": 0.5336701248306781, "rc": 0, "time": 1797817790.3112059, "pid": 94022}
+{"op": "release", "group": "analytical", "elapsed_s": 8.848329707980156, "time": 1797817790.31163, "pid": 94022}
+{"op": "grant", "group": "cross23791", "wait_s": 633.3138310909271, "time": 1797817848.661982, "pid": 78504}
+{"op": "child", "group": "cross23791", "key": "cross23791-16-23791-fixed", "wall_s": 6.638104707933962, "rc": 0, "time": 1797817855.304238, "pid": 78504}
+{"op": "child", "group": "cross23791", "key": "cross23791-16-23791-adaptive", "wall_s": 6.58837812487036, "rc": 0, "time": 1797817861.8969631, "pid": 78504}
+{"op": "child", "group": "cross23791", "key": "cross23791-16-23791-no-prior", "wall_s": 6.707069207914174, "rc": 0, "time": 1797817868.609057, "pid": 78504}
+{"op": "child", "group": "cross23791", "key": "cross23791-36-23791-fixed", "wall_s": 6.646934250136837, "rc": 0, "time": 1797817875.2602549, "pid": 78504}
+{"op": "child", "group": "cross23791", "key": "cross23791-36-23791-adaptive", "wall_s": 6.485003584064543, "rc": 0, "time": 1797817881.750176, "pid": 78504}
+{"op": "child", "group": "cross23791", "key": "cross23791-36-23791-no-prior", "wall_s": 6.643579458119348, "rc": 0, "time": 1797817888.398384, "pid": 78504}
+{"op": "release", "group": "cross23791", "elapsed_s": 39.73669679206796, "time": 1797817888.398765, "pid": 78504}
+{"op": "grant", "group": "lamp-99198-1", "wait_s": 584.6101021766663, "time": 1797817939.689452, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-groups-0-99198-1", "wall_s": 9.91985687520355, "rc": 0, "time": 1797817949.613343, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-unlimited-0-99198-1", "wall_s": 10.285935833118856, "rc": 0, "time": 1797817959.906796, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-groups-1-99198-1", "wall_s": 10.020121542038396, "rc": 0, "time": 1797817969.9343202, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-unlimited-1-99198-1", "wall_s": 10.175872124964371, "rc": 0, "time": 1797817980.11695, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-groups-2-99198-1", "wall_s": 10.188636374892667, "rc": 0, "time": 1797817990.312533, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-unlimited-2-99198-1", "wall_s": 10.140248290961608, "rc": 0, "time": 1797818000.459858, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-groups-3-99198-1", "wall_s": 10.366608832962811, "rc": 0, "time": 1797818010.8330472, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-unlimited-3-99198-1", "wall_s": 10.024168999865651, "rc": 0, "time": 1797818020.864128, "pid": 99198}
+{"op": "child", "group": "lamp-99198-1", "key": "check-widegroups-0-99198-1", "wall_s": 10.05350250005722, "rc": 0, "time": 1797818030.9250681, "pid": 99198}
+{"op": "release", "group": "lamp-99198-1", "elapsed_s": 91.23717633401975, "time": 1797818030.926914, "pid": 99198}
+{"op": "grant", "group": "replication", "wait_s": 561.5752048492432, "time": 1797818311.9214962, "pid": 3305}
+{"op": "child", "group": "replication", "key": "trend-no-prior", "wall_s": 25.991823583142832, "rc": 0, "time": 1797818337.9182332, "pid": 3305}
+{"op": "release", "group": "replication", "elapsed_s": 25.99727433314547, "time": 1797818337.918831, "pid": 3305}
+{"op": "grant", "group": "marginal-scab", "wait_s": 464.6229302883148, "time": 1797818427.977909, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "marginal-math", "wall_s": 0.4160795419011265, "rc": 0, "time": 1797818428.397716, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "marginal-white", "wall_s": 0.39567074994556606, "rc": 0, "time": 1797818428.797457, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "single-marginal-cpu-0-0", "wall_s": 0.378324749879539, "rc": 0, "time": 1797818429.180279, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "single-marginal-cpu-0-1", "wall_s": 0.41248845821246505, "rc": 0, "time": 1797818429.596976, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "single-marginal-wave-0-0", "wall_s": 1.3180166250094771, "rc": 0, "time": 1797818430.9194071, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "single-marginal-wave-0-1", "wall_s": 0.21366654196754098, "rc": 0, "time": 1797818431.137624, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "single-marginal-mega-0-0", "wall_s": 2.128354541026056, "rc": 0, "time": 1797818433.270444, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "single-marginal-mega-0-1", "wall_s": 0.6089241660665721, "rc": 0, "time": 1797818433.883625, "pid": 5296}
+{"op": "child", "group": "marginal-scab", "key": "marginal", "wall_s": 5.606955250026658, "rc": 75, "time": 1797818439.4950569, "pid": 5296}
+{"op": "grant", "group": "lamp-99198-2", "wait_s": 480.90752482414246, "time": 1797818557.454286, "pid": 99198}
+{"op": "child", "group": "lamp-99198-2", "key": "check-bodyfree-0-99198-2", "wall_s": 9.985033750068396, "rc": 0, "time": 1797818567.4438028, "pid": 99198}
+{"op": "child", "group": "lamp-99198-2", "key": "check-uncapped-0-99198-2", "wall_s": 4.573297834023833, "rc": 0, "time": 1797818572.023375, "pid": 99198}
+{"op": "child", "group": "lamp-99198-2", "key": "check-uncapped-1-99198-2", "wall_s": 4.1482296250760555, "rc": 0, "time": 1797818576.178803, "pid": 99198}
+{"op": "child", "group": "lamp-99198-2", "key": "check-uncapped-2-99198-2", "wall_s": 4.0349900419823825, "rc": 0, "time": 1797818580.2201998, "pid": 99198}
+{"op": "child", "group": "lamp-99198-2", "key": "check-uncapped-3-99198-2", "wall_s": 4.040713083930314, "rc": 0, "time": 1797818584.26764, "pid": 99198}
+{"op": "release", "group": "lamp-99198-2", "elapsed_s": 26.815551165957004, "time": 1797818584.2699149, "pid": 99198}
+{"op": "grant", "group": "selection-9964-0", "wait_s": 369.85640025138855, "time": 1797818760.9937432, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-cy-0-9964-0", "wall_s": 9.479726125020534, "rc": 0, "time": 1797818770.477826, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-cy-8-9964-0", "wall_s": 9.519456249894574, "rc": 0, "time": 1797818780.003509, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-cy-16-9964-0", "wall_s": 9.473585959058255, "rc": 0, "time": 1797818789.4825568, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-cy-24-9964-0", "wall_s": 9.407017207937315, "rc": 0, "time": 1797818798.8954492, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-stock-9964-0", "wall_s": 15.777515124995261, "rc": 0, "time": 1797818814.67915, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-marginal-9964-0", "wall_s": 15.121268833987415, "rc": 0, "time": 1797818829.805783, "pid": 9964}
+{"op": "child", "group": "selection-9964-0", "key": "nonuniform-check-all-9964-0", "wall_s": 14.440382125088945, "rc": 0, "time": 1797818844.251199, "pid": 9964}
+{"op": "release", "group": "selection-9964-0", "elapsed_s": 83.25791899999604, "time": 1797818844.251925, "pid": 9964}
+{"op": "grant", "group": "marginal-cab", "wait_s": 444.1733009815216, "time": 1797818919.942681, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal", "wall_s": 16.661338792182505, "rc": 0, "time": 1797818936.6088052, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-36-0", "wall_s": 7.922668332932517, "rc": 0, "time": 1797818944.535851, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-16-0", "wall_s": 6.786963042104617, "rc": 0, "time": 1797818951.32691, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-36-8111", "wall_s": 6.775122292106971, "rc": 0, "time": 1797818958.1064, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-16-8111", "wall_s": 6.798117500031367, "rc": 0, "time": 1797818964.9094248, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-36-13763", "wall_s": 6.76557608298026, "rc": 0, "time": 1797818971.679641, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-16-13763", "wall_s": 6.7991895829327404, "rc": 0, "time": 1797818978.4830809, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-36-23791", "wall_s": 6.769861750071868, "rc": 0, "time": 1797818985.2571461, "pid": 11282}
+{"op": "child", "group": "marginal-cab", "key": "marginal-16-23791", "wall_s": 6.8051346661522985, "rc": 0, "time": 1797818992.066574, "pid": 11282}
+{"op": "release", "group": "marginal-cab", "elapsed_s": 72.12410687492229, "time": 1797818992.067013, "pid": 11282}
+{"op": "grant", "group": "marginal-w", "wait_s": 18.25336980819702, "time": 1797819048.636394, "pid": 11282}
+{"op": "child", "group": "marginal-w", "key": "marginalwide0", "wall_s": 28.836477041943, "rc": 75, "time": 1797819077.477139, "pid": 11282}
+{"op": "grant", "group": "shared-scab", "wait_s": 28.16929793357849, "time": 1797819077.589875, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "shared-math", "wall_s": 0.38414962496608496, "rc": 0, "time": 1797819077.978395, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "shared-white", "wall_s": 0.3967066660989076, "rc": 0, "time": 1797819078.380328, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "single-shared-cpu-0-0", "wall_s": 0.3923179579433054, "rc": 0, "time": 1797819078.777684, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "single-shared-cpu-0-1", "wall_s": 0.4235531250014901, "rc": 0, "time": 1797819079.20629, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "single-shared-wave-0-0", "wall_s": 1.4601773750036955, "rc": 0, "time": 1797819080.671367, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "single-shared-wave-0-1", "wall_s": 0.24548833398148417, "rc": 0, "time": 1797819080.921598, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "single-shared-mega-0-0", "wall_s": 2.1559251660946757, "rc": 0, "time": 1797819083.082322, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "single-shared-mega-0-1", "wall_s": 0.6367122500669211, "rc": 0, "time": 1797819083.723527, "pid": 17422}
+{"op": "child", "group": "shared-scab", "key": "shared", "wall_s": 17.30573408305645, "rc": 75, "time": 1797819101.034273, "pid": 17422}
+{"op": "grant", "group": "marginal-w", "wait_s": 24.738433122634888, "time": 1797819102.216616, "pid": 11282}
+{"op": "child", "group": "marginal-w", "key": "marginalwide0", "wall_s": 30.15837070904672, "rc": 0, "time": 1797819132.380054, "pid": 11282}
+{"op": "child", "group": "marginal-w", "key": "marginalwide1", "wall_s": 5.6057304590940475, "rc": 75, "time": 1797819137.990989, "pid": 11282}
+{"op": "grant", "group": "shared-cab", "wait_s": 23.97186303138733, "time": 1797819144.4962518, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared", "wall_s": 14.702066000085324, "rc": 75, "time": 1797819159.20307, "pid": 18741}
+{"op": "grant", "group": "marginal-w", "wait_s": 80.03504800796509, "time": 1797819218.02706, "pid": 11282}
+{"op": "child", "group": "marginal-w", "key": "marginalwide1", "wall_s": 28.24320412497036, "rc": 0, "time": 1797819246.2748768, "pid": 11282}
+{"op": "child", "group": "marginal-w", "key": "marginalwide2", "wall_s": 28.4460166671779, "rc": 0, "time": 1797819274.726102, "pid": 11282}
+{"op": "release", "group": "marginal-w", "elapsed_s": 56.69931387505494, "time": 1797819274.72655, "pid": 11282}
+{"op": "grant", "group": "shared-cab", "wait_s": 169.90404105186462, "time": 1797819329.107914, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared", "wall_s": 13.724241459043697, "rc": 75, "time": 1797819342.836586, "pid": 18741}
+{"op": "grant", "group": "cross-phone-0", "wait_s": 291.6871569156647, "time": 1797819466.955751, "pid": 19587}
+{"op": "child", "group": "cross-phone-0", "key": "cross-phone-amounts", "wall_s": 2.671437041135505, "rc": 0, "time": 1797819469.6316009, "pid": 19587}
+{"op": "child", "group": "cross-phone-0", "key": "cross-phone-marginal", "wall_s": 3.2064000419341028, "rc": 0, "time": 1797819472.848903, "pid": 19587}
+{"op": "child", "group": "cross-phone-0", "key": "cross-phone-shared", "wall_s": 3.2694538340438157, "rc": 0, "time": 1797819476.133077, "pid": 19587}
+{"op": "release", "group": "cross-phone-0", "elapsed_s": 9.181907083839178, "time": 1797819476.137666, "pid": 19587}
+{"op": "grant", "group": "tiles-marginal", "wait_s": 255.39839816093445, "time": 1797819558.4764318, "pid": 11282}
+{"op": "child", "group": "tiles-marginal", "key": "marginal-16-glint", "wall_s": 0.44113370799459517, "rc": 0, "time": 1797819558.9365172, "pid": 11282}
+{"op": "child", "group": "tiles-marginal", "key": "marginal-36-body", "wall_s": 0.3778762079309672, "rc": 0, "time": 1797819559.51992, "pid": 11282}
+{"op": "child", "group": "tiles-marginal", "key": "marginal-16-lower", "wall_s": 0.5640351669862866, "rc": 75, "time": 1797819560.2913651, "pid": 11282}
+{"op": "grant", "group": "shared-cab", "wait_s": 219.06255984306335, "time": 1797819561.9, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared", "wall_s": 20.862854416947812, "rc": 0, "time": 1797819582.7679849, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-36-0", "wall_s": 8.322686749976128, "rc": 0, "time": 1797819591.095823, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-16-0", "wall_s": 6.916282624937594, "rc": 0, "time": 1797819598.017468, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-36-8111", "wall_s": 6.929460959043354, "rc": 0, "time": 1797819604.9523652, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-16-8111", "wall_s": 6.928346292115748, "rc": 0, "time": 1797819611.88582, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-36-13763", "wall_s": 6.883020207984373, "rc": 0, "time": 1797819618.773298, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-16-13763", "wall_s": 6.950030833948404, "rc": 0, "time": 1797819625.7279072, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-36-23791", "wall_s": 3.158985833171755, "rc": 75, "time": 1797819628.892192, "pid": 18741}
+{"op": "grant", "group": "build-audit-875615064559", "wait_s": 240.7795250415802, "time": 1797819687.608246, "pid": 23200}
+{"op": "release", "group": "build-audit-875615064559", "elapsed_s": 26.83438533404842, "time": 1797819714.44271, "pid": 23200}
+{"op": "grant", "group": "cross-stage-0", "wait_s": 346.376277923584, "time": 1797819827.60516, "pid": 19587}
+{"op": "child", "group": "cross-stage-0", "key": "cross-stage-amounts", "wall_s": 4.804437540937215, "rc": 0, "time": 1797819832.413962, "pid": 19587}
+{"op": "child", "group": "cross-stage-0", "key": "cross-stage-marginal", "wall_s": 5.5236990000121295, "rc": 0, "time": 1797819837.9464269, "pid": 19587}
+{"op": "child", "group": "cross-stage-0", "key": "cross-stage-shared", "wall_s": 5.65374383283779, "rc": 0, "time": 1797819843.610867, "pid": 19587}
+{"op": "release", "group": "cross-stage-0", "elapsed_s": 16.01063183392398, "time": 1797819843.6158311, "pid": 19587}
+{"op": "grant", "group": "steps-marginal-0", "wait_s": 293.21101689338684, "time": 1797819907.506829, "pid": 24956}
+{"op": "child", "group": "steps-marginal-0", "key": "marginal-16-lower", "wall_s": 0.665989417117089, "rc": 0, "time": 1797819908.632757, "pid": 24956}
+{"op": "child", "group": "steps-marginal-0", "key": "marginal-16-left", "wall_s": 0.5653212908655405, "rc": 0, "time": 1797819909.459102, "pid": 24956}
+{"op": "release", "group": "steps-marginal-0", "elapsed_s": 2.172728708013892, "time": 1797819909.679497, "pid": 24956}
+{"op": "grant", "group": "shared-cab", "wait_s": 484.98253989219666, "time": 1797820115.6964102, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-36-23791", "wall_s": 6.954094500048086, "rc": 0, "time": 1797820122.655624, "pid": 18741}
+{"op": "child", "group": "shared-cab", "key": "shared-16-23791", "wall_s": 6.873854416888207, "rc": 0, "time": 1797820129.534797, "pid": 18741}
+{"op": "release", "group": "shared-cab", "elapsed_s": 13.83875908399932, "time": 1797820129.5352068, "pid": 18741}
+{"op": "grant", "group": "cross-crescent-0", "wait_s": 487.0048050880432, "time": 1797820339.704735, "pid": 19587}
+{"op": "child", "group": "cross-crescent-0", "key": "cross-crescent-amounts", "wall_s": 2.084346540970728, "rc": 75, "time": 1797820341.793356, "pid": 19587}
+{"op": "grant", "group": "nulls-shared-0", "wait_s": 592.9083180427551, "time": 1797820503.712841, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "null-phone-shared", "wall_s": 2.616058124927804, "rc": 0, "time": 1797820506.334305, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "null-phone-amounts", "wall_s": 2.5764732498209924, "rc": 0, "time": 1797820508.919264, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "null-stage-shared", "wall_s": 4.712640207959339, "rc": 0, "time": 1797820513.640002, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "null-stage-amounts", "wall_s": 4.709980708081275, "rc": 0, "time": 1797820518.358515, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "null-opaque-alpha-shared", "wall_s": 4.949848290998489, "rc": 0, "time": 1797820523.316836, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "null-uncapped-shared", "wall_s": 15.95925383316353, "rc": 0, "time": 1797820539.284606, "pid": 30460}
+{"op": "child", "group": "nulls-shared-0", "key": "flat-shared", "wall_s": 16.582185707986355, "rc": 0, "time": 1797820555.874639, "pid": 30460}
+{"op": "release", "group": "nulls-shared-0", "elapsed_s": 52.165164459031075, "time": 1797820555.878168, "pid": 30460}
+{"op": "grant", "group": "equal-marginal-0", "wait_s": 645.776214838028, "time": 1797820557.456982, "pid": 24956}
+{"op": "child", "group": "equal-marginal-0", "key": "equal-marginal-36-body", "wall_s": 0.36053758300840855, "rc": 0, "time": 1797820557.8341959, "pid": 24956}
+{"op": "child", "group": "equal-marginal-0", "key": "equal-marginal-16-glint", "wall_s": 0.3334315000101924, "rc": 0, "time": 1797820558.348893, "pid": 24956}
+{"op": "child", "group": "equal-marginal-0", "key": "equal-marginal-16-lower", "wall_s": 0.5127882920205593, "rc": 0, "time": 1797820559.0382562, "pid": 24956}
+{"op": "child", "group": "equal-marginal-0", "key": "equal-marginal-16-left", "wall_s": 0.4405878749676049, "rc": 0, "time": 1797820559.687683, "pid": 24956}
+{"op": "child", "group": "equal-marginal-0", "key": "equal-marginal-36-bottle", "wall_s": 0.938817499903962, "rc": 0, "time": 1797820560.822908, "pid": 24956}
+{"op": "release", "group": "equal-marginal-0", "elapsed_s": 3.5922304168343544, "time": 1797820561.049228, "pid": 24956}
+{"op": "grant", "group": "shared-w", "wait_s": 490.42170095443726, "time": 1797820627.4537358, "pid": 18741}
+{"op": "child", "group": "shared-w", "key": "sharedwide0", "wall_s": 10.675100750057027, "rc": 75, "time": 1797820638.133596, "pid": 18741}
+{"op": "grant", "group": "nulls-marginal-0", "wait_s": 429.2649428844452, "time": 1797820710.8348439, "pid": 34327}
+{"op": "child", "group": "nulls-marginal-0", "key": "null-phone-marginal", "wall_s": 2.576514125103131, "rc": 0, "time": 1797820713.415668, "pid": 34327}
+{"op": "child", "group": "nulls-marginal-0", "key": "null-stage-marginal", "wall_s": 4.720939500024542, "rc": 0, "time": 1797820718.144829, "pid": 34327}
+{"op": "child", "group": "nulls-marginal-0", "key": "null-opaque-alpha-marginal", "wall_s": 4.7967895839829, "rc": 0, "time": 1797820722.9495301, "pid": 34327}
+{"op": "child", "group": "nulls-marginal-0", "key": "null-uncapped-marginal", "wall_s": 15.70818129205145, "rc": 0, "time": 1797820738.66538, "pid": 34327}
+{"op": "release", "group": "nulls-marginal-0", "elapsed_s": 27.83397675002925, "time": 1797820738.6689029, "pid": 34327}
+{"op": "grant", "group": "r8-34874-0", "wait_s": 413.3277087211609, "time": 1797820753.2674172, "pid": 34874}
+{"op": "child", "group": "r8-34874-0", "key": "probe-875615064559-physics", "wall_s": 1.7870501661673188, "rc": 0, "time": 1797820770.555906, "pid": 34874}
+{"op": "child", "group": "r8-34874-0", "key": "probe-1bd12c00365e-physics", "wall_s": 4.443644959013909, "rc": 0, "time": 1797820775.0135949, "pid": 34874}
+{"op": "child", "group": "r8-34874-0", "key": "probe-875615064559-product", "wall_s": 1.2172415421810001, "rc": 0, "time": 1797820776.240797, "pid": 34874}
+{"op": "child", "group": "r8-34874-0", "key": "probe-1bd12c00365e-product", "wall_s": 3.0881910831667483, "rc": 75, "time": 1797820779.340951, "pid": 34874}
+{"op": "grant", "group": "cross-crescent-1", "wait_s": 437.8762550354004, "time": 1797820779.6703172, "pid": 19587}
+{"op": "child", "group": "cross-crescent-1", "key": "cross-crescent-amounts", "wall_s": 2.5891678330954164, "rc": 75, "time": 1797820782.2635, "pid": 19587}
+{"op": "grant", "group": "shared-w", "wait_s": 144.25390791893005, "time": 1797820782.388798, "pid": 18741}
+{"op": "child", "group": "shared-w", "key": "sharedwide0", "wall_s": 29.567711665993556, "rc": 0, "time": 1797820811.961299, "pid": 18741}
+{"op": "child", "group": "shared-w", "key": "sharedwide1", "wall_s": 30.754886667011306, "rc": 0, "time": 1797820842.721695, "pid": 18741}
+{"op": "child", "group": "shared-w", "key": "sharedwide2", "wall_s": 32.90003999997862, "rc": 0, "time": 1797820875.6273868, "pid": 18741}
+{"op": "release", "group": "shared-w", "elapsed_s": 93.23868425004184, "time": 1797820875.627809, "pid": 18741}
+{"op": "grant", "group": "r8-34874-1", "wait_s": 162.84368014335632, "time": 1797820942.185277, "pid": 34874}
+{"op": "child", "group": "r8-34874-1", "key": "probe-1bd12c00365e-product", "wall_s": 1.5320327919907868, "rc": 0, "time": 1797820943.7224379, "pid": 34874}
+{"op": "child", "group": "r8-34874-1", "key": "probe-875615064559-control", "wall_s": 1.6095019590575248, "rc": 0, "time": 1797820945.341663, "pid": 34874}
+{"op": "child", "group": "r8-34874-1", "key": "probe-1bd12c00365e-control", "wall_s": 4.464781166985631, "rc": 0, "time": 1797820949.816279, "pid": 34874}
+{"op": "release", "group": "r8-34874-1", "elapsed_s": 7.635990334209055, "time": 1797820949.821271, "pid": 34874}
+{"op": "grant", "group": "cross-crescent-2", "wait_s": 197.21028685569763, "time": 1797820979.4744132, "pid": 19587}
+{"op": "child", "group": "cross-crescent-2", "key": "cross-crescent-amounts", "wall_s": 9.68905279203318, "rc": 0, "time": 1797820989.167388, "pid": 19587}
+{"op": "child", "group": "cross-crescent-2", "key": "cross-crescent-marginal", "wall_s": 6.6048537499736995, "rc": 75, "time": 1797820995.781162, "pid": 19587}
+{"op": "grant", "group": "tiles-shared", "wait_s": 110.21492505073547, "time": 1797821032.466781, "pid": 18741}
+{"op": "child", "group": "tiles-shared", "key": "shared-16-glint", "wall_s": 0.35994645790196955, "rc": 0, "time": 1797821032.846247, "pid": 18741}
+{"op": "child", "group": "tiles-shared", "key": "shared-36-body", "wall_s": 0.4144501250702888, "rc": 0, "time": 1797821033.460629, "pid": 18741}
+{"op": "child", "group": "tiles-shared", "key": "shared-16-lower", "wall_s": 0.6052889579441398, "rc": 0, "time": 1797821034.2687218, "pid": 18741}
+{"op": "child", "group": "tiles-shared", "key": "shared-16-left", "wall_s": 0.5152622500900179, "rc": 0, "time": 1797821035.024482, "pid": 18741}
+{"op": "release", "group": "tiles-shared", "elapsed_s": 2.7673475409392267, "time": 1797821035.234098, "pid": 18741}
+{"op": "grant", "group": "cross-crescent-3", "wait_s": 81.8004641532898, "time": 1797821077.582313, "pid": 19587}
+{"op": "child", "group": "cross-crescent-3", "key": "cross-crescent-marginal", "wall_s": 10.052759666927159, "rc": 0, "time": 1797821087.638889, "pid": 19587}
+{"op": "child", "group": "cross-crescent-3", "key": "cross-crescent-shared", "wall_s": 2.0705247500445694, "rc": 75, "time": 1797821089.718781, "pid": 19587}
+{"op": "grant", "group": "cross-crescent-4", "wait_s": 29.966516971588135, "time": 1797821119.685973, "pid": 19587}
+{"op": "child", "group": "cross-crescent-4", "key": "cross-crescent-shared", "wall_s": 10.275309749878943, "rc": 0, "time": 1797821129.965274, "pid": 19587}
+{"op": "release", "group": "cross-crescent-4", "elapsed_s": 10.283568833954632, "time": 1797821129.9695418, "pid": 19587}

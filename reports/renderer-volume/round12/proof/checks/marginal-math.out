@@ -1,0 +1,37 @@
+running 34 tests
+test pathtracer::glass_split_routes_first_interface_and_preserves_clamped_sum ... ok
+test pathtracer::transport::tests::direct_light_coverage_precedes_the_sample_clamp ... ok
+test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok
+test pathtracer::transport::tests::r7_volume_steps_are_independent_of_surface_limits ... ok
+test pathtracer::transport::tests::r8_light_selection_is_per_scene_and_never_overrides_reference ... ok
+test pathtracer::volume::guided_primary_preserves_each_channel_of_both_measures ... ok
+test pathtracer::volume::infinite_flight_marginalizes_clear_channels ... ok
+test pathtracer::volume::physics_fog_infinite_clear_channel ... ok
+test pathtracer::volume::primary_depth_is_local_and_unlit_history_is_neutral ... ok
+test pathtracer::volume::tests::alpha_pass_uses_incoming_depth_for_roulette ... ok
+test pathtracer::volume::tests::endpoints_and_parallel_rays ... ok
+test pathtracer::volume::tests::focused_smooth_medium_never_reintroduces_pilot_grain ... ok
+test pathtracer::volume::tests::forward_clamp_uses_escape_mass_only_when_flight_is_sampled ... ok
+test pathtracer::volume::tests::forward_crossing_both_walls_and_liquid ... ok
+test pathtracer::volume::tests::forward_event_order_and_compensation ... ok
+test pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp ... ok
+test pathtracer::volume::tests::forward_respects_scene_clamp_including_zero_without_caching ... ok
+test pathtracer::volume::tests::free_flight_conserves_rgb ... ok
+test pathtracer::volume::tests::glint_support_cannot_come_from_a_pilot_outlier_or_wrap_rows ... ok
+test pathtracer::volume::tests::glossy_filter_keeps_minimum_of_physical_phase_and_previous_pdf ... ok
+test pathtracer::volume::tests::grid_is_cell_centered_and_continuous ... ok
+test pathtracer::volume::tests::linear_refinement_has_no_synthetic_detail_and_limits_outliers ... ok
+test pathtracer::volume::tests::liquid_focus_uses_own_samples_including_dark_interstices ... ok
+test pathtracer::volume::tests::liquid_isolated_outlier_needs_a_distinct_neighbour_at_film_edges ... ok
+test pathtracer::volume::tests::liquid_residual_keeps_lines_but_shrinks_unrelated_samples ... ok
+test pathtracer::volume::tests::mesh_transport_matches_analytic_segments ... ok
+test pathtracer::volume::tests::nested_absorption_is_reciprocal_and_excludes_glass ... ok
+test pathtracer::volume::tests::nested_free_flight_matches_beer_lambert ... ok
+test pathtracer::volume::tests::phase_mean_is_anisotropy ... ok
+test pathtracer::volume::tests::residual_rolloff_preserves_constant_fields_and_reduces_bright_speckle ... ok
+test pathtracer::volume::tests::rolled_null_interfaces_match_explicit_event_mass ... ok
+test pathtracer::volume::tests::smoke_reciprocity_and_drift ... ok
+test pathtracer::volume::tests::tinted_flight_and_lamp_agree_before_and_after_non_linear_cap ... ok
+test pathtracer::volume::tests::zero_scatter_absorbs_without_generating_a_path_or_spending_a_dimension ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 201 filtered out; finished in 0.08s
