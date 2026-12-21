@@ -1,0 +1,18 @@
+{
+  "label": "scanRef",
+  "task": "ref19",
+  "owner": "61770",
+  "rc": 1,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "35b705842d8ab7e9d1f99f5ee183d773626094278011a033dbcde09a35865e92"
+    ],
+    [
+      "input.json",
+      1898,
+      "073e0ab45446dd8bfd9ab99e838e90fd9ff6ef6f502818ae352abb798a6d75f0"
+    ]
+  ]
+}

@@ -1,0 +1,139 @@
+diff --git a/crates/neoblender-render/build.rs b/crates/neoblender-render/build.rs
+index 42e1fd0a..4d0e0e0d 100644
+--- a/crates/neoblender-render/build.rs
++++ b/crates/neoblender-render/build.rs
+@@ -5,7 +5,6 @@ use std::path::PathBuf;
+ use std::process::Command;
+ 
+ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
+-    println!("cargo:rerun-if-changed={src_rel}");
+     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
+     let lib_path = out_dir.join(format!("{name}.metallib"));
+ 
+@@ -46,10 +45,61 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
+     }
+ }
+ 
++// Metal may cache the original source, including inactive #ifdef blocks.
++// Resolve just our two optional, non-nested switches before either compiler
++// sees a generic still. Emit byte ranges so the runtime fallback can reuse
++// the embedded optional shader without shipping a second copy of its body.
++fn generic_still_source() -> PathBuf {
++    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
++    let src = std::fs::read_to_string("src/metal_pt.metal").expect("read Metal tracer");
++    let mut ranges = Vec::new();
++    let mut offset = 0;
++    let mut start = 0;
++    let mut optional = false;
++    let mut keep = true;
++    for line in src.split_inclusive('\n') {
++        let next = offset + line.len();
++        match line.trim() {
++            "#ifdef NB_STILL_EXTRAS" | "#ifdef NB_PACKED_LOBES" => {
++                assert!(!optional, "nested optional still block");
++                ranges.push((start, offset));
++                optional = true;
++                keep = false;
++            }
++            "#else" if optional => {
++                assert!(!keep, "duplicate #else in optional still block");
++                start = next;
++                keep = true;
++            }
++            "#endif" if optional => {
++                if keep {
++                    ranges.push((start, offset));
++                }
++                optional = false;
++                keep = true;
++                start = next;
++            }
++            mark if optional && mark.starts_with('#') => panic!("unexpected directive in optional still block: {mark}"),
++            _ => {}
++        }
++        offset = next;
++    }
++    assert!(!optional, "unterminated optional still block");
++    ranges.push((start, src.len()));
++    let body: String = ranges.iter().map(|&(a, b)| &src[a..b]).collect();
++    let path = out.join("metal_pt.metal");
++    std::fs::write(&path, body).expect("write generic Metal tracer");
++    std::fs::write(out.join("still_ranges.rs"), format!("&{ranges:?}")).expect("write Metal source ranges");
++    path
++}
++
+ fn main() {
+     // `nb_cuda_built`: the CUDA / OptiX backend was compiled for real (feature `cuda` plus toolkit found).
+     println!("cargo::rustc-check-cfg=cfg(nb_cuda_built)");
+-    compile_metallib("src/metal_pt.metal", "metal_pt", true);
++    println!("cargo:rerun-if-changed=src/metal_pt.metal");
++    println!("cargo:rerun-if-changed=src/metal_post.metal");
++    let plain = generic_still_source();
++    compile_metallib(plain.to_str().expect("Metal source path"), "metal_pt", true);
+     compile_metallib("src/metal_post.metal", "metal_post", false);
+     #[cfg(feature = "cuda")]
+     build_cuda();
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index 70aa552a..b14906af 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -1970,8 +1970,8 @@ impl Gpu {
+                 (&self.packed_lib, "#define NB_PACKED_LOBES 1\n")
+             };
+             slot.get_or_init(|| {
+-                let defines = format!("{}#define NB_STILL_EXTRAS 1\n{packed}", self.shader_defines);
+-                compile_still_library(&self.dev, &defines, self.safe_math)
++                let src = format!("{}#define NB_STILL_EXTRAS 1\n{packed}{SRC}", self.shader_defines);
++                compile_still_library(&self.dev, &src, self.safe_math)
+             }).as_ref().map_err(Clone::clone)?
+         } else {
+             &self.lib
+@@ -2310,17 +2310,36 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
+     dev.newLibraryWithURL_error(&url).ok()
+ }
+ 
++fn generic_still_source(defines: &str) -> String {
++    const RANGES: &[(usize, usize)] = include!(concat!(env!("OUT_DIR"), "/still_ranges.rs"));
++    let mut src = String::with_capacity(defines.len() + SRC.len());
++    src.push_str(defines);
++    for &(start, end) in RANGES {
++        src.push_str(&SRC[start..end]);
++    }
++    src
++}
++
++#[test]
++fn generic_runtime_and_offline_metal_receive_the_same_source() {
++    let body = include_str!(concat!(env!("OUT_DIR"), "/metal_pt.metal"));
++    let flags = "#define NB_REF 0\n";
++    assert_eq!(generic_still_source(flags).strip_prefix(flags), Some(body));
++    for name in ["NB_STILL_EXTRAS", "NB_PACKED_LOBES", "FC_WF_DIRECTIONAL", "FC_WF_EMITTERS", "FC_WF_LOBE_LIMIT"] {
++        assert!(SRC.contains(name) && !body.contains(name), "{name}");
++    }
++}
++
+ fn compile_still_library(
+     dev: &ProtocolObject<dyn MTLDevice>,
+-    defines: &str,
++    src: &str,
+     safe_math: bool,
+ ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
+     let opts = MTLCompileOptions::new();
+     opts.setMathMode(if safe_math { MTLMathMode::Safe } else { MTLMathMode::Fast });
+-    let src = format!("{defines}{SRC}");
+     let start = std::time::Instant::now();
+     let lib = dev
+-        .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
++        .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+         .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
+     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+         eprintln!("hb: metal library {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+@@ -2388,7 +2407,7 @@ fn init() -> Result<Gpu, String> {
+     let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
+         lib
+     } else {
+-        compile_still_library(&dev, &shader_defines, safe_math)?
++        compile_still_library(&dev, &generic_still_source(&shader_defines), safe_math)?
+     };
+     let queue = dev.newCommandQueue().ok_or("no command queue")?;
+ 

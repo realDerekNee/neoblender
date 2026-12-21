@@ -1,0 +1,664 @@
+diff --git a/bench/huge/live_film.py b/bench/huge/live_film.py
+index 32623b56..ff79db02 100644
+--- a/bench/huge/live_film.py
++++ b/bench/huge/live_film.py
+@@ -29,6 +29,7 @@ class LiveFilm:
+         env.pop("NB_DENOISED_FD", None)
+         env.pop("NB_INSTANCED_GUIDES", None)
+         env.pop("NB_INSTANCED_NOISY_GUIDES", None)
++        env.pop("NB_INSTANCED_NOISE", None)
+         env.pop("NB_DENOISED_AO_FD", None)
+         env.pop("NB_INSTANCED_AO", None)
+         # Preserve legacy callers that do not declare a pass set.
+@@ -40,6 +41,8 @@ class LiveFilm:
+         if self.noisy_guides:
+             if not self.guides:
+                 raise ValueError("uniform film requires albedo and normal guides")
++            from release_policy import NOISE_TARGET
++            env["NB_INSTANCED_NOISE"] = str(NOISE_TARGET)
+             env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
+         if self.guides and not job.get("denoise"):
+             raise ValueError("camera guides require Metal OIDN")
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index d0939c3b..409865b1 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -25,10 +25,21 @@ For an integrated runner that supplies its own device settings and clocks,
+ call `release_policy.camera_plan(transport)` once for the active camera.
+ Forward the returned budget as `spp` and the guide flag as both `denoise`
+ and `guides`. Pass `uniform=True`, `live=True` and `live_shared=True` to
+-the existing project compositor or plain film job as appropriate. The plan
+-uses 12 camera samples with both auxiliary buffers on all supported films.
+-The original view layer overrides are applied at trace and normalization.
+-Never supply a different cap, guide mode or version per project or seed.
++the existing project compositor or plain film job as appropriate.
++
++The uniform policy starts with four samples, rounded up to a whole GPU
++group and capped by the layer budget. At each source pixel it estimates
++variance of the square root of mean linear RGB before reconstruction. Each
++8 by 8 tile pools these variances and uses the smallest complete group
++count that targets a standard error of 0.08, up to 32 camera samples.
++Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
++the same camera policy, guide mode and version for every project and seed.
++
++Reconstruction gathers an equal prefix from each contributing source
++and normalizes at the actual stopping count. Its film scale stays at the
++layer cap for existing consumers. The per-frame adaptive histogram counts
++output pixels by their reconstruction sample count. The trace additionally
++covers source cells at the filter boundary. Both costs are timed.
+ 
+ Verify the full set of layer traces with
+ `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.
+diff --git a/bench/integrated/paired_instance.py b/bench/integrated/paired_instance.py
+index 1e17d4a9..a2d55134 100644
+--- a/bench/integrated/paired_instance.py
++++ b/bench/integrated/paired_instance.py
+@@ -16,7 +16,7 @@ from pathlib import Path
+ import numpy as np
+ 
+ from equal_noise import load, passes, score
+-from release_policy import camera_plan, layer_samples
++from release_policy import NOISE_TARGET, camera_plan, layer_samples
+ 
+ ROOT = Path(__file__).resolve().parents[2]
+ HUGE = ROOT / "bench/huge"
+@@ -48,6 +48,29 @@ def check_trace(data, controls, spp, seed):
+         raise ValueError("instanced camera, sample budget or transport mismatch")
+ 
+ 
++def check_sampling(trace, cap):
++    """Require one complete, area-weighted receipt per timed frame."""
++    receipt = trace.get("adaptive") or {}
++    group = trace.get("sample_group")
++    if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
++            or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
++            or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
++            or len(receipt.get("frames", [])) != 3):
++        raise ValueError("missing uniform adaptive sampling policy")
++    pixels = trace["width"] * trace["height"]
++    for frame in receipt["frames"]:
++        counts = frame["histogram"]
++        if (len(counts) != cap + 1 or any(type(n) is not int or n < 0 for n in counts)
++                or sum(counts) != pixels):
++            raise ValueError("incomplete adaptive sample map")
++        used = [i for i, n in enumerate(counts) if n]
++        if (min(used) < receipt["pilot"] or any(i % group for i in used)
++                or min(used) != frame["min"] or max(used) != frame["max"]
++                or abs(sum(i * counts[i] for i in used) / pixels - frame["mean"]) > 1e-9
++                or not np.isfinite(frame["mean"])):
++            raise ValueError("invalid adaptive sample distribution")
++
++
+ def warm(frames):
+     if len(frames) != 3 or not all(np.isfinite(x) and x > 0 for x in frames):
+         raise ValueError("expected one cold and two complete resident frames")
+@@ -84,6 +107,8 @@ def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=Fa
+             raise ValueError("different denoising policy")
+         if uniform and not (denoise and guides and trace.get("noisy_guides")):
+             raise ValueError("missing uniform camera guides")
++        if uniform:
++            check_sampling(trace, budget)
+         warm(trace["trace_ms"])
+         if denoise:
+             warm(trace["denoise_ms"])
+diff --git a/bench/integrated/release_policy.py b/bench/integrated/release_policy.py
+index d3b7ffe2..b107faac 100644
+--- a/bench/integrated/release_policy.py
++++ b/bench/integrated/release_policy.py
+@@ -84,6 +84,11 @@ def input_passes(tree):
+     return channels
+ 
+ 
++# Standard error on sqrt of scene-linear intensity, measured before filtering.
++NOISE_TARGET = 0.08
++CAMERA_CAP = 32
++
++
+ def camera_plan(controls):
+     """One camera budget and guide policy for all live instanced film inputs.
+ 
+@@ -94,7 +99,7 @@ def camera_plan(controls):
+     width, height = controls["res"]
+     if width < 1 or height < 1 or not any(active for _, active, _ in controls["layers"]):
+         raise ValueError("missing live camera input")
+-    return 12, True
++    return CAMERA_CAP, True
+ 
+ 
+ def layer_samples(mode, requested, override):
+diff --git a/bench/integrated/test_paired_instance.py b/bench/integrated/test_paired_instance.py
+index 33e898da..e9beb4ac 100644
+--- a/bench/integrated/test_paired_instance.py
++++ b/bench/integrated/test_paired_instance.py
+@@ -3,6 +3,7 @@ import unittest
+ from pathlib import Path
+ from types import SimpleNamespace
+ 
++from release_policy import CAMERA_CAP, NOISE_TARGET
+ from paired_instance import CONTROLS, check_pair, run
+ 
+ 
+@@ -65,12 +66,26 @@ class PairedFrameTests(unittest.TestCase):
+             check_pair(self.control, self.post, 16, 7, True, True, True)
+ 
+     def test_uniform_requires_the_same_prefilter_mode_on_every_layer(self):
++        self.post["layer_samples"]["main"] = self.post["layer_traces"]["main"]["spp"] = CAMERA_CAP
+         for t in self.post["layer_traces"].values():
+-            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True)
+-        self.assertEqual(check_pair(self.control, self.post, 12, 7, True, True, True), (6, 7))
++            counts = [0] * (t["spp"] + 1)
++            counts[4] = counts[8] = 320 * 90
++            receipt = dict(min=4, max=8, mean=6, histogram=counts)
++            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True,
++                     sample_group=2, adaptive=dict(target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
++        self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
++        for key in ("target", "pilot", "frames"):
++            bad = copy.deepcopy(self.post)
++            bad["layer_traces"]["edge"]["adaptive"].pop(key)
++            with self.assertRaisesRegex(ValueError, "uniform adaptive"):
++                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
++        bad = copy.deepcopy(self.post)
++        bad["layer_traces"]["main"]["adaptive"]["frames"][2]["histogram"][4] -= 1
++        with self.assertRaisesRegex(ValueError, "incomplete adaptive"):
++            check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+         self.post["layer_traces"]["edge"].pop("noisy_guides")
+         with self.assertRaisesRegex(ValueError, "missing uniform"):
+-            check_pair(self.control, self.post, 12, 7, True, True, True)
++            check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True)
+ 
+     def test_check_plain_single_layer_and_control(self):
+         self.control["transport"].update(compositor=False, layers=[["main", True, 0]])
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 8d46859e..a3525584 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -860,13 +860,22 @@ inline float4 camera_cell(device const float4 *table, float u, uint cell, uint w
+     return mirror?float4(-a.x,a.wzy):a;
+ #endif
+ }
++// NB_ADAPTIVE_LIBRARY
+ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+     constant float4 *cam [[buffer(2)]],
+     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
+ #if NB_CAMERA_GUIDES
+     device const CameraFeatures *samples [[buffer(17)]],device CameraFeatures *camera [[buffer(18)]],
++#endif
++#if NB_ADAPTIVE
++    device const uint *budgets [[buffer(25)]],
+ #endif
+     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
++    uint end=batch.spp;
++#if NB_ADAPTIVE
++    if(batch.sample+NB_GROUP>=min(pilot_count,batch.spp))end=budgets[tile_address(xy,batch.w)];
++    if(batch.sample>=end)return;
++#endif
+     uint i=xy.y*batch.w+xy.x;
+     Frame sum={};
+     if(batch.sample)sum=accum[i];
+@@ -926,7 +935,7 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+     }
+     // Filter all signals with the same realized normalization. In
+     // particular a constant transparent plate must have constant alpha.
+-    if(batch.sample+NB_GROUP==batch.spp){
++    if(batch.sample+NB_GROUP==end){
+         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
+         sum.rgb*=factor;
+ #if NB_CAMERA_GUIDES
+@@ -968,11 +977,17 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
+         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
+         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
+         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
++#if NB_ADAPTIVE
++        device const uint *budgets [[buffer(25)]],
++#endif
+         device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
+     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+ #if NB_FOOTPRINT
+     uint lane=xy.y%NB_GROUP;
+     xy.y/=NB_GROUP;
++#if NB_ADAPTIVE
++    if(!needs_camera(xy,batch,budgets))return;
++#endif
+     uint index=xy.y*batch.w+xy.x;
+     uint pixels=batch.w*batch.h;
+     uint slot=index+lane*pixels;
+@@ -1246,6 +1261,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+ #if NB_CAMERA_GUIDES
+         device CameraFeatures *features [[buffer(24)]],
++#endif
++#if NB_ADAPTIVE
++        device const uint *budgets [[buffer(25)]],
+ #endif
+         constant uint *net [[buffer(14)]],device const float *filter [[buffer(18)]],
+ #if NB_DEFER
+@@ -1268,6 +1286,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+     xy.y/=NB_GROUP;
+     uint index=xy.y*batch.w+xy.x;
+     uint sid=batch.sample+lane;
++#if NB_ADAPTIVE
++    if(!batch.pad1 && !needs_camera(xy,batch,budgets))return;
++#endif
+ #ifdef NB_REPLAY
+     b.variant=batch.pad0;
+     b.counts=counts+index;
+@@ -1702,12 +1723,21 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+             // complete sample budget (including non-powers of two).
+             if(camera && !layered){
+                 uint shift=hash_u32(pixel^0xdacaf7b3u);
++#if NB_ADAPTIVE
++                // A cap is not the sample count. Use a progressive digital
++                // sequence so every power-of-two prefix covers the full CDF.
++                lu.x=to_unit(reverse_bits(sid)^shift);
++#if NB_WORLD
++                skyColumn=lu.w;
++#endif
++#else
+                 lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
+ #if NB_WORLD
+                 // Scrambled Hammersley pair for the marginal row and
+                 // conditional column. Keep the independent Sobol coordinates
+                 // for analytic emitters and all later bounces.
+                 skyColumn=to_unit(reverse_bits(sid)^hash_u32(pixel^0x85ebca6bu));
++#endif
+ #endif
+             }
+             lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn);
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index abeaba0c..a4faf4f8 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -5,6 +5,7 @@ use crate::material_nodes::{Atlas, Program};
+ use serde_json::{json, Value};
+ use std::io::Write;
+ 
++mod adaptive;
+ mod archive;
+ mod features;
+ mod footprint;
+@@ -462,6 +463,7 @@ pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
+             layer_offset: crate::metal_pt::shading_tables().len(),
+             spp,
+             profile: false,
++            adaptive: false,
+             debug: "#define NB_BORDER 0\n",
+         };
+         let plan = generator.plan_snapshot(dir)?;
+@@ -547,6 +549,7 @@ fn render_inner<'scope>(
+             layer_offset,
+             spp,
+             profile: false,
++            adaptive: false,
+             debug: "#define NB_BORDER 0\n",
+         };
+         let prediction = generator.predict(dir);
+@@ -632,13 +635,9 @@ fn render_inner<'scope>(
+     let ranged = !spec.lamp_ranges.is_empty();
+     if ranged
+         && (spec.lamp_ranges.len() != spec.lamps.len()
+-            || spec
+-                .lamp_ranges
+-                .iter()
+-                .any(|v| {
+-                    !v.iter().all(|x| x.is_finite())
+-                        || (v[1] < 0. && (v[0] < 0. || ![-1., -2., -3.].contains(&v[1])))
+-                }))
++            || spec.lamp_ranges.iter().any(|v| {
++                !v.iter().all(|x| x.is_finite()) || (v[1] < 0. && (v[0] < 0. || ![-1., -2., -3.].contains(&v[1])))
++            }))
+     {
+         return Err("invalid light distance ranges".into());
+     }
+@@ -750,10 +749,15 @@ fn render_inner<'scope>(
+ 
+     let inputs = pipeline::Inputs::from_scene(&spec, w, h);
+     let (depth, radius, round) = (inputs.depth, inputs.radius, inputs.round);
++    let noise_target = adaptive::threshold()?;
++    if noise_target.is_some() && (profile || !noisy_guides) {
++        return Err("adaptive trace requires the guided camera path".into());
++    }
+     let generator = pipeline::Generator {
+         layer_offset,
+         spp,
+         profile,
++        adaptive: noise_target.is_some(),
+         debug: &debug,
+     };
+     let plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
+@@ -1168,6 +1172,25 @@ fn render_inner<'scope>(
+         with_guides && clean.is_some() && ao_pass,
+     )?;
+     let mut denoise_ms = Vec::new();
++    let mut sample_maps = Vec::new();
++    let pilot = adaptive::pilot(group).min(spp);
++    let estimate = if let Some(goal) = noise_target {
++        if !reconstruct {
++            return Err("adaptive sampling requires finite camera footprints".into());
++        }
++        let map = d
++            .newBufferWithLength_options(adaptive::tile_count(w, h) * 4, MTLResourceOptions::StorageModeShared)
++            .ok_or("camera tile map")?;
++        let scratch = d
++            .newBufferWithLength_options(
++                if group < pilot { (w * h) as usize * 8 } else { 8 },
++                MTLResourceOptions::StorageModePrivate,
++            )
++            .ok_or("camera moments")?;
++        Some((map, scratch, pipe("estimate_instanced")?, goal))
++    } else {
++        None
++    };
+     let reconstruction = if reconstruct {
+         let weights = d
+             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
+@@ -1274,9 +1297,13 @@ fn render_inner<'scope>(
+             frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
+         }
+         let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
++        let mut last = spp;
+         let mut busy = 0.;
+         let mut shadow = 0.;
+         for pass in 0..if profile { 20 } else { spp / group } {
++            if !profile && pass * group >= last {
++                break;
++            }
+             let mode = if pass > 15 && profile {
+                 pass - 10
+             } else if profile {
+@@ -1357,6 +1384,9 @@ fn render_inner<'scope>(
+                                 enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
+                                 enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
+                             }
++                            if let Some((map, ..)) = &estimate {
++                                enc.setBuffer_offset_atIndex(Some(map), 0, 25);
++                            }
+                             if let Some(g) = &camera_guides {
+                                 enc.setBuffer_offset_atIndex(Some(g), 0, 24);
+                             }
+@@ -1435,6 +1465,32 @@ fn render_inner<'scope>(
+                         (phase == usize::from(deferred), &reconstruction)
+                     {
+                         let params = [w, h, sample, spp, seed, nlights, 0, 0];
++                        if let Some((map, scratch, estimator, goal)) = &estimate {
++                            if sample < pilot {
++                                let enc = cb.computeCommandEncoder().ok_or("estimate")?;
++                                enc.setComputePipelineState(estimator);
++                                unsafe {
++                                    enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
++                                    enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
++                                    enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
++                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
++                                }
++                                enc.dispatchThreadgroups_threadsPerThreadgroup(
++                                    MTLSize {
++                                        width: w.div_ceil(8) as usize,
++                                        height: h.div_ceil(8) as usize,
++                                        depth: 1,
++                                    },
++                                    MTLSize {
++                                        width: 8,
++                                        height: 8,
++                                        depth: 1,
++                                    },
++                                );
++                                enc.endEncoding();
++                            }
++                        }
+                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                         enc.setComputePipelineState(kernel);
+                         unsafe {
+@@ -1443,6 +1499,9 @@ fn render_inner<'scope>(
+                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
++                            if let Some((map, ..)) = &estimate {
++                                enc.setBuffer_offset_atIndex(Some(map), 0, 25);
++                            }
+                             if let (Some(raw), Some(out)) = (&camera_guides, &filtered_guides) {
+                                 enc.setBuffer_offset_atIndex(Some(raw), 0, 17);
+                                 enc.setBuffer_offset_atIndex(Some(out), 0, 18);
+@@ -1512,6 +1571,18 @@ fn render_inner<'scope>(
+                     shadow += measured;
+                 }
+             }
++            if sample + group == pilot {
++                if let Some((map, ..)) = &estimate {
++                    // The pilot command buffer is complete. From here the GPU
++                    // only reads the tile map until this frame is handed off.
++                    let budgets = unsafe {
++                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
++                    };
++                    let (peak, receipt) = adaptive::summarize(w, h, spp, group, budgets)?;
++                    sample_maps.push(receipt);
++                    last = peak;
++                }
++            }
+             if sample == 0 && mode == 0 {
+                 if let Some((active, ..)) = &continuations {
+                     // The command buffer has completed. Each stage can only
+@@ -1649,6 +1720,9 @@ fn render_inner<'scope>(
+         report["noisy_guides"] = json!(noisy_guides);
+         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+     }
++    if let Some(goal) = noise_target {
++        report["adaptive"] = json!({"target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
++    }
+     report["pixel_filter"] = json!(spec.pixel_filter);
+     report["environment"] = json!(spec.environment);
+     report["lamp_defines"] = json!(light_code);
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.metal b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+new file mode 100644
+index 00000000..2eec2c44
+--- /dev/null
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+@@ -0,0 +1,60 @@
++// Pilot samples belong to the film. Estimate the variance of each pixel's
++// path radiance before spatial filtering, so texture contrast is not noise.
++// Use sqrt intensity for a bounded response to highlights. Pool only the
++// variances over an 8x8 tile. No RGB or guidance is shared between pixels.
++constant uint pilot_count = ((4u + NB_GROUP - 1u) / NB_GROUP) * NB_GROUP;
++inline uint tile_address(uint2 xy, uint width){
++    return (xy.y/8u)*((width+7u)/8u)+xy.x/8u;
++}
++
++kernel void estimate_instanced(constant Batch &batch [[buffer(1)]],
++        constant float &target [[buffer(2)]], device const Frame *paths [[buffer(13)]],
++        device float2 *moments [[buffer(14)]], device uint *budgets [[buffer(25)]],
++        uint2 xy [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]]){
++    uint i=xy.y*batch.w+xy.x;
++    float2 sums=0.f;
++    if(xy.x<batch.w && xy.y<batch.h){
++        if(batch.sample) sums=moments[i];
++        for(uint lane=0;lane<NB_GROUP;lane++){
++            float3 rgb=paths[i+lane*batch.w*batch.h].rgb.xyz;
++            float l=sqrt(max(0.f,avg3(rgb)));
++            sums+=float2(l,l*l);
++        }
++        if(batch.sample+NB_GROUP<min(pilot_count,batch.spp)) moments[i]=sums;
++    }
++    if(batch.sample+NB_GROUP<min(pilot_count,batch.spp))return;
++    if(batch.spp<=pilot_count){
++        if(!tid)budgets[tile_address(xy,batch.w)]=batch.spp;
++        return;
++    }
++    threadgroup float variance[64];
++    variance[tid]=max(0.f,sums.y-sums.x*sums.x/float(pilot_count))/float(pilot_count-1u);
++    for(uint stride=32u;stride;stride>>=1u){
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        if(tid<stride)variance[tid]+=variance[tid+stride];
++    }
++    if(tid==0u){
++        uint area=min(8u,batch.w-xy.x)*min(8u,batch.h-xy.y);
++        // Estimated standard error of the mean = sigma / sqrt(n).
++        float wanted=variance[0]/(float(area)*target*target);
++        uint groups=uint(ceil(min(wanted,float(batch.spp))/float(NB_GROUP)));
++        budgets[tile_address(xy,batch.w)]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
++    }
++}
++
++// Each destination owns a complete, equally weighted prefix. A source
++// cell remains active for as long as any filter footprint can still use it.
++// This also prevents loading stale samples from lanes that have stopped.
++inline bool needs_camera(uint2 xy,constant Batch &batch,device const uint *budgets){
++    if(batch.sample<min(pilot_count,batch.spp))return true;
++    uint tile=tile_address(xy,batch.w);
++    if(batch.sample<budgets[tile])return true;
++    constexpr uint r=NB_FILTER_GAUSS?2u:1u;
++    uint2 lo=max(xy,uint2(r))-r;
++    uint2 hi=min(xy+r,uint2(batch.w,batch.h)-1u);
++    uint2 a=lo/8u,b=hi/8u;
++    if(all(a==b))return false;
++    uint stride=(batch.w+7u)/8u;
++    return batch.sample<max(max(budgets[a.y*stride+a.x],budgets[a.y*stride+b.x]),
++                            max(budgets[b.y*stride+a.x],budgets[b.y*stride+b.x]));
++}
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.rs b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+new file mode 100644
+index 00000000..eddc7186
+--- /dev/null
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+@@ -0,0 +1,65 @@
++//! Camera work allocation only. No reference, previous frame or scene metadata.
++use super::*;
++
++pub(super) fn threshold() -> Result<Option<f32>> {
++    let Ok(text) = std::env::var("NB_INSTANCED_NOISE") else {
++        return Ok(None);
++    };
++    let value = text.parse::<f32>().map_err(|_| "invalid noise target")?;
++    if !value.is_finite() || !(1.0e-6..=1.0).contains(&value) {
++        return Err("invalid noise target".into());
++    }
++    Ok(Some(value))
++}
++
++pub(super) fn tile_count(w: u32, h: u32) -> usize {
++    (w.div_ceil(8) * h.div_ceil(8)) as usize
++}
++
++pub(super) fn pilot(group: u32) -> u32 {
++    4u32.div_ceil(group) * group
++}
++
++pub(super) fn summarize(w: u32, h: u32, cap: u32, group: u32, budgets: &[u32]) -> Result<(u32, Value)> {
++    let stride = w.div_ceil(8);
++    if budgets.len() != tile_count(w, h) {
++        return Err("invalid sample map size".into());
++    }
++    let mut histogram = vec![0u32; cap as usize + 1];
++    let mut work = 0u64;
++    let mut peak = 0;
++    let mut least = cap;
++    for (i, &n) in budgets.iter().enumerate() {
++        if n < pilot(group).min(cap) || n > cap || n % group != 0 {
++            return Err("uninitialized or invalid sample budget".into());
++        }
++        let x = i as u32 % stride;
++        let y = i as u32 / stride;
++        let area = (w - 8 * x).min(8) * (h - 8 * y).min(8);
++        histogram[n as usize] += area;
++        work += u64::from(n) * u64::from(area);
++        peak = peak.max(n);
++        least = least.min(n);
++    }
++    Ok((
++        peak,
++        json!({"min":least, "max":peak, "mean":work as f64 / f64::from(w*h), "histogram":histogram}),
++    ))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn partial_tiles_are_weighted_by_area() {
++        let (peak, stats) = summarize(10, 9, 32, 4, &[4, 8, 12, 32]).unwrap();
++        assert_eq!(peak, 32);
++        assert_eq!(stats["histogram"][4], 64);
++        assert_eq!(stats["histogram"][32], 2);
++        assert_eq!(stats["mean"], 544.0 / 90.0);
++        assert!(summarize(10, 9, 32, 4, &[4, 8, 12]).is_err());
++        for n in [0, 2, 5, 36] {
++            assert!(summarize(5, 5, 32, 4, &[n]).is_err());
++        }
++    }
++}
+diff --git a/crates/neoblender-render/src/huge/instanced/pipeline.rs b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+index edb6f619..ee801cd9 100644
+--- a/crates/neoblender-render/src/huge/instanced/pipeline.rs
++++ b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+@@ -56,6 +56,7 @@ pub(super) struct Generator<'a> {
+     pub layer_offset: usize,
+     pub spp: u32,
+     pub profile: bool,
++    pub adaptive: bool,
+     pub debug: &'a str,
+ }
+ impl Generator<'_> {
+@@ -80,6 +81,7 @@ impl Generator<'_> {
+             layer_offset,
+             spp,
+             profile,
++            adaptive,
+             debug,
+         } = *self;
+ 
+@@ -120,6 +122,12 @@ impl Generator<'_> {
+             && (0.5..=1.5).contains(&radius)
+             && ((gaussian && w >= 5 && h >= 5)
+                 || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2));
++        let adaptive = adaptive && reconstruct;
++        let debug = if adaptive {
++            format!("{debug}#define NB_ADAPTIVE 1\n")
++        } else {
++            debug.to_owned()
++        };
+         let debug = format!(
+             "{debug}#define NB_FOOTPRINT {}\n#define NB_FILTER_GAUSS {}\n",
+             u8::from(reconstruct),
+@@ -165,7 +173,9 @@ impl Generator<'_> {
+             .replace("// NB_NODE_LIBRARY", include_str!("../../material_nodes.metal"))
+             .replace(
+                 "// NB_INSTANCED_LIBRARY",
+-                &include_str!("../instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
++                &include_str!("../instanced.metal")
++                    .replace("// NB_ADAPTIVE_LIBRARY", if adaptive { include_str!("adaptive.metal") } else { "" })
++                    .replace("// SHADOW_GRAPH", &shadows.source())
+             )
+     );
+         let specialize = !profile && !layouts.bodies.is_empty() && (!shadows.scattering || !layouts.fallback);
+@@ -193,6 +203,9 @@ impl Generator<'_> {
+             entries.push("resolve_instanced");
+         }
+         if reconstruct {
++            if adaptive {
++                entries.push("estimate_instanced");
++            }
+             entries.push("reconstruct_instanced");
+         }
+         if profile {
+@@ -275,6 +288,7 @@ mod tests {
+                 layer_offset: 0,
+                 spp: 12,
+                 profile,
++                adaptive: false,
+                 debug: "#define NB_BORDER 0\n",
+             }
+             .build(
+@@ -333,6 +347,7 @@ mod tests {
+             layer_offset: 0,
+             spp: 16,
+             profile: false,
++            adaptive: false,
+             debug: "",
+         };
+         let inputs = |w| Inputs {
+@@ -369,6 +384,7 @@ mod tests {
+                 layer_offset: 0,
+                 spp: 9,
+                 profile: false,
++                adaptive: false,
+                 debug: "#define NB_BORDER 0\n",
+             };
+             generator.build(

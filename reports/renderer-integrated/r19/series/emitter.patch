@@ -1,0 +1,95 @@
+diff --git a/bench/core/emitter_smoke.py b/bench/core/emitter_smoke.py
+index 0abe021d..b1fb7ac8 100644
+--- a/bench/core/emitter_smoke.py
++++ b/bench/core/emitter_smoke.py
+@@ -6,12 +6,14 @@ import hashlib
+ import math
+ import os
+ import re
++import struct
+ import subprocess
+ import sys
+ 
+ W, H = 131, 83
+ CAP = 80
+ SEED = 9029
++FRAMES = 2
+ 
+ 
+ def fixture():
+@@ -32,6 +34,7 @@ def check_commands(log, compact, first):
+     expected = 0
+     stop = row = lanes = live = 0
+     submissions = []
++    durations = []
+     seen = []
+     submitted = None
+     for line in log.splitlines():
+@@ -54,6 +57,9 @@ def check_commands(log, compact, first):
+         if 'nb: completed tile=' in line:
+             tile, paths, next_count, shadow, current = map(int, re.findall(r'\d+', line)[:5])
+             assert submitted == (tile, paths) and max(next_count, shadow, current) <= paths
++            elapsed = float(line.split('gpu_ms=')[1])
++            assert 0 <= elapsed <= 20
++            durations.append(elapsed)
+             submissions.append(paths)
+             submitted = None
+         if 'nb: verified emitter indices after ' in line:
+@@ -64,10 +70,12 @@ def check_commands(log, compact, first):
+     assert [k for k, _ in checks] == list(range(first, CAP, 16))
+     assert all(0 < live <= W * H * 3 // 4 for _, live in checks)
+     assert seen == (checks if compact else [])
+-    return len(submissions), max(submissions), checks
++    return len(submissions), max(submissions), checks, max(durations)
+ 
+ 
+ def main(binary, dest):
++    if not __debug__:
++        raise RuntimeError('Validation requires Python assertions')
+     assert 'LEASE' in os.environ, 'Run through the shared GPU queue'
+     dest.mkdir(parents=True, exist_ok=False)
+     scene = dest / 'emitter_grid.nb'
+@@ -87,24 +95,37 @@ def main(binary, dest):
+                            NB_CORE_PACED=str(paced), NB_CORE_TRACE_PATHS='65536', NB_RENDER_CORE='0', NB_CORE_TRACE='0',
+                            NB_CORE_PACK=str(compact), NB_STILL_EMITTER_COVERAGE='1', NB_WAVEFRONT='1',
+                            NB_ADAPTIVE='0.12', NB_ADAPTIVE_MIN=str(minimum), NB_DENOISER='quality',
+-                           NB_OIDN_DEVICE='metal', NB_BENCH_LINEAR='1', DENOISE='1')
++                           NB_OIDN_DEVICE='metal', NB_BENCH_LINEAR='1', DENOISE='1',
++                           NB_DUMP_AOV=str(run / 'last'))
+                 with (run / 'log').open('w') as f:
+-                    subprocess.run([binary, 'still', scene, str(W), str(H), str(CAP), '1', run],
++                    subprocess.run([binary, 'still', scene, str(W), str(H), str(CAP), str(FRAMES), run],
+                                    env=env, stdout=f, stderr=subprocess.STDOUT, check=True)
+                 log = (run / 'log').read_text(errors='replace')
+                 assert 'Metal API Validation Enabled' in log and 'tracking camera-visible emitters' in log
+                 assert 'wavefront per-stage encoder diagnostics' in log and 'oidn-quality-metal' in log
+                 assert not re.search(r'Metal retry|kIOGPU|GPU Hang|CPU fallback|MTLCommandBufferError|MTLDebug.*error', log, re.I)
+-                commands, maximum, active = check_commands(log, compact, minimum + 16)
++                # Exercise the second frame in the same process with reused queues.
++                # The benchmark saves the final linear frame and auxiliary inputs.
++                parts = log.split('nb: tracking camera-visible emitters')[1:]
++                assert len(parts) == FRAMES
++                checks = [check_commands(part, compact, minimum + 16) for part in parts]
++                active = checks[0][2]
++                assert all(check[2] == active for check in checks)
++                aov = (run / 'last.aov').read_bytes()
++                assert struct.unpack_from('<II', aov) == (W, H) and len(aov) == 8 + W * H * 36
++                assert all(map(math.isfinite, array.array('f', aov[8:])))
++                raw = hashlib.sha256(aov[8:8 + W * H * 12]).hexdigest()
+                 data = next(run.glob('*.f32')).read_bytes()
+                 rgb = array.array('f', data)
+                 assert len(rgb) == W * H * 3 and all(map(math.isfinite, rgb)) and max(rgb) > 0
+                 digest = hashlib.sha256(data).hexdigest()
+                 if compact:
+-                    assert baseline == (digest, active), 'dense and compact frames or active counts differ'
++                    assert baseline == (raw, digest, active), 'dense and compact frames or active counts differ'
+                 else:
+-                    baseline = digest, active
+-                record = dict(name=tag, commands=commands, max_paths=maximum, active=active, linear_sha=digest,
++                    baseline = raw, digest, active
++                record = dict(name=tag, commands=sum(x[0] for x in checks), per_frame=[x[0] for x in checks],
++                              max_paths=max(x[1] for x in checks), max_gpu_ms=max(x[3] for x in checks),
++                              active=active, raw_sha=raw, linear_sha=digest,
+                               log_sha=hashlib.sha256((run / 'log').read_bytes()).hexdigest())
+                 out.append(record)
+                 print(record, flush=True)

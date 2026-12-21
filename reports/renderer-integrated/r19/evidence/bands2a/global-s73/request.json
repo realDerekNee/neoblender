@@ -1,0 +1,22 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/bin/s73/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/bands2a-nxnv5uon/global",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "64893",
+  "head": "9bf9e1e02f5318b06b649aa6a8096e43323c197c",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "8eba4905c0e4a3287ca3b99310d62365636971b3797a044090c333142a844030"
+}

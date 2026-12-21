@@ -1,0 +1,83 @@
+{
+  "label": "fixture73",
+  "task": "synth19",
+  "owner": "61451",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "0d735de377fc6825ef6bebbee21078487131dbef17228bcbd1c288bca945db6a"
+    ],
+    [
+      "build/request.json",
+      798,
+      "2def2725c29b338eb6d2926ffe299785f9bc762ae15ed7cdb41d8c8642f95273"
+    ],
+    [
+      "build/run.log",
+      3183,
+      "3770ecf56c2f1d104f04af1f0a608fd8b687c444dc4e62e33357e5e7870ba8a8"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5337,
+      "c138993cc7b34e92eaae05d297deb0700c9d942ef2b47c696ca5df886af1a29d"
+    ],
+    [
+      "global-capture/request.json",
+      1339,
+      "1b08f14844692d4bd216f842aef52be644f6df66edfe3b7b1545de2558eba865"
+    ],
+    [
+      "global-capture/run.log",
+      1721,
+      "6a1f731953a119febd06077388dc97a0c7f83a495d7b1afb39df5f1e1a09b261"
+    ],
+    [
+      "global-s73/request.json",
+      656,
+      "761b6af717c6f570a67b9f4f3a1e4def29395d96b137b01a3e3d51ebcb5abb4b"
+    ],
+    [
+      "global-s73/run.log",
+      2579,
+      "89673b260bbd2ff3c897892e8d18aab9ea7a07e4d848461a42318ba86aa5211f"
+    ],
+    [
+      "global-s73.json",
+      3570,
+      "b4c3dc7ddd8e750aa6f8d592fb39cb3e4d03cf38a2858e9ab0fc7db757db9a43"
+    ],
+    [
+      "global-s79/request.json",
+      656,
+      "17cf76223b184a698168350b2b6465ba4f3c6fb129db84beaabefdc00dd31abe"
+    ],
+    [
+      "global-s79/run.log",
+      2588,
+      "70ecd6624ec09a9882060d6ca3e9c4c5783f7b34b4cb0891469013cf40523562"
+    ],
+    [
+      "global-test.json",
+      7842,
+      "51821b495a92f76327ef612e24df390bdd266ccc695a7a2f33062c2035420a9c"
+    ],
+    [
+      "idle.json",
+      2691,
+      "8e357665eca9a93d8c02c61288077235da5fbf4449ccbdeca6f7c5336f511170"
+    ]
+  ]
+}

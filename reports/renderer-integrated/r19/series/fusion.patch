@@ -1,0 +1,877 @@
+diff --git a/bench/integrated/check_instance_queries.py b/bench/integrated/check_instance_queries.py
+index a352d81a..c03130cb 100644
+--- a/bench/integrated/check_instance_queries.py
++++ b/bench/integrated/check_instance_queries.py
+@@ -1,4 +1,4 @@
+-"""Metal checks for linked placements, AO distances and coverage.
++"""Metal checks for instance queries, mixed closures, shadow depth and bump scale.
+ 
+ Run under the shared GPU FIFO. An optional older binary runs against the
+ same freshly exported programs and geometry to check equivalence.
+@@ -40,7 +40,8 @@ def check(folder, blender, baseline=None):
+     results, films = {}, {}
+     mixed = ("toward", "away", "short", "wide")
+     budgets = ("budget2", "budget3")
+-    for name in ("global", "local", "narrow", "paired", "alpha", *mixed, *budgets):
++    scaled = ("bump1", "bump4")
++    for name in ("global", "local", "narrow", "paired", "alpha", *mixed, *budgets, *scaled):
+         out = folder / name
+         out.mkdir()
+         cfg = dict(scene=name, blend=str(inputs / f"{name}.blend"), height=HEIGHT, out=str(out),
+@@ -55,7 +56,7 @@ def check(folder, blender, baseline=None):
+             data, = run(name + "-" + tag, [binary, out, str(SPP), "17431", "1", tag])
+             if not (data["metal_rt"] and data["spp"] == SPP and data["seed"] == 17431):
+                 raise ValueError("invalid query test configuration")
+-            if name not in (*mixed, "alpha", *budgets) and not data["material_queries"]:
++            if name not in (*mixed, "alpha", *budgets, *scaled) and not data["material_queries"]:
+                 raise ValueError("missing instance material queries")
+             raw = np.fromfile(out / f"{tag}-0.film", "<f4").reshape(HEIGHT, WIDTH, -1) / SPP
+             if not np.isfinite(raw).all() or (name != "budget2" and raw[:, :, :3].max() <= 0):
+@@ -77,11 +78,11 @@ def check(folder, blender, baseline=None):
+                 np.testing.assert_allclose(center, 0.0, atol=2e-5)
+             elif row["mean"] < 0.1:
+                 raise ValueError("transparent shadow lost the last allowed crossing")
+-        elif baseline and name not in mixed:
++        elif baseline and name not in (*mixed, *scaled):
+             old = trace(baseline, "baseline")
+             row["max_change"] = float(abs(old - pixels).max())
+             np.testing.assert_allclose(pixels, old, rtol=1e-5, atol=2e-5)
+-    for x, y in (("toward", "away"), ("short", "wide")):
++    for x, y in (("toward", "away"), ("short", "wide"), scaled):
+         if np.ptp(films[x]) <= 0:
+             raise ValueError(f"empty signal for {x}")
+         np.testing.assert_allclose(films[x], films[y], rtol=1e-5, atol=2e-5)
+diff --git a/bench/integrated/instance_query_fixture.py b/bench/integrated/instance_query_fixture.py
+index 1227e059..fb40323f 100644
+--- a/bench/integrated/instance_query_fixture.py
++++ b/bench/integrated/instance_query_fixture.py
+@@ -5,6 +5,8 @@ Use the same capture and trace entry points for each file. At fixed seed, both
+ changes must affect the film and each cube trace must report material_queries.
+ The independent alpha fixture should yield exactly 1/4 on the camera AO,
+ alpha and red emission planes at every interior pixel, even at one sample.
++The other pairs isolate diffuse versus specular normals, SSS weights,
++transparent path depth and the world scale of a procedural bump map.
+ """
+ import sys
+ from pathlib import Path
+@@ -201,9 +203,50 @@ def create_shadow_budget(folder):
+             raise RuntimeError(str(dest))
+ 
+ 
++def create_scaled_bump(folder):
++    """World units change, but a pixel covers exactly the same texture domain."""
++    bpy.ops.wm.read_factory_settings(use_empty=True)
++    scene = bpy.context.scene
++    scene.render.engine = "CYCLES"
++    scene.render.resolution_x, scene.render.resolution_y = 320, 180
++    scene.render.resolution_percentage = 100
++    scene.cycles.max_bounces = 1
++    scene.world = bpy.data.worlds.new("Black")
++    scene.world.use_nodes = True
++    scene.world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 0
++    bpy.ops.object.camera_add(location=(0, 0, 5))
++    scene.camera = bpy.context.object
++    bpy.ops.object.light_add(type="SUN", location=(0, 0, 3))
++    bpy.context.object.rotation_euler.y = 0.7
++    bpy.context.object.data.energy = 3
++    bpy.ops.mesh.primitive_plane_add(size=8)
++    plane = bpy.context.object
++    mat = bpy.data.materials.new("Bumped diffuse")
++    mat.use_nodes = True
++    plane.data.materials.append(mat)
++    tree = mat.node_tree
++    coord = tree.nodes.new("ShaderNodeTexCoord")
++    noise = tree.nodes.new("ShaderNodeTexNoise")
++    noise.inputs["Scale"].default_value = 100
++    bump = tree.nodes.new("ShaderNodeBump")
++    diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
++    tree.links.new(coord.outputs["Generated"], noise.inputs["Vector"])
++    tree.links.new(noise.outputs["Fac"], bump.inputs["Height"])
++    tree.links.new(bump.outputs["Normal"], diffuse.inputs["Normal"])
++    tree.links.new(diffuse.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
++    for scale in (1, 4):
++        plane.scale = (scale,) * 3
++        scene.camera.location.z = 5 * scale
++        bump.inputs["Distance"].default_value = 0.04 * scale
++        dest = folder / f"bump{scale}.blend"
++        if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
++            raise RuntimeError(str(dest))
++
++
+ if __name__ == "__main__":
+     path = Path(sys.argv[-1]).resolve()
+     create(path)
+     create_alpha(path)
+     create_mixed(path)
+     create_shadow_budget(path)
++    create_scaled_bump(path)
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 6977c4a4..140acbcf 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -259,11 +259,13 @@ inline float3 extinction(device const float4 *l,thread const float4 *reg){
+     float3 absorption=max(0.f,1.f-color)*(1.f-sqrt(saturate(reg[uint(l[2].y)].xyz)));
+     return density*(color+absorption);
+ }
+-#if NB_SCATTERING
++#if NB_SCATTERING || NB_MIXED_BOUNDARY
+ __attribute__((always_inline)) inline device const float4 *medium_eval(
+         device const float4 *g,thread const NodePoint &q,thread float4 *r){
+     // NB_MEDIUM_GRAPH
+ }
++#endif
++#if NB_SCATTERING
+ struct MediumSpan{
+     float3 T,weight;
+     float t,g;
+@@ -864,9 +866,15 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
+ #if NB_CAMERA_GUIDES
+     device const CameraFeatures *samples [[buffer(17)]],device CameraFeatures *camera [[buffer(18)]],
++    device packed_float3 *statistics [[buffer(19)]],
+ #endif
+     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
+     uint i=xy.y*batch.w+xy.x;
++#if NB_CAMERA_GUIDES
++    // The beauty film is untouched. Track the peak, weighted second
++    // moment and squared weight of every contributing camera path.
++    float3 stats=batch.sample?float3(statistics[i]):float3(0.f);
++#endif
+     Frame sum={};
+     if(batch.sample)sum=accum[i];
+ #if NB_CAMERA_GUIDES
+@@ -907,6 +915,10 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+                 Frame path=paths[a];
+                 sum.rgb+=weight*path.rgb;
+ #if NB_CAMERA_GUIDES
++                float value=avg3(path.rgb.xyz);
++                stats.x=max(stats.x,weight*value);
++                stats.y+=weight*value*value;
++                stats.z+=weight*weight;
+                 // Guide edges must follow the same camera footprints as color.
+                 CameraFeatures aux=samples[a];
+                 albedo+=weight*float3(aux.albedo);
+@@ -923,6 +935,20 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+             }
+         }
+     }
++#if NB_CAMERA_GUIDES
++    if(batch.sample+NB_GROUP==batch.spp){
++        // Divide the population variance by effective sample count minus
++        // one to estimate variance of the mean for unequal filter weights.
++        float total=max(sum.ao.w,1.e-20f);
++        float energy=avg3(sum.rgb.xyz);
++        float mean=energy/total;
++        float dof=total*total/max(stats.z,1.e-20f)-1.f;
++        float variance=max(0.f,stats.y/total-mean*mean);
++        stats.x/=max(1.e-20f,energy);
++        stats.y=dof>1.e-5f?variance/dof:0.f;
++    }
++    statistics[i]=packed_float3(stats);
++#endif
+     // Filter all signals with the same realized normalization. In
+     // particular a constant transparent plate must have constant alpha.
+     if(batch.sample+NB_GROUP==batch.spp){
+@@ -1037,17 +1063,13 @@ struct Continuation {
+     packed_float3 glow; float total;
+     packed_float3 emission; uint group;
+     packed_float3 ao;
+-#if NB_SCATTERING
+-    uint scatters;
+-#else
+-    // A surface-only queue has no volume count. Carry the inverse
+-    // continuation probability in its place without growing the record.
++    // Keep the inverse continuation probability available across
++    // volume and surface events. The two bounded counters share a word.
+     float rouletteScale;
+-#endif
+     // Visibility is six bits. Carry the previous proposal in bit six
+     // across regrouping. The high byte carries the receiver lobe class.
+     float2 window; uint mask,step;
+-    uint flags,transparent,medium,instance;
++    uint flags; ushort transparent,scatters; uint medium,instance;
+     uint4 depth;
+     // Save the closest hit instead of re-intersecting the incoming ray.
+     // A resumed surface only needs the incoming origin and direction.
+@@ -1262,7 +1284,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+         uint2 xy [[thread_position_in_grid]]){
+     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+-#ifndef NB_REPLAY
++#if NB_WAVE
+     // Only the camera grid is band-local. Subsequent stages index this
+     // band's queue and recover absolute pixel and lane IDs from each path.
+     if(!batch.pad1)xy.y+=batch.pad0*NB_GROUP;
+@@ -1333,11 +1355,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
+         previousSpatialMis=(task.mask&64u)!=0u;
+         info.flags=task.flags&255u;receiver=(task.flags>>8u)|(task.mask&0xff000000u);info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
+-#if NB_SCATTERING
+         scatters=task.scatters;
+-#else
+         rouletteScale=task.rouletteScale;
+-#endif
+     }else
+ #endif
+     {
+@@ -1436,12 +1455,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
+             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
+             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),
+-#if NB_SCATTERING
+-            scatters,
+-#else
+             rouletteScale,
+-#endif
+-            window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
++            window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),ushort(info.transparent),ushort(scatters),medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
+         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
+         rank_and_bin[dest]=(rank<<6u)|bin;
+ #if NB_CAMERA_PASSES
+@@ -1555,7 +1570,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         if(mesh.flags&256u){
+             across=q.back?0xffffffffu:h.instance_id;
+             float4 interior[NB_PROJECT_REGS];
+-            device const float4 *inner=node_eval(programs+mesh.rootOrVolume,q,interior);
++            device const float4 *inner=medium_eval(programs+mesh.rootOrVolume,q,interior);
+             float3 add=interior[uint(inner[6].w)].xyz*interior[uint(inner[7].x)].x;
+             acrossGlow=max(0.f,glow+(q.back?-add:add));
+         }
+@@ -1593,21 +1608,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+             current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
+             features[guideIndex]=current;
+ #endif
+-#if NB_CAMERA_PASSES
+-                    bool ambient=cam[12].w>0.f;
+-        #else
+-                    bool ambient=cam[5].w>0.f;
+-        #endif
+-                    if(any(opacity>0.f)){
+-        #if !NB_FILM_AO
+-                        if(ambient)stream.group++;
+-        #else
+-                        float3 diffuseN=0.f;
++#if NB_FILM_AO
++            if(any(opacity>0.f)){
++                // Cycles surface_shader_ao uses the weighted diffuse normals,
++                // falling back to the surface normal, never a final glossy bump.
++                float3 diffuseN=0.f;
+                 for(uint i=0;i<cl.n;i++){
+                     Lobe l=cl.lobes[i];
+                     if(l.kind==K_DIFFUSE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN ||
+                        (l.kind==K_TOON && l.spec.x==0.f))
+-                        diffuseN+=abs(avg3(l.weight))*l.n*(i==scatter_lobe?1.f-saturate(scatter.w):1.f);
++                    {
++                        float coverage=i==scatter_lobe?1.f-saturate(scatter.w):1.f;
++                        diffuseN+=l.n*(coverage*abs(avg3(l.weight)));
++                    }
+                 }
+                 float3 aoN=is_zero(diffuseN)?q.n:normalize(diffuseN);
+                 float2 u=next4(stream,net).xy;
+@@ -1617,8 +1630,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 // Match Cycles' integrate_surface_ao: incoming path weight
+                 // times surface alpha, before the transparent branch draw.
+                 ao+=tp*opacity*visible;
+-#endif
+             }
++#endif
+         }
+         L+=clipped(tp*cl.emission,hitLimit);
+         if(mesh.flags&1u){
+@@ -1810,20 +1823,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+             rouletteScale/=chance;
+         }
+ #elif NB_WAVE && NB_SCATTERING
+-        // These queues do not carry an additional clamp scale. Use the
+-        // earlier test only when the project has no indirect limit.
+-        if(info.depth.x>=2u && info.depth.x<=3u && cam[8].y==0.f){
+-            float chance=clamp(2.f*maxc(tp),.25f,1.f);
++        // A direct-only medium has no indirect scattering continuation
++        // to compete with this surface branch. Preserve the project clamps
++        // on surviving paths, including after a change of medium.
++        bool directMedium=cam[7].y==0.f;
++        if(info.depth.x<=3u && (directMedium || (info.depth.x>=2u && cam[8].y==0.f))){
++            float chance=directMedium?clamp(maxc(tp)/rouletteScale,.125f,1.f):clamp(2.f*maxc(tp),.25f,1.f);
+             if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
+             tp/=chance;
++            if(directMedium)rouletteScale/=chance;
+         }
+ #endif
+         if(info.depth.x>3u && info.depth.x<=uint(cam[6].x) && all(info.depth.yzw<=uint3(cam[6].yzw))){
+-#if NB_WAVE && !NB_SCATTERING
+             float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
+-#else
+-            float survive=min(1.f,sqrt(maxc(tp)));
+-#endif
+             if(random_f(seed)>=survive)break;
+             tp/=survive;
+         }
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index bbf7b874..39b7d9ae 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -6,6 +6,7 @@ use serde_json::{json, Value};
+ use std::io::Write;
+ 
+ mod archive;
++mod bands;
+ mod features;
+ mod footprint;
+ mod guides;
+@@ -269,7 +270,7 @@ fn may_emit(m: &Value) -> bool {
+ 
+ // Emit only the dependencies of the shadow transmission. All numeric data
+ // (including colours, texture IDs, ramp knots) stays in the validated buffer.
+-// A nontrivial Principled alpha or an unbounded program keeps the full VM.
++// Keep the full interpreter when the live opacity subgraph is too large.
+ #[derive(Default)]
+ struct Shadows {
+     bodies: Vec<String>,
+@@ -418,7 +419,7 @@ impl Shadows {
+ /// primary paths (including simultaneous sample lanes) per wave submission.
+ /// Each path can enqueue at most one continuation at each subsequent depth.
+ fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
+-    let budget = if expensive { 1 << 18 } else { 1 << 20 };
++    let budget = if expensive { 1 << 19 } else { 1 << 21 };
+     (budget / w / lanes).clamp(1, h)
+ }
+ 
+@@ -631,6 +632,7 @@ fn render_inner<'scope>(
+     if with_guides && (profile || staged || std::env::var_os("NB_DENOISED_FD").is_none()) {
+         return Err("camera guides require in-frame denoising".into());
+     }
++    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
+     let noisy_guides = std::env::var("NB_INSTANCED_NOISY_GUIDES").as_deref() == Ok("1");
+     if noisy_guides
+         && (!with_guides
+@@ -640,9 +642,7 @@ fn render_inner<'scope>(
+         return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
+     }
+     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
+-    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
+-            let combined_only = live && !ao_pass;
+-            let debug = format!(
++    let debug = format!(
+         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
+         u8::from(spec.environment.is_some()),
+         u8::from(extended_film)
+@@ -1141,16 +1141,14 @@ fn render_inner<'scope>(
+     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
+     let pso = pipe("trace_instanced")?;
+     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+-    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+     let rows = if wave {
+         wave_rows(w, h, group, shadows.scattering || features.queries)
+-    } else if !profile && !split {
+-        // One ray may run the entire path in a single kernel invocation.
+-        (65_536u32 / w / group).clamp(1, h)
+     } else {
+         h
+     };
+-    let bands = h.div_ceil(rows);
++    let mut scheduler = wave.then(|| bands::Scheduler::new(rows, w * group));
++    let mut rows_per_band = Vec::new();
++    let mut bands_per_group = Vec::new();
+     // Queue entries keep an absolute film address. Ranks and path records
+     // are local to a band, so only their peak live span needs storage.
+     let continuations = if wave {
+@@ -1197,6 +1195,14 @@ fn render_inner<'scope>(
+         with_guides && clean.is_some() && ao_pass,
+     )?;
+     let mut denoise_ms = Vec::new();
++    let path_stats = if with_guides && reconstruct {
++        Some(
++            d.newBufferWithLength_options((w * h) as usize * 12, MTLResourceOptions::StorageModeShared)
++                .ok_or("camera path statistics")?,
++        )
++    } else {
++        None
++    };
+     let reconstruction = if reconstruct {
+         let weights = d
+             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
+@@ -1258,6 +1264,7 @@ fn render_inner<'scope>(
+     // Optional diagnostic. Force independent GPU timestamps around the
+     // queue scan / permutation, each path stage and the final film filter.
+     // Separate command buffers add overhead; never mix these with timings.
++    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+     let mut timestamps = Vec::new();
+     let mut frame_updates = Vec::new();
+     // Optional lockstep benchmark. The compositor owns the wall clock,
+@@ -1318,11 +1325,20 @@ fn render_inner<'scope>(
+             // instead owns one band through every bounce, reusing the queues
+             // only after the preceding command completed successfully.
+             let mut counts_by_depth = vec![0u32; stages - 1];
+-            for command in 0..bands + u32::from(deferred) {
+-                let phase = usize::from(command == bands);
+-                let first_row = if phase == 0 { command * rows } else { 0 };
+-                let height = if phase == 0 { rows.min(h - first_row) } else { h };
+-                let last = command + 1 == bands + u32::from(deferred);
++            let mut next_row = 0;
++            let mut pending = deferred;
++            let mut bands = 0u32;
++            while next_row < h || pending {
++                let phase = usize::from(next_row == h);
++                let first_row = if phase == 0 { next_row } else { 0 };
++                let height = scheduler.as_ref().map_or(h, |s| s.next_rows(h - first_row));
++                if phase == 0 {
++                    next_row += height;
++                    bands += 1;
++                } else {
++                    pending = false;
++                }
++                let last = next_row == h && !pending;
+                 if let Some((active, ..)) = &continuations {
+                     unsafe {
+                         active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+@@ -1340,7 +1356,7 @@ fn render_inner<'scope>(
+                         Ok(())
+                     };
+                     for stage in 0..if phase == 0 { stages } else { 1 } {
+-                        let offset = if profile { mode } else { first_row };
++                        let offset = if wave { first_row } else { mode };
+                         let params = [w, h, sample, spp, seed, nlights, offset, stage as u32];
+                         if stage > 0 {
+                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+@@ -1484,6 +1500,9 @@ fn render_inner<'scope>(
+                                 enc.setBuffer_offset_atIndex(Some(raw), 0, 17);
+                                 enc.setBuffer_offset_atIndex(Some(out), 0, 18);
+                             }
++                            if let Some(stats) = &path_stats {
++                                enc.setBuffer_offset_atIndex(Some(stats), 0, 19);
++                            }
+                         }
+                         enc.dispatchThreads_threadsPerThreadgroup(
+                             MTLSize {
+@@ -1547,6 +1566,10 @@ fn render_inner<'scope>(
+                 busy += measured;
+                 if !split && !profile {
+                     submission_ms.push(measured);
++                    if let Some(scheduler) = &mut scheduler {
++                        rows_per_band.push(height);
++                        scheduler.observe(height, measured);
++                    }
+                 }
+                 if phase == 1 {
+                     shadow += measured;
+@@ -1561,6 +1584,9 @@ fn render_inner<'scope>(
+                     }
+                 }
+             }
++            if wave && !split && !profile {
++                bands_per_group.push(bands);
++            }
+             if wave && sample == 0 {
+                 stream_counts.push(counts_by_depth);
+             }
+@@ -1625,22 +1651,34 @@ fn render_inner<'scope>(
+                         })
+                     })
+                     .collect();
+-                let (mut rgb, device) = if noisy_guides {
+-                            let (albedo, normal) = aux.as_ref().ok_or("missing noisy camera guides")?;
+-                            crate::oidn::denoise_camera_film(w as usize, h as usize, &color, albedo, normal)
+-                        } else {
+-                            crate::oidn::denoise_on_profile(
+-                                w as usize, h as usize, &color,
+-                                aux.as_ref().map(|a| a.0.as_slice()),
+-                                aux.as_ref().map(|a| a.1.as_slice()),
+-                                spp, true, true,
+-                            )
+-                        }
+-                        .ok_or("failed to denoise film pass")?;
+-                if offset == 0 && with_guides && extended_film {
+-                    guides::match_radiance(&color, &mut rgb)?;
+-                        }
+-                        if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
++                let (mut rgb, device) = crate::oidn::denoise_on_profile(
++                    w as usize,
++                    h as usize,
++                    &color,
++                    aux.as_ref().map(|a| a.0.as_slice()),
++                    aux.as_ref().map(|a| a.1.as_slice()),
++                    spp,
++                    true,
++                    // The uniform path selects the same high quality network
++                    // but passes unfiltered auxiliaries as noisy inputs. The
++                    // original accurate path separately filters each guide.
++                    !noisy_guides,
++                )
++                .ok_or("failed to denoise film pass")?;
++                if offset == 0 {
++                    if let Some(stats) = &path_stats {
++                        // Reconstruct wrote one packed float3 per pixel before the frame fence.
++                        let stats = unsafe {
++                            std::slice::from_raw_parts(stats.contents().as_ptr().cast::<[f32; 3]>(), color.len())
++                        };
++                        guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
++                        guides::reduce_residual(w as usize, &mut rgb, stats);
++                    }
++                    if with_guides && extended_film {
++                        guides::match_radiance(&color, &mut rgb)?;
++                    }
++                }
++                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                     return Err("invalid Metal OIDN output".into());
+                 }
+                 // Each unlinked mapping is exactly one RGB frame. Its consumer
+@@ -1682,11 +1720,17 @@ fn render_inner<'scope>(
+         Value::Null
+     };
+     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+-    report["film_ao"] = json!(ao_pass);
+-    report["wave_bands"] = json!(bands);
+-    report["deferred"] = json!(deferred);
+-    report["combined_only"] = json!(combined_only);
++    // The scalar reports the peak. Exact per-pass boundaries are recorded
++    // alongside the command timestamps, in frame, sample and row order.
++    report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
++    if wave && !split && !profile {
++        report["wave_target_ms"] = json!(bands::TARGET_MS);
++        report["wave_capacity_rows"] = json!(rows);
++        report["wave_bands_per_group"] = json!(bands_per_group);
++        report["wave_rows"] = json!(rows_per_band);
++    }
+     report["submission_ms"] = json!(submission_ms);
++    report["film_ao"] = json!(ao_pass);
+     if clean.is_some() {
+         report["denoise_ao"] = json!(clean_ao.is_some());
+         report["denoise_ms"] = json!(denoise_ms);
+@@ -1694,8 +1738,9 @@ fn render_inner<'scope>(
+         report["denoise_guides"] = json!(with_guides);
+         report["noisy_guides"] = json!(noisy_guides);
+         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+-        if with_guides && noisy_guides {
+-            report["guide_filter"] = json!("oidn_high_noisy_aux");
++        if with_guides {
++            report["filter_isolated"] = json!(path_stats.is_some());
++            report["variance_filter"] = json!(path_stats.is_some());
+         }
+     }
+     report["pixel_filter"] = json!(spec.pixel_filter);
+@@ -1732,7 +1777,7 @@ mod tests {
+         for (w, h, lanes) in [(23, 17, 1), (2560, 1081, 2), (1920, 1080, 4), (4096, 63, 3)] {
+             for expensive in [false, true] {
+                 let rows = wave_rows(w, h, lanes, expensive);
+-                let budget = if expensive { 1 << 18 } else { 1 << 20 };
++                let budget = if expensive { 1 << 19 } else { 1 << 21 };
+                 assert!(rows * w * lanes <= budget);
+                 let covered = (0..h.div_ceil(rows)).flat_map(|band| band * rows..((band + 1) * rows).min(h));
+                 assert!(covered.eq(0..h));
+@@ -1868,6 +1913,33 @@ mod tests {
+         assert!(!shaders.fallback);
+         assert!(shaders.bodies[1].contains("1.f-saturate("));
+         assert_eq!(shaders.bodies[1].matches("node_op(").count(), 2);
++        assert_eq!(shaders.ray_dependent, (1 << 1) | (1 << 2));
++    }
++
++    #[test]
++    fn oversized_principled_alpha_keeps_the_shadow_interpreter() {
++        let mut m = material(0);
++        let ops = m["node_graph"]["ops"].as_array_mut().unwrap();
++        for input in 3..35 {
++            ops.push(json!(["weight", 1, [1, input], []]));
++        }
++        m["node_graph"]["leaves"][0][2][7] = json!(35);
++        let mut program = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
++        let mut shadows = Shadows::default();
++        assert_eq!(shadows.add(&m, &mut program), 0);
++        assert!(shadows.fallback);
++        assert!(shadows.bodies.is_empty());
++    }
++
++    #[test]
++    fn transparent_depth_needs_ordered_shadow_hits() {
++        let mut m = material(6);
++        m["node_graph"]["ops"][2][1] = json!(12);
++        m["node_graph"]["leaves"][0][2][0] = json!(3);
++        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
++        let mut shadows = Shadows::default();
++        assert_eq!(shadows.add(&m, &mut p), 0);
++        assert!(shadows.fallback);
+     }
+ 
+     #[test]
+diff --git a/crates/neoblender-render/src/huge/instanced/bands.rs b/crates/neoblender-render/src/huge/instanced/bands.rs
+new file mode 100644
+index 00000000..8cb8dfd7
+--- /dev/null
++++ b/crates/neoblender-render/src/huge/instanced/bands.rs
+@@ -0,0 +1,90 @@
++//! Schedule wavefront work independently of sample selection and storage.
++//! Absolute pixel addresses and sample lanes are unchanged by partitioning.
++
++pub(super) const TARGET_MS: f64 = 48.;
++
++pub(super) struct Scheduler {
++    capacity: u32,
++    rows: u32,
++}
++
++impl Scheduler {
++    pub(super) fn new(capacity: u32, paths_per_row: u32) -> Self {
++        // Start small before the device has supplied any timing evidence.
++        // The first submission is real work, including on a cold frame.
++        let rows = ((1 << 17) / paths_per_row).clamp(1, capacity);
++        Self { capacity, rows }
++    }
++
++    pub(super) fn next_rows(&self, remaining: u32) -> u32 {
++        self.rows.min(remaining)
++    }
++
++    pub(super) fn observe(&mut self, rows: u32, gpu_ms: f64) {
++        if !gpu_ms.is_finite() || gpu_ms <= 0. {
++            return;
++        }
++        // Shrink immediately on a slow band. Only grow on a full band,
++        // at most twofold. The short tail also pays the full-frame resolve,
++        // so never extrapolate a throughput increase from it.
++        if gpu_ms > 1.25 * TARGET_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
++            let estimate = (rows as f64 * TARGET_MS / gpu_ms) as u32;
++            self.rows = estimate.clamp(1, self.capacity.min(self.rows * 2));
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn trace(rate: f64) -> Vec<u32> {
++        let (width, height, lanes) = (2400, 1080, 2);
++        let max_rows = super::super::wave_rows(width, height, lanes, true);
++        let mut scheduler = Scheduler::new(max_rows, width * lanes);
++        let mut sizes = Vec::new();
++        for _ in 0..3 {
++            let mut y = 0;
++            while y < height {
++                let n = scheduler.next_rows(height - y);
++                assert!((1..=max_rows).contains(&n));
++                sizes.push(n);
++                y += n;
++                scheduler.observe(n, n as f64 * rate);
++            }
++            assert_eq!(y, height);
++        }
++        sizes
++    }
++
++    #[test]
++    fn feedback_splits_a_slower_device_without_dropping_paths() {
++        let fast = trace(0.5);
++        let slow = trace(1.5);
++        assert_eq!(fast[0], slow[0]);
++        assert!(slow[0] * 2400 * 2 <= 1 << 17);
++        assert!(slow.len() > fast.len() * 2);
++        assert_eq!(fast.iter().sum::<u32>(), 3 * 1080);
++        assert_eq!(slow.iter().sum::<u32>(), 3 * 1080);
++        assert!(slow.iter().all(|&n| n as f64 * 1.5 <= TARGET_MS * 1.25));
++    }
++
++    #[test]
++    fn respond_to_stalls_without_growing_from_tails_or_bad_clocks() {
++        let mut s = Scheduler::new(256, 1024);
++        assert_eq!(s.next_rows(300), 128);
++        s.observe(128, 192.);
++        assert_eq!(s.next_rows(300), 32);
++        s.observe(3, 1.);
++        for ms in [0., -1., f64::NAN, f64::INFINITY, 42.] {
++            s.observe(32, ms);
++            assert_eq!(s.next_rows(300), 32);
++        }
++        s.observe(32, 0.1);
++        assert_eq!(s.next_rows(300), 64);
++        s.observe(64, 1.0e5);
++        assert_eq!(s.next_rows(300), 1);
++        assert_eq!(s.next_rows(0), 0);
++        assert_eq!(Scheduler::new(1, 1 << 20).next_rows(200), 1);
++    }
++}
+diff --git a/crates/neoblender-render/src/huge/instanced/features.rs b/crates/neoblender-render/src/huge/instanced/features.rs
+index e4272b71..e797fe85 100644
+--- a/crates/neoblender-render/src/huge/instanced/features.rs
++++ b/crates/neoblender-render/src/huge/instanced/features.rs
+@@ -109,6 +109,20 @@ mod tests {
+             "leaves":[[0,1,sockets],[14,1,vec![0;28]],[14,0,vec![0;28]]]}})
+     }
+ 
++    #[test]
++    fn camera_bump_is_independent_of_volume_boundaries() {
++        let mut m = program();
++        let mut f = Features::default();
++        f.observe(&m);
++        assert!(!f.bump);
++        m["node_graph"]["ops"]
++            .as_array_mut()
++            .unwrap()
++            .push(json!(["bump", 0, [0, 1, 2, 1, 2, 2], []]));
++        f.observe(&m);
++        assert!(f.bump && !f.mixed);
++    }
++
+     #[test]
+     fn classify_emitting_groups_without_treating_black_as_light() {
+         let mut m = program();
+diff --git a/crates/neoblender-render/src/huge/instanced/guides.rs b/crates/neoblender-render/src/huge/instanced/guides.rs
+index 8ea6b51c..12b83305 100644
+--- a/crates/neoblender-render/src/huge/instanced/guides.rs
++++ b/crates/neoblender-render/src/huge/instanced/guides.rs
+@@ -33,6 +33,94 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
+     Ok((albedo, normal))
+ }
+ 
++/// OIDN can leave an isolated HDR spike when one path carries most of a
++/// pixel. Require agreement of the noisy and filtered images, and use the
++/// brighter of their neighborhoods as support. Shrink only half the excess
++/// above one stop of local contrast. Preserve hue and every raw film plane.
++pub(super) fn filter_isolated(
++    width: usize,
++    raw: &[[f32; 3]],
++    clean: &mut [[f32; 3]],
++    stats: &[[f32; 3]],
++) -> Result<()> {
++    if width == 0 || raw.len() % width != 0 || raw.len() != clean.len() || raw.len() != stats.len() {
++        return Err("invalid highlight guide".into());
++    }
++    let height = raw.len() / width;
++    if width < 3 || height < 3 {
++        return Ok(());
++    }
++    let mean = |v: [f32; 3]| (v[0] + v[1] + v[2]) / 3.;
++    for i in width..raw.len() - width {
++        if stats[i][0] <= 0.5 || i % width == 0 || i % width == width - 1 {
++            continue;
++        }
++        let center = mean(clean[i]);
++        let both = center.min(mean(raw[i]));
++        if both <= 1. {
++            continue;
++        }
++        // Adjacent candidates cannot both exceed twice the brighter
++        // neighborhood. The immutable raw value also guards an earlier edit.
++        let mut support = 0_f32;
++        for row in [i - width, i, i + width] {
++            for j in row - 1..=row + 1 {
++                if j != i {
++                    support = support.max(mean(raw[j])).max(mean(clean[j]));
++                }
++            }
++        }
++        if both > 2. * support {
++            let gain = 0.5 + support / center;
++            for c in &mut clean[i] {
++                *c *= gain;
++            }
++        }
++    }
++    Ok(())
++}
++
++/// One symmetric diffusion step on residual noise left by the guide
++/// network. Evaluate each edge from the original colors. Equal transfers
++/// in opposite directions preserve the linear sum in each channel.
++/// A constant signal has zero sample variance and a silhouette against
++/// black has zero shared color, so neither edge receives a contribution.
++pub(super) fn reduce_residual(width: usize, clean: &mut Plane, stats: &[[f32; 3]]) {
++    debug_assert_eq!(clean.len(), stats.len());
++    let mut next = clean.clone();
++    let transfer = |i: usize, j: usize, out: &mut Plane| {
++        let (a, b) = (clean[i], clean[j]);
++        let noise = 3. * (stats[i][1] + stats[j][1]);
++        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++        let shared = 4. * dot(a, b);
++        if !(noise > 0. && shared > 0. && noise.is_finite() && shared.is_finite()) {
++            return;
++        }
++        let delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
++        let d = dot(delta, delta);
++        // Limit exchange by both relative color contrast (half strength
++        // at one stop) and signal above the Monte Carlo noise estimate.
++        // Four neighbors and self keep the update a convex combination.
++        let w = 0.2 * (noise / (noise + d)) * (shared / (shared + 8. * d));
++        for c in 0..3 {
++            let flux = w * delta[c];
++            out[i][c] += flux;
++            out[j][c] -= flux;
++        }
++    };
++    for start in (0..clean.len()).step_by(width) {
++        for i in start..start + width {
++            if i != start {
++                transfer(i - 1, i, &mut next);
++            }
++            if start != 0 {
++                transfer(i - width, i, &mut next);
++            }
++        }
++    }
++    *clean = next;
++}
++
+ /// Keep a filtered beauty layer on the same linear scale as the raw passes
+ /// it will be composited with. Estimate each gain from this frame alone,
+ /// before curves or glare. Leave the raw film and guide planes untouched.
+@@ -67,7 +155,61 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{fold, match_radiance};
++    use super::{filter_isolated, fold, match_radiance, reduce_residual};
++
++    #[test]
++    fn single_path_hdr_spike_needs_both_neighborhoods_to_be_isolated() {
++        let mut raw = [[1.; 3]; 9];
++        raw[4] = [12., 6., 0.];
++        let mut clean = raw;
++        let mut share = [[0.5, 0., 0.]; 9];
++        filter_isolated(3, &raw, &mut clean, &share).unwrap();
++        assert_eq!(clean, raw);
++        share[4][0] = 0.9;
++        filter_isolated(3, &raw, &mut clean, &share).unwrap();
++        assert_eq!(clean[4], [8., 4., 0.]);
++        for supported in [true, false] {
++            let mut src = raw;
++            let mut out = raw;
++            if supported {
++                src[0] = [3.; 3];
++            } else {
++                out[0] = [3.; 3];
++            }
++            let before = out;
++            filter_isolated(3, &src, &mut out, &share).unwrap();
++            assert_eq!(out, before);
++        }
++        assert!(filter_isolated(3, &raw, &mut clean, &share[1..]).is_err());
++    }
++
++    #[test]
++    fn variance_filter_conserves_color_and_respects_edges() {
++        let red = [1., 0., 0.];
++        let blue = [0., 0., 1.];
++        let original = vec![red, [0.; 3], [0.8, 0., 0.], blue];
++        let noisy = [[0., 1., 0.]; 4];
++        let mut out = original.clone();
++        reduce_residual(4, &mut out, &noisy);
++        assert_eq!(out, original);
++        reduce_residual(2, &mut out, &[[0.; 3]; 4]);
++        assert_eq!(out, original);
++        reduce_residual(2, &mut out, &[[0., f32::INFINITY, 0.]; 4]);
++        assert_eq!(out, original);
++        reduce_residual(2, &mut out, &noisy);
++        assert!(out[0][0] < 1. && out[2][0] > 0.8);
++        assert_eq!(out[1], [0.; 3]);
++        assert_eq!(out[3], blue);
++        let mut frame = vec![[0.1, 0.2, 0.3]; 9];
++        frame[4] = [0.7, 0.5, 0.4];
++        let input = frame.clone();
++        reduce_residual(3, &mut frame, &[[0., 1., 0.]; 9]);
++        for c in 0..3 {
++            let sum = |v: &[[f32; 3]]| v.iter().map(|x| x[c]).sum::<f32>();
++            assert!((sum(&input) - sum(&frame)).abs() < 1.0e-6);
++            assert!(frame.iter().all(|x| (input[0][c]..=input[4][c]).contains(&x[c])));
++        }
++    }
+ 
+     #[test]
+     fn filtered_layer_preserves_channel_sums_and_spatial_ratios() {

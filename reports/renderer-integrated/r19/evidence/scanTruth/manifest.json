@@ -1,0 +1,28 @@
+{
+  "label": "scanTruth",
+  "task": "ref19",
+  "owner": "61950",
+  "rc": 76,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "ed1f45265cb3989628be7a3b1878703481f152c64d26d18d392b745df71abaf2"
+    ],
+    [
+      "input.json",
+      1898,
+      "de45c46dc5fce9dc1578405efd84abf107319e6f31ece0d7780baf3dbcff0509"
+    ],
+    [
+      "ref/request.json",
+      1436,
+      "9943cdff8562be74eff7cb8543cd22aa237491628f1d10e59bef0d62171ac0fc"
+    ],
+    [
+      "ref/run.log",
+      5588,
+      "e0baeccac6bb94d2dacd0e97ff72df8c225e43216776f61d3dc1d2ba1b8d0173"
+    ]
+  ]
+}

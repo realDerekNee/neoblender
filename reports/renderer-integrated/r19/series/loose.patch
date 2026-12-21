@@ -1,0 +1,13 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 62accab3..c0fa5d70 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1123,7 +1123,7 @@ fn render_inner<'scope>(
+         wave_rows(w, h, group, shadows.scattering || features.queries)
+     } else if !profile && !split {
+         // One ray may run the entire path in a single kernel invocation.
+-        (65_536u32 / w / group).clamp(1, h)
++        h
+     } else {
+         h
+     };

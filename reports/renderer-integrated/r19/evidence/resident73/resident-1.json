@@ -1,0 +1,53 @@
+{
+  "source": {
+    "source": "scanlands/blender-3.3-splash.blend",
+    "sha256": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
+    "size": 84857521
+  },
+  "scene": "scanlands",
+  "owner": "63342",
+  "tree": "9bf9e1e02f5318b06b649aa6a8096e43323c197c",
+  "binary": "8eba4905c0e4a3287ca3b99310d62365636971b3797a044090c333142a844030",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1635402.\nPages active:                                 895427.\nPages inactive:                              1250819.\nPages speculative:                             14609.\nPages throttled:                                   0.\nPages wired down:                             253391.\nPages purgeable:                               11611.\n\"Translation faults\":                    24842624559.\nPages copy-on-write:                      1610838156.\nPages zero filled:                       26835166726.\nPages reactivated:                          35290458.\nPages purged:                               10479068.\nFile-backed pages:                           1197843.\nAnonymous pages:                              963012.\nPages stored in compressor:                   199421.\nPages occupied by compressor:                  98016.\nDecompressions:                             15481373.\nCompressions:                              250887537.\nPageins:                                   119759861.\nPageouts:                                       2092.\nSwapins:                                       49897.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "s73",
+  "seed": 17431,
+  "order": 1,
+  "diagnostic": true,
+  "neo_raw": "9639af50b57d5f02a7d55293542865e8f3f701db57dca42508f9a582b3b9ab07",
+  "cap": 12,
+  "budgets": {
+    "ViewLayer": 12
+  },
+  "ms": [
+    12312.338291900232,
+    12170.190749922767,
+    12199.207332916558
+  ],
+  "warm": 12184.699041419663,
+  "submission_summary": {
+    "ViewLayer": [
+      {
+        "frame": 0,
+        "submissions": 66,
+        "longest": 233.96166670136154,
+        "gpu": 11965.95812519081
+      },
+      {
+        "frame": 1,
+        "submissions": 66,
+        "longest": 229.74033351056278,
+        "gpu": 11959.994041128084
+      },
+      {
+        "frame": 2,
+        "submissions": 66,
+        "longest": 233.19720826111734,
+        "gpu": 11976.509666768834
+      }
+    ]
+  }
+}

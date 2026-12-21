@@ -1,0 +1,83 @@
+{
+  "label": "bands2a",
+  "task": "synth19",
+  "owner": "64893",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "0d735de377fc6825ef6bebbee21078487131dbef17228bcbd1c288bca945db6a"
+    ],
+    [
+      "build/request.json",
+      794,
+      "d4df51e3c7322d0cb5e94d6ffe15a38112587035637fb78341072da7e8f41a0c"
+    ],
+    [
+      "build/run.log",
+      3161,
+      "78f19a10b474a8ba5b987c41f1ddbee79fc0908387537e3202198baa252d988c"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5337,
+      "c138993cc7b34e92eaae05d297deb0700c9d942ef2b47c696ca5df886af1a29d"
+    ],
+    [
+      "global-capture/request.json",
+      1335,
+      "d0d97c250bf2dac19659855a1ee84a5c3bdeb063e1265d9a0b292335802c70f8"
+    ],
+    [
+      "global-capture/run.log",
+      1715,
+      "b42d517a93ec6569bc5a40aae8fa89dabf57f14a7c75b14f4b868e93f3eae5dd"
+    ],
+    [
+      "global-s2a/request.json",
+      654,
+      "06a92fc3b4bc2068792298b38b679f5f84181cbb3eecd98672ef9f0d37575eb3"
+    ],
+    [
+      "global-s2a/run.log",
+      2791,
+      "6e7f485f98ac7477e6a9121f0971dac7af726c2e05b022d6727851409f5e1b09"
+    ],
+    [
+      "global-s2a.json",
+      4095,
+      "1a7b2a950ce1c8ea6e9954f7373c407176605e52a845d981df4a65380d1dd87f"
+    ],
+    [
+      "global-s73/request.json",
+      654,
+      "63a7c842e64a6f719db2d55d0dbf70a815ed5c0d07be7f2730beae9f78903e1e"
+    ],
+    [
+      "global-s73/run.log",
+      2542,
+      "445362937bf21f658e6471d382fc69520823ebf69b8a3a03bfa15d3c6e1b81d5"
+    ],
+    [
+      "global-test.json",
+      8421,
+      "d8960e13aa6f9686097aaa9fd48f910fc67ec46db90513c233135f4ecc042d23"
+    ],
+    [
+      "idle.json",
+      2690,
+      "6597a8d62bc86e2662cb0cdd1057cc2495c1778a39dac22e8dbf8d8f6cc63a55"
+    ]
+  ]
+}
