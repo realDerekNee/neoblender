@@ -2021,11 +2021,9 @@ impl Gpu {
             let (slot, packed) = if shade.lobe_limit == 0 {
                 (&self.still_lib, "")
             } else {
-                // A separate, process-wide opt-in, only in the packed library.
-                let flags = match neoblender_ir::envvar::var("STILL_SIMPLE_DIFFUSE").as_deref() {
-                    Ok("1") => "#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n",
-                    _ => "#define NB_PACKED_LOBES 1\n",
-                };
+                // Only the proven packed pipeline can see the diffuse shortcut.
+                let setting = neoblender_ir::envvar::var("STILL_SIMPLE_DIFFUSE");
+                let flags = packed_still_flags(setting.as_deref().ok());
                 (&self.packed_lib, flags)
             };
             slot.get_or_init(|| {
@@ -2405,6 +2403,22 @@ fn generic_runtime_and_offline_metal_receive_the_same_source() {
         assert!(SRC.contains(name) && !body.contains(name), "{name}");
     }
     assert!(!body.contains("WF_BUMP_VISIBILITY") && !body.contains("set_bump_reference"));
+}
+
+fn packed_still_flags(setting: Option<&str>) -> &'static str {
+    match setting {
+        None | Some("1") => "#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n",
+        _ => "#define NB_PACKED_LOBES 1\n",
+    }
+}
+
+#[test]
+fn packed_still_diffuse_defaults_on_and_can_be_disabled() {
+    assert_eq!(packed_still_flags(None), packed_still_flags(Some("1")));
+    assert!(packed_still_flags(None).contains("NB_STILL_SIMPLE_DIFFUSE"));
+    for value in ["0", "", "unknown"] {
+        assert_eq!(packed_still_flags(Some(value)), "#define NB_PACKED_LOBES 1\n");
+    }
 }
 
 fn compile_still_library(

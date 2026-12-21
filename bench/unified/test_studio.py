@@ -28,14 +28,15 @@ class Studio(unittest.TestCase):
     def test_override_by_either_name_denied(self):
         with patch.dict(os.environ,{"NB_STILL_EXACT_GUIDES":"1","HB_STILL_EXACT_GUIDES":"1",
                                     "NB_INSTANCED_NOISE":"0.635","NB_STILL_SPECIALIZE":"1",
-                                    "NB_STILL_SIMPLE_DIFFUSE":"1","NB_STILL_GUIDED_CHROMA":"1",
+                                    "NB_STILL_SIMPLE_DIFFUSE":"0","NB_STILL_GUIDED_CHROMA":"1",
                                     "NB_STILL_BUMP_VISIBILITY":"1","NB_STILL_NESTED_FACES":"1",
                                     "NB_INSTANCED_DETAIL":"1"}):
             env=engine.flags(self.tmp)
             plan.independent(env)
             self.assertNotIn("NB_INSTANCED_NOISE",env)
             self.assertNotIn("NB_STILL_SPECIALIZE",env)
-            for key in ("NB_STILL_SIMPLE_DIFFUSE","NB_STILL_GUIDED_CHROMA",
+            self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"1")
+            for key in ("NB_STILL_GUIDED_CHROMA",
                         "NB_STILL_BUMP_VISIBILITY","NB_STILL_NESTED_FACES","NB_INSTANCED_DETAIL"):
                 self.assertEqual(env[key],"0")
             for k in plan.FRESH:
@@ -203,7 +204,7 @@ class Studio(unittest.TestCase):
             f=.3+np.indices((24,32))[1][:,:,None]/100+np.arange(3)/10
             if tag=="native":
                 self.assertEqual(args[3:7],[32,24,48,3])
-                self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"0")
+                self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"1")
                 f.astype("<f4").tofile(Path(args[-1])/"test_48spp.f32")
                 receipt=dict(target=.17,cap=48,pilot=4,histogram=[0]*4+[768]+[0]*44)
                 row=dict(first_ms=11,w=32,h=24,spp=48,device="metal",denoise=True,denoiser="oidn-quality-metal")
