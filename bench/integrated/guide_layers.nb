@@ -1,0 +1,5 @@
+units("m")
+outer = box(0.10,0.06,0.10) | bevel(0.004,sel="all",segs=3) | ground() | material("optical_glass")
+inner = cyl(0.023,0.076,segs=24) | move(0,0,0.05) | material("optical_glass",color=#67a4db,ior=1.36)
+disk = cyl(0.063,0.004,segs=32) | move(0,0,-0.002) | material("polished_gold")
+shot("float_light",subject=["outer","inner","disk"])

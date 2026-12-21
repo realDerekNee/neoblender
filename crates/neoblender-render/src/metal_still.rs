@@ -957,6 +957,18 @@ impl<'a> Passes<'a> {
         Ok(())
     }
 
+    /// A bounded auxiliary tile must retire before the next tile can reuse
+    /// its queue or the film. Preserve trace pacing and retained timestamps.
+    /// A failed guide must never schedule another attempt on this device.
+    pub fn submitted_guide(&mut self, cb: Command) -> Result<(), String> {
+        debug_assert_eq!(self.checked, self.commands.len());
+        let result = self.submitted(cb).and_then(|_| self.finish());
+        if result.is_err() {
+            self.attempt.transient.set(false);
+        }
+        result
+    }
+
     pub fn finish(&mut self) -> Result<(), String> {
         if self.commands.is_empty() && self.total == 0 {
             return Err("no samples".into());
