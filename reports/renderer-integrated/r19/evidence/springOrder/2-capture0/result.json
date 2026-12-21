@@ -1,0 +1,110 @@
+{
+  "result": {
+    "stats": {
+      "degenerate": 1341,
+      "points": 33324542,
+      "corners": 5786268,
+      "extra": 6423420,
+      "strands": 1859114,
+      "triangles": 1928756,
+      "expanded": 666998756,
+      "placements": 245091,
+      "mesh_records": 140052,
+      "legacy_containers": 380009,
+      "generated_rest": 10
+    },
+    "atlas": {
+      "hits": 0,
+      "saved": 0,
+      "written": 210652672,
+      "read": 0.00995495612733066,
+      "pack": 0.120717499172315,
+      "write": 0.02327066520228982,
+      "pngs": 0
+    },
+    "before_evaluation": false,
+    "restored": null,
+    "started_at": 1199135.355800958,
+    "manifest_ms": null,
+    "geometry_ms": null,
+    "layout_ms": null,
+    "published_ms": null,
+    "parts": {
+      "triangulate_ms": 2.198573900386691,
+      "write_ms": 25.496041867882013,
+      "tangents_ms": 0.0,
+      "depsgraph": 2.37052004202269,
+      "bulk_meshes": 52,
+      "bulk_instances": 52,
+      "bulk_triangles": 1928756,
+      "borrowed_bytes": 128504892,
+      "copied_bytes": 24,
+      "bulk_read_ms": 309.89649845287204,
+      "bulk_expand_ms": 25.496041867882013,
+      "program": 0.5775931284297258,
+      "mesh_object": 0.8634769197087735,
+      "place": 0.3229191950522363,
+      "paths": 1.2348294577095658,
+      "bulk_roots": 1623258,
+      "bulk_keys": 29551234
+    },
+    "seconds": 7.115191375138238,
+    "open_ms": 1148.0528751853853,
+    "notes": [],
+    "channel_bindings": [
+      [
+        "Plane.021",
+        "attr",
+        "Col_frost",
+        "absent",
+        "black"
+      ],
+      [
+        "Plane.017",
+        "attr",
+        "Col_frost",
+        "absent",
+        "black"
+      ],
+      [
+        "Plane.019",
+        "attr",
+        "Col_frost",
+        "absent",
+        "black"
+      ],
+      [
+        "Plane.011",
+        "attr",
+        "Col_frost",
+        "absent",
+        "black"
+      ],
+      [
+        "GEO_autumn_scarf.endpiece",
+        "uv",
+        "default",
+        "CORNER",
+        "BYTE_COLOR"
+      ],
+      [
+        "Plane.004",
+        "attr",
+        "Col_sss",
+        "absent",
+        "black"
+      ]
+    ],
+    "external": null
+  },
+  "peak": [
+    5503636808,
+    5683157448,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1496938.\nPages active:                                 907285.\nPages inactive:                              1378831.\nPages speculative:                             13774.\nPages throttled:                                   0.\nPages wired down:                             252823.\nPages purgeable:                               11613.\n\"Translation faults\":                    24872592050.\nPages copy-on-write:                      1611858571.\nPages zero filled:                       26866016972.\nPages reactivated:                          35292942.\nPages purged:                               10484332.\nFile-backed pages:                           1321383.\nAnonymous pages:                              978507.\nPages stored in compressor:                   199417.\nPages occupied by compressor:                  98014.\nDecompressions:                             15482007.\nCompressions:                              250887537.\nPageins:                                   120048581.\nPageouts:                                       2092.\nSwapins:                                       49897.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

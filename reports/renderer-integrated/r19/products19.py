@@ -1,6 +1,8 @@
 from common19 import *
 import numpy as np
 label,_,key,*names=sys.argv[1:]
+assert names[0]=='aux' and 'candidate' in names and len(set(names))==len(names)
+assert stages['aux']=='22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b'
 plan={'perfume_glass':(512,320,.003),'phone_dark':(256,144,.017),'speaker_light':(32,80,.03)}
 if key=='perfume_glass':raise ValueError('R16 320 compact ideal guide hung. Quarantined.')
 l.cycap,cap,s=plan[key]

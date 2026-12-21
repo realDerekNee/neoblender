@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend",
+    "sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+    "size": 146864990
+  },
+  "scene": "spring",
+  "owner": "69552",
+  "tree": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "binary": "0ad3c171cf78d80dc83cf7b851a4b54e01c7754014042276d413a73b5d1619d4",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1617280.\nPages active:                                 894705.\nPages inactive:                              1270187.\nPages speculative:                             14342.\nPages throttled:                                   0.\nPages wired down:                             253135.\nPages purgeable:                               13407.\n\"Translation faults\":                    24863489077.\nPages copy-on-write:                      1611626750.\nPages zero filled:                       26854687311.\nPages reactivated:                          35292449.\nPages purged:                               10482780.\nFile-backed pages:                           1216568.\nAnonymous pages:                              962666.\nPages stored in compressor:                   199418.\nPages occupied by compressor:                  98016.\nDecompressions:                             15481851.\nCompressions:                              250887537.\nPageins:                                   120014575.\nPageouts:                                       2092.\nSwapins:                                       49897.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate"
+}

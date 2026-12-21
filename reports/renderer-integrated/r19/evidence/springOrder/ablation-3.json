@@ -1,0 +1,29 @@
+{
+  "stage": "aux",
+  "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+  "order": 3,
+  "mode": "raw",
+  "export": "aux",
+  "trace": [
+    3388.2673752959818,
+    3452.7699996251613,
+    3500.7015832234174
+  ],
+  "warm_trace": 3476.7357914242893,
+  "total": [
+    3670.869458001107,
+    3646.978958044201,
+    3703.373916912824
+  ],
+  "warm": 3675.1764374785125,
+  "sha": [
+    "df99c8ce228dfbacb67916d59241a143607b8d735028c82cd4fae5bfd1b4d3ca",
+    "df99c8ce228dfbacb67916d59241a143607b8d735028c82cd4fae5bfd1b4d3ca",
+    "df99c8ce228dfbacb67916d59241a143607b8d735028c82cd4fae5bfd1b4d3ca"
+  ],
+  "stages": 1,
+  "group": 4,
+  "bands": null,
+  "submissions": 0,
+  "peak": 0
+}

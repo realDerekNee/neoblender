@@ -1,0 +1,29 @@
+{
+  "stage": "candidate",
+  "tree": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "order": 4,
+  "mode": "guides",
+  "export": "candidate",
+  "trace": [
+    3466.63258317858,
+    3409.396208357066,
+    3488.923333119601
+  ],
+  "warm_trace": 3449.1597707383335,
+  "total": [
+    4503.914708038792,
+    4255.43358293362,
+    4256.293999962509
+  ],
+  "warm": 4255.863791448064,
+  "sha": [
+    "517736aea4d255def7c24be8336e1dd745c81f3fcd9ef186a16ce4c308139aa9",
+    "517736aea4d255def7c24be8336e1dd745c81f3fcd9ef186a16ce4c308139aa9",
+    "517736aea4d255def7c24be8336e1dd745c81f3fcd9ef186a16ce4c308139aa9"
+  ],
+  "stages": 1,
+  "group": 4,
+  "bands": 1,
+  "submissions": 6,
+  "peak": 1112.4002083670348
+}

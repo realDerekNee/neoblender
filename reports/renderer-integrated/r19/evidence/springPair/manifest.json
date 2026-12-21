@@ -1,0 +1,53 @@
+{
+  "label": "springPair",
+  "task": "spring19",
+  "owner": "69552",
+  "rc": 1,
+  "files": [
+    [
+      "1-capture0/request.json",
+      1484,
+      "9aa2ffbcc8d30bb97b9c6a83a29135fe0659eafb63c8ee4a08b037b997ac4bc1"
+    ],
+    [
+      "1-capture0/run.log",
+      1427,
+      "f6561a26bfe3b763995af8b3ceb2f29b097b0e9e82dd17ac88cf4f87f2eb2eda"
+    ],
+    [
+      "continuous.json",
+      29107,
+      "7da392b165dd654d7e11aa88b8f3618adb598e3a7be4af5f2797d0e25ca23ff8"
+    ],
+    [
+      "cycles1/32-17431.png",
+      2596033,
+      "32dabccd6f901fc41fa0dbbe3e6682ae3e5fa70baa2566088baf4575f90b7ff4"
+    ],
+    [
+      "cycles1/request.json",
+      1497,
+      "f39ff8b7b77efee1b795e82e9334275d7ebfe6b1763f03d6db7fc55f90f9b21d"
+    ],
+    [
+      "cycles1/result.json",
+      9247,
+      "a6b180de565bb4bbcc8a1d8bfc6098bd4db9320f909db2cececf6131ed847657"
+    ],
+    [
+      "cycles1/run.log",
+      7558,
+      "e5db5aa039f7877f4ac38f5b65433d14f071c1843fc03d387874f27b344182d8"
+    ],
+    [
+      "idle.json",
+      2690,
+      "72162a32d92b892f508b294eab4a87b7633e464a526452ea0238f7f287617bfa"
+    ],
+    [
+      "input.json",
+      1923,
+      "52630c78799d0b7312ed88cb6da4c2ce56f647222adcd8aad39506c8a9561f21"
+    ]
+  ]
+}
