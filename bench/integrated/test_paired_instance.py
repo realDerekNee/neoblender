@@ -1,10 +1,19 @@
 import copy
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 
-from paired_instance import CONTROLS, check_pair
+from paired_instance import CONTROLS, check_pair, run
 
 
 class PairedFrameTests(unittest.TestCase):
+    def test_uniform_policy_rejects_override_before_loading_any_results(self):
+        for override in (dict(spp=16), dict(metal_guides=True), dict(metal_oidn=True)):
+            flags = dict(action="pair", uniform=True, blend=Path(__file__), work=Path("."),
+                         spp=None, metal_guides=False, metal_oidn=False)
+            with self.subTest(override=override), self.assertRaisesRegex(ValueError, "cannot be overridden"):
+                run(SimpleNamespace(**(flags | override)))
+
     def setUp(self):
         view = dict(camera="Cam", frame=7, view="Standard", look="None", exposure=0, gamma=1)
         cfg = dict(version="abc", configured=["GPU", "AUTO"], project_device=["GPU", "AUTO"])

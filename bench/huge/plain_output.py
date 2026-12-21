@@ -32,7 +32,7 @@ def main(job):
     image = bpy.data.images.new("Integrated Combined", width=w, height=h, alpha=True, float_buffer=True)
     image.alpha_mode = "PREMUL"
     rows = []
-    live = LiveFilm(job)
+    live = LiveFilm(dict(job, requested_passes={0}))
     prep = (time.perf_counter() - start) * 1000
     try:
         for i in range(job["count"]):

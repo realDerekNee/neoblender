@@ -21,11 +21,18 @@ class LiveFilm:
         self.stack = ExitStack()
         self.fd = None
         self.clean = None
+        self.clean_ao = None
         self.proc = None
         env = dict(os.environ, NB_LIVE_FILM="1")
         env.pop("NB_FILM_FD", None)
         env.pop("NB_DENOISED_FD", None)
         env.pop("NB_INSTANCED_GUIDES", None)
+        env.pop("NB_DENOISED_AO_FD", None)
+        env.pop("NB_INSTANCED_AO", None)
+        # Preserve legacy callers that do not declare a pass set.
+        passes = job.get("requested_passes")
+        if passes is not None:
+            env["NB_INSTANCED_AO"] = str(int(2 in passes))
         self.guides = bool(job.get("guides"))
         if self.guides and not job.get("denoise"):
             raise ValueError("camera guides require Metal OIDN")
@@ -45,10 +52,14 @@ class LiveFilm:
                     env.update(NB_DENOISED_FD=str(self.clean), NB_OIDN_DEVICE="metal")
                     if self.guides:
                         env["NB_INSTANCED_GUIDES"] = "1"
+                        if passes is not None and 2 in passes:
+                            self.clean_ao = self.stack.enter_context(
+                                shared_film.allocate(self.folder, 1, spec, clean=True))
+                            env["NB_DENOISED_AO_FD"] = str(self.clean_ao)
             self.proc = subprocess.Popen(
                 [str(exe), str(self.folder), str(job["spp"]), str(job["seed"]),
                  str(self.count), "live"],
-                env=env, pass_fds=tuple(fd for fd in (self.fd, self.clean) if fd is not None),
+                env=env, pass_fds=tuple(fd for fd in (self.fd, self.clean, self.clean_ao) if fd is not None),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
             )
             self._expect("READY")
@@ -74,10 +85,11 @@ class LiveFilm:
         return open_film(self.folder / f"live-{index}.film", self.w, self.h)
 
     def combined(self, planes):
-        """Only Image sees the filtered color. Preserve alpha, Noisy Image and data passes."""
-        if self.clean is not None and 0 in planes:
-            with shared_film.reader(self.clean, self.w, self.h, 1, 0, 12) as buf:
-                planes[0][:, :, :3] = np.ndarray((self.h, self.w, 3), "<f4", buffer=buf)[::-1]
+        """Replace only requested RGB values. Noisy Image and alpha stay independent."""
+        for index, slot in ((0, self.clean), (2, self.clean_ao)):
+            if slot is not None and index in planes:
+                with shared_film.reader(slot, self.w, self.h, 1, 0, 12) as buf:
+                    planes[index][:, :, :3] = np.ndarray((self.h, self.w, 3), "<f4", buffer=buf)[::-1]
 
     def finish(self):
         output, _ = self.proc.communicate(timeout=30)
@@ -92,6 +104,8 @@ class LiveFilm:
             raise ValueError("missing Metal OIDN frame data")
         if bool(result.get("denoise_guides")) != self.guides:
             raise ValueError("mismatched OIDN guide policy")
+        if bool(result.get("denoise_ao")) != (self.clean_ao is not None):
+            raise ValueError("mismatched AO denoising policy")
         result["shared_film"] = self.fd is not None
         self.close()
         return result

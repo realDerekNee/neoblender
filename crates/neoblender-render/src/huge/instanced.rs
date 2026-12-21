@@ -563,6 +563,15 @@ fn render_inner<'scope>(
     }
     let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
     let extended_film = spec.camera_passes.is_some() && !profile;
+    // An explicit consumer pass set takes priority over the old transparent-film
+    // convention. Material graph AO is evaluated independently of the film.
+    let ao_pass = match std::env::var("NB_INSTANCED_AO").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        Err(std::env::VarError::NotPresent) => spec.camera_passes.map_or(spec.camera[5][3] > 0., |v| v[3] > 0.),
+        _ => return Err("invalid film AO request".into()),
+    };
+    let debug = format!("{debug}#define NB_FILM_AO {}\n", u8::from(ao_pass));
     let with_guides = std::env::var("NB_INSTANCED_GUIDES").as_deref() == Ok("1");
     if with_guides && (profile || staged || std::env::var_os("NB_DENOISED_FD").is_none()) {
         return Err("camera guides require in-frame denoising".into());
@@ -1066,6 +1075,13 @@ fn render_inner<'scope>(
     )?;
     // Independent storage keeps the original sums available to Noisy Image.
     let clean = shared::frames(d, "NB_DENOISED_FD", (w * h) as usize * 12, 1, live && mapped.is_some())?;
+    let clean_ao = shared::frames(
+        d,
+        "NB_DENOISED_AO_FD",
+        (w * h) as usize * 12,
+        1,
+        with_guides && clean.is_some() && ao_pass,
+    )?;
     let mut denoise_ms = Vec::new();
     let reconstruction = if reconstruct {
         let weights = d
@@ -1455,36 +1471,49 @@ fn render_inner<'scope>(
                 return Err("instanced denoising requires Metal OIDN".into());
             }
             let inv = 1.0 / spp as f32;
-            let color: Vec<[f32; 3]> = pixels
-                .chunks_exact(if extended_film { 64 } else { 48 })
-                .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) * inv))
-                .collect();
+
             let aux = if let Some(g) = &camera_guides {
                 // The trace command buffer has completed. One six-float record
                 // per camera lane, written only at stage zero in this frame.
                 let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), guide_count) };
-                Some(guides::fold(raw, color.len(), spp)?)
+                Some(guides::fold(raw, (w * h) as usize, spp)?)
             } else {
                 None
             };
-            let (rgb, device) = crate::oidn::denoise_on_profile(
-                w as usize,
-                h as usize,
-                &color,
-                aux.as_ref().map(|a| a.0.as_slice()),
-                aux.as_ref().map(|a| a.1.as_slice()),
-                spp,
-                true,
-                true,
-            )
-            .ok_or("failed to denoise Combined")?;
-            if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
-                return Err("invalid Metal OIDN output".into());
-            }
-            // The second unlinked mapping is exactly one RGB frame. Its consumer
-            // cannot resume until FILM and finishes reading before the next FRAME.
-            unsafe {
-                std::ptr::copy_nonoverlapping(rgb.as_ptr(), slot[0].contents().as_ptr().cast::<[f32; 3]>(), rgb.len());
+            for (offset, buffer) in [(0, Some(slot)), (32, clean_ao.as_ref())] {
+                let Some(buffer) = buffer else { continue };
+                let color: Vec<[f32; 3]> = pixels
+                    .chunks_exact(if extended_film { 64 } else { 48 })
+                    .map(|p| {
+                        std::array::from_fn(|i| {
+                            let start = offset + 4 * i;
+                            f32::from_le_bytes(p[start..start + 4].try_into().unwrap()) * inv
+                        })
+                    })
+                    .collect();
+                let (rgb, device) = crate::oidn::denoise_on_profile(
+                    w as usize,
+                    h as usize,
+                    &color,
+                    aux.as_ref().map(|a| a.0.as_slice()),
+                    aux.as_ref().map(|a| a.1.as_slice()),
+                    spp,
+                    true,
+                    true,
+                )
+                .ok_or("failed to denoise film pass")?;
+                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                    return Err("invalid Metal OIDN output".into());
+                }
+                // Each unlinked mapping is exactly one RGB frame. Its consumer
+                // cannot resume until FILM and finishes reading before the next FRAME.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        rgb.as_ptr(),
+                        buffer[0].contents().as_ptr().cast::<[f32; 3]>(),
+                        rgb.len(),
+                    );
+                }
             }
             denoise_ms.push(start.elapsed().as_secs_f64() * 1e3);
         }
@@ -1515,7 +1544,9 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    report["film_ao"] = json!(ao_pass);
     if clean.is_some() {
+        report["denoise_ao"] = json!(clean_ao.is_some());
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
         report["denoise_guides"] = json!(with_guides);
