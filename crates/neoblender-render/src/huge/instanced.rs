@@ -773,7 +773,9 @@ fn render_inner<'scope>(
         .flatten()
         .copied()
         .collect();
-    let filter = if reconstruct {
+    let filter = if reconstruct && spec.pixel_filter == footprint::Filter::Gaussian {
+        buf_with(d, &footprint::gaussian(radius))
+    } else if reconstruct {
         buf_with(d, &footprint::table(radius))
     } else {
         buf_with(d, &spec.pixel_filter.inverse())
@@ -986,11 +988,12 @@ fn render_inner<'scope>(
     } else {
         None
     };
+    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
     let mapped = shared::frames(
         d,
         output_size,
-        runs,
-        reconstruct && !extended_film && spec.border.is_none() && !profile && !staged,
+        if live { 1 } else { runs },
+        (live || reconstruct) && spec.border.is_none() && !profile && !staged,
     )?;
     let reconstruction = if reconstruct {
         let weights = d
@@ -1057,7 +1060,6 @@ fn render_inner<'scope>(
     let mut frame_updates = Vec::new();
     // Optional lockstep benchmark. The compositor owns the wall clock,
     // starts each frame and waits for its fully published film before reading it.
-    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
     if live {
         println!("READY");
     }
@@ -1098,7 +1100,7 @@ fn render_inner<'scope>(
             }
             frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
         }
-        let shared_output = mapped.as_ref().map(|f| &f[i as usize]);
+        let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
         let mut busy = 0.;
         let mut shadow = 0.;
         for pass in 0..if profile { 20 } else { spp / group } {
@@ -1261,6 +1263,7 @@ fn render_inner<'scope>(
                         enc.setComputePipelineState(kernel);
                         unsafe {
                             enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                            enc.setBuffer_offset_atIndex(Some(&cam), 0, 2);
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
@@ -1353,7 +1356,15 @@ fn render_inner<'scope>(
             .map_or(&film, |(_, b, _)| shared_output.unwrap_or(b));
         let pixels = unsafe { std::slice::from_raw_parts(final_film.contents().as_ptr().cast::<u8>(), output_size) };
         validate_positions(pixels)?;
-        if shared_output.is_none() {
+        if let Some(buffer) = shared_output {
+            if reconstruction.is_none() {
+                // The renderer and reader own this slot in strict alternation.
+                // A monolithic shader also has private per-lane scratch.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(pixels.as_ptr(), buffer.contents().as_ptr().cast::<u8>(), output_size);
+                }
+            }
+        } else {
             File::create(dir.join(format!("{tag}-{i}.film")))
                 .and_then(|mut f| f.write_all(pixels))
                 .map_err(|e| e.to_string())?;

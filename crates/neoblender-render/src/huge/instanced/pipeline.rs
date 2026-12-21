@@ -96,10 +96,15 @@ impl Generator<'_> {
         // shadow estimator on the deferred pipeline. Use the scene's original
         // light proposal regardless of where visibility is evaluated.
         let within_budget = w * h <= 3_000_000;
-        let surface_wave = deferred
+        // Wave continuations reuse two buffers at every depth. A scene
+        // that cannot afford a full shadow queue can still fit here.
+        // The 4096-byte counter block allows 16 counters plus 13 x 64 bins.
+        let surface_wave = !profile
+            && !shadows.scattering
             && within_budget
-            && depth >= 4.
-            && !layouts.fallback
+            && (4.0..=12.).contains(&depth)
+            && depth.fract() == 0.
+            && (!layouts.fallback || !deferred)
             && !layouts.bodies.is_empty()
             && !shadows.fallback
             && !(separate_channels && shadows.ray_dependent != 0);
@@ -108,13 +113,18 @@ impl Generator<'_> {
             || (!profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && within_budget);
 
         // The gather is independent of the continuation and shadow queues.
-        // The 3x3 footprint is only valid for the bounded Harris window.
+        // Harris fits a 3x3 stencil. For a Gaussian the UI width is
+        // four standard deviations and we retain the full six-sigma tail.
+        let gaussian = pixel_filter == footprint::Filter::Gaussian;
         let reconstruct = !profile
-            && pixel_filter == footprint::Filter::BlackmanHarris
-            && w >= 2
-            && h >= 2
-            && (0.5..=1.5).contains(&radius);
-        let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
+            && (0.5..=1.5).contains(&radius)
+            && ((gaussian && w >= 5 && h >= 5)
+                || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2));
+        let debug = format!(
+            "{debug}#define NB_FOOTPRINT {}\n#define NB_FILTER_GAUSS {}\n",
+            u8::from(reconstruct),
+            u8::from(gaussian)
+        );
 
         let debug = format!(
             "{debug}#define NB_DEFER {}\n#define NB_ROUND {}\n",
@@ -153,7 +163,7 @@ impl Generator<'_> {
                 &include_str!("../instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
             )
     );
-        let specialize = (wave && !layouts.fallback) || (deferred && !layouts.bodies.is_empty());
+        let specialize = !profile && !layouts.bodies.is_empty() && (!shadows.scattering || !layouts.fallback);
         let source = if specialize {
             source
                 .replace("// NB_COMPILED_GRAPH", &layouts.source())
@@ -289,6 +299,12 @@ mod tests {
         assert!(!surface.entries.contains(&"resolve_instanced"));
         assert!(surface.source.contains("#define NB_SCATTERING 0"));
         assert_eq!(surface.group, 4);
+        for depth in [8., 12.] {
+            let long = plan(depth, 1440, false, false, 0, true, false);
+            assert!(long.wave && long.specialize && !long.deferred);
+            assert!(long.pending_size > 768 << 20);
+        }
+        assert!(!plan(13., 1440, false, false, 0, false, false).wave);
         for p in [
             plan(3., 1920, false, false, 0, false, false),
             plan(4., 1920, false, true, 2, false, false),

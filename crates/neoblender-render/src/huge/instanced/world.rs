@@ -19,7 +19,25 @@ pub(super) fn append(dir: &Path, size: Option<[u32; 2]>, table: &mut Vec<f32>) -
     validate_positions(&bytes)?;
     let offset = table.len();
     let power = distribution(w as usize, h as usize, &bytes, table)?;
-    Ok([offset as f32, w as f32, h as f32, power])
+    // The cosine-weighted BSDF already covers a smooth background.
+    // Compete with analytic lights using projected, above-average
+    // radiance. Keep support even for a constant non-black map.
+    let mean = power / std::f32::consts::TAU / 2.;
+    let mut excess = 0.;
+    for (j, row) in table[offset..offset + 4 * count]
+        .chunks_exact(4 * w as usize)
+        .enumerate()
+    {
+        let theta = std::f64::consts::PI / h as f64;
+        let area = std::f64::consts::TAU / w as f64 * ((j as f64 * theta).cos() - ((j + 1) as f64 * theta).cos());
+        let contrast = row
+            .chunks_exact(4)
+            .map(|px| (px[3] * power - mean).max(0.) as f64)
+            .sum::<f64>();
+        excess += area * contrast;
+    }
+    let projected = 0.25 * (excess as f32).max(1e-4 * power);
+    Ok([offset as f32, w as f32, h as f32, projected])
 }
 
 fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Result<f32> {

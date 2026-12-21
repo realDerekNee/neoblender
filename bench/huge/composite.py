@@ -157,7 +157,7 @@ if job.get("live"):
         spec = json.loads((folder / "native.json").read_text())
         if spec.get("view_layer", layer) != layer:
             raise ValueError("incorrect view layer capture")
-        live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer]))
+        live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer]), spec)
         atexit.register(live[layer].close)
 rows = []
 for i in range(job["count"]):
@@ -174,14 +174,14 @@ for i in range(job["count"]):
                 raise TimeoutError("no film")
             time.sleep(0.002)
         t = time.perf_counter()
-    paths = {layer: worker.frame(i) for layer, worker in live.items()}
+    handles = {layer: worker.frame(i) for layer, worker in live.items()}
     loaded = time.perf_counter()
     planes = {}
     for layer, group in images.items():
         handle = (
-            shared_film.reader(job["film_fd"], w, h, job["count"], i)
+            shared_film.reader(job["film_fd"], w, h, job["count"], i, job.get("film_bytes", 48))
             if "film_fd" in job
-            else open_film(paths[layer] if live else Path(sources[layer]) / f"{i}.film", w, h)
+            else handles[layer] if live else open_film(Path(sources[layer]) / f"{i}.film", w, h)
         )
         with handle as source:
             planes[layer] = unpack(source, w, h, budgets[layer], group)

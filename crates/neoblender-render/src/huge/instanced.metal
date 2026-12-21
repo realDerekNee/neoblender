@@ -736,29 +736,54 @@ inline float4 camera_cell(device const float4 *table, float u, uint cell, uint w
     bool mirror=cell+1u==width;
     float q=clamp(u*2048.f-.5f,0.f,2047.f);
     uint i=min(uint(q),2046u);
+#if NB_FILTER_GAUSS
+    uint base=min(2u,min(cell,width-1u-cell))*2048u;
+    mirror=cell>=width-2u;
+#else
     uint base=(cell==0u||mirror)?2048u:0u;
+#endif
     float4 a=mix(table[base+i],table[base+i+1u],q-float(i));
+#if NB_FILTER_GAUSS
+    if(mirror)a.x=-a.x;
+    return a;
+#else
     return mirror?float4(-a.x,a.wzy):a;
+#endif
 }
 kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+    constant float4 *cam [[buffer(2)]],
     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*batch.w+xy.x;
     Frame sum={};
     if(batch.sample)sum=accum[i];
     // Deterministic gather on raw independent samples, including all AOVs.
-    for(int y=-1;y<=1;y++){
+#if NB_FILTER_GAUSS
+    constexpr int extent=2;
+    float width=cam[7].w;
+    float k=-8.f/(width*width);
+#else
+    constexpr int extent=1;
+#endif
+    for(int y=-extent;y<=extent;y++){
         uint sy=xy.y+uint(y);
         if(sy>=batch.h)continue;
-        for(int x=-1;x<=1;x++){
+        for(int x=-extent;x<=extent;x++){
             uint sx=xy.x+uint(x);
             if(sx>=batch.w)continue;
             for(uint lane=0;lane<NB_GROUP;lane++){
                 uint a=(lane*batch.h+sy)*batch.w+sx;
                 float4 w=float4(weights[a]);
+#if NB_FILTER_GAUSS
+                float2 offset=float2(x,y)+w.xy;
+                if(any(abs(offset)>1.5f*width))continue;
+                float weight=exp(k*dot(offset,offset))*w.z*w.w;
+#else
                 float wx=x<0?w.y:(x>0?w.x:1.f-w.x-w.y);
                 float wy=y<0?w.w:(y>0?w.z:1.f-w.z-w.w);
                 float weight=wx*wy;
+#endif
+                sum.ao.w+=weight;
                 Frame path=paths[a];
                 sum.rgb+=weight*path.rgb;
 #if NB_CAMERA_PASSES
@@ -772,7 +797,20 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             }
         }
     }
-    sum.ao.w=float(batch.sample+NB_GROUP);
+    // Filter all signals with the same realized normalization. In
+    // particular a constant transparent plate must have constant alpha.
+    if(batch.sample+NB_GROUP==batch.spp){
+        float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
+        sum.rgb*=factor;
+        sum.emit.xyz*=factor;
+        sum.ao.xyz*=factor;
+        sum.ao.w=float(batch.spp);
+#if NB_CAMERA_PASSES
+        sum.skyMist*=factor;
+#else
+        sum.emit.w=float(batch.spp);
+#endif
+    }
     accum[i]=sum;
 }
 #endif
@@ -1103,7 +1141,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #if NB_WAVE
     if(!stage)
 #endif
+#if NB_FILTER_GAUSS
+        weights[index+lane*batch.w*batch.h]=half4(float4(fx.x,fy.x,fx.y,fy.y));
+#else
         weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
+#endif
     float2 window=(float2(xy)+.5f+float2(fx.x,fy.x))/float2(film_size);
 #else
     float2 window=(float2(xy)+.5f+cam[7].w*float2(filter_offset_1d(filter,jitter.x),filter_offset_1d(filter,jitter.y)))/float2(film_size);
