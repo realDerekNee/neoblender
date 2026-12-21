@@ -2,6 +2,17 @@
 //! any shader used without a byte-for-byte check against the final graph.
 use super::*;
 
+// The host and Metal must agree on the last queue. Scattering queues
+// thin out quickly. Finish the tail in the current shader invocation,
+// preserving the transport depth and all subsequent random draws.
+pub(super) fn queued_depth(scattering: bool) -> usize {
+    if scattering {
+        2
+    } else {
+        12
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Inputs {
     pub w: u32,
@@ -104,7 +115,7 @@ impl Generator<'_> {
         let surface_wave = !profile
             && !shadows.scattering
             && within_budget
-            && (4.0..=12.).contains(&depth)
+            && depth >= 4.0
             && depth.fract() == 0.
             && (!layouts.fallback || !deferred)
             && !layouts.bodies.is_empty()
@@ -143,8 +154,9 @@ impl Generator<'_> {
         let query = !profile && !shadows.scattering && !shadows.fallback;
         let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
         let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
+        let queue_depth = queued_depth(shadows.scattering);
         let debug = format!(
-            "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
+            "{debug}#define NB_GROUP {group}u\n#define NB_QUEUE_DEPTH {queue_depth}u\n#define NB_WAVE {}\n{}",
             u8::from(wave),
             features.defines()
         );
@@ -322,12 +334,14 @@ mod tests {
         assert!(!surface.entries.contains(&"resolve_instanced"));
         assert!(surface.source.contains("#define NB_SCATTERING 0"));
         assert_eq!(surface.group, 4);
-        for depth in [8., 12.] {
+        for depth in [8., 12., 13., 18., 32.] {
             let long = plan(depth, 1440, false, false, 0, true, false);
             assert!(long.wave && long.specialize && !long.deferred);
             assert!(long.pending_size > 768 << 20);
         }
-        assert!(!plan(13., 1440, false, false, 0, false, false).wave);
+        let deep = plan(18., 1440, false, false, 0, false, false);
+        assert!(deep.wave && deep.source.contains("#define NB_QUEUE_DEPTH 12u"));
+        assert!(!plan(18.5, 1440, false, false, 0, false, false).wave);
         for p in [
             plan(3., 1920, false, false, 0, false, false),
             plan(4., 1920, false, true, 2, false, false),
@@ -340,6 +354,7 @@ mod tests {
         let medium = plan(4., 1920, false, false, 0, false, true);
         assert!(medium.wave && !medium.query && !medium.deferred);
         assert!(medium.source.contains("#define NB_SCATTERING 1"));
+        assert!(medium.source.contains("#define NB_QUEUE_DEPTH 2u"));
     }
 
     #[test]
