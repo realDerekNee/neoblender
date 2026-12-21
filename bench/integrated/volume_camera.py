@@ -74,6 +74,7 @@ def windows(plan, candidate, cycles, reference):
 
         a, b = errors(candidate, box, ref), errors(cycles, box, ref)
         edges = sharpness(candidate[box], cycles[box], ref)
+        flat_exact = edges["reference_dot"] == 0 and a[1] == 0
         results.append(
             {
                 "window": label,
@@ -81,9 +82,10 @@ def windows(plan, candidate, cycles, reference):
                 **edges,
                 "neo": a,
                 "cycles": b,
+                "flat_exact": flat_exact,
                 "passed": a[0] <= b[0]
                 and a[1] <= b[1]
-                and edges["sharpness_pass"] is True,
+                and (flat_exact or edges["sharpness_pass"] is True),
             }
         )
     if not results:

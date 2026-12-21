@@ -53,22 +53,16 @@ class Details(unittest.TestCase):
             self.assertEqual(result["boxes"][2]["cycles_sse"], 255**2 * 256 * 192 * 3)
             self.assertIsNone(result["boxes"][2]["sharpness_pass"])
             self.assertTrue(result["boxes"][2]["rmse_pass"])
+            self.assertTrue(result["boxes"][2]["flat_exact"])
+            self.assertTrue(result["boxes"][2]["passed"])
+            self.assertFalse(result["boxes"][0]["flat_exact"])
+            self.assertFalse(result["boxes"][0]["passed"])
             self.assertFalse(gate.compare(*self.args, cy, cy, ref)["passed"])
             with Image.open(sheet) as board:
                 self.assertEqual(board.getpixel((0, 26)), (0, 0, 1))
             clean.crop(first[1]).save(neo)
             with self.assertRaises(ValueError):
                 gate.compare(*self.args, neo, cy, ref)
-
-    def test_same_ticket_margin_is_absolute_and_exact(self):
-        ref = np.array([[[0, 0, 0], [200, 0, 0]]], dtype=np.uint8)
-        cy = np.minimum(ref, 113)
-        for value, expected in [(108, False), (109, True), (110, True)]:
-            row = gate.sharpness(np.minimum(ref, value), cy, ref)
-            self.assertIs(row["sharpness_pass"], expected)
-        # A strong Cycles result cannot raise the independent 90% floor.
-        self.assertTrue(gate.sharpness(np.minimum(ref, 180), ref, ref)["sharpness_pass"])
-        self.assertIsNone(gate.sharpness(cy, ref, ref * 0)["sharpness_pass"])
 
     def test_projection_threshold_and_signed_gradients(self):
         # 3 channels, both axes, rising and falling edges, energy beyond int32.
@@ -83,18 +77,27 @@ class Details(unittest.TestCase):
         self.assertFalse(gate.sharpness(np.minimum(ref, 179), ref, ref)["sharpness_pass"])
         self.assertIsNone(gate.sharpness(ref, cy, ref * 0)["neo_projection"])
 
+    def test_relative_floor_in_percentage_points_and_absolute_alternative(self):
+        ref = np.array([[[0], [200]]], dtype=np.uint8)
+
+        def edge(n, c):
+            return gate.sharpness(np.minimum(ref, n), np.minimum(ref, c), ref)
+
+        for n, c in ((88, 92), (178, 182), (180, 200)):
+            self.assertTrue(edge(n, c)["sharpness_pass"])
+            self.assertFalse(edge(n - 1, c)["sharpness_pass"])
+        self.assertIsNone(gate.sharpness(ref, ref, ref * 0)["projection_threshold"])
+
     def test_rmse_win_cannot_hide_one_soft_box(self):
         with tempfile.TemporaryDirectory() as directory:
             ref, cy, neo = [Path(directory) / f"{k}.png" for k in ("ref", "cy", "neo")]
             image = Image.new("RGB", tuple(self.args[1]))
             boxes = gate.registered(*self.args)
             for _, (x, y, _, y1) in boxes:
-                image.paste((100, 50, 200), (x, y, x + 128, y1))
+                image.paste((60, 25, 75), (x, y, x + 128, y1))
             image.save(ref)
             image.save(neo)
-            # Keep a measurable Cycles edge with high absolute error. A
-            # flat comparator would accept a flat candidate under the margin.
-            image.point(lambda value: 155 + value // 2).save(cy)
+            Image.eval(image, lambda v: v + 100).save(cy)
             self.assertTrue(gate.compare(*self.args, neo, cy, ref)["passed"])
             image.paste((0, 0, 0), boxes[-1][1])
             image.save(neo)
