@@ -5,10 +5,9 @@ import hashlib
 import json
 import math
 from pathlib import Path
+from runpy import run_path
 import statistics
 from zipfile import ZipFile
-
-from bistro import metrics as bistro_metrics
 
 HERE=Path(__file__).resolve().parent
 D=HERE/"measurements"
@@ -263,7 +262,7 @@ def check_probes(b):
     for i,color,correct in [(0,[0,223,0],192),(4,[206,223,85],213)]:
         assert a["sockets"][i:i+4]==[color,color,color,[223]*3]
         assert c["sockets"][i:i+4]==[[correct]*3,[correct]*3,color,[223]*3]
-    assert bistro_metrics()==js("bistro")
+    assert run_path(str(HERE/"bistro.py"))["metrics"]()==js("bistro")
     assert js("bistro")["rgba"]["main/wall"]["absolute_gap_reduction_pct"]<0
     lights=js("lamps")
     before=lights["frozen"]
