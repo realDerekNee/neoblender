@@ -1,0 +1,13 @@
+round,variant,reference,boxes,error,joint_v1,joint_v2
+18,barcaC,legacy-display-mean-only,8,8,0,0
+18,loneC,legacy-display-mean-only,8,2,2,2
+18,raceC,legacy-display-mean-only,8,8,0,0
+19,barcaC,legacy-display-mean-only,8,8,0,1
+19,loneC,legacy-display-mean-only,8,2,2,2
+20,adaptiveBarca,linear-mean-then-display,16,12,0,0
+20,adaptiveLone,linear-mean-then-display,16,14,6,6
+20,barcaC,linear-mean-then-display,16,16,0,0
+20,loneC,linear-mean-then-display,16,9,6,6
+20,monsterC,linear-mean-then-display,8,2,0,0
+21,barcaC,linear-mean-then-display,16,12,0,0
+21,fixedBarca,linear-mean-then-display,16,16,0,0

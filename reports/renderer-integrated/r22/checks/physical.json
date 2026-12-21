@@ -1,0 +1,33 @@
+{
+  "run": "offline-diagnostic",
+  "device": "cpu",
+  "probe": "10fdd98ad4969b8a03dd7205090d7b5f6ccc48705d617ea1addb7431cf9ba873",
+  "product": {
+    "common": {
+      "total": 45,
+      "passed": 45,
+      "sha256": "324fe729dd52b50eed0325bdfd46f5cbbbaa1394f3b465d2c06226e0dd5267ae",
+      "original_sha256": "4f208bbf5003641c319f23c7c24c63c9b0365a92be489f53e04fca0ffee1640e"
+    },
+    "needle": {
+      "total": 6,
+      "passed": 6,
+      "sha256": "af707a426283e0a54d03f735c533ce8d44126bc7ed7a9b6172e05fcaf2234ad0",
+      "original_sha256": "e136f5143f1762dd3f3fdd892f1b75c9e2b805a71ca63cd95e3d857c19e50d6b"
+    }
+  },
+  "physics": {
+    "common": {
+      "total": 45,
+      "passed": 45,
+      "sha256": "794bfccb1f0522417cbf689dd2957070ab862db0fd5aac7881135d47ae0528dd",
+      "original_sha256": "0a8ae959b16d8caeb7669cf9b4423c3fd3d898a594c2b5e4914726e9277615f4"
+    },
+    "needle": {
+      "total": 6,
+      "passed": 6,
+      "sha256": "3bd7dfa50cfeeba73591c1a3138814c834875a550ba0d7b26f17175a92d3291f",
+      "original_sha256": "aa92075b768a50a3d789df6d17a438c1637bc8f4b51e23699d84ba37aa9a0bc4"
+    }
+  }
+}

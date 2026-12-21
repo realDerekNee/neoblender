@@ -1,0 +1,58 @@
+[
+  {
+    "NB_WAVE": 0,
+    "NB_SCATTERING": 0,
+    "NB_DEFER": 0,
+    "NB_ADAPTIVE": 0,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 0,
+    "NB_SCATTERING": 0,
+    "NB_DEFER": 0,
+    "NB_ADAPTIVE": 1,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 1,
+    "NB_SCATTERING": 1,
+    "NB_DEFER": 0,
+    "NB_ADAPTIVE": 0,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 1,
+    "NB_SCATTERING": 1,
+    "NB_DEFER": 0,
+    "NB_ADAPTIVE": 1,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 0,
+    "NB_SCATTERING": 0,
+    "NB_DEFER": 1,
+    "NB_ADAPTIVE": 0,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 0,
+    "NB_SCATTERING": 0,
+    "NB_DEFER": 1,
+    "NB_ADAPTIVE": 1,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 1,
+    "NB_SCATTERING": 0,
+    "NB_DEFER": 0,
+    "NB_ADAPTIVE": 0,
+    "main_tokens_identical": true
+  },
+  {
+    "NB_WAVE": 1,
+    "NB_SCATTERING": 0,
+    "NB_DEFER": 0,
+    "NB_ADAPTIVE": 1,
+    "main_tokens_identical": true
+  }
+]

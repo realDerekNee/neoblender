@@ -1,0 +1,130 @@
+[
+  {
+    "package": "bench/caustics",
+    "count": 42,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "206d7797352a7c2d7fa7e6308500813c0d0149b0b7f20930a04048f0c3f8484c",
+    "failures": []
+  },
+  {
+    "package": "bench/core",
+    "count": 57,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "e9f4c0f7534c12fc39f2a751723b5a8ffc43c459d20f6ca7df736102622ec9ca",
+    "failures": []
+  },
+  {
+    "package": "bench/eval/tests",
+    "count": 6,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "58fe6fefa93b9b77af0890faf484084b29aa909346ee0ab16dbe3adccaa75b40",
+    "failures": []
+  },
+  {
+    "package": "bench/huge",
+    "count": 129,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "d4eca07202c0ab77b1c900f2dc63aaf1af15fabb955a99ebec8e1442cd53e3ab",
+    "failures": []
+  },
+  {
+    "package": "bench/integrated",
+    "count": 114,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "56c88bed68af4b3bdebb7ebb6f81190707cf06315a14e982c0248f1db3499844",
+    "failures": []
+  },
+  {
+    "package": "bench/integrated/compat",
+    "count": 6,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "eaf925eea502be737cb03f9db97e185719c56bddcbf8d73a4492364e4c90b5d5",
+    "failures": []
+  },
+  {
+    "package": "bench/production",
+    "count": 83,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "33a4aaaf95bf46a29c78766828fb10570f6e4cd23f330387ef64a3c2bead47c1",
+    "failures": []
+  },
+  {
+    "package": "bench/unified",
+    "count": 12,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "41b4909df52cec5763e990d5eb61c0092bad457d6053f71e1960b67317f39788",
+    "failures": []
+  },
+  {
+    "package": "bench/video_denoise",
+    "count": 39,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "fc5cd0d5ac07cd8abd2da62180f7008779409363eef2c4e833164ee567dc4a1c",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v5",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "7b9b1f1b593bef7c54fd0888765945e981cc29fc329cc27001fb66ca2ac537eb",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v9",
+    "count": 5,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "3a6ece96437f3d382c5a56e3de9ab3ca93eb48d5f14e7a741b84ae7a1ee0fb44",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round3",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "0085f0728d4f252aa5a5cd230305a1e217efd7783f66e248a37ae54e9c64b014",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round10",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "1c534587770c740cda41eb597dbbe0440ea1aabbe48bf9840b4c39d3ad7c9ad5",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round12",
+    "count": 5,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "9653c851d1cb1a8c2b54dc2e33e86c24a5b4877796f9e40121796da7134c5525",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round13",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/sampling_test.py",
+    "count": 1,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "feb1f13666043cfc497aab5983fbda06658ff9a77b1810f25a9195b3f9f2aef0",
+    "failures": []
+  }
+]

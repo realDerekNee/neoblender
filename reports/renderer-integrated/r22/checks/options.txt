@@ -1,0 +1,33 @@
+
+running 29 tests
+test huge::instanced::adaptive::tests::detail_follows_actual_counts_including_partial_tiles ... ok
+test huge::instanced::adaptive::tests::packed_tail_matches_original_tile_and_sample_sequences ... ok
+test huge::instanced::adaptive::tests::partial_tiles_are_weighted_by_area ... ok
+test huge::instanced::adaptive::tests::repeated_border_matches_small_and_partial_windows ... ok
+test huge::instanced::adaptive::tests::restoration_requires_a_supported_signal ... ok
+test huge::instanced::optics::profile::tests::a_bright_neighbor_cannot_paint_the_adjacent_ridge ... ok
+test huge::instanced::optics::profile::tests::a_continuous_line_uses_only_its_own_tangent ... ok
+test huge::instanced::optics::profile::tests::a_missed_pixel_needs_consistent_cuts_on_both_sides ... ok
+test huge::instanced::optics::profile::tests::filter_matches_the_camera_table_at_multiple_radii ... ok
+test huge::instanced::optics::profile::tests::reject_flat_background_and_unsupported_filter_width ... ok
+test huge::instanced::optics::tests::require_a_proven_smooth_transmitter_and_plain_neighbors ... ok
+test huge::instanced::optics::tests::split_before_clipping_matches_the_discrete_estimator ... ok
+test metal_budget::tests::costly_rows_are_seen_in_advance_and_reset_on_a_new_frame ... ok
+test metal_budget::tests::dense_packed_jobs_forget_sparse_camera_positions ... ok
+test metal_budget::tests::feedback_does_not_grow_on_partial_or_invalid_samples ... ok
+test metal_budget::tests::optical_work_splits_lane_rows_without_losing_samples ... ok
+test metal_budget::tests::strip_bounds_cover_ragged_frames_and_every_sample_group ... ok
+test metal_budget::tests::whole_wide_rows_can_grow_but_short_tails_cannot ... ok
+test metal_pt::inline_opaque_cache_disjoint ... ok
+test metal_pt::offline::tests::offline_sources_match_both_runtime_paths ... ok
+test metal_pt::offline::tests::still_libraries_require_an_exact_match ... ok
+test pathtracer::guided_chroma::tests::every_band_matches_the_single_row_evaluation_including_halos ... ok
+test pathtracer::guided_chroma::tests::only_restores_common_detail_in_a_continuous_guide ... ok
+test pathtracer::guided_chroma::tests::rejects_mismatched_light_unsupported_guide_and_inverted_contrast ... ok
+test pathtracer::guided_chroma::tests::retains_illumination_tint_without_brightness_noise ... ok
+test pathtracer::nested_faces::tests::ambiguous_or_nonplanar_geometry_is_unchanged ... ok
+test pathtracer::nested_faces::tests::area_winding_and_surface_coordinates_survive_both_orders ... ok
+test pathtracer::nested_faces::tests::preserve_glass_cutouts_hidden_faces_and_emitters ... ok
+test pathtracer::nested_faces::tests::smoothed_rim_keeps_linear_normals_until_shading ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 509 filtered out; finished in 0.01s
