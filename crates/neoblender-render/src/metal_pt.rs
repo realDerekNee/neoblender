@@ -2058,6 +2058,14 @@ impl Gpu {
                 fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
                 if shade.lobe_limit != 0 {
                     fc.setConstantValue_type_atIndex(NonNull::from(&shade.lobe_limit).cast(), MTLDataType::UInt, 21);
+                    // Like the packed shader library, the selection lives for the
+                    // process lifetime. Never change semantics under a cached PSO.
+                    static BUMP: OnceLock<bool> = OnceLock::new();
+                    if !has_transmission && *BUMP.get_or_init(|| {
+                        neoblender_ir::envvar::var("STILL_BUMP_VISIBILITY").as_deref() == Ok("1")
+                    }) {
+                        fc.setConstantValue_type_atIndex(NonNull::from(&true).cast(), MTLDataType::Bool, 22);
+                    }
                 }
             }
         }
@@ -2432,6 +2440,7 @@ fn generic_runtime_and_offline_metal_receive_the_same_source() {
     for name in ["NB_STILL_EXTRAS", "NB_PACKED_LOBES", "FC_WF_DIRECTIONAL", "FC_WF_EMITTERS", "FC_WF_LOBE_LIMIT"] {
         assert!(SRC.contains(name) && !body.contains(name), "{name}");
     }
+    assert!(!body.contains("WF_BUMP_VISIBILITY") && !body.contains("set_bump_reference"));
 }
 
 fn compile_still_library(
