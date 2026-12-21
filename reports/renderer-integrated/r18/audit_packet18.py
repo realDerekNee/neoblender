@@ -1,0 +1,99 @@
+"""Read-only R18 proof check runnable from either published folder with Python 3."""
+from pathlib import Path
+import hashlib,csv,json,statistics,re,math
+assert __debug__
+r=Path(__file__).resolve().parent
+def load(name):return json.loads((r/name).read_bytes())
+def table(name):
+    with (r/name).open() as f:return list(csv.DictReader(f))
+def digest(name):return hashlib.sha256((r/name).read_bytes()).hexdigest()
+def near(a,b):return math.isclose(float(a),float(b),abs_tol=0.000001)
+def passed(n,c):
+    return n['noise_pct']<=c['noise_pct'] and all(
+       0<=v['noise_pct'] and abs(v['bias_pct'])<=2 and max(map(abs,v['rgb_pct']))<=3 and
+       near(max(map(abs,v['rgb_pct'])),v['worst_pct']) for v in (n,c))
+facts=load('verified.json')
+tree=load('builds/candidate.json')['tree']
+assert tree==facts['tree']
+assert len(table('ancestry.csv'))==facts['ancestry']==39
+assert all(z['ancestor']=='yes' for z in table('ancestry.csv'))
+assert all(z['default']=='off' for z in table('admission.csv'))
+assert facts['promoted']==0
+ledger=table('incidents.csv')
+assert len(ledger)==facts['tickets']==73
+assert all(int(x['end'])<=int(y['start']) for x,y in zip(ledger,ledger[1:]))
+assert len({z['ticket'] for z in ledger})==len(ledger)
+for f in ledger:
+    m=load("evidence/"+f["label"]+"/manifest.json")
+    assert m['owner']==f['ticket'] and (not m['rc'])==(int(f['rc'])==0)
+    assert int(f['end'])-int(f['start'])==int(f['held_s'])<=570
+    for name,size,h in m['files']:
+        rel='evidence/'+f['label']+'/'+name
+        if (r/rel).exists():
+            assert (r/rel).stat().st_size==size and digest(rel)==h,rel
+tickets={x['label']:x for x in ledger}
+for t in facts['physical']:
+    assert t['sha256']==digest('evidence/{}/candidate-{}-{}.csv'.format(t['hardware'],t['role'],t['checks']))
+assert len(facts['physical'])==8
+rows=table('matrix.csv')
+assert len(rows)==len({s['scene'] for s in rows})==14
+assert sum(t['suite']=='internal' for t in rows)==10
+assert all(not t['to_10x_ms'] for t in rows if not t['speedup'])
+scores=[]
+for x in rows:
+    if not x['speedup']:
+        assert x['disposition']=='unscored'
+        continue
+    k=x['scene']
+    tag=x['label']
+    sub='evidence/'+tag+'/'
+    assert x['tree']==tree and tickets[tag]['ticket']==x['ticket'] and tickets[tag]['rc']=='0'
+    assert x['complete']==x['linear_ok']=='True'
+    if k in ['phone','speaker']:
+        cap=144 if k=='phone' else 80
+        c=load(sub+'cycles/record.json')
+        # One external Blender control is captured before comparing both Neo trees.
+        # The label is first in the ticket order; verify the actual Blender and bridge.
+        request=load(sub+'cycles/request.json')
+        tags=load('clock-source.json')
+        assert c['clean'] and c['owner']==x['ticket']==request['owner']
+        assert c['head']==request['head']==load('builds/aux.json')['tree']==tags['aux']['tree']
+        assert request['program']==tags['blender'] and request['command'][0].endswith('/MacOS/Blender')
+        assert tags['candidate']['tree']==tree and tags['candidate']['sha256']==tags['aux']['sha256']
+        assert tags['candidate']['blob']==tags['aux']['blob']
+        assert request['command'][-3].endswith('/'+tags['candidate']['bridge'])
+        assert c['row']['version']=='02f0899d78e3' and c['row']['device']=='METAL' and c['row']['denoise_gpu']
+        assert near(statistics.median(c['row']['measured_ms']),c['row']['warm_ms'])
+        ts=[]
+        for seed in (365,2027,7919):
+            z=load(sub+f'candidate-{cap}-{seed}/record.json')
+            assert z['clean'] and z['head']==tree and z['seed']==seed and z['owner']==c['owner']
+            assert z['reference']==c['reference'] and passed(z['linear'],c['linear'])
+            exe=load(sub+f'candidate-{cap}-{seed}/request.json')
+            assert exe['head']==tree and exe['owner']==x['ticket']
+            assert exe['program']==load('builds/candidate.json')['sha256']['gpu_bench']
+            assert z['row']['device']=='metal' and z['row']['denoiser']=='oidn-quality-metal'
+            ts.append(z['row']['warm_ms'])
+        neo=statistics.median(ts)
+        cy=c['row']['warm_ms']
+    else:
+        assert k in ['junk','lone-monk','barcelona-pavilion','racing-car']
+        ps=[load(sub+f'quality-{i}.json') for i in (1,2)]
+        assert {z['seed'] for z in ps}=={17431,7927}
+        assert len({z['reference'] for z in ps})==1
+        for z in ps:
+            assert z['tree']==tree and z['owner']==x['ticket'] and passed(z['neo'],z['cycles'])
+            assert near(statistics.median(z['ms'][1:]),z['warm']) and near(statistics.median(z['cy_ms'][1:]),z['cy_warm'])
+        neo=statistics.median(v for z in ps for v in z['ms'][1:])
+        cy=statistics.median(v for z in ps for v in z['cy_ms'][1:])
+    assert near(neo,x['neo_ms']) and near(cy,x['cycles_ms']) and near(cy/neo,x['speedup'])
+    scores.append((k,cy/neo))
+assert len(scores)==facts['eligible'] and sum(a>1 for _,a in scores)==facts['faster']
+assert facts['internal']==3 and facts['geomean'] is None and facts['worst_ratio'] is None
+assert not load('temporal.json')['award']
+for candidate in table('uniform-windows.csv'):
+    assert digest(candidate['file'])==candidate['chart']
+for f in r.glob('*.md'):
+    for href in re.findall(r'\]\((?!https?://)([^)]+)\)',f.read_text()):
+        assert (r/href).exists(),(f.name,href)
+print('R18 validated',len(ledger),'receipts,',len(rows),'scenes,',[(k,round(a,3)) for k,a in scores])

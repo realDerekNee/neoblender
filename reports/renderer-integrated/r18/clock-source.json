@@ -1,0 +1,15 @@
+{
+  "aux": {
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "bridge": "bench/cycles_gpu_bench.py",
+    "sha256": "0ee04fcb973f7b03c9afabb064ce4d53e03108d0f5a75e51f01155b605b5fc07",
+    "blob": "9798c5196b2c99233353e6d6df6dd0af4b4fe496"
+  },
+  "candidate": {
+    "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+    "bridge": "bench/cycles_gpu_bench.py",
+    "sha256": "0ee04fcb973f7b03c9afabb064ce4d53e03108d0f5a75e51f01155b605b5fc07",
+    "blob": "9798c5196b2c99233353e6d6df6dd0af4b4fe496"
+  },
+  "blender": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}
