@@ -47,4 +47,8 @@ R5 产品档保留间接钳制 10，控制档为 0。产品图的能量偏差和
 
 [R5 逐景](measurements/5603fd1edb9e/r5.csv) · [按材质](measurements/5603fd1edb9e/r5-materials.csv) · [各参照的变动](measurements/5603fd1edb9e/r5-changes.csv) · [未过图包](measurements/5603fd1edb9e/r5-failed.zip)
 
-R6 运行中。真实场景线的九景速度与图像验收另计。
+R6 跑完 1,000 景，64 spp 初筛 555 景通过，445 景提高到 1,024 spp。双方全黑 13 景。有效通过 929/987 → **930/987，94.22%**。没有新增失分，只多通过 r4722。最终 Cycles 摘要 1,000 份相同，Metal 成对摘要 922 份相同。R6 不做间接钳制，高光反弹 8，光泽过滤 0。和 R9 跨代比较还会见到 r4324、r3578 对换，已存在于集成基底。日志中以早期随机线为参照的 r11229 在共同基底和交付头能量、空间和摘要均相同。
+
+[R6 逐景](measurements/5603fd1edb9e/r6.csv) · [按材质](measurements/5603fd1edb9e/r6-materials.csv) · [各参照的变动](measurements/5603fd1edb9e/r6-changes.csv) · [未过图包](measurements/5603fd1edb9e/r6-failed.zip) · [两档校验](measurements/5603fd1edb9e/validation.json)
+
+已有失败景中，R6 的光滑玻璃 r884 空间误差从 66.48% 升至 75.93%，r1093 从 87.42% 降至 61.44%，两者均未过。这里保留两颗原种子的正式成绩。真实场景线的九景速度与图像验收另计。
