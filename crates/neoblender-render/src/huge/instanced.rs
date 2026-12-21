@@ -1819,7 +1819,12 @@ fn render_inner<'scope>(
                 if offset == 0 {
                     if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
-                        guides::reduce_residual(w as usize, &mut rgb, stats);
+                        if primary_match {
+                            // Independent camera samples have no shared footprint to smooth.
+                            guides::retain_primary_detail(&color, &mut rgb, stats);
+                        } else {
+                            guides::reduce_residual(w as usize, &mut rgb, stats);
+                        }
                     }
                     if with_guides && extended_film {
                         guides::match_radiance(&color, &mut rgb, None)?;
@@ -1889,7 +1894,8 @@ fn render_inner<'scope>(
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
         if with_guides {
             report["filter_isolated"] = json!(path_stats.is_some());
-            report["variance_filter"] = json!(path_stats.is_some());
+            report["variance_filter"] = json!(path_stats.is_some() && !primary_match);
+            report["primary_detail"] = json!(primary_match);
             report["scattered_filter"] = json!(shared_scatter);
             report["primary_match"] = json!(primary_match);
         }
