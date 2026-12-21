@@ -1408,6 +1408,11 @@ fn render_inner<'scope>(
             let slots = if sample == tail.0 { tail.1 } else { 0 };
             // The packed tail is a dense rectangle of jobs in scratch
             // storage. Only unpacked groups use the sensor's occupancy.
+            if slots != 0 {
+                if let Some(scheduler) = &mut scheduler {
+                    scheduler.start_packed();
+                }
+            }
             let dispatch_rows = if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 };
             let widths = if sparse && slots == 0 && sample >= pilot {
                 let map = &estimate.as_ref().ok_or("missing sample map")?.0;
