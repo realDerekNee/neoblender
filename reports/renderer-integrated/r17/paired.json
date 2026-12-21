@@ -8297,5 +8297,1967 @@
       "psnr": 19.63303185110265
     },
     "numeric": false
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "production",
+    "binary": "d2d36f4b60f912e1497d78798df704f36fc8123d363f7f23b2fd784a7d976e3f",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3547.640583,
+      1577.2745000000002,
+      1572.0519579999998
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1574.663229,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "production",
+    "binary": "82b7590501e50de4682243aa220b438ab5ffa17db96138fa32d6a0f4b42f6ada",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3554.42775,
+      1551.2003330000002,
+      1569.910833
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1560.555583,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "production",
+    "binary": "542b00a53334d40681d74f38921a5462cf5d8525ba753ad3e50c4b648864cbc7",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3547.857125,
+      1557.022584,
+      1573.307958
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1565.165271,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "production",
+    "binary": "b1d30fb9ba9cab8daa1dfff62e96bea456265f70cddd8dca2e4774c12e109d64",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3548.21675,
+      1580.492625,
+      1567.998333
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1574.2454790000002,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "production",
+    "binary": "79872bbd282b02e544054fbaa445619e619fbac2e4d5474b3ee745516a222d48",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3541.505042,
+      1574.59375,
+      1570.98425
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1572.789,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "production",
+    "binary": "85e54237d2f421e1384fb04c178e4018f9237152801b977f380ec7e635869319",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3580.9756249999996,
+      1573.076417,
+      1570.9325000000001
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1572.0044585,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "45659",
+    "label": "monsterTail",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "production",
+    "binary": "85e54237d2f421e1384fb04c178e4018f9237152801b977f380ec7e635869319",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "68b2bc9d3425f7a316e6ee34665c601b1b9f06aaea069e77aa5ca5da41c85f0c",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3548.703,
+      1574.8493749999998,
+      1575.131542
+    ],
+    "cycles_times": [
+      2957.3455420322716,
+      2085.6296671554446,
+      2090.8621249254793
+    ],
+    "ms": 1574.9904585,
+    "cy_ms": 2088.245896040462,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32245509421389,
+      "nrmse_pct": 36.32246566668528,
+      "bias_pct": 0.03362975629122935,
+      "rgb_pct": [
+        0.04331919132680141,
+        0.02082253833569981,
+        0.02255254311696345
+      ],
+      "worst_pct": 0.04331919132680141,
+      "negative": 0,
+      "psnr": 25.795903347108847
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "tag": "clock",
+    "engine": "production",
+    "binary": "76fabb3508326e5ddd047b3c9cd04a72a4b94f1f2083107da4421b444a416a11",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3532.869834,
+      1559.7325,
+      1551.165417
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1555.4489585000001,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "tag": "directional",
+    "engine": "production",
+    "binary": "a1fcb471e1f11994aacf7671dfcf30a3e0385b9633a13089ddfca05a94306886",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3553.0162920000002,
+      1570.3390000000002,
+      1573.3207089999999
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1571.8298545,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "tag": "emit",
+    "engine": "production",
+    "binary": "e6fd41fc218ef8aed69e89f173f6f29c14c8797b9a1ba277978fae29ad5dd4c6",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3587.623042,
+      1556.253917,
+      1561.434708
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1558.8443125,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "46f9a9b416666656e170c33d84ec3f0fc91c5677",
+    "tag": "filters",
+    "engine": "production",
+    "binary": "8ea070591114077ee3d15b593fe3bdb549eb7c087051c54d03e68f3ed8db6e04",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3334.21675,
+      1559.605792,
+      1556.9387080000001
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1558.27225,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "c2a017b2f251f22a8f07c656080786e9e36d80b7",
+    "tag": "grouped",
+    "engine": "production",
+    "binary": "e1676c622d01db434285194183686127d6dde24488cb617171457d4c7a1056b5",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3356.308166,
+      1560.770042,
+      1572.3828330000001
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1566.5764375,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "production",
+    "binary": "b1d30fb9ba9cab8daa1dfff62e96bea456265f70cddd8dca2e4774c12e109d64",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3544.5060829999998,
+      1569.452375,
+      1571.236125
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1570.34425,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "production",
+    "binary": "6bbf5ae0f0ba0177aa259eb873a2b6020e4e57d4541cb14f47d0a5cfb13bb8bc",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3550.4911249999996,
+      1553.413958,
+      1568.509292
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1560.961625,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "production",
+    "binary": "a8f48a78f8b6411174f1d1f97f145344c5fc350a58861b0573472c1b46c98da0",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3544.1292080000003,
+      1564.155125,
+      1554.6792919999998
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1559.4172085,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "f741a85d60f6bf88a3704d55f401a2d358b4a85b",
+    "tag": "queries",
+    "engine": "production",
+    "binary": "0cd5be86f21b03f33b2e3d036f6e088528f999b1b964039478674bae855a6963",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3575.177917,
+      1568.105834,
+      1569.3882919999999
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1568.7470629999998,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "24be82a631a14ca0159298d84ee9b52f0229f2d0",
+    "tag": "sparse",
+    "engine": "production",
+    "binary": "4485f02dfcca8acb3e5e6b1d2a17093efdcbac265e78d55c4394268f373619d4",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3378.348333,
+      1556.432625,
+      1554.302166
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1555.3673955,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
+  },
+  {
+    "scene": "monster",
+    "owner": "46557",
+    "label": "monsterMid",
+    "tree": "655d02080634723c886b471f05150bf74e7caf3f",
+    "tag": "world",
+    "engine": "production",
+    "binary": "aa71b8f302e51d414e07c05dc3ec276f3d11ed9303ee9cf3cd0055d9b3683c39",
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "output": "09701a9501f7fcbf77196934b7a3dec886ba482356619edb5bdf8cee7ee31207",
+    "control": "d19be091bf065fc20ea71e84c5e3d7b96f1bde1ba66cf324076b97764bc222f6",
+    "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3570.089375,
+      1584.965709,
+      1569.207416
+    ],
+    "cycles_times": [
+      2946.7660831287503,
+      2091.78070910275,
+      2091.3330418989062
+    ],
+    "ms": 1577.0865625000001,
+    "cy_ms": 2091.556875500828,
+    "neo": {
+      "noise_pct": 12.18974189558867,
+      "nrmse_pct": 12.19805910793632,
+      "bias_pct": -0.5567863149292852,
+      "rgb_pct": [
+        -0.5762972810016785,
+        0.050393746554134346,
+        -1.3382519528259096
+      ],
+      "worst_pct": 1.3382519528259096,
+      "negative": 0,
+      "psnr": 35.273595116049385
+    },
+    "cycles": {
+      "noise_pct": 36.32244631962632,
+      "nrmse_pct": 36.322456887385954,
+      "bias_pct": 0.03362488118936038,
+      "rgb_pct": [
+        0.043308401342491996,
+        0.020822486839973734,
+        0.02255856997023883
+      ],
+      "worst_pct": 0.043308401342491996,
+      "negative": 0,
+      "psnr": 25.795905446526742
+    },
+    "numeric": true
   }
 ]

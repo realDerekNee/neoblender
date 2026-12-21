@@ -592,5 +592,203 @@
     "cy_ms": 10718.301874934696,
     "numeric": false,
     "ratio": null
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "aux",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1574.663229,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.326153972215771
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "bins",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1560.555583,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.3381425940792406
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "coords",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1565.165271,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.3342015279359352
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "interior",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1574.2454790000002,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.326505887358157
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "opacity",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1572.789,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.3277342962345628
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "reflection",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1572.0044585,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.3283969296327933
+  },
+  {
+    "label": "monsterTail",
+    "scene": "monster",
+    "tag": "sky",
+    "owner": "45659",
+    "engine": "production",
+    "ms": 1574.9904585,
+    "cy_ms": 2088.245896040462,
+    "numeric": true,
+    "ratio": 1.3258784424822991
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "clock",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1555.4489585000001,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3446644224943418
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "directional",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1571.8298545,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3306509413298766
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "emit",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1558.8443125,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3417355785495277
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "filters",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1558.27225,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.342228147553053
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "grouped",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1566.5764375,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3351131967991365
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "interior",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1570.34425,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3319097869787646
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "oidn",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1560.961625,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.33991562765089
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "packed",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1559.4172085,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3412426540506706
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "queries",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1568.7470629999998,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3332658430614244
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "sparse",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1555.3673955,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3447349362935956
+  },
+  {
+    "label": "monsterMid",
+    "scene": "monster",
+    "tag": "world",
+    "owner": "46557",
+    "engine": "production",
+    "ms": 1577.0865625000001,
+    "cy_ms": 2091.556875500828,
+    "numeric": true,
+    "ratio": 1.3262156467716577
   }
 ]

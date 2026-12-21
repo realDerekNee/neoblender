@@ -3589,5 +3589,729 @@
       "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
       "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
     }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "joff",
+    "seed": 17431,
+    "stage": "auxR1",
+    "program": "94a6967bd6683a95a08ef74cf783b93fea87d549f5e5bdfb3e1337821ba5e368",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate"
+    },
+    "emit": false,
+    "times": [
+      3958.206833,
+      2468.656041,
+      2479.223459
+    ],
+    "ms": 2473.93975,
+    "trace": 1992.358896,
+    "denoise": 462.206812,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "joff",
+    "seed": 17431,
+    "stage": "auxR1",
+    "program": "94a6967bd6683a95a08ef74cf783b93fea87d549f5e5bdfb3e1337821ba5e368",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate"
+    },
+    "emit": false,
+    "times": [
+      3322.5588749999997,
+      2464.548292,
+      2453.336208
+    ],
+    "ms": 2458.94225,
+    "trace": 1980.5339995,
+    "denoise": 461.61958350000003,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "jon",
+    "seed": 17431,
+    "stage": "auxR1",
+    "program": "94a6967bd6683a95a08ef74cf783b93fea87d549f5e5bdfb3e1337821ba5e368",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_STILL_EMITTER_COVERAGE": 1
+    },
+    "emit": false,
+    "times": [
+      3326.226834,
+      2468.320292,
+      2448.7712500000002
+    ],
+    "ms": 2458.545771,
+    "trace": 1982.494271,
+    "denoise": 460.98895849999997,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "jon",
+    "seed": 17431,
+    "stage": "auxR1",
+    "program": "94a6967bd6683a95a08ef74cf783b93fea87d549f5e5bdfb3e1337821ba5e368",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_STILL_EMITTER_COVERAGE": 1
+    },
+    "emit": false,
+    "times": [
+      3315.463708,
+      2462.158625,
+      2458.729625
+    ],
+    "ms": 2460.444125,
+    "trace": 1981.5449375,
+    "denoise": 461.349479,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "r1off",
+    "seed": 17431,
+    "stage": "speedR1",
+    "program": "92f2cfff80afe81ff121d4d784ef1d8a20345e3ddecc4083fd526350e1b39301",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate"
+    },
+    "emit": false,
+    "times": [
+      3949.174208,
+      2461.245459,
+      2469.27225
+    ],
+    "ms": 2465.2588545,
+    "trace": 1988.4978955000001,
+    "denoise": 461.063896,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "r1off",
+    "seed": 17431,
+    "stage": "speedR1",
+    "program": "92f2cfff80afe81ff121d4d784ef1d8a20345e3ddecc4083fd526350e1b39301",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate"
+    },
+    "emit": false,
+    "times": [
+      3306.801959,
+      2470.950042,
+      2450.678792
+    ],
+    "ms": 2460.814417,
+    "trace": 1983.3921875,
+    "denoise": 461.5885415,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "r1on",
+    "seed": 17431,
+    "stage": "speedR1",
+    "program": "92f2cfff80afe81ff121d4d784ef1d8a20345e3ddecc4083fd526350e1b39301",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_STILL_EMITTER_COVERAGE": 1
+    },
+    "emit": false,
+    "times": [
+      3322.305417,
+      2472.567167,
+      2441.965083
+    ],
+    "ms": 2457.266125,
+    "trace": 1978.1787085,
+    "denoise": 461.497688,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "r1classEnd",
+    "owner": "44352",
+    "scene": "classroom",
+    "tag": "r1on",
+    "seed": 17431,
+    "stage": "speedR1",
+    "program": "92f2cfff80afe81ff121d4d784ef1d8a20345e3ddecc4083fd526350e1b39301",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 12,
+    "actual": 12,
+    "score": {
+      "noise_pct": 7.697995285439281,
+      "nrmse_pct": 7.698398732967069,
+      "bias_pct": 0.13929875633248212,
+      "rgb_pct": [
+        0.08246727794211824,
+        0.22458521443990895,
+        0.12488951540454217
+      ],
+      "worst_pct": 0.22458521443990895,
+      "negative": 0,
+      "psnr": 29.60011445995096
+    },
+    "raw": "f354cd35f97b0a55a87c1119832b2df20777ee315393171c16f93d5b09170995",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+    "flags": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+      "NB_BENCH_MEASURE_LAUNCH": 1,
+      "NB_BENCH_TIMEOUT_S": 180,
+      "NB_RENDER_CORE": 0,
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE": 0,
+      "RAYON_NUM_THREADS": 5,
+      "NB_FILTER_GLOSSY": 1,
+      "NB_OIDN_DEVICE": "metal",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_STILL_EMITTER_COVERAGE": 1
+    },
+    "emit": false,
+    "times": [
+      3964.94175,
+      2472.658959,
+      2467.5359590000003
+    ],
+    "ms": 2470.097459,
+    "trace": 1989.3955205,
+    "denoise": 462.44577100000004,
+    "cy": {
+      "noise_pct": 17.035046078967707,
+      "nrmse_pct": 17.03504611085443,
+      "bias_pct": 0.0014418021450114766,
+      "rgb_pct": [
+        -0.00022251690082525371,
+        0.001659178640402709,
+        0.003680210437494222
+      ],
+      "worst_pct": 0.003680210437494222,
+      "negative": 0,
+      "psnr": 22.701256216838672
+    },
+    "cy_times": [
+      3678.6631250288337,
+      3154.485374921933,
+      3160.5375830549747
+    ],
+    "cy_ms": 3157.5114789884537,
+    "cy_spp": 32,
+    "cy_raw": "99b8d3874547d88ccf7d6650e0526ce3310ab3e817b0e3c5df875a197c9e9320",
+    "cel": {
+      "NB_MATERIAL_NODES": 1,
+      "NB_PACK_IMAGES": 1,
+      "NB_LARGE_ATLAS": 1,
+      "NB_CLAMP_INDIRECT": 1,
+      "NB_PHYSICS_REFERENCE": 0,
+      "INTEGRATED_FOOTPRINT": 1,
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
   }
 ]
