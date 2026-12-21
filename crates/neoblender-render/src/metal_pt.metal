@@ -9706,6 +9706,63 @@ kernel void specular_reserve(constant Params &P [[buffer(0)]],
         (var > .35f * threshold * (mean + .25f) || diff * diff > threshold * (mean + .25f));
     own[i] = glossy || glass ? 0u : 1u;
 }
+
+// Protect transitions in either direction even if the two half films
+// happen to agree. Compare actual means, including a neighbour that
+// stopped earlier. Neither exposure nor the pixel position sets the gate.
+inline bool opaque_edge(constant Params &P, device const float4 *sum, device const float4 *aov, uint i) {
+    uint x = i % P.width, y = i / P.width;
+    uint other[4] = {x ? i - 1u : i, x + 1u < P.width ? i + 1u : i,
+                     y ? i - P.width : i, y + 1u < P.height ? i + P.width : i};
+    float3 a = sum[i].xyz / max(1.f, aov[i].w);
+    for (uint k = 0; k < 4; ++k) {
+        uint j = other[k];
+        float3 b = sum[j].xyz / max(1.f, aov[j].w);
+        if (3.f * maxc(abs(a - b)) > maxc(a) + maxc(b)) return true;
+    }
+    return false;
+}
+
+// Permit a larger split only in a smooth neighbourhood with a low
+// standard error of the mean. Keep the original 3x3 dilation veto.
+inline bool opaque_converged(float4 sum, float3 part, float n, float tol, float slack) {
+    float3 c = sum.xyz / n;
+    float y = dot(c, float3(.2126f, .7152f, .0722f));
+    float variance = max(0.f, sum.w / n - y*y) / max(1.f, n - 1.f);
+    float3 d = abs(sum.xyz - 2.f * part) / n;
+    float err = (d.x + d.y + d.z) / (1.e-4f + sqrt(max(0.f, c.x + c.y + c.z)));
+    float budget = tol * tol * (y + .005f);
+    if (variance > budget) return false;
+    return err < tol || (n >= 32.f && err < slack * tol && variance < .5f * budget);
+}
+
+kernel void opaque_stable(constant Params &P [[buffer(0)]],
+                         device const float4 *sum [[buffer(1)]],
+                         device const float4 *half_sum [[buffer(2)]],
+                         device const float4 *aov [[buffer(3)]],
+                         device const uint *active [[buffer(4)]],
+                         device uint *own [[buffer(5)]],
+                         uint i [[thread_position_in_grid]]) {
+    if (i >= P.width * P.height) return;
+    bool done = !active[i] ||
+        (opaque_converged(sum[i], half_sum[i].xyz, max(1.f, aov[i].w), P.adaptive_threshold, 2.f) &&
+         !opaque_edge(P, sum, aov, i));
+    own[i] = done ? 1u : 0u;
+}
+
+kernel void opaque_guarded(constant Params &P [[buffer(0)]],
+                         device const float4 *sum [[buffer(1)]],
+                         device const float4 *half_sum [[buffer(2)]],
+                         device const float4 *aov [[buffer(3)]],
+                         device const uint *active [[buffer(4)]],
+                         device uint *own [[buffer(5)]],
+                         uint i [[thread_position_in_grid]]) {
+    if (i >= P.width * P.height) return;
+    bool done = !active[i] ||
+        (opaque_converged(sum[i], half_sum[i].xyz, max(1.f, aov[i].w), P.adaptive_threshold, 1.5f) &&
+         !opaque_edge(P, sum, aov, i));
+    own[i] = done ? 1u : 0u;
+}
 #endif
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
     device const float4 *half_sum [[buffer(2)]], device const float4 *aov [[buffer(3)]],

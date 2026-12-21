@@ -1102,6 +1102,22 @@ struct AdaptiveGpu {
     dilate: Pso,
 }
 impl AdaptiveGpu {
+    fn use_opaque_precision(&mut self, g: &Gpu, guarded: bool) -> Result<(), String> {
+        if self.indices.is_some() || self.specular_tags.is_some() {
+            return Err("opaque precision requires dense dispatch".into());
+        }
+        self.check = g.precision_psos[usize::from(guarded)].get_or_init(|| {
+            let lib = g.packed_lib.get_or_init(|| {
+                let src = format!("{}#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n{SRC}", g.shader_defines);
+                compile_still_library(&g.dev, &src, g.safe_math)
+            }).as_ref().map_err(Clone::clone)?;
+            let name = if guarded { "opaque_guarded" } else { "opaque_stable" };
+            let f = lib.newFunctionWithName(&NSString::from_str(name)).ok_or("missing opaque precision pass")?;
+            g.dev.newComputePipelineStateWithFunction_error(&f).map_err(|e| e.to_string())
+        }).clone()?;
+        Ok(())
+    }
+
     // Switch only after the last complete pilot group, for this film.
     // The packed library must already have supplied the shading pipeline.
     fn use_specular_budget(&mut self, g: &Gpu, ctrl: &Buffer, npx: usize) -> Result<(), String> {
@@ -1747,6 +1763,7 @@ struct Gpu {
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     adaptive_psos: OnceLock<Result<(Pso, Pso), String>>,
     specular_pso: OnceLock<Result<Pso, String>>,
+    precision_psos: [OnceLock<Result<Pso, String>>; 2],
     opaque_bound: OnceLock<Result<BoundPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
     guide_psos: [OnceLock<Result<Pso, String>>; 2],
@@ -2511,6 +2528,7 @@ fn init() -> Result<Gpu, String> {
         wf_common: OnceLock::new(),
         adaptive_psos: OnceLock::new(),
         specular_pso: OnceLock::new(),
+        precision_psos: Default::default(),
         opaque_bound: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
@@ -6069,6 +6087,21 @@ fn render_attempt(
         };
         if dbg && eye.is_some() {
             lap("wf pipelines", wf_clock);
+        }
+        // No emitter tracking, command batching change or compact index list.
+        // Only replace the test that writes the convergence mask. Keep both
+        // the ordinary first checkpoint and the maximum sample count.
+        if can_specialize && !has_transmission && !track_emitters && !walk && !compact && !lean
+            && params.mesh_entry >= 0 && params.guide_mode == 0x800 && params.flight_guide == 0
+            && params.replay_stride_minus_one == 0 && npx == film_npx && !attempt.recovering()
+            && progress.start == 0 && progress.stride == 0 && !crate::pathtracer::physics_reference()
+        {
+            if let (Some(mask), Ok(mode)) = (adaptive_gpu.as_mut(), neoblender_ir::envvar::var("STILL_PRECISION")) {
+                if matches!(mode.as_str(), "stable" | "guarded") {
+                    mask.use_opaque_precision(g, mode == "guarded")?;
+                    if dbg { eprintln!("nb: dense opaque precision {mode}"); }
+                }
+            }
         }
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -10614,6 +10647,51 @@ fn layered_transmission_keeps_unlit_samples_and_their_neighbours() {
         }
         // The receiver experiment owns this channel and must retain its own stopping rule.
         assert_eq!(check(0x2000, Some(12), 16), 0);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_opaque_precision_keeps_edges_variance_and_dilation() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let mut dense = AdaptiveGpu::new(g, 25, true).unwrap();
+        assert!(dense.use_opaque_precision(g, true).is_err());
+        let run = |guarded, n: u32, mean: f32, half: f32, variance: f32, index: usize| {
+            let params = Params {
+                width: 5, height: 5, guide_mode: 0x800, sample_start: n - 16,
+                sample_count: 16, adaptive_min_spp: 16, adaptive_threshold: 0.15,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 25, false).unwrap();
+            mask.use_opaque_precision(g, guarded).unwrap();
+            let n = n as f32;
+            let mut halves = [[0.25 * n / 2.; 4]; 25];
+            halves[index] = [half * n / 2.; 4];
+            mask.half_sum = buf_with(&g.dev, &halves).unwrap();
+            let mut film = [[0.25 * n, 0.25 * n, 0.25 * n, 0.0625 * n]; 25];
+            film[index] = [mean * n, mean * n, mean * n, (mean * mean + variance * (n - 1.)) * n];
+            let color = buf_with(&g.dev, &film).unwrap();
+            let guides = buf_with(&g.dev, &[[0f32, 0., 0., n]; 25]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &guides, &guides, a)).unwrap();
+            count
+        };
+        for guarded in [false, true] {
+            assert_eq!(run(guarded, 16, 0.25, 0.25, 0., 12), 0);
+            assert_eq!(run(guarded, 16, 0.25, 0.31, 0.001, 12), 9);
+            assert_eq!(run(guarded, 32, 0.25, 0.31, 0.001, 12), 0);
+            assert_eq!(run(guarded, 64, 0.25, 0.25, 0.01, 12), 9);
+            // Both ends of a transition retain their neighbours.
+            assert_eq!(run(guarded, 64, 2., 2., 0., 0), 8);
+            assert_eq!(run(guarded, 64, 0.05, 0.05, 0., 0), 8);
+            assert_eq!(run(guarded, 64, 0.45, 0.45, 0., 0), 0);
+        }
+        assert_eq!(run(false, 32, 0.25, 0.35, 0.001, 12), 9);
+        assert_eq!(run(true, 32, 0.25, 0.35, 0.001, 12), 9);
+        assert_eq!(run(false, 32, 0.25, 0.325, 0.001, 12), 0);
+        assert_eq!(run(true, 32, 0.25, 0.325, 0.001, 12), 9);
     });
 }
 
