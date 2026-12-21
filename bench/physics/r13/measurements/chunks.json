@@ -1,0 +1,182 @@
+[
+  {
+    "stage": "freeze",
+    "commit": "556902f7f6995a235da414600b6c153308e971a6",
+    "gain": 1,
+    "binary": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 152,
+    "rgb": "c88b1e8dd25fa6059deca7754b57d44d2d88edc59fc4e5eee7d2d8a35a596c58"
+  },
+  {
+    "stage": "freeze",
+    "commit": "556902f7f6995a235da414600b6c153308e971a6",
+    "gain": 5,
+    "binary": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 152,
+    "rgb": "c88b1e8dd25fa6059deca7754b57d44d2d88edc59fc4e5eee7d2d8a35a596c58"
+  },
+  {
+    "stage": "freeze",
+    "commit": "556902f7f6995a235da414600b6c153308e971a6",
+    "gain": 0,
+    "binary": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 152,
+    "rgb": "c88b1e8dd25fa6059deca7754b57d44d2d88edc59fc4e5eee7d2d8a35a596c58"
+  },
+  {
+    "stage": "film",
+    "commit": "106807c4d60a99938cdf3f47dd421657cb1985db",
+    "gain": 1,
+    "binary": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 147,
+    "rgb": "6d673132d43c4fc3b24a82e4729f4139e5a8d72a5b31fb4d1ffb87b2b49770f5"
+  },
+  {
+    "stage": "film",
+    "commit": "106807c4d60a99938cdf3f47dd421657cb1985db",
+    "gain": 5,
+    "binary": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 213,
+    "rgb": "4d12bb8de58b1db76bc0acc54915121d4cf5329e67be56d55cd57eb5061aabd4"
+  },
+  {
+    "stage": "film",
+    "commit": "106807c4d60a99938cdf3f47dd421657cb1985db",
+    "gain": 0,
+    "binary": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": -6,
+    "failure": "duplicate linear sample chunk",
+    "peak": null,
+    "rgb": null
+  },
+  {
+    "stage": "next",
+    "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "gain": 1,
+    "binary": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 147,
+    "rgb": "6d673132d43c4fc3b24a82e4729f4139e5a8d72a5b31fb4d1ffb87b2b49770f5"
+  },
+  {
+    "stage": "next",
+    "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "gain": 5,
+    "binary": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 213,
+    "rgb": "4d12bb8de58b1db76bc0acc54915121d4cf5329e67be56d55cd57eb5061aabd4"
+  },
+  {
+    "stage": "next",
+    "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "gain": 0,
+    "binary": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": -6,
+    "failure": "duplicate linear sample chunk",
+    "peak": null,
+    "rgb": null
+  },
+  {
+    "stage": "guard",
+    "commit": "02a2322edca814db2dafd575682478d4c989eee7",
+    "gain": 1,
+    "binary": "a0bd95e3356a07a3a20a02b37950d6570440a1b9e7ee0c8699b7347813e581de",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 147,
+    "rgb": "6d673132d43c4fc3b24a82e4729f4139e5a8d72a5b31fb4d1ffb87b2b49770f5"
+  },
+  {
+    "stage": "guard",
+    "commit": "02a2322edca814db2dafd575682478d4c989eee7",
+    "gain": 5,
+    "binary": "a0bd95e3356a07a3a20a02b37950d6570440a1b9e7ee0c8699b7347813e581de",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 213,
+    "rgb": "4d12bb8de58b1db76bc0acc54915121d4cf5329e67be56d55cd57eb5061aabd4"
+  },
+  {
+    "stage": "guard",
+    "commit": "02a2322edca814db2dafd575682478d4c989eee7",
+    "gain": 0,
+    "binary": "a0bd95e3356a07a3a20a02b37950d6570440a1b9e7ee0c8699b7347813e581de",
+    "seeds": [
+      42,
+      43
+    ],
+    "spp": 8,
+    "exit": 0,
+    "failure": "",
+    "peak": 0,
+    "rgb": "0a182a88ffcf20dcc892515a01db9af1a707814b982b9c21e1d9b3b4b203ceef"
+  }
+]
