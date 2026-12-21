@@ -33,7 +33,7 @@ TXT = {
         mean_detail="geometric mean",
         untuned="untuned",
         title_shown="Faster than Blender Cycles at the same image quality",
-        sub_shown="{n} Blender scenes · one build ({build}) · every bar measured on the same Mac",
+        sub_shown="{n} scenes · one build ({build}) · every bar measured on the same Mac",
         sub_count="Faster than Cycles at the same image quality on {k} of {n} scenes · one build ({build})",
         cycles="Cycles",
         ff_title="First image in {t} s",
@@ -52,7 +52,7 @@ TXT = {
         mean_detail="几何平均",
         untuned="没调过",
         title_shown="同画质，比 Blender Cycles 快",
-        sub_shown="{n} 个 Blender 场景 · 同一个版本（{build}）· 每根条都在同一台 Mac 上实测",
+        sub_shown="{n} 个场景 · 同一个版本（{build}）· 每根条都在同一台 Mac 上实测",
         sub_count="{n} 个场景中 {k} 个同画质快过 Cycles · 同一个版本（{build}）",
         cycles="Cycles",
         ff_title="打开场景，{t} 秒出图",
@@ -165,6 +165,9 @@ def scoreboard(res, theme, lang):
     x0, x1 = 420, 1150
     lo, hi, ticks = log_axis(min(xs + ([g] if g else [])), max(xs + ([g] if g else [])))
     lx0 = x0 + 70  # room for a value label left of the slowest bar
+    if suite.get("show_failed") is False and min(xs) >= 1.0:
+        lo, lx0 = 1.0, x0 + 10  # nothing grows left of Cycles: start the axis at 1x
+        ticks = [t for t in ticks if t >= 1.0]
 
     def X(v):
         return lx0 + (math.log2(v) - math.log2(lo)) / (math.log2(hi) - math.log2(lo)) * (x1 - lx0)
