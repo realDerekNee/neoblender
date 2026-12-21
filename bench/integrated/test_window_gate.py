@@ -1,7 +1,7 @@
 import unittest
 
 import numpy as np
-from detail_gate import compare
+from window_gate import compare
 
 
 class DetailGate(unittest.TestCase):

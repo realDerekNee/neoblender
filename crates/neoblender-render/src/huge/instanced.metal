@@ -288,7 +288,13 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
     device const float4 *g=b.programs+((shell.flags&256u)?shell.rootOrVolume:shell.program);
     float3x3 inv=transpose(covectors(float3x3(float3(place.x),float3(place.y),float3(place.z))));
     float3 scale=abs((inv*dir)*g[4].xyz);
+#if NB_HOMOGENEOUS_MEDIA
+    // All domains already use the one-interval branch below. Expose
+    // the trip count to Metal for both visibility and free flight.
+    constexpr uint n=1u;
+#else
     uint n=(shell.flags&512u)?1u:uint(clamp(ceil(maxc(scale)*dist*64.f),1.f,128.f));
+#endif
     float step=dist/float(n);
     float4 regs[NB_PROJECT_REGS];
     float3 depth=0.f;
@@ -1521,7 +1527,14 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #if NB_WAVE
         // Shade coherent camera hits immediately. Regroup indirect paths.
         if(!terminal && stage<NB_QUEUE_DEPTH && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+#if NB_SCATTERING
+        // Group identical instruction sequences even across placements
+        // with distinct constants, textures and buffer offsets. Each
+        // continuation still evaluates its own program and hit.
+        uint bin=uint(programs[shape(b,h).program+8].w)&63u;
+#else
         uint bin=hash_u32(shape(b,h).program)&63u;
+#endif
         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
         uint dest=0;
         if(simd_is_first())dest=atomic_fetch_add_explicit(active+stage+1,lanes,memory_order_relaxed);

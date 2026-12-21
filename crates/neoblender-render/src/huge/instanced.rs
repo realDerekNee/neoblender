@@ -277,6 +277,7 @@ struct Shadows {
     bodies: Vec<String>,
     fallback: bool,
     scattering: bool,
+    varying_medium: bool,
     // Bit i corresponds to shadow program i, including the reserved zero slot.
     ray_dependent: u32,
 }
@@ -291,6 +292,7 @@ impl Shadows {
                     && density[3][0][0].as_f64() == Some(0.)
             });
             self.scattering |= !clear;
+            self.varying_medium |= !homogeneous(m);
             return if clear { 8 } else { 0 };
         }
         if !program.transparent || opaque_for_shadow(m) {
@@ -401,6 +403,9 @@ impl Shadows {
             u8::from(self.fallback),
             u8::from(self.scattering)
         );
+        if self.scattering && !self.varying_medium {
+            out.push_str("#define NB_HOMOGENEOUS_MEDIA 1\n");
+        }
         if self.ray_dependent != 0 {
             out.push_str(&format!("#define NB_RAY_SHADOWS {}u\n", self.ray_dependent));
         }
@@ -1173,6 +1178,11 @@ fn render_inner<'scope>(
     } else {
         h
     };
+    // Only adaptive waves can dispatch beyond a fully occupied queue's
+    // row count. Queue allocation itself is unchanged.
+    let sparse = wave && noise_target.is_some() && rows < h;
+    let max_span = if sparse { h } else { rows };
+    let mut widths_per_group = Vec::new();
     let mut rows_per_band = Vec::new();
     let mut bands_per_group = Vec::new();
     // Queue entries keep an absolute film address. Ranks and path records
@@ -1342,7 +1352,7 @@ fn render_inner<'scope>(
         let begin = Instant::now();
         // A sparse adaptive tail can fill the queue cheaply. The next
         // frame always starts with a dense pilot, even for a static view.
-        let mut scheduler = wave.then(|| bands::Scheduler::for_frame(rows, w * group));
+        let mut scheduler = wave.then(|| bands::Scheduler::for_frame(max_span, w * group));
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
         if let Some(path) = updates.as_deref() {
@@ -1391,13 +1401,33 @@ fn render_inner<'scope>(
             // instead owns one band through every bounce, reusing the queues
             // only after the preceding command completed successfully.
             let mut counts_by_depth = vec![0u32; stages - 1];
+            // Match needs_camera exactly. Do not consult the map until
+            // the pilot fence, including on subsequent resident frames.
+            let widths = if sparse && sample >= pilot {
+                let map = &estimate.as_ref().ok_or("missing sample map")?.0;
+                let budgets = unsafe {
+                    std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                };
+                bands::active_widths(w, budgets, sample)
+            } else {
+                Vec::new()
+            };
             let mut next_row = 0;
             let mut pending = deferred;
             let mut bands = 0u32;
             while next_row < h || pending {
                 let phase = usize::from(next_row == h);
                 let first_row = if phase == 0 { next_row } else { 0 };
-                let height = scheduler.as_ref().map_or(h, |s| s.next_rows(h - first_row));
+                let wanted = scheduler.as_ref().map_or(h, |s| s.next_rows(h - first_row));
+                let (height, pixels) = if widths.is_empty() {
+                    let count = wanted.min(rows);
+                    (count, w * count)
+                } else {
+                    bands::fit(&widths, first_row, wanted, rows * w)
+                };
+                if height == 0 {
+                    return Err("wave queue cannot fit one row".into());
+                }
                 if phase == 0 {
                     next_row += height;
                     bands += 1;
@@ -1695,7 +1725,7 @@ fn render_inner<'scope>(
                 }
                 if let Some((active, ..)) = &continuations {
                     let n = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), stages + 1) };
-                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * height * group {
+                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > pixels * group {
                         return Err("invalid continuation counts".into());
                     }
                     for (count, alive) in counts_by_depth.iter_mut().zip(&n[1..stages]) {
@@ -1717,6 +1747,9 @@ fn render_inner<'scope>(
             }
             if wave && !split && !profile {
                 bands_per_group.push(bands);
+                if sparse {
+                    widths_per_group.push(widths);
+                }
             }
             if wave && sample == 0 {
                 stream_counts.push(counts_by_depth);
@@ -1884,7 +1917,11 @@ fn render_inner<'scope>(
     report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
     if wave && !split && !profile {
         report["wave_target_ms"] = json!(bands::TARGET_MS);
-        report["wave_capacity_rows"] = json!(rows);
+        report["wave_capacity_rows"] = json!(max_span);
+        report["wave_capacity_paths"] = json!(rows * w * group);
+        if sparse {
+            report["wave_active_widths"] = json!(widths_per_group);
+        }
         report["wave_bands_per_group"] = json!(bands_per_group);
         report["wave_rows"] = json!(rows_per_band);
     }
@@ -2143,6 +2180,23 @@ mod tests {
             assert_eq!(shaders.add(&m, &mut p), 16);
             assert_eq!(shaders.ray_dependent, if paired { 2 } else { 0 });
             assert_eq!(shaders.source().contains("NB_RAY_SHADOWS 2u"), paired);
+        }
+    }
+
+    #[test]
+    fn one_varying_domain_keeps_the_medium_step_loop() {
+        let mut shaders = Shadows::default();
+        for (spatial, uniform) in [(false, true), (true, false), (false, false)] {
+            let mut m = material(13);
+            m["node_graph"]["leaves"][0][2][3] = json!(1);
+            m["node_graph"]["ops"].as_array_mut().unwrap().truncate(2);
+            if spatial {
+                m["node_graph"]["ops"].as_array_mut().unwrap().push(json!(["coord", 0, [], []]));
+                m["node_graph"]["leaves"][0][2][1] = json!(2);
+            }
+            let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+            shaders.add(&m, &mut p);
+            assert_eq!(shaders.source().contains("#define NB_HOMOGENEOUS_MEDIA 1"), uniform);
         }
     }
 
