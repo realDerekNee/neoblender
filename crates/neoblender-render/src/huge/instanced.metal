@@ -481,22 +481,38 @@ inline float4 world_lookup(thread const SceneBuffers &b,float3 d){
     return float4(mix(a,c,f.y),px[4u*cell+3u]);
 }
 
+inline uint world_quantile(device const float *cdf,uint n,float u,thread float &f){
+    u=min(u,0.99999994f);
+    uint bin=min(uint(u*float(n)),n-1u);
+    uint lo=uint(cdf[2u*bin+1u]);
+    uint hi=bin+1u==n?n-1u:uint(cdf[2u*bin+3u]);
+    if((n&(n-1u))!=0u){
+        // Multiplication by n may round a draw into the adjacent bin.
+        if(lo && cdf[2u*lo-2u]>u)lo=0;
+        if(cdf[2u*hi]<=u)hi=n-1u;
+    }
+    while(lo<hi){
+        uint mid=(lo+hi)/2u;
+        if(cdf[2u*mid]<=u)lo=mid+1u;else hi=mid;
+    }
+    float a=lo?cdf[2u*lo-2u]:0.f;
+    f=saturate((u-a)/(cdf[2u*lo]-a));
+    return lo;
+}
+
 inline float3 world_direction(thread const SceneBuffers &b,float3 u){
     float4 meta=b.cam[11];
-    uint w=uint(meta.y),h=uint(meta.z),n=w*h;
-    uint idx=min(uint(u.x*float(n)),n-1u);
-    device const float *alias=b.tables+uint(meta.x)+4u*n+2u*idx;
-    float p=alias[0];
-    bool keep=u.y<p;
-    uint k=keep?idx:uint(alias[1]);
-    float fx=keep?u.y/max(1.e-20f,p):(u.y-p)/max(1.e-20f,1.f-p);
-    uint j=k/w;
-    float phi=(.5f-(float(k-j*w)+fx)/float(w))*TAU_F;
-    // Uniform in solid angle within the selected texel, including poles.
+    uint w=uint(meta.y),h=uint(meta.z);
+    device const float *rows=b.tables+uint(meta.x)+4u*w*h;
+    float fy,fx;
+    uint j=world_quantile(rows,h,u.x,fy);
+    uint i=world_quantile(rows+2u*(h+j*w),w,u.y,fx);
+    float phi=(.5f-(float(i)+fx)/float(w))*TAU_F;
+    // Uniform in solid angle within each selected texel, including poles.
     bool south=j>=h-j;
     float row=float(south?h-j-1u:j),delta=.5f*PI_F/float(h);
     float a=sin(row*delta),c=sin((row+1.f)*delta);
-    float q=mix(a*a,c*c,south?1.f-u.z:u.z);
+    float q=mix(a*a,c*c,south?1.f-fy:fy);
     float r=2.f*sqrt(max(0.f,q*(1.f-q)));
     return float3(r*cos(phi),r*sin(phi),(1.f-2.f*q)*(south?-1.f:1.f));
 }
