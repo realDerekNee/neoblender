@@ -46,5 +46,7 @@ def verify(tag):
     assert count == 12*(n-1)*len(seeds)
     print(tag,n*len(seeds)*len(views),'2x cells,',count,'local MAE and outlier checks')
 if __name__=='__main__':
-    for f in sorted(root.glob('*-parts.csv')):
-        verify(f.name.split('-parts')[0])
+    panels={p.name.split('-parts')[0] for p in root.glob('*-parts.csv') if p.name!='water-parts.csv'}
+    assert panels=={p.name.split('-display')[0] for p in root.glob('*-display.csv')}
+    for tag in sorted(panels):
+        verify(tag)

@@ -55,6 +55,7 @@ def analyze(batch):
     elif batch=='gate':labels.extend([('Reflect','B'),('Both paths','C'),('Reuse','D')])
     elif batch=='matched':labels=labels[:2]+[('Full 1024','A'),('Reflect','B'),('Both paths','C')]
     elif batch=='ring':labels=labels[:2]+[('Both edge','A'),('Both lines','B'),('Refl 1024','C'),('Refl 1536','D')]
+    elif batch=='color':labels=labels[:2]+[('Edge 1024','A'),('RGB 1024','B'),('Refl 1536','C'),('RGB 1344','D'),('RGB 1536','E'),('Reuse','F')]
     else:raise ValueError(batch)
     pv.panel(batch,batch,labels)
 if __name__=='__main__':
