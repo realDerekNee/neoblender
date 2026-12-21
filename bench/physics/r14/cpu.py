@@ -4,6 +4,7 @@ import sys,json
 import bpy
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from mask import mask,restore
+from light import gates,reset_lights
 
 d=Path(sys.argv[-1])
 job=json.loads((d/"input.json").read_text())
@@ -51,6 +52,8 @@ for case in job:
     for name,val in original.items():setattr(c,name,val)
     actions=case["set"].copy()
     mode=actions.pop("mask","")
+    gate=actions.pop("light","")
+    lamps=gates(gate)
     touched=mask(mode)
     for name,val in actions.items():setattr(c,name,val)
     c.seed=case["seed"]
@@ -59,6 +62,8 @@ for case in job:
     r.filepath=str(d/(case["id"]+".exr"))
     assert bpy.ops.render.render(write_still=True,layer=v.name)=={"FINISHED"}
     restore(touched)
+    reset_lights(lamps)
     meta["cases"][case["id"]]=dict(settings=profile(),seed=c.seed,spp=c.samples)
+    if gate:meta["cases"][case["id"]]["light"]=gate
     if mode:meta["cases"][case["id"]]["mask"]=mode
     (d/"meta.json").write_text(json.dumps(meta,indent=2))

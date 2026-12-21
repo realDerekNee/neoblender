@@ -57,3 +57,10 @@ if __name__=="__main__":
             tests[how]={"mask":how}
         tests["stockend"]={}
         run("cycles-mask",tests,[365,2027],2048)
+    if label in ("testlight","light"):
+        tests={"stock":{}}
+        keys="plain on off t4 t6 t8 g2" if label=="testlight" else "plain on off t0 t1 t2 t3 t4 t5 t6 t7 t8 t9p g0 g1 g2 g3p d0 d1p shot_strip_l shot_strip_r shot_back shot_top shot_key"
+        for mode in keys.split():tests[mode]={"light":mode}
+        tests["stockend"]={}
+        if label=="testlight":run("cycles-testlight",tests,[365],128)
+        else:run("cycles-light",tests,[365,2027],1024)
