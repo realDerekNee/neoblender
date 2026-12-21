@@ -45,8 +45,9 @@ def cams(files, key, reg):
     for f in sorted(files):
         seed = int(f.stem.split("-")[-1])
         with np.load(f) as g:
+            channels = g["data"]
             group = {
-                v.split(".")[1]: g["data"][..., i].astype(float)
+                v.split(".")[1]: channels[..., i].astype(float)
                 for i, v in enumerate(g["names"])
                 if v.endswith(".R")
             }
@@ -127,6 +128,7 @@ def groups():
                 "shared-pdf": ["cov3"],
                 "isolated": ["isolated"],
                 "marginal": ["marginal"],
+                "shared": ["shared"],
             }
         else:
             sources = {
@@ -135,6 +137,7 @@ def groups():
                     ("stock", "wide"),
                     ("isolated", "newwide"),
                     ("marginal", "marginalwide"),
+                    ("shared", "sharedwide"),
                 ]
             }
         for key, ds in sources.items():
@@ -211,4 +214,5 @@ def compare_arms(model="isolated"):
 if __name__ == "__main__":
     compare_arms()
     compare_arms("marginal")
+    compare_arms("shared")
     groups()

@@ -138,3 +138,4 @@ if __name__ == "__main__":
     else:
         report()
         report("marginal")
+        report("shared")

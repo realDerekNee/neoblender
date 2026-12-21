@@ -7,7 +7,9 @@ import numpy as np
 from PIL import Image
 from intervals import load, PARTS, welch, share
 
-root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent)
+root = Path(
+    sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
+)
 proof = root / "proof"
 
 
@@ -85,7 +87,9 @@ def optics():
                 if label == "fresh":
                     rgb = rgb[10:22, 10:22]
                 channels = {
-                    n.split(".")[1]: rgb[..., i] for i, n in enumerate(npz["names"]) if n.endswith(".R")
+                    n.split(".")[1]: rgb[..., i]
+                    for i, n in enumerate(npz["names"])
+                    if n.endswith(".R")
                 }
 
                 def light(k):
@@ -151,6 +155,112 @@ def optics():
             stats(r, choose("neo"), choose("cycles"), 2e-7)
 
 
+def causal():
+    with np.load(proof / "single.npz", allow_pickle=False) as samples:
+        original = []
+        fixed = []
+        for z in rows("sheet"):
+            a = float(z["alpha"])
+            analytic = min(3 * a, 1.0) if int(z["cap"]) else 3 * a
+            check(analytic, z["expected"])
+            check(analytic, z["cycles"], 2e-5)
+            name = "single-" + "-".join(
+                z[k] for k in ("build", "device", "mode", "cap", "mirror", "alpha")
+            )
+            value = samples[name][6:18, 6:18].mean(dtype=float)
+            check(value, z["neo"])
+            if z["build"] in ("amounts", "marginal"):
+                (original if z["build"] == "amounts" else fixed).append(
+                    abs(analytic - value)
+                )
+        assert (
+            len(original) == len(fixed) == 36
+            and max(original) > 0.45
+            and max(fixed) < 1.0e-4
+        )
+        print("analytical sheet", len(fixed), max(original), max(fixed))
+    grouped = rows("groups-seeds")
+    for row in rows("groups-ci"):
+        tag, arm = row["experiment"].split("_", 1)
+
+        def column(mode, state):
+            v = {
+                int(z["seed"]): float(z[row["component"]])
+                for z in grouped
+                if (z["mode"], z["region"], z["clamp"]) == (mode, tag, state)
+            }
+            assert len(v) == (32 if tag == "tiny" else (6 if mode == "cycles" else 3))
+            return np.array([v[k] for k in sorted(v)])
+
+        if arm == "extra-clipped":
+            a = column("stock", "replay") - column("stock", "on")
+            b = column("cycles", "off") - column("cycles", "on")
+        elif arm == "off-replay":
+            a, b = column("stock", "replay"), column("cycles", "off")
+        else:
+            a = column(arm, "on")
+            b = column("cycles", "off" if arm == "actual-off" else "on")
+        stats(row, a, b)
+    if (proof / "selection-ci.csv").exists():
+        v = rows("selection-seeds")
+        for row in rows("selection-ci"):
+            tag, arm = row["experiment"].split("_", 1)
+
+            def extract(key, t):
+                values = {
+                    int(z["seed"]): float(z[row["component"]])
+                    for z in v
+                    if z["arm"] == key and z["tree"] == t
+                }
+                assert len(values) == 32
+                return np.array([values[s] for s in sorted(values)])
+
+            def effect(arm):
+                if tag == "change":
+                    return extract(arm, "flat") - extract(arm, "on")
+                return extract(arm, tag)
+
+            stats(row, effect(arm), effect("cycles"))
+    for model in ("isolated", "marginal", "shared"):
+        if not (proof / (model + "-ci.csv")).exists():
+            continue
+        v = rows(model + "-seeds")
+        for row in rows(model + "-ci"):
+            reg = row["experiment"]
+            source = "fresh" if reg == "tiny" else "wide"
+            k = PARTS.index(row["component"])
+            q = matrix([z for z in v if z["region"] == reg], model)
+            ref = matrix(rows(source + "-seeds"), "cycles")
+            stats(row, q[:, k], ref[:, k])
+        print("paired energy", model, len(v) // 4)
+    lookup = {
+        (z["frame"], z["region"], z["stage"], z["mode"], z["seed"]): z
+        for z in rows("stage-seeds")
+    }
+    for name in ["candidate", "marginal-comparison", "shared-comparison"]:
+        if not (proof / (name + ".csv")).exists():
+            continue
+        for row in rows(name):
+            mode = "material" if name == "candidate" else name.split("-")[0]
+            fields = tuple(row[k] for k in ("frame", "region", "stage"))
+
+            def data(k):
+                return {
+                    q[-1]: float(z[row["metric"]])
+                    for q, z in lookup.items()
+                    if q[:4] == fields + (k,)
+                }
+
+            a, b = data("fixed"), data(mode)
+            paired = sorted(set(a) & set(b))
+            assert len(paired) == int(row["n"])
+            check(row["base"], np.mean([a[s] for s in paired]))
+            check(row["candidate"], np.mean([b[s] for s in paired]))
+            m = welch([b[s] - a[s] for s in paired])
+            for k in ("delta", "lo", "hi"):
+                check(m[k], row[k])
+
+
 def film():
     def tile(path, x, y, w, h):
         with Image.open(root / path) as im:
@@ -171,7 +281,9 @@ def film():
         d = np.diff(np.r_[0, active.astype(int), 0])
         begin = np.flatnonzero(d == 1)
         end = np.flatnonzero(d == -1)
-        assert int(z["runs"]) == len(begin) and int(z["longest"]) == max(end - begin, default=0), z
+        assert int(z["runs"]) == len(begin) and int(z["longest"]) == max(
+            end - begin, default=0
+        ), z
         assert int(z["lit"]) == active.sum()
     for r in rows("stage-means"):
         q = [
@@ -186,7 +298,9 @@ def film():
         if not path.exists():
             continue
         for z in load(path):
-            s, x, y, w, h, j, k = map(int, [z[c] for c in ("scale", "x", "y", "w", "h", "row", "column")])
+            s, x, y, w, h, j, k = map(
+                int, [z[c] for c in ("scale", "x", "y", "w", "h", "row", "column")]
+            )
             a = tile(z["path"], x, y, w, h)
             b = tile(z["plate"], (k - 1) * w * s, (j - 1) * h * s, w * s, h * s)
             assert checksum(root / z["path"]) == z["sha256"]
@@ -198,5 +312,6 @@ def film():
 if __name__ == "__main__":
     manifests()
     optics()
+    causal()
     film()
     print("OK")

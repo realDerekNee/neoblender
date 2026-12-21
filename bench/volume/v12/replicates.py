@@ -58,7 +58,7 @@ def run(top):
                             )
                         )
         for mode, stage in itertools.product(
-            ["fixed", "adaptive", "no-prior", "material", "marginal"],
+            ["fixed", "adaptive", "no-prior", "material", "marginal", "shared"],
             ["raw", "oidn", "final"],
         ):
             films = [top / f"images/f{f}-{s}-{mode}-{stage}.png" for s in seeds]

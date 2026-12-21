@@ -1,0 +1,92 @@
+"""Preserve small, lossless evidence. Do not copy environment snapshots,
+working trees, build caches or executable files to the delivery folder."""
+
+from run12 import *
+from intervals import load, save
+import numpy as np
+import gzip
+
+out = folder / "proof"
+
+
+def sheets():
+    packed = {}
+    for z in load(out / "sheet.csv"):
+        name = "single-" + "-".join(z[k] for k in ("build", "device", "mode", "cap"))
+        source = root / name / (z["mirror"] + "-" + z["alpha"] + ".aov")
+        data = np.fromfile(source, "<f4", offset=8, count=24 * 24 * 3).reshape(
+            24, 24, 3
+        )
+        assert abs(data[6:18, 6:18].mean(dtype=float) - float(z["neo"])) < 1e-10
+        packed[name + "-" + source.stem] = data
+    np.savez_compressed(out / "single.npz", **packed)
+
+
+def preserve(inputs):
+    archived = out / "events"
+    archived.mkdir(exist_ok=True)
+    for label in inputs:
+        d = root / label
+        files = sorted(d.glob("n-*.events.csv"))
+        if not files:
+            raise FileNotFoundError(label)
+        dest = archived / label
+        dest.mkdir(exist_ok=True)
+        for path in files:
+            p = dest / (path.name + ".gz")
+            if not p.exists():
+                with path.open("rb") as source, gzip.open(
+                    p, "xb", compresslevel=3
+                ) as target:
+                    shutil.copyfileobj(source, target)
+            assert gzip.decompress(p.read_bytes()) == path.read_bytes()
+
+
+def records():
+    rows = []
+    for path in sorted(bins.iterdir()):
+        if not (path / "hashes").exists():
+            continue
+        hashes = [z.split()[0] for z in (path / "uncommitted").read_text().splitlines()]
+        assert len(hashes) == 2 and hashes[0] == hashes[1]
+        digest = sha(path / "test-core")
+        assert digest == (path / "hashes").read_text().split()[0]
+        rows.append(
+            dict(
+                build=path.name,
+                head=(path / "rev").read_text().strip(),
+                crates=(path / "crates").read_text().strip(),
+                crates_diff_sha256=hashes[0],
+                test_core_sha256=digest,
+            )
+        )
+    save(out / "builds.csv", rows)
+    for path in (root / "slots.log", proof / "leases.jsonl"):
+        shutil.copyfile(path, out / path.name)
+    checks = out / "checks"
+    checks.mkdir(exist_ok=True)
+    for f in proof.glob("*.out"):
+        if "test result: ok." in f.read_text():
+            shutil.copyfile(f, checks / f.name)
+    for f in ("verify12.py", "intervals.py", "visual_check.py", "replicates.py"):
+        dest = folder / "reproduce" / f
+        dest.parent.mkdir(exist_ok=True)
+        shutil.copyfile(u / f, dest)
+
+
+def manifest():
+    dest = folder / "SHA256SUMS"
+    with dest.open("w") as m:
+        for f in sorted(folder.rglob("*")):
+            if f.is_file() and f != dest and f.name != ".DS_Store":
+                assert not f.is_symlink()
+                print(sha(f), f.relative_to(folder).as_posix(), sep="  ", file=m)
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "close":
+        records()
+        manifest()
+    else:
+        sheets()
+        preserve(sys.argv[1:])

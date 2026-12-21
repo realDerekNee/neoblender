@@ -27,23 +27,31 @@ def classify(r):
     return r["event"]
 
 
-def native(d, label, shape=(12, 12)):
+def native(d, label, shape=(12, 12), *, ledger=True):
     rows = []
     routes = []
     for f in sorted(d.glob("n-*.glass.aov")):
         name = f.name.split(".")[0]
         seed = int(name.split("-")[1])
-        a = np.fromfile(f, "<f4", offset=20).reshape(*shape, 3, 11)[..., :3].mean((0, 1), dtype=float)
+        a = (
+            np.fromfile(f, "<f4", offset=20)
+            .reshape(*shape, 3, 11)[..., :3]
+            .mean((0, 1), dtype=float)
+        )
         raw = (
-            np.fromfile(d / (name + ".aov"), "<f4", offset=8, count=int(np.prod(shape)) * 3)
+            np.fromfile(
+                d / (name + ".aov"), "<f4", offset=8, count=int(np.prod(shape)) * 3
+            )
             .reshape(*shape, 3)
             .mean((0, 1), dtype=float)
         )
         assert np.max(abs(a.sum(0) - raw)) < 1e-5
         for branch, color in zip(PARTS, [*a, raw]):
-            rows.append(dict(arm=label, seed=seed, branch=branch, **dict(zip("RGB", color))))
+            rows.append(
+                dict(arm=label, seed=seed, branch=branch, **dict(zip("RGB", color)))
+            )
         f = d / (name + ".events.csv")
-        if not f.exists():
+        if not ledger or not f.exists():
             continue
         by = collections.defaultdict(lambda: np.zeros(8))
         for r in load(f):
@@ -96,7 +104,9 @@ def cycles(paths, tag, crop=None):
         raw = total.mean((0, 1))
         assert np.max(abs(values.sum(0) - raw)) < 1e-4, (f, values.sum(0), raw)
         for branch, color in zip(PARTS, [*values, raw]):
-            rows.append(dict(arm=tag, seed=seed, branch=branch, **dict(zip("RGB", color))))
+            rows.append(
+                dict(arm=tag, seed=seed, branch=branch, **dict(zip("RGB", color)))
+            )
     return rows
 
 
@@ -106,7 +116,10 @@ def matrix(rows, arm, c="R"):
 
 
 def paired(matrix, name, components=PARTS):
-    return [dict(experiment=name, component=k, n=len(a), **welch(a)) for k, a in zip(components, matrix.T)]
+    return [
+        dict(experiment=name, component=k, n=len(a), **welch(a))
+        for k, a in zip(components, matrix.T)
+    ]
 
 
 def collect(tag):
@@ -138,9 +151,14 @@ def collect(tag):
                     by[k] = sum(r[k] for r in v) / 32
                 stats.append(dict(arm=arm, branch=branch, event=event, **by))
     save(out / "event-means.csv", stats)
-    pairs = paired(matrix(rows, "prior-off") - matrix(rows, "stock"), "prior_off_minus_on")
+    pairs = paired(
+        matrix(rows, "prior-off") - matrix(rows, "stock"), "prior_off_minus_on"
+    )
     save(out / "prior-paired.csv", pairs)
-    print("paired", [(r["component"], round(r["delta"], 7), round(r["se"], 7)) for r in pairs])
+    print(
+        "paired",
+        [(r["component"], round(r["delta"], 7), round(r["se"], 7)) for r in pairs],
+    )
     paths = sorted(refs.glob("fresh-*.npz"))
     if len(paths) == 32:
         rows += cycles(paths, "cycles", np.s_[10:22, 10:22])

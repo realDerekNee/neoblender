@@ -92,7 +92,7 @@ def analyze():
                 for z in neo_logs((root / src).glob("n-*.events.csv"), key, "tiny")
                 if z["clamp"] == "on"
             ]
-            d = native(root / src, key)[0]
+            d = native(root / src, key, ledger=False)[0]
         g.sort(key=lambda x: int(x["seed"]))
         v = matrix(d, key)
         assert len(g) == len(v) == 32 and sorted({int(z["seed"]) for z in d}) == [
@@ -135,6 +135,8 @@ def analyze():
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "baseline":
+        arms.pop("marginal")
     if sys.argv[1] == "run":
         collect()
     analyze()
