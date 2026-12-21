@@ -1103,7 +1103,8 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
 #ifdef NB_PACKED_LOBES
         else if (WF_LOBE_LIMIT != 0u) {
             if (WF_LOBE_LIMIT == 1u || c.n == 0u) c.lobes[0] = l;
-            else c.lobes[1] = l;
+            else if (WF_LOBE_LIMIT == 2u || c.n == 1u) c.lobes[1] = l;
+            else c.lobes[2] = l;
         }
 #endif
         // Plain opaque surfaces have at most metallic, specular and diffuse
@@ -1921,8 +1922,12 @@ inline Lobe pick_lobe(thread const Closure &c, float target, thread uint &li) {
     li = 0u;
 #ifdef NB_PACKED_LOBES
     if (WF_LOBE_LIMIT == 1u) return c.lobes[0];
-    if (WF_LOBE_LIMIT == 2u) {
+    if (WF_LOBE_LIMIT == 2u || WF_LOBE_LIMIT == 3u) {
         if (c.n == 1u || target < c.lobes[0].sw) return c.lobes[0];
+        if (WF_LOBE_LIMIT == 3u && c.n == 3u && !(target < c.lobes[0].sw + c.lobes[1].sw)) {
+            li = 2u;
+            return c.lobes[2];
+        }
         li = 1u;
         return c.lobes[1];
     }
