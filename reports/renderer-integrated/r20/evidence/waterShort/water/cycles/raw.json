@@ -1,0 +1,69 @@
+{
+  "scene": "water",
+  "device": "metal",
+  "gpus": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "w": 640,
+  "h": 360,
+  "blender": "5.3.0",
+  "glossy": 1.0,
+  "clamp": 10.0,
+  "view": "AgX",
+  "transport": {
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "depth": [
+      12,
+      4,
+      4,
+      12,
+      0,
+      8
+    ],
+    "source": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8
+    },
+    "device": "GPU",
+    "metal": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "seed": 42,
+    "minimum": [
+      0,
+      0
+    ],
+    "caustics": [
+      true,
+      true
+    ],
+    "frame": 0,
+    "view": "AgX",
+    "dither": 0.0
+  },
+  "seed": 42,
+  "spp": 8192,
+  "denoiser": "none",
+  "adaptive": false,
+  "ms": [
+    33079.266250133514,
+    33045.55074987002,
+    33114.40458288416
+  ],
+  "first_ms": 33079.266250133514,
+  "warm_ms": 33114.40458288416,
+  "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/waterShort-n36aqqzo/water/cycles/8192.png",
+  "version": "02f0899d78e3",
+  "timing": "direct-render"
+}

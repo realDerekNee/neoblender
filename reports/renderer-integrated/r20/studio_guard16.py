@@ -41,6 +41,14 @@ class Monitor:
             if name!='Blender':
                 other.append((pid,name));continue
             current=probe(pid)
+            # A missing initial datum can never stand in for the first of two
+            # idle samples. Only before launch, require a fresh PAIR on recovery.
+            if pid not in self.previous and not running and current is None:
+                time.sleep(.025)
+                current=probe(pid)
+                if not current:
+                    other.append((pid,name));continue
+                print('Studio restart idle window before launching',pid,file=sys.stderr,flush=True)
             if pid not in self.previous and not running and current:
                 time.sleep(.65)
                 self.previous[pid],current=current,probe(pid)

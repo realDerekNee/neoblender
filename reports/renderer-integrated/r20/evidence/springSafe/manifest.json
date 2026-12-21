@@ -1,0 +1,33 @@
+{
+  "label": "springSafe",
+  "task": "protected20",
+  "owner": "50743",
+  "rc": 76,
+  "files": [
+    [
+      "continuous.json",
+      13273,
+      "8455a67a4471c32aa54825af29ce5a9467bb1f8566f8783e2d179c0a6a94881c"
+    ],
+    [
+      "cycles1/request.json",
+      1764,
+      "f55ee5f90d1bc9cb822ecd7276510b163ab35c3c6dace75c98ff464d976582b1"
+    ],
+    [
+      "cycles1/run.log",
+      6467,
+      "ddc303dfe84a3629bd25b4329179bd0c733169974564a7e7823bb3622919c962"
+    ],
+    [
+      "idle.json",
+      2688,
+      "2092619dcba49bb8eb927ce6fa5c14cce2961e0384617424016a84351df167f8"
+    ],
+    [
+      "input.json",
+      1920,
+      "d542d76dbaab15b9ba90aed0a71750e6523d3fb170d35a75eeb95180f6026824"
+    ]
+  ]
+}

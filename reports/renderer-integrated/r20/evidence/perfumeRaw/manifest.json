@@ -1,0 +1,33 @@
+{
+  "label": "perfumeRaw",
+  "task": "raw20",
+  "owner": "52073",
+  "rc": 76,
+  "files": [
+    [
+      "continuous.json",
+      1956,
+      "32476124dbe3dc98c36a9e66824590d8efc49562c7b0da387d950ff464ecfa79"
+    ],
+    [
+      "cycles1/request.json",
+      1502,
+      "3fe5e2eee144d33c7c6d84664d4587cb341d72ed4af992b9dd4395803b763820"
+    ],
+    [
+      "cycles1/run.log",
+      5470,
+      "391cae7eb67d8c01af821abfea1507af481742f95662ff051a17da4fd4df7614"
+    ],
+    [
+      "idle.json",
+      2689,
+      "81ae3eb3668bf9efe34e8e0d55f1fab4c059da33730e5cec7e69b267f1c506f7"
+    ],
+    [
+      "input.json",
+      1999,
+      "f8419e122d01cdc3efc2a8819e180de879a9b309ac71865f19169adc59ab27e2"
+    ]
+  ]
+}

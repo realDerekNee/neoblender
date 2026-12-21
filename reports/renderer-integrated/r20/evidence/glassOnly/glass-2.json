@@ -1,0 +1,142 @@
+{
+  "diagnostic": true,
+  "uniform": false,
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/perfume_glass.blend",
+    "sha256": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+    "size": 290568
+  },
+  "scene": "perfume_glass",
+  "owner": "55650",
+  "tree": "b9316c2611e85fe0fa4db98883552cab9e402488",
+  "binary": "ab2b227c89e77cf1fc143410f66e51c100a164ce3646c19b90f8dc17fae491e9",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1417450.\nPages active:                                 984791.\nPages inactive:                              1367970.\nPages speculative:                             41152.\nPages throttled:                                   0.\nPages wired down:                             247733.\nPages purgeable:                               19673.\n\"Translation faults\":                    25226638331.\nPages copy-on-write:                      1622232983.\nPages zero filled:                       27283181635.\nPages reactivated:                          35333676.\nPages purged:                               10543006.\nFile-backed pages:                           1382329.\nAnonymous pages:                             1011584.\nPages stored in compressor:                   180118.\nPages occupied by compressor:                  88569.\nDecompressions:                             15498483.\nCompressions:                              250889654.\nPageins:                                   122645361.\nPageouts:                                       2092.\nSwapins:                                       49973.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "rawA",
+  "seed": 7927,
+  "phases": {
+    "prior": {
+      "sha": "966bf9952dae158bc0e724c553bab864076ebe64adc0361b0bcbedd55b0412fb",
+      "full": {
+        "mean": 0.33951368114903563,
+        "channels": [
+          0.49781900526626366,
+          0.32576805225680733,
+          0.1949539859243573
+        ],
+        "p99": 9.194353103637695
+      },
+      "inside": {
+        "mean": 0.027356662949757898,
+        "channels": [
+          0.06430408967982215,
+          0.015698421209997454,
+          0.0020674779594541614
+        ],
+        "p99": 0.8279240918159418
+      },
+      "edge": {
+        "mean": 0.041514268246893304,
+        "channels": [
+          0.07369606571047359,
+          0.03746014118556036,
+          0.013386597844646218
+        ],
+        "p99": 0.9384999692440026
+      },
+      "reflection": {
+        "mean": 1.786911251993293,
+        "channels": [
+          2.950580838953087,
+          1.681707683105054,
+          0.7284452339217373
+        ],
+        "p99": 8.7230290222168
+      }
+    },
+    "sent": {
+      "sha": "288f5086c5b9b156ac32f825b44a392f39b830369968c0752ee4ad4dd740b921",
+      "full": {
+        "mean": 0.3392236210006426,
+        "channels": [
+          0.49810410268720534,
+          0.3257526159357742,
+          0.1938141443789799
+        ],
+        "p99": 9.154220600128173
+      },
+      "inside": {
+        "mean": 0.02974519472749748,
+        "channels": [
+          0.0706667635732285,
+          0.01649797193098268,
+          0.0020708486782812377
+        ],
+        "p99": 0.9167972201108903
+      },
+      "edge": {
+        "mean": 0.04178670307849566,
+        "channels": [
+          0.07396937291164488,
+          0.03800409780725349,
+          0.01338663851658867
+        ],
+        "p99": 0.9195355927944159
+      },
+      "reflection": {
+        "mean": 1.7805452957332901,
+        "channels": [
+          2.9421312095897276,
+          1.6768962374167993,
+          0.7226084401933461
+        ],
+        "p99": 8.063126754760743
+      }
+    },
+    "2": {
+      "sha": "288f5086c5b9b156ac32f825b44a392f39b830369968c0752ee4ad4dd740b921",
+      "full": {
+        "mean": 0.3392236210006426,
+        "channels": [
+          0.49810410268720534,
+          0.3257526159357742,
+          0.1938141443789799
+        ],
+        "p99": 9.154220600128173
+      },
+      "inside": {
+        "mean": 0.02974519472749748,
+        "channels": [
+          0.0706667635732285,
+          0.01649797193098268,
+          0.0020708486782812377
+        ],
+        "p99": 0.9167972201108903
+      },
+      "edge": {
+        "mean": 0.04178670307849566,
+        "channels": [
+          0.07396937291164488,
+          0.03800409780725349,
+          0.01338663851658867
+        ],
+        "p99": 0.9195355927944159
+      },
+      "reflection": {
+        "mean": 1.7805452957332901,
+        "channels": [
+          2.9421312095897276,
+          1.6768962374167993,
+          0.7226084401933461
+        ],
+        "p99": 8.063126754760743
+      }
+    }
+  },
+  "version": "02f0899d78e3",
+  "control_origin": "93953",
+  "previous_match": false
+}

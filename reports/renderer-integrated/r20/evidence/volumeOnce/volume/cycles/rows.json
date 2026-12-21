@@ -1,0 +1,35 @@
+[
+  {
+    "ms": 76055.84291717969,
+    "seed": 17431,
+    "spp": 1024,
+    "width": 1920,
+    "height": 1080,
+    "renders": 1,
+    "adaptive": false,
+    "denoise": false,
+    "transport": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0
+    },
+    "device": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "version": "02f0899d78e3",
+    "view": "AgX",
+    "linear": "7e5734de2e38fd0682227c23449e88ecf492e1d65d66ed21d5a85544c2a20cfb",
+    "script": "73e061007cb865070235496f3e8500ffc0979b8eb74f5f6b657b0605c72fc5d7",
+    "owner": "46330"
+  }
+]

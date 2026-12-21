@@ -1,0 +1,120 @@
+{
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "58979",
+  "clean": true,
+  "tag": "s125",
+  "seed": 365,
+  "cap": 80,
+  "scene": "speaker_light",
+  "input": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "reference": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+  "raw": "e274f06a471c3f850b2c77972693131dd18c84056884ef5202ccfdd40628ae5f",
+  "display": "6f9a87971089e62d9bddae19113dad31ad027cc05d0c5fd32d7de9cb4eceb0d5",
+  "linear": {
+    "noise_pct": 0.746076181171699,
+    "nrmse_pct": 0.7497270176134265,
+    "bias_pct": -0.03782427306624813,
+    "rgb_pct": [
+      -0.12877258086000257,
+      0.04862117409250845,
+      -0.032293736800708635
+    ],
+    "worst_pct": 0.12877258086000257,
+    "negative": 0,
+    "psnr": 41.810946688140255
+  },
+  "image": {
+    "noise_pct": 0.3788575567259771,
+    "nrmse_pct": 0.3828264065148379,
+    "bias_pct": 0.05584000785933908,
+    "rgb_pct": [
+      0.05667643327019318,
+      0.0588949463286589,
+      0.051962520957228545
+    ],
+    "worst_pct": 0.0588949463286589,
+    "negative": 0,
+    "psnr": 51.02656672413396
+  },
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": 5,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_ADAPTIVE": 0.0375,
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE_MIN": 1,
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "row": {
+    "denoise": true,
+    "denoise_ms": 204.66899999999998,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 2.076333,
+    "first_denoise_ms": 436.145542,
+    "first_ms": 1410.838834,
+    "first_trace_ms": 966.913959,
+    "h": 720,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/speakerSweep-t3klv0dr/s125-80-365/speaker_light_80spp.png",
+    "scene": "speaker_light",
+    "spp": 80,
+    "trace_ms": 874.0135839999999,
+    "w": 1280,
+    "warm_ms": 1086.1901659999999,
+    "steps": {
+      "cap": 80,
+      "denoise": [
+        204.542042,
+        204.66899999999998,
+        204.992792
+      ],
+      "ms": [
+        1087.499417,
+        1085.637166,
+        1086.1901659999999
+      ],
+      "seed": 365,
+      "trace": [
+        875.782041,
+        873.784375,
+        874.0135839999999
+      ]
+    },
+    "active": [
+      [
+        16,
+        892103,
+        921600
+      ],
+      [
+        32,
+        769703,
+        921600
+      ],
+      [
+        48,
+        614678,
+        921600
+      ],
+      [
+        64,
+        465440,
+        921600
+      ]
+    ],
+    "avg_spp": 63.60284722222222
+  }
+}

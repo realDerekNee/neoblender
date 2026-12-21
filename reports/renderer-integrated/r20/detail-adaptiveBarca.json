@@ -1,0 +1,15 @@
+{
+  "label": "adaptiveBarca",
+  "scene": "barcelona-pavilion",
+  "ref": "374386bf7f2961c423d6de049502bcdc890117b78307caf3f61667d12bf29632",
+  "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "48765",
+  "local_pass": 12,
+  "expected": 16,
+  "count": 16,
+  "complete": true,
+  "gate": false,
+  "png": "42ce59be308b896aa0650b9fa91720ba0401a99bde45c74db0514c91eb027d0a",
+  "data": "1c64bc014badd0315a6c80484d0f5cc97274cd5d9675b805ec44bd0265d61dc3"
+}

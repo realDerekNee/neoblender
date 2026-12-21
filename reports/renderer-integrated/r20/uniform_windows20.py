@@ -4,7 +4,7 @@ from pathlib import Path
 from PIL import Image,ImageDraw,ImageFont
 import numpy as np
 r=Path(__file__).resolve().parent
-d=r/'evidence/perfumeInst'
+d=r/'evidence/perfumeRaw'
 assert __debug__ and shutil.disk_usage(r).free>4*2**30
 m=json.loads((d/'manifest.json').read_text())
 assert not m['rc'] and m['owner']==json.loads((d/'input.json').read_text())['owner']

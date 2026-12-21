@@ -1,0 +1,43 @@
+{
+  "owner": "57079",
+  "scene": "classroom",
+  "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+  "seed": 7927,
+  "tree": "b9316c2611e85fe0fa4db98883552cab9e402488",
+  "ref": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+  "diagnostic": true,
+  "prior": {
+    "digest": "eff6034a09ab1055dbf4fa87133128ee1cba1966050a13bc02f0129b547abbd3",
+    "score": {
+      "noise_pct": 35.76994652082936,
+      "nrmse_pct": 36.43962018013668,
+      "bias_pct": 12.810126138868647,
+      "rgb_pct": [
+        13.574387845051579,
+        13.05436961277156,
+        11.380819011578376
+      ],
+      "worst_pct": 13.574387845051579,
+      "negative": 0,
+      "psnr": 16.096645654963467
+    },
+    "rois": {}
+  },
+  "sent": {
+    "digest": "5ccde9abf36415edac189ecaa9c9c3a45328420acb16c25d2fb5ab05b954ed5d",
+    "score": {
+      "noise_pct": 29.75504433891279,
+      "nrmse_pct": 30.505512216998483,
+      "bias_pct": 12.330130446600679,
+      "rgb_pct": [
+        13.284574192044671,
+        12.65990270764155,
+        10.516272359738798
+      ],
+      "worst_pct": 13.284574192044671,
+      "negative": 0,
+      "psnr": 17.640556053849686
+    },
+    "rois": {}
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "source": {
+    "source": "lone-monk/lone-monk_cycles_and_exposure-node_demo.blend",
+    "sha256": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+    "size": 33452252
+  },
+  "scene": "lone-monk",
+  "owner": "49707",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "binary": "bdd9b22763e42f684d7451fc83e0f112333a262ed8efca1e08039e30aa0c294c",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1381426.\nPages active:                                 988872.\nPages inactive:                              1392190.\nPages speculative:                             38600.\nPages throttled:                                   0.\nPages wired down:                             258012.\nPages purgeable:                               27784.\n\"Translation faults\":                    25200348268.\nPages copy-on-write:                      1621572158.\nPages zero filled:                       27254676447.\nPages reactivated:                          35330783.\nPages purged:                               10538593.\nFile-backed pages:                           1397518.\nAnonymous pages:                             1022144.\nPages stored in compressor:                   180120.\nPages occupied by compressor:                  88565.\nDecompressions:                             15497878.\nCompressions:                              250889654.\nPageins:                                   122491231.\nPageouts:                                       2092.\nSwapins:                                       49969.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate",
+  "order": 1,
+  "cy_raw": "5ef8bc4f8de159e930a1d2ccc601befaac4b4a1ec367679a1308fabbf3b2e0e1",
+  "neo_raw": "e89acddd30c1a49f16a8a3c1f8aaa36dac12a2bd48172f42cacfb787d1524d06",
+  "reference": "8a3eb9240fb91da63567507f574bab171698643509141f1f812c73d8f3f8cd33",
+  "seed": 17431,
+  "diagnostic": true,
+  "cap": 48,
+  "budgets": {
+    "View Layer": 48
+  },
+  "neo": {
+    "noise_pct": 6.397478940384328,
+    "nrmse_pct": 6.399084636329124,
+    "bias_pct": 0.1400414325715136,
+    "rgb_pct": [
+      0.35151452338939515,
+      0.07795527790441881,
+      -0.018388531629002284
+    ],
+    "worst_pct": 0.35151452338939515,
+    "negative": 0,
+    "psnr": 2.492494593898801
+  },
+  "cycles": {
+    "noise_pct": 6.901662602368543,
+    "nrmse_pct": 6.901806530596407,
+    "bias_pct": 0.06594892051439676,
+    "rgb_pct": [
+      0.05533628499960077,
+      0.06819522545304123,
+      0.07478135469334479
+    ],
+    "worst_pct": 0.07478135469334479,
+    "negative": 0,
+    "psnr": 1.8355960581527444
+  },
+  "ms": [
+    2851.758500095457,
+    2540.23770801723,
+    2528.646874940023
+  ],
+  "cy_ms": [
+    3472.264082869515,
+    2626.21208303608,
+    2607.312582898885
+  ],
+  "warm": 2534.4422914786264,
+  "cy_warm": 2616.7623329674825,
+  "quality": true
+}

@@ -1,0 +1,25 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/speaker_light.blend",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/cycles_gpu_bench.py",
+    "--",
+    "{\"direct_wall\": true, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/speakerSweep-t3klv0dr/cycles\", \"stem\": \"speaker_light\", \"integration_audit\": true, \"capture_linear\": true, \"w\": 1280, \"h\": 720, \"denoiser\": \"OPENIMAGEDENOISE\", \"device\": \"METAL\", \"adaptive\": true, \"mode\": \"still\", \"spp\": [32], \"runs\": 4, \"dither\": 0}"
+  ],
+  "owner": "58979",
+  "head": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+  "exclusive_preflight": true,
+  "flags": {
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

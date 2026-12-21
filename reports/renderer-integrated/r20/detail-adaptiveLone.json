@@ -1,0 +1,15 @@
+{
+  "label": "adaptiveLone",
+  "scene": "lone-monk",
+  "ref": "8a3eb9240fb91da63567507f574bab171698643509141f1f812c73d8f3f8cd33",
+  "source": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "49707",
+  "local_pass": 14,
+  "expected": 16,
+  "count": 16,
+  "complete": true,
+  "gate": false,
+  "png": "43d9ab7123e0bdf89d584f8075e3bc6ae83d588a8ba686073e9420987d077409",
+  "data": "285ab23b3e8ff265772bd57169273e7d2f44107ea5c3a424edd33dd9016c53ef"
+}

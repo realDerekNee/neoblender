@@ -1,0 +1,33 @@
+{
+  "label": "perfumeInst",
+  "task": "raw20",
+  "owner": "51623",
+  "rc": 75,
+  "files": [
+    [
+      "continuous.json",
+      68,
+      "01c2fe72ad82c3dff1cf9e57b5b913cfe12b37614a17e1807744f6ba094022c6"
+    ],
+    [
+      "cycles1/request.json",
+      1503,
+      "58dad5b6ae5a8b19d4a6295401781cb7e8261d00a08d3039925b0088a09d14ca"
+    ],
+    [
+      "cycles1/run.log",
+      304,
+      "bdf387b34d50a8b47816d148fa342365fd1ce6e8662849e9595fa991a25ac4ac"
+    ],
+    [
+      "idle.json",
+      2690,
+      "21ac7bbbf5da31d3570c470bda503f12c071bd0ee6f4d51c6c6b22194cb6b33e"
+    ],
+    [
+      "input.json",
+      1999,
+      "de4b2ec420dd29518c0eea4af8c8b05adeb2bfcce8c03d0ff51f13140661549e"
+    ]
+  ]
+}

@@ -16,3 +16,5 @@
 唯一主动排除的 workspace 用例为 `tests::gpu_matches_cpu_batched_animation`，涉及之前挂起的双缓冲路径。单槽时序专项另列，不替代这一项。未声称未经筛选的所有用例全通过。物理、小灯、合成测试均不替代场景级认证。
 
 入场采样与设备故障见[故障清单](SAFETY.md)。[同帧复用拦截](fresh_timing20.py)、[每次构建](builds/)和[逐票验算](verify20.py)用于检查来源和评分。正式配对两种前缀都禁用同输入复用。所有耗时只采用实际 GPU 热帧，负载异常、竞争、回退、设备恢复、重复试跑和跨版本均不可补分。
+
+视频可见性与单槽候选另跑完整同口径 workspace，792 通过、0 失败、59 ignored、1 项相同风险排除。与主树分列，不相加。见 [testVis](evidence/testVis/qa/workspace.log)。

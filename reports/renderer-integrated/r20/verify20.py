@@ -105,7 +105,7 @@ def product(key,label,folder,types,cap,ready=True):
     c=read(folder/'cycles/record.json')
     assert c['clean'] and c['owner']==owner(label) and c['tag']=='cycles'
     for tag in types:
-        stage='candidate' if tag=='sparse' else tag
+        stage='candidate' if tag in ('sparse','s125','s150','s175') else tag
         batch=[]
         for seed in (365,2027,7919):
             base=folder/f'{tag}-{cap}-{seed}'
@@ -123,25 +123,35 @@ def product(key,label,folder,types,cap,ready=True):
             a=t['row']
             costs.append(dict(raw=t['raw'],scene=key,label=label,tag=tag,tree=t['head'],owner=t['owner'],seed=seed,actual=a['avg_spp'],trace_ms=a['trace_ms'],denoise_ms=a['denoise_ms'],total_ms=a['warm_ms'],cy_ms=c['row']['warm_ms'],noise=t['linear']['noise_pct'],cy_noise=c['linear']['noise_pct'],bias=t['linear']['bias_pct'],worst=t['linear']['worst_pct'],pass_linear=ok))
             batch.append(t)
-        if tag=='candidate' and not label.endswith('Reverse'):
+        if tag=='candidate' and label.endswith('Pair'):
             rows.append(printrow(key,label,main,m(x['row']['warm_ms'] for x in batch),c['row']['warm_ms'],[(x['linear'],c['linear']) for x in batch],ready,'review' if not ready else ''))
 for key,label,cap in [('phone','phonePair',144),('speaker','speakerPair',80)]:
     if valid(label):
         product(key,label,e/label,'aux prior oldExact sp5eb536 spab9971 sp16a645 sp959076 candidate sparse'.split(),cap)
     reverse=label.replace('Pair','Reverse')
     if valid(reverse):product(key,reverse,e/reverse,['aux','sparse','candidate'],cap,False)
+    sweep=label.replace('Pair','Sweep')
+    if valid(sweep):product(key,sweep,e/sweep,['aux','candidate','s125','s150','s175'],cap,False)
 csvfile('products-cost.csv',costs)
 
-if valid('volumeC'):
-    z=read(e/'volumeC/volume/candidate/quality.json')
-    assert z['owner']==owner('volumeC') and z['head']==main and z['clean']
-    rows.append(printrow('volume','volumeC',main,z['ms'],z['cy_ms'],[(z['neo'],z['cycles'])]))
-if valid('waterNew'):
-    z=read(e/'waterNew/water/candidate/quality.json')
-    assert z['owner']==owner('waterNew') and z['head']==main and z['clean']
-    assert [x['seed'] for x in z['rows']]==[171,353,7919]
-    rows.append(printrow('water','waterNew',main,m(x['ms'] for x in z['rows']),z['cy_ms'],[(x['linear'],z['cycles']) for x in z['rows']]))
 other=[]
+if valid('volumeC'):
+    split=read(e/'volumeC/volume/candidate/quality.json')
+    assert split['owner']==owner('volumeC') and split['head']==main and split['clean']
+    other.append(printrow('volume','volumeC',main,split['ms'],split['cy_ms'],[(split['neo'],split['cycles'])],False,'4x256 diagnostic only; split and single disagree'))
+    if valid('volumeOnce'):
+        u=read(e/'volumeOnce/volume/candidate/quality.json')
+        assert u['owner']==owner('volumeOnce') and u['head']==main and u['clean']
+        assert all(split[k]==u[k] for k in ('reference','seed','head','adaptive','cap'))
+        v,=read(e/'volumeOnce/volume/cycles/rows.json')
+        assert v['spp']==1024 and v['renders']==1 and v['ms']==u['cy_ms']
+        ok=passes(split['neo'],split['cycles'])==passes(u['neo'],u['cycles'])
+        rows.append(printrow('volume','volumeOnce',main,u['ms'],u['cy_ms'],[(u['neo'],u['cycles'])],ok,'Single Cycles call disagrees with four subsets' if not ok else ''))
+if valid('waterShort'):
+    z=read(e/'waterShort/water/candidate/quality.json')
+    assert z['owner']==owner('waterShort') and z['head']==main and z['clean']
+    assert [x['seed'] for x in z['rows']]==[171,353,7919]
+    rows.append(printrow('water','waterShort',main,m(x['ms'] for x in z['rows']),z['cy_ms'],[(x['linear'],z['cycles']) for x in z['rows']]))
 for k,label in [('classroom','classC'),('monster','monsterC'),('junk','junkC'),('lone-monk','loneC'),('barcelona-pavilion','barcaC'),('racing-car','raceC'),('spring','springSafe'),('scanlands','scanSafe')]:
     if not valid(label):continue
     stage=read(e/label/'input.json')['stage']

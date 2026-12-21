@@ -1,0 +1,43 @@
+{
+  "owner": "56104",
+  "scene": "monster",
+  "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+  "seed": 7927,
+  "tree": "12dcc1764723fbf9d75a7aa97700901b62670a11",
+  "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+  "diagnostic": true,
+  "prior": {
+    "digest": "2ff6448d1b9463b9979898d6fd831fb03a9afc613897104ce357a995a6e12dcc",
+    "score": {
+      "noise_pct": 69.51987429954211,
+      "nrmse_pct": 70.124024680018,
+      "bias_pct": -8.30406097943018,
+      "rgb_pct": [
+        -14.879595534313754,
+        -1.8714600348994228,
+        2.33597795173469
+      ],
+      "worst_pct": 14.879595534313754,
+      "negative": 0,
+      "psnr": 20.0820731072286
+    },
+    "rois": {}
+  },
+  "sent": {
+    "digest": "5cbef10809b775b7ddd39519acee18ab4a356dff90ef80be9bc2e339eaa96a11",
+    "score": {
+      "noise_pct": 54.97435600049948,
+      "nrmse_pct": 56.07173615692956,
+      "bias_pct": -11.141273587981518,
+      "rgb_pct": [
+        -17.840882151261074,
+        -3.913885233542504,
+        -1.2314549395066645
+      ],
+      "worst_pct": 17.840882151261074,
+      "negative": 0,
+      "psnr": 22.024529717121915
+    },
+    "rois": {}
+  }
+}

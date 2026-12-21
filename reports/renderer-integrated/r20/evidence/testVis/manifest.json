@@ -1,0 +1,18 @@
+{
+  "label": "testVis",
+  "task": "checks20",
+  "owner": "52824",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "9702f62cd6d7d9f17cad87dce42bfb6cd0eae2e2b097e8ff09fd0a25e647dd8d"
+    ],
+    [
+      "qa/workspace.log",
+      74328,
+      "c0d9b42d728519e2730695ab1b3a8830c8f167e3e6a240b959ea67dbd91157e3"
+    ]
+  ]
+}

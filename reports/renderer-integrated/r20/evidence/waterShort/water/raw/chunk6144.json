@@ -1,0 +1,63 @@
+{
+  "scene": "water",
+  "device": "metal",
+  "gpus": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "w": 640,
+  "h": 360,
+  "blender": "5.3.0",
+  "glossy": 1.0,
+  "clamp": 10.0,
+  "view": "AgX",
+  "transport": {
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "depth": [
+      12,
+      4,
+      4,
+      12,
+      0,
+      8
+    ],
+    "source": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8
+    },
+    "device": "GPU",
+    "metal": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "seed": 117,
+    "minimum": [
+      0,
+      0
+    ],
+    "caustics": [
+      true,
+      true
+    ],
+    "frame": 0,
+    "view": "AgX",
+    "dither": 0.0
+  },
+  "seed": 117,
+  "offset": 6144,
+  "spp": 1024,
+  "tile": 256,
+  "count": 1024,
+  "cap": 8192,
+  "total_ms": 6253.943666815758,
+  "path": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/waterShort-n36aqqzo/water/raw/chunk_006144_1024.exr"
+}

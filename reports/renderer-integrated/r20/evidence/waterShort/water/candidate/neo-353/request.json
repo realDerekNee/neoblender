@@ -1,0 +1,40 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/bin/candidate/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/caustics/water.nb",
+    "640",
+    "360",
+    "256",
+    "3",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/waterShort-n36aqqzo/water/candidate/neo-353"
+  ],
+  "owner": "47181",
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "NB_BENCH_LINEAR": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "SEED": 353,
+    "RAYON_NUM_THREADS": 5,
+    "NB_WAVEFRONT": 1,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE": 0.005,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_DEBUG": 1,
+    "NB_GUIDE_BOUNDED": 1,
+    "NB_GUIDE_COMPACT": 4,
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "7cac72251e23ba086adfcc4cdda94245352ad071734100ef282ffd63ac114f99"
+}

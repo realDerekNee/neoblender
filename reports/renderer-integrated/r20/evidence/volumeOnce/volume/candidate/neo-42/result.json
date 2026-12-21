@@ -1,0 +1,41 @@
+{
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "46330",
+  "scene": "volume",
+  "clean": true,
+  "row": {
+    "denoise": true,
+    "denoise_ms": 462.526416,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 12.958041999999999,
+    "first_denoise_ms": 637.9679169999999,
+    "first_ms": 8137.813791,
+    "first_trace_ms": 7480.37625,
+    "h": 1080,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/volumeOnce-vggo1ne0/volume/candidate/neo-42/035_896spp.png",
+    "scene": "035",
+    "spp": 896,
+    "trace_ms": 7381.048125,
+    "w": 1920,
+    "warm_ms": 7859.734042
+  },
+  "hot": {
+    "cap": 896,
+    "denoise": [
+      462.526416,
+      461.38583300000005
+    ],
+    "ms": [
+      7859.734042,
+      7856.1929580000005
+    ],
+    "seed": 42,
+    "trace": [
+      7381.048125,
+      7378.529166
+    ]
+  },
+  "raw": "7e73fca6c8acea5a9659dde8150ce69453543bad5c59aaf39d2c09926b38c4e4"
+}

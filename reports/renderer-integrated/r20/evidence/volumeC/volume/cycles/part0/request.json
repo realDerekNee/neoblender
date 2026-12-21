@@ -1,0 +1,32 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    ".integrate/rr15/volume-cy13.py",
+    "--",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/volumeC-ho7ql3t9/volume/scene.json",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/volumeC-ho7ql3t9/volume/cycles",
+    "1920",
+    "256",
+    "0",
+    "4"
+  ],
+  "owner": "43130",
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_VOLUME_PROFILE": "scene",
+    "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/volumeC-ho7ql3t9/volume-controls.json",
+    "INTEGRATED_VOLUME_TIMED": 1,
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

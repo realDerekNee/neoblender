@@ -1,0 +1,83 @@
+{
+  "label": "volumeOnce",
+  "task": "volume_once20",
+  "owner": "46330",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      215,
+      "4c6afa889ac41e073cac791815804a81f4ddd82b1964fe1c3421213e7327cbf8"
+    ],
+    [
+      "idle.json",
+      2690,
+      "9a72273b523e191930178a7cef96d3e42a5af33881b8b77921f2cd1369ccd216"
+    ],
+    [
+      "saved-controls.json",
+      4956,
+      "193c4ca469b7ff3e26e8a2aeec02b24bdd6282e1826565f9d8b9554e8792de22"
+    ],
+    [
+      "volume/candidate/neo-42/035_896spp.png",
+      910196,
+      "db4f9366962badc6b20b7a9e93a1fa10693ed8ca5065ce87f28cf15c793ce402"
+    ],
+    [
+      "volume/candidate/neo-42/request.json",
+      1341,
+      "434a130f39c883130b0e8e6646c2648bff4e9a5c0b97f6a99f2dc87b421c08e3"
+    ],
+    [
+      "volume/candidate/neo-42/result.json",
+      995,
+      "c9dcc5ef0ccdc4e2d2c26d359b5efc891611d4f48fa70e6c5eafad3416593624"
+    ],
+    [
+      "volume/candidate/neo-42/run.log",
+      17884,
+      "8bde96f3a2ea153a9fcdb3980e9d3268cd849cd1c781b00e83fb0e237428f133"
+    ],
+    [
+      "volume/candidate/quality.json",
+      901,
+      "4fad3a29be19b5dfdc45ad0ab38ecda13043b44c04388acd6e1a34270da7c399"
+    ],
+    [
+      "volume/cycles/rows.json",
+      910,
+      "c7c043160e7cec0cc6c3fc24ec81d3cc0a43ee2960e3b846948439c7971dbaa6"
+    ],
+    [
+      "volume/cycles/single/request.json",
+      1077,
+      "fe3cdccf978ed7af46e7b9de487d058404b5e245c8b3780da8f3058f19919ea2"
+    ],
+    [
+      "volume/cycles/single/run.log",
+      904,
+      "2a1f08cf82f48dc64c9f55610a7d3012f2c2d842e8139ac9dcfad6aca244afc8"
+    ],
+    [
+      "volume/ref-proof.json",
+      1416,
+      "319c3cbcc06f015aa8b8f7e5da6a4bd92d467dee74da33ca8d9bc73f5a13251f"
+    ],
+    [
+      "volume/reference.json",
+      426,
+      "4a2b9fa56f2408f1bf38e2b51de8db9719304a13fd34fd0a6cc134349ceee4c8"
+    ],
+    [
+      "volume/scene.json",
+      3367429,
+      "a8caaa86077fcfa4dfcddaf92e0461a1e87e8152755d1b0126eb1e2d7cf8e4d7"
+    ],
+    [
+      "volume-controls.json",
+      404,
+      "8a70df1274ade05a76a34410488216c13ae363f277d01a6666501d88be8dd0d7"
+    ]
+  ]
+}
