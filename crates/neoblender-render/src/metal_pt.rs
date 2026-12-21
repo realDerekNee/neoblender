@@ -1396,7 +1396,7 @@ impl ShadeSpec {
     fn cache_group(self) -> usize {
         if self.lobe_limit != 0 {
             debug_assert!(self.directional && !self.fixed_lobes && !self.inline_rays);
-            debug_assert!(self.lobe_limit <= 2 && self.rect_entries == 0 && self.animation_lights == 0);
+            debug_assert!(self.lobe_limit <= 3 && self.rect_entries == 0 && self.animation_lights == 0);
             debug_assert!(!self.emitters && !self.projected);
             return (self.lobe_limit - 1) as usize;
         }
@@ -2206,9 +2206,9 @@ impl Gpu {
             };
             self.wf_rig[bank].get_or_init(|| (0..n).map(|_| OnceLock::new()).collect())
         } else if shade.lobe_limit != 0 {
-            debug_assert!(has_transmission);
+            debug_assert!(shade.lobe_limit <= 3 && (!has_transmission || shade.lobe_limit <= 2));
             self.wf_packed
-                .get_or_init(|| (0..(2 << 10)).map(|_| OnceLock::new()).collect())
+                .get_or_init(|| (0..(3 << 10)).map(|_| OnceLock::new()).collect())
         } else if shade.emitters {
             self.wf_emitters
                 .get_or_init(|| (0..self.wf_spec.len()).map(|_| OnceLock::new()).collect())
@@ -3339,7 +3339,7 @@ fn inline_opaque_cache_disjoint() {
         assert!(slots.insert(spec.cache_group()));
         assert!((spec.cache_group() + 1) << 10 <= WF_VARIANTS);
     }
-    for lobe_limit in [1, 2] {
+    for lobe_limit in [1, 2, 3] {
         let spec = ShadeSpec { directional: true, lobe_limit, ..Default::default() };
         assert_eq!(spec.cache_group(), (lobe_limit - 1) as usize);
     }
@@ -3616,6 +3616,45 @@ fn packed_lobe_limit(mats: impl Iterator<Item = ([f32; 4], u32, u32)>) -> u32 {
         }
     }
     limit
+}
+
+// In the map-free opaque wavefront, procedural inputs only change base,
+// roughness and normal. The coat is additive. A full metal absorbs the
+// substrate, otherwise both specular and diffuse must fit. Leave mixed
+// conductors and all graph closures on their original shader.
+fn opaque_lobe_limit(mats: impl Iterator<Item = ([f32; 4], u32, u32)>) -> u32 {
+    let mut limit = 0;
+    for ([metal, ior, transmission, coat], flags, proc_id) in mats {
+        if flags & !1 != 0 || proc_id > 6 || transmission != 0. || !ior.is_finite() || ior <= 0.
+            || !coat.is_finite() || !(0.0..=1.0).contains(&coat) || !(metal == 0. || metal == 1.)
+        {
+            return 0;
+        }
+        let substrate = if metal == 1. || ior == 1. { 1 } else { 2 };
+        limit = limit.max(substrate + u32::from(coat > 0.));
+    }
+    limit
+}
+
+#[test]
+fn opaque_bound_counts_coating_and_keeps_procedural_surfaces() {
+    let fabric = ([0., 1.5, 0., 0.], 1, 1);
+    let coat = ([0., 1.5, 0., 1.], 0, 0);
+    let alloy = ([1., 1.5, 0., 0.5], 0, 5);
+    assert_eq!(opaque_lobe_limit([].into_iter()), 0);
+    assert_eq!(opaque_lobe_limit([fabric, alloy].into_iter()), 2);
+    assert_eq!(opaque_lobe_limit([coat, alloy, fabric].into_iter()), 3);
+    for bad in [
+        ([0.5, 1.5, 0., 1.], 0, 0),
+        ([0., 1.5, 0.01, 0.], 0, 0),
+        ([0., 1.5, 0., f32::NAN], 0, 0),
+        ([0., f32::INFINITY, 0., 0.], 0, 0),
+        (fabric.0, 2, 0),
+        (fabric.0, 256, 1),
+        (fabric.0, 0, 7),
+    ] {
+        assert_eq!(opaque_lobe_limit([fabric, bad].into_iter()), 0);
+    }
 }
 
 #[test]
@@ -6001,6 +6040,13 @@ fn render_attempt(
             && neoblender_ir::envvar::var("STILL_LOBE_LIMIT").as_deref() == Ok("1")
         {
             packed_lobe_limit(mats.iter().map(|m| (m.p1, m.flags, m.proc_)))
+        } else if can_specialize && !has_transmission && !directional && !track_emitters && !walk
+            && !crate::pathtracer::physics_reference() && progress.stride == 0 && !attempt.recovering()
+            && !lean && !preset && flat_end == 0
+            && neoblender_ir::envvar::var("STILL_OPAQUE_LOBES").as_deref() == Ok("1")
+            && !matches!(neoblender_ir::envvar::var("CORE_RECT").as_deref(), Ok("1" | "2"))
+        {
+            opaque_lobe_limit(mats.iter().map(|m| (m.p1, m.flags, m.proc_)))
         } else {
             0
         };
@@ -10608,6 +10654,19 @@ fn core_metal_emitter_pipelines_do_not_leak_across_stills() {
         assert!(std::ptr::eq(generic, transmission(0)));
         assert!(std::ptr::eq(glass, transmission(1)));
         assert!(std::ptr::eq(layered, transmission(2)));
+        let opaque = |lobe_limit| {
+            let shade = ShadeSpec { directional: true, lobe_limit, ..Default::default() };
+            g.wf_spec(false, false, false, false, false, false, shade, false, false, 0).unwrap()
+        };
+        let triple = opaque(3);
+        assert!(!std::ptr::eq(triple, layered));
+        for n in [1, 2] {
+            let plain = opaque(n);
+            assert!(!std::ptr::eq(plain, transmission(n)));
+            assert!(!std::ptr::eq(plain, triple));
+            assert!(std::ptr::eq(plain, opaque(n)));
+        }
+        assert!(std::ptr::eq(triple, opaque(3)));
     });
 }
 
