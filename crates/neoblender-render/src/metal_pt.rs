@@ -1291,6 +1291,7 @@ struct ShadeSpec {
     inline_rays: bool,
     fixed_lobes: bool,
     directional: bool,
+    emitters: bool,
     rect_entries: u32,
     projected: bool,
     animation_lights: u32,
@@ -1307,6 +1308,7 @@ impl ShadeSpec {
             inline_rays: false,
             fixed_lobes,
             directional: false,
+            emitters: false,
             rect_entries: if eligible { entries } else { 0 },
             projected: eligible && rect == 2,
             animation_lights: 0,
@@ -1636,6 +1638,7 @@ const WF_BASE_GROUPS: usize = 2 * (1 + 2 * MAX_RECT_ENTRIES as usize + FIXED_LIG
 const WF_GROUPS: usize = WF_BASE_GROUPS + 1 + MAX_RECT_ENTRIES as usize;
 // Six scene bits, two transport bits and two fog bits per shade layout.
 const WF_VARIANTS: usize = WF_GROUPS << 10;
+type WfSlots = Box<[OnceLock<Result<WfSpecPsos, String>>]>;
 
 fn fixed_light_count(n: u32) -> u32 {
     if n as usize <= FIXED_LIGHTS {
@@ -1672,7 +1675,9 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 32],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: Box<[OnceLock<Result<WfSpecPsos, String>>]>,
+    wf_spec: WfSlots,
+    /// Keep the normal pipeline indices and allocation unchanged for all other scenes.
+    wf_emitters: OnceLock<WfSlots>,
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1896,6 +1901,9 @@ impl Gpu {
             }
             fc.setConstantValue_type_atIndex(NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18);
             fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
+            if name == "wf_shade" {
+                fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
+            }
         }
         let func = self
             .lib
@@ -2070,7 +2078,13 @@ impl Gpu {
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
             | (((((shade.cache_group() << 2) | fog_mode as usize) << 2) | ((mesh_volume as usize) << 1) | transport as usize) << 6);
-        self.wf_spec[idx]
+        let slots = if shade.emitters {
+            self.wf_emitters
+                .get_or_init(|| (0..self.wf_spec.len()).map(|_| OnceLock::new()).collect())
+        } else {
+            &self.wf_spec
+        };
+        slots[idx]
             .get_or_init(|| {
                 let specialize = |name| {
                     self.specialize(
@@ -2365,6 +2379,7 @@ fn init() -> Result<Gpu, String> {
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
         wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+        wf_emitters: OnceLock::new(),
         tab,
         sobol,
         ftab,
@@ -3014,10 +3029,6 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
     // can exchange samples between lanes and must keep the original order.
     !transmission && !transparent && !volume && ordinary_lights
 }
-
-// Still wavefront only. replay_stride_minus_one carries HDR guide (1),
-// liquid pilot (2) and emitter coverage (4) independently of the sampler.
-const EMITTER_COVERAGE: u32 = 4;
 
 fn can_track_emitters(p: &Params, transmission: bool, transparent: bool, volume: bool) -> bool {
     p.mesh_entry >= 0 && p.guide_mode == 0 && p.flight_guide == 0
@@ -5283,11 +5294,8 @@ fn render_attempt(
         && !crate::pathtracer::physics_reference()
         && can_track_emitters(&params, has_transmission, has_transparent, has_volume)
         && neoblender_ir::envvar::var("STILL_EMITTER_COVERAGE").as_deref() == Ok("1");
-    if track_emitters {
-        params.replay_stride_minus_one |= EMITTER_COVERAGE;
-        if dbg {
-            eprintln!("nb: tracking camera-visible emitters");
-        }
+    if track_emitters && dbg {
+        eprintln!("nb: tracking camera-visible emitters");
     }
     let compact = (core || track_emitters)
         && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
@@ -5686,6 +5694,7 @@ fn render_attempt(
             params.n_sel,
         );
         shade.directional = directional;
+        shade.emitters = track_emitters;
         if dbg && directional {
             eprintln!("nb: specialized directional BSDF");
         }
@@ -10089,6 +10098,32 @@ impl GpuAnimSession {
         }
         Ok(Some(PendingGpuFrame::Ready(out)))
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_emitter_pipelines_do_not_leak_across_stills() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        for directional in [false, true] {
+            let lookup = |emitters| {
+                let shade = ShadeSpec {
+                    fixed_lobes: directional,
+                    directional,
+                    emitters,
+                    ..Default::default()
+                };
+                g.wf_spec(false, false, false, false, false, false, shade, false, false, 0)
+                    .unwrap()
+            };
+            let off = lookup(false);
+            let on = lookup(true);
+            assert!(!std::ptr::eq(off, on));
+            assert!(std::ptr::eq(off, lookup(false)));
+            assert!(std::ptr::eq(on, lookup(true)));
+        }
+    });
 }
 
 #[cfg(test)]

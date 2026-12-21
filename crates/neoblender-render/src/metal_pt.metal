@@ -123,6 +123,8 @@ constant uint FC_FOG_MODE [[function_constant(18)]];
 // scene's Transport. Unrelated kernels retain the dynamic choice.
 constant bool FC_WF_DIRECTIONAL [[function_constant(19)]];
 constant bool WF_DIRECTIONAL = is_function_constant_defined(FC_WF_DIRECTIONAL) && FC_WF_DIRECTIONAL;
+// Only the eligible still wf_shade pipeline needs the primary-emitter tag.
+constant bool FC_WF_EMITTERS [[function_constant(20)]];
 
 // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
 struct Transport {
@@ -2994,7 +2996,6 @@ constant uint BOUNCE_LIMIT = 64u;
 // counter byte offset and a sort bit here, independent of guide_mode.
 constant uint SORT_OPAQUE = 2u;
 constant uint HDR_PATH_GUIDE = 1u;
-constant uint EMITTER_COVERAGE = 4u; // replay_stride_minus_one, still wavefront only
 
 // Only the auxiliary input is range-limited for storage. Keep the path
 // throughput before converting to half, including transmitted emitters.
@@ -9023,7 +9024,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 // Two agreeing halves can still miss subpixel emitter edges.
                 // Keep an observed primary hit and its regular dilation ring
                 // active. Do not classify reflected or indirect contributions.
-                if (camera_ray && (P.replay_stride_minus_one & EMITTER_COVERAGE) &&
+                if (FC_WF_EMITTERS && camera_ray &&
                     !FC_HAS_VOLUME && !FC_HAS_TRANSMISSION && !FC_HAS_TRANSPARENT &&
                     !NB_REF && layered_coverage_pass(P))
                     outs[pid].L.w = 2.f;
