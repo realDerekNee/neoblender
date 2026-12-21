@@ -1,0 +1,61 @@
+{
+  "command": {
+    "seed": 7927,
+    "frame": 1,
+    "group": 3,
+    "samples": [
+      6,
+      7
+    ],
+    "first": 214,
+    "rows": 28,
+    "width": 2538
+  },
+  "source_blend_sha256": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
+  "meshes": 774,
+  "placements": 374734,
+  "triangles": 8411694,
+  "singular": 0,
+  "empty": 0,
+  "unguarded_sha256": "dafa514d6496052e348964ca2bbaf34e9b26a26fe647eca2b38ca7e50e518e8e",
+  "guarded_sha256": "a1cdb91d2b894d95b0aac2d96051d323d0d6923e42cc4396c5dc80c3ee5a79bc",
+  "counters": [
+    "x",
+    "y",
+    "sample",
+    "stages",
+    "steps",
+    "last_step",
+    "depth",
+    "transparent",
+    "shadow",
+    "queries",
+    "candidates",
+    "max_candidates",
+    "rays",
+    "nodes",
+    "max_nodes",
+    "boxes",
+    "max_instances",
+    "triangles",
+    "repeats",
+    "self",
+    "first_mesh",
+    "busiest",
+    "crowded",
+    "crowded_mesh",
+    "stack",
+    "bad",
+    "capped"
+  ],
+  "common_sha256": "de0f76c9dfe45cf01020bb73037c2fc5257e4481a65ce78e583d374dfacd328e",
+  "min_dist_delta": [
+    [
+      706,
+      225,
+      6,
+      "0.00718663",
+      "0.00718664"
+    ]
+  ]
+}
