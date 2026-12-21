@@ -1589,22 +1589,20 @@ fn render_inner<'scope>(
                         })
                     })
                     .collect();
-                let (mut rgb, device) = crate::oidn::denoise_on_profile(
-                    w as usize,
-                    h as usize,
-                    &color,
-                    aux.as_ref().map(|a| a.0.as_slice()),
-                    aux.as_ref().map(|a| a.1.as_slice()),
-                    spp,
-                    true,
-                    // The uniform path selects the same high quality network
-                    // but passes unfiltered auxiliaries as noisy inputs. The
-                    // original accurate path separately filters each guide.
-                    !noisy_guides,
-                )
-                .ok_or("failed to denoise film pass")?;
+                let (mut rgb, device) = if noisy_guides {
+                            let (albedo, normal) = aux.as_ref().ok_or("missing noisy camera guides")?;
+                            crate::oidn::denoise_camera_film(w as usize, h as usize, &color, albedo, normal)
+                        } else {
+                            crate::oidn::denoise_on_profile(
+                                w as usize, h as usize, &color,
+                                aux.as_ref().map(|a| a.0.as_slice()),
+                                aux.as_ref().map(|a| a.1.as_slice()),
+                                spp, true, true,
+                            )
+                        }
+                        .ok_or("failed to denoise film pass")?;
                 if offset == 0 && with_guides && extended_film {
-                            guides::match_radiance(&color, &mut rgb)?;
+                    guides::match_radiance(&color, &mut rgb)?;
                         }
                         if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
                     return Err("invalid Metal OIDN output".into());
@@ -1658,6 +1656,9 @@ fn render_inner<'scope>(
         report["denoise_guides"] = json!(with_guides);
         report["noisy_guides"] = json!(noisy_guides);
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+        if with_guides && noisy_guides {
+            report["guide_filter"] = json!("oidn_high_noisy_aux");
+        }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
