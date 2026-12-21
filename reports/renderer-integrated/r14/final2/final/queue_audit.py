@@ -32,7 +32,8 @@ def main():
         got={}
         for x in lines:
             assert key in registry['suite']+registry['untuned'] or re.fullmatch(r'filmseq[1-4]|filmref',key)
-            entry='.integrate/rc15/delivery_start13.sh'
+            entry=('../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh'
+                   if key in registry['untuned'] else '.integrate/rc15/delivery_start13.sh')
             if not x.endswith(' '+entry+' '+key):continue
             match=re.match(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(take|free)\s+nb-integrated-r4\s+pid\s+(\d+)\s',x)
             if not match or match.group(3)!=pid:continue
