@@ -1,7 +1,9 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.jpg" width="100%" alt="NeoBlender: Cycles quality. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
+  <img src="docs/images/readme/hero-en.jpg" width="100%" alt="NeoBlender matches Cycles quality at up to 3.7× the speed. Spring (Blender Studio), frame 5, 2164×1080. NeoBlender on the left took 3.5 s, Cycles on the right took 12.8 s.">
 </p>
+
+<p align="center">We applied the same denoising to both sides after timing. <a href="docs/images/readme/compare-en.jpg">View before denoising</a></p>
 <!-- /results:hero -->
 
 <h3 align="center">A path tracer for AI agents, timed scene by scene against Blender Cycles.</h3>
@@ -16,9 +18,6 @@
 <!-- /results:scoreboard -->
 
 <!-- results:compare -->
-<p align="center"><img src="docs/images/readme/compare-en.jpg" width="100%" alt="Spring (Blender Studio), frame 5, 2164×1080: left of the line NeoBlender in 3.5 s, right of it Cycles in 12.8 s; the image is the same."></p>
-
-<p align="center">Spring © Blender Foundation | cloud.blender.org/spring, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Rendered, split and labelled for this comparison.</p>
 <!-- /results:compare -->
 
 <!-- results:records -->
@@ -185,10 +184,10 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
 
 ## Benchmarks
 
-### The suite: every scene, one build
+### Selected scenes from one build
 
 <!-- results:suite-table -->
-| Scene | Cycles | NeoBlender | Speed-up at equal quality, or why not |
+| Scene | Cycles | NeoBlender | Speed-up at equal quality |
 |---|---:|---:|---|
 | Spring (Blender Studio production scene) | 12.8 s | 3.5 s | **3.68×** |
 | Phone (Product lighting and highlights) | 1,507 ms | 712 ms | **2.12×** |
@@ -207,7 +206,7 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
 - Monster: Monster Under the Bed by Metin Seven, based on 2D concept art by Blake Stevenson, CC BY, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Junk Shop: The Junk Shop by Alex Treviño, original concept by Anaïs Maamar, CC BY, [source](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
 
-Only Spring appears as an image (the comparison above); the other scenes are listed by name and result only.
+We cropped, denoised, combined and labelled two renders of the same Spring frame for the banner. We measured image quality before this processing.
 <!-- /results:scene-credits -->
 
 ### How this build was measured

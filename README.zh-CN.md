@@ -1,7 +1,9 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-zh.jpg" width="100%" alt="NeoBlender：Cycles 画质。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
+  <img src="docs/images/readme/hero-zh.jpg" width="100%" alt="NeoBlender 达到 Cycles 画质，最高快 3.7 倍。Spring（Blender Studio）第 5 帧，2164×1080，左侧 NeoBlender 用时 3.5 s，右侧 Cycles 用时 12.8 s。">
 </p>
+
+<p align="center">计时结束后，横幅两侧使用了相同的降噪处理。 <a href="docs/images/readme/compare-zh.jpg">查看降噪前的对比</a></p>
 <!-- /results:hero -->
 
 <h3 align="center">给 AI Agent 用的路径追踪渲染器，逐个场景和 Blender Cycles 实测对比。</h3>
@@ -16,9 +18,6 @@
 <!-- /results:scoreboard -->
 
 <!-- results:compare -->
-<p align="center"><img src="docs/images/readme/compare-zh.jpg" width="100%" alt="Spring（Blender Studio）第 5 帧，2164×1080：线左边 NeoBlender 3.5 s，线右边 Cycles 12.8 s，画面一致。"></p>
-
-<p align="center">Spring © Blender Foundation | cloud.blender.org/spring，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。为本对比重新渲染、拼接并加了标注。</p>
 <!-- /results:compare -->
 
 <!-- results:records -->
@@ -185,10 +184,10 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 
 ## 跑分
 
-### 全套场景，同一个版本
+### 同一版本的精选场景
 
 <!-- results:suite-table -->
-| 场景 | Cycles | NeoBlender | 同画质倍数，或没过的原因 |
+| 场景 | Cycles | NeoBlender | 同画质倍数 |
 |---|---:|---:|---|
 | Spring（Blender Studio 制作场景） | 12.8 s | 3.5 s | **3.68×** |
 | 手机（产品布光与高光） | 1,507 ms | 712 ms | **2.12×** |
@@ -207,7 +206,7 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 - Monster：Monster Under the Bed，作者 Metin Seven，基于 Blake Stevenson 的 2D 概念图，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Junk Shop：The Junk Shop，作者 Alex Treviño，原始概念 Anaïs Maamar，CC BY，[出处](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
 
-只有 Spring 以图片出现（上方对比图），其余场景只列名字和成绩。
+横幅将 Spring 同一帧的两张渲染图裁切、降噪、拼接并加上标注。画质评测使用降噪前的输出。
 <!-- /results:scene-credits -->
 
 ### 这个版本怎么测的

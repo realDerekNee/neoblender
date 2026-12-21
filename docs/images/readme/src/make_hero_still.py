@@ -10,14 +10,17 @@ results.json `hero.kind` picks the layout:
 Writes hero-{en,zh}.jpg. Frames, times and credits come from results.json, so new results re-make it.
 Fonts: Inter Display + Noto Sans SC (OFL), not in the repo.
 """
+import io
 import os
+import subprocess
 import sys
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 from results_lib import load
 
 W, H = 1600, 640
+SPLIT_HEIGHT = 704  # Leave space above the head and below the front boot.
 INK = (246, 246, 244)
 SUB = (205, 208, 204)
 ACCENT = (163, 230, 53)
@@ -115,16 +118,37 @@ def cinematic(res, root, F, lang, hero):
     return img
 
 
-def split(res, root, F, lang, hero):
+def split_images(root, hero):
+    """Filter each full frame separately, once for both languages. Never alter timed PNGs."""
     s = hero["frames"][0]
     fx, fy = s.get("focus", (0.5, 0.5))
-    neo = cover(Image.open(os.path.join(root, s["neo_png"])).convert("RGB"), W, H, fx, fy)
-    cyc = cover(Image.open(os.path.join(root, s["cycles_png"])).convert("RGB"), W, H, fx, fy)
+    # Remove bright speckles before patch filtering. Keep a little of the original texture.
+    filters = ("format=gbrp,split[original][input];"
+               "[input]median=radius=1,nlmeans=s=9:p=5:r=11[clean];"
+               "[clean][original]blend=all_expr='A*0.85+B*0.15',format=rgb24")
+    frames = []
+    for key in ("neo_png", "cycles_png"):
+        png = subprocess.check_output([
+            "ffmpeg", "-v", "error", "-nostdin", "-i", os.path.join(root, s[key]),
+            "-vf", filters, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-",
+        ])
+        frames.append(cover(Image.open(io.BytesIO(png)), W, SPLIT_HEIGHT, fx, fy))
+    return frames
+
+
+def split(res, root, F, lang, hero):
+    s = hero["frames"][0]
+    neo, cyc = hero["images"]
+    H = neo.height
     cut = W // 2
     img = neo.copy()
     img.paste(cyc.crop((cut, 0, W, H)), (cut, 0))
     # darken the top band for the type, keep the picture
     band = Image.linear_gradient("L").resize((W, H)).point(lambda v: round(190 * max(0.0, 1 - v / 150)))
+    # Keep the headline readable without tinting the face in the middle.
+    right = falloff(W, H, 460, 780, 0.72).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    shade = ImageChops.lighter(falloff(W, H, 335, 650, 1.0), right)
+    band = Image.composite(band, band.point(lambda v: v // 4), shade)
     img = Image.composite(Image.new("RGB", (W, H), (6, 8, 10)), img, band)
     bottom = Image.linear_gradient("L").resize((W, H)).point(lambda v: round(170 * max(0.0, (v - 175) / 80)))
     img = Image.composite(Image.new("RGB", (W, H), (6, 8, 10)), img, bottom)
@@ -141,9 +165,9 @@ def split(res, root, F, lang, hero):
     d.text((cx, 182), n, font=numf, fill=ACCENT, anchor="ls")
     cx += d.textlength(n, font=numf)
     d.text((cx, 182), c["l2b"], font=head, fill=INK, anchor="ls")
-    d.text((56, H - 64), secs(s["neo_s"], "en"), font=F.latin(56, "Bold"), fill=ACCENT, anchor="ls")
+    d.text((56, H - 64), secs(s["neo_s"], lang), font=F.text(56, 700), fill=ACCENT, anchor="ls")
     d.text((56, H - 28), "NeoBlender", font=F.latin(22, "Medium"), fill=SUB, anchor="ls")
-    d.text((W - 56, H - 64), secs(s["cycles_s"], "en"), font=F.latin(56, "Bold"), fill=INK, anchor="rs")
+    d.text((W - 56, H - 64), secs(s["cycles_s"], lang), font=F.text(56, 700), fill=INK, anchor="rs")
     d.text((W - 56, H - 28), "Blender Cycles", font=F.latin(22, "Medium"), fill=SUB, anchor="rs")
     credit(d, F, s["credit"], W - 24, 34, anchor="rs")
     return img
@@ -191,11 +215,17 @@ def main():
     for f in hero["frames"]:
         f.update({k: by_id[f["id"]][k] for k in ("x", "neo_s", "cycles_s", "en", "zh") if f["id"] in by_id})
     make = {"cinematic": cinematic, "split": split, "trio": trio}[hero["kind"]]
+    if make is split:
+        pair = res.get("compare")
+        keys = ("id", "neo_png", "cycles_png", "neo_s", "cycles_s")
+        if not pair or any(pair[k] != hero["frames"][0].get(k) for k in keys):
+            sys.exit("Split hero requires a matching timed comparison on the selected build")
+        hero["images"] = split_images(root, hero)
     os.makedirs(out, exist_ok=True)
     for lang in ("en", "zh"):
         img = make(res, root, Fonts(fdir, lang), lang, hero)
         path = os.path.join(out, f"hero-{lang}.jpg")
-        img.save(path, quality=90, optimize=True, progressive=True)
+        img.save(path, quality=94, subsampling=0, optimize=True, progressive=True)
         print(path, os.path.getsize(path), hero["kind"])
 
 

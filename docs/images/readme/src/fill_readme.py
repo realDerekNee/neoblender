@@ -56,18 +56,20 @@ def blocks(res, lang):
     vid = res["video"]["items"]
     out = {name: "" for name in BLOCKS}
 
-    v = res.get("hero_variant")
     top = max(s["x"] for s in passed)
-    lead = {
-        "A": (f"Cycles 画质，最高快 {top:.1f} 倍。", f"Cycles quality. Up to {top:.1f}× faster."),
-        "B": (f"和 Cycles 同画质，{k} 个已知场景更快；没调过的新工程还在追。",
-              f"Faster than Cycles on {k} known scenes at the same image quality; new, untuned projects are still catching up."),
-        "C": ("给 Agent 用的路径追踪，45 项物理检查全部对上 Cycles。", "Path tracing built for agents. Matches Cycles on 45 of 45 physics checks."),
-    }.get(v) or ((f"Cycles 画质，几何平均快 {g:.1f} 倍。", f"Cycles quality, {g:.1f}× faster.") if g else
-                 ("Cycles 画质。", "Cycles quality."))
-    alt = (f"NeoBlender：{lead[0]}四台手机由 NeoBlender 路径追踪，一道光扫过机身。" if zh else
-           f"NeoBlender: {lead[1]} Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.")
+    split = res["hero"]["kind"] == "split"
+    alt = (f"NeoBlender 达到 Cycles 画质，最高快 {top:.1f} 倍。" if zh else
+           f"NeoBlender matches Cycles quality at up to {top:.1f}× the speed.")
+    if split:
+        neo, cyc = sec(cmp_["neo_s"]), sec(cmp_["cycles_s"])
+        alt += (f"{cmp_[lang]}，左侧 NeoBlender 用时 {neo}，右侧 Cycles 用时 {cyc}。" if zh else
+                f" {cmp_[lang]}. NeoBlender on the left took {neo}, Cycles on the right took {cyc}.")
     out["hero"] = f'<p align="center">\n  <img src="{IMG}/hero-{lang}.jpg" width="100%" alt="{alt}">\n</p>'
+    if split:
+        note = ("计时结束后，横幅两侧使用了相同的降噪处理。" if zh else
+                "We applied the same denoising to both sides after timing.")
+        link = "查看降噪前的对比" if zh else "View before denoising"
+        out["hero"] += f'\n\n<p align="center">{note} <a href="{IMG}/compare-{lang}.jpg">{link}</a></p>'
 
     per = sep.join(f"{s[lang]} {fx(s['x'], 2)}" if s["x"] is not None else f"{s[lang]}：{s['reason_zh']}" if zh
                    else f"{s[lang]} {fx(s['x'], 2)}" if s["x"] is not None else f"{s[lang]}: {s['reason_en']}" for s in scenes)
@@ -81,7 +83,7 @@ def blocks(res, lang):
     alt = f"{head}。{per}。" if zh else f"{head}. {per}."
     out["scoreboard"] = picture("scoreboard", lang, alt)
 
-    if cmp_ and (res.get("hero") or {}).get("kind") != "split":
+    if cmp_ and not split:
         alt = (f"{cmp_[lang]}：线左边 NeoBlender {sec(cmp_['neo_s'])}，线右边 Cycles {sec(cmp_['cycles_s'])}，画面一致。" if zh else
                f"{cmp_[lang]}: left of the line NeoBlender in {sec(cmp_['neo_s'])}, right of it Cycles in "
                f"{sec(cmp_['cycles_s'])}; the image is the same.")
@@ -123,10 +125,10 @@ def blocks(res, lang):
                f"{sec(v['cycles_s'])}: {fx(v['x'])} faster at the same quality.")
         out["film"] = f'<p align="center"><img src="{IMG}/film-{lang}.webp" width="100%" alt="{alt}"></p>'
 
-    if zh:
-        rows = ["| 场景 | Cycles | NeoBlender | 同画质倍数，或没过的原因 |", "|---|---:|---:|---|"]
-    else:
-        rows = ["| Scene | Cycles | NeoBlender | Speed-up at equal quality, or why not |", "|---|---:|---:|---|"]
+    label = "同画质倍数" if zh else "Speed-up at equal quality"
+    if failed:
+        label += "，或没过的原因" if zh else ", or why not"
+    rows = [f"| {'场景' if zh else 'Scene'} | Cycles | NeoBlender | {label} |", "|---|---:|---:|---|"]
     for s in scenes:
         tag = ("，没调过" if zh else ", untuned") if s.get("untuned") else ""
         name = f"{s[lang]}（{s['detail_zh']}{tag}）" if zh else f"{s[lang]} ({s['detail_en']}{tag})"
@@ -158,8 +160,10 @@ def blocks(res, lang):
             rows.append(f"- {s[lang]}：{s['credit_zh']}，{lic}，{src_md}" if zh else
                         f"- {s[lang]}: {s['credit_en']}, {lic}, {src_md}")
         rows.append("")
-        rows.append("只有 Spring 以图片出现（上方对比图），其余场景只列名字和成绩。" if zh else
-                    "Only Spring appears as an image (the comparison above); the other scenes are listed by name and result only.")
+        if split:
+            rows.append("横幅将 Spring 同一帧的两张渲染图裁切、降噪、拼接并加上标注。画质评测使用降噪前的输出。" if zh else
+                        "We cropped, denoised, combined and labelled two renders of the same Spring frame for the banner. "
+                        "We measured image quality before this processing.")
         out["scene-credits"] = "\n".join(rows)
     lo = min(s["x"] for s in passed)
     if suite.get("show_failed") is False:
