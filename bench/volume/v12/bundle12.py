@@ -42,6 +42,25 @@ def preserve(inputs):
             assert gzip.decompress(p.read_bytes()) == path.read_bytes()
 
 
+def audit_films():
+    # Keep just the 32-bit records used to check the reported comparisons.
+    src = root / "accept"
+    probes = sorted((out / "audit").glob("probe-*"))
+    if not probes:
+        return
+    packed = {}
+    for probe in probes:
+        for line in (probe / "film-hashes.txt").read_text().splitlines():
+            digest, relative = line.split()
+            path = src / probe.name / relative
+            assert sha(path) == digest and (path.parent / "verified").exists()
+            packed[relative] = np.fromfile(path, "<f4")
+    for path in sorted((src / "cycles").glob("*/*.f32")):
+        packed[path.relative_to(src).as_posix()] = np.fromfile(path, "<f4")
+    assert len(packed) == 156 * 2 + 54
+    np.savez_compressed(out / "audit" / "films.npz", **packed)
+
+
 def records():
     rows = []
     for path in sorted(bins.iterdir()):
@@ -80,6 +99,7 @@ def records():
         "visual_check.py",
         "replicates.py",
         "matched_passes.py",
+        "trace_effect.py",
     ):
         dest = folder / "reproduce" / f
         dest.parent.mkdir(exist_ok=True)
@@ -97,6 +117,7 @@ def manifest():
 
 if __name__ == "__main__":
     if sys.argv[1] == "close":
+        audit_films()
         records()
         manifest()
     else:

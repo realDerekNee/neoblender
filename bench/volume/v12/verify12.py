@@ -266,6 +266,40 @@ def causal():
                 check(m[k], row[k])
 
 
+def audit_pair(row, probe, data):
+    # R8 accept.compare_pair: the per-case limit is for the mean only.
+    profile, case = row["profile"], row["case"]
+    off = "control" if profile == "product" else profile
+
+    def samples(key, group):
+        stem = f"{group}/{probe}" if key == "neo" else f"cycles/{group}"
+        return np.stack(
+            [data[f"{stem}/{case}_{seed}.f32"] for seed in (233, 9941)]
+        ).astype(float)
+
+    a, b = [samples(k, profile) for k in ("neo", "cycles")]
+    x, y = a.mean(0), b.mean(0)
+    check(x.mean(), row["neo"])
+    check(y.mean(), row["cycles"])
+    energy = 100 * (x.mean() / y.mean() - 1)
+    check(energy, row["delta_pct"])
+    spatial = 100 * np.sqrt(np.mean((x - y) ** 2) / np.mean(y**2))
+    check(spatial, row["nrmse_pct"])
+    clipped = []
+    for key, pair in (("neo", a), ("cycles", b)):
+        half = 50 * np.sqrt(np.mean((pair[0] - pair[1]) ** 2) / np.mean(y**2))
+        check(half, row[key + "_half_error_pct"])
+        fraction = 100 * (1 - pair.mean(0).sum() / samples(key, off).mean(0).sum())
+        check(fraction, row[key + "_clip_pct"])
+        clipped.append(fraction)
+    gap = abs(clipped[0] - clipped[1])
+    check(gap, row["clip_gap_pp"])
+    limit = 5 if case in ("port2", "port60", "bounce") else 2
+    check(limit, row["limit_pct"])
+    assert (abs(energy) <= limit and gap <= 1) == (row["passed"] == "True")
+    assert (spatial <= 6) == (row["spatial_passed"] == "True")
+
+
 def controls():
     def img(p):
         with Image.open(p) as value:
@@ -294,9 +328,49 @@ def controls():
             assert (a != b).any(2).sum() == int(r["changed_pixels"])
             check(float(r["frame_R"]) - float(r["ref_R"]), r["dR"])
         print("cross-scene", len(cases))
+    for name in ("marginal", "shared"):
+        if not (proof / ("null-" + name + ".csv")).exists():
+            continue
+        neg = rows("null-" + name)
+        keys = {(z["arm"], z["seed"], z["ext"]) for z in neg}
+        assert len(keys) == len(neg) == 96
+        for arm, n in (("uncapped", 32), ("opaque-alpha", 16)):
+            seeds = {seed for k, seed, _ in keys if k == arm}
+            assert len(seeds) == n
+            for seed in seeds:
+                for ext in ("aov", "glass.aov"):
+                    assert (arm, seed, ext) in keys
+        assert all(z["base"] == z["new"] and z["equal"] == "1" for z in neg)
+        print("negative controls", name, len(neg))
+    signatures = []
+    data = {}
+    if (proof / "audit").exists():
+        with np.load(proof / "audit/films.npz", allow_pickle=False) as archive:
+            data = {k: archive[k] for k in archive}
+        assert len(data) == 366
     for path in sorted((proof / "audit").glob("probe-*")):
+        config = json.loads((path / "manifest.json").read_text())
+        assert config["binary"] == path.name
+        films = {}
+        for line in (path / "film-hashes.txt").read_text().splitlines():
+            digest, src = line.split()
+            group, rev, filename = src.split("/")
+            assert rev == path.name and len(digest) == 64
+            assert (group, filename) not in films
+            assert hashlib.sha256(data[src].tobytes()).hexdigest() == digest
+            films[group, filename] = digest
+        assert len(films) == 156
+        signatures.append((config["fixture"], films))
         for row in load(path / "summary.csv"):
             tag = row["profile"]
+            spatial = [z for z in load(path / "cycles.csv") if z["profile"] == tag]
+            assert len(spatial) == 9 and len({z["case"] for z in spatial}) == 9
+            assert sum(z["passed"] == "True" for z in spatial) == int(row["compared"])
+            for z in spatial:
+                audit_pair(z, path.name, data)
+            assert sum(z["spatial_passed"] == "True" for z in spatial) == int(
+                row["spatial"]
+            )
             for part, field, expected in [
                 ("checks", "common", 45),
                 ("needle", "stress", 6),
@@ -313,6 +387,9 @@ def controls():
                 row["compared"],
                 row["spatial"],
             )
+    if signatures:
+        assert len(signatures) == 2 and signatures[0] == signatures[1]
+        print("unchanged audit films", len(signatures[0][1]))
     obs = rows("pixel-cases")
     for z in obs:
         if z["frame"] != "16" or z["region"] != "glint" or z["test"] != "stop":
