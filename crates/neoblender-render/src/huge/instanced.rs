@@ -1197,8 +1197,11 @@ fn render_inner<'scope>(
     let mut denoise_ms = Vec::new();
     let path_stats = if with_guides && reconstruct {
         Some(
-            d.newBufferWithLength_options((w * h) as usize * 12, MTLResourceOptions::StorageModeShared)
-                .ok_or("camera path statistics")?,
+            d.newBufferWithLength_options(
+                (w * h) as usize * std::mem::size_of::<guides::PathStats>(),
+                MTLResourceOptions::StorageModeShared,
+            )
+            .ok_or("camera path statistics")?,
         )
     } else {
         None
@@ -1651,10 +1654,25 @@ fn render_inner<'scope>(
                         })
                     })
                     .collect();
+                // Camera statistics are available only with a reconstructed,
+                // guided Combined. Never use them on compositor data passes.
+                let stats = path_stats.as_ref().filter(|_| offset == 0).map(|buffer| {
+                    // One fully initialized Metal float4 per pixel after the frame fence.
+                    unsafe {
+                        std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<guides::PathStats>(), color.len())
+                    }
+                });
+                let mut guided = None;
+                if let Some(stats) = stats.filter(|_| wave && shadows.scattering) {
+                    let (albedo, normal) = aux.as_ref().ok_or("missing camera guides")?;
+                    let mut temp = color.clone();
+                    guides::reduce_scattered(w as usize, &color, &mut temp, stats, albedo, normal);
+                    guided = Some(temp);
+                }
                 let (mut rgb, device) = crate::oidn::denoise_on_profile(
                     w as usize,
                     h as usize,
-                    &color,
+                    guided.as_deref().unwrap_or(&color),
                     aux.as_ref().map(|a| a.0.as_slice()),
                     aux.as_ref().map(|a| a.1.as_slice()),
                     spp,
@@ -1666,11 +1684,7 @@ fn render_inner<'scope>(
                 )
                 .ok_or("failed to denoise film pass")?;
                 if offset == 0 {
-                    if let Some(stats) = &path_stats {
-                        // Reconstruct wrote one packed float3 per pixel before the frame fence.
-                        let stats = unsafe {
-                            std::slice::from_raw_parts(stats.contents().as_ptr().cast::<[f32; 3]>(), color.len())
-                        };
+                    if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
                         guides::reduce_residual(w as usize, &mut rgb, stats);
                     }
@@ -1741,6 +1755,7 @@ fn render_inner<'scope>(
         if with_guides {
             report["filter_isolated"] = json!(path_stats.is_some());
             report["variance_filter"] = json!(path_stats.is_some());
+            report["scattered_filter"] = json!(path_stats.is_some() && wave && shadows.scattering);
         }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
