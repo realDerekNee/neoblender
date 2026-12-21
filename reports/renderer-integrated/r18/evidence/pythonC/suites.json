@@ -1,0 +1,131 @@
+[
+  {
+    "package": "bench/caustics",
+    "count": 35,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "4898b94c5042e94da9dc932072ac7530760434dde771ad47497b54354e6149ec",
+    "failures": [
+      "ERROR: test_glass_round (unittest.loader._FailedTest.test_glass_round)"
+    ]
+  },
+  {
+    "package": "bench/core",
+    "count": 50,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "5b4b3c63e7a862fb6eaf22cc6ae39bad2abbe895b6f91918cd4646602ec887c4",
+    "failures": [
+      "ERROR: test_product_reports (unittest.loader._FailedTest.test_product_reports)",
+      "ERROR: test_actual_frames_and_calls (test_r2_reports.Reports.test_actual_frames_and_calls)",
+      "ERROR: test_product_receipts (test_r2_reports.Reports.test_product_receipts)"
+    ]
+  },
+  {
+    "package": "bench/eval/tests",
+    "count": 7,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "6c31b66d441ff83b2652c0ac5bb66e7ceb4f554775d9b75b4649da2dca12aef4",
+    "failures": [
+      "ERROR: test_end_to_end_paid_path_on_localhost (test_offline.OfflineTests.test_end_to_end_paid_path_on_localhost)",
+      "ERROR: test_spend_guard_refuses (test_offline.OfflineTests.test_spend_guard_refuses)"
+    ]
+  },
+  {
+    "package": "bench/huge",
+    "count": 125,
+    "skipped": 1,
+    "rc": 1,
+    "sha256": "1cc40e7431e5ff9d4024bef9506669934744e576c947197ebb4016ee0b658261",
+    "failures": [
+      "ERROR: test_sky_material_rejects_missing_evaluator_before_scale_lookup (test_r8_surface.TestSurface.test_sky_material_rejects_missing_evaluator_before_scale_lookup)"
+    ]
+  },
+  {
+    "package": "bench/integrated",
+    "count": 91,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "4991d2712572ca956c007e1735114120295c32576500570b62b92faa9887f6b9",
+    "failures": []
+  },
+  {
+    "package": "bench/integrated/compat",
+    "count": 6,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "af94da05986c8f098e339e510430b0ed081172adc29a8ebd25fce7db7339c1f1",
+    "failures": []
+  },
+  {
+    "package": "bench/production",
+    "count": 83,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "6171ee9da38d6b3cb3c90cd3dd7743f09622cfe3aace34540acd6f6f792cbd2d",
+    "failures": []
+  },
+  {
+    "package": "bench/video_denoise",
+    "count": 39,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "5ccf4df40f4628c731ea8ff256056aeb23e61ddf0660dd9ecf88b5f0a3c3832c",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v5",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "d386718bfb48e4a4e684c2b5f7ed3bc655a5609253f98bd6d3187954b8444e48",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v9",
+    "count": 1,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "c8694fdf1ca4804f3c5b8098fb3dfc225d884a4b57a171c943ad9882b856bca5",
+    "failures": [
+      "ERROR: test_gate9 (unittest.loader._FailedTest.test_gate9)"
+    ]
+  },
+  {
+    "package": "reports/video-10x/round3",
+    "count": 1,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "72f9ebc948344a6e0919473755ae9f68b106bd0d6635808cfa330b0ffedbe850",
+    "failures": [
+      "ERROR: test_delivery (unittest.loader._FailedTest.test_delivery)"
+    ]
+  },
+  {
+    "package": "reports/video-10x/round10",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "8afc9891533107739b4310d6b482adc76564fe198460c98a4a56c6ba3829f029",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round12",
+    "count": 1,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "f0ace76e4380b1bf8e42b3c86c24300f2d5395c625a2396d9fff8d049587efce",
+    "failures": [
+      "ERROR: test_protocol (unittest.loader._FailedTest.test_protocol)"
+    ]
+  },
+  {
+    "package": "reports/video-10x/round13",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+    "failures": []
+  }
+]

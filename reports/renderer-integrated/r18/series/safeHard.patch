@@ -1,0 +1,45 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 0f99bb81..bc4255f0 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1241,7 +1241,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+         uint2 xy [[thread_position_in_grid]]){
+     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+-#if NB_WAVE
++#ifndef NB_REPLAY
+     // Only the camera grid is band-local. Subsequent stages index this
+     // band's queue and recover absolute pixel and lane IDs from each path.
+     if(!batch.pad1)xy.y+=batch.pad0*NB_GROUP;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index d91c683d..22890738 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1120,6 +1120,9 @@ fn render_inner<'scope>(
+     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+     let rows = if wave {
+         wave_rows(w, h, group, shadows.scattering || features.queries)
++    } else if !profile && !split {
++        // One ray may run the entire path in a single kernel invocation.
++        (65_536u32 / w / group).clamp(1, h)
+     } else {
+         h
+     };
+@@ -1295,7 +1298,7 @@ fn render_inner<'scope>(
+             for command in 0..bands + u32::from(deferred) {
+                 let phase = usize::from(command == bands);
+                 let first_row = if phase == 0 { command * rows } else { 0 };
+-                let height = rows.min(h - first_row);
++                let height = if phase == 0 { rows.min(h - first_row) } else { h };
+                 let last = command + 1 == bands + u32::from(deferred);
+                 if let Some((active, ..)) = &continuations {
+                     unsafe {
+@@ -1314,7 +1317,7 @@ fn render_inner<'scope>(
+                         Ok(())
+                     };
+                     for stage in 0..if phase == 0 { stages } else { 1 } {
+-                        let offset = if wave { first_row } else { mode };
++                        let offset = if profile { mode } else { first_row };
+                         let params = [w, h, sample, spp, seed, nlights, offset, stage as u32];
+                         if stage > 0 {
+                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();

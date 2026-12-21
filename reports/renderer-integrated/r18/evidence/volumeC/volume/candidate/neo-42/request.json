@@ -1,0 +1,36 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/candidate/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/volumeC-3lnio98f/volume/035.nb",
+    "1920",
+    "1080",
+    "640",
+    "3",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/volumeC-3lnio98f/volume/candidate/neo-42"
+  ],
+  "owner": "22230",
+  "head": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "NB_BENCH_LINEAR": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "SEED": 42,
+    "RAYON_NUM_THREADS": 4,
+    "NB_VOLUME_PROFILE": "scene",
+    "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/volumeC-3lnio98f/volume-controls.json",
+    "NB_WAVEFRONT": 1,
+    "NB_ADAPTIVE": 0.01,
+    "NB_DEBUG": 1
+  },
+  "program": "dae4fd77d1e233faeab05f6a609af09fb34ea93a093edb14cb8fe5299ba65eab"
+}

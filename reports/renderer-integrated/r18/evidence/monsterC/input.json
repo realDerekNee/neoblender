@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend",
+    "sha256": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "size": 78093208
+  },
+  "scene": "monster",
+  "owner": "17590",
+  "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+  "binary": "006a580dc0a5343788eadd276c5c3016b42ef44a1065a58b2abae1655206775a",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  2011032.\nPages active:                                 869088.\nPages inactive:                               906559.\nPages speculative:                              7352.\nPages throttled:                                   0.\nPages wired down:                             255556.\nPages purgeable:                               12240.\n\"Translation faults\":                    24651324010.\nPages copy-on-write:                      1605015257.\nPages zero filled:                       26623951787.\nPages reactivated:                          35268647.\nPages purged:                               10445243.\nFile-backed pages:                            819153.\nAnonymous pages:                              963846.\nPages stored in compressor:                   199621.\nPages occupied by compressor:                  98078.\nDecompressions:                             15476303.\nCompressions:                              250887537.\nPageins:                                   118400094.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate"
+}

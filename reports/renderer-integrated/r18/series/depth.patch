@@ -1,0 +1,323 @@
+diff --git a/bench/integrated/check_instance_queries.py b/bench/integrated/check_instance_queries.py
+index a2a3f913..a352d81a 100644
+--- a/bench/integrated/check_instance_queries.py
++++ b/bench/integrated/check_instance_queries.py
+@@ -39,7 +39,8 @@ def check(folder, blender, baseline=None):
+     run("build", command + ["-P", BENCH / "integrated/instance_query_fixture.py", "--", inputs])
+     results, films = {}, {}
+     mixed = ("toward", "away", "short", "wide")
+-    for name in ("global", "local", "narrow", "paired", "alpha", *mixed):
++    budgets = ("budget2", "budget3")
++    for name in ("global", "local", "narrow", "paired", "alpha", *mixed, *budgets):
+         out = folder / name
+         out.mkdir()
+         cfg = dict(scene=name, blend=str(inputs / f"{name}.blend"), height=HEIGHT, out=str(out),
+@@ -54,10 +55,10 @@ def check(folder, blender, baseline=None):
+             data, = run(name + "-" + tag, [binary, out, str(SPP), "17431", "1", tag])
+             if not (data["metal_rt"] and data["spp"] == SPP and data["seed"] == 17431):
+                 raise ValueError("invalid query test configuration")
+-            if name not in (*mixed, "alpha") and not data["material_queries"]:
++            if name not in (*mixed, "alpha", *budgets) and not data["material_queries"]:
+                 raise ValueError("missing instance material queries")
+             raw = np.fromfile(out / f"{tag}-0.film", "<f4").reshape(HEIGHT, WIDTH, -1) / SPP
+-            if not np.isfinite(raw).all() or raw[:, :, :3].max() <= 0:
++            if not np.isfinite(raw).all() or (name != "budget2" and raw[:, :, :3].max() <= 0):
+                 raise ValueError("empty or nonfinite test output")
+             return raw
+ 
+@@ -69,6 +70,13 @@ def check(folder, blender, baseline=None):
+             checks = pixels[8:-8, 8:-8][:, :, [0, 3, 4, 8, 9, 10]]
+             np.testing.assert_allclose(checks, 0.25, atol=2e-5)
+             row["max_coverage_error"] = float(abs(checks - 0.25).max())
++        elif name in budgets:
++            center = films[name][8:-8, 8:-8]
++            row["mean"] = float(center.mean())
++            if name == "budget2":
++                np.testing.assert_allclose(center, 0.0, atol=2e-5)
++            elif row["mean"] < 0.1:
++                raise ValueError("transparent shadow lost the last allowed crossing")
+         elif baseline and name not in mixed:
+             old = trace(baseline, "baseline")
+             row["max_change"] = float(abs(old - pixels).max())
+diff --git a/bench/integrated/instance_query_fixture.py b/bench/integrated/instance_query_fixture.py
+index ece44541..1227e059 100644
+--- a/bench/integrated/instance_query_fixture.py
++++ b/bench/integrated/instance_query_fixture.py
+@@ -166,8 +166,44 @@ def create_mixed(folder):
+         save(name)
+ 
+ 
++def create_shadow_budget(folder):
++    """The receiver sees one camera crossing and two more on the path to the sun."""
++    bpy.ops.wm.read_factory_settings(use_empty=True)
++    scene = bpy.context.scene
++    scene.render.engine = "CYCLES"
++    scene.render.resolution_x, scene.render.resolution_y = 320, 180
++    scene.render.resolution_percentage = 100
++    scene.cycles.max_bounces = 3
++    scene.world = bpy.data.worlds.new("Black")
++    scene.world.use_nodes = True
++    scene.world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 0.0
++    bpy.ops.object.camera_add(location=(0, 0, 5))
++    scene.camera = bpy.context.object
++    bpy.ops.object.light_add(type="SUN", location=(0, 0, 4))
++    bpy.context.object.data.energy = 3
++    bpy.ops.mesh.primitive_plane_add(size=20)
++    base = bpy.data.materials.new("Receiver")
++    base.use_nodes = True
++    bpy.context.object.data.materials.append(base)
++    veil = bpy.data.materials.new("Clear")
++    veil.use_nodes = True
++    tree = veil.node_tree
++    tr = tree.nodes.new("ShaderNodeBsdfTransparent")
++    tree.links.new(tr.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
++    for z in (1, 2):
++        bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, z))
++        bpy.context.object.visible_camera = z == 2
++        bpy.context.object.data.materials.append(veil)
++    for cap in (2, 3):
++        scene.cycles.transparent_max_bounces = cap
++        dest = folder / f"budget{cap}.blend"
++        if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
++            raise RuntimeError(str(dest))
++
++
+ if __name__ == "__main__":
+     path = Path(sys.argv[-1]).resolve()
+     create(path)
+     create_alpha(path)
+     create_mixed(path)
++    create_shadow_budget(path)
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index b8a6b7ab..0f99bb81 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -308,7 +308,8 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
+     return result;
+ }
+ #endif
+-__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium,float2 weights=float2(1.f,0.f)){
++__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium,
++        uint transparent,float2 weights=float2(1.f,0.f)){
+ #ifdef NB_REPLAY
+     if(b.variant==6u)return 1.f;
+ #endif
+@@ -324,7 +325,9 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
+ #if NB_PAIR_VISIBILITY
+     float3 diffuse=1;
+ #endif
+-    uint crossed=0u;
++    // The shadow starts on the incoming path. Every previous transparent
++    // bounce consumes one slot in the same project limit.
++    uint crossed=transparent;
+     while(it.next()){
+         ProjectHit h={};
+         h.type=it.get_candidate_intersection_type();
+@@ -343,7 +346,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
+         }
+         if((mesh.flags&4u)||++crossed>uint(b.cam[7].x))return 0.f;
+         if(mesh.flags&8u)continue;
+-        NodeRay info={};info.flags=2u;
++        NodeRay info={};info.flags=2u;info.transparent=transparent;
+         auto q=project_point(b,h,r,info,window);
+         device const float4 *g=b.programs+mesh.program;
+         float3 tr=shadow_graph(g,q);
+@@ -374,7 +377,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
+     // A shadow spawned inside a scattering region must traverse the remaining
+     // distance in that region even when its very first crossing is an exit.
+     float3 vis=1;float at=0;
+-    for(uint j=0;j<=uint(b.cam[7].x);++j){
++    for(uint j=transparent;j<=uint(b.cam[7].x);++j){
+ #ifdef NB_REPLAY
+         b.counts[0].y++;
+ #endif
+@@ -391,7 +394,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
+         auto mesh=shape(b,hit);
+         if(!mesh.flags||(mesh.flags&4u))return 0.f;
+         if(!(mesh.flags&8u)){
+-        NodeRay info={};info.flags=2u;
++        NodeRay info={};info.flags=2u;info.transparent=j;
+ #ifdef NB_REPLAY
+         b.counts[0].z++;
+ #endif
+@@ -803,10 +806,11 @@ inline float2 pupil(float2 u,float4 controls){
+     float2 start=float2(cos(a),sin(a)),stop=float2(cos(a+angle),sin(a+angle));
+     return mix(start,stop,fract(t))*sqrt(u.y);
+ }
+-inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,float2 film,uint medium){
++inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,
++        float2 film,uint medium,uint transparent){
+     if(!light.shadow)return float3(1);
+     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
+-    return transmit_scene(as,b,shadow,film,medium);
++    return transmit_scene(as,b,shadow,film,medium,transparent);
+ }
+ #if NB_CAMERA_GUIDES
+ struct CameraFeatures { packed_float3 albedo, normal; };
+@@ -931,7 +935,7 @@ struct PendingLight {
+     packed_float3 direction;
+     float limit;
+     packed_float3 power;
+-    uint more;
++    uint transparent;
+     float2 window;
+     float2 weights;
+ };
+@@ -954,7 +958,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
+     for(uint j=0;j<uint(sum.ao.w);j++){
+         PendingLight ticket=pending[slot+j*NB_GROUP*pixels];
+         ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
+-        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.weights);
++        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.transparent,ticket.weights);
+         sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
+     }
+     film[slot]=sum;
+@@ -975,7 +979,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
+         for(uint j=0;j<uint(extra.ao.w);j++){
+             PendingLight ticket=pending[index+(j*NB_GROUP+lane)*pixels];
+             ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
+-            float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.weights);
++            float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.transparent,ticket.weights);
+             sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
+         }
+     }
+@@ -1370,7 +1374,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         // The BSDF direction at the last vertex is still a direct-light
+         // sample. It can reach a lamp, environment or emissive surface, but
+         // must never spawn a new scattering event beyond the bounce budget.
+-        bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw));
++        bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw))||
++                      (info.transparent>0u&&info.transparent>=uint(cam[7].x));
+         bool camera=mask==1u;
+         // A hit after a BSDF draw belongs to the previous lighting event.
+         // The first such hit is still direct light. A newly sampled lamp at
+@@ -1474,7 +1479,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                     float den=max(1.e-7f,1.f+g*g-2.f*g*dot(r.direction,lamp.dir));
+                     float phase=.25f*INV_PI_F*(1.f-g*g)/(den*sqrt(den));
+                     ray shadow(p,lamp.dir,0.f,lamp.dist*.99995f);
+-                    float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium):float3(1);
++                    float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium,info.transparent):float3(1);
+                     L+=clipped(tp*span.weight*lamp.le*vis*phase,limit);
+                 }
+                 // The sampled collision also receives indirect illumination.
+@@ -1567,11 +1572,16 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+             current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
+             features[guideIndex]=current;
+ #endif
+-#if NB_FILM_AO
+-            if(any(opacity>0.f)){
+-                // Cycles surface_shader_ao uses the weighted diffuse normals,
+-                // falling back to the surface normal, never a final glossy bump.
+-                float3 diffuseN=0.f;
++#if NB_CAMERA_PASSES
++                    bool ambient=cam[12].w>0.f;
++        #else
++                    bool ambient=cam[5].w>0.f;
++        #endif
++                    if(any(opacity>0.f)){
++        #if !NB_FILM_AO
++                        if(ambient)stream.group++;
++        #else
++                        float3 diffuseN=0.f;
+                 for(uint i=0;i<cl.n;i++){
+                     Lobe l=cl.lobes[i];
+                     if(l.kind==K_DIFFUSE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN ||
+@@ -1582,12 +1592,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 float2 u=next4(stream,net).xy;
+                 float3 x,y;make_frame(aoN,x,y);
+                 float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),x,y,aoN);
+-                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,medium);
++                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,medium,info.transparent);
+                 // Match Cycles' integrate_surface_ao: incoming path weight
+                 // times surface alpha, before the transparent branch draw.
+                 ao+=tp*opacity*visible;
+-            }
+ #endif
++            }
+         }
+         L+=clipped(tp*cl.emission,hitLimit);
+         if(mesh.flags&1u){
+@@ -1636,7 +1646,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 if(maxc(light.le)>0.f){
+                     float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+                     float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+-                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
++                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),limit);
+                 }
+             }
+             float4 sample_disk=next4(stream,net);
+@@ -1710,7 +1720,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 if(lamp.shadow){
+                     uint slot=index+((queued++)*NB_GROUP+lane)*(batch.w*batch.h);
+                     pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
+-                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,weights};
++                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),info.transparent,window,weights};
+                 }else L+=clipped(tp*bsdf*lamp.le,limit);
+ #else
+                 // For dim unobstructed contributions, sample visibility
+@@ -1722,7 +1732,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 if(limit==0.f)test=clamp(128.f*maxc(energy),.03125f,1.f);
+ #endif
+                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
+-                    float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium);
++                    float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium,info.transparent);
+                     L+=clipped(energy*vis,limit)/test;
+                 }
+ #endif
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index b7760bfa..d91c683d 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -346,6 +346,15 @@ impl Shadows {
+                 }
+             }
+         }
++        // A traversal-order query cannot assign the transparent depth
++        // of an individual crossing. Keep this case on ordered hits.
++        if ops
++            .iter()
++            .zip(&live)
++            .any(|(op, live)| *live && op[0] == "path" && op[1] == 12)
++        {
++            return None;
++        }
+         // Flags 2 (shadow) and 36 (diffuse reflection) differ in bits 1,
+         // 2 and 5. Ignore unrelated camera tests and dead graph branches.
+         let ray_dependent = ops
+@@ -610,7 +619,9 @@ fn render_inner<'scope>(
+         return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
+     }
+     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
+-    let debug = format!(
++    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
++            let combined_only = live && !ao_pass;
++            let debug = format!(
+         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
+         u8::from(spec.environment.is_some()),
+         u8::from(extended_film)
+@@ -1142,7 +1153,6 @@ fn render_inner<'scope>(
+     } else {
+         None
+     };
+-    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
+     let mapped = shared::frames(
+         d,
+         "NB_FILM_FD",
+@@ -1648,6 +1658,7 @@ fn render_inner<'scope>(
+     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+     report["film_ao"] = json!(ao_pass);
+     report["wave_bands"] = json!(bands);
++    report["combined_only"] = json!(combined_only);
+     report["submission_ms"] = json!(submission_ms);
+     if clean.is_some() {
+         report["denoise_ao"] = json!(clean_ao.is_some());
+@@ -1695,8 +1706,7 @@ mod tests {
+                 let rows = wave_rows(w, h, lanes, expensive);
+                 let budget = if expensive { 1 << 18 } else { 1 << 20 };
+                 assert!(rows * w * lanes <= budget);
+-                let covered = (0..h.div_ceil(rows))
+-                    .flat_map(|band| band * rows..((band + 1) * rows).min(h));
++                let covered = (0..h.div_ceil(rows)).flat_map(|band| band * rows..((band + 1) * rows).min(h));
+                 assert!(covered.eq(0..h));
+             }
+         }

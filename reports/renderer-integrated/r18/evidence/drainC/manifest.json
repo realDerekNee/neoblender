@@ -1,0 +1,13 @@
+{
+  "label": "drainC",
+  "task": "checks18",
+  "owner": "20874",
+  "rc": 0,
+  "files": [
+    [
+      "qa/bounded.log",
+      1716,
+      "afd3afb9f51b8952f10ccd4154cdb125a5ad17794326b0f0492b705dc22bc57a"
+    ]
+  ]
+}

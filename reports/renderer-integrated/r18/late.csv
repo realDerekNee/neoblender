@@ -1,0 +1,11 @@
+name,sha,subject,patch_id,exact_prior
+generic,054c410f8a2c0a3ed2fac0ce2c544004866d6e7f,Exclude optional wavefront code and bindings from the generic Metal library,05f1fce7013ab23db3eea161b5a9c6490e64187a,
+emitter,20bea509086425357f9ca83383fc2b050b9d1f17,Constrain opaque emitter work and validate compact queues on Metal,0ffbc3f8a8235374c0b1c280b2024463f9b4784e,
+speedReport,351158b8f4d2c5d2cbe6d06bf4f657c3fbe19e65,"Report R2 paired timings, R17 safety exclusions and reflection diagnostics",c4c623ff354a78449695b6a2bc007add927bb07a,
+cameraNew,990e65b31580b788bb32dd843b6a194c1f0dd5f2,Reconstruct camera guides with the film and stratify direct environment samples,46d3dc2c52662c67acaf7b4e708b4b7a9a83c886,
+texGuard,df64e10cb189ed8074a3f732399c4f15fb4095e7,Identify texture evaluators missing from the instance compiler without default color substitution,c40e8ec10f126290f8bda5ea32b51646bba48dbf,
+mixedAO,9410b46f4f97750defd6721a1adfc1a6913c289f,"Keep mixed-surface AO, diffusion and guided layer radiance consistent",bc875a0715493ac24e38f2d92ff45c31ba955a9e,
+bands,ec82d9a2f0363805138453e3f5d2b2b847017dcb,Bound wavefront Metal commands by active row and sample budgets,5129385978fb9ebdc15fc1cf23d7c55bf15cddd9,
+noisy,0a2b85db4ea5e20c814b7f17f40434dca7ee99f1,Feed noisy camera guides directly to the high quality OIDN filter,aa46f5ea386e02749b93cc8eafc8db3cc9cd2c52,
+width,3c54175d9b73ae3a99ca7516fa58b17a36420865,Track camera bump footprints across mixed boundaries and specialize opacity and medium evaluation,4e559f52b773b47db72b10a2a02795156600b00f,
+depth,6e4a5f636747995611ff4090fa9751958d3ec0ae,Carry transparent depth into shadow traversal and skip unused AO rays for Combined,3bec0db80d7ed820b76344c8fb53bf7daf382901,

@@ -1,0 +1,36 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/candidate/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/src/bench/integrated/guide_layers.nb",
+    "257",
+    "259",
+    "4",
+    "2",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/tinyC-ag7lydou/api-0-tiled"
+  ],
+  "owner": "23361",
+  "head": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+  "exclusive_preflight": true,
+  "flags": {
+    "MTL_DEBUG_LAYER": 1,
+    "NB_GUIDE_COMPACT": 0,
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_WAVEFRONT": 1,
+    "NB_DEBUG": 1,
+    "NB_ADAPTIVE": 0,
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_OIDN_PREFILTER": "accurate",
+    "SEED": 9181,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_GUIDE_BOUNDED": 1
+  },
+  "program": "dae4fd77d1e233faeab05f6a609af09fb34ea93a093edb14cb8fe5299ba65eab"
+}

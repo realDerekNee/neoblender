@@ -1,0 +1,13 @@
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index 66933c77..1aac8908 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -2372,7 +2372,7 @@ fn init() -> Result<Gpu, String> {
+         }
+         // Nested cost probes apply only to prepared stills. The normal
+         // compiled program contains no diagnostic branches or counters.
+-        if let Some(stage) = stage {
++        if let Some(ref stage) = stage {
+             let flags = match stage.as_str() {
+                 "histogram" => "#define NB_STAGE_HIST 1\n",
+                 "hit" => "#define NB_STAGE_HIT 1\n",

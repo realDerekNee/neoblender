@@ -1,0 +1,78 @@
+{
+  "label": "bandsLong",
+  "task": "synth18",
+  "owner": "16607",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "dd770281f5b21a79ceda14de6c4e0874d2fb37c9ea739d21c296448d31960ee4"
+    ],
+    [
+      "build/request.json",
+      798,
+      "e65dbaa3d9dddd9727e4ad639c511b69489f3a158731178130022b291075c031"
+    ],
+    [
+      "build/run.log",
+      2674,
+      "0bf13480c1e3c03047047317d98488c3f27cd7502464c57d7b2fe63464fddac9"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5357,
+      "f64e457baaab70297ded0e459b1ac4b8d4c223176819e7ec34ed3745257a993a"
+    ],
+    [
+      "global-candidate/request.json",
+      662,
+      "5a42f380ce4b838bc74e88593c919fced1fbb73587cd2957ed5c1645cc71e4f5"
+    ],
+    [
+      "global-candidate/run.log",
+      5433,
+      "f05fbbc649f9dcc4da7d530b65d535bd3526275befbcddda4a53005caae66a23"
+    ],
+    [
+      "global-candidate.json",
+      7286,
+      "46f81e9fcd5843a8e4555b73021e840baa73f685a186a011ed7b13313200bd1d"
+    ],
+    [
+      "global-capture/request.json",
+      1339,
+      "54c7364966292450cc5186d3e1526ab008380f47cbc578020e1c41c43e700084"
+    ],
+    [
+      "global-capture/run.log",
+      1675,
+      "679969e3c1ae297f2dd507b37ebc428fe007baa7794a4e1fcafa45a271b4268a"
+    ],
+    [
+      "global-hard/request.json",
+      657,
+      "240c03118c3a8bc90fc0172c6d5828bea4048148799437908943a6b9d8f8a2a0"
+    ],
+    [
+      "global-hard/run.log",
+      2644,
+      "793eef19bd4e84538bf821d8fd016c2874e5bfdf8dd1f391dce3f2c6b2f8c27d"
+    ],
+    [
+      "global-test.json",
+      11697,
+      "48c5abaaf8a2e4eac692849efebede070c452d7bc794b8e47891075a4357334b"
+    ]
+  ]
+}

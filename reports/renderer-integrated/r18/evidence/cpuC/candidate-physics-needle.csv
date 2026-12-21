@@ -1,0 +1,7 @@
+run,branch,check,value,limit,unit,passed,note
+cpuC-8ogguzjo,candidate-physics,nonfinite,0.0,0,channels,True,
+cpuC-8ogguzjo,candidate-physics,negative,0.0,0,channels,True,
+cpuC-8ogguzjo,candidate-physics,isolated,0.0,0,pixels,True,
+cpuC-8ogguzjo,candidate-physics,tinyvirtual_17431,0.027779423058760244,5,%,True,
+cpuC-8ogguzjo,candidate-physics,tinyvirtual_69061,-0.007906660334955351,5,%,True,
+cpuC-8ogguzjo,candidate-physics,tinyvirtual_91387,0.0678846462146998,5,%,True,

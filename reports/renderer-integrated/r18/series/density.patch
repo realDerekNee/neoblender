@@ -1,0 +1,125 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index d29d2440..b1f4edc1 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -571,9 +571,10 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
+ }
+ #endif
+ 
+-struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
++struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf,ratio;uint mask;bool shadow;};
+ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f){
+     SampledLamp v={};
++    v.ratio=1.f;
+     float total=0;
+     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
+ #if NB_WORLD
+@@ -633,6 +634,10 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
+             v.le*=lamp_range(l,v.dist);
+ #endif
+         }
++#ifdef NB_FLAT_LAMP_MASS
++        // (p/q)*clip(f/p,L) = clip(f/q,L*p/q); never clip f/q at L.
++        if(surface)v.ratio=NB_FLAT_LAMP_MASS*total/(float(count)*a);
++#endif
+         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
+ #if NB_PAIR_VISIBILITY
+         // A competing continuous diffuse draw can hit a finite softbox.
+@@ -657,7 +662,7 @@ inline float lamp_hit_pdf(uint label,float pdf){
+     return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
+ }
+ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
+-                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver){
++                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,bool clamped){
+     float3 radiance=0;
+     if(total<=0.f)return radiance;
+     for(uint i=0;i<count;i++){
+@@ -694,6 +699,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
+         }
+         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
+                     light_importance(l,p,receiver)/(total*area*jac);
++#ifdef NB_FLAT_LAMP_MASS
++        if(clamped)other=NB_FLAT_LAMP_MASS/(float(count)*area*jac);
++#endif
+         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
+         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
+     }
+@@ -1438,7 +1446,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         if(!camera&&previousTotal>0.f){
+             float offset=max(0.f,dot(r.origin-previousP,r.direction));
+             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
+-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver),hitLimit);
++            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver,hitLimit>0.f),hitLimit);
+         }
+         if(h.type==intersection_type::none){
+ #if NB_WORLD
+@@ -1648,8 +1656,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 lamp.total=light.total;
+                 if(maxc(light.le)>0.f){
+                     float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+-                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+-                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),limit);
++                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf*(limit>0.f?light.ratio:1.f),eval.w*(1.f-prob));
++                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),limit*light.ratio);
+                 }
+             }
+             float4 sample_disk=next4(stream,net);
+@@ -1705,7 +1713,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         if(maxc(lamp.le)>0.f){
+             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
+             float3 bsdf=eval.xyz;
+-            float w=pair_balance(lamp.misPdf,eval.w);
++            float directLimit=limit*lamp.ratio;
++            float w=pair_balance(lamp.misPdf*(limit>0.f?lamp.ratio:1.f),eval.w);
+ #if NB_DEFER
+             float2 weights=float2(1.f,0.f);
+ #if NB_PAIR_VISIBILITY
+@@ -1723,8 +1732,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 if(lamp.shadow){
+                     uint slot=index+((queued++)*NB_GROUP+lane)*(batch.w*batch.h);
+                     pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
+-                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),info.transparent,window,weights};
+-                }else L+=clipped(tp*bsdf*lamp.le,limit);
++                        packed_float3(lamp.dir),directLimit,packed_float3(tp*bsdf*lamp.le),info.transparent,window,weights};
++                }else L+=clipped(tp*bsdf*lamp.le,directLimit);
+ #else
+                 // For dim unobstructed contributions, sample visibility
+                 // proportionally and compensate with inverse probability.
+@@ -1736,7 +1745,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
+                     float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium,info.transparent);
+-                    L+=clipped(energy*vis,limit)/test;
++                    L+=clipped(energy*vis,directLimit)/test;
+                 }
+ #endif
+             }
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 62accab3..c51988fb 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -744,6 +744,16 @@ fn render_inner<'scope>(
+ 
+     let inputs = pipeline::Inputs::from_scene(&spec, w, h);
+     let (depth, radius, round) = (inputs.depth, inputs.radius, inputs.round);
++    // For a clamped, non-tree distribution the reference density must also
++    // be used by the inverse MIS leg. Keep masked and volume proposals intact.
++    let flat_nee = !reference && !spec.light_tree && spec.environment.is_none()
++        && !spec.lamps.is_empty() && !shadows.scattering
++        && spec.lamps.iter().all(|l| l[4][3] as u32 & 14 == 14)
++        && (effective[2][0] > 0. || effective[2][1] > 0.);
++    let lamp_mass = if features.emitter { 0.5f32 } else { 1.0f32 };
++    let debug = if flat_nee {
++        format!("{debug}#define NB_FLAT_LAMP_MASS {lamp_mass:.1}f\n")
++    } else { debug };
+     let generator = pipeline::Generator {
+         layer_offset,
+         spp,
+@@ -1662,6 +1672,7 @@ fn render_inner<'scope>(
+     report["film_ao"] = json!(ao_pass);
+     report["wave_bands"] = json!(bands);
+     report["deferred"] = json!(deferred);
++    report["flat_analytic_mass"] = json!(if flat_nee { lamp_mass } else { 0. });
+     report["combined_only"] = json!(combined_only);
+     report["submission_ms"] = json!(submission_ms);
+     if clean.is_some() {

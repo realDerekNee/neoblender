@@ -1,0 +1,78 @@
+{
+  "label": "metalC",
+  "task": "physical18",
+  "owner": "20747",
+  "rc": 0,
+  "files": [
+    [
+      "candidate-physics/data.jsonl",
+      6791,
+      "1ea8cb8e237fac05108df93dfa5de36e6e9600de57adea10a7d0da1b6ee07fff"
+    ],
+    [
+      "candidate-physics/inputs.json",
+      52969,
+      "23512565aa7b414ee7f39491aa96393009a4055a6cc1920370d4b6b29662672c"
+    ],
+    [
+      "candidate-physics/request.json",
+      738,
+      "6ebc1ad3de6590c9dfb382b176d50682571c7d8898acf01c8781df1c9d23c2c9"
+    ],
+    [
+      "candidate-physics/run.log",
+      7008,
+      "e55e4e3c6748569180c2f31d1e31424e0a58fa5a6e8fc60719de010806a5898a"
+    ],
+    [
+      "candidate-physics/settings.json",
+      73,
+      "484f2ad07a318c985f72a24c26458d0a0cee9b67f00cdfb36cd3ac39a134498d"
+    ],
+    [
+      "candidate-physics-common.csv",
+      3541,
+      "f625d6ddbf1a9360926a964f82ef06674fa79544b2d3c3cd715285b68e0ef5a9"
+    ],
+    [
+      "candidate-physics-needle.csv",
+      492,
+      "8dcd81f26e2e64020fbfe5b47ac89c2d9da7993e8d94208d28b198b270fa4498"
+    ],
+    [
+      "candidate-product/data.jsonl",
+      6791,
+      "1ea8cb8e237fac05108df93dfa5de36e6e9600de57adea10a7d0da1b6ee07fff"
+    ],
+    [
+      "candidate-product/inputs.json",
+      52969,
+      "23512565aa7b414ee7f39491aa96393009a4055a6cc1920370d4b6b29662672c"
+    ],
+    [
+      "candidate-product/request.json",
+      705,
+      "0554f4440c744b0951b3112fc441c4cda35c1922bcdd7a6e0614e8902d50c170"
+    ],
+    [
+      "candidate-product/run.log",
+      7008,
+      "55a36a93d1c55368d3eb6651ba9458d57318d698bd04b3932c544807ebc99b52"
+    ],
+    [
+      "candidate-product/settings.json",
+      44,
+      "320855fa398c83b045fbc2bdbc38f0c5b976e1fdd136771e7b2e21f8a300de44"
+    ],
+    [
+      "candidate-product-common.csv",
+      3539,
+      "2d5d6a20eed0fcc67cbb7918df74b0c4828b042eb118c4b134f1708a94df4d67"
+    ],
+    [
+      "candidate-product-needle.csv",
+      492,
+      "16d92dfd7b47481b14ddd50a2b783bd5f3d421455789893ff9cb1566cf33fb59"
+    ]
+  ]
+}

@@ -101,7 +101,7 @@ def cycles():
     c=dict(direct_wall=True,out=str(folder),stem=name,integration_audit=True,capture_linear=True,w=1280,h=720,
            denoiser='OPENIMAGEDENOISE',device='METAL',adaptive=True,mode='still',spp=[cycap],runs=4,dither=0)
     if name=="phone_dark":c["threshold"]=.05
-    cmd=[blender,'-b','--factory-startup','-Y',src,'--python-exit-code','1','-P',root/'.integrate/rr17/src/bench/cycles_gpu_bench.py','--',json.dumps(c)]
+    cmd=[blender,'-b','--factory-startup','-Y',src,'--python-exit-code','1','-P',root/'.integrate/rr18/src/bench/cycles_gpu_bench.py','--',json.dumps(c)]
     q=launch(folder,cmd,dict(CYCLES_METAL_SPECIALIZATION_LEVEL=0,CYCLES_METAL_DISABLE_BINARY_ARCHIVES=1))
     t,=[json.loads(s[11:]) for s in q.stdout.splitlines() if s.startswith('CYCLESJSON ')]
     check(t['transport'],saved)

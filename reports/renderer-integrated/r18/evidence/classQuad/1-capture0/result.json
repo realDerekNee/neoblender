@@ -1,0 +1,196 @@
+{
+  "result": {
+    "stats": {
+      "degenerate": 0,
+      "points": 0,
+      "corners": 1663728,
+      "extra": 453744,
+      "strands": 0,
+      "triangles": 554576,
+      "expanded": 1250784,
+      "placements": 864,
+      "mesh_records": 854,
+      "legacy_containers": 56
+    },
+    "atlas": {
+      "hits": 0,
+      "saved": 0,
+      "written": 260528272,
+      "read": 0.025152458576485515,
+      "pack": 0.2630654191598296,
+      "write": 0.029018998378887773,
+      "pngs": 0
+    },
+    "before_evaluation": false,
+    "restored": null,
+    "started_at": 1191150.151662833,
+    "manifest_ms": null,
+    "geometry_ms": null,
+    "layout_ms": null,
+    "published_ms": null,
+    "parts": {
+      "triangulate_ms": 2.8641317039728165,
+      "write_ms": 13.71720782481134,
+      "tangents_ms": 0.0,
+      "depsgraph": 0.044502042001113296,
+      "bulk_meshes": 252,
+      "bulk_instances": 348,
+      "bulk_triangles": 554576,
+      "borrowed_bytes": 31270748,
+      "copied_bytes": 96,
+      "bulk_read_ms": 24.851127760484815,
+      "bulk_expand_ms": 13.71720782481134,
+      "program": 0.6503700739704072,
+      "place": 0.0021520243026316166
+    },
+    "seconds": 0.9035689169541001,
+    "open_ms": 49.805874936282635,
+    "notes": [],
+    "channel_bindings": [
+      [
+        "Cube.003",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Box21.002",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Box318",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "ChamferBo1",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "ChamferBox",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "kolesa01_k.001",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "kolesa01_k.001",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "kolesa01_k.001",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "kolesa01_k.001",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Line13",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Line14",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Line15",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Line16.001",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Loft01",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Loft02",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Box08.002",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Box20.001",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "ChamferBox01.002",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ],
+      [
+        "Box318",
+        "attr",
+        "Col",
+        "absent",
+        "black"
+      ]
+    ],
+    "external": null
+  },
+  "peak": [
+    840730448,
+    1020251088,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  2028339.\nPages active:                                 867726.\nPages inactive:                               889792.\nPages speculative:                              7374.\nPages throttled:                                   0.\nPages wired down:                             256354.\nPages purgeable:                               15310.\n\"Translation faults\":                    24603799434.\nPages copy-on-write:                      1603556713.\nPages zero filled:                       26566330097.\nPages reactivated:                          35261645.\nPages purged:                               10439368.\nFile-backed pages:                            801983.\nAnonymous pages:                              962909.\nPages stored in compressor:                   199623.\nPages occupied by compressor:                  98080.\nDecompressions:                             15475374.\nCompressions:                              250887537.\nPageins:                                   118149482.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

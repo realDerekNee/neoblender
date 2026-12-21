@@ -1,0 +1,28 @@
+{
+  "label": "monsterC",
+  "task": "bands18",
+  "owner": "17590",
+  "rc": 76,
+  "files": [
+    [
+      "continuous.json",
+      5350,
+      "e767db355bc72f2c81ba1e1690eb011b8b7db2d13dcb70622c75372f59dc5dbb"
+    ],
+    [
+      "cycles1/request.json",
+      1538,
+      "b72d633acbd5e0be3bd9789a83a1620c377a7efa832b8814462fe98f0a4e8442"
+    ],
+    [
+      "cycles1/run.log",
+      5737,
+      "45defb725119a3edc6bc50bc43806e4d9ac2bb1b417ad6bd511429f389a872ac"
+    ],
+    [
+      "input.json",
+      1995,
+      "b48a443c51763abba50c2f85740f7c67b6bcb35f574c219148a8b88c7400ee20"
+    ]
+  ]
+}

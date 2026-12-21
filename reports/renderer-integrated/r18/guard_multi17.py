@@ -2,6 +2,17 @@
 from pathlib import Path
 import atexit,ctypes as ct,os,sys,subprocess as sp,shutil
 
+def retired(pid,authenticated,snapshot):
+    # A live PID without a verified parent/command is never whitelisted.
+    if pid not in authenticated or pid in snapshot:return False
+    try:
+        os.kill(int(pid),0)
+    except ProcessLookupError:
+        return True
+    except (OSError,ValueError):
+        return False
+    return False
+
 def install(api):
     api.quiet.ALLOWED.update({'instanced','physics_probe','volume_frames','volume_ir','production'})
     previous=api.competitors
@@ -24,9 +35,11 @@ def install(api):
         if not footprint:return busy
         data=sp.check_output(['ps','-ax','-o','pid=,ppid=,rss=,comm='],text=True)
         own=set()
+        snapshot=set()
         sizes=[sample(job.pid),0,0]
         for s in data.splitlines():
             pid,parent,rss,command=s.split(None,3)
+            snapshot.add(pid)
             name=Path(command).name
             if name=='MTLCompilerService':
                 sizes[2]+=max(int(rss)*1024,sample(pid))
@@ -39,6 +52,13 @@ def install(api):
         peaks[:]=[max(used,peaks[0]),max(sum(sizes),peaks[1]),max(sizes[1],peaks[2])]
         if peaks[0]>26*2**30 or peaks[1]>27*2**30 or shutil.disk_usage(Path.cwd()).free<650*2**20:
             raise RuntimeError('DISCARD device memory plus RAM staging, or free storage')
-        return [(pid,n) for pid,n in busy if not(n=='instanced' and pid in own)]
+        remaining=[]
+        for pid,n in busy:
+            if n=='instanced' and pid in own:continue
+            if n=='instanced' and retired(pid,seen.values(),snapshot):
+                print('RETIRED_LAYER',pid,file=sys.stderr,flush=True)
+                continue
+            remaining.append((pid,n))
+        return remaining
     if footprint:atexit.register(lambda:print('MEMORY_BYTES',*peaks,file=sys.stderr))
     api.competitors=watch

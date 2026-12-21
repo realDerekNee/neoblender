@@ -1,0 +1,22 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/rawStudio/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/bandsRay-c3x_d_ga/global",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "15895",
+  "head": "6d1b9a1ed538f383548f8147fffd30d52eadff16",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "74fe6a7e8436b1a2c1a7d3d4f476922e30350fcf7ead0b1acb2e3b2c7f0df86e"
+}

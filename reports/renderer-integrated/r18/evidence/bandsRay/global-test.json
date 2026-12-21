@@ -1,0 +1,120 @@
+{
+  "rawStudio": {
+    "trace": {
+      "apple9": true,
+      "archive": {
+        "bytes": 1109360,
+        "entries": [
+          "trace_instanced",
+          "resolve_instanced",
+          "reconstruct_instanced"
+        ],
+        "errors": [],
+        "fallback": false,
+        "ir_ms": 330.39416700000004,
+        "key": "00000001000003ff-2c61dec1da90e9b99ec306f462a8243c",
+        "matched_preview": false,
+        "status": "empty",
+        "total_ms": 1684.5061669999998,
+        "write_ms": 8.188583999999992
+      },
+      "attribute_wait_ms": 0.012667,
+      "bootstrap_ms": 0.0,
+      "border": null,
+      "bvh_ready_ms": 50.820792,
+      "camera_passes": null,
+      "compact": true,
+      "continuations": [],
+      "cycles_directional": true,
+      "device": "Apple M4 Pro",
+      "distance_lights": 0,
+      "effective_controls": [
+        [
+          3.0,
+          4.0,
+          4.0,
+          12.0
+        ],
+        [
+          8.0,
+          0.0,
+          1.0,
+          1.5
+        ],
+        [
+          0.0,
+          10.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "environment": null,
+      "film_ao": false,
+      "geometry_wait_ms": 0.0,
+      "handoff_ms": [
+        2.0582920000000002,
+        1.895083,
+        1.8869589999999998
+      ],
+      "height": 405,
+      "intervals": [
+        [
+          1192134.2828992917,
+          1192134.2832600002
+        ],
+        [
+          1192134.2854800418,
+          1192134.2858103751
+        ]
+      ],
+      "load_ms": 1728.493917,
+      "lobe_slots": 2,
+      "material_queries": true,
+      "max_registers": 8,
+      "metal": 386220032,
+      "metal_rt": true,
+      "ms": [
+        140.447708,
+        124.094583,
+        125.36220800000001
+      ],
+      "pipeline_ready_ms": 1728.416375,
+      "pixel_filter": "BLACKMAN_HARRIS",
+      "prep_ms": 44.417792,
+      "query": true,
+      "replay": null,
+      "resolve_ms": [
+        5.679083755239844,
+        5.728833377361298,
+        5.655499873682857
+      ],
+      "ribbon": false,
+      "sample_group": 4,
+      "scattering": false,
+      "seed": 17431,
+      "setup_ms": 42.611250000000005,
+      "shadow_variants": 0,
+      "shadow_vm": false,
+      "shared_film": false,
+      "shared_filter": true,
+      "specialized_layouts": 2,
+      "spp": 12,
+      "staged": false,
+      "stages": 1,
+      "texture_ms": 0.017166,
+      "timestamps": [],
+      "trace_ms": [
+        122.91862536221743,
+        122.7184166200459,
+        123.51170810870826
+      ],
+      "width": 720
+    },
+    "hashes": [
+      "0c93d7ca8dc0c8625989e850a719e74f199b4e2b52d8794e00e2be4fd3746817",
+      "0c93d7ca8dc0c8625989e850a719e74f199b4e2b52d8794e00e2be4fd3746817",
+      "0c93d7ca8dc0c8625989e850a719e74f199b4e2b52d8794e00e2be4fd3746817"
+    ],
+    "tree": "6d1b9a1ed538f383548f8147fffd30d52eadff16"
+  }
+}

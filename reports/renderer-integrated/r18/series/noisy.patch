@@ -1,0 +1,82 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 53ca38e3..b7760bfa 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1589,22 +1589,20 @@ fn render_inner<'scope>(
+                         })
+                     })
+                     .collect();
+-                let (mut rgb, device) = crate::oidn::denoise_on_profile(
+-                    w as usize,
+-                    h as usize,
+-                    &color,
+-                    aux.as_ref().map(|a| a.0.as_slice()),
+-                    aux.as_ref().map(|a| a.1.as_slice()),
+-                    spp,
+-                    true,
+-                    // The uniform path selects the same high quality network
+-                    // but passes unfiltered auxiliaries as noisy inputs. The
+-                    // original accurate path separately filters each guide.
+-                    !noisy_guides,
+-                )
+-                .ok_or("failed to denoise film pass")?;
++                let (mut rgb, device) = if noisy_guides {
++                            let (albedo, normal) = aux.as_ref().ok_or("missing noisy camera guides")?;
++                            crate::oidn::denoise_camera_film(w as usize, h as usize, &color, albedo, normal)
++                        } else {
++                            crate::oidn::denoise_on_profile(
++                                w as usize, h as usize, &color,
++                                aux.as_ref().map(|a| a.0.as_slice()),
++                                aux.as_ref().map(|a| a.1.as_slice()),
++                                spp, true, true,
++                            )
++                        }
++                        .ok_or("failed to denoise film pass")?;
+                 if offset == 0 && with_guides && extended_film {
+-                            guides::match_radiance(&color, &mut rgb)?;
++                    guides::match_radiance(&color, &mut rgb)?;
+                         }
+                         if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                     return Err("invalid Metal OIDN output".into());
+@@ -1658,6 +1656,9 @@ fn render_inner<'scope>(
+         report["denoise_guides"] = json!(with_guides);
+         report["noisy_guides"] = json!(noisy_guides);
+         report["reconstructed_guides"] = json!(filtered_guides.is_some());
++        if with_guides && noisy_guides {
++            report["guide_filter"] = json!("oidn_high_noisy_aux");
++        }
+     }
+     report["pixel_filter"] = json!(spec.pixel_filter);
+     report["environment"] = json!(spec.environment);
+diff --git a/crates/neoblender-render/src/oidn.rs b/crates/neoblender-render/src/oidn.rs
+index 53d81def..941c4680 100644
+--- a/crates/neoblender-render/src/oidn.rs
++++ b/crates/neoblender-render/src/oidn.rs
+@@ -855,6 +855,27 @@ pub fn denoise_on(
+     denoise_on_profile(w, h, color, albedo, normal, spp, gpu_ok, false)
+ }
+ 
++/// A resident instance film supplies two fresh, noisy camera guides on
++/// each frame. Use the high-quality RT network's noisy-auxiliary path
++/// directly, without two separate auxiliary prefilters or a device change.
++#[cfg(feature = "huge-scenes")]
++pub(crate) fn denoise_camera_film(
++    w: usize,
++    h: usize,
++    color: &[[f32; 3]],
++    albedo: &[[f32; 3]],
++    normal: &[[f32; 3]],
++) -> Option<(Vec<[f32; 3]>, &'static str)> {
++    let n = w.checked_mul(h)?;
++    if n == 0 || color.len() != n || albedo.len() != n || normal.len() != n {
++        return None;
++    }
++    let mut d = device()?.lock().ok()?;
++    let key = (w, h, 6, Guides::Noisy, true, true, None);
++    let rgb = unsafe { run(&mut d, false, key, color, Some(albedo), Some(normal)) }?;
++    Some((rgb, d.kind))
++}
++
+ /// Select the high-quality clean-guide network for difficult specular stills, without changing process environment.
+ #[allow(clippy::too_many_arguments)]
+ pub fn denoise_on_profile(

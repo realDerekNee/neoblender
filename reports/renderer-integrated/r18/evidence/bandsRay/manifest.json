@@ -1,0 +1,73 @@
+{
+  "label": "bandsRay",
+  "task": "synth18",
+  "owner": "15895",
+  "rc": 1,
+  "files": [
+    [
+      "buffers.csv",
+      282,
+      "e461d42635d493e8a2985eba39753daf7f83beb54a22e2bac8cffc27ebbd88f9"
+    ],
+    [
+      "build/request.json",
+      796,
+      "43099d03697ef5875733315fbe8036a5f7d9abfa796de1c0967670c305c155d5"
+    ],
+    [
+      "build/run.log",
+      2665,
+      "a1cf338b65b488b29b2c67988615ea88d3a1db00a4084c4e097e2a2064eef7b3"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5356,
+      "f92ce20f9c70a5ba0fc7e47e0fc94fdc049dc747108973ce2deed6ac4467d742"
+    ],
+    [
+      "global-candidate/request.json",
+      661,
+      "477b02321f47ea652adc6e643bb4577271c5e6e38745aa8f301ef4a77ef40e68"
+    ],
+    [
+      "global-candidate/run.log",
+      5470,
+      "443c9a9243e85753ab2b370da364fdeb6afe9acb3b1281b0a6e88710776ae1bb"
+    ],
+    [
+      "global-capture/request.json",
+      1337,
+      "42e9be8f4deae5cc96e547555f459ffc9c464b340ca039dca50112b290f915bb"
+    ],
+    [
+      "global-capture/run.log",
+      1687,
+      "e2964583e4f9677138f40d248d684be4a80c9977856eebbca062737a6677415f"
+    ],
+    [
+      "global-rawStudio/request.json",
+      661,
+      "5edaff0ccb64fb77545b6b71a9ff1e8692f2711bed7edbcb69706f5ee1664582"
+    ],
+    [
+      "global-rawStudio/run.log",
+      2037,
+      "7b33cc2feadfc2a45c6f6c566b1edc84f9ac4c0a389d0ae044c5e1e0e42b3995"
+    ],
+    [
+      "global-test.json",
+      2843,
+      "fe35a785fa517710df7daca9889171efb368756c1f0a15f3d4df23f469e56391"
+    ]
+  ]
+}

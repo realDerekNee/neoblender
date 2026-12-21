@@ -1,0 +1,65 @@
+{
+  "source": {
+    "source": "junk-shop/x/junkshop/main.blend",
+    "sha256": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+    "size": 403887400
+  },
+  "scene": "junk",
+  "owner": "7477",
+  "tree": "fa6b4c1f8c5232d92a9a0b7e3c15045018fb8196",
+  "binary": "650880c90ce2d99e715b541174aca3f62f330c238ca409e1277187fed27ffcce",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  2042930.\nPages active:                                 868379.\nPages inactive:                               873743.\nPages speculative:                              8055.\nPages throttled:                                   0.\nPages wired down:                             256478.\nPages purgeable:                               12511.\n\"Translation faults\":                    24606213460.\nPages copy-on-write:                      1603647092.\nPages zero filled:                       26569397749.\nPages reactivated:                          35262253.\nPages purged:                               10439781.\nFile-backed pages:                            786896.\nAnonymous pages:                              963281.\nPages stored in compressor:                   199623.\nPages occupied by compressor:                  98080.\nDecompressions:                             15475429.\nCompressions:                              250887537.\nPageins:                                   118160003.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "quadratic",
+  "order": 1,
+  "cy_raw": "02d15a9e9b3f9e7e3d7cf9b1318d758515cea3621f8fa9de744ac961d1e8a3c7",
+  "neo_raw": "010840bfea712cac3baa3824990539b22ca4135d646da07c9fc4dbd574d7d343",
+  "reference": "ea62de2fa2557c37b319569b4aa6ef963b7631ab18ea27a6fb2f2b9d2c3261fd",
+  "seed": 17431,
+  "cap": 12,
+  "budgets": {
+    "Completo": 12
+  },
+  "neo": {
+    "noise_pct": 22.596118731963884,
+    "nrmse_pct": 22.599793576727283,
+    "bias_pct": -0.9080622824107171,
+    "rgb_pct": [
+      -0.930939578017348,
+      -0.8545519808826624,
+      -0.9335187039697573
+    ],
+    "worst_pct": 0.9335187039697573,
+    "negative": 0,
+    "psnr": 31.949348519106806
+  },
+  "cycles": {
+    "noise_pct": 30.563518704668425,
+    "nrmse_pct": 30.56351902180003,
+    "bias_pct": 0.009669820910709328,
+    "rgb_pct": [
+      0.008472205524653064,
+      0.00667084779841989,
+      0.014856869475648135
+    ],
+    "worst_pct": 0.014856869475648135,
+    "negative": 0,
+    "psnr": 29.32737083532077
+  },
+  "ms": [
+    2715.87900002487,
+    2463.3005410432816,
+    2456.7798341158777
+  ],
+  "cy_ms": [
+    6950.6327919662,
+    3117.9940830916166,
+    3123.7591251265258
+  ],
+  "warm": 2460.0401875795797,
+  "cy_warm": 3120.876604109071,
+  "quality": true
+}

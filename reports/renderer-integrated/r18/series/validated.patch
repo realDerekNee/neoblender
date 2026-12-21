@@ -1,0 +1,17 @@
+diff --git a/bench/huge/bridge/node_graph.py b/bench/huge/bridge/node_graph.py
+index 04e19a34..b73480f4 100644
+--- a/bench/huge/bridge/node_graph.py
++++ b/bench/huge/bridge/node_graph.py
+@@ -589,9 +589,10 @@ class Compiler:
+             # In 5.3 the 1D node exposes only W, with no Vector socket.
+             return self.emit("white", [get("W")], 2 + int(out.name == "Color"))
+         if t == "TEX_SKY" and self.instanced:
++            require(getattr(n, "sky_type", None) == "HOSEK_WILKIE"
++                    and n.inputs.get("Vector") is not None and n.inputs["Vector"].is_linked,
++                    "TEX_SKY requires a dedicated texture evaluator for this model or coordinate")
+             from sky_coefficients import coefficients
+-            require(n.sky_type == "HOSEK_WILKIE", "unsupported analytical sky model")
+-            require(n.inputs["Vector"].is_linked, "unbound sky vector")
+             rows = coefficients(n.sun_direction, n.turbidity, n.ground_albedo)
+             return self.emit("sky_xyz", [get("Vector")], rows=rows)
+         if t.startswith("TEX_"):

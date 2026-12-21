@@ -1,0 +1,54 @@
+diff --git a/bench/huge/instanced.py b/bench/huge/instanced.py
+index 5bbeec28..a93ec3cf 100644
+--- a/bench/huge/instanced.py
++++ b/bench/huge/instanced.py
+@@ -727,7 +727,7 @@ def flush():
+ 
+ 
+ def active_ranges():
+-    return lamp_ranges if any(row[1] for row in lamp_ranges) else []
++    return lamp_ranges if any(row[1] or row[0] < 0. for row in lamp_ranges) else []
+ 
+ 
+ def lamp(o, m):
+@@ -740,9 +740,21 @@ def lamp(o, m):
+         raise ValueError("unsupported distance light shape")
+     rgb = np.array(light.color) * light.energy * 2**light.exposure
+     if em:
+-        if em.type != "EMISSION" or em.inputs[1].is_linked:
+-            raise ValueError("linked light " + o.name)
+-        rgb *= np.array(color(em.inputs[0])) * em.inputs[1].default_value
++        if em.type != "EMISSION" or em.mute:
++            raise ValueError("unsupported light " + o.name)
++        socket = em.inputs[1]
++        strength = socket.default_value
++        if socket.is_linked:
++            source = socket.links[0].from_socket
++            law = source.node
++            if (law.type != "LIGHT_FALLOFF" or law.mute or source.name != "Quadratic"
++                    or profile[1] or any(law.inputs[k].is_linked for k in ("Strength", "Smooth"))):
++                raise ValueError("unsupported light strength " + o.name)
++            # Native point/area sampling already includes inverse square.
++            # Zero slope reserves the offset for the negative softening term.
++            strength = law.inputs["Strength"].default_value
++            profile[0] = -max(0.0, law.inputs["Smooth"].default_value)
++        rgb *= np.array(color(em.inputs[0])) * strength
+     k = ["AREA", "POINT", "SUN", "SPOT"].index(light.type)
+     axis = m.col[0].xyz
+     other = m.col[1].xyz
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index bc4255f0..d29d2440 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -19,7 +19,10 @@ struct LampData{
+ // The same profile applies to a sampled point and to a BSDF light hit.
+ inline float lamp_range(constant LampData &l,float distance){
+     float4 m=l.range;
+-    if(m.y==0.f)return 1.f;
++    if(m.y==0.f){
++        float d2=distance*distance;
++        return m.x<0.f?d2/(d2-m.x):1.f;
++    }
+     float t=saturate((distance-m.x)*m.y);
+     float f=t*t*t*(t*(6.f*t-15.f)+10.f);
+     return saturate(mix(m.z,m.w,f));

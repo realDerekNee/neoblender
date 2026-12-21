@@ -1,0 +1,356 @@
+diff --git a/bench/integrated/check_instance_queries.py b/bench/integrated/check_instance_queries.py
+index 55b0884a..a2a3f913 100644
+--- a/bench/integrated/check_instance_queries.py
++++ b/bench/integrated/check_instance_queries.py
+@@ -38,7 +38,8 @@ def check(folder, blender, baseline=None):
+ 
+     run("build", command + ["-P", BENCH / "integrated/instance_query_fixture.py", "--", inputs])
+     results, films = {}, {}
+-    for name in ("global", "local", "narrow", "paired", "alpha"):
++    mixed = ("toward", "away", "short", "wide")
++    for name in ("global", "local", "narrow", "paired", "alpha", *mixed):
+         out = folder / name
+         out.mkdir()
+         cfg = dict(scene=name, blend=str(inputs / f"{name}.blend"), height=HEIGHT, out=str(out),
+@@ -53,7 +54,7 @@ def check(folder, blender, baseline=None):
+             data, = run(name + "-" + tag, [binary, out, str(SPP), "17431", "1", tag])
+             if not (data["metal_rt"] and data["spp"] == SPP and data["seed"] == 17431):
+                 raise ValueError("invalid query test configuration")
+-            if name != "alpha" and not data["material_queries"]:
++            if name not in (*mixed, "alpha") and not data["material_queries"]:
+                 raise ValueError("missing instance material queries")
+             raw = np.fromfile(out / f"{tag}-0.film", "<f4").reshape(HEIGHT, WIDTH, -1) / SPP
+             if not np.isfinite(raw).all() or raw[:, :, :3].max() <= 0:
+@@ -61,17 +62,22 @@ def check(folder, blender, baseline=None):
+             return raw
+ 
+         pixels = trace(CURRENT, "current")
+-        films[name] = pixels[:, :, :3]
++        films[name] = pixels[:, :, 8:11] if name in ("toward", "away") else pixels[:, :, :3]
+         row = dict(sha256=hashlib.sha256(pixels).hexdigest(), stats=capture["stats"])
+         results[name] = row
+         if name == "alpha":
+             checks = pixels[8:-8, 8:-8][:, :, [0, 3, 4, 8, 9, 10]]
+             np.testing.assert_allclose(checks, 0.25, atol=2e-5)
+             row["max_coverage_error"] = float(abs(checks - 0.25).max())
+-        elif baseline:
++        elif baseline and name not in mixed:
+             old = trace(baseline, "baseline")
+             row["max_change"] = float(abs(old - pixels).max())
+             np.testing.assert_allclose(pixels, old, rtol=1e-5, atol=2e-5)
++    for x, y in (("toward", "away"), ("short", "wide")):
++        if np.ptp(films[x]) <= 0:
++            raise ValueError(f"empty signal for {x}")
++        np.testing.assert_allclose(films[x], films[y], rtol=1e-5, atol=2e-5)
++        results[x + "-" + y] = float(abs(films[x] - films[y]).max())
+     for x, y in (("global", "local"), ("local", "narrow"), ("global", "paired")):
+         delta = float(abs(films[x] - films[y]).mean())
+         if delta < 1e-5:
+diff --git a/bench/integrated/instance_query_fixture.py b/bench/integrated/instance_query_fixture.py
+index 0b35ee97..ece44541 100644
+--- a/bench/integrated/instance_query_fixture.py
++++ b/bench/integrated/instance_query_fixture.py
+@@ -117,7 +117,57 @@ def create_alpha(folder):
+         raise RuntimeError(str(dest))
+ 
+ 
++def create_mixed(folder):
++    """AO must ignore specular bump. Black diffusion must not move another leaf."""
++    bpy.ops.wm.read_factory_settings(use_empty=True)
++    scene = bpy.context.scene
++    scene.render.engine = "CYCLES"
++    scene.render.film_transparent = True
++    scene.render.resolution_x, scene.render.resolution_y = 320, 180
++    scene.render.resolution_percentage = 100
++    scene.cycles.max_bounces = 3
++    scene.world = bpy.data.worlds.new("World")
++    scene.world.color = (0.2, 0.2, 0.2)
++    bpy.ops.object.camera_add(location=(0, 0, 5))
++    scene.camera = bpy.context.object
++    bpy.ops.mesh.primitive_plane_add(size=20)
++    mat = bpy.data.materials.new("Mixed")
++    mat.use_nodes = True
++    bpy.context.object.data.materials.append(mat)
++    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(1, 0, 0.5))
++    wall = bpy.data.materials.new("Wall")
++    wall.use_nodes = True
++    bpy.context.object.data.materials.append(wall)
++    tree = mat.node_tree
++    diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
++    add = tree.nodes.new("ShaderNodeAddShader")
++    tree.links.new(diffuse.outputs[0], add.inputs[0])
++    tree.links.new(add.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
++    glossy = tree.nodes.new("ShaderNodeBsdfAnisotropic")
++    normal = tree.nodes.new("ShaderNodeCombineXYZ")
++    normal.inputs["Z"].default_value = 0.25
++    tree.links.new(normal.outputs[0], glossy.inputs["Normal"])
++    tree.links.new(glossy.outputs[0], add.inputs[1])
++
++    def save(name):
++        dest = folder / (name + ".blend")
++        if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
++            raise RuntimeError(str(dest))
++
++    for name, direction in (("toward", 1.0), ("away", -1.0)):
++        normal.inputs["X"].default_value = direction
++        save(name)
++    sss = tree.nodes.new("ShaderNodeSubsurfaceScattering")
++    sss.falloff = "RANDOM_WALK"
++    sss.inputs["Color"].default_value = (0, 0, 0, 1)
++    tree.links.new(sss.outputs[0], add.inputs[1])
++    for name, scale in (("short", 0.001), ("wide", 4.0)):
++        sss.inputs["Scale"].default_value = scale
++        save(name)
++
++
+ if __name__ == "__main__":
+     path = Path(sys.argv[-1]).resolve()
+     create(path)
+     create_alpha(path)
++    create_mixed(path)
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index a3a17e2a..5518329e 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1545,10 +1545,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+         float3 wi=q.wi,base=0,profile=0;
+         float rough=0,ior=1;
++        uint scatter_lobe=MAX_LOBES;
+         Aov guides={};float4 scatter=0;
+         float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
+         uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
+-        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,guides,base,rough,ior,n,scatter,profile,info);
++        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,scatter_lobe,guides,base,rough,ior,n,scatter,profile,info);
+         if(camera){
+             emission+=tp*cl.emission;
+             float3 opacity=saturate(1.f-tr.xyz);
+@@ -1570,7 +1571,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                     Lobe l=cl.lobes[i];
+                     if(l.kind==K_DIFFUSE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN ||
+                        (l.kind==K_TOON && l.spec.x==0.f))
+-                        diffuseN+=abs(avg3(l.weight))*l.n;
++                        diffuseN+=abs(avg3(l.weight))*l.n*(i==scatter_lobe?1.f-saturate(scatter.w):1.f);
+                 }
+                 float3 aoN=is_zero(diffuseN)?q.n:normalize(diffuseN);
+                 float2 u=next4(stream,net).xy;
+@@ -1606,52 +1607,49 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         SampledLamp lamp={};
+         bool lit_entry=false;
+         bool entrySpatialMis=false;
+-        if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
+-            for(uint j=0;j<cl.n;j++){
+-                Lobe l=cl.lobes[j];
+-                if(l.kind!=K_DIFFUSE)continue;
+-                float amount=saturate(scatter.w);
+-                // Burley samples one of the active RGB profiles. Account
+-                // for that channel count in selection only. Throughput on
+-                // both branches still divides by the actual probability.
+-                float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
+-                float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
+-                cl.sw_sum-=l.sw*amount;
+-                cl.lobes[j].weight*=1.f-amount;
+-                cl.lobes[j].sw*=1.f-amount;
+-                if(cl.sw_sum>1.e-7f){
+-                    receiver=encode_receiver(n);
++        if(scatter_lobe<cl.n && scatter.w>0.f && maxc(scatter.xyz)>1.e-6f && info.depth.y==0u){
++            uint j=scatter_lobe;
++            Lobe l=cl.lobes[j];
++            float amount=saturate(scatter.w);
++            // Burley samples one of the active RGB profiles. Account
++            // for that channel count in selection only. Throughput on
++            // both branches still divides by the actual probability.
++            float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
++            float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
++            cl.sw_sum-=l.sw*amount;
++            cl.lobes[j].weight*=1.f-amount;
++            cl.lobes[j].sw*=1.f-amount;
++            if(cl.sw_sum>1.e-7f){
++                receiver=encode_receiver(n);
+ #ifdef NB_MASKED_LIGHT_PDF
+-                    // Full diffusion removes this diffuse lobe from the entry.
+-                    // A sole remaining lobe has one visibility class.
+-                    entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
+-#endif
+-                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
+-                    lamp.total=light.total;
+-                    if(maxc(light.le)>0.f){
+-                        float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+-                        float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+-                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
+-                    }
++                // Full diffusion removes this diffuse lobe from the entry.
++                // A sole remaining lobe has one visibility class.
++                entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
++#endif
++                SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
++                lamp.total=light.total;
++                if(maxc(light.le)>0.f){
++                    float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
++                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
++                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
+                 }
+-                float4 sample_disk=next4(stream,net);
+-                if(sample_disk.w<prob){
+-                    if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
+-                    tp*=l.weight*(amount/max(1.e-7f,prob));
+-                    // The projected exit shares the surface Fresnel response.
+-                    // Its return albedo accounts for both legs in the medium.
+-                    for(uint k=0;k<cl.n;k++){
+-                        if(cl.lobes[k].kind==K_SPEC)
+-                            cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
+-                    }
+-                    cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
+-                    cl.smooth_ref=float4(0); // New normal after a subsurface exit.
+-                    cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
+-                }else{
+-                    surface_prob=1.f-prob;lit_entry=true;
+-                    tp/=max(1.f-prob,1.e-8f);
++            }
++            float4 sample_disk=next4(stream,net);
++            if(sample_disk.w<prob){
++                if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
++                tp*=l.weight*(amount/max(1.e-7f,prob));
++                // The projected exit shares the surface Fresnel response.
++                // Its return albedo accounts for both legs in the medium.
++                for(uint k=0;k<cl.n;k++){
++                    if(cl.lobes[k].kind==K_SPEC)
++                        cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
+                 }
+-                break;
++                cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
++                cl.smooth_ref=float4(0); // New normal after a subsurface exit.
++                cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
++            }else{
++                surface_prob=1.f-prob;lit_entry=true;
++                tp/=max(1.f-prob,1.e-8f);
+             }
+         }
+         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index cedd4f03..2fff47ff 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1558,7 +1558,7 @@ fn render_inner<'scope>(
+                         })
+                     })
+                     .collect();
+-                let (rgb, device) = crate::oidn::denoise_on_profile(
++                let (mut rgb, device) = crate::oidn::denoise_on_profile(
+                     w as usize,
+                     h as usize,
+                     &color,
+@@ -1572,7 +1572,10 @@ fn render_inner<'scope>(
+                     !noisy_guides,
+                 )
+                 .ok_or("failed to denoise film pass")?;
+-                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
++                if offset == 0 && with_guides && extended_film {
++                            guides::match_radiance(&color, &mut rgb)?;
++                        }
++                        if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                     return Err("invalid Metal OIDN output".into());
+                 }
+                 // Each unlinked mapping is exactly one RGB frame. Its consumer
+diff --git a/crates/neoblender-render/src/huge/instanced/guides.rs b/crates/neoblender-render/src/huge/instanced/guides.rs
+index e195e904..8ea6b51c 100644
+--- a/crates/neoblender-render/src/huge/instanced/guides.rs
++++ b/crates/neoblender-render/src/huge/instanced/guides.rs
+@@ -33,9 +33,51 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
+     Ok((albedo, normal))
+ }
+ 
++/// Keep a filtered beauty layer on the same linear scale as the raw passes
++/// it will be composited with. Estimate each gain from this frame alone,
++/// before curves or glare. Leave the raw film and guide planes untouched.
++pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result<()> {
++    if raw.len() != clean.len() || raw.is_empty() {
++        return Err("invalid color planes".into());
++    }
++    let mut source = [0.; 3];
++    let mut filtered = [0.; 3];
++    for (a, b) in raw.iter().zip(clean.iter()) {
++        for c in 0..3 {
++            source[c] += f64::from(a[c]);
++            filtered[c] += f64::from(b[c]);
++        }
++    }
++    let mut scale = [1.; 3];
++    for c in 0..3 {
++        if !source[c].is_finite() || !filtered[c].is_finite() {
++            return Err("non-finite layer energy".into());
++        }
++        if source[c] >= 0. && filtered[c] > 0. {
++            scale[c] = (source[c] / filtered[c]) as f32;
++        }
++    }
++    for v in clean {
++        for c in 0..3 {
++            v[c] *= scale[c];
++        }
++    }
++    Ok(())
++}
++
+ #[cfg(test)]
+ mod tests {
+-    use super::fold;
++    use super::{fold, match_radiance};
++
++    #[test]
++    fn filtered_layer_preserves_channel_sums_and_spatial_ratios() {
++        let raw = [[0., 2., 0.], [4., 1., 0.]];
++        let mut clean = [[0.5, 2., 0.], [1.5, 4., 0.]];
++        match_radiance(&raw, &mut clean).unwrap();
++        assert_eq!(clean, [[1., 1., 0.], [3., 2., 0.]]);
++        assert!(match_radiance(&raw, &mut clean[..1]).is_err());
++        assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1]).is_err());
++    }
+ 
+     #[test]
+     fn camera_lanes_sum_in_order_and_normalize_once() {
+diff --git a/crates/neoblender-render/src/material_nodes.metal b/crates/neoblender-render/src/material_nodes.metal
+index ab434138..a5df8f06 100644
+--- a/crates/neoblender-render/src/material_nodes.metal
++++ b/crates/neoblender-render/src/material_nodes.metal
+@@ -1077,6 +1077,7 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
+ #ifdef NB_INSTANCED
+ __attribute__((always_inline)) inline Closure node_surface(uint caustics, thread const Ctx &ctx, thread const NodePoint &q, device const float4 *g,
+                             device const float4 *leaf, thread const float4 *reg, float3 wi,float blur,bool want,
++                            thread uint &scatter_lobe,
+ #else
+ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
+ #endif
+@@ -1174,10 +1175,12 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
+         float3 medium = NODE_RGB(27);
+         float4 volume = NODE_REF(26);
+         bool thin = !NB_COMPACT && medium.x == 4.f;
++#ifndef NB_INSTANCED
+         if (medium.x > 0.f && !thin) {
+             scatter = volume;
+             profile = medium;
+         }
++#endif
+         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
+         cn = ensure_valid_specular_reflection(q.ng, wi, cn);
+         if (!NB_COMPACT && NODE_F(13) > WEIGHT_CUTOFF) {
+@@ -1319,7 +1322,19 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
+             dw -= tw;
+             node_push(cl, aov, want, K_TRANSLUCENT, n, tw, tw, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+         }
++#ifdef NB_INSTANCED
++        // The projected diffusion profile belongs to this leaf. A Mix
++        // may have emitted an unrelated diffuse closure before it.
++        uint slot = cl.n;
++#endif
+         node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, saturate(NODE_F(25)), cb, 0.f, 0.f, -1.f);
++#ifdef NB_INSTANCED
++        if (medium.x > 0.f && !thin && cl.n > slot) {
++            scatter_lobe = slot;
++            scatter = volume;
++            profile = medium;
++        }
++#endif
+     }
+     return cl;
+ }

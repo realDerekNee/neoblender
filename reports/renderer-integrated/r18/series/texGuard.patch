@@ -1,0 +1,31 @@
+diff --git a/bench/huge/bridge/node_graph.py b/bench/huge/bridge/node_graph.py
+index cf0483fe..a1f513a9 100644
+--- a/bench/huge/bridge/node_graph.py
++++ b/bench/huge/bridge/node_graph.py
+@@ -609,6 +609,10 @@ class Compiler:
+             if t == "TEX_WHITE_NOISE":
+                 require(n.noise_dimensions == "3D", "white noise dimension")
+                 return self.emit("white", [uv], color)
++            # A sky texture, for example, needs a directional evaluation.
++            # Keep the node type in the rejection and do not substitute its
++            # default socket color through the compatibility exporter.
++            require(n.inputs.get("Scale") is not None, f"{t} requires a dedicated texture evaluator")
+             scale = get("Scale")
+             if t == "TEX_CHECKER":
+                 return self.emit("checker", [uv, scale, get(1), get(2)], color)
+diff --git a/bench/huge/test_r8_surface.py b/bench/huge/test_r8_surface.py
+index fbffcd1c..ecb47f64 100644
+--- a/bench/huge/test_r8_surface.py
++++ b/bench/huge/test_r8_surface.py
+@@ -56,6 +56,11 @@ class TestSurface(unittest.TestCase):
+         self.assertEqual(ops[narrow], ["channel_data", 5, [], [(0.1, 0, 0, 0)]])
+         self.assertEqual(ops[wide], ["channel_data", 5, [], [(0.5, 0, 0, 0)]])
+ 
++    def test_sky_material_rejects_missing_evaluator_before_scale_lookup(self):
++        sky = Box(type="TEX_SKY", mute=False, inputs={"Vector": Box(is_linked=False)})
++        with self.assertRaisesRegex(Unsupported, "^TEX_SKY requires a dedicated texture evaluator"):
++            self.surface().output(Box(node=sky, name="Color"), 0)
++
+     def test_nested_bump_translates_height_samples_before_texture_evaluation(self):
+         c = self.surface()
+         def value(v):
