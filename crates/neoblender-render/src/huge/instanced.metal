@@ -930,7 +930,14 @@ struct Continuation {
     packed_float3 previous; float pdf;
     packed_float3 glow; float total;
     packed_float3 emission; uint group;
-    packed_float3 ao; uint scatters;
+    packed_float3 ao;
+#if NB_SCATTERING
+    uint scatters;
+#else
+    // A surface-only queue has no volume count. Carry the inverse
+    // continuation probability in its place without growing the record.
+    float rouletteScale;
+#endif
     // Visibility is six bits. Carry the previous proposal in bit six
     // across regrouping. The high byte carries the receiver lobe class.
     float2 window; uint mask,step;
@@ -1209,7 +1216,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
         previousSpatialMis=(task.mask&64u)!=0u;
         info.flags=task.flags&255u;receiver=(task.flags>>8u)|(task.mask&0xff000000u);info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
+#if NB_SCATTERING
         scatters=task.scatters;
+#else
+        rouletteScale=task.rouletteScale;
+#endif
     }
 #endif
 #if NB_CAMERA_PASSES
@@ -1269,7 +1280,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         dest=simd_broadcast_first(dest)+offset;
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
-            packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),scatters,
+            packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),
+#if NB_SCATTERING
+            scatters,
+#else
+            rouletteScale,
+#endif
             window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
@@ -1598,6 +1614,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             tp/=chance;
             rouletteScale/=chance;
         }
+#elif NB_WAVE && !NB_SCATTERING
+        // A sole weak glossy lobe can spend most of the work on
+        // continuations carrying very little energy. Sample only after
+        // evaluating emission, the direct estimator and the full BSDF.
+        // Keep at least one in four, and preserve both clamp thresholds
+        // at every later hit, including after continuation reordering.
+        if(info.depth.x==1u && cl.n==1u && mask==4u && maxc(tp)<.0625f){
+            float chance=max(.25f,16.f*maxc(tp));
+            if(to_unit(hash_u32(seed^0xa511e9b3u))>=chance)break;
+            tp/=chance;
+            rouletteScale/=chance;
+        }
 #elif NB_WAVE && NB_SCATTERING
         // These queues do not carry an additional clamp scale. Use the
         // earlier test only when the project has no indirect limit.
@@ -1608,7 +1636,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
 #endif
         if(info.depth.x>3u && info.depth.x<=uint(cam[6].x) && all(info.depth.yzw<=uint3(cam[6].yzw))){
+#if NB_WAVE && !NB_SCATTERING
+            float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
+#else
             float survive=min(1.f,sqrt(maxc(tp)));
+#endif
             if(random_f(seed)>=survive)break;
             tp/=survive;
         }
