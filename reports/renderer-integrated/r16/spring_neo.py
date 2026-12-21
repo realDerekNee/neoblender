@@ -7,7 +7,7 @@ from production14 import route
 from scene_profile import require_saved
 import tempfile
 label,_,key,*names=sys.argv[1:]
-assert key=='spring'  # Neo-only diagnosis, never a second Cycles attempt
+assert (key,label)==('spring','springBuffer')  # Neo-only diagnosis, never a second Cycles attempt
 start(label)
 assert os.path.ismount(w/'ram-input') and sp.check_output(['sysctl','-n','hw.memsize']).strip()==b'68719476736'
 def select(name,mode):
@@ -124,10 +124,20 @@ def main():
         return q
     if names:
         mode,info=route(l,src,base)
-        q=l.read(r/'spring/ref/result.json')['result']
+        resident=r.parent/'r14/final2/final'
+        old=resident/'huge/spring'
+        proof=l.read(resident/'lease-spring.json')
+        assert proof['exclusive'] and proof['scene']=='spring'
+        text=(old/'ref/run.log').read_text()
+        assert ' end '+proof['owner']+' 0' in text and not any(k in text for k in ['DISCARD','Metal retry','CPU fallback','kIOGPU'])
+        q=l.read(old/'ref/result.json')['result']
+        assert q['version']=='02f0899d78e3' and q['transport']==l.read(r/'spring/ref/result.json')['result']['transport']
+        assert l.read(old/'input.json')['source']['sha256']==l.digest(src)==entry['sha256']
+        assert [(a['seed'],a['spp']) for a in q['rows']]==[(233,256),(9941,256)]
+        l.write(dict(reference=str(old/'ref'),owner=proof['owner'],source=l.digest(src),untimed_only=True),base/'shared-reference.json')
         assert entry==l.read(r/'spring/input.json')['source'] and q['transport']['backend']=='GPU'
         for row in q['rows']:
-            assert row['rgb_sha256']==l.digest(r/'spring/ref'/f"256-{row['seed']}.rgb")
+            assert row['rgb_sha256']==l.digest(old/'ref'/f"256-{row['seed']}.rgb")
         st=q['transport']
         assert all(info[k]==st[k] for k in ('compositor','camera','frame'))
         w,h=st['res']
@@ -144,7 +154,7 @@ def main():
             a=np.fromfile(f,dtype='<f4').reshape(shape)
             assert np.isfinite(a).all()
             return a.astype(float)
-        a,b=[rgb(r/'spring/ref'/f'256-{seed}.rgb') for seed in (233,9941)]
+        a,b=[rgb(old/'ref'/f'256-{seed}.rgb') for seed in (233,9941)]
         assert not np.array_equal(a,b)
         ref=(a+b)/2
         control=None
@@ -229,6 +239,12 @@ def main():
         first=trial(primary)
         n=l.score(rgb(base/'post'/'2.rgb'),ref)
         l.write(dict(pair=first,neo=n,cycles=control,split=split,passes=False,diagnostic_only=True),base/'quality.json')
+        if mode=='instanced':
+            # The full output is hashed and scored. Never keep two copies of a private, three-frame scratch buffer.
+            for i in range(3):
+                film=scratch/f'{i}.film'
+                assert not film.is_symlink() and film.parent.parent.resolve()==Path('.integrate/rr16').resolve()
+                film.unlink()
         for path in (base/'post').iterdir():
-            if path.suffix in ('.rgb','.png'):retire(path)
+            if path.suffix in ('.rgb','.png','.exr'):retire(path)
 main()

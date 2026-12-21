@@ -28,7 +28,7 @@ def products(label):
             f=base/f"{name}-{a['cap']}-{a['seed']}"
             m=job(f,a['owner'],a['head'],build(name,'gpu_bench'))
             assert str(m['flags']['NB_RENDER_CORE'])=='0' and str(m['flags']['NB_CORE_TRACE'])=='0'
-            if label=='perfumeGuide':
+            if label=='perfumeRam':
                 assert str(m['flags']['NB_GUIDE_COMPACT'])=='0' and a['cap']==240
             row=a['row']
             assert row['device']=='metal' and row['denoiser']=='oidn-quality-metal'
@@ -72,7 +72,7 @@ def project(label):
             job(f/'post',z['owner'],z['head'])
             frame=read(f/'post/result.json')['result']['rows'][2]['sha']
         else:frame=read(f/'post/proof.json')['sha']
-        if label=='springNative':
+        if label in ('springNative','springBuffer'):
             assert a['diagnostic_only'] and not a['passes'] and z['cy_ms'] is None and a['cycles'] is None
             c=None
         else:
@@ -84,9 +84,9 @@ def project(label):
                a['neo'],a['cycles'],frame,ref['ref'],extra)
 def collect():
     for label in good.values():
-        if label in ('phone','speaker','perfumeGuide'):products(label)
-        elif label in ('water','volume','volumeStable','volumeLater'):element(label,'water' if label=='water' else 'volume')
-        elif label in ('monster','monsterAll','classroom','junk','springNative'):project(label)
+        if label in ('phone','speaker','perfumeRam'):products(label)
+        elif label in ('water','volume','volumeSeries','volumeLater'):element(label,'water' if label=='water' else 'volume')
+        elif label in ('monster','monsterAll','monsterPanel','classroom','junk','springNative','springBuffer','springPair'):project(label)
     table(evidence,r/'still-seeds.csv')
     totals=[]
     for label in dict.fromkeys(x['scene'] for x in evidence):

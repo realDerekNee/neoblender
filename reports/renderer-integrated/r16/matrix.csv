@@ -1,0 +1,161 @@
+stage,parent,item,scope,result,ms,delta_ms,slow,failed_or_worse,default
+base,,手机,phone,本档通过,709.984167,,,,baseline
+base,,香水,perfumeRam,设备恢复,,,,,baseline
+base,,音箱,speaker,本档通过,1175.215334,,,,baseline
+base,,Classroom,classroom,本档通过,2463.6641874999996,,,,baseline
+base,,Monster,monsterPanel,整票弃用,,,,,baseline
+base,,体积,volumeSeries,缺测,,,,,baseline
+base,,焦散,water,未过线性门,1089.3397499999999,,,,baseline
+base,,六秒手机片,film,影片单端或缺线性,147074.730625,,,,baseline
+base,,Spring,springPair,单端弃票,,,,,baseline
+base,,Junk Shop,junk,本档通过,2211.125916504895,,,,baseline
+transmission,base,手机,phone,本档通过,710.209333,0.22516600000005838,0,0,pending
+transmission,base,香水,perfumeRam,设备恢复,,,,,pending
+transmission,base,音箱,speaker,本档通过,1173.3613329999998,-1.854001000000153,0,0,pending
+transmission,base,Classroom,classroom,本档通过,2453.258667,-10.405520499999511,0,0,pending
+transmission,base,Monster,monsterPanel,整票弃用,,,,,pending
+transmission,base,体积,volumeSeries,设备恢复,,,,,pending
+transmission,base,焦散,water,未过线性门,1117.645708,28.305958000000146,1,1,pending
+transmission,base,六秒手机片,film,缺测,,,,,pending
+transmission,base,Spring,springPair,单端弃票,,,,,pending
+transmission,base,Junk Shop,junk,本档通过,2208.7416454133104,-2.384271091584651,0,0,pending
+layered-tests,transmission,手机,phone,本档通过,708.8233339999999,-1.3859990000000835,0,0,pending
+layered-tests,transmission,香水,perfumeRam,缺测,,,,,pending
+layered-tests,transmission,音箱,speaker,本档通过,1176.3182080000001,2.9568750000003092,0,0,pending
+layered-tests,transmission,Classroom,classroom,本档通过,2458.8542915,5.595624499999758,0,0,pending
+layered-tests,transmission,Monster,monsterPanel,整票弃用,,,,,pending
+layered-tests,transmission,体积,volumeSeries,缺测,,,,,pending
+layered-tests,transmission,焦散,water,未过线性门,1112.644,-5.001708000000008,0,1,pending
+layered-tests,transmission,六秒手机片,film,缺测,,,,,pending
+layered-tests,transmission,Spring,springPair,单端弃票,,,,,pending
+layered-tests,transmission,Junk Shop,junk,纠偏有耗时成本,2243.6399365299376,34.898291116627206,1,0,pending
+normal,layered-tests,手机,phone,本档通过,710.2255,1.4021660000000793,0,0,pending
+normal,layered-tests,香水,perfumeRam,缺测,,,,,pending
+normal,layered-tests,音箱,speaker,本档通过,1173.978375,-2.339833000000226,0,0,pending
+normal,layered-tests,Classroom,classroom,本档通过,2439.6361665000004,-19.218124999999418,0,0,pending
+normal,layered-tests,Monster,monsterPanel,整票弃用,,,,,pending
+normal,layered-tests,体积,volumeSeries,缺测,,,,,pending
+normal,layered-tests,焦散,water,未过线性门,1116.512792,3.868791999999985,0,1,pending
+normal,layered-tests,六秒手机片,film,缺测,,,,,pending
+normal,layered-tests,Spring,springPair,单端弃票,,,,,pending
+normal,layered-tests,Junk Shop,junk,本档通过,2201.5601879944825,-42.07974853545511,0,0,pending
+glass-test,normal,手机,phone,本档通过,710.02875,-0.19675000000006548,0,0,pending
+glass-test,normal,香水,perfumeRam,缺测,,,,,pending
+glass-test,normal,音箱,speaker,本档通过,1173.340583,-0.6377919999999904,0,0,pending
+glass-test,normal,Classroom,classroom,本档通过,2430.509791,-9.12637550000045,0,0,pending
+glass-test,normal,Monster,monsterPanel,整票弃用,,,,,pending
+glass-test,normal,体积,volumeSeries,缺测,,,,,pending
+glass-test,normal,焦散,water,未过线性门,1122.2945829999999,5.781790999999885,0,1,pending
+glass-test,normal,六秒手机片,film,缺测,,,,,pending
+glass-test,normal,Spring,springPair,缺测,,,,,pending
+glass-test,normal,Junk Shop,junk,纠偏有耗时成本,2250.3056671211516,48.745479126669125,1,0,pending
+textures,normal,手机,phone,本档通过,711.027958,0.8024580000000014,0,0,pending
+textures,normal,香水,perfumeRam,缺测,,,,,pending
+textures,normal,音箱,speaker,本档通过,1177.419958,3.441583000000037,0,0,pending
+textures,normal,Classroom,classroom,本档通过,2444.9504165,5.314249999999447,0,0,pending
+textures,normal,Monster,monsterPanel,整票弃用,,,,,pending
+textures,normal,体积,volumeSeries,缺测,,,,,pending
+textures,normal,焦散,water,未过线性门,1113.966834,-2.545957999999928,0,1,pending
+textures,normal,六秒手机片,film,缺测,,,,,pending
+textures,normal,Spring,springPair,缺测,,,,,pending
+textures,normal,Junk Shop,junk,本档通过,2215.2120209612644,13.651832966781967,0,0,pending
+bump,textures,手机,phone,本档通过,714.224834,3.1968759999999747,0,0,pending
+bump,textures,香水,perfumeRam,缺测,,,,,pending
+bump,textures,音箱,speaker,本档通过,1179.208416,1.7884579999999914,0,0,pending
+bump,textures,Classroom,classroom,本档通过,2426.423771,-18.52664549999963,0,0,pending
+bump,textures,Monster,monsterPanel,整票弃用,,,,,pending
+bump,textures,体积,volumeSeries,缺测,,,,,pending
+bump,textures,焦散,water,未过线性门,1114.8997920000002,0.9329580000000988,0,1,pending
+bump,textures,六秒手机片,film,缺测,,,,,pending
+bump,textures,Spring,springPair,缺测,,,,,pending
+bump,textures,Junk Shop,junk,本档通过,2230.2365839790937,15.024563017829223,0,0,pending
+direct,bump,手机,phone,本档通过,709.701375,-4.523459000000003,0,0,pending
+direct,bump,香水,perfumeRam,缺测,,,,,pending
+direct,bump,音箱,speaker,本档通过,1177.239667,-1.9687489999998888,0,0,pending
+direct,bump,Classroom,classroom,纠偏有耗时成本,2442.1024795000003,15.678708500000084,1,0,pending
+direct,bump,Monster,monsterPanel,整票弃用,,,,,pending
+direct,bump,体积,volumeSeries,缺测,,,,,pending
+direct,bump,焦散,water,未过线性门,1116.887,1.9872079999997823,0,1,pending
+direct,bump,六秒手机片,film,缺测,,,,,pending
+direct,bump,Spring,springPair,缺测,,,,,pending
+direct,bump,Junk Shop,junk,本档通过,2219.939791495435,-10.296792483658464,0,0,pending
+exposure,direct,手机,phone,本档通过,709.862791,0.1614160000000311,0,0,pending
+exposure,direct,香水,perfumeRam,缺测,,,,,pending
+exposure,direct,音箱,speaker,本档通过,1177.9822499999998,0.7425829999997404,0,0,pending
+exposure,direct,Classroom,classroom,本档通过,2429.320479,-12.782000500000322,0,0,pending
+exposure,direct,Monster,monsterPanel,整票弃用,,,,,pending
+exposure,direct,体积,volumeSeries,缺测,,,,,pending
+exposure,direct,焦散,water,未过线性门,1113.78575,-3.1012499999999363,0,1,pending
+exposure,direct,六秒手机片,film,缺测,,,,,pending
+exposure,direct,Spring,springPair,缺测,,,,,pending
+exposure,direct,Junk Shop,junk,本档通过,2237.415999429907,17.47620793447186,0,0,pending
+scalar,exposure,手机,phone,本档通过,712.8495419999999,2.986750999999913,0,0,pending
+scalar,exposure,香水,perfumeRam,缺测,,,,,pending
+scalar,exposure,音箱,speaker,本档通过,1179.616542,1.6342920000001868,0,0,pending
+scalar,exposure,Classroom,classroom,本档通过,2436.5436875000005,7.22320850000051,0,0,pending
+scalar,exposure,Monster,monsterPanel,整票弃用,,,,,pending
+scalar,exposure,体积,volumeSeries,缺测,,,,,pending
+scalar,exposure,焦散,water,未过线性门,1112.066916,-1.7188340000000153,0,1,pending
+scalar,exposure,六秒手机片,film,缺测,,,,,pending
+scalar,exposure,Spring,springPair,缺测,,,,,pending
+scalar,exposure,Junk Shop,junk,本档通过,2207.4852086699657,-29.930790759941374,0,0,pending
+zero,scalar,手机,phone,本档通过,712.024333,-0.8252089999999725,0,0,pending
+zero,scalar,香水,perfumeRam,缺测,,,,,pending
+zero,scalar,音箱,speaker,本档通过,1179.417542,-0.19900000000006912,0,0,pending
+zero,scalar,Classroom,classroom,纠偏有耗时成本,2445.61175,9.068062499999542,1,0,pending
+zero,scalar,Monster,monsterPanel,整票弃用,,,,,pending
+zero,scalar,体积,volumeSeries,缺测,,,,,pending
+zero,scalar,焦散,water,未过线性门,1114.678083,2.611167000000023,0,1,pending
+zero,scalar,六秒手机片,film,缺测,,,,,pending
+zero,scalar,Spring,springPair,缺测,,,,,pending
+zero,scalar,Junk Shop,junk,纠偏有耗时成本,2238.188791437924,30.703582767958324,1,0,pending
+contact1,zero,手机,phone,本档通过,712.56375,0.5394170000000713,0,0,pending
+contact1,zero,香水,perfumeRam,缺测,,,,,pending
+contact1,zero,音箱,speaker,本档通过,1179.9037910000002,0.4862490000002708,0,0,pending
+contact1,zero,Classroom,classroom,本档通过,2423.945312,-21.6664380000002,0,0,pending
+contact1,zero,Monster,monsterPanel,整票弃用,,,,,pending
+contact1,zero,体积,volumeSeries,缺测,,,,,pending
+contact1,zero,焦散,water,未过线性门,1111.998792,-2.679290999999921,0,1,pending
+contact1,zero,六秒手机片,film,缺测,,,,,pending
+contact1,zero,Spring,springPair,缺测,,,,,pending
+contact1,zero,Junk Shop,junk,本档通过,2205.0518119473,-33.13697949062407,0,0,pending
+contact2,contact1,手机,phone,本档通过,715.5124579999999,2.948707999999897,0,0,pending
+contact2,contact1,香水,perfumeRam,缺测,,,,,pending
+contact2,contact1,音箱,speaker,本档通过,1182.248916,2.3451249999998254,0,0,pending
+contact2,contact1,Classroom,classroom,本档通过,2418.0971664999997,-5.848145500000101,0,0,pending
+contact2,contact1,Monster,monsterPanel,整票弃用,,,,,pending
+contact2,contact1,体积,volumeSeries,缺测,,,,,pending
+contact2,contact1,焦散,water,未过线性门,1112.461792,0.46299999999996544,0,1,pending
+contact2,contact1,六秒手机片,film,缺测,,,,,pending
+contact2,contact1,Spring,springPair,缺测,,,,,pending
+contact2,contact1,Junk Shop,junk,纠偏有耗时成本,2258.4007915441225,53.34897959682257,1,0,pending
+contact3,contact2,手机,phone,本档通过,714.38125,-1.1312079999999014,0,0,pending
+contact3,contact2,香水,perfumeRam,缺测,,,,,pending
+contact3,contact2,音箱,speaker,本档通过,1182.857375,0.6084590000000389,0,0,pending
+contact3,contact2,Classroom,classroom,本档通过,2413.041146,-5.056020499999704,0,0,pending
+contact3,contact2,Monster,monsterPanel,整票弃用,,,,,pending
+contact3,contact2,体积,volumeSeries,缺测,,,,,pending
+contact3,contact2,焦散,water,未过线性门,1114.392333,1.9305409999999483,0,1,pending
+contact3,contact2,六秒手机片,film,缺测,,,,,pending
+contact3,contact2,Spring,springPair,缺测,,,,,pending
+contact3,contact2,Junk Shop,junk,本档通过,2217.567124992692,-40.833666551430724,0,0,pending
+cpu,contact3,手机,phone,本档通过,712.649291,-1.7319590000000744,0,0,pending
+cpu,contact3,香水,perfumeRam,缺测,,,,,pending
+cpu,contact3,音箱,speaker,本档通过,1178.7460839999999,-4.111291000000165,0,0,pending
+cpu,contact3,Classroom,classroom,纠偏有耗时成本,2433.2615835,20.220437500000116,1,0,pending
+cpu,contact3,Monster,monsterPanel,整票弃用,,,,,pending
+cpu,contact3,体积,volumeSeries,缺测,,,,,pending
+cpu,contact3,焦散,water,未过线性门,1113.770292,-0.6220410000000811,0,1,pending
+cpu,contact3,六秒手机片,film,缺测,,,,,pending
+cpu,contact3,Spring,springPair,缺测,,,,,pending
+cpu,contact3,Junk Shop,junk,纠偏有耗时成本,2235.6136251122543,18.046500119562552,1,0,pending
+coverage,cpu,手机,phone,本档通过,711.941459,-0.7078319999999394,0,0,pending
+coverage,cpu,香水,perfumeRam,缺测,,,,,pending
+coverage,cpu,音箱,speaker,本档通过,1176.659959,-2.086124999999811,0,0,pending
+coverage,cpu,Classroom,classroom,质量变化待核,2500.3595415,67.09795799999984,1,1,pending
+coverage,cpu,Monster,monsterPanel,缺测,,,,,pending
+coverage,cpu,体积,volumeSeries,设备恢复,,,,,pending
+coverage,cpu,焦散,water,未过线性门,1109.356,-4.414291999999932,0,1,pending
+coverage,cpu,六秒手机片,film,缺测,,,,,pending
+coverage,cpu,Spring,springPair,缺测,,,,,pending
+coverage,cpu,Junk Shop,junk,本档通过,2276.335125639179,40.7215005269245,0,0,pending

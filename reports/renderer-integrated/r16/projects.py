@@ -226,6 +226,12 @@ def main():
         first=trial(primary)
         n=l.score(rgb(base/'post'/'2.rgb'),ref)
         l.write(dict(pair=first,neo=n,cycles=control,split=split,passes=l.passes(n,control)),base/'quality.json')
+        if mode=='instanced':
+            # The full output is hashed and scored. Never keep two copies of a private, three-frame scratch buffer.
+            for i in range(3):
+                film=scratch/f'{i}.film'
+                assert not film.is_symlink() and film.parent.parent.resolve()==Path('.integrate/rr16').resolve()
+                film.unlink()
         for path in (base/'post').iterdir():
-            if path.suffix in ('.rgb','.png'):retire(path)
+            if path.suffix in ('.rgb','.png','.exr'):retire(path)
 main()

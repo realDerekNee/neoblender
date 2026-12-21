@@ -1,0 +1,453 @@
+{
+  "phone": {
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 0,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "gpus": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "blender": "5.3.0",
+    "w": 1280,
+    "h": 720,
+    "spp": 256,
+    "measured_ms": [
+      1516.5517919231206,
+      1533.6450419854373,
+      1534.03979097493
+    ],
+    "warm_ms": 1533.6450419854373,
+    "adaptive": true,
+    "denoiser": "OPENIMAGEDENOISE",
+    "source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "sha": "36f0ac173e920f5cf47850149d25e23454d85d2e947760cacb1adc441d278bdd",
+    "caps": 256,
+    "linear": {
+      "noise_pct": 4.117668453251192,
+      "nrmse_pct": 4.118237766916647,
+      "bias_pct": -0.27721133623709737,
+      "rgb_pct": [
+        -0.19946117820013995,
+        -0.0919498793394834,
+        -0.5069397211971468
+      ],
+      "worst_pct": 0.5069397211971468,
+      "negative": 0,
+      "psnr": 39.118191827460194
+    }
+  },
+  "speaker": {
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 0,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "gpus": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "blender": "5.3.0",
+    "w": 1280,
+    "h": 720,
+    "spp": 32,
+    "measured_ms": [
+      988.4243751876056,
+      1008.7952921167016,
+      1064.6542080212384
+    ],
+    "warm_ms": 1008.7952921167016,
+    "adaptive": true,
+    "denoiser": "OPENIMAGEDENOISE",
+    "source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "sha": "fd84520b006c1062124467429796ee804c3e366fe9b4660d7f55d16cbe3f3aef",
+    "caps": 32,
+    "linear": {
+      "noise_pct": 0.7577914667601894,
+      "nrmse_pct": 0.7635975744297165,
+      "bias_pct": -0.07842922679787408,
+      "rgb_pct": [
+        -0.12623408765864627,
+        0.019078372305673028,
+        -0.12758294284136162
+      ],
+      "worst_pct": 0.12758294284136162,
+      "negative": 0,
+      "psnr": 41.65171911692362
+    }
+  },
+  "water": {
+    "w": 640,
+    "h": 360,
+    "gpus": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 42,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "spp": 8192,
+    "ms": [
+      33002.0355831366,
+      32935.96966704354,
+      33143.82208301686
+    ],
+    "warm_ms": 33143.82208301686,
+    "seed": 42,
+    "blender": "5.3.0",
+    "adaptive": false,
+    "denoiser": "none",
+    "reference": {
+      "cycles": {
+        "noise_pct": 0.6448270366363763,
+        "nrmse_pct": 0.6448349551401213,
+        "bias_pct": -0.0009535604757394786,
+        "rgb_pct": [
+          -0.002387781520162814,
+          0.0049933014944363785,
+          -0.007423104629866235
+        ],
+        "worst_pct": 0.007423104629866235,
+        "negative": 0,
+        "psnr": 50.829578294843756
+      },
+      "ms": 33143.82208301686,
+      "reference": "0b82ab1c7873e30e74be39f220cdf96100ed8a489cbad302e9e9df810370a84e"
+    }
+  },
+  "classroom": {
+    "control": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1920,
+        1080
+      ],
+      "max_bounces": 8,
+      "diffuse_bounces": 2,
+      "glossy_bounces": 3,
+      "transmission_bounces": 6,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 1,
+      "blur_glossy": 1.2000000476837158,
+      "sample_clamp_direct": 5.5,
+      "sample_clamp_indirect": 3.0,
+      "pixel_filter_type": "GAUSSIAN",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "_mainScene",
+      "camera": "renderCam",
+      "frame": 1,
+      "view": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": false,
+      "layers": [
+        [
+          "interior",
+          true,
+          0
+        ]
+      ]
+    },
+    "job": [
+      {
+        "ms": [
+          3628.2565828878433,
+          3029.594749910757,
+          3028.8005841430277
+        ],
+        "seed": 17431,
+        "spp": 32,
+        "rgb_sha256": "fd87c9cc0de07375aa533352da9954b21ba803cd476bc6054be5b7cf8c514477"
+      }
+    ],
+    "version": "02f0899d78e3",
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "backend": "production",
+    "reference": {
+      "split": {
+        "noise_pct": 7.2686966999914375,
+        "nrmse_pct": 7.268696806167374,
+        "bias_pct": 0.00044717713931738184,
+        "rgb_pct": [
+          0.0017790681279627474,
+          0.002069531727885834,
+          -0.0034398021048459683
+        ],
+        "worst_pct": 0.0034398021048459683,
+        "negative": 0,
+        "psnr": 30.09314076590567
+      },
+      "cycles": {
+        "noise_pct": 17.03504597058804,
+        "nrmse_pct": 17.03504600245931,
+        "bias_pct": 0.00144092989349488,
+        "rgb_pct": [
+          -0.0002234852120288322,
+          0.0016582840622005005,
+          0.0036795080673051547
+        ],
+        "worst_pct": 0.0036795080673051547,
+        "negative": 0,
+        "psnr": 22.701256272268484
+      },
+      "ref": "c50e3fe15767addb4e9538188fb266dcb5fbc56b01b33f87d8c74bc19f29d381"
+    },
+    "inputs": [
+      {
+        "seed": 233,
+        "spp": 256,
+        "rgb_sha256": "77c04e513f84dd1dca79f913ee4ce2edf54ef51ae0c0dc9683b2f7b5533864c7"
+      },
+      {
+        "seed": 9941,
+        "spp": 256,
+        "rgb_sha256": "9db96549c571b32e20df4342d5653b7fbb3763e88c63d4237fe9d5f830877571"
+      }
+    ],
+    "peak_bytes": 13291541232,
+    "display": {
+      "project": "classroom",
+      "input": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+      "cross_db": 40.44675286797784,
+      "spp_each": 3072,
+      "display_sha": [
+        "baf310891209b0bc5a066ed39b7cbf52c110c14f56318bc815a71485add3d277",
+        "8dbad725e6464d0cb4ec547f22427fb7afb99d6df6e0fded52befe0f46c57dc3"
+      ],
+      "reference_check_only": true
+    }
+  },
+  "junk": {
+    "control": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        2160,
+        1080
+      ],
+      "max_bounces": 4,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 6,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 1,
+      "blur_glossy": 0.5,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 0.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Extended",
+      "camera": "SplashScreen Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "Medium High Contrast",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": false,
+      "layers": [
+        [
+          "Completo",
+          true,
+          0
+        ],
+        [
+          "Viewport",
+          false,
+          0
+        ]
+      ]
+    },
+    "job": [
+      {
+        "ms": [
+          5602.642999961972,
+          2414.737165905535,
+          2410.232209134847
+        ],
+        "seed": 17431,
+        "spp": 32,
+        "rgb_sha256": "6ed7dbc6147241afa62850a207d2dc8cea0e0323755cf621f1cecc25541311df"
+      }
+    ],
+    "version": "02f0899d78e3",
+    "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+    "backend": "instanced",
+    "reference": {
+      "split": {
+        "noise_pct": 13.952233217478732,
+        "nrmse_pct": 13.952242513422844,
+        "bias_pct": -0.03649263145242449,
+        "rgb_pct": [
+          -0.031258361510584066,
+          -0.04229059301172599,
+          -0.03791238025437472
+        ],
+        "worst_pct": 0.04229059301172599,
+        "negative": 0,
+        "psnr": 36.115477277088736
+      },
+      "cycles": {
+        "noise_pct": 30.563498122033554,
+        "nrmse_pct": 30.563498412356154,
+        "bias_pct": 0.009241153331465957,
+        "rgb_pct": [
+          0.007834956819288016,
+          0.006428533775141059,
+          0.01453502750753371
+        ],
+        "worst_pct": 0.01453502750753371,
+        "negative": 0,
+        "psnr": 29.327376693603956
+      },
+      "ref": "de67774ffdb18a5f38cd63581dfb32619c1d065cbd1d3fa065e836550b034294"
+    },
+    "inputs": [
+      {
+        "seed": 233,
+        "spp": 256,
+        "rgb_sha256": "bf8855e3461ebf56335e3604c95b2c16d473cbc7b4c1d84434b2a6f6dd29ace5"
+      },
+      {
+        "seed": 9941,
+        "spp": 256,
+        "rgb_sha256": "bfea6c8316507a585bd4c7a2f14c1c0740ad9d634a747b23e3a6325f2f340b81"
+      }
+    ],
+    "peak_bytes": 20693577944
+  }
+}

@@ -15,15 +15,7 @@ function option {
 }
 ordered=(base transmission layered-tests normal glass-test textures bump direct exposure scalar zero contact1 contact2 contact3 cpu coverage)
 case "$1" in
-  pairs)
-    option monsterAll projects monster "${ordered[@]}" || true
-    option perfumeGuide guide_compare perfume_glass base transmission layered-tests normal glass-test cpu coverage textures bump direct exposure scalar zero contact1 contact2 contact3 || true
-    ;;
-  volume)
-    ticket volumeRef volume_stage volume base
-    ticket volumeStable volume_stage volume base transmission layered-tests normal glass-test textures bump direct
-    ticket volumeLater volume_stage volume direct exposure scalar zero contact1 contact2 contact3 cpu
-    ;;
+  pairs|volume) echo 'Archived batch. Failed render configurations are now blocked.'; exit 78 ;;
   control)
     for i in {1..6};do
       ticket "filmCtrl$i" movie_trial ctrl

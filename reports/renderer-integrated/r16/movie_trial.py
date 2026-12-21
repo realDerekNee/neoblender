@@ -103,10 +103,22 @@ else:
             old=l.read(file)
             if old['owner'] not in good or old['movie_sha256']!=digest:continue
             other=file.with_suffix('.mp4')
-            if not other.exists() or sha(other)!=digest:continue
+            if other.is_symlink() or not other.exists() or sha(other)!=digest:continue
             tmp=folder/'identical.clone'
             sp.run(['cp','-c',other,tmp],check=True)
             assert sha(tmp)==digest
             tmp.replace(dest)
             break
+        else:
+            # Transfer after the wall-time measurement, keeping native SSD output during each render.
+            scratch=w/'ram-input'
+            assert scratch.is_mount()
+            off=scratch/'reels'/stage/'temporal.mp4'
+            assert not off.exists() and shutil.disk_usage(scratch).free>2*dest.stat().st_size
+            off.parent.mkdir(parents=True)
+            shutil.copyfile(dest,off)
+            assert sha(off)==digest==sha(dest)
+            link=folder/'temporal.staged'
+            link.symlink_to(off)
+            link.replace(dest)
         l.log('stage',stage,d['ms'],digest)

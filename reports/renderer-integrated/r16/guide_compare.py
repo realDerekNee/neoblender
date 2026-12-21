@@ -4,7 +4,7 @@ label,_,key,*names=sys.argv[1:]
 plan={'perfume_glass':(512,240,.006),'phone_dark':(256,144,.017),'speaker_light':(32,80,.03)}
 l.cycap,cap,s=plan[key]
 assert key=='perfume_glass'
-start(label)
+raise SystemExit('Archived for diagnosis. R16 ideal guide 0+50 hung on both batch settings. Do not launch.')
 l.name=key
 l.saved=l.from_file(l.o,key)
 l.ref_path=l.reference(key)

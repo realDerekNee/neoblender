@@ -8,7 +8,7 @@ assert names=={
  'volumeStable':'base transmission layered-tests normal glass-test textures bump direct'.split(),
  'volumeLater':'direct exposure scalar zero contact1 contact2 contact3 cpu'.split(),
 }[label]
-start(label)
+raise SystemExit('Quarantined: R16 Metal faults on the single-pass 640 workload.')
 before=l.o
 l.o=r/label
 shutil.copyfile(before/'saved-controls.json',l.o/'saved-controls.json')
