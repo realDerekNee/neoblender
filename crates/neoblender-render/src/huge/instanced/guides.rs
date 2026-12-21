@@ -33,9 +33,51 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
     Ok((albedo, normal))
 }
 
+/// Keep a filtered beauty layer on the same linear scale as the raw passes
+/// it will be composited with. Estimate each gain from this frame alone,
+/// before curves or glare. Leave the raw film and guide planes untouched.
+pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result<()> {
+    if raw.len() != clean.len() || raw.is_empty() {
+        return Err("invalid color planes".into());
+    }
+    let mut source = [0.; 3];
+    let mut filtered = [0.; 3];
+    for (a, b) in raw.iter().zip(clean.iter()) {
+        for c in 0..3 {
+            source[c] += f64::from(a[c]);
+            filtered[c] += f64::from(b[c]);
+        }
+    }
+    let mut scale = [1.; 3];
+    for c in 0..3 {
+        if !source[c].is_finite() || !filtered[c].is_finite() {
+            return Err("non-finite layer energy".into());
+        }
+        if source[c] >= 0. && filtered[c] > 0. {
+            scale[c] = (source[c] / filtered[c]) as f32;
+        }
+    }
+    for v in clean {
+        for c in 0..3 {
+            v[c] *= scale[c];
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::fold;
+    use super::{fold, match_radiance};
+
+    #[test]
+    fn filtered_layer_preserves_channel_sums_and_spatial_ratios() {
+        let raw = [[0., 2., 0.], [4., 1., 0.]];
+        let mut clean = [[0.5, 2., 0.], [1.5, 4., 0.]];
+        match_radiance(&raw, &mut clean).unwrap();
+        assert_eq!(clean, [[1., 1., 0.], [3., 2., 0.]]);
+        assert!(match_radiance(&raw, &mut clean[..1]).is_err());
+        assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1]).is_err());
+    }
 
     #[test]
     fn camera_lanes_sum_in_order_and_normalize_once() {

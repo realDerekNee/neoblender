@@ -117,7 +117,57 @@ def create_alpha(folder):
         raise RuntimeError(str(dest))
 
 
+def create_mixed(folder):
+    """AO must ignore specular bump. Black diffusion must not move another leaf."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.render.film_transparent = True
+    scene.render.resolution_x, scene.render.resolution_y = 320, 180
+    scene.render.resolution_percentage = 100
+    scene.cycles.max_bounces = 3
+    scene.world = bpy.data.worlds.new("World")
+    scene.world.color = (0.2, 0.2, 0.2)
+    bpy.ops.object.camera_add(location=(0, 0, 5))
+    scene.camera = bpy.context.object
+    bpy.ops.mesh.primitive_plane_add(size=20)
+    mat = bpy.data.materials.new("Mixed")
+    mat.use_nodes = True
+    bpy.context.object.data.materials.append(mat)
+    bpy.ops.mesh.primitive_cube_add(size=1.0, location=(1, 0, 0.5))
+    wall = bpy.data.materials.new("Wall")
+    wall.use_nodes = True
+    bpy.context.object.data.materials.append(wall)
+    tree = mat.node_tree
+    diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
+    add = tree.nodes.new("ShaderNodeAddShader")
+    tree.links.new(diffuse.outputs[0], add.inputs[0])
+    tree.links.new(add.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
+    glossy = tree.nodes.new("ShaderNodeBsdfAnisotropic")
+    normal = tree.nodes.new("ShaderNodeCombineXYZ")
+    normal.inputs["Z"].default_value = 0.25
+    tree.links.new(normal.outputs[0], glossy.inputs["Normal"])
+    tree.links.new(glossy.outputs[0], add.inputs[1])
+
+    def save(name):
+        dest = folder / (name + ".blend")
+        if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
+            raise RuntimeError(str(dest))
+
+    for name, direction in (("toward", 1.0), ("away", -1.0)):
+        normal.inputs["X"].default_value = direction
+        save(name)
+    sss = tree.nodes.new("ShaderNodeSubsurfaceScattering")
+    sss.falloff = "RANDOM_WALK"
+    sss.inputs["Color"].default_value = (0, 0, 0, 1)
+    tree.links.new(sss.outputs[0], add.inputs[1])
+    for name, scale in (("short", 0.001), ("wide", 4.0)):
+        sss.inputs["Scale"].default_value = scale
+        save(name)
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[-1]).resolve()
     create(path)
     create_alpha(path)
+    create_mixed(path)
