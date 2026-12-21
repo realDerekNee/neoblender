@@ -32,7 +32,7 @@ bash "$J/lease.sh" "$rev-r6" "$J/drive.py" r6 "$rev"
 
 ## 下一轮冻结版
 
-在台北 09:00 后 fetch `origin/explore/renderer-integrated`。从第一父链核对当天含 FREEZE 的提交信息、时间与完整提交号。若冻结标记尚未发布，继续等，保留分支后续 HEAD 与冻结提交的区别。给上面的 build 和 gates 命令各追加 `full`，另外测 104 点粗糙度、历史 26 点及 production 实际入口的 89 项节点。千景两档照跑。冻结树原样打分，诊断结果单列。按新提交号写独立证据目录，11:15 前提供 README 可用的口径、分母、失分、提交号与未覆盖项。审查数据只推 explore/physics-audit。
+在台北 09:00 后 fetch `origin/explore/renderer-integrated`。从第一父链核对当天含 FREEZE 的提交信息、时间与完整提交号。08:16:20 已观察到 556902f7，注意同时检查标记可能早于 09:00。确认冻结线没有替代声明后，按该标记的完整提交号复跑。若冻结标记尚未发布，继续等，保留分支后续 HEAD 与冻结提交的区别。给上面的 build 和 gates 命令各追加 `full`，另外测 104 点粗糙度、历史 26 点及 production 实际入口的 89 项节点。千景两档照跑。冻结树原样打分，诊断结果单列。按新提交号写独立证据目录，11:15 前提供 README 可用的口径、分母、失分、提交号与未覆盖项。审查数据只推 explore/physics-audit。
 
 ## 诊断复跑
 

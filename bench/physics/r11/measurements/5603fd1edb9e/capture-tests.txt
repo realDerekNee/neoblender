@@ -1,0 +1,19 @@
+test_bump_only_mapped_image (test_height_fields.HeightFields.test_bump_only_mapped_image) ... ok
+test_encoded_mip_uses_pair_rounding_and_drops_odd_edge_before_flip (test_height_fields.HeightFields.test_encoded_mip_uses_pair_rounding_and_drops_odd_edge_before_flip) ... ok
+test_height_storage (test_height_fields.HeightFields.test_height_storage) ... ok
+test_invalid (test_height_fields.HeightFields.test_invalid) ... ok
+test_mix_before_luminance_and_wrap (test_height_fields.HeightFields.test_mix_before_luminance_and_wrap) ... ok
+test_native_product_preserves_grids_and_rejects_colored_masks (test_height_fields.HeightFields.test_native_product_preserves_grids_and_rejects_colored_masks) ... ok
+test_nested_mix_reuses_only_an_identical_unscaled_base (test_height_fields.HeightFields.test_nested_mix_reuses_only_an_identical_unscaled_base) ... ok
+test_nested_mix_shared_tile (test_height_fields.HeightFields.test_nested_mix_shared_tile) ... ok
+test_no_geometry_displacement_or_disabled_masking (test_height_fields.HeightFields.test_no_geometry_displacement_or_disabled_masking) ... ok
+test_shared_blue_displacement_and_modulated_bump (test_height_fields.HeightFields.test_shared_blue_displacement_and_modulated_bump) ... ok
+test_tangent_height_is_independent_of_rgb (test_height_fields.HeightFields.test_tangent_height_is_independent_of_rgb) ... ok
+test_y_and_transfer (test_height_fields.HeightFields.test_y_and_transfer) ... ok
+test_mix_preserves_literal_precision_and_clamp_order (test_source_colors.SourceColorTests.test_mix_preserves_literal_precision_and_clamp_order) ... ok
+test_uv_image_keeps_original_grid_and_byte_space_mip (test_source_colors.SourceColorTests.test_uv_image_keeps_original_grid_and_byte_space_mip) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.020s
+
+OK

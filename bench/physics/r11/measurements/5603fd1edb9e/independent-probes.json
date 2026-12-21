@@ -1,0 +1,38 @@
+{
+  "binary": "83b6dab4029aa2c87093d357beb079e556b7734bcbb5e89d7415f6720c2f2993",
+  "normal": [
+    {
+      "hard": 0.16530538784960905,
+      "soft": 0.1478809304535389,
+      "rear": 0.0,
+      "rear_hard": 0.0,
+      "passed": true
+    }
+  ],
+  "lamp": {
+    "disk": {
+      "center": 0.31830981373786926,
+      "inside": 0.9999999063732217,
+      "outside": 0.0,
+      "area": 3.976787431166762,
+      "expected": 3.9760782021995817,
+      "passed": true
+    },
+    "ellipse": {
+      "center": 0.31830981373786926,
+      "inside": 1.0,
+      "outside": 0.0,
+      "area": 2.3567871278160006,
+      "expected": 2.356194490192345,
+      "passed": true
+    },
+    "rectangle": {
+      "center": 0.31830981373786926,
+      "inside": 1.0,
+      "outside": 0.0,
+      "area": 2.9999706760930103,
+      "expected": 3.0,
+      "passed": true
+    }
+  }
+}

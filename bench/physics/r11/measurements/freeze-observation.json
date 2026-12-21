@@ -1,0 +1,31 @@
+{
+  "revision": "556902f7f6995a235da414600b6c153308e971a6",
+  "objects": {
+    "crates": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "title": "FREEZE R14 Mac mini renderer with R10 and guarded scene dispatch [skip ci]",
+  "time_Taipei": "2026-12-21T08:16:20+08:00",
+  "parent": "3971924cb88137793fbd63062b50a68b16de4a33",
+  "compared_to": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+  "staged_production": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+  "production_capture_tree": "68ede4a568bedd5229f78b6ab5b5a6b5573d08ea",
+  "parent_diff_outside_reports": [],
+  "candidate_decision": "89f9727aa37d9383e8317a5ed34043d39a5cd07d",
+  "ancestor": {
+    "384096c2": true,
+    "4716e3ce": true,
+    "4c57f2b1": true,
+    "1f3bc3aa": true,
+    "ab3feae5": true,
+    "5af3ee1b": true,
+    "5603fd1e": false,
+    "ae4b13f9": false
+  }
+}
