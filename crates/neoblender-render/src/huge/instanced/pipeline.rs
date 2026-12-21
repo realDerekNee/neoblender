@@ -87,11 +87,21 @@ impl Generator<'_> {
             && (0.0..=8.).contains(&depth)
             && depth.fract() == 0.
             && pending_size <= 768 << 20;
-        // With scattering, regroup the surviving paths by the next surface
-        // before evaluating its graph. Use a bounded double buffer. Splitting
-        // the already coherent hair paths this way increased their GPU time.
-        let wave =
-            !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
+        // Long surface paths diverge too. Regroup indirect hits within the same
+        // bounded continuation budget. Keep short paths and the two-PDF
+        // shadow estimator on the deferred pipeline. Use the scene's original
+        // light proposal regardless of where visibility is evaluated.
+        let within_budget = w * h <= 3_000_000;
+        let surface_wave = deferred
+            && within_budget
+            && depth >= 4.
+            && !layouts.fallback
+            && !layouts.bodies.is_empty()
+            && !shadows.fallback
+            && !(separate_channels && shadows.ray_dependent != 0);
+        let deferred = deferred && !surface_wave;
+        let wave = surface_wave
+            || (!profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && within_budget);
 
         let reconstruct = (deferred || wave) && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
         let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
@@ -228,6 +238,58 @@ impl Generator<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regroup_surface_hits_without_enabling_media_or_losing_special_shadow_paths() {
+        let plan = |depth, w, profile, split, ray_dependent, fallback, scattering| {
+            Generator {
+                layer_offset: 0,
+                spp: 12,
+                profile,
+                debug: "#define NB_BORDER 0\n",
+            }
+            .build(
+                Inputs {
+                    w,
+                    h: 1080,
+                    depth,
+                    radius: 1.5,
+                    round: false,
+                    separate_channels: split,
+                },
+                8,
+                &features::Features::default(),
+                &Shadows {
+                    scattering,
+                    ray_dependent,
+                    ..Default::default()
+                },
+                &Layouts {
+                    bodies: vec![String::new()],
+                    fallback,
+                    ..Default::default()
+                },
+            )
+        };
+        let surface = plan(4., 1920, false, false, 0, false, false);
+        assert!(surface.wave && surface.query && surface.reconstruct && !surface.deferred);
+        assert!(surface.entries.contains(&"order_paths"));
+        assert!(!surface.entries.contains(&"resolve_instanced"));
+        assert!(surface.source.contains("#define NB_SCATTERING 0"));
+        assert_eq!(surface.group, 4);
+        for p in [
+            plan(3., 1920, false, false, 0, false, false),
+            plan(4., 1920, false, true, 2, false, false),
+            plan(4., 1920, false, false, 0, true, false),
+        ] {
+            assert!(p.deferred && !p.wave);
+        }
+        assert!(!plan(4., 1920, true, false, 0, false, false).wave);
+        assert!(!plan(4., 3072, false, false, 0, false, false).wave);
+        let medium = plan(4., 1920, false, false, 0, false, true);
+        assert!(medium.wave && !medium.query && !medium.deferred);
+        assert!(medium.source.contains("#define NB_SCATTERING 1"));
+    }
 
     #[test]
     fn invalid_plans_never_reach_the_compiler() {

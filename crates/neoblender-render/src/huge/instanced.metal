@@ -384,13 +384,14 @@ inline uint encode_receiver(float3 n){
 inline float3 receiver_dir(uint k){
     return (float3(uint3(k,k>>8,k>>16)&255u)-128.f)*(1.f/127.f);
 }
+#define NB_SURFACE_PROPOSAL (NB_DEFER || (NB_WAVE && !NB_SCATTERING))
 inline float light_importance(constant LampData &l,float3 p,uint receiver){
-#if NB_DEFER
-    // Only the in-kernel tracer retains all 32 receiver bits. The bottom
-    // 24 bits encode direction; the high byte restricts a known lone lobe.
+#if NB_SURFACE_PROPOSAL
+    // The low 24 bits encode direction. Preserve the lobe restriction in
+    // the high byte even when a hit crosses a continuation boundary.
     if((receiver>>24u)!=0u && (uint(l.power.w)&(receiver>>24u))==0u)return 0.f;
 #endif
-#if NB_WAVE
+#if NB_WAVE && NB_SCATTERING
     // Broad sources in participating media: temper the near-field
     // estimate and use the norm of RGB power for both sides of MIS.
     float power=length(l.power.xyz);
@@ -791,7 +792,7 @@ struct Continuation {
     packed_float3 emission; uint group;
     packed_float3 ao; uint scatters;
     // Visibility is six bits. Carry the previous proposal in bit six
-    // across regrouping without exposing it to the intersection mask.
+    // across regrouping. The high byte carries the receiver lobe class.
     float2 window; uint mask,step;
     uint flags,transparent,medium,instance;
     uint4 depth;
@@ -943,7 +944,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         glow=task.glow;previousTotal=task.total;emission=task.emission;stream.group=task.group;
         ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
         previousSpatialMis=(task.mask&64u)!=0u;
-        info.flags=task.flags&255u;receiver=task.flags>>8u;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
+        info.flags=task.flags&255u;receiver=(task.flags>>8u)|(task.mask&0xff000000u);info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
         scatters=task.scatters;
     }
 #endif
@@ -992,7 +993,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),scatters,
-            window,mask|(uint(previousSpatialMis)<<6u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
+            window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
         return;
@@ -1112,7 +1113,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // Keep the Sobol light dimension and the full short continuation
         // for layered surfaces. A direct diffuse exit moves for every
         // sample. CDF strata assume a common receiver across the pixel.
-        if(NB_DEFER && camera && !mesh.stride && (cl.n>1u || scatter.w>0.f))layered=true;
+        if(NB_SURFACE_PROPOSAL && camera && !mesh.stride && (cl.n>1u || scatter.w>0.f))layered=true;
         float surface_prob=1.f;
         SampledLamp lamp={};
         bool lit_entry=false;
@@ -1171,7 +1172,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             bool ribbon=h.type==intersection_type::curve;
             receiver=ribbon?0u:encode_receiver(n);
             previousSpatialMis=ribbon;
-#if NB_DEFER
+#if NB_SURFACE_PROPOSAL
             if(camera && cl.bssrdf_exit.y==0.f && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE)receiver|=2u<<24u;
             if(camera && cl.n==1u && cl.lobes[0].kind==K_SPEC)receiver|=4u<<24u;
 #endif
@@ -1219,7 +1220,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 // Never change the threshold on a clamped contribution.
                 float3 energy=tp*bsdf*lamp.le;
                 float test=1.f;
-#if NB_WAVE
+#if NB_WAVE && NB_SCATTERING
                 if(limit==0.f)test=clamp(128.f*maxc(energy),.03125f,1.f);
 #endif
                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
@@ -1229,7 +1230,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
             }
         }
-#if NB_DEFER
+#if NB_SURFACE_PROPOSAL
         // On a smooth mirror/refraction mixture, looking up unoccluded
         // radiance in the deterministic mirror direction is cheap. Use
         // it ONLY to select a lobe. The sampled ray still tests all
@@ -1267,7 +1268,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             tp/=chance;
             rouletteScale/=chance;
         }
-#elif NB_WAVE
+#elif NB_WAVE && NB_SCATTERING
         // These queues do not carry an additional clamp scale. Use the
         // earlier test only when the project has no indirect limit.
         if(info.depth.x>=2u && info.depth.x<=3u && cam[8].y==0.f){
