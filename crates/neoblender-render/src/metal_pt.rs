@@ -1292,6 +1292,7 @@ struct ShadeSpec {
     fixed_lobes: bool,
     directional: bool,
     emitters: bool,
+    lobe_limit: u32,
     rect_entries: u32,
     projected: bool,
     animation_lights: u32,
@@ -1309,6 +1310,7 @@ impl ShadeSpec {
             fixed_lobes,
             directional: false,
             emitters: false,
+            lobe_limit: 0,
             rect_entries: if eligible { entries } else { 0 },
             projected: eligible && rect == 2,
             animation_lights: 0,
@@ -1316,6 +1318,12 @@ impl ShadeSpec {
     }
 
     fn cache_group(self) -> usize {
+        if self.lobe_limit != 0 {
+            debug_assert!(self.directional && !self.fixed_lobes && !self.inline_rays);
+            debug_assert!(self.lobe_limit <= 2 && self.rect_entries == 0 && self.animation_lights == 0);
+            debug_assert!(!self.emitters && !self.projected);
+            return (self.lobe_limit - 1) as usize;
+        }
         if self.directional {
             // The authored variant only uses ordinary slots and the original
             // light proposal. Keep it disjoint from reference and animation PSOs.
@@ -1654,6 +1662,11 @@ struct Gpu {
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
+    // Match the original device's transport definitions even when a later
+    // render first uses a bounded transmission pipeline.
+    shader_defines: String,
+    safe_math: bool,
+    packed_lib: OnceLock<Result<Retained<ProtocolObject<dyn MTLLibrary>>, String>>,
     /// Lazy fused pipelines keyed by all function constants, including prepared path features.
     psos: Box<[OnceLock<Result<Pso, String>>]>,
     uniform_psos: [OnceLock<Result<Pso, String>>; 16],
@@ -1678,6 +1691,8 @@ struct Gpu {
     wf_spec: WfSlots,
     /// Keep the normal pipeline indices and allocation unchanged for all other scenes.
     wf_emitters: OnceLock<WfSlots>,
+    /// Two packed layouts. Don't allocate new slots for ordinary materials.
+    wf_packed: OnceLock<WfSlots>,
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1903,10 +1918,20 @@ impl Gpu {
             fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
             if name == "wf_shade" {
                 fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
+                if shade.lobe_limit != 0 {
+                    fc.setConstantValue_type_atIndex(NonNull::from(&shade.lobe_limit).cast(), MTLDataType::UInt, 21);
+                }
             }
         }
-        let func = self
-            .lib
+        let lib = if name == "wf_shade" && shade.lobe_limit != 0 {
+            self.packed_lib.get_or_init(|| {
+                let defines = format!("{}#define NB_PACKED_LOBES 1\n", self.shader_defines);
+                compile_still_library(&self.dev, &defines, self.safe_math)
+            }).as_ref().map_err(Clone::clone)?
+        } else {
+            &self.lib
+        };
+        let func = lib
             .newFunctionWithName_constantValues_error(&NSString::from_str(name), &fc)
             .map_err(|e| format!("Metal function {name} specialize failed: {}", e.localizedDescription()))?;
         self.dev
@@ -2078,7 +2103,11 @@ impl Gpu {
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
             | (((((shade.cache_group() << 2) | fog_mode as usize) << 2) | ((mesh_volume as usize) << 1) | transport as usize) << 6);
-        let slots = if shade.emitters {
+        let slots = if shade.lobe_limit != 0 {
+            debug_assert!(has_transmission);
+            self.wf_packed
+                .get_or_init(|| (0..(2 << 10)).map(|_| OnceLock::new()).collect())
+        } else if shade.emitters {
             self.wf_emitters
                 .get_or_init(|| (0..self.wf_spec.len()).map(|_| OnceLock::new()).collect())
         } else {
@@ -2236,6 +2265,24 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
+fn compile_still_library(
+    dev: &ProtocolObject<dyn MTLDevice>,
+    defines: &str,
+    safe_math: bool,
+) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
+    let opts = MTLCompileOptions::new();
+    opts.setMathMode(if safe_math { MTLMathMode::Safe } else { MTLMathMode::Fast });
+    let src = format!("{defines}{SRC}");
+    let start = std::time::Instant::now();
+    let lib = dev
+        .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+        .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("hb: metal library {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+    }
+    Ok(lib)
+}
+
 fn init() -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
@@ -2243,16 +2290,11 @@ fn init() -> Result<Gpu, String> {
     }
     let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
     let stage = std::env::var("NB_STILL_STAGE_PROBE").ok();
+    let safe_math = neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some();
+    let mut shader_defines = String::new();
     let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
         lib
     } else {
-        let opts = MTLCompileOptions::new();
-        // Fast math gives ~1.6-2x GPU throughput with >60 dB parity vs CPU; HB_METAL_SAFE_MATH=1 restores strict mode.
-        if neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
-            opts.setMathMode(MTLMathMode::Safe);
-        } else {
-            opts.setMathMode(MTLMathMode::Fast);
-        }
         // A scene's pinned clamp / glossy filter values (render_settings) replace the shader's built-in constants.
         let pinned = format!(
             "{}{}",
@@ -2263,7 +2305,7 @@ fn init() -> Result<Gpu, String> {
         );
         let pinned = if crate::pathtracer::source().is_some() { String::new() } else { pinned };
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -2297,14 +2339,8 @@ fn init() -> Result<Gpu, String> {
             eprintln!("nb: diagnostic stage={stage}");
             src.insert_str(0, flags);
         }
-        let compile_time = std::time::Instant::now();
-        let lib = dev
-            .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
-            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
-        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
-            eprintln!("hb: metal library {:.2} ms", compile_time.elapsed().as_secs_f64() * 1e3);
-        }
-        lib
+        shader_defines = src;
+        compile_still_library(&dev, &shader_defines, safe_math)?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
@@ -2360,6 +2396,9 @@ fn init() -> Result<Gpu, String> {
         dev,
         queue,
         lib,
+        shader_defines,
+        safe_math,
+        packed_lib: OnceLock::new(),
         // Three prepared-only shader features. Allocate lazy slots off the stack.
         psos: (0..(1024 * 8)).map(|_| OnceLock::new()).collect(),
         uniform_psos: std::array::from_fn(|_| OnceLock::new()),
@@ -2380,6 +2419,7 @@ fn init() -> Result<Gpu, String> {
         guide_random,
         wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
         wf_emitters: OnceLock::new(),
+        wf_packed: OnceLock::new(),
         tab,
         sobol,
         ftab,
@@ -3146,6 +3186,10 @@ fn inline_opaque_cache_disjoint() {
         assert!(slots.insert(spec.cache_group()));
         assert!((spec.cache_group() + 1) << 10 <= WF_VARIANTS);
     }
+    for lobe_limit in [1, 2] {
+        let spec = ShadeSpec { directional: true, lobe_limit, ..Default::default() };
+        assert_eq!(spec.cache_group(), (lobe_limit - 1) as usize);
+    }
 }
 
 fn curve_specialization() -> bool {
@@ -3399,6 +3443,47 @@ fn ordinary_lobes(mats: &[MatG]) -> bool {
     // Prepared surfaces can push sheen (7) or translucent (8) into a
     // closure with only five slots. They need the packed representation.
     mats.iter().all(|m| m.flags & !3 == 0)
+}
+
+// A full conductor or dielectric leaves no substrate. Otherwise a unit
+// IOR removes the specular lobe. Zero weights and caustic exclusions can
+// only reduce this bound. Reject mixtures, coatings and mapped inputs.
+fn packed_lobe_limit(mats: impl Iterator<Item = ([f32; 4], u32, u32)>) -> u32 {
+    let mut limit = 0;
+    for ([metal, ior, transmission, coat], flags, proc_id) in mats {
+        if flags != 0 || proc_id != 0 || coat != 0. || !ior.is_finite() || ior <= 0. {
+            return 0;
+        }
+        if metal == 0. && transmission == 0. {
+            limit = limit.max(if ior == 1. { 1 } else { 2 });
+        } else if (metal == 0. && transmission == 1.) || (metal == 1. && transmission == 0.) {
+            limit = limit.max(1);
+        } else {
+            return 0;
+        }
+    }
+    limit
+}
+
+#[test]
+fn packed_materials_require_a_proven_limit() {
+    let glass = ([0., 1.5, 1., 0.], 0, 0);
+    let metal = ([1., 1.3, 0., 0.], 0, 0);
+    let matte = ([0., 1., 0., 0.], 0, 0);
+    let plastic = ([0., 1.4, 0., 0.], 0, 0);
+    assert_eq!(packed_lobe_limit([].into_iter()), 0);
+    assert_eq!(packed_lobe_limit([glass, metal, matte].into_iter()), 1);
+    assert_eq!(packed_lobe_limit([plastic, glass, matte].into_iter()), 2);
+    for excluded in [
+        ([0., 1.4, 0.99, 0.], 0, 0),
+        ([0.1, 1.4, 0., 0.], 0, 0),
+        ([0., 1.4, 1., 0.01], 0, 0),
+        ([0., f32::NAN, 0., 0.], 0, 0),
+        (glass.0, 1, 0),
+        (glass.0, 0, 2),
+    ] {
+        assert_eq!(packed_lobe_limit([glass, excluded, matte].into_iter()), 0);
+    }
 }
 
 fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
@@ -5676,10 +5761,18 @@ fn render_attempt(
         // exclusions. Only specialize the already selected closure model.
         // The caustic proposal and delta helpers address packed slot zero.
         let simple = !ctx.delta_glass && !train && !studio && transport.is_none();
-        let directional = !core && authored && simple && di == 0 && !has_volume && !has_transparent
+        let can_specialize = !core && authored && simple && di == 0 && !has_volume && !has_transparent
             && !textured && !raster && !nodes && ordinary_lobes(&mats)
-            && crate::pathtracer::reciprocal_bsdf()
-            && neoblender_ir::envvar::var("STILL_SPECIALIZE").as_deref() == Ok("1");
+            && crate::pathtracer::reciprocal_bsdf();
+        let directional = can_specialize && neoblender_ir::envvar::var("STILL_SPECIALIZE").as_deref() == Ok("1");
+        let lobe_limit = if can_specialize && has_transmission && !directional && !walk
+            && !crate::pathtracer::physics_reference() && progress.stride == 0
+            && neoblender_ir::envvar::var("STILL_LOBE_LIMIT").as_deref() == Ok("1")
+        {
+            packed_lobe_limit(mats.iter().map(|m| (m.p1, m.flags, m.proc_)))
+        } else {
+            0
+        };
         let mut shade = ShadeSpec::for_still(
             directional || (core && simple && fixed && ordinary_lobes(&mats)),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
@@ -5693,7 +5786,11 @@ fn render_attempt(
             &lights,
             params.n_sel,
         );
-        shade.directional = directional;
+        shade.directional = directional || lobe_limit != 0;
+        shade.lobe_limit = lobe_limit;
+        if dbg && lobe_limit != 0 {
+            eprintln!("nb: packed directional lobe limit={lobe_limit}");
+        }
         shade.emitters = track_emitters;
         if dbg && directional {
             eprintln!("nb: specialized directional BSDF");
@@ -10123,6 +10220,25 @@ fn core_metal_emitter_pipelines_do_not_leak_across_stills() {
             assert!(std::ptr::eq(off, lookup(false)));
             assert!(std::ptr::eq(on, lookup(true)));
         }
+        let transmission = |lobe_limit| {
+            let shade = ShadeSpec {
+                directional: lobe_limit != 0,
+                lobe_limit,
+                ..Default::default()
+            };
+            g.wf_spec(false, false, true, false, false, false, shade, false, false, 0)
+                .unwrap()
+        };
+        let generic = transmission(0);
+        let glass = transmission(1);
+        assert!(g.packed_lib.get().is_some_and(Result::is_ok));
+        let layered = transmission(2);
+        assert!(!std::ptr::eq(generic, glass));
+        assert!(!std::ptr::eq(generic, layered));
+        assert!(!std::ptr::eq(glass, layered));
+        assert!(std::ptr::eq(generic, transmission(0)));
+        assert!(std::ptr::eq(glass, transmission(1)));
+        assert!(std::ptr::eq(layered, transmission(2)));
     });
 }
 

@@ -125,6 +125,11 @@ constant bool FC_WF_DIRECTIONAL [[function_constant(19)]];
 constant bool WF_DIRECTIONAL = is_function_constant_defined(FC_WF_DIRECTIONAL) && FC_WF_DIRECTIONAL;
 // Only the eligible still wf_shade pipeline needs the primary-emitter tag.
 constant bool FC_WF_EMITTERS [[function_constant(20)]];
+#ifdef NB_PACKED_LOBES
+// Maximum number of nonempty packed lobes, proven from the material table.
+constant uint FC_WF_LOBE_LIMIT [[function_constant(21)]];
+constant uint WF_LOBE_LIMIT = is_function_constant_defined(FC_WF_LOBE_LIMIT) ? FC_WF_LOBE_LIMIT : 0u;
+#endif
 
 // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
 struct Transport {
@@ -1089,6 +1094,12 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
         l.intrinsic = guide_alpha;
         if (FC_FIXED_LOBES) c.lobes[l.kind] = l;
+#ifdef NB_PACKED_LOBES
+        else if (WF_LOBE_LIMIT != 0u) {
+            if (WF_LOBE_LIMIT == 1u || c.n == 0u) c.lobes[0] = l;
+            else c.lobes[1] = l;
+        }
+#endif
         // Plain opaque surfaces have at most metallic, specular and diffuse
         // lobes in that order. Statically address each instead of storing an
         // indexed array of five lobes for the lifetime of the path step.
@@ -1225,7 +1236,11 @@ inline float4 cached_coat(device const MatG *records, float mu) {
 inline Closure build_closure(bool directional, uint caustics, device const MatG &m, device const float *tab, float3 base, float rough_in, float coat_roughness, float surface_ior, float3 n, float3 ng,
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f) {
     Closure c;
+#ifdef NB_PACKED_LOBES
+    if (FC_FIXED_LOBES || WF_LOBE_LIMIT != 0u) c = Closure{};
+#else
     if (FC_FIXED_LOBES) c = Closure{};
+#endif
 #if NB_CURVES
     c.curve = nullptr;
     float4 entry_row=0.f;
@@ -1782,7 +1797,11 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
         if (FC_HAS_TRANSMISSION) add_fixed_ref<K_GLASS>(c, wi, wo, geo_trans, f, pdf);
     } else
 #endif
+#ifdef NB_PACKED_LOBES
+    for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : WF_LOBE_LIMIT ? WF_LOBE_LIMIT : c.n); ++i) {
+#else
     for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
+#endif
         if (c.lobes[i].sw <= 0.f) continue;
         if (hidden != 0u && (lobe_ray(c.lobes[i].kind, geo_trans) & hidden) != 0u) continue;
         if (c.lobes[i].kind==K_SPEC && i!=sampled &&
@@ -1875,6 +1894,14 @@ inline bool sample_delta_glass(thread const Closure &c, float3 wi, float u,
 
 inline Lobe pick_lobe(thread const Closure &c, float target, thread uint &li) {
     li = 0u;
+#ifdef NB_PACKED_LOBES
+    if (WF_LOBE_LIMIT == 1u) return c.lobes[0];
+    if (WF_LOBE_LIMIT == 2u) {
+        if (c.n == 1u || target < c.lobes[0].sw) return c.lobes[0];
+        li = 1u;
+        return c.lobes[1];
+    }
+#endif
     if (FC_FIXED_LOBES) {
         // A rounded target can equal sw_sum. Fall back to the last
         // non-empty lobe, just as in the packed array.
