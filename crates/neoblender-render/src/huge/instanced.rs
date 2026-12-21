@@ -930,7 +930,11 @@ fn render_inner<'scope>(
         .flatten()
         .copied()
         .collect();
-    let filter = if reconstruct && spec.pixel_filter == footprint::Filter::Gaussian {
+    // Independent inverse-CDF camera samples allow each tile to stop
+    // without tracing a halo or correlating the inputs to the denoiser.
+    let filter = if noise_target.is_some() {
+        buf_with(d, &spec.pixel_filter.inverse())
+    } else if reconstruct && spec.pixel_filter == footprint::Filter::Gaussian {
         buf_with(d, &footprint::gaussian(radius))
     } else if reconstruct {
         buf_with(d, &footprint::table(radius))
@@ -1223,17 +1227,28 @@ fn render_inner<'scope>(
             .ok_or("camera tile map")?;
         let scratch = d
             .newBufferWithLength_options(
-                if group < pilot { (w * h) as usize * 8 } else { 8 },
+                (adaptive::tile_count(w, h) + if group < pilot { (w * h) as usize } else { 0 }) * 8,
                 MTLResourceOptions::StorageModePrivate,
             )
             .ok_or("camera moments")?;
-        Some((map, scratch, pipe("estimate_instanced")?, goal))
+        Some((
+            map,
+            scratch,
+            pipe("estimate_instanced")?,
+            pipe("allocate_instanced")?,
+            goal,
+        ))
     } else {
         None
     };
     let reconstruction = if reconstruct {
+        let weight_bytes = if estimate.is_some() {
+            8
+        } else {
+            (w * h * group) as usize * 8
+        };
         let weights = d
-            .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
+            .newBufferWithLength_options(weight_bytes, MTLResourceOptions::StorageModePrivate)
             .ok_or("filter weights")?;
         let accumulated = if let Some(frames) = &mapped {
             frames[0].clone()
@@ -1526,16 +1541,14 @@ fn render_inner<'scope>(
                     // Reconstruct exactly once from the complete sample group.
                     if let (true, Some((weights, accumulated, kernel))) = (last, &reconstruction) {
                         let params = [w, h, sample, spp, seed, nlights, 0, 0];
-                        if let Some((map, scratch, estimator, goal)) = &estimate {
+                        if let Some((map, scratch, estimator, allocate, goal)) = &estimate {
                             if sample < pilot {
                                 let enc = cb.computeCommandEncoder().ok_or("estimate")?;
                                 enc.setComputePipelineState(estimator);
                                 unsafe {
                                     enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
-                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
                                     enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                                     enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
-                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
                                 }
                                 enc.dispatchThreadgroups_threadsPerThreadgroup(
                                     MTLSize {
@@ -1546,6 +1559,29 @@ fn render_inner<'scope>(
                                     MTLSize {
                                         width: 8,
                                         height: 8,
+                                        depth: 1,
+                                    },
+                                );
+                                enc.endEncoding();
+                            }
+                            if sample + group == pilot {
+                                let enc = cb.computeCommandEncoder().ok_or("allocate samples")?;
+                                enc.setComputePipelineState(allocate);
+                                unsafe {
+                                    enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
+                                    enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
+                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+                                }
+                                enc.dispatchThreadgroups_threadsPerThreadgroup(
+                                    MTLSize {
+                                        width: 1,
+                                        height: 1,
+                                        depth: 1,
+                                    },
+                                    MTLSize {
+                                        width: 256,
+                                        height: 1,
                                         depth: 1,
                                     },
                                 );
@@ -1807,7 +1843,7 @@ fn render_inner<'scope>(
     } else {
         Value::Null
     };
-    let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct && estimate.is_none(),"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
     // The scalar reports the peak. Exact per-pass boundaries are recorded
     // alongside the command timestamps, in frame, sample and row order.
     report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
@@ -1833,7 +1869,8 @@ fn render_inner<'scope>(
         }
     }
     if let Some(goal) = noise_target {
-        report["adaptive"] = json!({"target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+        report["adaptive"] =
+            json!({"filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
