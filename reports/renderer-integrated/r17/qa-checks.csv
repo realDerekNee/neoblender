@@ -11,7 +11,9 @@ crop-directional,a816d10857ede80a14dcb8bc54a4a07afb24a594217332bd2d560fbc87bbfdd
 crop-emit,9da7ecee279cf1e0ba97ff3a1bb27cd5d5744ddd6443e1678e7d4bb5bb79fc96,False,"[0, 1, 0, 449]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
 crop-transmission,2ccbcc633d17ba56d07420cd25f3f003e99ed891969f55f3bbe26d4fd6be34a0,False,"[0, 1, 0, 447]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
 fog-strict,e7ca30edff8dad044790cc925b0497f5a701d772c9e5cd82903c1c1b660ca880,True,"[1, 0, 0, 456]","[0, 0]",
+history-aux-0,bf0cc63f4dc022929deb399b80df4f4bfae04b3d38e17503b52a4b7f471c9290,False,"[0, 1, 0, 456]","[0, 0]",history frame 1 direct=true 51.53584016725841 dB
 history-base,e35f2442118d8ab658363836ff3cce6ae0576573a6c95481c7266eb1ca73ee99,False,"[0, 1, 0, 447]","[0, 0]",motion frame 9 direct=false 50.82372256192711 dB
+history-cpucheck-0,1e204f473aa7e6f2fcc9e16e5e6b04cef2a905472ae60c0112a88373c66decf3,False,"[0, 1, 0, 456]","[0, 0]",
 history-cpucheck,90e7a96684e10cddabf67fc39747b0d59b05a03db881dd3407d3ea38e56763fa,True,"[1, 0, 0, 456]","[0, 0]",
 history-directional,6bc764037586e5ef5918a954d26df16a053e5752215c0915b316681caad9dcad,False,"[0, 1, 0, 448]","[0, 0]",motion frame 10 direct=true 51.59360686150738 dB
 history-emit,9367007a70cd0e3da70ed939d8db7bc18346015579be87fb7063096e9b9f7ee7,True,"[1, 0, 0, 449]","[0, 0]",
@@ -36,4 +38,5 @@ wasm-timing,350679b90b19564c6714739cd73c4a3bc652aec4e59f887a4a7b6d91d9851c59,Tru
 window-fusion,97487782b44a126f5532bcee167d2442b58802f64bc43cd8c61b1acc526a7fd1,False,"[0, 1, 0, 456]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
 window-scene,21f0b5fc07b7996760bc8b8522eff98d860a90db1052abf9fb0b7adf2e5b415c,True,"[1, 0, 0, 456]","[0, 0]",
 window-strict,9a43cf5dde16398d9126a1eccd765cf154172769fb3f5cc674a2dec8f6e1bdc6,True,"[1, 0, 0, 456]","[0, 0]",
+workspace-cpucheck,d1099617c268df3b930d510636d1a6d08860d3e75fc6beb3670355801bac1125,True,"[750, 0, 54, 0]","[0, 0]",
 workspace,1515102d6d83a2112593f0a7daa3a70189e4e4814dbd16d9e49ac82c718467b8,False,"[749, 1, 54, 0]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB

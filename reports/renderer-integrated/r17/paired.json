@@ -1,0 +1,6008 @@
+[
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "gpu_bench",
+    "binary": "7a0e26dfad706c4afaeeae8cd303cb86050301d341ca81b8ae39151992b37024",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.309625,
+      565.209,
+      564.667833
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.667833,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "gpu_bench",
+    "binary": "7a0e26dfad706c4afaeeae8cd303cb86050301d341ca81b8ae39151992b37024",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "2e6e111ebdd5193f8902e286e8d82c2be30af297bf5daa5be58cc3d2c6d93701",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.589583,
+      564.795125,
+      563.545708
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.589583,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.015208170578431,
+      "nrmse_pct": 4.01550947763302,
+      "bias_pct": -0.15886787983263498,
+      "rgb_pct": [
+        -0.09671523521945764,
+        0.029314722131739867,
+        -0.3782730027485099
+      ],
+      "worst_pct": 0.3782730027485099,
+      "negative": 0,
+      "psnr": 39.33760706257883
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "gpu_bench",
+    "binary": "7a0e26dfad706c4afaeeae8cd303cb86050301d341ca81b8ae39151992b37024",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4539700322276267ae1a221abebfad643c305869ca237cdde4aba499978d4b49",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.780583,
+      565.545292,
+      566.853375
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.780583,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.95742059638369,
+      "nrmse_pct": 3.957723323405561,
+      "bias_pct": -0.15151406804179604,
+      "rgb_pct": [
+        -0.08434887591003672,
+        0.03953423455681689,
+        -0.3776308635291318
+      ],
+      "worst_pct": 0.3776308635291318,
+      "negative": 0,
+      "psnr": 39.46351156308473
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "e6066c7618975f9c9d4a7eba8dcba0f1ea6f89fd",
+    "tag": "base",
+    "engine": "gpu_bench",
+    "binary": "8249fd9a89deb9e00ce1ad384d3783f1e97295b7a6f09655fea3adde25b57cec",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      708.602041,
+      708.063625,
+      706.523375
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 708.063625,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "e6066c7618975f9c9d4a7eba8dcba0f1ea6f89fd",
+    "tag": "base",
+    "engine": "gpu_bench",
+    "binary": "8249fd9a89deb9e00ce1ad384d3783f1e97295b7a6f09655fea3adde25b57cec",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "5c146ebee9446b3aba78d5015319124aa6ec8f471de4a4410ac744b8f791d8d8",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      717.341459,
+      708.403209,
+      708.59375
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 708.59375,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.0176473795662995,
+      "nrmse_pct": 4.017948369298083,
+      "bias_pct": -0.15894460351230244,
+      "rgb_pct": [
+        -0.09703170262913594,
+        0.029219543488841378,
+        -0.3781345301331854
+      ],
+      "worst_pct": 0.3781345301331854,
+      "negative": 0,
+      "psnr": 39.33233313324568
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "e6066c7618975f9c9d4a7eba8dcba0f1ea6f89fd",
+    "tag": "base",
+    "engine": "gpu_bench",
+    "binary": "8249fd9a89deb9e00ce1ad384d3783f1e97295b7a6f09655fea3adde25b57cec",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "c93a5bf11cb784809abac5b363e8fa12453b9b5e5e1710acf48b7c47d18ca041",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      711.75175,
+      709.73125,
+      711.438833
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 711.438833,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9559788285663484,
+      "nrmse_pct": 3.9562781669399776,
+      "bias_pct": -0.15022370274356892,
+      "rgb_pct": [
+        -0.08352563383038014,
+        0.040223177244504305,
+        -0.37541673224397903
+      ],
+      "worst_pct": 0.37541673224397903,
+      "negative": 0,
+      "psnr": 39.46668378126655
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "gpu_bench",
+    "binary": "18a9941eee16366e2c9b520d82eb34a17b331e300c8bf3f9af4ff0bcd49c9e5d",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.183208,
+      566.493708,
+      566.857917
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 566.493708,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "gpu_bench",
+    "binary": "18a9941eee16366e2c9b520d82eb34a17b331e300c8bf3f9af4ff0bcd49c9e5d",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "a01f7c08bd3b2b215397b8226996be48f8beeebbd876fbf829ebe0b86c607f69",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.610541,
+      565.32975,
+      565.968208
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.610541,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.014613550681161,
+      "nrmse_pct": 4.01491329330636,
+      "bias_pct": -0.15810731844933712,
+      "rgb_pct": [
+        -0.09650143371841141,
+        0.03022402159491075,
+        -0.3771919077383055
+      ],
+      "worst_pct": 0.3771919077383055,
+      "negative": 0,
+      "psnr": 39.33889675589201
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "gpu_bench",
+    "binary": "18a9941eee16366e2c9b520d82eb34a17b331e300c8bf3f9af4ff0bcd49c9e5d",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e131b8f508b1162d1c0a83b0b2a9d1fed110b81bd087e93fabcf7e93abcccc43",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      566.235375,
+      565.836334,
+      566.448083
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 566.235375,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9569582986909944,
+      "nrmse_pct": 3.9572605075449734,
+      "bias_pct": -0.1508849509603426,
+      "rgb_pct": [
+        -0.08224749642363989,
+        0.039460828547813416,
+        -0.3775954094123705
+      ],
+      "worst_pct": 0.3775954094123705,
+      "negative": 0,
+      "psnr": 39.46452734974413
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "tag": "clock",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      711.510541,
+      708.828209,
+      714.403333
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 711.510541,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "tag": "clock",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "46ea643feb2a064bb477dd34d41b0fd987402972b79c20d342574d31dcee2d95",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      710.8296670000001,
+      708.660209,
+      709.109417
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 709.109417,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.0164072458041185,
+      "nrmse_pct": 4.01670581718104,
+      "bias_pct": -0.15902517370372152,
+      "rgb_pct": [
+        -0.09726520399212724,
+        0.027405855291236,
+        -0.376542151962126
+      ],
+      "worst_pct": 0.376542151962126,
+      "negative": 0,
+      "psnr": 39.33501966346683
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "tag": "clock",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "2f8810b2b16964c3b068c927ef75c94f0ef082fcc7b2658cb2cd7f80e9fe23ef",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      709.656916,
+      709.819875,
+      710.386167
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 709.819875,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.955519780321303,
+      "nrmse_pct": 3.9558211065019977,
+      "bias_pct": -0.15133340630282957,
+      "rgb_pct": [
+        -0.08459773071394826,
+        0.0391781389855458,
+        -0.3766152995839447
+      ],
+      "worst_pct": 0.3766152995839447,
+      "negative": 0,
+      "psnr": 39.467687301669784
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "gpu_bench",
+    "binary": "16f84b8a97c61eed9c56f8daba66ed78690288b2531cf79a9232effe564b0ce8",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      569.8140000000001,
+      567.8435,
+      567.639875
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 567.8435,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "gpu_bench",
+    "binary": "16f84b8a97c61eed9c56f8daba66ed78690288b2531cf79a9232effe564b0ce8",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "9b88bf36a0c4db6134a36decea57dee840e43c0ecd357f98939145741bf080fb",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.613333,
+      564.723542,
+      566.409292
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.723542,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017355660583726,
+      "nrmse_pct": 4.017659540338983,
+      "bias_pct": -0.15984611665330162,
+      "rgb_pct": [
+        -0.0968873163903525,
+        0.02852617184665775,
+        -0.3800887164571443
+      ],
+      "worst_pct": 0.3800887164571443,
+      "negative": 0,
+      "psnr": 39.33295753814257
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "gpu_bench",
+    "binary": "16f84b8a97c61eed9c56f8daba66ed78690288b2531cf79a9232effe564b0ce8",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4539700322276267ae1a221abebfad643c305869ca237cdde4aba499978d4b49",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.390625,
+      565.690167,
+      565.27925
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.27925,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.95742059638369,
+      "nrmse_pct": 3.957723323405561,
+      "bias_pct": -0.15151406804179604,
+      "rgb_pct": [
+        -0.08434887591003672,
+        0.03953423455681689,
+        -0.3776308635291318
+      ],
+      "worst_pct": 0.3776308635291318,
+      "negative": 0,
+      "psnr": 39.46351156308473
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "tag": "directional",
+    "engine": "gpu_bench",
+    "binary": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e588a399b4e0d8556eb539c097369f99b80973a73a83aacf626ad14e4dd243e1",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      562.523667,
+      565.488833,
+      564.9026670000001
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.9026670000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.060692535337698,
+      "nrmse_pct": 4.061121369512085,
+      "bias_pct": -0.22737896270580332,
+      "rgb_pct": [
+        -0.1785760186507779,
+        -0.0347459523744868,
+        -0.4396884261819889
+      ],
+      "worst_pct": 0.4396884261819889,
+      "negative": 0,
+      "psnr": 39.23950079069026
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "tag": "directional",
+    "engine": "gpu_bench",
+    "binary": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "9b88bf36a0c4db6134a36decea57dee840e43c0ecd357f98939145741bf080fb",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.217792,
+      564.3435420000001,
+      563.092042
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.3435420000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017355660583726,
+      "nrmse_pct": 4.017659540338983,
+      "bias_pct": -0.15984611665330162,
+      "rgb_pct": [
+        -0.0968873163903525,
+        0.02852617184665775,
+        -0.3800887164571443
+      ],
+      "worst_pct": 0.3800887164571443,
+      "negative": 0,
+      "psnr": 39.33295753814257
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "tag": "directional",
+    "engine": "gpu_bench",
+    "binary": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4539700322276267ae1a221abebfad643c305869ca237cdde4aba499978d4b49",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      563.038,
+      563.423833,
+      564.7491669999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 563.423833,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.95742059638369,
+      "nrmse_pct": 3.957723323405561,
+      "bias_pct": -0.15151406804179604,
+      "rgb_pct": [
+        -0.08434887591003672,
+        0.03953423455681689,
+        -0.3776308635291318
+      ],
+      "worst_pct": 0.3776308635291318,
+      "negative": 0,
+      "psnr": 39.46351156308473
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "tag": "emit",
+    "engine": "gpu_bench",
+    "binary": "9c8e90043738c1db605f49947e2ed1eedc3ecfeb6212e7300759598e7b0fceae",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.726834,
+      565.575417,
+      566.7993749999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.726834,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "tag": "emit",
+    "engine": "gpu_bench",
+    "binary": "9c8e90043738c1db605f49947e2ed1eedc3ecfeb6212e7300759598e7b0fceae",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "2a296a998d0d7a0145ce37a5fd1fe8d0caa6431c0be5369b71edb060055b6b8a",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      569.0455840000001,
+      568.7540829999999,
+      565.589625
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 568.7540829999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017571849702922,
+      "nrmse_pct": 4.017875696101038,
+      "bias_pct": -0.160396599181701,
+      "rgb_pct": [
+        -0.09810866794073862,
+        0.027777598090409014,
+        -0.37990636776833725
+      ],
+      "worst_pct": 0.37990636776833725,
+      "negative": 0,
+      "psnr": 39.33249023757352
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "tag": "emit",
+    "engine": "gpu_bench",
+    "binary": "9c8e90043738c1db605f49947e2ed1eedc3ecfeb6212e7300759598e7b0fceae",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "0f9e955a8ed026a680c0e1380c91b3dc7cdade59171a6eb65151166c6ccdb141",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      570.653333,
+      569.508333,
+      566.270375
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 569.508333,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9579854268223933,
+      "nrmse_pct": 3.958287967010179,
+      "bias_pct": -0.1510767821720688,
+      "rgb_pct": [
+        -0.08287211463305337,
+        0.03963360173621308,
+        -0.3777537653893634
+      ],
+      "worst_pct": 0.3777537653893634,
+      "negative": 0,
+      "psnr": 39.46227244609439
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "46f9a9b416666656e170c33d84ec3f0fc91c5677",
+    "tag": "filters",
+    "engine": "gpu_bench",
+    "binary": "2674108a1be70693a084b19bd32cf7a09fab400375277122fc31da4a952c0199",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "1ea955903ab8217f66c8afb04b4ef3df8b3b0dab601d4586baf2508f5dc43000",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.689167,
+      565.953084,
+      566.320291
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.953084,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.060529051858302,
+      "nrmse_pct": 4.060957022689133,
+      "bias_pct": -0.22702641225773526,
+      "rgb_pct": [
+        -0.1792318781133998,
+        -0.033765025967630174,
+        -0.43906056690041534
+      ],
+      "worst_pct": 0.43906056690041534,
+      "negative": 0,
+      "psnr": 39.23985230130067
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "46f9a9b416666656e170c33d84ec3f0fc91c5677",
+    "tag": "filters",
+    "engine": "gpu_bench",
+    "binary": "2674108a1be70693a084b19bd32cf7a09fab400375277122fc31da4a952c0199",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "db9506552359b964a795bf2bf14f5cd97fa5102afbdba531d1c4b432eb0b2be2",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      567.383416,
+      565.763875,
+      566.641209
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 566.641209,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017572693390332,
+      "nrmse_pct": 4.017875981180602,
+      "bias_pct": -0.15939505373006152,
+      "rgb_pct": [
+        -0.09650939238366131,
+        0.02915852867322758,
+        -0.3797387650995606
+      ],
+      "worst_pct": 0.3797387650995606,
+      "negative": 0,
+      "psnr": 39.33248962128528
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "46f9a9b416666656e170c33d84ec3f0fc91c5677",
+    "tag": "filters",
+    "engine": "gpu_bench",
+    "binary": "2674108a1be70693a084b19bd32cf7a09fab400375277122fc31da4a952c0199",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4539700322276267ae1a221abebfad643c305869ca237cdde4aba499978d4b49",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.8060830000001,
+      564.3125409999999,
+      566.490166
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.8060830000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.95742059638369,
+      "nrmse_pct": 3.957723323405561,
+      "bias_pct": -0.15151406804179604,
+      "rgb_pct": [
+        -0.08434887591003672,
+        0.03953423455681689,
+        -0.3776308635291318
+      ],
+      "worst_pct": 0.3776308635291318,
+      "negative": 0,
+      "psnr": 39.46351156308473
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "c2a017b2f251f22a8f07c656080786e9e36d80b7",
+    "tag": "grouped",
+    "engine": "gpu_bench",
+    "binary": "1f4c005a453384f17d6329b528d09584f22956e061cb8b18fa5375f5b792d1b6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.4618340000001,
+      564.966542,
+      565.656541
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.4618340000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "c2a017b2f251f22a8f07c656080786e9e36d80b7",
+    "tag": "grouped",
+    "engine": "gpu_bench",
+    "binary": "1f4c005a453384f17d6329b528d09584f22956e061cb8b18fa5375f5b792d1b6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "9b88bf36a0c4db6134a36decea57dee840e43c0ecd357f98939145741bf080fb",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.4575,
+      564.6262909999999,
+      564.1469999999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.6262909999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017355660583726,
+      "nrmse_pct": 4.017659540338983,
+      "bias_pct": -0.15984611665330162,
+      "rgb_pct": [
+        -0.0968873163903525,
+        0.02852617184665775,
+        -0.3800887164571443
+      ],
+      "worst_pct": 0.3800887164571443,
+      "negative": 0,
+      "psnr": 39.33295753814257
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "c2a017b2f251f22a8f07c656080786e9e36d80b7",
+    "tag": "grouped",
+    "engine": "gpu_bench",
+    "binary": "1f4c005a453384f17d6329b528d09584f22956e061cb8b18fa5375f5b792d1b6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e131b8f508b1162d1c0a83b0b2a9d1fed110b81bd087e93fabcf7e93abcccc43",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.8294999999999,
+      564.562834,
+      562.996708
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.562834,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9569582986909944,
+      "nrmse_pct": 3.9572605075449734,
+      "bias_pct": -0.1508849509603426,
+      "rgb_pct": [
+        -0.08224749642363989,
+        0.039460828547813416,
+        -0.3775954094123705
+      ],
+      "worst_pct": 0.3775954094123705,
+      "negative": 0,
+      "psnr": 39.46452734974413
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "gpu_bench",
+    "binary": "638be43bf15a3768967daf1def442b5594d0ab00bcd88b94ef064ff626081ac3",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.846958,
+      565.8925,
+      565.208042
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.846958,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "gpu_bench",
+    "binary": "638be43bf15a3768967daf1def442b5594d0ab00bcd88b94ef064ff626081ac3",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "9b88bf36a0c4db6134a36decea57dee840e43c0ecd357f98939145741bf080fb",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.8437080000001,
+      564.620541,
+      566.263125
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.8437080000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017355660583726,
+      "nrmse_pct": 4.017659540338983,
+      "bias_pct": -0.15984611665330162,
+      "rgb_pct": [
+        -0.0968873163903525,
+        0.02852617184665775,
+        -0.3800887164571443
+      ],
+      "worst_pct": 0.3800887164571443,
+      "negative": 0,
+      "psnr": 39.33295753814257
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "gpu_bench",
+    "binary": "638be43bf15a3768967daf1def442b5594d0ab00bcd88b94ef064ff626081ac3",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "0f9e955a8ed026a680c0e1380c91b3dc7cdade59171a6eb65151166c6ccdb141",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      563.81875,
+      566.1688750000001,
+      564.783542
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.783542,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9579854268223933,
+      "nrmse_pct": 3.958287967010179,
+      "bias_pct": -0.1510767821720688,
+      "rgb_pct": [
+        -0.08287211463305337,
+        0.03963360173621308,
+        -0.3777537653893634
+      ],
+      "worst_pct": 0.3777537653893634,
+      "negative": 0,
+      "psnr": 39.46227244609439
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "gpu_bench",
+    "binary": "2d1e45b8ca2a85ac73fbc5e5cc49742a0fc3d0e11e360a0ff739559554d9b34a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      567.024167,
+      564.594916,
+      564.581416
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.594916,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "gpu_bench",
+    "binary": "2d1e45b8ca2a85ac73fbc5e5cc49742a0fc3d0e11e360a0ff739559554d9b34a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "eb020107837d4ba6940b24c3f5d2e3dc242f22b2dd2f9531db46739495435600",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      567.910083,
+      566.926375,
+      565.1144999999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 566.926375,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.015182942393946,
+      "nrmse_pct": 4.015483468578972,
+      "bias_pct": -0.158478679602832,
+      "rgb_pct": [
+        -0.09610535005951859,
+        0.029465955116290497,
+        -0.3778544366170762
+      ],
+      "worst_pct": 0.3778544366170762,
+      "negative": 0,
+      "psnr": 39.33766332256426
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "gpu_bench",
+    "binary": "2d1e45b8ca2a85ac73fbc5e5cc49742a0fc3d0e11e360a0ff739559554d9b34a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e131b8f508b1162d1c0a83b0b2a9d1fed110b81bd087e93fabcf7e93abcccc43",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.658333,
+      564.529833,
+      568.194625
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.658333,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9569582986909944,
+      "nrmse_pct": 3.9572605075449734,
+      "bias_pct": -0.1508849509603426,
+      "rgb_pct": [
+        -0.08224749642363989,
+        0.039460828547813416,
+        -0.3775954094123705
+      ],
+      "worst_pct": 0.3775954094123705,
+      "negative": 0,
+      "psnr": 39.46452734974413
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "gpu_bench",
+    "binary": "5edb1d2123a83e4c2dad652449efe8b13b6fb5f872b8b72a31a6fa3ccb456463",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "56da518387428656acb377bc97a9d66f4135ea2d012b01e80faeb49139d0adec",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      569.75675,
+      564.092042,
+      565.042709
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.042709,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.060325315069986,
+      "nrmse_pct": 4.0607511902672355,
+      "bias_pct": -0.22635761134176555,
+      "rgb_pct": [
+        -0.17765847068969878,
+        -0.03407943653460167,
+        -0.43826446672093905
+      ],
+      "worst_pct": 0.43826446672093905,
+      "negative": 0,
+      "psnr": 39.24029256279593
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "gpu_bench",
+    "binary": "5edb1d2123a83e4c2dad652449efe8b13b6fb5f872b8b72a31a6fa3ccb456463",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "ca8ad375a5816994e35747a3c33b2b4a57aeaaaac34cbd83f141e7f2ad3553fe",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.120625,
+      566.7702919999999,
+      564.466334
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.120625,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.015673154664063,
+      "nrmse_pct": 4.015973944921732,
+      "bias_pct": -0.15948563658789197,
+      "rgb_pct": [
+        -0.09818529397075812,
+        0.028222484979976318,
+        -0.37776095521119024
+      ],
+      "worst_pct": 0.37776095521119024,
+      "negative": 0,
+      "psnr": 39.336602438301476
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "gpu_bench",
+    "binary": "5edb1d2123a83e4c2dad652449efe8b13b6fb5f872b8b72a31a6fa3ccb456463",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e131b8f508b1162d1c0a83b0b2a9d1fed110b81bd087e93fabcf7e93abcccc43",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.1857500000001,
+      565.248833,
+      563.432917
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.1857500000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9569582986909944,
+      "nrmse_pct": 3.9572605075449734,
+      "bias_pct": -0.1508849509603426,
+      "rgb_pct": [
+        -0.08224749642363989,
+        0.039460828547813416,
+        -0.3775954094123705
+      ],
+      "worst_pct": 0.3775954094123705,
+      "negative": 0,
+      "psnr": 39.46452734974413
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "gpu_bench",
+    "binary": "7c83a1652f0651ebe2870be418ec535fa28276affdc135e2089ad3e46232421a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "26650a1b61d25e048e407a326ab352e13434ed24be1889406b32e00c43ad0ac5",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.5058750000001,
+      565.616125,
+      565.640125
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.616125,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061347403978754,
+      "nrmse_pct": 4.061772868982565,
+      "bias_pct": -0.2261084230121319,
+      "rgb_pct": [
+        -0.17676943315163018,
+        -0.03406283576378156,
+        -0.43833817180163515
+      ],
+      "worst_pct": 0.43833817180163515,
+      "negative": 0,
+      "psnr": 39.23810748127472
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "gpu_bench",
+    "binary": "7c83a1652f0651ebe2870be418ec535fa28276affdc135e2089ad3e46232421a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "db9506552359b964a795bf2bf14f5cd97fa5102afbdba531d1c4b432eb0b2be2",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.083125,
+      565.589334,
+      566.090333
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.589334,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017572693390332,
+      "nrmse_pct": 4.017875981180602,
+      "bias_pct": -0.15939505373006152,
+      "rgb_pct": [
+        -0.09650939238366131,
+        0.02915852867322758,
+        -0.3797387650995606
+      ],
+      "worst_pct": 0.3797387650995606,
+      "negative": 0,
+      "psnr": 39.33248962128528
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "gpu_bench",
+    "binary": "7c83a1652f0651ebe2870be418ec535fa28276affdc135e2089ad3e46232421a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4ee879a725aae79fe958954783663a3049ad2237aac35429e525795ac584cbb1",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      563.427416,
+      563.5087920000001,
+      565.1288330000001
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 563.5087920000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.957243871123802,
+      "nrmse_pct": 3.957547771462085,
+      "bias_pct": -0.1514504219715511,
+      "rgb_pct": [
+        -0.08328414151725133,
+        0.0397457728511095,
+        -0.37852899459685796
+      ],
+      "worst_pct": 0.37852899459685796,
+      "negative": 0,
+      "psnr": 39.463896849902774
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "f741a85d60f6bf88a3704d55f401a2d358b4a85b",
+    "tag": "queries",
+    "engine": "gpu_bench",
+    "binary": "636512f21affcf3e03a4290ca1e3558205434f1248f46a6c0e765308569dd070",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.616958,
+      565.4406250000001,
+      563.496459
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.616958,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "f741a85d60f6bf88a3704d55f401a2d358b4a85b",
+    "tag": "queries",
+    "engine": "gpu_bench",
+    "binary": "636512f21affcf3e03a4290ca1e3558205434f1248f46a6c0e765308569dd070",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "ca8ad375a5816994e35747a3c33b2b4a57aeaaaac34cbd83f141e7f2ad3553fe",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      562.9833749999999,
+      567.047042,
+      564.3033750000001
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.3033750000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.015673154664063,
+      "nrmse_pct": 4.015973944921732,
+      "bias_pct": -0.15948563658789197,
+      "rgb_pct": [
+        -0.09818529397075812,
+        0.028222484979976318,
+        -0.37776095521119024
+      ],
+      "worst_pct": 0.37776095521119024,
+      "negative": 0,
+      "psnr": 39.336602438301476
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "f741a85d60f6bf88a3704d55f401a2d358b4a85b",
+    "tag": "queries",
+    "engine": "gpu_bench",
+    "binary": "636512f21affcf3e03a4290ca1e3558205434f1248f46a6c0e765308569dd070",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e131b8f508b1162d1c0a83b0b2a9d1fed110b81bd087e93fabcf7e93abcccc43",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      567.765958,
+      564.843833,
+      564.337666
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.843833,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9569582986909944,
+      "nrmse_pct": 3.9572605075449734,
+      "bias_pct": -0.1508849509603426,
+      "rgb_pct": [
+        -0.08224749642363989,
+        0.039460828547813416,
+        -0.3775954094123705
+      ],
+      "worst_pct": 0.3775954094123705,
+      "negative": 0,
+      "psnr": 39.46452734974413
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.989084,
+      566.444334,
+      565.310584
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.310584,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "2a296a998d0d7a0145ce37a5fd1fe8d0caa6431c0be5369b71edb060055b6b8a",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.666083,
+      563.9405830000001,
+      566.0136669999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.666083,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017571849702922,
+      "nrmse_pct": 4.017875696101038,
+      "bias_pct": -0.160396599181701,
+      "rgb_pct": [
+        -0.09810866794073862,
+        0.027777598090409014,
+        -0.37990636776833725
+      ],
+      "worst_pct": 0.37990636776833725,
+      "negative": 0,
+      "psnr": 39.33249023757352
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "e131b8f508b1162d1c0a83b0b2a9d1fed110b81bd087e93fabcf7e93abcccc43",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.4728749999999,
+      564.966375,
+      566.128791
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.966375,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9569582986909944,
+      "nrmse_pct": 3.9572605075449734,
+      "bias_pct": -0.1508849509603426,
+      "rgb_pct": [
+        -0.08224749642363989,
+        0.039460828547813416,
+        -0.3775954094123705
+      ],
+      "worst_pct": 0.3775954094123705,
+      "negative": 0,
+      "psnr": 39.46452734974413
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bbeb06a7792dbc4804f8f0f333212d26eedf031f0af66f8e5fc9211b59990ffa",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.212583,
+      565.938708,
+      564.59925
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.59925,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061656396999322,
+      "nrmse_pct": 4.062083278083966,
+      "bias_pct": -0.22729218380018215,
+      "rgb_pct": [
+        -0.17892555699717616,
+        -0.03551250701889188,
+        -0.43847867840673127
+      ],
+      "worst_pct": 0.43847867840673127,
+      "negative": 0,
+      "psnr": 39.23744371294846
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "a01f7c08bd3b2b215397b8226996be48f8beeebbd876fbf829ebe0b86c607f69",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      567.0197919999999,
+      564.764333,
+      565.8535420000001
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.8535420000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.014613550681161,
+      "nrmse_pct": 4.01491329330636,
+      "bias_pct": -0.15810731844933712,
+      "rgb_pct": [
+        -0.09650143371841141,
+        0.03022402159491075,
+        -0.3771919077383055
+      ],
+      "worst_pct": 0.3771919077383055,
+      "negative": 0,
+      "psnr": 39.33889675589201
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "0f9e955a8ed026a680c0e1380c91b3dc7cdade59171a6eb65151166c6ccdb141",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.484375,
+      563.81125,
+      564.1022909999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 564.1022909999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9579854268223933,
+      "nrmse_pct": 3.958287967010179,
+      "bias_pct": -0.1510767821720688,
+      "rgb_pct": [
+        -0.08287211463305337,
+        0.03963360173621308,
+        -0.3777537653893634
+      ],
+      "worst_pct": 0.3777537653893634,
+      "negative": 0,
+      "psnr": 39.46227244609439
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "24be82a631a14ca0159298d84ee9b52f0229f2d0",
+    "tag": "sparse",
+    "engine": "gpu_bench",
+    "binary": "d2a4828f1a0484ccc6b052f20887f6406b057bce97092e79ecfdd51a324c90fc",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "a1ffe05ee3ad53f5a440b16c8bf00b363730ded2a60d8c63ae3ee63da56297ae",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      568.214541,
+      569.055625,
+      564.585375
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 568.214541,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.061187400907759,
+      "nrmse_pct": 4.061612842548888,
+      "bias_pct": -0.22559050984470336,
+      "rgb_pct": [
+        -0.17670615031993858,
+        -0.0324382537642479,
+        -0.4384306996934014
+      ],
+      "worst_pct": 0.4384306996934014,
+      "negative": 0,
+      "psnr": 39.23844969620618
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "24be82a631a14ca0159298d84ee9b52f0229f2d0",
+    "tag": "sparse",
+    "engine": "gpu_bench",
+    "binary": "d2a4828f1a0484ccc6b052f20887f6406b057bce97092e79ecfdd51a324c90fc",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "db9506552359b964a795bf2bf14f5cd97fa5102afbdba531d1c4b432eb0b2be2",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      564.326584,
+      563.9929999999999,
+      563.691083
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 563.9929999999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017572693390332,
+      "nrmse_pct": 4.017875981180602,
+      "bias_pct": -0.15939505373006152,
+      "rgb_pct": [
+        -0.09650939238366131,
+        0.02915852867322758,
+        -0.3797387650995606
+      ],
+      "worst_pct": 0.3797387650995606,
+      "negative": 0,
+      "psnr": 39.33248962128528
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "24be82a631a14ca0159298d84ee9b52f0229f2d0",
+    "tag": "sparse",
+    "engine": "gpu_bench",
+    "binary": "d2a4828f1a0484ccc6b052f20887f6406b057bce97092e79ecfdd51a324c90fc",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4539700322276267ae1a221abebfad643c305869ca237cdde4aba499978d4b49",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.445125,
+      565.245458,
+      566.495
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.445125,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.95742059638369,
+      "nrmse_pct": 3.957723323405561,
+      "bias_pct": -0.15151406804179604,
+      "rgb_pct": [
+        -0.08434887591003672,
+        0.03953423455681689,
+        -0.3776308635291318
+      ],
+      "worst_pct": 0.3776308635291318,
+      "negative": 0,
+      "psnr": 39.46351156308473
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "70f153df8a09e45426821055f42b2e1ef7079e07",
+    "tag": "tests",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "40df035889bdb6cca4cd443a175b78a7e2583b2fcb267c7583292db23320f200",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      707.8897910000001,
+      708.0442919999999,
+      708.277792
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 708.0442919999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.064500060931919,
+      "nrmse_pct": 4.064924829430878,
+      "bias_pct": -0.22541790784512414,
+      "rgb_pct": [
+        -0.17489792407759977,
+        -0.03330191836978966,
+        -0.438689432109599
+      ],
+      "worst_pct": 0.438689432109599,
+      "negative": 0,
+      "psnr": 39.23136979199762
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "70f153df8a09e45426821055f42b2e1ef7079e07",
+    "tag": "tests",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "9e9823926ddf8c6fdc0d76b63879a5072b47782560c62ca411b2443bc88530da",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      706.9975830000001,
+      707.57375,
+      705.023083
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 706.9975830000001,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.015801588297142,
+      "nrmse_pct": 4.016100396893065,
+      "bias_pct": -0.15827589067391515,
+      "rgb_pct": [
+        -0.09659833068884677,
+        0.029224407216789806,
+        -0.37667849078178844
+      ],
+      "worst_pct": 0.37667849078178844,
+      "negative": 0,
+      "psnr": 39.336328947837906
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "70f153df8a09e45426821055f42b2e1ef7079e07",
+    "tag": "tests",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "c93a5bf11cb784809abac5b363e8fa12453b9b5e5e1710acf48b7c47d18ca041",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      708.4752090000001,
+      709.822875,
+      708.7161659999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 708.7161659999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9559788285663484,
+      "nrmse_pct": 3.9562781669399776,
+      "bias_pct": -0.15022370274356892,
+      "rgb_pct": [
+        -0.08352563383038014,
+        0.040223177244504305,
+        -0.37541673224397903
+      ],
+      "worst_pct": 0.37541673224397903,
+      "negative": 0,
+      "psnr": 39.46668378126655
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "49206c773d0df736a38ffbcde98c27b1b20b2e36",
+    "tag": "transmission",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "f94f0c18eb2d37c219df084d62efb56546048d9159412b99b1a05b4407ba33e7",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      709.412333,
+      708.561,
+      717.029083
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 709.412333,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.06283818681675,
+      "nrmse_pct": 4.063260868030828,
+      "bias_pct": -0.22502057641586257,
+      "rgb_pct": [
+        -0.17530999601104044,
+        -0.03329292485434788,
+        -0.43727470744189784
+      ],
+      "worst_pct": 0.43727470744189784,
+      "negative": 0,
+      "psnr": 39.234926055553274
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "49206c773d0df736a38ffbcde98c27b1b20b2e36",
+    "tag": "transmission",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4f0a8050db64643bcd516c62b928cff6359daa4f1bc277d7c9ba8b27c7648ed6",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      709.41975,
+      707.489959,
+      708.5716669999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 708.5716669999999,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.017281816445635,
+      "nrmse_pct": 4.017583286371843,
+      "bias_pct": -0.15913256078910532,
+      "rgb_pct": [
+        -0.09726894465939825,
+        0.029158591468922957,
+        -0.37839493962360254
+      ],
+      "worst_pct": 0.37839493962360254,
+      "negative": 0,
+      "psnr": 39.333122395274415
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "49206c773d0df736a38ffbcde98c27b1b20b2e36",
+    "tag": "transmission",
+    "engine": "gpu_bench",
+    "binary": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      710.193125,
+      710.684584,
+      709.086459
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 710.193125,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.9557496251970603,
+      "nrmse_pct": 3.956051547629243,
+      "bias_pct": -0.15153706559160868,
+      "rgb_pct": [
+        -0.08470922450183646,
+        0.03909712525218582,
+        -0.3770047746874279
+      ],
+      "worst_pct": 0.3770047746874279,
+      "negative": 0,
+      "psnr": 39.46718133139261
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "655d02080634723c886b471f05150bf74e7caf3f",
+    "tag": "world",
+    "engine": "gpu_bench",
+    "binary": "6776f6f440fe3024ec8466a7d6ffe12e382390aaac26bd783080c90857bf02a5",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "56da518387428656acb377bc97a9d66f4135ea2d012b01e80faeb49139d0adec",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      566.426334,
+      565.9995,
+      564.4337499999999
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 565.9995,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.060325315069986,
+      "nrmse_pct": 4.0607511902672355,
+      "bias_pct": -0.22635761134176555,
+      "rgb_pct": [
+        -0.17765847068969878,
+        -0.03407943653460167,
+        -0.43826446672093905
+      ],
+      "worst_pct": 0.43826446672093905,
+      "negative": 0,
+      "psnr": 39.24029256279593
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "655d02080634723c886b471f05150bf74e7caf3f",
+    "tag": "world",
+    "engine": "gpu_bench",
+    "binary": "6776f6f440fe3024ec8466a7d6ffe12e382390aaac26bd783080c90857bf02a5",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "bdc373b54a30895b3ca9feeb29717b4a302942dbc3f00d50bb72d680589668fd",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 144,
+    "actual": 38.34930555555556,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      565.655583,
+      568.389834,
+      568.260208
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 568.260208,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 4.0126874385948765,
+      "nrmse_pct": 4.012989082269537,
+      "bias_pct": -0.15841507674567665,
+      "rgb_pct": [
+        -0.09592320437298187,
+        0.03016433941057734,
+        -0.37845540993699983
+      ],
+      "worst_pct": 0.37845540993699983,
+      "negative": 0,
+      "psnr": 39.34306060449015
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "phone_dark",
+    "owner": "15215",
+    "label": "phone",
+    "tree": "655d02080634723c886b471f05150bf74e7caf3f",
+    "tag": "world",
+    "engine": "gpu_bench",
+    "binary": "6776f6f440fe3024ec8466a7d6ffe12e382390aaac26bd783080c90857bf02a5",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "cy_source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "output": "4ee879a725aae79fe958954783663a3049ad2237aac35429e525795ac584cbb1",
+    "control": "21e8bbdfb5a4cf884d316c5355b45ef88fc8f8c29dc452cbdfd6e78463387bdd",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "cy_spp": 256,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      569.414792,
+      567.409584,
+      565.025291
+    ],
+    "cycles_times": [
+      1507.1345830801874,
+      1507.200375199318,
+      1505.7675000280142
+    ],
+    "ms": 567.409584,
+    "cy_ms": 1507.1345830801874,
+    "neo": {
+      "noise_pct": 3.957243871123802,
+      "nrmse_pct": 3.957547771462085,
+      "bias_pct": -0.1514504219715511,
+      "rgb_pct": [
+        -0.08328414151725133,
+        0.0397457728511095,
+        -0.37852899459685796
+      ],
+      "worst_pct": 0.37852899459685796,
+      "negative": 0,
+      "psnr": 39.463896849902774
+    },
+    "cycles": {
+      "noise_pct": 4.120776845804526,
+      "nrmse_pct": 4.121354959172181,
+      "bias_pct": -0.28043482862814345,
+      "rgb_pct": [
+        -0.20149569214694843,
+        -0.0959684552942434,
+        -0.5104394759877774
+      ],
+      "worst_pct": 0.5104394759877774,
+      "negative": 0,
+      "psnr": 39.111619757673736
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "gpu_bench",
+    "binary": "7a0e26dfad706c4afaeeae8cd303cb86050301d341ca81b8ae39151992b37024",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      879.954708,
+      880.393458,
+      881.890167
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 880.393458,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "gpu_bench",
+    "binary": "7a0e26dfad706c4afaeeae8cd303cb86050301d341ca81b8ae39151992b37024",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      880.8451670000001,
+      880.3424170000001,
+      880.987042
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 880.8451670000001,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "gpu_bench",
+    "binary": "7a0e26dfad706c4afaeeae8cd303cb86050301d341ca81b8ae39151992b37024",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      881.66975,
+      880.8289169999999,
+      881.7594170000001
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 881.66975,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "gpu_bench",
+    "binary": "18a9941eee16366e2c9b520d82eb34a17b331e300c8bf3f9af4ff0bcd49c9e5d",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      885.96875,
+      888.326792,
+      883.399708
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 885.96875,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "gpu_bench",
+    "binary": "18a9941eee16366e2c9b520d82eb34a17b331e300c8bf3f9af4ff0bcd49c9e5d",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      883.4674580000001,
+      883.8508750000001,
+      882.9300410000001
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 883.4674580000001,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "944ea6507961ff26b79adfc750124af44de9ebb2",
+    "tag": "bins",
+    "engine": "gpu_bench",
+    "binary": "18a9941eee16366e2c9b520d82eb34a17b331e300c8bf3f9af4ff0bcd49c9e5d",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      884.906334,
+      882.425833,
+      881.712458
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 882.425833,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "gpu_bench",
+    "binary": "16f84b8a97c61eed9c56f8daba66ed78690288b2531cf79a9232effe564b0ce8",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      884.8149579999999,
+      883.927625,
+      882.945583
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 883.927625,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "gpu_bench",
+    "binary": "16f84b8a97c61eed9c56f8daba66ed78690288b2531cf79a9232effe564b0ce8",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      886.23775,
+      887.346625,
+      881.365333
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 886.23775,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "b08b6cf7efc215348dd7228eec6cb8b0bd5a35bc",
+    "tag": "coords",
+    "engine": "gpu_bench",
+    "binary": "16f84b8a97c61eed9c56f8daba66ed78690288b2531cf79a9232effe564b0ce8",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      886.0822499999999,
+      885.783542,
+      888.083959
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 886.0822499999999,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "gpu_bench",
+    "binary": "638be43bf15a3768967daf1def442b5594d0ab00bcd88b94ef064ff626081ac3",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      887.2290840000001,
+      884.77575,
+      882.066125
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 884.77575,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "gpu_bench",
+    "binary": "638be43bf15a3768967daf1def442b5594d0ab00bcd88b94ef064ff626081ac3",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      882.797292,
+      882.014333,
+      880.92975
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 882.014333,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "479ecd3778308b59d5389cb7748879b5f52ec356",
+    "tag": "interior",
+    "engine": "gpu_bench",
+    "binary": "638be43bf15a3768967daf1def442b5594d0ab00bcd88b94ef064ff626081ac3",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      883.675208,
+      883.272792,
+      885.912542
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 883.675208,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "gpu_bench",
+    "binary": "2d1e45b8ca2a85ac73fbc5e5cc49742a0fc3d0e11e360a0ff739559554d9b34a",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      882.212875,
+      882.082417,
+      880.191375
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 882.082417,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "gpu_bench",
+    "binary": "2d1e45b8ca2a85ac73fbc5e5cc49742a0fc3d0e11e360a0ff739559554d9b34a",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      881.3441250000001,
+      880.631708,
+      883.7927500000001
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 881.3441250000001,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "63aaecc887e5b670110027241b317666e01dab71",
+    "tag": "oidn",
+    "engine": "gpu_bench",
+    "binary": "2d1e45b8ca2a85ac73fbc5e5cc49742a0fc3d0e11e360a0ff739559554d9b34a",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      885.160125,
+      884.543291,
+      887.1688340000001
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 885.160125,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "gpu_bench",
+    "binary": "5edb1d2123a83e4c2dad652449efe8b13b6fb5f872b8b72a31a6fa3ccb456463",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      897.23875,
+      898.694875,
+      904.800125
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 898.694875,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "gpu_bench",
+    "binary": "5edb1d2123a83e4c2dad652449efe8b13b6fb5f872b8b72a31a6fa3ccb456463",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      890.468083,
+      894.1197920000001,
+      898.928166
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 894.1197920000001,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "8ae708bd5c6e2c4ec3c903d9c639804ccfd13c6a",
+    "tag": "opacity",
+    "engine": "gpu_bench",
+    "binary": "5edb1d2123a83e4c2dad652449efe8b13b6fb5f872b8b72a31a6fa3ccb456463",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      895.887208,
+      900.730791,
+      903.530167
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 900.730791,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "gpu_bench",
+    "binary": "7c83a1652f0651ebe2870be418ec535fa28276affdc135e2089ad3e46232421a",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      883.623917,
+      882.133417,
+      882.870375
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 882.870375,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "gpu_bench",
+    "binary": "7c83a1652f0651ebe2870be418ec535fa28276affdc135e2089ad3e46232421a",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      881.2117499999999,
+      883.16825,
+      882.6665
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 882.6665,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "bcd2de1f2d3df90a90497a0306e42c290d396ca8",
+    "tag": "packed",
+    "engine": "gpu_bench",
+    "binary": "7c83a1652f0651ebe2870be418ec535fa28276affdc135e2089ad3e46232421a",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      882.222708,
+      882.3025,
+      884.568375
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 882.3025,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      893.265208,
+      901.3758339999999,
+      902.672667
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 901.3758339999999,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      888.626834,
+      888.1429159999999,
+      894.880959
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 888.626834,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "be073b7f443072e3452336d0ea7fb44639db5010",
+    "tag": "reflection",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      893.388584,
+      896.932375,
+      908.643209
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 896.932375,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "35673680d89d02a028ebdee5e7f2f02b3b1dae483ddd4815be481090ae75e029",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 2027,
+    "cap": 80,
+    "actual": 71.7171875,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      889.2147500000001,
+      887.975792,
+      887.464375
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 887.975792,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7118411303668367,
+      "nrmse_pct": 0.7153732247277477,
+      "bias_pct": -0.009745652667826628,
+      "rgb_pct": [
+        -0.10791028561286893,
+        0.08295368698836124,
+        -0.0031712453039475395
+      ],
+      "worst_pct": 0.10791028561286893,
+      "negative": 0,
+      "psnr": 42.21835629721521
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "ae0ac48664281b342b8b130a06236551a6236b15c33d8c34ed3b93eaf15028fe",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 365,
+    "cap": 80,
+    "actual": 71.69222222222223,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      885.0449169999999,
+      884.861666,
+      884.680875
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 884.861666,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.7117767781197475,
+      "nrmse_pct": 0.7153410866376384,
+      "bias_pct": -0.015365791340468487,
+      "rgb_pct": [
+        -0.11270040245077677,
+        0.07679852696853888,
+        -0.009095720196115193
+      ],
+      "worst_pct": 0.11270040245077677,
+      "negative": 0,
+      "psnr": 42.21874651894109
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "speaker_light",
+    "owner": "19314",
+    "label": "speakerTail",
+    "tree": "e4d3051d97a765feb84d7fb444d84f913067cd30",
+    "tag": "sky",
+    "engine": "gpu_bench",
+    "binary": "daa4d1f3191905a611a7984b667c6de6db3e10b613bea33d12116c88ea33b0e6",
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "cy_source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "output": "37e120ca33d4be315efc8f0f623fad9b8eaf4bc3b0b371dabde15be24c576131",
+    "control": "90232e3e08a38471c452e009951abfb7dd8b08c4fc3a752d5737448729e5b418",
+    "ref": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "reference_spp": 8192,
+    "clean": true,
+    "profile": "scene",
+    "controls": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "seed": 7919,
+    "cap": 80,
+    "actual": 71.68182291666668,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      887.640583,
+      889.100834,
+      890.3327909999999
+    ],
+    "cycles_times": [
+      988.361582858488,
+      988.9161251485348,
+      987.7137918956578
+    ],
+    "ms": 889.100834,
+    "cy_ms": 988.361582858488,
+    "neo": {
+      "noise_pct": 0.6925308561770925,
+      "nrmse_pct": 0.6961828976844859,
+      "bias_pct": -0.013101824511479052,
+      "rgb_pct": [
+        -0.1108107993433102,
+        0.07943547227304243,
+        -0.006826135062428866
+      ],
+      "worst_pct": 0.1108107993433102,
+      "negative": 0,
+      "psnr": 42.454542915204065
+    },
+    "cycles": {
+      "noise_pct": 0.7586898193450138,
+      "nrmse_pct": 0.7644849422291055,
+      "bias_pct": -0.07839436242117422,
+      "rgb_pct": [
+        -0.12621964089357188,
+        0.01908879138648904,
+        -0.12750299229915907
+      ],
+      "worst_pct": 0.12750299229915907,
+      "negative": 0,
+      "psnr": 41.64163120667503
+    },
+    "numeric": true,
+    "guide": "default"
+  },
+  {
+    "scene": "lone-monk",
+    "owner": "20601",
+    "label": "lone",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "instanced",
+    "binary": "f6a765fcf55a3a02c7fa69c7b199d110e3a2026340bc36430ab4bfa3404fcd83",
+    "source": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+    "output": "c6bc2d962cd3805cec95f227bcb110b0c73a36a807e95120eb04697e2433b92f",
+    "control": "2ee12161459cceffa5b4b3839fcd6b43b230531b6adc88fa542575979496d54a",
+    "ref": "8a3eb9240fb91da63567507f574bab171698643509141f1f812c73d8f3f8cd33",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1440,
+        1080
+      ],
+      "max_bounces": 8,
+      "diffuse_bounces": 2,
+      "glossy_bounces": 2,
+      "transmission_bounces": 2,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 0,
+      "blur_glossy": 10.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 0.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": true,
+      "caustics_reflective": false,
+      "caustics_refractive": false,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "daylight",
+      "camera": "cam.001",
+      "frame": 4,
+      "view": "Filmic",
+      "look": "Medium Contrast",
+      "exposure": -2.0,
+      "gamma": 1.0,
+      "compositor": true,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": {
+      "View Layer": 12
+    },
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3158.30854116939,
+      2854.8368748743087,
+      2868.9938329625875
+    ],
+    "cycles_times": [
+      3563.5078749619424,
+      2610.496207838878,
+      2608.640957856551
+    ],
+    "ms": 2861.915353918448,
+    "cy_ms": 2609.5685828477144,
+    "neo": {
+      "noise_pct": 7.067739330332075,
+      "nrmse_pct": 7.0748997437787615,
+      "bias_pct": 0.3962178985257641,
+      "rgb_pct": [
+        0.7314992039687287,
+        0.3015032583886536,
+        0.14126134216205777
+      ],
+      "worst_pct": 0.7314992039687287,
+      "negative": 0,
+      "psnr": 1.6204458806432331
+    },
+    "cycles": {
+      "noise_pct": 6.9018521284934256,
+      "nrmse_pct": 6.901996150526942,
+      "bias_pct": 0.06597467653708194,
+      "rgb_pct": [
+        0.05540215779102733,
+        0.06820800250631404,
+        0.07477827441243617
+      ],
+      "worst_pct": 0.07477827441243617,
+      "negative": 0,
+      "psnr": 1.8353574256790792
+    },
+    "numeric": false
+  },
+  {
+    "scene": "barcelona-pavilion",
+    "owner": "21060",
+    "label": "barcelona",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "instanced",
+    "binary": "f6a765fcf55a3a02c7fa69c7b199d110e3a2026340bc36430ab4bfa3404fcd83",
+    "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+    "output": "a8bfa45d9f8383ceed816a159cf37c5c76998eb337c4aff6a3e5c7e68a276eca",
+    "control": "20e96f52a5983e71bc9484ca8365838304f87ffdcf46f90dfe57f7b9579b2d75",
+    "ref": "374386bf7f2961c423d6de049502bcdc890117b78307caf3f61667d12bf29632",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1920,
+        1080
+      ],
+      "max_bounces": 5,
+      "diffuse_bounces": 3,
+      "glossy_bounces": 2,
+      "transmission_bounces": 3,
+      "transparent_max_bounces": 4,
+      "volume_bounces": 1,
+      "blur_glossy": 5.0,
+      "sample_clamp_direct": 1.0,
+      "sample_clamp_indirect": 1.0,
+      "pixel_filter_type": "GAUSSIAN",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "2- time: sunset",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": true,
+      "layers": [
+        [
+          "RenderLayer",
+          true,
+          0
+        ],
+        [
+          "RenderLayer.001",
+          false,
+          0
+        ]
+      ]
+    },
+    "effective": {
+      "RenderLayer": 12
+    },
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      2960.796584142372,
+      2846.3474169839174,
+      2847.4395000375807
+    ],
+    "cycles_times": [
+      3916.5101249236614,
+      3242.726958123967,
+      3239.2725830432028
+    ],
+    "ms": 2846.893458510749,
+    "cy_ms": 3240.999770583585,
+    "neo": {
+      "noise_pct": 13.738951332111041,
+      "nrmse_pct": 13.773849019639176,
+      "bias_pct": 1.2035096638562226,
+      "rgb_pct": [
+        1.8225543990419373,
+        1.3287051816264697,
+        -0.028629813620461894
+      ],
+      "worst_pct": 1.8225543990419373,
+      "negative": 0,
+      "psnr": 28.312407998222263
+    },
+    "cycles": {
+      "noise_pct": 9.51505928323931,
+      "nrmse_pct": 9.522110358369465,
+      "bias_pct": 0.41875211239948956,
+      "rgb_pct": [
+        0.7550229489447584,
+        0.2653708332900034,
+        0.045109987394996845
+      ],
+      "worst_pct": 0.7550229489447584,
+      "negative": 0,
+      "psnr": 31.518850152235267
+    },
+    "numeric": false
+  },
+  {
+    "scene": "junk",
+    "owner": "26099",
+    "label": "junk",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "instanced",
+    "binary": "f6a765fcf55a3a02c7fa69c7b199d110e3a2026340bc36430ab4bfa3404fcd83",
+    "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+    "output": "06e1310bfbf44d1c595fe6d213f3a7ff0448a401cd130c2b9925b39d982c17f2",
+    "control": "de92cd843fd16e93a1bfdddbbcae0854c9168204464b41c1f04ee0170a5a8578",
+    "ref": "ea62de2fa2557c37b319569b4aa6ef963b7631ab18ea27a6fb2f2b9d2c3261fd",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        2160,
+        1080
+      ],
+      "max_bounces": 4,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 6,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 1,
+      "blur_glossy": 0.5,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 0.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Extended",
+      "camera": "SplashScreen Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "Medium High Contrast",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": false,
+      "layers": [
+        [
+          "Completo",
+          true,
+          0
+        ],
+        [
+          "Viewport",
+          false,
+          0
+        ]
+      ]
+    },
+    "effective": {
+      "Completo": 12
+    },
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      2375.8386250119656,
+      2223.5098341479897,
+      2225.5523749627173
+    ],
+    "cycles_times": [
+      6907.420333009213,
+      3117.2529999166727,
+      3118.201790843159
+    ],
+    "ms": 2224.5311045553535,
+    "cy_ms": 3117.727395379916,
+    "neo": {
+      "noise_pct": 26.818990469199527,
+      "nrmse_pct": 26.81981547287487,
+      "bias_pct": -0.47701858582454826,
+      "rgb_pct": [
+        -0.34926845659007294,
+        -0.5444383909027982,
+        -0.5949576591245099
+      ],
+      "worst_pct": 0.5949576591245099,
+      "negative": 0,
+      "psnr": 30.462322257351182
+    },
+    "cycles": {
+      "noise_pct": 30.563518704655955,
+      "nrmse_pct": 30.56351902178388,
+      "bias_pct": 0.00966974556289983,
+      "rgb_pct": [
+        0.008472142246200036,
+        0.006670742367804111,
+        0.014856809640059332
+      ],
+      "worst_pct": 0.014856809640059332,
+      "negative": 0,
+      "psnr": 29.327370835325365
+    },
+    "numeric": true
+  },
+  {
+    "scene": "spring",
+    "owner": "26672",
+    "label": "spring",
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "tag": "aux",
+    "engine": "instanced",
+    "binary": "f6a765fcf55a3a02c7fa69c7b199d110e3a2026340bc36430ab4bfa3404fcd83",
+    "source": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+    "output": "df99c8ce228dfbacb67916d59241a143607b8d735028c82cd4fae5bfd1b4d3ca",
+    "control": "fedb331158e77fbc9489e8e76c24f390675ba3dc303857fd3d32e1e0455789b6",
+    "ref": "53b7f2bebba43e58f3def920153e375cf1ff3edaf6df3f953b2227f994171780",
+    "reference_spp": 512,
+    "clean": true,
+    "profile": "scene",
+    "controls": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        2164,
+        1080
+      ],
+      "max_bounces": 3,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 64,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.2999999523162842,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": false,
+      "caustics_refractive": false,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 5,
+      "view": "Filmic",
+      "look": "Medium Contrast",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": true,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "effective": {
+      "View Layer": 12
+    },
+    "seed": 17431,
+    "cap": 12,
+    "cy_spp": 32,
+    "cycles_build": "02f0899d78e3",
+    "metal": true,
+    "times": [
+      3809.4782079569995,
+      3578.4396252129227,
+      3596.502667060122
+    ],
+    "cycles_times": [
+      16824.19825019315,
+      14635.00045798719,
+      14611.167500028387
+    ],
+    "ms": 3587.4711461365223,
+    "cy_ms": 14623.083979007788,
+    "neo": {
+      "noise_pct": 16.672088031528105,
+      "nrmse_pct": 16.67244284306121,
+      "bias_pct": -0.13797728224616349,
+      "rgb_pct": [
+        -0.1741489382724759,
+        -0.09705647281432288,
+        -0.1492745183509941
+      ],
+      "worst_pct": 0.1741489382724759,
+      "negative": 0,
+      "psnr": 25.692290796838996
+    },
+    "cycles": {
+      "noise_pct": 21.513703743459722,
+      "nrmse_pct": 21.51387625674545,
+      "bias_pct": 0.10629174520608543,
+      "rgb_pct": [
+        0.13371493744595736,
+        0.13568797628811952,
+        0.05719764248494866
+      ],
+      "worst_pct": 0.13568797628811952,
+      "negative": 0,
+      "psnr": 23.477902214961276
+    },
+    "numeric": true
+  }
+]

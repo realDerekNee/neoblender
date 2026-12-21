@@ -1,0 +1,2 @@
+Timestamp               Ty Process[PID:TID]
+2026-12-21 00:56:10.972 E  instanced[25133:2d96de3] (Metal) Execution of the command buffer was aborted due to an error during execution. Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)
