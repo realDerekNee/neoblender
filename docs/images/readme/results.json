@@ -39,7 +39,12 @@
         "cycles_s": 1.9169235624140128,
         "untuned": false,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
-        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:4"
+        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:4",
+        "credit_en": "Monster Under the Bed by Metin Seven, based on 2D concept art by Blake Stevenson",
+        "credit_zh": "Monster Under the Bed，作者 Metin Seven，基于 Blake Stevenson 的 2D 概念图",
+        "license": "CC BY",
+        "license_url": null,
+        "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       },
       {
         "id": "classroom",
@@ -52,7 +57,12 @@
         "cycles_s": 3.030342958518304,
         "untuned": false,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
-        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:5"
+        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:5",
+        "credit_en": "by Christophe Seux",
+        "credit_zh": "作者 Christophe Seux",
+        "license": "CC0",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       },
       {
         "id": "spring",
@@ -65,7 +75,12 @@
         "cycles_s": 12.766986457863823,
         "untuned": false,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
-        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:3"
+        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:3",
+        "credit_en": "© Blender Foundation | cloud.blender.org/spring",
+        "credit_zh": "© Blender Foundation | cloud.blender.org/spring",
+        "license": "CC BY 4.0",
+        "license_url": "https://creativecommons.org/licenses/by/4.0/",
+        "credit_source": "https://studio.blender.org/projects/spring/pages/about/"
       },
       {
         "id": "junkshop",
@@ -78,7 +93,12 @@
         "cycles_s": 2.3956040834309533,
         "untuned": false,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
-        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:2"
+        "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:2",
+        "credit_en": "The Junk Shop by Alex Treviño, original concept by Anaïs Maamar",
+        "credit_zh": "The Junk Shop，作者 Alex Treviño，原始概念 Anaïs Maamar",
+        "license": "CC BY",
+        "license_url": null,
+        "credit_source": "https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/"
       },
       {
         "id": "perfume",
@@ -121,7 +141,12 @@
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:12",
         "reason_en": "noise and bias over the limit",
-        "reason_zh": "噪声和偏差超限"
+        "reason_zh": "噪声和偏差超限",
+        "credit_en": "Barcelona Pavillion, archviz demo from eMirage",
+        "credit_zh": "Barcelona Pavillion，eMirage 的建筑可视化示例",
+        "license": "CC BY",
+        "license_url": null,
+        "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       },
       {
         "id": "lone-monk",
@@ -136,7 +161,12 @@
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:13",
         "reason_en": "slower than Cycles; noise and bias over the limit",
-        "reason_zh": "慢于 Cycles，噪声和偏差超限"
+        "reason_zh": "慢于 Cycles，噪声和偏差超限",
+        "credit_en": "Lone Monk by Carlo Bergonzini / Monorender",
+        "credit_zh": "Lone Monk，作者 Carlo Bergonzini / Monorender",
+        "license": "CC BY",
+        "license_url": null,
+        "credit_source": "Lone Monk .blend, README text block: “CC-BY | Creator: Carlo Bergonzini / Monorender”"
       },
       {
         "id": "racing-car",
@@ -151,7 +181,12 @@
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:14",
         "reason_en": "did not finish: compositor input not supported",
-        "reason_zh": "未测完：合成输入不支持"
+        "reason_zh": "未测完：合成输入不支持",
+        "credit_en": "Racing Car by Pokedstudio",
+        "credit_zh": "Racing Car，作者 Pokedstudio",
+        "license": "CC BY-SA",
+        "license_url": null,
+        "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       },
       {
         "id": "scanlands",
@@ -166,7 +201,12 @@
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:15",
         "reason_en": "did not finish: AO / bevel nodes not supported",
-        "reason_zh": "未测完：AO／倒角节点不支持"
+        "reason_zh": "未测完：AO／倒角节点不支持",
+        "credit_en": "Scanlands by Piotr Krynski",
+        "credit_zh": "Scanlands，作者 Piotr Krynski",
+        "license": "CC BY-SA",
+        "license_url": null,
+        "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       }
     ]
   },
@@ -274,7 +314,9 @@
     "neo_s": 3.467540271994592,
     "cycles_s": 12.766986457863823,
     "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
-    "source": "integrated/r14/final2/final/paired-png.csv row spring"
+    "source": "integrated/r14/final2/final/paired-png.csv row spring",
+    "credit_en": "Spring © Blender Foundation | cloud.blender.org/spring, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Rendered, split and labelled for this comparison.",
+    "credit_zh": "Spring © Blender Foundation | cloud.blender.org/spring，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。为本对比重新渲染、拼接并加了标注。"
   },
   "first_frame": {
     "_about": "Fresh file: from an empty Blender receiving the scene path to the PNG written, same end point for Cycles. Gate: each of PSNR, SSIM, detail PSNR >= the best of three same-batch Cycles 4 spp + OIDN frames, scored against two independent Cycles 512 spp references. Median of 3, slow frames kept. Mac mini M4 Pro.",
@@ -339,5 +381,9 @@
     "freeze2_en": "FREEZE-2 (9ef956ac): CPU and Metal, product and strict tiers 45/45 each, small lights 6/6 each",
     "source": "integrated/r14/final2/TESTS.md; physics audit on FREEZE 556902f7: neoblender-readme-renderer/physics-audit-r12-README.md"
   },
-  "hero_variant": "B"
+  "hero_variant": "A",
+  "credits_checked": {
+    "date": "2026-12-21",
+    "notes": "Spring: Blender Studio project page (Licensing) + Blender splash gallery 2.80 'cc-by Spring - cloud.blender.org'. Junk Shop: Blender splash gallery 2.81 'cc-by'. Classroom CC0, Barcelona Pavillion CC-BY, Racing Car CC-BY-SA, Scanlands CC-BY-SA, Monster CC-BY: blender.org demo files page, archive snapshot 2025-05-29 (live page behind a Cloudflare check). Lone Monk CC-BY: README text block in the .blend; Scanlands and Monster READMEs in their .blend files agree. Barcelona .blend notes only say 'creative commons'. Only Spring is shown as an image."
+  }
 }

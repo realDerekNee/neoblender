@@ -1,6 +1,6 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：和 Cycles 同画质，5 个已知场景更快；没调过的新工程还在追。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
+  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：Cycles 画质，最高快 3.7 倍。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
 </p>
 <!-- /results:hero -->
 
@@ -17,6 +17,8 @@
 
 <!-- results:compare -->
 <p align="center"><img src="docs/images/readme/compare-zh.jpg" width="100%" alt="Spring（Blender Studio）第 5 帧，2164×1080：线左边 NeoBlender 3.5 s，线右边 Cycles 12.8 s，画面一致。"></p>
+
+<p align="center">Spring © Blender Foundation | cloud.blender.org/spring，<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>。为本对比重新渲染、拼接并加了标注。</p>
 <!-- /results:compare -->
 
 <!-- results:records -->
@@ -204,6 +206,21 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 <!-- /results:suite-table -->
 
 每个场景都列出来，没过的、没跑完的照写原因。场景没测齐之前，不发布全套平均。
+
+<!-- results:scene-credits -->
+**场景来源与授权**
+
+- Spring：© Blender Foundation | cloud.blender.org/spring，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[出处](https://studio.blender.org/projects/spring/pages/about/)
+- Classroom：作者 Christophe Seux，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Monster：Monster Under the Bed，作者 Metin Seven，基于 Blake Stevenson 的 2D 概念图，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Junk Shop：The Junk Shop，作者 Alex Treviño，原始概念 Anaïs Maamar，CC BY，[出处](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
+- 巴塞罗那馆：Barcelona Pavillion，eMirage 的建筑可视化示例，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- 独行僧：Lone Monk，作者 Carlo Bergonzini / Monorender，CC BY，Lone Monk .blend, README text block: “CC-BY | Creator: Carlo Bergonzini / Monorender”
+- 赛车：Racing Car，作者 Pokedstudio，CC BY-SA，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- 扫描地貌：Scanlands，作者 Piotr Krynski，CC BY-SA，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+
+只有 Spring 以图片出现（上方对比图），其余场景只列名字和成绩。
+<!-- /results:scene-credits -->
 
 ### 这个版本怎么测的
 

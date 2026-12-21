@@ -15,7 +15,7 @@ from results_lib import geomean, load
 
 IMG = "docs/images/readme"
 BLOCKS = ("hero", "scoreboard", "compare", "records", "firstframe", "film", "suite-table", "records-table",
-          "records-note", "why-inline")
+          "records-note", "why-inline", "scene-credits")
 
 
 def fx(x, nd=1):
@@ -26,6 +26,11 @@ def sec(v):
     if v < 2:
         return f"{v * 1000:,.0f} ms"
     return f"{v:.1f} s" if v < 100 else f"{v:.0f} s"
+
+
+def md_links(text):
+    """[label](url) -> <a href> for text that sits inside an HTML block."""
+    return re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', text)
 
 
 def picture(name, lang, alt, ext="svg"):
@@ -78,6 +83,8 @@ def blocks(res, lang):
                f"{cmp_[lang]}: left of the line NeoBlender in {sec(cmp_['neo_s'])}, right of it Cycles in "
                f"{sec(cmp_['cycles_s'])}; the image is the same.")
         out["compare"] = f'<p align="center"><img src="{IMG}/compare-{lang}.jpg" width="100%" alt="{alt}"></p>'
+        if cmp_.get("credit_" + lang):
+            out["compare"] += "\n\n" + f'<p align="center">{md_links(cmp_["credit_" + lang])}</p>'
 
     if hi:
         per = sep.join(f"{h[lang]} {fx(h['x'], 2)}（Cycles {sec(h['cycles_s'])}，NeoBlender {sec(h['neo_s'])}）" if zh else
@@ -138,6 +145,19 @@ def blocks(res, lang):
                     f"all ten scenes on the same machine in the same batch.")
     out["suite-table"] = "\n".join(rows)
 
+    credited = [s for s in scenes if s.get("license")]
+    if credited:
+        rows = ["**场景来源与授权**" if zh else "**Scene credits and licences**", ""]
+        for s in credited:
+            src = s["credit_source"]
+            src_md = f"[出处]({src})" if zh and src.startswith("http") else f"[source]({src})" if src.startswith("http") else src
+            lic = f"[{s['license']}]({s['license_url']})" if s.get("license_url") else s["license"]
+            rows.append(f"- {s[lang]}：{s['credit_zh']}，{lic}，{src_md}" if zh else
+                        f"- {s[lang]}: {s['credit_en']}, {lic}, {src_md}")
+        rows.append("")
+        rows.append("只有 Spring 以图片出现（上方对比图），其余场景只列名字和成绩。" if zh else
+                    "Only Spring appears as an image (the comparison above); the other scenes are listed by name and result only.")
+        out["scene-credits"] = "\n".join(rows)
     lo = min(s["x"] for s in passed)
     if failed:
         out["why-inline"] = (f"{len(scenes)} 个场景中 {k} 个同画质更快（[见跑分](#跑分)）" if zh else

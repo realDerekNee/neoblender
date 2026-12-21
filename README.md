@@ -1,6 +1,6 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Faster than Cycles on 5 known scenes at the same image quality; new, untuned projects are still catching up. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
+  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Cycles quality. Up to 3.7× faster. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
 </p>
 <!-- /results:hero -->
 
@@ -17,6 +17,8 @@
 
 <!-- results:compare -->
 <p align="center"><img src="docs/images/readme/compare-en.jpg" width="100%" alt="Spring (Blender Studio), frame 5, 2164×1080: left of the line NeoBlender in 3.5 s, right of it Cycles in 12.8 s; the image is the same."></p>
+
+<p align="center">Spring © Blender Foundation | cloud.blender.org/spring, <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. Rendered, split and labelled for this comparison.</p>
 <!-- /results:compare -->
 
 <!-- results:records -->
@@ -204,6 +206,21 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
 <!-- /results:suite-table -->
 
 Every scene is listed, including the ones that did not pass or did not finish, with the reason. No suite-wide average is published while scenes are missing.
+
+<!-- results:scene-credits -->
+**Scene credits and licences**
+
+- Spring: © Blender Foundation | cloud.blender.org/spring, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [source](https://studio.blender.org/projects/spring/pages/about/)
+- Classroom: by Christophe Seux, [CC0](https://creativecommons.org/publicdomain/zero/1.0/), [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Monster: Monster Under the Bed by Metin Seven, based on 2D concept art by Blake Stevenson, CC BY, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Junk Shop: The Junk Shop by Alex Treviño, original concept by Anaïs Maamar, CC BY, [source](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
+- Barcelona Pavilion: Barcelona Pavillion, archviz demo from eMirage, CC BY, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Lone Monk: Lone Monk by Carlo Bergonzini / Monorender, CC BY, Lone Monk .blend, README text block: “CC-BY | Creator: Carlo Bergonzini / Monorender”
+- Racing car: Racing Car by Pokedstudio, CC BY-SA, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Scanlands: Scanlands by Piotr Krynski, CC BY-SA, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+
+Only Spring appears as an image (the comparison above); the other scenes are listed by name and result only.
+<!-- /results:scene-credits -->
 
 ### How this build was measured
 
