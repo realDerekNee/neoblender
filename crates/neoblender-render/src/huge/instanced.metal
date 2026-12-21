@@ -837,6 +837,10 @@ inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3
 }
 #if NB_CAMERA_GUIDES
 struct CameraFeatures { packed_float3 albedo, normal; };
+// Wavefront media have no deferred shadow tickets. During reconstruction,
+// path.ao.w is private scratch, not a public AO channel or filter weight.
+// Only those paths need to identify coherent first-surface illumination.
+#define NB_TRACK_PRIMARY (NB_CAMERA_GUIDES && NB_FOOTPRINT && NB_WAVE && NB_SCATTERING)
 static_assert(sizeof(CameraFeatures)==24,"camera guide stride");
 #endif
 #if NB_FOOTPRINT
@@ -866,14 +870,14 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
 #if NB_CAMERA_GUIDES
     device const CameraFeatures *samples [[buffer(17)]],device CameraFeatures *camera [[buffer(18)]],
-    device packed_float3 *statistics [[buffer(19)]],
+    device float4 *statistics [[buffer(19)]],
 #endif
     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*batch.w+xy.x;
 #if NB_CAMERA_GUIDES
     // The beauty film is untouched. Track the peak, weighted second
     // moment and squared weight of every contributing camera path.
-    float3 stats=batch.sample?float3(statistics[i]):float3(0.f);
+    float4 stats=batch.sample?statistics[i]:float4(0.f);
 #endif
     Frame sum={};
     if(batch.sample)sum=accum[i];
@@ -919,6 +923,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 stats.x=max(stats.x,weight*value);
                 stats.y+=weight*value*value;
                 stats.z+=weight*weight;
+#if NB_TRACK_PRIMARY
+                stats.w+=weight*path.ao.w;
+#endif
                 // Guide edges must follow the same camera footprints as color.
                 CameraFeatures aux=samples[a];
                 albedo+=weight*float3(aux.albedo);
@@ -946,8 +953,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         float variance=max(0.f,stats.y/total-mean*mean);
         stats.x/=max(1.e-20f,energy);
         stats.y=dof>1.e-5f?variance/dof:0.f;
+        stats.w=saturate(stats.w/max(1.e-20f,energy));
     }
-    statistics[i]=packed_float3(stats);
+    statistics[i]=stats;
 #endif
     // Filter all signals with the same realized normalization. In
     // particular a constant transparent plate must have constant alpha.
@@ -1409,6 +1417,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #else
     bool wantGuides=false;
 #endif
+#if NB_TRACK_PRIMARY
+    float primary=stage?film[guideIndex].ao.w:0.f;
+#endif
     float4 regs[NB_PROJECT_REGS];
     for(uint step=first;step<96u;++step){
         // The BSDF direction at the last vertex is still a direct-light
@@ -1452,6 +1463,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         uint dest=0;
         if(simd_is_first())dest=atomic_fetch_add_explicit(active+stage+1,lanes,memory_order_relaxed);
         dest=simd_broadcast_first(dest)+offset;
+#if NB_TRACK_PRIMARY
+        // Write once before the first queue hop. Later stages recover
+        // this lane by absolute address, independently of queue order.
+        if(!stage)film[guideIndex].ao.w=primary;
+#endif
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),
@@ -1789,6 +1805,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
         }
 #endif
+#if NB_TRACK_PRIMARY
+        // Capture radiance before sampling the first non-null bounce.
+        // Bright sun reflections need not be spatially smooth.
+        if(camera)primary=avg3(L);
+#endif
         float3 wo,f;uint label;float pdf;
         float4 u=next4(stream,net);
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
@@ -1849,6 +1870,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     sum.emit+=float4(emission,1);
 #endif
     sum.ao+=float4(ao,1);
+#if NB_TRACK_PRIMARY
+    sum.ao.w=info.depth.x==0u?avg3(L):primary;
+#endif
 #if NB_DEFER
     sum.ao.w=float(queued);
 #endif
