@@ -53,6 +53,8 @@ def check_sampling(trace, cap):
     receipt = trace.get("adaptive") or {}
     group = trace.get("sample_group")
     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
+            or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
+            or trace.get("reconstructed_guides") is not True
             or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
             or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
             or len(receipt.get("frames", [])) != 3):
