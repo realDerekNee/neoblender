@@ -1,6 +1,8 @@
 # 第六轮复核 · 体积光和雾
 
-[预先约定](PROTOCOL.md) · [移植说明](port/README.md) · [报告和数据](../../../reports/renderer-volume/round6/REPORT.md)
+> 下面命令读取的 `reports/renderer-volume/` 证据不在 `v0.2-dev` 上，留在 `explore/renderer-integrated`。先恢复：`git checkout 9ef956ac -- reports/renderer-volume`（[在线查看](https://github.com/realDerekNee/neoblender/tree/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume)）。
+
+[预先约定](PROTOCOL.md) · [移植说明](port/README.md) · [报告和数据](https://github.com/realDerekNee/neoblender/blob/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume/round6/REPORT.md)
 
 ## 不需要 GPU 的复算
 

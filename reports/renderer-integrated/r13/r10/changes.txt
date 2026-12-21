@@ -1,9 +1,0 @@
- crates/neoblender-render/examples/production.rs    |  34 ++++
- crates/neoblender-render/src/huge/base.metal       | 127 +++++++++++----
- crates/neoblender-render/src/lib.rs                |   2 +-
- crates/neoblender-render/src/material_nodes.metal  |  33 +++-
- crates/neoblender-render/src/material_nodes.rs     | 100 ++++++++++++
- crates/neoblender-render/src/metal_pt.metal        |   9 +-
- crates/neoblender-render/src/metal_pt.rs           | 172 +++++++++++++++++++--
- .../neoblender-render/src/pathtracer/prepared.rs   |  38 +++++
- 8 files changed, 460 insertions(+), 55 deletions(-)

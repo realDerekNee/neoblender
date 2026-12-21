@@ -1,4 +1,4 @@
-//! Reproducible camera tracks for reports/video-10x. This driver also compiles
+//! Reproducible camera tracks for the video-10x reports (explore/renderer-integrated). This driver also compiles
 //! against stock 11d87b0. The MP4 path calls the same API as the CLI.
 use neoblender_ir::{AnimChannel, AnimTrack, Easing, Keyframe, Scene};
 use neoblender_render::{render_video_mp4_on_device, AnimSequenceRenderer, RenderDevice, VideoMode, VideoOptions};

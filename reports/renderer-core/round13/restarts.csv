@@ -1,9 +1,0 @@
-timestamp,process,guilty_dm,signature,restart_reason,description,register_fields
-1797667278,gpu_bench,3,659,9,CDM Kill timeout,0
-1797667352,gpu_bench,3,659,9,CDM Kill timeout,0
-1797668561,gpu_bench,3,659,9,CDM Kill timeout,0
-1797669264,gpu_bench,3,659,9,CDM Kill timeout,0
-1797669433,gpu_bench,3,659,9,CDM Kill timeout,0
-1797670580,gpu_bench,3,659,9,CDM Kill timeout,0
-1797671699,gpu_bench,3,659,9,CDM Kill timeout,0
-1797671810,gpu_bench,3,659,9,CDM Kill timeout,0

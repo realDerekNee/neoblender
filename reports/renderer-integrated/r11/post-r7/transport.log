@@ -1,8 +1,0 @@
-    Finished `release` profile [optimized] target(s) in 0.04s
-     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
-
-running 2 tests
-test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok
-test pathtracer::transport::tests::r7_volume_steps_are_independent_of_surface_limits ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 384 filtered out; finished in 0.00s

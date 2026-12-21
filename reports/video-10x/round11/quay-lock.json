@@ -1,1 +1,0 @@
-{"task": "round11-quay", "inode": 147679122, "wait": 8.8877618330298, "begin": 1797707319.725317, "pid": 32770, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "end": 1797709679.2997591, "wall": 2359.5744421482086}

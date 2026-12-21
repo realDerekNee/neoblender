@@ -1,5 +1,0 @@
-scene,tag,spp,warm,first,psnr,ssim,detail,outliers
-outside,external2,64,31.598,401.127,34.088,0.979373,25.782,1198
-outside,external2,128,52.697,52.932,35.23,0.982518,27.293,972
-outside,external2,256,95.536,95.007,35.908,0.984377,28.233,815
-outside,cyoutside,64,414.409,1230.111,35.906,0.98275,26.686,794

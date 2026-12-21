@@ -1,5 +1,0 @@
-6 parts, 6 materials, 0 warnings []
-
-thread 'main' (41265785) panicked at crates/neoblender-cli/examples/film.rs:216:87:
-called `Result::unwrap()` on an `Err` value: "program_source:47:14: error: redefinition of 'uv' with a different type: 'int2' (vector of 2 'int' values) vs 'float2' (vector of 2 'float' values)\n        int2 uv=int2((float2(xy)+.5f)*float2(dim)/float2(p.size.xy));\n             ^\nprogram_source:32:16: note: previous definition is here\n        float2 uv=hit.triangle_barycentric_coord;\n               ^\nprogram_source:50:36: error: implicit conversions between vector types ('float2' (vector of 2 'float' values) and 'int2' (vector of 2 'int' values)) are not permitted\n            uint2 pt=uint2(clamp(uv+int2(i,j),int2(0),int2(dim)-1));\n                                   ^\n"
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

@@ -1,5 +1,0 @@
-renderer-core / FIFO 91412 2026-12-19T21:07:28
-DISCARD Metal command buffer error : fixed local entries 5 projected false
-hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 14, batch 1, adapt 0.250, cache_hit true)
-nb: Metal failure trace command 27, host seconds kernel [1081706.804873,1081706.804914] gpu [1081706.805417,1081706.806421]
-GPU benchmark failed before CPU fallback (Metal trace command 27 failed (1) [wf spp 26..27 lanes 921600]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim))

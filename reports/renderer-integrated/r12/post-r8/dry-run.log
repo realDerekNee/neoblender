@@ -1,8 +1,0 @@
-Applied patch to 'bench/production/capture.py' cleanly.
-Applied patch to 'bench/production/materials.py' cleanly.
-Applied patch to 'crates/neoblender-ir/src/scene.rs' cleanly.
-Applied patch to 'crates/neoblender-render/src/metal_pt.metal' cleanly.
-Applied patch to 'crates/neoblender-render/src/pathtracer.rs' cleanly.
-Applied patch to 'crates/neoblender-render/src/pathtracer/transport.rs' cleanly.
-Applied patch to 'neoblender_bridge/compiler.py' cleanly.
-Applied patch to 'neoblender_bridge/cycles_settings.py' cleanly.

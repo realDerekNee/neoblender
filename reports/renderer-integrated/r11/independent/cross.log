@@ -1,6 +1,0 @@
-classroom independent 40.07580354891287 dB 176 unique raw seeds
-monster independent 40.04371968251017 dB 176 unique raw seeds
-classroom independent 3072-spp streams 40.44675286797784
-monster independent 3072-spp streams 40.41778264493359
-classroom [{'image': 'cycles-2816-A.png', 'max': 1, 'mae': 2.250514403292181e-06}, {'image': 'cycles-2816-B.png', 'max': 1, 'mae': 2.0897633744855966e-06}, {'image': 'cycles_512r.png', 'max': 1, 'mae': 3.215020576131687e-06}]
-monster [{'image': 'cycles-2816-A.png', 'max': 1, 'mae': 7.71604938271605e-06}, {'image': 'cycles-2816-B.png', 'max': 1, 'mae': 9.144947416552355e-06}, {'image': 'cycles_512r.png', 'max': 1, 'mae': 8.287608596250571e-06}]

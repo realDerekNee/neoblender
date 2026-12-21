@@ -1,8 +1,0 @@
-renderer-core / FIFO 40479 2026-12-19T17:09:15
-DISCARD Metal command buffer error error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
-
-
-Error: script failed, file: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/paired_metal.py', exiting.
-Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
-
-Blender quit

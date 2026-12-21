@@ -1,4 +1,0 @@
-mode,denoiser,capture_ms,first_edit_ms,median_edit_ms,median_denoise_ms,median_png_ms,median_with_png_ms
-previous,oidn-quality,823.847,443.109,398.753,,0.779,399.783
-preview,metal-nn,669.279,19.159,14.229,10.358,0.68,14.921
-quality,oidn-quality-metal,682.436,47.149,47.395,43.397,0.739,48.101

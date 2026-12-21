@@ -1,4 +1,0 @@
-sha,subject,code_files,conflicts_against_integrated,local_10_scene_evidence
-f14ff22e9541a7440da8f89776400e8fd28d67f2,"Record the integrated base, isolated shader candidates and physical regressions [skip ci]",,,no code
-e10a2fc1c7e414528039c2b38694094d1803ddac,Verify 21 paired Studio trials and withhold both adaptive changes [skip ci],,,no code
-49cee2aecb01b2eb86822659e0efa3f375e7fcd8,Document the rejection on frozen regions and check same-seed variability [skip ci],,,no code

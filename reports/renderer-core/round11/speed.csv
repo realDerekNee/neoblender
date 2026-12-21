@@ -1,5 +1,0 @@
-scene,classic_ms,classic_trace_ms,classic_denoise_ms,prior_ms,prior_trace_ms,prior_denoise_ms,updated_ms,updated_trace_ms,updated_denoise_ms,vs_classic,vs_prior,psnr_classic,ssim_classic,peak
-perfume.glass_dark,3191.94,1616.05,1561.56,3556.24,1673.99,1860.55,2522.15,1715.67,776.11,1.266,1.41,70.9645,0.999966,2
-phone2.lineup,6369.93,4581.48,1722.43,6674.08,5072.69,1582.08,5319.29,4664.91,637.02,1.198,1.255,64.1799,0.999695,1
-phone2.lens_close,4560.51,3011.06,1583.9,4580.96,2969.47,1589.43,3616.67,2962.26,632.4,1.261,1.267,61.7041,0.999426,1
-buds.float,3890.04,3551.54,323.28,3638.53,3352.34,277.44,3670.59,3403.75,263.6,1.06,0.991,89.6645,0.999999,1

@@ -1,4 +1,0 @@
-interior RGB delta min, median, max 0.76361257 0.7995274 0.85048246 max 2nd difference of frame means 0.06758676536780683 suspects []
-30c108656f1a55885cc974645cb209a8238564e483195541a0aeb114f27dac28 interior-reference.rgba
-perfume RGB delta min, median, max 2.4245074 2.465108 2.5082827 max 2nd difference of frame means 0.08427171746399154 suspects []
-f576938ed8979e2356d47d5844ec5dd0e95e7334d1f538e94eaa13f121ac1733 perfume-reference.rgba

@@ -1,5 +1,0 @@
-scene,tag,spp,warm,first,psnr,ssim,detail,outliers
-clear,glassref,512,,598.019,35.899,0.97428,28.934,993
-clear,glassmed,128,39.834,445.689,36.505,0.982368,29.257,844
-liquid,glassref,512,,229.463,36.666,0.977858,29.725,791
-liquid,glassmed,128,64.947,414.275,37.357,0.983953,30.456,586

@@ -1,3 +1,0 @@
-spp,device,clean,first_s,checkpoints,commands,gaps,max_ms,psnr,max_code,changed_pixels
-1024,metal,True,6.938,8,2560,382,6.2689,53.64902,27,140151
-8192,metal,False,,,,,,,,

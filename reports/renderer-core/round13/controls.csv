@@ -1,7 +1,0 @@
-scene,engine,setting,spp,ms,trace_ms,denoise_ms,denoiser,psnr,ssim,edge_db,outliers,passed
-phone_dark,classic,nb_auto_a0.05,512,474.723,378.703,91.44,oidn,49.43263,0.998511,40.46052,64,True
-phone_dark,cycles,cyc_openimagedenoise_a0.05,256,1393.325,,,OPENIMAGEDENOISE,50.42216,0.9986581,40.90538,65,True
-perfume_glass,classic,nb_auto,128,1384.762,779.373,586.423,oidn-quality,38.31075,0.988451,28.33416,5909,True
-perfume_glass,cycles,cyc_openimagedenoise,512,3594.969,,,OPENIMAGEDENOISE,39.84776,0.9892923,29.87008,4342,True
-speaker_light,classic,nb_quality,64,1346.686,755.562,588.208,oidn-quality,52.18262,0.9962623,45.68999,14,True
-speaker_light,cycles,cyc_openimagedenoise,32,923.655,,,OPENIMAGEDENOISE,51.7919,0.9960578,45.26735,7,True

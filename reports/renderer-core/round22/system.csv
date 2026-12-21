@@ -1,6 +1,0 @@
-local_2026_12_19,render_job,renderer,renderer_callback,WindowServer_callback
-06:24:16.935,ring_full,gpu_bench,Hang,InnocentVictim
-06:38:52.264,ring_strip,core_bench,Hang,InnocentVictim
-07:24:30.549,water,Blender,InnocentVictim,Hang
-07:33:04.301,water,Blender,InnocentVictim,Hang+InnocentVictim
-07:38:43.185,studio_film,neoblender,InnocentVictim,InnocentVictim

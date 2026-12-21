@@ -1,5 +1,7 @@
 # 第五轮复现 · 体积边界与产品片抽帧
 
+> 下面命令读取的 `reports/renderer-volume/` 证据不在 `v0.2-dev` 上，留在 `explore/renderer-integrated`。先恢复：`git checkout 9ef956ac -- reports/renderer-volume`（[在线查看](https://github.com/realDerekNee/neoblender/tree/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume)）。
+
 输入、预算、抽样帧号见 [冻结记录](PROTOCOL.md)。第四轮的留出图在这轮只作回归。手机和香水的原生内核为 `4d6597d`，舞台追加版为 `2381b4a`，上轮基线为 `04599a4`。移植后的样帧复核单列。影片和高采样序列在收尾时暂停，先看下方的断点说明。
 
 ## 环境与归档

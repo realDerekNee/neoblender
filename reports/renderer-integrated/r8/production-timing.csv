@@ -1,3 +1,0 @@
-scene,trial,device,profile,controls,depth,width,height,seeds,parts,raw_spp,first_s,hot_s,trace_s,denoise_s
-classroom,cycles_32,['Apple M4 Pro (GPU - 20 cores)'],audit,"[0.0, 0.0, 0.0]","[8, 8]",1920,1080,"[42, 42, 42]",0,0,4.784683416131884,3.656268021091819,,
-classroom,neo_32,metal,audit,"[0.0, 0.0, 0.0]","[8, 8]",1920,1080,"[42, 42, 42]",0,0,6.528083833,4.108212437,3.6319709165,0.461468479

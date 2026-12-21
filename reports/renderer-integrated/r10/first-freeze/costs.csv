@@ -1,2 +1,0 @@
-scene,frame_ms,denoise_ms,trace_ms,primary_cumulative_ms,paths_cumulative_ms,hit_ms,hit_pct,material_direct_ms,material_direct_pct,bounce_ms,bounce_pct,shadow_ms,shadow_pct,unresolved_ms,unresolved_pct
-monster,3984.5006455000002,266.106979,3710.2694375,835.5773755,3570.5003545,123.08137500000001,3.31731635864518,712.4960005,19.203349312013408,2734.922979,73.71224718501323,139.76908300000014,3.767087144328184,0.0,0.0

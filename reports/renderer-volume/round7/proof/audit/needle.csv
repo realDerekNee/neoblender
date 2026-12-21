@@ -1,7 +1,0 @@
-run,branch,check,value,limit,unit,passed,note
-physics,probe-0-7561d545fca2,nonfinite,0.0,0,channels,True,
-physics,probe-0-7561d545fca2,negative,0.0,0,channels,True,
-physics,probe-0-7561d545fca2,isolated,0.0,0,pixels,True,
-physics,probe-0-7561d545fca2,tinyvirtual_17431,0.029041434992982396,5,%,True,
-physics,probe-0-7561d545fca2,tinyvirtual_69061,-0.007903999789360405,5,%,True,
-physics,probe-0-7561d545fca2,tinyvirtual_91387,0.06682700653919404,5,%,True,

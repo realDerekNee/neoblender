@@ -1,5 +1,0 @@
-{
-  "crates/neoblender-render/src/metal_pt.metal": [],
-  "crates/neoblender-render/src/metal_pt.rs": [],
-  "crates/neoblender-render/src/pathtracer.rs": []
-}

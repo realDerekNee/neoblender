@@ -1,3 +1,0 @@
-2026-12-19 19:41:18  take   nb-render-core         pid 37087  等了 14m17s    bench/core/trace_equal.py ../../neoblender-renderer/core run round73
-2026-12-19 19:42:27  free   nb-render-core         pid 37087  拿了 1m08s     bench/core/trace_equal.py ../../neoblender-renderer/core run round73
-1076526900666333 1076595099818916 1797738147167170000 37087

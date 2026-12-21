@@ -71,7 +71,7 @@ env("dark_studio", strength=0, fog=0.024, fog_size=(9,5.2,5.4),
 
 `python3 "$v/compact.py" parity` 用相同随机种子测试活动队列压缩前后是否一致。仅用于排查队列问题，烟与玻璃的这个单项回归采用小分辨率。所有镜头的正式计时、参考和画质结果均用 1920 × 1080。
 
-历史对照需要留存的早期帧。`iterations.py` 的两个参数为输出目录和第一版静帧目录。该脚本还读取 `target/vol2/phone_fixed`（固定 192 spp）、`nested_before_phase`（b7b714e 的 128 spp 无引导变体）和 `reflection2`（在第 36 帧香水工程中用 `reflection.py` 生成的 5 张局部诊断图）。这些历史文件不参与成片渲染和本次计时。详见 [本轮报告](../../../reports/renderer-volume/round2/REPORT.md)。
+历史对照需要留存的早期帧。`iterations.py` 的两个参数为输出目录和第一版静帧目录。该脚本还读取 `target/vol2/phone_fixed`（固定 192 spp）、`nested_before_phase`（b7b714e 的 128 spp 无引导变体）和 `reflection2`（在第 36 帧香水工程中用 `reflection.py` 生成的 5 张局部诊断图）。这些历史文件不参与成片渲染和本次计时。详见 [本轮报告](https://github.com/realDerekNee/neoblender/blob/9ef956ac45db03830974ec944cadf104a9fc4a34/reports/renderer-volume/round2/REPORT.md)。
 
 `python3 "$v/spatial.py" target/vol2/delivery/proof` 比较每个 12 × 12 块的平均 RGB，便于寻找点状噪声掩盖的大片色差。`python3 "$v/review.py" target/vol2/delivery` 生成九帧原尺寸 A/B 包和单独的答案页。两张 PNG 统一编码，不降噪、不改变渲染值。查看结果前不要打开答案。
 

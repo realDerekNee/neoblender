@@ -106,9 +106,9 @@ fn import(dir: &Path) -> Scene {
 
 fn studio(duo: bool) -> Scene {
     let src = std::fs::read_to_string(if duo {
-        "reports/video-10x/round3/duo.nb"
+        "bench/scenes/video10x_duo.nb"
     } else {
-        "reports/video-10x/production/motion.nb"
+        "bench/scenes/video10x_motion.nb"
     })
     .unwrap();
     let mut session = neoblender_dsl::SceneSession::new();

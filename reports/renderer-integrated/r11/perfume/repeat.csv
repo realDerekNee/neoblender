@@ -1,4 +1,0 @@
-trial,mean,max,changed,above24,worst_x,worst_y,dark_delta,psnr,ssim,edge_db,outliers,no_worse
-perfume_glass-fixed640-365,0.0,0,0,0,0,0,0.0,41.11486,0.9923253,31.14958,2660,True
-perfume_glass-fixed640-2027,0.0077387152777777775,39,8839,23,600,305,0.012527634487840826,41.13597,0.9922327,31.16918,2677,True
-perfume_glass-fixed640-7919,0.0,0,0,0,0,0,0.0,41.14381,0.9922567,31.17955,2619,True

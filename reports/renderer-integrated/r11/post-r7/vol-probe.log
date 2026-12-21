@@ -1,8 +1,0 @@
-    Finished `release` profile [optimized] target(s) in 0.05s
-     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
-
-running 1 test
-test pathtracer::volume_probe::volume_probe ... PROBE $WORKSPACE/.worktrees/nb-integrated-r4/target/vol11/probe-frame 2839.147166 317.453917
-ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 386 filtered out; finished in 3.16s

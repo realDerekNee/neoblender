@@ -1,8 +1,0 @@
-    Finished `release` profile [optimized] target(s) in 0.04s
-     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
-
-running 1 test
-test pathtracer::infinity_test::emitter_in_fog_respects_transport_preset ... error: test failed, to rerun pass `-p neoblender-render --lib`
-
-Caused by:
-  process didn't exit successfully: `$WORKSPACE/.worktrees/nb-integrated-r4/target/release/deps/neoblender_render-7fac2cba8c5e7c73 emitter_in_fog_respects_transport_preset --ignored --nocapture --test-threads=1` (signal: 15, SIGTERM: termination signal)

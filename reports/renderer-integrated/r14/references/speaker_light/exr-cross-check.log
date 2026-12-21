@@ -1,6 +1,0 @@
-mean32 15 distinct [7680, 9728]
-mean64 16 distinct []
-pixels 16 distinct
-consistent 1 distinct
-zeros 1 distinct
-expected RGB b4986c7d2d16a19fd5307970a491a192a2470fc78a77c4490e882ef40f2ff6a7 OpenEXR 3.5.5

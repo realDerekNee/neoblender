@@ -1,7 +1,0 @@
-run,branch,check,value,limit,unit,passed,note
-metal-product,integrated9,nonfinite,0.0,0,channels,True,
-metal-product,integrated9,negative,0.0,0,channels,True,
-metal-product,integrated9,isolated,0.0,0,pixels,True,
-metal-product,integrated9,tinyvirtual_17431,0.029041117315897758,5,%,True,
-metal-product,integrated9,tinyvirtual_69061,-0.00790475427243642,5,%,True,
-metal-product,integrated9,tinyvirtual_91387,0.06682687417374211,5,%,True,

@@ -1,7 +1,0 @@
-test pathtracer::volume::tests::forward_clamp_uses_escape_mass_only_when_flight_is_sampled ... FAILED
-test pathtracer::volume::tests::forward_crossing_both_walls_and_liquid ... FAILED
-test pathtracer::volume::tests::forward_event_order_and_compensation ... FAILED
-test pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp ... FAILED
-test pathtracer::volume::tests::liquid_focus_uses_own_samples_including_dark_interstices ... ok
-test pathtracer::volume::tests::liquid_isolated_outlier_needs_a_distinct_neighbour_at_film_edges ... ok
-test result: FAILED. 181 passed; 4 failed; 35 ignored; 0 measured; 0 filtered out; finished in 9.61s

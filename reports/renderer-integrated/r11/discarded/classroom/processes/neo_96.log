@@ -1,6 +1,0 @@
-verified idle Studio worker 72020 (602, 26314, 14883, 108211, 43, 6632678750, 1110438041441916, 4)
-2026-12-20T05:06:29 lock 13547 production NB_PHYSICS_REFERENCE 0
-2026-12-20T05:07:27 end 13547 0
-DISCARD {('26728', 'direction'), ('26668', 'direction'), ('26683', 'direction'), ('26676', 'direction'), ('26740', 'direction'), ('26709', 'direction'), ('26660', 'direction'), ('26642', 'direction')} None
-
-RESULT {"agx_exact":true,"applied_profile":"scene","controls":[5.5,3.0,1.2000000476837158],"denoise_ms":[625.031417,461.295917,461.513709],"denoiser":"oidn-quality-metal","device":"metal","exposure":0.0,"film_height":1080,"film_width":1920,"height":1080,"launch_to_png_ms":16556.16,"load_ms":35.1025,"ms":[16501.56175,15618.871167,15643.933708],"path_limits":[8,3,2,6,1,8],"seeds":[42,42,42],"source_controls":[5.5,3.0,1.2000000476837158],"trace_ms":[15334.708208,15142.815208,15166.723458],"transport_depth":[8,3],"width":1920}

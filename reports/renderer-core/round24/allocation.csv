@@ -1,7 +1,0 @@
-scene,setting,cap,pilot,after_pilot_pct,middle,to_cap_pct,avg_spp,paths,full_lo,full_hi,margin_stride,network_width,trace_ms,denoise_ms,ms,passed
-phone_dark,original,144,12,4.817,,4.817,18.359,16919736,384,896,8,608,93.01,40.673,139.032,True
-phone_dark,early,144,12,4.817,,4.817,18.359,16919736,384,896,8,608,93.547,40.8,140.227,True
-perfume_glass,original,144,12,39.366,,39.366,63.963,58947876,384,896,8,608,531.868,67.337,604.779,True
-perfume_glass,early,144,12,39.366,,39.366,63.963,58947876,384,896,8,608,521.111,67.992,595.487,True
-speaker_light,original,144,12,23.455,,23.455,42.96,39592056,256,1024,8,832,272.798,54.605,330.673,True
-speaker_light,early,144,12,23.455,,23.455,42.96,39592056,256,1024,8,832,281.253,53.763,338.775,True

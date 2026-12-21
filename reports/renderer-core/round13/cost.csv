@@ -1,7 +1,0 @@
-scene,engine,ms,trace_ms,denoise_ms,other_ms,trace_pct,queue_camera_resolve,traversal,shadow,shade,direct_increment,shade_without_direct,raw_wf_gpu,raw_main_gpu,peak_profile_delta,main_to_wf_db
-phone_dark,classic,652.379,554.129,93.564,4.686,84.94,,,,,,,,,,
-phone_dark,core,673.219,571.855,96.385,4.979,84.94,6.865,5.91,3.94,22.455,4.785,17.67,42.205,35.16,0.0,160.0
-perfume_glass,classic,1387.695,782.522,599.789,5.384,56.39,,,,,,,,,,
-perfume_glass,core,1041.801,828.258,206.788,6.755,79.5,7.295,8.615,3.16,31.385,5.6,25.785,60.445,60.185,0.0,160.0
-speaker_light,classic,1610.068,1510.887,98.237,0.944,93.84,,,,,,,,,,
-speaker_light,core,1623.644,1520.244,99.95,3.45,93.63,6.98,8.205,6.425,46.875,11.185,35.69,68.115,94.605,0.0,160.0

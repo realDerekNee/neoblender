@@ -1,8 +1,0 @@
-running 5 tests
-test pathtracer::physics_lens_scale_is_invariant ... ok
-test pathtracer::physics_matched_glass_uses_discrete_mass ... ok
-test pathtracer::physics_reference_tests::physics_reflection_sweep ... ok
-test pathtracer::volume::physics_fog_infinite_clear_channel ... ok
-test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... ok
-
-test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 186 filtered out; finished in 0.05s
