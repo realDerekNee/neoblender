@@ -134,9 +134,91 @@ def camera():
         assert float(row["mean"]) == sum(n * v for n, v in hist.items()) / (1280 * 720)
 
 
+def paired(prefix, *, cold=False, rect=False):
+    """Independently bind all three clocks or one isolated first draw to each score."""
+    films = read(prefix + ".csv")
+    crops = read(prefix + "-boxes.csv")
+    hist = read(prefix + "-camera.csv")
+    expected_arms = {"A", "B"} if rect or cold else {"A", "B", "C", "D"}
+    expected_seeds = {"1709", "8867"} if cold else {"365", "2027", "7919", "1709", "8867", "3209"}
+    assert {v["seed"] for v in films} == expected_seeds
+    assert {v["reference"] for v in films} == {read("speaker-source.csv")[0]["reference_raw_rgb_sha"]}
+    assert len({v["ref_png"] for v in films}) == 1
+    assert len(films) == len(expected_arms) * len(expected_seeds) * (2 if cold else 1)
+    by_pair = defaultdict(list)
+    for v in films:
+        label = v["arm"]
+        seed = v["seed"]
+        assert v["build"] == "e8b7fe175f6f" and 0 < float(v["lease"]) < 600
+        assert v["cap"] == "48" and float(v["target"]) == .17
+        assert v["features"] == ("1111" if rect or cold else
+                                 {"A": "0000", "B": "1000", "C": "1000", "D": "1111"}[label])
+        assert (v["rect"] == "1") == (rect and label == "B")
+        embedded = rect or (label == "B" if cold else label in ("C", "D"))
+        assert v["embedded"] == str(embedded)
+        assert bool(v["libs"]) == embedded and bool(v["source"]) != embedded
+        for side in ("neo", "cy"):
+            first = float(v[side + "_first"])
+            last = float(v[side + "_saved"])
+            assert math.isfinite(first) and first > 0 and math.isfinite(last) and last > 0
+            if cold:
+                assert last == first and not v[side + "_hot"] and not v[side + "_2"]
+                field = "" if side == "neo" else "cy_"
+                assert (int(v[field + "files_before"]) == 0) == (v["phase"] == "empty")
+                assert int(v[field + "files_after"]) > 0
+                assert len(v[field + "inventory"]) == 64
+            else:
+                assert float(v[side + "_2"]) > 0
+                assert float(v[side + "_hot"]) == (float(v[side + "_2"]) + last) / 2
+        for k in ("reference", "neo", "cycles", "neo_png", "cy_png", "ref_png", "neo_log",
+                  "cy_log", "display_log", "binary", "cy_bin"):
+            assert len(v[k]) == 64 and int(v[k], 16) > 0
+        def match(r):
+            return all(v[k] == r[k] for k in ("ticket", "seed", "arm", "phase"))
+        shots = [r for r in hist if match(r)]
+        assert len(shots) == (1 if cold else 3)
+        for i, h in enumerate(shots, 1):
+            assert int(h["call"]) == i and not h["study"] and int(h["pilot"]) == 4
+            assert int(h["cap"]) == 48 and abs(float(h["target"]) - .17) < 1e-6
+            counts = {n: int(h["spp" + str(n)]) for n in range(4, 81, 4)}
+            assert all(t >= 0 and (not t or n <= 48) for n, t in counts.items())
+            assert sum(counts.values()) == 1280 * 720
+            assert sum(k * n for k, n in counts.items()) / (1280 * 720) == float(h["mean"])
+        assert v["spp"] == shots[-1]["mean"]
+        rows = [r for r in crops if match(r)]
+        n = display_checks(rows)
+        assert int(v["display12"]) == n
+        count = sum(float(r["linear"]) <= float(r["linear_cy"]) and r["sharpness_pass"] == "True"
+                    for r in rows if r["name"] in BOXES)
+        assert int(v["linear8"]) == count
+        whole = float(v["neo_noise"]) <= float(v["cy_noise"]) and all(
+            abs(float(v[k + "bias"])) <= 2 and float(v[k + "worst"]) <= 3 for k in ("", "cy_"))
+        assert v["whole"] == str(whole) and v["unified"] == str(whole and n == 12)
+        by_pair[seed, v["phase"]].append(v)
+    for members in by_pair.values():
+        assert {v["arm"] for v in members} == expected_arms and len(members) == len(expected_arms)
+        for field in ("cy_first", "cy_saved", "cy_hot", "cycles", "cy_png", "cy_noise", "ticket"):
+            assert len({v[field] for v in members}) == 1
+    assert len(crops) == len(films) * len(WINDOWS)
+    assert len(hist) == len(films) * (1 if cold else 3)
+    print(prefix, "controls", len(by_pair), "Neo outputs", len(films), "matched boxes", len(crops))
+
+
 def validate():
     display()
     camera()
+    landing = read("R22-landing.csv")
+    assert len(landing) == 9 and sum(row["identical"] == "True" for row in landing) == 8
+    expected = {row["path"]: row["file_sha"] for row in read("R22-check.csv")}
+    for row in landing:
+        assert row["tested"] == expected[row["path"]]
+        assert (row["tested"] == row["integrated"]) == (row["identical"] == "True")
+    if (ROOT / "matched.csv").is_file():
+        paired("matched")
+    if (ROOT / "matched-cold.csv").is_file():
+        paired("matched-cold", cold=True)
+    if (ROOT / "matched-rect.csv").is_file():
+        paired("matched-rect", rect=True)
     draws = set()
     total = 0
     leases = set()
