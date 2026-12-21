@@ -185,13 +185,29 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         q.t=safe_normalize(q.du-dot(q.n,q.du)*q.n);
         q.b=cross(q.n,q.t)*sign(dot(cross(q.n,q.t),q.dv));
     }
+#if NB_BUMP_FOOTPRINT
+    // Reconstruct compact perspective differentials at the projected hit,
+    // including the distance travelled through any transparent camera sheets.
+    float2 pixel=(b.cam[4].zw-b.cam[4].xy)/b.cam[10].zw;
+    float3 center=q.view/max(1.e-6f,abs(q.view.z));
+    float3 axis=safe_normalize(center);
+    q.pixel=.5f*length(q.view)*(distance(axis,safe_normalize(center+float3(pixel.x,0,0)))+
+                              distance(axis,safe_normalize(center+float3(0,pixel.y,0))));
+#endif
 #if NB_GENERATED_SHIFT
     // Differentiate interpolated rest positions in the *deformed* tangent
     // plane. This also covers a non-uniform scale or a mirrored instance.
     float3 face=cross(x,y);
-    float inv=NODE_STEP_SIZE/max(dot(face,face),1.e-30f);
+#if NB_BUMP_FOOTPRINT
+    float3 tx=bump_x(q.ng),ty=cross(q.ng,tx);
+    float step=q.pixel;
+#else
+    float3 tx=q.t,ty=q.b;
+    float step=NODE_STEP_SIZE;
+#endif
+    float inv=step/max(dot(face,face),1.e-30f);
     float3 du=cross(y,face)*inv,dv=cross(face,x)*inv;
-    q.restStep=float4(dot(q.t,du),dot(q.t,dv),dot(q.b,du),dot(q.b,dv));
+    q.restStep=float4(dot(tx,du),dot(tx,dv),dot(ty,du),dot(ty,dv));
 #endif
     q.axis=q.t;
     return q;
@@ -230,11 +246,7 @@ inline float3 extinction(device const float4 *l,thread const float4 *reg){
 #if NB_SCATTERING
 __attribute__((always_inline)) inline device const float4 *medium_eval(
         device const float4 *g,thread const NodePoint &q,thread float4 *r){
-#ifdef NB_UNROLLED
     // NB_MEDIUM_GRAPH
-#else
-    return node_eval(g,q,r);
-#endif
 }
 struct MediumSpan{
     float3 T,weight;

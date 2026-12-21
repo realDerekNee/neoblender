@@ -358,6 +358,11 @@ impl Program {
             let payload = list(&op[3])?.len();
             let valid = match code {
                 0 | 15 | 22 => payload == 1,
+                // Bump endpoints and their matching coordinate differences share
+                // a filter width. Older captures carry no explicit socket value.
+                1 | 13 | 42 if instanced && payload == 1 => op[3][0][0]
+                    .as_f64()
+                    .is_some_and(|width| width >= 0.0 && (width as f32).is_finite()),
                 24 | 31 | 39 => payload == 257,
                 10 => (2..=64).contains(&payload) && payload % 2 == 0,
                 _ => payload == 0,

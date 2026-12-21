@@ -66,10 +66,16 @@ impl Layouts {
     // surface shaders in every path and shadow step. Share the original
     // slot numbering, leaf offsets, register operands and runtime data.
     fn medium_source(&self) -> String {
-        if self.fallback || self.media == 0 {
+        if self.media == 0 {
             return "return node_eval(g,q,r);".into();
         }
-        self.graph(self.media)
+        let mut code = self.graph(self.media);
+        // A long surface graph can share the scene with small volume graphs.
+        // Layout zero always executes the original interpreter.
+        if self.fallback {
+            code.push_str("return node_eval(g,q,r);");
+        }
+        code
     }
     fn graph(&self, mask: u32) -> String {
         let mut code = String::from("switch(uint(g[8].w)){\n");
@@ -315,12 +321,16 @@ impl Shadows {
                 6 => {
                     live[reg(0)] = true;
                     live[reg(1)] = true;
-                    terms.push((reg(0), reg(1)));
+                    terms.push((reg(0), reg(1), false));
                 }
                 0 => {
                     let alpha = &ops[reg(7)];
                     if alpha[0] != "constant" || alpha[3][0][0].as_f64() != Some(1.) {
-                        return None;
+                        // A Principled surface contributes its uncovered fraction.
+                        // Its BSDF, normal and emission are dead on this shadow ray.
+                        live[reg(0)] = true;
+                        live[reg(7)] = true;
+                        terms.push((reg(0), reg(7), true));
                     }
                 }
                 11..=13 => return None,
@@ -362,8 +372,12 @@ impl Shadows {
             }
             pos = data + len;
         }
-        for (w, color) in terms {
-            writeln!(out, "t+=r[{}].x*max(r[{}].xyz,0.f);", slots[w], slots[color]).ok()?;
+        for (w, value, alpha) in terms {
+            if alpha {
+                writeln!(out, "t+=r[{}].x*(1.f-saturate(r[{}].x));", slots[w], slots[value]).ok()?;
+            } else {
+                writeln!(out, "t+=r[{}].x*max(r[{}].xyz,0.f);", slots[w], slots[value]).ok()?;
+            }
         }
         out.push_str("return max(t,0.f);");
         Some((out, ray_dependent))
@@ -857,10 +871,7 @@ fn render_inner<'scope>(
     }
     let lamps = buf_with(d, &lights).ok_or("lamps")?;
     let mut camera = spec.camera.to_vec();
-    if spec.border.is_some() {
-        camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
-    }
-    camera.resize(11, [0.; 4]);
+    camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     camera.push(world);
     camera.push(spec.camera_passes.unwrap_or_default());
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
@@ -1638,6 +1649,7 @@ mod tests {
         layouts.observe(&mut p);
         assert_eq!(layouts.media, 0);
         assert!(layouts.medium_source().contains("node_eval"));
+        assert_eq!(layouts.medium_source().matches("case ").count(), 0);
         // Simulate a second layout before the identical medium ops.
         p.rows[11][0] = 3.;
         layouts.observe(&mut p);
@@ -1655,6 +1667,7 @@ mod tests {
         p.rows[11][0] = 45.;
         layouts.observe(&mut p);
         assert!(layouts.medium_source().contains("node_eval"));
+        assert_eq!(layouts.medium_source().matches("case ").count(), 2);
     }
 
     #[test]
@@ -1674,8 +1687,10 @@ mod tests {
         let mut m = material(0);
         m["node_graph"]["leaves"][0][2][7] = json!(2);
         let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
-        assert_eq!(shaders.add(&m, &mut p), 0);
-        assert!(shaders.fallback);
+        assert_eq!(shaders.add(&m, &mut p), 16);
+        assert!(!shaders.fallback);
+        assert!(shaders.bodies[1].contains("1.f-saturate("));
+        assert_eq!(shaders.bodies[1].matches("node_op(").count(), 2);
     }
 
     #[test]

@@ -458,12 +458,29 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     return q;
 }
 constant float NODE_STEP_SIZE = .0005f;
+#if NB_BUMP_FOOTPRINT
+// A compact camera differential is expanded around the geometric normal.
+// The UV tangent frame remains independent for normal maps and anisotropy.
+inline float3 bump_x(float3 ng){
+    float3 v=cross(float3(1),ng);
+    if(is_zero(v))v=cross(float3(-1,1,1),ng);
+    return safe_normalize(v);
+}
+inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode, float width=.1f) {
+    float3 delta=0.f;
+    if(mode>=32u){
+        float3 x=bump_x(q.ng);
+        delta=(mode<64u?x:cross(q.ng,x))*(q.pixel*width);
+    }
+#else
 inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode) {
     float3 delta = mode < 32u ? float3(0) : NODE_STEP_SIZE * (mode < 64u ? q.t : q.b);
+#endif
     float4 p = float4(q.p + delta, 1.);
     float3 local = float3(dot(g[0], p), dot(g[1], p), dot(g[2], p));
 #ifdef NB_INSTANCED
-    local=q.localPosition+delta;
+    local=q.localPosition;
+    if(mode>=32u)local+=transpose(q.normalToWorld)*delta;
     if(mode%32u==15u) return float3(q.random);
     if(mode%32u==10u) return q.emitter;
 #endif
@@ -561,7 +578,11 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
         float3 val = 0.f;
         switch (code) {
         case 1:
+#if NB_BUMP_FOOTPRINT
+            val = node_coordinate(q, g, mode, len ? rows[0].x : .1f);
+#else
             val = node_coordinate(q, g, mode);
+#endif
             break;
         case 2:
             val = float3(mode ? dot(a, float3(.2126f, .7152f, .0722f)) : avg3(a));
@@ -621,7 +642,16 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             break;
         }
         case 13: {
+#if NB_BUMP_FOOTPRINT
+            float3 x=bump_x(q.ng), y=cross(q.ng,x);
+            float3 u=cross(y,d), v=cross(d,x);
+            float step=q.pixel*(len ? rows[0].x : .1f);
+            float det=dot(x,u)*step;
+            if(abs(det)<1.e-12f){val=d;break;}
+            float3 grad=(u*(b.x-a.x)+v*(c.x-a.x))/det;
+#else
             float3 grad = (q.t * (b.x - a.x) + q.b * (c.x - a.x)) / NODE_STEP_SIZE;
+#endif
             float amount = r[k.y].x * ((mode & 1u) ? -1.f : 1.f);
             if (mode & 2u)
                 amount *= length(float3(dot(g[8].xyz, q.n), dot(g[9].xyz, q.n), dot(g[10].xyz, q.n)));
@@ -863,6 +893,9 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
 #if NB_GENERATED_SHIFT
                 if(mode%8u==5u||mode%8u==6u){
                     float2 d=mode%8u==5u?q.restStep.xy:q.restStep.zw;
+#if NB_BUMP_FOOTPRINT
+                    d*=len ? rows[0].x : .1f;
+#endif
                     weights+=float3(-d.x-d.y,d);
                     mode=0u;
                 }
