@@ -89,6 +89,10 @@ class Studio(unittest.TestCase):
                 cycles_policy.validate({**timed,key:value},False)
         with self.assertRaises(ValueError):
             cycles_policy.validate(raw,False)
+        for key in ("use_denoising","use_adaptive_sampling","use_sample_subset","protocol"):
+            for record,ref in ((timed,False),(raw,True)):
+                with self.assertRaises(ValueError):
+                    cycles_policy.validate({k:v for k,v in record.items() if k!=key},ref)
         sc.cycles.bl_rna.properties["adaptive_threshold"].default=.05
         with self.assertRaises(ValueError):
             cycles_policy.configure(sc,False)
@@ -329,7 +333,8 @@ class Studio(unittest.TestCase):
                 delta=((-1 if first else 1)*.002 if cfg["reference"] else np.indices((24,32))[0][:,:,None]%2*.002)
                 (f+delta).astype("<f4").tofile(cfg["dest"])
                 sampling=cycles_policy.configure(dummy_scene(),cfg["reference"])
-                row=dict(sample_range=cfg["range"],sampling=sampling,
+                row=dict(sample_range=cfg["range"],sampling=sampling,denoised=sampling["use_denoising"],
+                         adaptive=sampling["use_adaptive_sampling"],threshold=sampling["adaptive_threshold"],
                          transport=dict(saved=cfg["saved"],res=[32,24],view={},backend="GPU",rt="ON",
                                         persistent=True,devices=["test"]),
                          ms=[15,9,11][:cfg["runs"]],rgb_sha256=plan.digest(cfg["dest"]))
@@ -348,6 +353,10 @@ class Studio(unittest.TestCase):
         self.assertEqual(value["ratio"],2)
         self.assertEqual((value["neo_first"],value["neo_hot"]),(11,5))
         self.assertEqual((value["verified_metallib_pairs"],value["source_only_pairs"]),(1,1))
+        timed=plan.data(self.tmp/"volume/000/seed-37.json")
+        old=dict(timed["cycles_sampling"],protocol="R22")
+        with self.assertRaisesRegex(ValueError,"timing profile"):
+            quality.timed_evidence(self.tmp,timed["ticket"],job,dict(timed,cycles_sampling=old),{})
         proof=self.tmp/"tickets/volume-000-pair37-source/native.log"
         original=proof.read_bytes()
         proof.write_bytes(original+b"tamper")

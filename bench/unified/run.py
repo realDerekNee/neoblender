@@ -123,6 +123,7 @@ def publish(output,plan,run):
     write(output/"SCORES.json",doc)
     lines=["# Mac Studio · "+run["revision"],"",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
+           "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
            "R23 使用 Cycles 默认自适应和 Accurate 双辅助图降噪，全程计时。禁止混用 R22 计时。参考为两张独立 256 样本原色均值。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
@@ -156,12 +157,12 @@ def run_job(job,assets,output,queue,run,exe):
     boxes=None
     previous={}
     for f in range(job["frames"]):
-        check(shutil.disk_usage(output).free>24*GIB,"less than 24 GiB free")
+        queue.check_space()
         out=base/f"{f:03}"
         out.mkdir()
         with tempfile.TemporaryDirectory(dir=output/".scratch") as tmp:
             ctx=Frame(job,f,out,Path(tmp),queue,exe,assets)
-            ctx.reference(boxes)
+            ctx.reference(boxes,run.get("studio"))
             boxes=ctx.boxes
             for seed in job["seeds"]:
                 previous[seed]=measure(ctx,seed,previous.get(seed))
@@ -204,11 +205,13 @@ def execute(options,plan,revision,assets,binaries):
         check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")
     else:
         check(not any(x.name!=".owner" for x in out.iterdir()),"output directory not empty")
+        check(shutil.disk_usage(out).free>=30*GIB,"Studio requires 30 GiB free before the first ticket")
         run=dict(binding,started=time.time())
         write(out/"run.json",run)
     check(not (out/"STOP.json").exists(),"device stop recorded, inspect tickets")
     jobs,assets_dir=select_stage(options,plan,run)
-    queue=Queue(out)
+    queue=Queue(out,minimum=15*GIB)
+    queue.check_space()
     (out/".scratch").mkdir(exist_ok=True)
     if not (out/"physical.json").exists():
         check(not list((out/"tickets").glob("audit-*")), "incomplete Metal probes, no automatic retry")
@@ -256,6 +259,7 @@ def main():
                 print(k,j["id"],j["frames"],len(j["seeds"]),len(samples(j)))
         return
     if opt.action=="summary":
+        os.environ["NB_INSTANCED_DETAIL"]="0"
         run=data(opt.output/"run.json")
         check(run.get("cycles_protocol")==cycles_policy.POLICY and run["suite"]==checksum(plan)
               and run["revision"]==source_tree(),"mixed scorecard")

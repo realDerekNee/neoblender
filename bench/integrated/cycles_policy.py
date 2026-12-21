@@ -26,8 +26,8 @@ def assert_threshold(value):
 
 def validate(doc, reference):
     check(type(reference) is bool and doc.get("protocol") == POLICY, "missing R23 Cycles receipt")
-    check(doc.get("reference") is reference and doc.get("use_denoising") is not reference
-          and doc.get("use_adaptive_sampling") is not reference and doc.get("use_sample_subset") is False,
+    check(doc.get("reference") is reference and doc.get("use_denoising") is (not reference)
+          and doc.get("use_adaptive_sampling") is (not reference) and doc.get("use_sample_subset") is False,
           "R23 requires raw references and adaptive denoised timings")
     if reference:
         check(doc.get("layers") == [] and doc.get("adaptive_threshold") is None,
@@ -82,7 +82,7 @@ def static_transport(info):
 
 def check_project(t, doc, reference):
     validate(doc,reference)
-    check(t["use_adaptive_sampling"] is not reference and t["use_denoising"] is not reference and
+    check(t["use_adaptive_sampling"] is (not reference) and t["use_denoising"] is (not reference) and
           t["use_sample_subset"] is False, "project sampling receipt disagrees with transport")
     if not reference:
         check(t["adaptive_threshold"] == doc["adaptive_threshold"]

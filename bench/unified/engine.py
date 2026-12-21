@@ -14,6 +14,7 @@ from scene_profile import flag, require_effective
 import volume_camera
 import still_parity
 import cycles_policy
+import raw_cache
 from release_policy import select_backend
 
 STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
@@ -147,12 +148,12 @@ class Frame:
                        dict(task="display",images=images,view=self.view,size=[self.w,self.h],frames=self.job["frames"]))
         check(result["view"]==self.view and result["count"]==len(files),"incomplete display conversion")
 
-    def reference(self, registered=None):
+    def reference(self, registered=None, studio=None):
         from PIL import Image
-        parts=[]
-        hashes=set()
-        accum=None
+        parts,hashes,accum=raw_cache.restore(self,studio) or ([],set(),None)
         for index,entry in enumerate(samples(self.job)):
+            if index<len(parts):
+                continue
             tag=self.label+f"-ref{index:02}"
             with self.queue.take(tag) as t:
                 _,r,path=self.cycles(t,entry,True)

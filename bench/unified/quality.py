@@ -12,6 +12,7 @@ from equal_noise import score, passes
 from paired_instance import warm
 import still_parity
 import cycles_policy
+import raw_cache
 
 
 def crop_results(boxes, neo, cy, ref, panel=None, zoom=1):
@@ -119,7 +120,7 @@ def inspect_ticket(out, name, pair=False):
               and cmd["flags"].get("HB_STILL_EXACT_GUIDES")=="0","bad command, clock or reuse")
 
 
-def timed_evidence(out, name, job, row):
+def timed_evidence(out, name, job, row, identity):
     folder=out/"tickets"/name
     lease=data(folder/"lease.json")
     check("cycles.json" in lease["files"],"missing Cycles timing receipt")
@@ -129,14 +130,23 @@ def timed_evidence(out, name, job, row):
     if job["backend"]=="native":
         check(cy["sample_range"]==[row["seed"],job["cycles"],0,job["cycles"]],
               "wrong native cap or seed")
+        check(cy["denoised"] is True and cy["adaptive"] is True and cy["threshold"]==sampling["adaptive_threshold"],
+              "wrong native Cycles settings")
+        check(cy["transport"]==identity,"timed native controls differ from reference")
         measured=cy
         still_parity.verify(out,name,row,inspect_ticket)
     else:
         from paired_instance import check_pair
         from release_policy import camera_plan
         cycles_policy.check_project(cy["transport"],sampling,False)
+        check(all(cy[k]==identity[k] for k in ("version","configured","project_device"))
+              and cycles_policy.static_transport(cy["transport"])==cycles_policy.static_transport(identity["transport"]),
+              "timed project controls differ from reference")
         measured,=cy["rows"]
         check("post.json" in lease["files"] and "post.log" in lease["files"],"missing post evidence")
+        switches=lease["commands"][-1]["flags"]
+        check(all(switches.get(k)==v for k,v in still_parity.DEFAULTS.items()),
+              "wrong instance feature selection")
         post=data(folder/"post.json")
         cap,guides=camera_plan(cy["transport"])
         check_pair(cy,post,cap,row["seed"],True,guides,True)
@@ -169,8 +179,22 @@ def result(job,out,identity):
         complete(list(map(tuple,ref["samples"])),job)
         check(len(ref["tickets"])==len(ref["samples"])+1 and len(ref["inputs"])==len(ref["samples"]),
               "incomplete high-sample reference")
-        for ticket in ref["tickets"]:
-            inspect_ticket(out,ticket)
+        stem=f"{job['id']}-{frame:03}"
+        labels=[stem+f"-ref{i:02}" for i in range(len(ref["samples"]))]
+        check(ref["tickets"]==labels+[stem+"-view"],"wrong reference ticket set")
+        inspect_ticket(out,stem+"-view")
+        cached=[]
+        if (here/"cache.json").exists():
+            cache=data(here/"cache.json")
+            cached=cache["ranges"]
+            check("size_bytes" not in job and cache["origin"]["revision"]==raw_cache.ORIGIN
+                  and cached and cached==ref["samples"][:len(cached)]
+                  and (len(cached)<len(labels) or cache["linear"]==ref["sha256"]),
+                  "mixed cached reference")
+        films=[raw_cache.raw_ticket(out,label,entry,ref["transport"],job["backend"]=="instance",i<len(cached))
+               for i,(label,entry) in enumerate(zip(labels,ref["samples"]))]
+        check(len(set(films))==len(labels) and sorted(films)==ref["inputs"] and
+              (not cached or cache["inputs"]==films[:len(cached)]),"wrong reference hashes")
         if boxes is None:
             boxes=ref["boxes"]
         check(boxes and boxes==ref["boxes"],"changed preregistered crops")
@@ -181,7 +205,7 @@ def result(job,out,identity):
                   row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
                   "unbound pair")
             inspect_ticket(out,key,True)
-            timed_evidence(out,key,job,row)
+            timed_evidence(out,key,job,row,ref["transport"])
             check(row["linear"]==passes(row["neo"],row["cycles"]),"linear gate changed")
             inspect_ticket(out,key+"-display")
             for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:

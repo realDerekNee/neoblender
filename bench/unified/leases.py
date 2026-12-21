@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -128,14 +129,20 @@ class StopDevice(RuntimeError):
 
 
 class Queue:
-    def __init__(self, output):
+    def __init__(self, output, minimum=0):
+        self.minimum=minimum
         self.dir = output / "tickets"
         self.dir.mkdir(exist_ok=True)
         self.streak = 0
         self.lock = LOCK
 
+    def check_space(self):
+        if self.minimum:
+            check(shutil.disk_usage(self.dir).free>=self.minimum,"insufficient scratch space before Studio ticket")
+
     @contextmanager
     def take(self, name):
+        self.check_space()
         path = self.dir / name
         path.mkdir()
         t = Ticket(path, name)
@@ -143,6 +150,7 @@ class Queue:
         print("FIFO",name,flush=True)
         try:
             with lease(self.lock):
+                self.check_space()
                 rec["take"] = time.time()
                 begin = time.monotonic()
                 t.stop = begin + LIMIT - 6
