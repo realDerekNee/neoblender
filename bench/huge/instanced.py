@@ -619,8 +619,11 @@ def place(ids, matrix, o, rnd):
     # block of transforms in column-major order in flush().
     cols = np.array(matrix, dtype=np.float32, copy=True)[:3]
     mask = visibility(o)
+    # Material partitions of one evaluated object share the local-query
+    # identity. A repeated placement of the same geometry gets a new one.
+    placement = stats["placements"] + len(records) + 1
     for i in ids:
-        records.append((cols, (i, mask, rnd, 0)))
+        records.append((cols, (i, mask, rnd, placement)))
         if not assets[i]["stride"]:
             stats["expanded"] += assets[i]["count"]
     if len(records) > 16384:

@@ -343,7 +343,7 @@ impl Program {
                     }
                     mode | (usize::from(packed) << 7)
                 }
-            } else if code == 37 && !instanced {
+            } else if code == 37 {
                 let query = index(&op[1], 128 << 4)?;
                 if query & 2 != 0 && query != 2 {
                     return Err("invalid bevel flags".into());
@@ -511,6 +511,10 @@ mod tests {
                 "ops":[["constant",0,[],[[1,1,1,1]]],["occlusion",mode,[0,0,0],[]]],
                 "leaves":[[0,0,vec![0;28]]]}});
             let result = Program::read(Path::new("."), &d, &mut Atlas::default());
+            let mut instance = d.clone();
+            instance["channels"] = json!([]);
+            let query = Program::read_instanced(Path::new("."), &instance, &mut Atlas::default());
+            assert_eq!(query.is_ok(), valid, "instance query mode {mode}");
             assert_eq!(result.is_ok(), valid, "query mode {mode}");
             if let Ok(program) = result {
                 assert_eq!(program.rows[17][1], mode as f32);
