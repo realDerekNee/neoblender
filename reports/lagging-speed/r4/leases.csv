@@ -1,0 +1,15 @@
+ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcome,scored
+76202-0,diag stage s,2026-12-21T23:46:12.848+08:00,2026-12-21T23:46:30.675+08:00,17.92,[],[],[],accepted,False
+77715-0,checks r4a,2026-12-21T23:46:30.772+08:00,2026-12-21T23:47:47.887+08:00,77.21,[],[],[],accepted,False
+77934-0,"ab factor s r3d r4a 3 {""C"":""r4a+opaque"",""D"":""r4a+queue"",""E"":""r4a+opaque+queue""}",2026-12-21T23:47:47.983+08:00,2026-12-21T23:51:00.487+08:00,192.59,[],[],[],accepted,True
+78644-0,checks r4b,2026-12-21T23:51:00.585+08:00,2026-12-21T23:52:12.120+08:00,71.63,[],[],[],accepted,False
+78801-0,build trialphase trialseed,2026-12-21T23:52:12.215+08:00,2026-12-21T23:53:03.104+08:00,50.98,[],[],[],accepted,False
+79027-0,measure profile s,2026-12-21T23:53:03.198+08:00,2026-12-21T23:53:22.494+08:00,19.38,[],[],[],accepted,False
+79042-0,measure sampled p,2026-12-21T23:53:22.587+08:00,2026-12-21T23:53:46.110+08:00,23.61,[],[],[],accepted,False
+79256-0,"ab seed h trialedit trialseed 3 {""C"":""trialseed+sparse""}",2026-12-21T23:53:46.203+08:00,2026-12-21T23:55:06.535+08:00,80.42,[],[],[],accepted,True
+79268-0,ab seed c trialedit trialseed 2,2026-12-21T23:55:06.625+08:00,2026-12-21T23:56:57.386+08:00,110.85,[],[],[],excluded - missing linked libraries,False
+80499-0,edit_only change h 3,2026-12-21T23:56:57.478+08:00,2026-12-21T23:56:58.145+08:00,0.75,[],[],[],rejected,False
+80512-0,edit_only change c 2,2026-12-21T23:56:58.236+08:00,2026-12-21T23:56:58.656+08:00,0.51,[],[],[],rejected,False
+80527-0,edit_only lights c 2,2026-12-21T23:56:58.745+08:00,2026-12-21T23:56:59.177+08:00,0.52,[],[],[],rejected,False
+81120-0,checks r4c,2026-12-21T23:56:59.266+08:00,2026-12-21T23:58:09.644+08:00,70.46,[],[],[],accepted,False
+81133-0,"ab precision s r3d r4c+stable 3 {""C"":""r4c+wide"",""D"":""r4c+precise+wide""}",2026-12-21T23:58:09.739+08:00,2026-12-22T00:00:45.493+08:00,155.84,[],[],[],accepted,True

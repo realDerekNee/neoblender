@@ -1,0 +1,2 @@
+scene,arm,gpu_as_ms,gpu_kernel_ms,upload_ms,readback_ms,wall_ms,trace_ms,denoise_ms,other_ms,adaptive_ms,dilate_ms,intersect_ms,queues_ms,resolve_ms,shade_ms,shadow_ms
+s,A,0.0,1174.6,0.51,2.22,1573.1798,1202.2564,367.8308,11.0891,0.6599,0.8278,101.1293,34.8076,18.5594,942.917,74.3676
