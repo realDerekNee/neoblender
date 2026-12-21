@@ -1,0 +1,25 @@
+Mon Dec 21 13:59:23 CST 2026
+GPU 锁 /Users/dereknee/Documents/flowith/.gpu-bench.lock
+  持有: 空闲
+排队 /Users/dereknee/Documents/flowith/.gpu-queue（先来先得；「旧版」= 还在用旧脚本自己轮询的进程，锁空出来时队首会先让给比它早到的旧版）
+  （空）
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4                 16eb9563 [explore/renderer-integrated]
+/Users/dereknee/Documents/flowith/.worktrees/nb-studio                        85323c71 [render-studio]
+72020     1 01-01:40:42 /Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --python /Users/dereknee/Documents/flowith/.worktrees/nb-studio/neoblender_bridge/worker.py --
+  PID  PPID  %CPU STAT      TIME COMM
+72020     1   0.0 SN     0:14.47 /Applications/Blender.app/Contents/MacOS/Blender
+  PID  PPID  %CPU STAT      TIME COMM
+72020     1   0.0 SN     0:14.47 /Applications/Blender.app/Contents/MacOS/Blender
+  PID  PPID  %CPU STAT      TIME COMM
+72020     1   0.0 SN     0:14.47 /Applications/Blender.app/Contents/MacOS/Blender
+2026-12-20 20:57:09  free   nb-integrated-r4       pid 24948  拿了 1m30s     /bin/zsh .integrate/rr15/delivery_start13.sh junk
+2026-12-20 20:57:09  take   nb-integrated-r4       pid 25761  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh spring
+2026-12-20 20:58:06  free   nb-integrated-r4       pid 25761  拿了 56s       /bin/zsh .integrate/rr15/delivery_start13.sh spring
+2026-12-20 20:59:35  take   nb-integrated-r4       pid 26385  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh volume
+2026-12-20 21:02:08  free   nb-integrated-r4       pid 26385  拿了 2m33s     /bin/zsh .integrate/rr15/delivery_start13.sh volume
+2026-12-20 21:02:53  take   nb-integrated-r4       pid 27739  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh monster
+2026-12-20 21:25:16  free   nb-integrated-r4       pid 37225  拿了 3m39s     /bin/zsh .integrate/rr15/delivery_start13.sh filmseq2
+2026-12-20 21:25:18  take   nb-integrated-r4       pid 38856  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh filmseq3
+2026-12-20 21:28:47  free   nb-integrated-r4       pid 38856  拿了 3m28s     /bin/zsh .integrate/rr15/delivery_start13.sh filmseq3
+2026-12-20 21:30:49  take   nb-integrated-r4       pid 40588  等了 0s        /bin/zsh ../../neoblender-renderer/integrated/r15/water-ticket.sh inside
+2026-12-20 21:31:11  free   nb-integrated-r4       pid 40588  拿了 21s       /bin/zsh ../../neoblender-renderer/integrated/r15/water-ticket.sh inside

@@ -1,0 +1,9 @@
+port,source,patch_id,subject
+a993c29e2993f7c326bd18b6eac5bb07b13adf89,ef3aa97d,480abb5dbd9ab8687b6b1742ae8960a5d04a766d,Bound resolved Cycles normal maps without reinterpreting baked bump charts
+e89f5b49d5e9d8977a80488b17a737793d3fbe73,a28834e1,b16fa378094c3b433aadebdcd7f171ad9f28416f,Defer roulette at smooth glass exits on unclamped paths
+61e2b953fac6d8e85ad06763231461cc44e47b89,80946530,7c785b1d2e5cbb1baf8c51b57a160f202c61a6d9,"Keep source UV texels, compact bump differentials and elliptic light footprints"
+0b6148a98c530ce3e41fa5eba7e99609e4b1c4a4,35466ba1,d0fa5e5db3877826d6478eec65ac7c9322275fd4,Filter nested bump blue on its original encoded base grid
+74eded51aade73e0e25a0a775287f2ee14672e25,5603fd1e,807a2e9615b41e67b5d5dd9a576a6de6c9ef1f19,Pair direct-light samples on first-hit random-walk materials
+106807c4d60a99938cdf3f47dd421657cb1985db,e8c77394,0f40caba14133f8c295147e4f799bdf1ae82a3a9,Preserve Cycles film exposure in the production capture and linear film
+e26e840a11b218a58f54018e180b7b4fcf157e05,acf0ff2e..ae4b13f9,699921c3832bef59ba64d9380f2214b88137b6fc,Preserve Cycles color to value conversion for scalar material textures
+02a2322edca814db2dafd575682478d4c989eee7,zero-guard,f7ad800142dfe875c5dde2e8a4dd57ffbf3cd95f,Compare linear chunks before applying a possibly zero film gain

@@ -1,0 +1,27 @@
+Timestamp               Ty Process[PID:TID]
+Timestamp               Ty Process[PID:TID]
+Timestamp               Ty Process[PID:TID]
+2026-12-20 21:28:47.135 E  Blender[38969:2cf54a8] (IOGPU) IOGPUMetalError: <private>
+2026-12-20 21:28:47.135 E  Blender[38969:2cf54a8] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] (IOGPU) IOGPUMetalError: <private>
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] [com.apple.SkyLight:default] Detected command buffer completion failure.  Error code = 0x2
+2026-12-20 21:28:47.135 Df WindowServer[671:2cf7b89] [com.apple.SkyLight:default] Flushing display space to aid GPU restart recovery.
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] [com.apple.coreanimation:Metal] MTLCommandBuffer 0x780e84df80, protection 0x0, label (null), error = Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] (IOGPU) IOGPUMetalError: <private>
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] [com.apple.SkyLight:default] Detected command buffer completion failure.  Error code = 0x1
+2026-12-20 21:28:47.135 Df WindowServer[671:2cf7b89] [com.apple.SkyLight:default] Flushing display space to aid GPU restart recovery.
+2026-12-20 21:28:47.135 E  WindowServer[671:2cf7b89] [com.apple.coreanimation:Metal] MTLCommandBuffer 0x780e84f800, protection 0x0, label (null), error = Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-20 21:31:11.512 E  Blender[40695:2cf8c31] (IOGPU) IOGPUMetalError: <private>
+2026-12-20 21:31:11.512 E  Blender[40695:2cf8c31] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] (IOGPU) IOGPUMetalError: <private>
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] [com.apple.SkyLight:default] Detected command buffer completion failure.  Error code = 0x2
+2026-12-20 21:31:11.512 Df WindowServer[671:2cf8b14] [com.apple.SkyLight:default] Flushing display space to aid GPU restart recovery.
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] [com.apple.coreanimation:Metal] MTLCommandBuffer 0x780f324000, protection 0x0, label (null), error = Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] (IOGPU) IOGPUMetalError: <private>
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] [com.apple.SkyLight:default] Detected command buffer completion failure.  Error code = 0x1
+2026-12-20 21:31:11.512 Df WindowServer[671:2cf8b14] [com.apple.SkyLight:default] Flushing display space to aid GPU restart recovery.
+2026-12-20 21:31:11.512 E  WindowServer[671:2cf8b14] [com.apple.coreanimation:Metal] MTLCommandBuffer 0x780f325500, protection 0x0, label (null), error = Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
