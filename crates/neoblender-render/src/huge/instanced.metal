@@ -577,7 +577,32 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
 }
 #endif
 
-struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
+struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;
+#ifdef NB_CLAMP_LAMPS
+    float clampWeight;
+#endif
+};
+inline float direct_limit(float limit, thread const SampledLamp &lamp){
+#ifdef NB_CLAMP_LAMPS
+    return limit*lamp.clampWeight;
+#else
+    return limit;
+#endif
+}
+#ifdef NB_CLAMP_LAMPS
+// Solid angle spanned by an unspread rectangular source. Map the clamp
+// to our proposal density at the actual sampled point.
+inline float rectangle_ratio(constant LampData &l, float3 d, float jac, float area){
+    float z=abs(dot(l.z.xyz,d)),zz=z*z;
+    if(zz<1.e-14f || abs(dot(l.x.xyz,l.y.xyz))>1.e-4f)return 1.f;
+    float2 x=dot(d,l.x.xyz)+float2(-.5f,.5f)*l.x.w;
+    float2 y=dot(d,l.y.xyz)+float2(-.5f,.5f)*l.y.w;
+    float2 a=x*rsqrt(x*x+zz),b=y*rsqrt(y*y+zz);
+    float2 angles=asin(clamp(a*b.y,-1.f,1.f))-asin(clamp(a*b.x,-1.f,1.f));
+    float omega=angles.y-angles.x;
+    return omega>1.e-4f?area*jac/omega:1.f;
+}
+#endif
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u){
     SampledLamp v={};
 #ifdef NB_FIXED_LAMP_COUNT
@@ -618,6 +643,9 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
 #endif
         v.mask=uint(l.power.w)&63u;v.shadow=l.z.w>0.f;
         v.le=l.power.xyz*(total/a);
+#ifdef NB_CLAMP_LAMPS
+        v.clampWeight=(b.cam[13].y/float(count))*(total/a);
+#endif
         if(kind==2u){
             float2 xy=polar(u.yz)*tan(l.y.w*.5f);
             v.dir=normalize(-l.z.xyz+l.x.xyz*xy.x+l.y.xyz*xy.y);v.dist=INFINITY;
@@ -640,6 +668,9 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
                 float inv=rsqrt(max(1.e-10f,dot(delta,delta)));
                 float jac=max(0.f,dot(-delta,l.z.xyz))*inv*inv*inv;
                 float area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
+#ifdef NB_CLAMP_LAMPS
+                if(kind==0u)v.clampWeight*=rectangle_ratio(l,l.center.xyz-p,jac,area);
+#endif
                 v.le*=INV_PI_F*jac;
                 v.misPdf=a/max(1.e-20f,total*jac*area);
             }
@@ -652,7 +683,13 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
         // An emitter excluded from BSDF sampling has no competing PDF.
         if(flags&64u)v.misPdf=INFINITY;
 #endif
+#ifdef NB_CLAMP_LAMPS
+        // Throughput already contains 1 / actual PDF. MIS and clipping
+        // use the non-tree proposal at the endpoint in both directions.
+        v.misPdf*=v.clampWeight;
+#else
         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
+#endif
 #if NB_PAIR_VISIBILITY
         // A competing continuous diffuse draw can hit a finite softbox.
         // Keep the actual spatial selection probability in le and misPdf.
@@ -721,8 +758,13 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             scale*=lamp_range(l,t);
 #endif
         }
+#ifdef NB_CLAMP_LAMPS
+        float ratio=kind==0u?rectangle_ratio(l,center,jac,area):1.f;
+        float other=b.cam[13].y*ratio/(float(count)*area*jac);
+#else
         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
+#endif
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
     }
@@ -828,6 +870,37 @@ inline float3 clipped(float3 value,float threshold){
     float intensity=avg3(abs(value));
     return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
 }
+#ifdef NB_CLAMP_LAMPS
+// Evaluate the two clamped MIS terms for this BSDF hit, in the
+// BSDF measure. No second visibility test or shader evaluation.
+inline float3 mesh_hit(thread const SceneBuffers &b, ProjectHit h, ProjectMesh mesh,
+                       float3 prior, float3 p, float3 value, float pdf, float limit, bool back){
+    float density=b.cam[13].z;
+    if(!(limit>0.f && pdf>0.f && density>0.f && (mesh.flags&(back?2048u:1024u)) && avg3(abs(value))>0.f))
+        return clipped(value,limit);
+    ProjectPlacement inst=b.places[h.instance_id];
+    float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
+    uint i=mesh.base+3u*h.primitive_id;
+    float3 v=b.corners[i].p;
+    float3 x=model*(float3(b.corners[i+1].p)-v);
+    float3 y=model*(float3(b.corners[i+2].p)-v);
+    float3 n=cross(x,y),d=p-prior;
+    float n2=dot(n,n),d2=dot(d,d),cosine=abs(dot(n,d));
+    if(!(n2>0.f && cosine>0.f && d2>0.f))return clipped(value,limit);
+    float longest=max(dot(x,x),max(dot(y,y),dot(y-x,y-x)));
+    float light=density*d2*sqrt(d2*n2)/cosine;
+    if(longest*n2*n2>cosine*cosine){
+        float3 a=model*v+(float3(inst.offset)-prior);
+        float3 e=safe_normalize(a+x),f=safe_normalize(a+y);
+        a=safe_normalize(a);
+        float omega=2.f*atan2(abs(dot(a,cross(e,f))),1.f+dot(a,e)+dot(e,f)+dot(f,a));
+        if(omega>0.f)light=density*.5f*sqrt(n2)/omega;
+    }
+    if(!(light>0.f) || !isfinite(light))return clipped(value,limit);
+    float w=pair_balance(pdf,light);
+    return clipped(value*w,limit)+clipped(value*(1.f-w),limit*(light/pdf));
+}
+#endif
 // The per-project inverse CDF uses a normalized UI width of 1.5.
 inline float filter_offset_1d(device const float *filter,float u){
     float x=u*1023.f;
@@ -1141,13 +1214,117 @@ kernel void order_paths(constant Batch &batch [[buffer(1)]],device const uint *a
     order[slot]=tid;
 }
 #endif
-#if NB_NODE_QUERIES
+#if NB_NODE_QUERIES || defined(NB_LEGACY_WALK)
 // Partitions from the same evaluated placement have different BLAS ids.
 // Preserve that identity across material boundaries and reject sibling copies.
 inline bool same_placement(thread const SceneBuffers &b,uint id,uint candidate){
     float key=b.places[id].objectID;
     return candidate==id || (key!=0.f && key==b.places[candidate].objectID);
 }
+#endif
+#ifdef NB_LEGACY_WALK
+// Wrenninge et al., legacy zero-anisotropy fit as in base.metal.
+// Sample free flights from all three channels. A hit contributes escape
+// mass, a volume event contributes scattering density instead.
+__attribute__((noinline)) bool walk_legacy(SceneAS as,thread const SceneBuffers &b,ProjectHit source,
+        thread float3 &p,thread float3 &ng,thread float3 &normal,thread float3 &tp,
+        float3 wi,float rough,float ior,float3 tint,float3 radius,float3 u,thread uint &seed){
+    float3 x,y;make_frame(normal,x,y);
+    float3 eye=to_local(wi,x,y,normal);
+    if(!(eye.z>0.f))return false;
+    float3 h=to_world(sample_vndf(eye,ggx_alpha(rough*rough),u.x,u.y),x,y,normal);
+    float3 dir=refract(-wi,h,1.f/clamp(ior,1.01f,3.8f));
+    if(dot(dir,ng)>=0.f)return false;
+    float3 color=saturate(tint);
+    float3 alpha=clamp(mix(1.8260524f*pow(atan(5.112468f*color),float3(1.096861f)),
+                            .4963102f*pow(atan(4.235009f*color),float3(2.40603f)),
+                            sqrt(sqrt(color))),0.f,.999999f);
+    // The entry's closure weight includes color already.
+    float3 weight=min(1.f,alpha/.2f)/max(color,1.e-10f);
+    alpha=max(.2f,alpha);
+    float3 extinction=(4.f*PI_F)/radius;
+    // Half the steps use a Dwivedi direction and conditional distance.
+    // Evaluate the joint mixture even if we drew the isotropic component.
+    float a=maxc(alpha);
+    float L=max(1.00001f,rsqrt(1.f-pow(a,2.44294f-.0215813f*a+.578637f/a)));
+    float logRatio=log((L+1.f)/(L-1.f));
+    float3 origin=p;
+    for(uint step=0;step<256u;++step){
+        bool guide=false;
+        float stretch=1.f,relative=1.f;
+        if(step){
+            guide=random_f(seed)<.5f;
+            float q=random_f(seed),phi=TAU_F*random_f(seed);
+            float z=guide?clamp(L-(L+1.f)*exp(-q*logRatio),-1.f,1.f):2.f*q-1.f;
+            float ring=sqrt(max(0.f,1.f-z*z));
+            make_frame(ng,x,y);
+            dir=to_world(float3(ring*cos(phi),ring*sin(phi),z),x,y,ng);
+            stretch=1.f-z/L;
+            relative=2.f/((L-z)*logRatio);
+        }
+        float3 mixture=abs(tp*weight)*alpha;
+        float total=mixture.x+mixture.y+mixture.z;
+        if(!(total>0.f))return false;
+        mixture/=total;
+        float c=step?random_f(seed):u.z;
+        float rate=c<mixture.x?extinction.x:c<mixture.x+mixture.y?extinction.y:extinction.z;
+        float flight=-log(1.f-random_f(seed))/(rate*(guide?stretch:1.f));
+        ray segment(origin,dir,0.f,flight);
+        intersection_params params;
+        params.force_opacity(forced_opacity::non_opaque);
+        intersection_query<triangle_data,instancing,curve_data> query;
+        query.reset(segment,as,63u,params);
+        while(query.next()){
+            if(query.get_candidate_intersection_type()!=intersection_type::triangle)continue;
+            uint id=query.get_candidate_instance_id();
+            if(!same_placement(b,source.instance_id,id))continue;
+            if(!step && id==source.instance_id && query.get_candidate_primitive_id()==source.primitive_id)continue;
+            query.commit_triangle_intersection();
+        }
+        bool exit=query.get_committed_intersection_type()==intersection_type::triangle;
+        float t=exit?query.get_committed_distance():flight;
+        float3 tr=exp(-t*extinction);
+        if(!exit)tr*=extinction;
+        float pdf=dot(mixture,tr);
+        if(step){
+            float3 guided=exp((-t*stretch)*extinction);
+            if(!exit)guided*=stretch*extinction;
+            pdf=.5f*(pdf+relative*dot(mixture,guided));
+        }
+        if(!(pdf>0.f))return false;
+        weight*=tr/pdf;
+        if(exit){
+            ProjectHit hit={};
+            hit.type=intersection_type::triangle;
+            hit.instance_id=query.get_committed_instance_id();
+            hit.primitive_id=query.get_committed_primitive_id();
+            hit.triangle_barycentric_coord=query.get_committed_triangle_barycentric_coord();
+            // Approach from the outside, including when evaluating a bump map.
+            hit.distance=t;
+            ray outgoing(origin+(2.f*t)*dir,-dir,0.f,2.f*t);
+            NodePoint point=project_point(b,hit,outgoing,NodeRay{},float2(0));
+            p=point.p;ng=point.ng;normal=point.n;
+#if NB_BUMP_FOOTPRINT
+            device const float4 *program=b.programs+shape(b,hit).program;
+            float4 regs[NB_PROJECT_REGS];
+            device const float4 *leaf=node_eval(program,point,regs);
+            for(uint j=0;j<uint(program[11].y);++j,leaf+=8){
+                if(uint(leaf[0].x)!=0u || leaf[7].z==0.f)continue;
+                float3 bump=regs[uint(leaf[1].z)].xyz;
+                if(!is_zero(bump))normal=safe_normalize(bump);
+            }
+#endif
+            tp*=weight;
+            return true;
+        }
+        origin+=dir*t;
+        weight*=alpha;
+        if(maxc(abs(weight))<1.e-6f)return false;
+    }
+    return false;
+}
+#endif
+#if NB_NODE_QUERIES
 inline float3 instance_bevel(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
         thread const NodePoint &q,float3 normal,float radius,uint samples,Sampler probe,constant uint *net){
     float3 basis=(q.ng.x==q.ng.y && q.ng.x==q.ng.z)?float3(-1,1,1):float3(1);
@@ -1569,7 +1746,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     float phase=.25f*INV_PI_F*(1.f-g*g)/(den*sqrt(den));
                     ray shadow(p,lamp.dir,0.f,lamp.dist*.99995f);
                     float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium):float3(1);
-                    L+=clipped(tp*span.weight*lamp.le*vis*phase,limit);
+                    L+=clipped(tp*span.weight*lamp.le*vis*phase,direct_limit(limit,lamp));
                 }
                 // The sampled collision also receives indirect illumination.
                 // Choose one continuation without dropping the uncollided beam.
@@ -1689,6 +1866,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
 #endif
         }
+#ifdef NB_CLAMP_LAMPS
+        if(!camera)L+=mesh_hit(b,h,mesh,previousP,p,tp*cl.emission,previousPdf,hitLimit,q.back);
+        else
+#endif
         L+=clipped(tp*cl.emission,hitLimit);
         if(mesh.flags&1u){
             float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
@@ -1735,7 +1916,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         SampledLamp lamp={};
         bool lit_entry=false;
         bool entrySpatialMis=false;
-        if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
+#ifdef NB_LEGACY_WALK
+        // One Principled surface supplies all walk parameters. An unrelated
+        // final closure in a mixed graph must never supply the IOR.
+        bool walk=profile.x==1.f && profile.y==0.f && all(scatter.xyz>=1.e-8f) &&
+                  !mesh.stride && g[11].y==1.f && leaf[0].x==0.f;
+#else
+        constexpr bool walk=false;
+#endif
+        if(scatter.w>0.f && (walk || (maxc(scatter.xyz)>1.e-6f && info.depth.y==0u))){
             for(uint j=0;j<cl.n;j++){
                 Lobe l=cl.lobes[j];
                 if(l.kind!=K_DIFFUSE)continue;
@@ -1743,7 +1932,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 // Burley samples one of the active RGB profiles. Account
                 // for that channel count in selection only. Throughput on
                 // both branches still divides by the actual probability.
-                float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
+                float channels=walk?3.f:dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
                 float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
                 cl.sw_sum-=l.sw*amount;
                 cl.lobes[j].weight*=1.f-amount;
@@ -1760,18 +1949,25 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     if(maxc(light.le)>0.f){
                         float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
                         float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
-                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
+                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),direct_limit(limit,light));
                     }
                 }
                 float4 sample_disk=next4(stream,net);
                 if(sample_disk.w<prob){
-                    if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
-                    tp*=l.weight*(amount/max(1.e-7f,prob));
-                    // The projected exit shares the surface Fresnel response.
-                    // Its return albedo accounts for both legs in the medium.
-                    for(uint k=0;k<cl.n;k++){
-                        if(cl.lobes[k].kind==K_SPEC)
-                            cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
+#ifdef NB_LEGACY_WALK
+                    if(walk){
+                        tp*=l.weight*(amount/max(1.e-7f,prob));
+                        if(!walk_legacy(as,b,h,p,ng,n,tp,wi,rough,ior,l.tint,scatter.xyz,sample_disk.xyz,seed)){tp=0.f;break;}
+                    }else
+#endif
+                    {
+                        if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
+                        tp*=l.weight*(amount/max(1.e-7f,prob));
+                        // The projected exit shares the surface Fresnel response.
+                        for(uint k=0;k<cl.n;k++){
+                            if(cl.lobes[k].kind==K_SPEC)
+                                cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
+                        }
                     }
                     cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
                     cl.smooth_ref=float4(0); // New normal after a subsurface exit.
@@ -1845,8 +2041,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 if(lamp.shadow){
                     uint slot=index+((queued++)*NB_GROUP+lane)*(batch.w*batch.h);
                     pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
-                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,weights};
-                }else L+=clipped(tp*bsdf*lamp.le,limit);
+                        packed_float3(lamp.dir),direct_limit(limit,lamp),packed_float3(tp*bsdf*lamp.le),0u,window,weights};
+                }else L+=clipped(tp*bsdf*lamp.le,direct_limit(limit,lamp));
 #else
                 // For dim unobstructed contributions, sample visibility
                 // proportionally and compensate with inverse probability.
@@ -1858,7 +2054,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
                     float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium);
-                    L+=clipped(energy*vis,limit)/test;
+                    L+=clipped(energy*vis,direct_limit(limit,lamp))/test;
                 }
 #endif
             }

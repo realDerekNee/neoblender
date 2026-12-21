@@ -12,6 +12,7 @@ pub(super) struct Features {
     pub(super) generated_shift: bool,
     pub(super) bump: bool,
     pub(super) hosek: bool,
+    pub(super) legacy_walk: bool,
     pub(super) lobes: usize,
 }
 
@@ -60,6 +61,7 @@ impl Features {
                     } else {
                         literal(&sockets[27])
                     };
+                    self.legacy_walk |= kind == 0 && mode.is_none_or(|x| x == 1.);
                     // Thin wall, sheen and iridescence require the full model.
                     if enabled(13) || enabled(21) || mode.is_none_or(|x| x == 4.) {
                         self.extended = true;
@@ -90,8 +92,13 @@ impl Features {
 
     pub(super) fn defines(&self) -> String {
         format!(
-            "{}#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            "{}{}#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
             if self.hosek { "#define NB_HOSEK 1\n" } else { "" },
+            if self.legacy_walk {
+                "#define NB_LEGACY_WALK 1\n"
+            } else {
+                ""
+            },
             u8::from(self.bump),
             u8::from(!self.extended),
             self.slots()
@@ -110,6 +117,22 @@ mod tests {
         json!({"node_graph":{"version":2,"ops":[["constant",0,[],[[0,0,0,0]]],
             ["coord",0,[],[]],["constant",0,[],[[5,5,5,5]]],["combine",0,[2,0,0],[]]],
             "leaves":[[0,1,sockets],[14,1,vec![0;28]],[14,0,vec![0;28]]]}})
+    }
+
+    #[test]
+    fn diffusion_profile_is_taken_from_the_active_shader() {
+        for (v, enabled) in [(0, false), (1, true), (2, false), (3, false), (4, false), (5, false)] {
+            let mut m = program();
+            m["node_graph"]["ops"][2][3][0][0] = json!(v);
+            let mut f = Features::default();
+            f.observe(&m);
+            assert_eq!(f.defines().contains("NB_LEGACY_WALK"), enabled);
+        }
+        let mut m = program();
+        m["node_graph"]["ops"][3][2][0] = json!(1);
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(f.legacy_walk);
     }
 
     #[test]

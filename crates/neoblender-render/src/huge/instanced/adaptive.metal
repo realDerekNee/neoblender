@@ -60,7 +60,26 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
     float mean=totals[0]/float(batch.w*batch.h);
     float denominator=max(mean*target*target,1.e-20f);
     for(uint i=tid;i<count;i+=256u){
-        float wanted=min(stats[i].x/denominator,float(batch.spp));
+        // The pilot contributes to the final average. Reusing a noisy
+        // variance from just this tile makes low outliers stop early.
+        // Pool similar, unconverged neighbors. Keep the local estimate on
+        // flat tiles and at strong transitions in sampling demand.
+        float v=stats[i].x;
+        float base=denominator*float(pilot_count);
+        if(v>base && v<denominator*float(batch.spp)){
+            uint stride=(batch.w+7u)/8u;
+            uint2 p=uint2(i%stride,i/stride);
+            float total=v;
+            uint num=1;
+            for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                uint2 q=uint2(int2(p)+int2(dx,dy));
+                if(q.x>=stride || q.y>=(batch.h+7u)/8u || (!dx && !dy))continue;
+                float other=stats[q.x+stride*q.y].x;
+                if(other>base && other>=v*.25f && other<=v*4.f){ total+=other;++num; }
+            }
+            v=total/float(num);
+        }
+        float wanted=min(v/denominator,float(batch.spp));
         uint groups=uint(ceil(wanted/float(NB_GROUP)));
         budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
     }

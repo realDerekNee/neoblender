@@ -266,6 +266,55 @@ fn opaque_for_shadow(m: &Value) -> bool {
     })
 }
 
+// Untransformed shape areas do not account for scaled instances. Sum
+// transformed edge cross products, without subtracting translated points.
+fn triangle_light_area(corners: &[u8], basis: [[f32; 3]; 3]) -> f64 {
+    let point = |bytes: &[u8]| -> [f64; 3] {
+        let x = |i: usize| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as f64;
+        std::array::from_fn(|k| x(0) * basis[0][k] as f64 + x(4) * basis[1][k] as f64 + x(8) * basis[2][k] as f64)
+    };
+    corners
+        .chunks_exact(96)
+        .map(|tri| {
+            let a = point(tri);
+            let b = point(&tri[32..]);
+            let c = point(&tri[64..]);
+            0.5 * (0..3)
+                .map(|k| {
+                    let j = (k + 1) % 3;
+                    ((b[k] - a[k]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[k] - a[k])).powi(2)
+                })
+                .sum::<f64>()
+                .sqrt()
+        })
+        .sum()
+}
+
+fn mesh_emission(m: &Value) -> bool {
+    let graph = &m["node_graph"];
+    if m["emission_sampling"] == "NONE" {
+        return false;
+    }
+    let active = |index: &Value, lanes: usize| {
+        let Some(reg) = index.as_u64() else {
+            return true;
+        };
+        let instr = &graph["ops"][reg as usize];
+        instr[0] != "constant" || (0..lanes).any(|k| instr[3][0][k].as_f64() != Some(0.))
+    };
+    graph["leaves"].as_array().unwrap().iter().any(|leaf| {
+        let slots = &leaf[2];
+        let color = if leaf[0] == 7 {
+            1
+        } else if leaf[0] == 0 {
+            23
+        } else {
+            return false;
+        };
+        active(&slots[0], 1) && active(&slots[24], 1) && active(&slots[color], 3)
+    })
+}
+
 // A terminal ray can stop at a known dark surface after accounting for
 // analytic lamp hits. Zero RGB must be proven, including all three lanes.
 fn may_emit(m: &Value) -> bool {
@@ -652,7 +701,14 @@ fn render_inner<'scope>(
         debug
     };
     let light_code = lamp_defines(&spec.lamps);
-    let debug = format!("{debug}{light_code}");
+    let mut debug = format!("{debug}{light_code}");
+    let non_tree_clamp = !spec.light_tree
+        && !spec.lamps.is_empty()
+        && spec.environment.is_none()
+        && (spec.camera[8][0] > 0. || spec.camera[8][1] > 0.);
+    if non_tree_clamp {
+        debug.push_str("#define NB_CLAMP_LAMPS 1\n");
+    }
     let ranged = !spec.lamp_ranges.is_empty();
     if ranged
         && (spec.lamp_ranges.len() != spec.lamps.len()
@@ -819,6 +875,7 @@ fn render_inner<'scope>(
     let arcs = stream("arcs.bin", c.points, 4)?;
     let mut channels = stream("channels.bin", c.extra, 16)?;
     let mut placements = stream("instances.bin", c.placements, 64)?;
+    let mut emitter_area = 0.;
     let mut descriptors = Vec::new();
     let data = region(&mut placements, 0, c.placements, 64)?;
     for (idx, xyz) in locations {
@@ -835,6 +892,14 @@ fn render_inner<'scope>(
         }
         let mut inst = instance(f(12) as u32, v(9), [v(0), v(3), v(6)]);
         inst.mask = f(13) as u32;
+        if non_tree_clamp && inst.mask & 46 != 0 {
+            let asset = &spec.assets[f(12) as usize];
+            if asset.stride == 0 && mesh_emission(&spec.materials[asset.mat]) {
+                let size = asset.count.checked_mul(3).ok_or("invalid emitter span")?;
+                let points = region(&mut corners, asset.base, size, 32)?;
+                emitter_area += triangle_light_area(points, [v(0), v(3), v(6)]);
+            }
+        }
         descriptors.push(inst);
     }
     if profile {
@@ -879,6 +944,15 @@ fn render_inner<'scope>(
         // instead reference the interior shader on the same physical hit.
         let mut extra = u32::from(spec.materials[s.mat]["channels"][0][0] == "uv");
         let mut flags = flags;
+        if non_tree_clamp && stride == 0 && mesh_emission(&spec.materials[s.mat]) {
+            // Front/back bits describe the selected emission sampling
+            // sides. The surface's own visible emission is unaffected.
+            flags |= match spec.materials[s.mat]["emission_sampling"].as_str() {
+                Some("FRONT") => 1024,
+                Some("BACK") => 2048,
+                _ => 1024 | 2048,
+            };
+        }
         if let Some(id) = spec.materials[s.mat].get("medium_index") {
             let id = id
                 .as_u64()
@@ -964,8 +1038,13 @@ fn render_inner<'scope>(
     camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     camera.push(world);
     camera.push(spec.camera_passes.unwrap_or_default());
-    if let Some(cutoff) = depth_cutoff {
-        camera.push([cutoff, 0., 0., 0.]);
+    if depth_cutoff.is_some() || non_tree_clamp {
+        let (lamps, inv_area) = if emitter_area > 0. && emitter_area.is_finite() {
+            (0.5, (0.5 / emitter_area) as f32)
+        } else {
+            (1., 0.)
+        };
+        camera.push([depth_cutoff.unwrap_or_default(), lamps, inv_area, 0.]);
     }
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
     let output_size = (w * h) as usize * if extended_film { 64 } else { 48 };
@@ -1829,6 +1908,35 @@ fn render_inner<'scope>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emitter_pdf_uses_instance_scale_and_discards_zero_area() {
+        let mut v = [0u8; 192];
+        v[32..36].copy_from_slice(&1.0f32.to_le_bytes());
+        v[68..72].copy_from_slice(&1.0f32.to_le_bytes());
+        let basis = [[-2., 0., 0.], [1., 3., 0.], [0., 0., 1.]];
+        assert_eq!(triangle_light_area(&v, basis), 3.);
+        assert_eq!(triangle_light_area(&v, [[0.; 3]; 3]), 0.);
+    }
+
+    #[test]
+    fn mesh_emission_requires_an_active_surface_and_enabled_sampling() {
+        let mut slots = [0; 28];
+        slots[0] = 1;
+        slots[1] = 1;
+        slots[24] = 1;
+        let mut m = json!({"node_graph":{"ops":[["constant",0,[],[[0,0,0,0]]],
+            ["constant",0,[],[[1,1,1,1]]],["coord"]],"leaves":[[0,1,slots]]}});
+        assert!(!mesh_emission(&m));
+        m["node_graph"]["leaves"][0][2][23] = json!(2);
+        assert!(mesh_emission(&m));
+        m["node_graph"]["leaves"][0][2][24] = json!(0);
+        assert!(!mesh_emission(&m));
+        m["node_graph"]["leaves"][0] = json!([7, 1, slots]);
+        assert!(mesh_emission(&m));
+        m["emission_sampling"] = json!("NONE");
+        assert!(!mesh_emission(&m));
+    }
 
     #[test]
     fn homogeneous_extinction_requires_position_independent_operands() {
