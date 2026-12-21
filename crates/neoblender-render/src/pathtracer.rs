@@ -5061,6 +5061,8 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut variance = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut direct_beam = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
@@ -5104,6 +5106,7 @@ fn try_trace(
                 });
                 volume_focus = g.volume_focus;
                 variance = g.variance;
+                direct_beam = g.beam;
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -5239,6 +5242,7 @@ fn try_trace(
         scene.environment.fog_box.as_ref(),
         volume_focus,
         variance,
+        direct_beam,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
         accumulator,
@@ -6610,6 +6614,7 @@ fn finish_render(
     fog: Option<&neoblender_ir::FogBox>,
     volume_focus: Option<(u32, Vec<u16>)>,
     variance: Option<Vec<f32>>,
+    direct_beam: Option<Vec<[f32; 3]>>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
     accumulator: Option<&mut FilmMean>,
@@ -6656,6 +6661,16 @@ fn finish_render(
         }
         volume::refine(&mut final_hdr, &color, medium, base, w as usize, &counts);
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
+    }
+    // Keep resolved highlights out of the residual denoiser. Recombine
+    // in scene linear, before camera effects, exposure and bloom.
+    if let Some(beam) = direct_beam {
+        debug_assert_eq!(beam.len(), final_hdr.len());
+        for (c, src) in final_hdr.iter_mut().zip(beam) {
+            for k in 0..3 {
+                c[k] += src[k];
+            }
+        }
     }
     if let Some(post) = post {
         post.apply(&mut final_hdr);

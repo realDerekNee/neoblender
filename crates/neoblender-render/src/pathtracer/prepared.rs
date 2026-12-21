@@ -990,6 +990,7 @@ impl<'a> PreparedMetalStill<'a> {
             self.scene.environment.fog_box.as_ref(),
             g.volume_focus,
             g.variance,
+            g.beam,
             self.scene.environment.bloom.as_ref(),
             None,
             None, // Prepared renders never join independent caustic films.

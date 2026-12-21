@@ -118,7 +118,16 @@ constant bool FC_INLINE_RAYS [[function_constant(17)]];
 #endif
 // 0 = general. Bounded single scattering uses 1 for uniform density,
 // 2 for trilinear buffer reads or 3 for the hardware 3D sampler.
-constant uint FC_FOG_MODE [[function_constant(18)]];
+// 4 specializes homogeneous fog for a short, opaque analytic light list.
+// All distance and transmittance calculations still use the uniform field.
+constant uint FC_FOG_VARIANT [[function_constant(18)]];
+constant bool FC_RIG_FOG = FC_FOG_VARIANT == 4u;
+constant uint FC_FOG_MODE = FC_RIG_FOG ? 1u : FC_FOG_VARIANT;
+#if NB_INLINE_OPAQUE
+constant bool FC_SHADE_RAYS = FC_INLINE_RAYS || FC_RIG_FOG;
+#else
+constant bool FC_SHADE_RAYS = FC_RIG_FOG;
+#endif
 #ifdef NB_STILL_EXTRAS
 // Only the ordinary still wavefront sets this bit, from the current
 // scene's Transport. Unrelated kernels retain the dynamic choice.
@@ -4610,24 +4619,25 @@ inline bool near_panel_distance(LightG l, float3 q, float3 d, float2 seg, float 
 // Uniform theta cancels the inverse-square term. Keep the soft edge in le.
 inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
                        float u0, float u1, float4 u, thread const Sampler &s, thread float3 &pv,
-                       thread float3 &weight, thread LightSample &ls, thread float &phase_g) {
+                       thread float3 &weight, thread LightSample &ls, thread float &phase_g, int forced = -1) {
     constant Params &P = *c.P;
     phase_g=P.fog_anisotropy;
     if (P.n_sel == 0u || t_geo <= 0.0f) return false;
     // Select the emitter first. Uniform selection gives every lamp support,
     // including a tight spot with low integrated power. Keep the legacy
     // point-dependent selector for mesh emitters, environment and large rigs.
-    // Only core requests emitter-first sampling. Bit 1 is for precise
-    // geometry at large coordinates and must not change the estimator.
-    bool paired = (P.precise_hit & 1u) != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
-    uint idx = min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
+    // The core samples one emitter. Enumerating a small rig instead
+    // conditions on a given emitter, so the selection PDF is one and
+    // the stratum already supplies its own conditional angle variate.
+    bool paired = ((P.precise_hit & 1u) != 0u || forced >= 0) && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
+    uint idx = forced >= 0 ? uint(forced) : min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
     // In a uniform analytic rig the fractional part of the light selector
     // is uniform conditional on the selected light. Use the same scrambled
     // Sobol dimension for the angle or length. In particular, the samples
     // for a narrow spot continue to stratify its entire clipped interval.
     // Area shape coordinates still use independent y,z. Keep all other
     // sample groups aligned, including fallback and mesh-light selection.
-    if (paired && (FC_FOG_MODE!=0u || P.grid_steps>0u || P.liquid_extent.w>0.f))
+    if (forced < 0 && paired && (FC_FOG_MODE!=0u || P.grid_steps>0u || P.liquid_extent.w>0.f))
         u1=min(0.99999994f,u.x*float(P.n_sel)-float(idx));
     bool bounded=FC_FOG_MODE!=0u || local_fog(P);
     float2 seg = bounded ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
@@ -4662,7 +4672,7 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // FC_GRID controls selection among 17+ lights. The density field
     // of a participating medium is independently present in small rigs.
     if (paired && c.lights[idx].kind == 0u &&
-        (FC_FOG_MODE>=2u || (FC_FOG_MODE==0u && (!bounded || P.grid_steps>0u || (P.liquid_extent.w>0.f && u0<0.5f))))) {
+        (forced >= 0 || FC_FOG_MODE>=2u || (FC_FOG_MODE==0u && (!bounded || P.grid_steps>0u || (P.liquid_extent.w>0.f && u0<0.5f))))) {
         LightG l = c.lights[idx];
         float3 q = l.a.xyz - o;
         if (P.grid_steps > 0u && !near_panel_distance(l,q,d,seg,u1,t,inv_pdf)) return false;
@@ -4722,8 +4732,32 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
         }
     } else if (!sample_vol_distance(c,o,d,t_geo,u0,u1,t,weight)) return false;
     pv = o + d*t;
-    if (paired) return sample_emitter(c,pv,u,idx,1.f/float(P.n_sel),ls);
+    if (paired) return sample_emitter(c,pv,u,idx,forced >= 0 ? 1.f : 1.f/float(P.n_sel),ls);
     return sample_light(c,pv,u,ls,float3(0.f),s,false,GuideLobe{float3(0.f),1.f,0.f});
+}
+
+// Integrate each light over the illuminated part of the segment.
+// Stratify the angular coordinate, randomize a rank-1 lattice for the
+// finite source, and test visibility at the sampled scattering vertex.
+inline float3 fog_integral(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
+                           float t_geo,float3 tp,float u0,float4 u,thread const Sampler &s,uint bounce) {
+    constant Params &P=*c.P;
+    float3 sigma=P.fog_color_density.xyz*P.fog_color_density.w;
+    float3 sum=0.f;
+    const uint strata=4u;
+    float3 shift=0.f;
+    for(uint i=0;i<P.n_lights*strata;i++) {
+        uint k=i/strata;
+        float4 q=float4(fract(u.xyz+shift),u.w);
+        q.x=(q.x+float(i%strata))/float(strata);
+        shift+=float3(.358898944f,.618033989f,.414213562f);
+        float3 x,w;LightSample ls;float g;
+        if(!volume_nee(c,o,d,t_geo,u0,q.x,q,s,x,w,ls,g,int(k)) || !(ls.pdf>0.f))continue;
+        if(shadow_tr(A,c,x,x,ls.dir,ls.dist*(1.f-1.e-4f),0xffffffffu,0u,nullptr)==0.f)continue;
+        float3 value=w*ls.le*fog_tr(c,sigma,x,ls.dir,ls.dist)*(hg_phase(dot(d,ls.dir),g)/ls.pdf);
+        add_clamped(P,sum,tp*value*float(P.n_lights),int(bounce));
+    }
+    return sum/float(P.n_lights*strata);
 }
 
 inline void atomic_add_f32(device float *addr, float val) {
@@ -8667,6 +8701,10 @@ inline float caustic_sample(device atomic_uint *tile, thread float4 &u) {
     return 1.f / ((1.f - mix_p) + mix_p * (1024.f * float(w) / float(total)));
 }
 
+inline bool varying_normal(TriG tri){
+    float3 d=abs(float3(tri.n1.xyz)-float3(tri.n0.xyz))+abs(float3(tri.n2.xyz)-float3(tri.n0.xyz));
+    return maxc(d)>.001f;
+}
 kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const TriG *tris [[buffer(1)]],
                      device const TriV *triv [[buffer(2)]],
@@ -8692,12 +8730,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device uint *q_out [[buffer(22)]],
                      device atomic_uint *ctrl [[buffer(23)]],
                      device float4 *shadows_p [[buffer(24)]],
-#if NB_INLINE_OPAQUE
-                     primitive_acceleration_structure accel [[buffer(25),function_constant(FC_INLINE_RAYS)]],
-                     device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
+                     primitive_acceleration_structure accel [[buffer(25),function_constant(FC_SHADE_RAYS)]],
+                     device const uint *prim_to_tri [[buffer(26),function_constant(FC_SHADE_RAYS)]],
 #if NB_GLASS_WALK
                      device const uint *walk_partners [[buffer(27),function_constant(FC_INLINE_RAYS)]],
-#endif
 #endif
                      texture3d<float> density [[texture(0)]],
                      uint simd_width [[threads_per_simdgroup]],
@@ -8783,6 +8819,16 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         float3 aov_tp = ws.aov_minpdf.xyz;
         float min_ray_pdf = ws.aov_minpdf.w;
 
+        // The opaque rig uses the otherwise unbound flight-history slot for
+        // the projection film followed by one coverage flag per triangle.
+        // Exclude both halves of an MIS pair for projected connections.
+        bool projecting = FC_RIG_FOG && P.group_count != 0u;
+        uint lamp = P.group_count - 1u;
+        uint previous = as_type<uint>(wr.o_skip.w);
+        uint source = previous & SURFACE_TRI_MASK;
+        bool projected_parent = projecting && bounce == 1u && departing(previous) &&
+                                source < P.n_opaque && flight_history[P.width*P.height + source].x > 0.f;
+        bool reflect_all = projected_parent && varying_normal(tris[source]);
         float3 L_add = float3(0.0f);
         uint next_skip = 0xffffffffu;
 
@@ -8864,7 +8910,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 uint max_refl=cascade ? cascade_gloss(P,layer) : 3u;
                 mapped=mapped && n_gloss<=(marker>>8u)+max_refl;
             }
-            if (!camera_ray && mis_pdf >= 0.f && !(mapped && bounce>start && bounce-start<=cap)) {
+            if (!camera_ray && !projected_parent && mis_pdf >= 0.f && !(mapped && bounce>start && bounce-start<=cap)) {
                 for (uint li = 0u; li < emitter_end(P); li++) {
                     LightG l = lights[li];
                     if ((l.group >> 24u) & rtype) continue;
@@ -8909,7 +8955,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float u1 = next1(s);
                     float4 u_light = next4(s, sobol_t);
                     float3 pv, vol_w; LightSample ls; float phase_g;
-                    if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls,phase_g)) {
+                    if (FC_RIG_FOG) {
+                        Accels rig;
+                        rig.opaque = accel;
+                        rig.transp = accel;
+                        c.prim_to_tri = prim_to_tri;
+                        L_add += fog_integral(rig,c,o,d,t_geo,tp,u0,u_light,s,bounce);
+                    } else if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls,phase_g)) {
                         if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                             float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
@@ -9098,7 +9150,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             }
 
             if (aov_open) {
-                if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
+                if (projecting && camera_ray) {
+                    // The residual includes scatter up to the first surface.
+                    // Following a glossy lobe here would blur its silhouette.
+                    outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + aov.spec_alb + cl.emission);
+                    outs[pid].nrm.xyz = half3(n);
+                    aov_open = false;
+                } else if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
                     outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + cl.emission);
                     outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
                     aov_open = false;
@@ -9120,8 +9178,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float4 u_bsdf = next4(s, sobol_t);
 
             LightSample ls;
-            if (!single && !delta && sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
-                !(mapped && bounce-start<cap && m.p1.z>0.f && isfinite(ls.dist))) {
+            bool separate = projecting && camera_ray && flight_history[P.width*P.height + htri].x > 0.f;
+            if (!single && !delta && !separate &&
+                sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
+                !reflect_all && !(projected_parent && ls.emitter == lamp) && !(mapped && bounce-start<cap && m.p1.z>0.f && isfinite(ls.dist))) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir, 0xffffffffu, nullptr, ls.hidden);
                     if (!is_zero(fe.xyz)) {
@@ -9199,6 +9259,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (!NB_REF && n_gloss > P.transport.glossy) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > P.transport.transmission) terminate_next = true; }
             mis_pdf = (single || delta || label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0.f : pdf;
+            // The next analytic light hit is already in the reflected integral.
+            if (reflect_all) mis_pdf = -1.f;
             mis_distance = 0.0f;
             if (!delta && label != L_STRAIGHT && label != L_REFRACT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
             diffuse_ray = label == L_DIFFUSE;
@@ -11281,4 +11343,223 @@ kernel void stable_merge(device float4 *C [[buffer(0)]], device float4 *A [[buff
     A[i]=float4(a.xyz*64.f,64.f);
     N[i]=n*64.f;
     if(primary) mark[i]=1;
+}
+
+// Camera visibility was clipped on the CPU. A three-node triangle rule
+// integrates projected area, including the Blackman-Harris sensor response.
+// Light-space visibility and optical length are evaluated at each node.
+struct BeamNode { packed_float3 flux; half2 offset; };
+static_assert(sizeof(BeamNode)==16, "Beam node layout");
+struct BeamPatch { float2 uv[3]; uint index,cell; };
+inline float2 sensor(constant Params &p,float3 x){
+    float3 q=x-p.eye.xyz;
+    float2 xy=float2(dot(q,p.right.xyz)/p.half_w,-dot(q,p.up.xyz)/p.half_h)/dot(q,p.fwd.xyz);
+    return .5f*float2(p.width,p.height)*(1.f+xy);
+}
+inline float beam_filter(float x) {
+    // Blackman-Harris, integral over the full three-pixel support.
+    float cs=cos((TAU_F/3.f)*x);
+    return (.35875f+.48829f*cs+.14128f*(2.f*cs*cs-1.f)+.01168f*cs*(4.f*cs*cs-3.f))/(3.f*.35875f);
+}
+// Integrate a rectangular source using a truncated Cauchy in each
+// tangent direction about the mirror reflection. Include the exact density
+// and the area-to-solid-angle Jacobian. Fall back to area at grazing angles.
+inline bool incident_panel(LightG l,float3 p,float3 wi,float3 n,float rough,float2 u, thread LightSample &ls){
+    float3 center=l.a.xyz-p;
+    float distance=-dot(center,l.d.xyz);
+    if(distance<=0.f)return false;
+    float3 axis=reflect(-wi,n);
+    float cos_o=-dot(axis,l.d.xyz);
+    float2 size=float2(l.a.w,l.b.w);
+    float2 xy=(u-.5f)*size;
+    float pdf=1.f/(size.x*size.y);
+    if(cos_o>.05f) {
+        float z=distance/cos_o;
+        float2 c=float2(dot(axis*z-center,l.b.xyz),dot(axis*z-center,l.c.xyz));
+        float2 tilt=float2(dot(axis,l.b.xyz),dot(axis,l.c.xyz))/cos_o;
+        float2 r=max(2.f*rough*rough,.001f)*z*sqrt(1.f+tilt*tilt);
+        float2 lo=atan((-.5f*size-c)/r);
+        float2 width=atan((.5f*size-c)/r)-lo;
+        if(all(width>1.e-3f)) {
+            float2 d=tan(lo+u*width);
+            xy=clamp(c+r*d,-.5f*size,.5f*size);
+            float2 density=1.f/(width*r*(1.f+d*d));
+            pdf=density.x*density.y;
+        }
+    }
+    float3 v=center+l.b.xyz*xy.x+l.c.xyz*xy.y;
+    float t=length(v);
+    ls.le=rect_radiance(l,t);
+    ls.dir=v/t;ls.dist=t;ls.pdf=pdf*t*t*t/distance;ls.hidden=l.group>>24u;
+    return ls.pdf>0.f;
+}
+
+// On flat receivers only the dominant punctual source is split out.
+// On varying normals integrate all lights on the first reflection to
+// resolve thin highlights. Deeper paths and all fog remain on the camera.
+inline float3 reflected_light(thread const Accels &A,thread const Ctx &c,thread const Closure &cl,
+                             float3 p,float3 wi,float3 ng,float3 tr,uint source,uint lamp,float4 u,uint key) {
+    constant Params &P=*c.P;
+    float3 wo,f;float pdf;uint label;
+    if(!sample_closure(c,cl,wi,u,p,P.glass_guide,wo,f,pdf,label) || !(pdf>0.f))return 0.f;
+    bool diffuse=label==L_DIFFUSE;
+    if(diffuse?P.transport.diffuse==0u:P.transport.glossy==0u)return 0.f;
+    float3 o=offset_ray(p,dot(ng,wo)>=0.f?ng:-ng);
+    uint left=QUERY_LIMIT;
+    HitG h=beauty_hit(A,c,o,wo,departure_id(P,source),left);
+    if(!h.hit)return 0.f;
+    float3 q=surface_point(c,o,wo,h.t,h.tri,h.u,h.v);
+    TriG tri=c.tris[h.tri];
+    device const MatG &m=c.mats[tri.mat];
+    bool back=dot(wo,tri.gn.xyz)>0.f;
+    float3 g=back?-tri.gn.xyz:tri.gn.xyz;
+    float3 normal=(1.f-h.u-h.v)*float3(tri.n0.xyz)+h.u*float3(tri.n1.xyz)+h.v*float3(tri.n2.xyz);
+    float3 n=length(normal)>1.e-7f?(back?-1.f:1.f)*normalize(normal):g;
+    float bp=P.transport.inv_blur*pdf;
+    float blur=NB_BLUR && P.transport.inv_blur>0.f && (P.transport.directional||!sharp_caustics(P)) && bp<1.f ? sqrt(1.f-bp)*.5f:0.f;
+    Aov aux={};
+    Closure second=build_closure(P.transport.directional!=0u,diffuse?P.transport.caustics:3u,m,c.tab,m.base.xyz,m.base.w,m.p2.x,m.p1.y,n,g,-wo,back,blur,false,aux,m.p1.x,m.emis.xyz,false,n,n);
+    float3 sum=0.f;
+    float3 sigma=P.fog_color_density.xyz*P.fog_color_density.w;
+    float3 w=tr*f*exp(-sigma*span_length(fog_segment(P,o,wo,h.t)))/pdf;
+    for(uint i=0;i<P.n_lights;i++) {
+        if(i!=lamp && !varying_normal(c.tris[source]))continue;
+        float sel=light_sel_pdf(c,q,i,n);
+        if(!(sel>0.f))continue;
+        LightSample ls;
+        float2 z=float2(to_unit(hash_u32(key+4u+2u*i)),to_unit(hash_u32(key+5u+2u*i)));
+        if(!sample_emitter(c,q,float4(0.f,z,0.f),i,1.f,ls)||!(ls.pdf>0.f))continue;
+        float3 bsdf=eval_closure(second,-wo,ls.dir,0xffffffffu,nullptr,ls.hidden).xyz;
+        if(is_zero(bsdf))continue;
+        float3 so=offset_ray(q,dot(g,ls.dir)>=0.f?g:-g);
+        if(shadow_tr(A,c,q,so,ls.dir,ls.dist*(1.f-1e-4f),h.tri,0u,nullptr)==0.f)continue;
+        float3 col=w*bsdf*ls.le*exp(-sigma*span_length(fog_segment(P,q,ls.dir,ls.dist)))/ls.pdf;
+        // Clamp the conditional contribution at the original light
+        // selection mass, before summing over the enumerated sources.
+        float3 r=0.f;
+        add_clamped(P,r,col/sel,1);
+        sum+=r*sel;
+    }
+    return sum;
+}
+
+kernel void beam_integral(constant Params &P [[buffer(0)]],
+                          device const TriG *tris [[buffer(1)]],
+                          device const TriV *triv [[buffer(2)]],
+                          device const MatG *mats [[buffer(3)]],
+                          constant LightG *lights [[buffer(4)]],
+                          device const float *tab [[buffer(5)]],
+                          device const BeamPatch *pieces [[buffer(6)]],
+                          device BeamNode *film [[buffer(7)]],
+                          primitive_acceleration_structure accel [[buffer(8)]],
+                          device const uint *mapping [[buffer(9)]],
+                          constant uint &first [[buffer(10)]],
+                          uint tid [[thread_position_in_grid]]) {
+    uint id=tid+first;
+    Accels A;
+    A.opaque=accel;A.transp=accel;
+    Ctx c;
+    c.P=&P;c.lights=lights;c.tab=tab;c.prim_to_tri=mapping;c.triv=triv;c.tris=tris;c.mats=mats;
+    uint li=(P.group_count&0x7fffffffu)-1u;
+    for(uint j=0u;j<3u;j++) film[3u*id+j]=BeamNode{};
+    BeamPatch patch=pieces[id];
+    TriV t=triv[patch.index];
+    TriG tri=tris[patch.index];
+    device const MatG &m=mats[tri.mat];
+    float2 a=patch.uv[0], b=patch.uv[1], e=patch.uv[2];
+    float2 pa=sensor(P,t.v0.xyz+t.e1.xyz*a.x+t.e2.xyz*a.y);
+    float2 pb=sensor(P,t.v0.xyz+t.e1.xyz*b.x+t.e2.xyz*b.y)-pa;
+    float2 pe=sensor(P,t.v0.xyz+t.e1.xyz*e.x+t.e2.xyz*e.y)-pa;
+    float area=.5f*fabs(pb.x*pe.y-pb.y*pe.x);
+    if(!(area>0.f))return;
+    float3 sigma=P.fog_color_density.xyz*P.fog_color_density.w;
+    for(uint j=0u;j<3u;j++) {
+        float2 uv=(a+b+e)*(1.f/6.f)+patch.uv[j]*.5f;
+        float3 p=t.v0.xyz+t.e1.xyz*uv.x+t.e2.xyz*uv.y;
+        LightSample ls;
+
+        float3 wi=safe_normalize(P.eye.xyz-p);
+        bool back=dot(wi,tri.gn.xyz)<0.f;
+        float3 ng=back?-tri.gn.xyz:tri.gn.xyz;
+        float3 normal=(1.f-uv.x-uv.y)*float3(tri.n0.xyz)+uv.x*float3(tri.n1.xyz)+uv.y*float3(tri.n2.xyz);
+        float3 n=length(normal)>1.e-7f?(back?-1.f:1.f)*normalize(normal):ng;
+        Aov aux={};
+        Closure cl=build_closure(P.transport.directional!=0u,3u,m,tab,m.base.xyz,m.base.w,m.p2.x,m.p1.y,n,ng,wi,back,0.f,false,aux,m.p1.x,m.emis.xyz,false,n,n);
+        float tr_eye=span_length(fog_segment(P,p,wi,length(P.eye.xyz-p)));
+        float3 flux=0.f;
+        for(uint k=0u;k<P.n_lights;k++){
+            LightG l=lights[k];
+            if(l.kind!=1u || !sample_emitter(c,p,float4(0.f),k,1.f,ls)||!(ls.pdf>0.f))continue;
+            float3 f=eval_closure(cl,wi,ls.dir,0xffffffffu,nullptr,ls.hidden).xyz;
+            if(is_zero(f))continue;
+            float3 so=offset_ray(p,dot(ng,ls.dir)>=0.f?ng:-ng);
+            if(shadow_tr(A,c,p,so,ls.dir,ls.dist*(1.f-1e-4f),patch.index,0u,nullptr)==0.f)continue;
+            float dist=span_length(fog_segment(P,p,ls.dir,ls.dist));
+            flux+=f*ls.le*exp(-sigma*dist)/ls.pdf;
+        }
+        for(uint k=0u;k<P.n_lights;k++){
+            LightG l=lights[k];
+            if(l.kind!=0u)continue;
+            uint seq=3u*id+j;
+            uint seed=hash_u32(P.seed^k);
+            float2 shift=float2(to_unit(seq*3242174889u+seed),to_unit(seq*2447445414u+hash_u32(seed)));
+            float3 integral=0.f;
+            // Fibonacci lattice (13/34) with a per-node shift.
+            const uint num=34u;
+            #pragma clang loop unroll(disable)
+            for(uint elem=0;elem<num;elem++){
+                float2 u=fract(shift+float2(1.f,13.f)*(float(elem)/float(num)));
+                float width = m.p1.w > 0.f ? sqrt(m.base.w*m.p2.x) : m.base.w;
+                if(!incident_panel(l,p,wi,n,width,u,ls))continue;
+                float3 f=eval_closure(cl,wi,ls.dir,0xffffffffu,nullptr,ls.hidden).xyz;
+                if(is_zero(f))continue;
+                float3 so=offset_ray(p,dot(ng,ls.dir)>=0.f?ng:-ng);
+                if(shadow_tr(A,c,p,so,ls.dir,ls.dist*(1.f-1e-4f),patch.index,0u,nullptr)==0.f)continue;
+                float dist=span_length(fog_segment(P,p,ls.dir,ls.dist));
+                float3 df=f*ls.le*exp(-sigma*dist)/ls.pdf;
+                if(all(isfinite(df)))integral+=df;
+            }
+            flux+=integral/float(num);
+        }
+        float3 tr=exp(-sigma*tr_eye);
+        uint seq=3u*id+j;
+        uint key=hash_u32(P.seed^patch.index);
+        float3 outgoing=0.f;
+        // A shifted prime lattice for the BSDF variables. There is no
+        // change to the shared camera pilot or its continuation budget.
+        uint count=varying_normal(tri) ? 31u:1u;
+        float4 rot=float4(to_unit(hash_u32(seq+key)),to_unit(hash_u32(3u*seq+1u+key)),to_unit(hash_u32(13u*seq+2u+key)),to_unit(hash_u32(23u*seq+3u+key)));
+        for(uint k=0;k<count;k++){
+            float4 u=fract(rot+float(k)*float4(1,12,9,14)/float(count));
+            outgoing+=reflected_light(A,c,cl,p,wi,ng,tr,patch.index,li,u,hash_u32(seq+key+38193u*k));
+        }
+        flux=(flux*tr+outgoing/float(count))*(area/3.f);
+        if(is_zero(flux)||!all(isfinite(flux)))continue;
+        float2 xy=sensor(P,p);
+        float2 center=float2(patch.cell%P.width,patch.cell/P.width)+.5f;
+        film[3u*id+j]=BeamNode{packed_float3(flux),half2(xy-center)};
+    }
+}
+
+kernel void beam_resolve(constant uint *shape [[buffer(0)]],
+                         device const uint *cells [[buffer(1)]],
+                         device const BeamNode *values [[buffer(2)]],
+                         device float4 *film [[buffer(3)]],
+                         uint tid [[thread_position_in_grid]]){
+    uint w=shape[0],h=shape[1],idx=tid+shape[2];
+    int2 xy=int2(idx%w,idx/w);
+    float3 rgb=0.f;
+    for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++) {
+        int2 q=xy+int2(dx,dy);
+        if(any(q<0)||q.x>=int(w)||q.y>=int(h))continue;
+        for(uint k=cells[q.y*w+q.x];k!=0xffffffffu;k=cells[w*h+k]){
+            for(uint j=0u;j<3u;j++){
+                BeamNode node=values[k*3u+j];
+                float2 delta=float2(node.offset)+float2(dx,dy);
+                if(any(abs(delta)>1.5f))continue;
+                rgb+=float3(node.flux)*(beam_filter(delta.x)*beam_filter(delta.y));
+            }
+        }
+    }
+    film[idx]=float4(rgb,0.f);
 }

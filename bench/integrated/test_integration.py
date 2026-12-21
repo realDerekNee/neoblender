@@ -30,7 +30,11 @@ class Integration(unittest.TestCase):
         self.assertNotIn("m.flags & (1u << 27)", metal)
         self.assertIn("strand_colors_start = objinv.len() as u32 + 1", host)
         self.assertIn("P.strand_colors_start - 1u", metal)
-        self.assertIn("FC_FOG_MODE [[function_constant(18)]]", metal)
+        self.assertIn("FC_FOG_VARIANT [[function_constant(18)]]", metal)
+        self.assertIn("FC_FOG_MODE = FC_RIG_FOG ? 1u : FC_FOG_VARIANT", metal)
+        self.assertIn("let fog_mode = variant & 3;", host)
+        self.assertIn("if variant == RIG_FOG", host)
+        self.assertIn("self.wf_rig[bank].get_or_init", host)
         self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
         # Now two fog bits are part of each shade group. Verify the address layout,
         # not the former spelling of the outer allocation multiplier.

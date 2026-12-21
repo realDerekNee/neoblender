@@ -9,8 +9,10 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+mod beam;
 mod stable;
 pub(crate) mod transport;
+mod volume_camera;
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -462,6 +464,8 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
 pub(crate) struct GpuImage {
     /// Per-pixel variance estimate for the mean of a complete adaptive still.
     pub variance: Option<Vec<f32>>,
+    /// Projected radiance to add after filtering the path residual.
+    pub beam: Option<Vec<[f32; 3]>>,
     /// Completed one-check volume film. Counts use the actual pilot
     /// schedule, never an estimate from the requested sample ceiling.
     pub volume_focus: Option<(u32, Vec<u16>)>,
@@ -1328,6 +1332,8 @@ struct WfCommonPsos {
     resolve: Pso,
     resolve_refine: Pso,
     flight: OnceLock<Result<[Pso; 2], String>>,
+    beam: OnceLock<Result<(Pso, Pso), String>>,
+    camera: OnceLock<Result<volume_camera::Kernels, String>>,
 }
 
 // Slots with 1..=8 entries have the same ordered local MIS distribution
@@ -1690,6 +1696,7 @@ fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u
 // Specialize the short selection loop only for small animation light sets.
 // Slot zero retains the run-time count and the complete large-panel MIS path.
 const FIXED_LIGHTS: usize = 4;
+const RIG_FOG: u32 = 4;
 const WF_BASE_GROUPS: usize = 2 * (1 + 2 * MAX_RECT_ENTRIES as usize + FIXED_LIGHTS);
 const WF_GROUPS: usize = WF_BASE_GROUPS + 1 + MAX_RECT_ENTRIES as usize;
 // Six scene bits, two transport bits and two fog bits per shade layout.
@@ -1743,6 +1750,7 @@ struct Gpu {
     wf_emitters: OnceLock<WfSlots>,
     /// Two packed layouts. Don't allocate new slots for ordinary materials.
     wf_packed: OnceLock<WfSlots>,
+    wf_rig: [OnceLock<WfSlots>; 3],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -2135,6 +2143,8 @@ impl Gpu {
                     resolve: self.make_plain_pso("wf_resolve")?,
                     resolve_refine: self.make_plain_pso("wf_resolve_refine")?,
                     flight: OnceLock::new(),
+                    beam: OnceLock::new(),
+                    camera: OnceLock::new(),
                 })
             })
             .as_ref()
@@ -2154,6 +2164,9 @@ impl Gpu {
         mesh_volume: bool,
         fog_mode: u32,
     ) -> Result<&WfSpecPsos, String> {
+        let variant = fog_mode;
+        if variant > RIG_FOG { return Err("unrecognized wavefront fog mode".into()); }
+        let fog_mode = variant & 3;
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
@@ -2161,7 +2174,15 @@ impl Gpu {
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
             | (((((shade.cache_group() << 2) | fog_mode as usize) << 2) | ((mesh_volume as usize) << 1) | transport as usize) << 6);
-        let slots = if shade.lobe_limit != 0 {
+        let slots = if variant == RIG_FOG {
+            // Different shader even when its density field is homogeneous.
+            let (bank, n) = if shade.lobe_limit != 0 {
+                (2, 3 << 10)
+            } else {
+                (usize::from(shade.emitters), self.wf_spec.len())
+            };
+            self.wf_rig[bank].get_or_init(|| (0..n).map(|_| OnceLock::new()).collect())
+        } else if shade.lobe_limit != 0 {
             debug_assert!(has_transmission);
             self.wf_packed
                 .get_or_init(|| (0..(2 << 10)).map(|_| OnceLock::new()).collect())
@@ -2190,7 +2211,7 @@ impl Gpu {
                         mesh_volume,
                         0,
                         0,
-                        fog_mode,
+                        variant,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -2212,7 +2233,7 @@ impl Gpu {
                         mesh_volume,
                         0,
                         0,
-                        fog_mode,
+                        variant,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2502,6 +2523,7 @@ fn init() -> Result<Gpu, String> {
         wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
         wf_emitters: OnceLock::new(),
         wf_packed: OnceLock::new(),
+        wf_rig: Default::default(),
         tab,
         sobol,
         ftab,
@@ -5086,6 +5108,7 @@ fn render_attempt(
         || ctx.mats.iter().any(|m| m.maps.is_some())
         || ctx.camera_background_map.is_some()
         || ctx.raster_fog.is_some();
+    let native_input = still.is_none();
     let transient;
     let texture_data = if !textured {
         None
@@ -5276,7 +5299,37 @@ fn render_attempt(
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
     });
     let prefix = prefix.filter(|_| adaptive.is_some());
-    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
+    // A native full-frame volume can use the same pilot, tile statistics
+    // and allocation as the instanced film. Never combine the two stop rules.
+    let camera = if has_volume && native_input {
+        neoblender_ir::envvar::var("INSTANCED_NOISE").ok().map(|value| {
+            if core || !use_wf || adaptive.is_some() || progress.stride != 0 || progress.start != 0
+                || win != crate::pathtracer::Window::full(w, h) {
+                return Err("shared volume camera needs a full native wavefront film without legacy adaptation".into());
+            }
+            let goal = value.parse::<f32>().map_err(|_| "invalid camera target")?;
+            volume_camera::Camera::new(g, w, h, spp, goal)
+        }).transpose()?
+    } else {
+        None
+    };
+    let rig = camera.is_some() && !has_transparent && !has_transmission && !raster && di == 0
+        && params.curves[0] == 0 && beam::small_rig(&params, &lights[..source_count]);
+    let beam = if rig {
+        beam::Beam::prepare(g, &params, tris, &mats, &lights[..source_count])?
+    } else {
+        None
+    };
+    // In an opaque, native Wavefront film there is no LightMix storage.
+    // The 1-based emitter id also tells the shader when projection is active.
+    if rig {
+        params.pad_g[1] = beam.as_ref().map_or(0, |b| b.light);
+    }
+    // Carry the source triangle to the first continuation, including for
+    // small-coordinate scenes which do not otherwise need a source query.
+    let source_query = source_query || beam.is_some();
+    params.precise_hit = hit_modes(core, source_query);
+    let adaptive_threshold = camera.as_ref().map_or_else(|| adaptive.map_or(0., |a| a.threshold), |c| c.goal);
     params.adaptive_threshold = adaptive_threshold;
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
@@ -5503,7 +5556,7 @@ fn render_attempt(
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
     #[cfg(test)]
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
-    let mut adaptive_gpu = adaptive.map(|_| {
+    let mut adaptive_gpu = (adaptive.is_some() || camera.is_some()).then(|| {
         if sparse && compact {
             if dbg {
                 eprintln!("nb: compact opaque still with cached adaptive pipelines");
@@ -5969,7 +6022,7 @@ fn render_attempt(
                 shade,
                 transport.is_some(),
                 params.medium.liquid_offset != 0,
-                if field.is_some() { 3 } else { params.single_fog_mode() },
+                if rig { RIG_FOG } else if field.is_some() { 3 } else { params.single_fog_mode() },
             )?)
         };
         if dbg && eye.is_some() {
@@ -6316,6 +6369,9 @@ fn render_attempt(
                 until = until.min((s0 + 1).next_power_of_two().max(pilot));
             }
             params.sample_count = samples.min(until - s0);
+            if let Some(c) = &camera {
+                params.sample_count = c.limit(s0, params.sample_count);
+            }
             // The guide is read-only after the pilot. Never read bins
             // still being updated by another lane in the same dispatch.
             if train && s0 < 32 {
@@ -6426,6 +6482,32 @@ fn render_attempt(
             // persistent per-path record is the ordinary WfOut.
             if !studio {
                 let wfc = wfc.unwrap();
+                if s0 == 0 && first_row == 0 {
+                    if let Some(b) = &beam {
+                        for start in (0..b.count).step_by(b.batch) {
+                            b.encode(
+                                &enc, &params, [b_tris, b_triv, b_mats, b_lights, &g.tab], as_opaque, b_p2t, start,
+                            );
+                            enc.endEncoding();
+                            passes.before_commit();
+                            cb.commit();
+                            passes.submitted(cb)?;
+                            if profile_passes { pass_labels.push(2); }
+                            cb = new_command()?;
+                            enc = new_encoder(&cb)?;
+                        }
+                        for first in (0..npx).step_by(beam::RESOLVE_BATCH) {
+                            b.resolve(&enc, &params, first, npx);
+                            enc.endEncoding();
+                            passes.before_commit();
+                            cb.commit();
+                            passes.submitted(cb)?;
+                            if profile_passes { pass_labels.push(2); }
+                            cb = new_command()?;
+                            enc = new_encoder(&cb)?;
+                        }
+                    }
+                }
                 // 1. wf_init
                 enc.setComputePipelineState(&wfc.init);
                 unsafe {
@@ -6516,7 +6598,7 @@ fn render_attempt(
                     (b_t2m, 10),
                     (&b_env, 11),
                     (&b_env_alias, 12),
-                    (flight_history.as_ref().unwrap_or(&acc_c), 13),
+                    (beam.as_ref().map(|b| &b.film).or(flight_history.as_ref()).unwrap_or(&acc_c), 13),
                     (&g.tab, 14),
                     (&g.sobol, 15),
                     (&wf.rays, 16),
@@ -6692,7 +6774,7 @@ fn render_attempt(
                     if let Some(tex) = &field {
                         enc.setTexture_atIndex(Some(tex), 0);
                     }
-                    if shade.inline_rays {
+                    if shade.inline_rays || rig {
                         enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
                         if walk {
@@ -6764,6 +6846,9 @@ fn render_attempt(
                 },
                 if coherent { strip } else { tg8 },
             );
+            if let Some(c) = &camera {
+                c.encode(&enc, &params, rows, &wf.outs, mask, beam.as_ref().map(|b| &b.film));
+            }
             if (pilot..=history_stop).contains(&s0)
                 && (s0.is_power_of_two() || s0 == history_stop)
                 && s0 < spp
@@ -7227,6 +7312,11 @@ fn render_attempt(
     };
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
+    if dbg {
+        if let Some(c) = &camera {
+            c.verify(&params, &acc_a)?;
+        }
+    }
     progress.collect_limits(&controls, offset)?;
     if histogram {
         // SAFETY: all encoders completed. The exclusive shared tail after
@@ -7393,6 +7483,9 @@ fn render_attempt(
     };
     // The raw AOVs are only needed without a denoised image (or to dump them).
     let need = plan.is_some() || denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
+    // The queue has drained. The tail of this buffer is a per-triangle
+    // coverage table and must never be copied to the display film.
+    let direct = beam.map(|b| b.download(npx));
     let out = if need {
         GpuImage {
             variance: glass_detail
@@ -7403,6 +7496,7 @@ fn render_attempt(
                     let a = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
                     c.iter().zip(a).map(|(v, n)| crate::metal_still::mean_variance(*v, n[3])).collect()
                 }),
+            beam: direct,
             volume_focus: prefix.filter(|_| has_volume).map(|base| {
                 // The GPU has finished. The same float4 is read below for
                 // normalization. Keep the count only for focused volumes.
@@ -7452,6 +7546,7 @@ fn render_attempt(
     } else {
         GpuImage {
             variance: None,
+            beam: direct,
             volume_focus: None,
             groups: vec![],
             depth: vec![],
