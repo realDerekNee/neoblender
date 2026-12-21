@@ -273,3 +273,59 @@ fn volume_camera_uses_the_same_partial_tiles_for_split_and_full_pilots() {
         }
     });
 }
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn relative_camera_reclaims_only_unused_work_by_area() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let (w, h) = (9u32, 11u32);
+        let n = (w * h) as usize;
+        for (pattern, expected) in [
+            (0u32, [4u32; 4]),
+            (1, [4, 144, 4, 144]),
+            // 64 pixels request 48, the other 35 request four. Rounding
+            // 48 squared / (3212 / 99) down to a four-lane group gives 68.
+            (2, [68, 4, 4, 4]),
+            (3, [48; 4]),
+            (4, [4; 4]),
+        ] {
+            for intensity in [0.03125, 1., 16.] {
+                let camera = Camera::new(g, w, h, 144, 0.17 / 6.).unwrap();
+                let active = buf_with(&g.dev, &vec![u32::MAX; n]).unwrap();
+                let mut paths = Vec::<[f32; 8]>::new();
+                for sample in 0..LANES {
+                    for i in 0..n {
+                        let varied = match pattern {
+                            0 | 4 => false,
+                            1 => i % 9 == 8,
+                            2 => i % 9 < 8 && i / 9 < 8,
+                            _ => true,
+                        };
+                        let v = intensity * if pattern == 4 {
+                            0.
+                        } else if varied {
+                            if sample == 0 { 16. } else { 0. }
+                        } else {
+                            1.
+                        };
+                        paths.push([v, v, v, 1., 0., 0., 0., 0.]);
+                    }
+                }
+                let src = buf_with(&g.dev, &paths).unwrap();
+                let cb = g.queue.commandBuffer().unwrap();
+                let enc = cb.computeCommandEncoder().unwrap();
+                let p = Params { width: w, height: h, sample_count: LANES, ..Default::default() };
+                camera.encode(&enc, &p, h as usize, &src, &active, None);
+                enc.endEncoding();
+                cb.commit();
+                cb.waitUntilCompleted();
+                assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
+                // SAFETY: the completed command wrote exactly four 8x8 tile budgets.
+                let budgets = unsafe { std::slice::from_raw_parts(camera.budgets.contents().as_ptr().cast::<u32>(), 4) };
+                assert_eq!(budgets, expected, "pattern={pattern}, intensity={intensity}");
+            }
+        }
+    });
+}

@@ -6,15 +6,15 @@ from detail_gate import sharpness
 from scene_profile import flag
 
 
-def request(width, height, saved):
+def request(width, height, saved, *, sampling=None):
     """Return the gpu_bench ceiling and overrides for a single native film.
 
     The caller supplies the seed and the input path. The native exporter has one
     active Combined film, no per-view-layer sample overrides.
     """
-    cap, guides = release_policy.camera_plan(
-        {"res": [width, height], "layers": [["Combined", True, 0]]}
-    )
+    profile = dict(sampling or {}, res=[width, height], layers=[["Combined", True, 0]])
+    cap, guides = release_policy.camera_plan(profile)
+    _, goal = release_policy.camera_precision(profile)
     return cap, {
         "NB_DEVICE": "gpu",
         "NB_PHYSICS_REFERENCE": 0,
@@ -27,7 +27,7 @@ def request(width, height, saved):
         "NB_WAVEFRONT": 1,
         "NB_ADAPTIVE": 0,
         "NB_UNIFORM_CAMERA": 1,
-        "NB_INSTANCED_NOISE": release_policy.NOISE_TARGET,
+        "NB_INSTANCED_NOISE": goal,
         "NB_VOLUME_PROFILE": "scene",
         "NB_SCENE_TRANSPORT": flag(saved),
         "NB_STILL_EXACT_GUIDES": 0,
@@ -38,14 +38,15 @@ def request(width, height, saved):
     }
 
 
-def verify(receipt, width, height, cap):
+def verify(receipt, width, height, cap, *, sampling=None):
+    ceiling, goal = release_policy.camera_precision(sampling or {})
     counts = receipt.get("histogram", [])
     pilot = receipt.get("pilot", 0)
     if (
-        np.float32(receipt.get("target")) != np.float32(release_policy.NOISE_TARGET)
+        np.float32(receipt.get("target")) != np.float32(goal)
         or receipt.get("cap") != cap
         or not isinstance(pilot, int)
-        or pilot != 4 or cap != release_policy.CAMERA_CAP
+        or pilot != 4 or cap != ceiling
         or len(counts) != cap + 1
         or any(type(n) is not int or n < 0 for n in counts)
         or any(counts[:pilot]) or any(n and i % pilot for i, n in enumerate(counts))

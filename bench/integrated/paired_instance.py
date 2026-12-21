@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from equal_noise import load, passes, score
-from release_policy import NOISE_TARGET, camera_plan, layer_samples
+from release_policy import camera_plan, camera_precision, layer_samples
 
 ROOT = Path(__file__).resolve().parents[2]
 HUGE = ROOT / "bench/huge"
@@ -48,7 +48,7 @@ def check_trace(data, controls, spp, seed):
         raise ValueError("instanced camera, sample budget or transport mismatch")
 
 
-def check_sampling(trace, cap):
+def check_sampling(trace, cap, controls=None):
     """Require one complete, area-weighted receipt per timed frame."""
     receipt = trace.get("adaptive") or {}
     mode = os.getenv("NB_INSTANCED_DETAIL", "0")
@@ -59,7 +59,7 @@ def check_sampling(trace, cap):
     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
             or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
             or trace.get("reconstructed_guides") is not True or receipt.get("detail") != detail
-            or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
+            or np.float32(receipt.get("target")) != np.float32(camera_precision(controls or {})[1])
             or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
             or len(receipt.get("frames", [])) != 3):
         raise ValueError("missing uniform adaptive sampling policy")
@@ -114,7 +114,7 @@ def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=Fa
         if uniform and not (denoise and guides and trace.get("noisy_guides")):
             raise ValueError("missing uniform camera guides")
         if uniform:
-            check_sampling(trace, budget)
+            check_sampling(trace, budget, controls)
         warm(trace["trace_ms"])
         if denoise:
             warm(trace["denoise_ms"])
@@ -206,6 +206,7 @@ def run(args):
         raise ValueError("an inactive compositor needs one output layer")
     post = blender("post", "composite.py" if active else "plain_output.py",
                    dict(cfg, live=True, denoise=denoise, guides=args.metal_guides, uniform=uniform,
+                        sampling_profile=controls,
                         use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
                         layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
                    "compositor_entry.py" if active else None)

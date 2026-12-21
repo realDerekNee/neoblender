@@ -80,6 +80,32 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
     // the specified error tolerance. Fade continuously for sparse films.
     float fraction=min(1.f,coverage/max(1.f-target,1.e-6f));
     denominator/=sqrt(max(fraction,1.e-6f));
+
+    // Estimate how much of the base budget the pilot would actually use.
+    // Partial border tiles contribute only their real pixels. A sparse film
+    // can spend unused paths in its hard tiles. A dense one cannot. This
+    // forecast controls a ceiling, not a minimum or a per-pixel override.
+    uint limit=batch.spp;
+    constexpr uint base_cap=48u;
+    if(batch.spp>base_cap && target<0.17f){
+        float work=0.f;
+        for(uint i=tid;i<count;i+=256u){
+            uint area=min(8u,batch.w-8u*(i%columns))*min(8u,batch.h-8u*(i/columns));
+            float paths=min(float(base_cap),stats[i].x/denominator);
+            uint groups=uint(ceil(paths/float(NB_GROUP)));
+            work+=float(area*max(pilot_count,groups*NB_GROUP));
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        totals[tid]=work;
+        for(uint stride=128u;stride;stride>>=1u){
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if(tid<stride)totals[tid]+=totals[tid+stride];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float cost=totals[0]/float(batch.w*batch.h);
+        uint groups=uint(float(base_cap*base_cap)/(max(cost,1.f)*float(NB_GROUP)));
+        limit=min(batch.spp,max(base_cap,groups*NB_GROUP));
+    }
     for(uint i=tid;i<count;i+=256u){
         // The pilot contributes to the final average. Reusing a noisy
         // variance from just this tile makes low outliers stop early.
@@ -87,7 +113,7 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
         // flat tiles and at strong transitions in sampling demand.
         float v=stats[i].x;
         float base=denominator*float(pilot_count);
-        if(v>base && v<denominator*float(batch.spp)){
+        if(v>base && v<denominator*float(limit)){
             uint stride=(batch.w+7u)/8u;
             uint2 p=uint2(i%stride,i/stride);
             float total=v;
@@ -100,7 +126,7 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
             }
             v=total/float(num);
         }
-        float wanted=min(v/denominator,float(batch.spp));
+        float wanted=min(v/denominator,float(limit));
 #ifdef NB_MEASURED_EDGES
         // Give a dim, noisy tile a local relative error floor even when
         // isolated specular paths dominate the frame average. Do not pool
@@ -109,10 +135,10 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
         float local=stats[i].y/float(area);
         float floor_energy=max(mean*target*target*target*target,1.e-20f);
         float relative=stats[i].x/(max(local,floor_energy)*target*target);
-        wanted=min(float(batch.spp),max(wanted,relative));
+        wanted=min(float(limit),max(wanted,relative));
 #endif
         uint groups=uint(ceil(wanted/float(NB_GROUP)));
-        budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
+        budgets[i]=min(limit,max(pilot_count,groups*NB_GROUP));
     }
 }
 

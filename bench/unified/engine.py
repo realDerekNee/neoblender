@@ -19,6 +19,14 @@ STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
          "bpy.app.build_hash.decode()=='02f0899d78e3'; print('UNIFIED_BLENDER_02f0899d78e3')")
 
 
+def camera_input(cfg):
+    """The same active sampling request passed to the two renderers before timing."""
+    target=cfg["threshold"]
+    if type(target) not in (int,float) or not 0 <= target <= 1:
+        raise ValueError("invalid relative camera error")
+    return dict(use_adaptive_sampling=target>0, adaptive_threshold=target)
+
+
 def flags(scratch):
     base=clean_env()
     if "UNIFIED_OIDN_FILE" in base:
@@ -181,6 +189,7 @@ class Frame:
         active=self.transport["compositor"]
         post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),
                      dict(live=True,live_shared=True,denoise=guides,guides=guides,uniform=True,
+                          sampling_profile=self.transport,
                           use_denoising=self.transport["use_denoising"],seed=seed,width=self.w,spp=cap,
                           count=3,layer_sources=self.layers,source=next(iter(self.layers.values())),
                           out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
@@ -199,7 +208,8 @@ class Frame:
         # Never accept a stale film from another seed or from the other compiler.
         dest=self.temp/(f"source-{seed}" if witness else f"embedded-{seed}")
         dest.mkdir()
-        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"])
+        profile=camera_input(self.cfg)
+        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"],sampling=profile)
         env=dict(self.env,**{k:str(v) for k,v in opts.items()},SEED=str(seed))
         if self.job["frames"]>1:
             env["NB_BENCH_FRAME"]=str(self.frame)
@@ -208,7 +218,7 @@ class Frame:
         log=t.call("native",args,env)
         require_effective(log,self.cfg["saved"])
         rows=jsonlines(log,"CAMERA_RECEIPT ")
-        means=[volume_camera.verify(r,self.w,self.h,cap) for r in rows]
+        means=[volume_camera.verify(r,self.w,self.h,cap,sampling=profile) for r in rows]
         hot,=jsonlines(log,"BENCH_HOT ")
         result,=[json.loads(s) for s in log.splitlines() if s.startswith("{") and '"first_ms"' in s]
         check(result["device"]=="metal" and result["denoiser"]=="oidn-quality-metal"
@@ -219,7 +229,7 @@ class Frame:
             check(result["frame"]==self.frame,"timeline mismatch")
         times=[result["first_ms"],*hot["ms"]]
         path=dest/f"{self.source.stem}_{cap}spp.f32"
-        doc=dict(result=result,hot=hot,camera=rows,frame_index=self.frame,
+        doc=dict(result=result,hot=hot,camera=rows,frame_index=self.frame,sampling=profile,
                  linear=digest(path),png=digest(path.with_suffix(".png")),
                  route=still_parity.route(log,witness))
         write(t.path/"native.json",doc)

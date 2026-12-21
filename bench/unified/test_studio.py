@@ -77,13 +77,40 @@ class Studio(unittest.TestCase):
             cfg=engine.config(job,self.tmp,0,self.tmp)
             self.assertEqual(cfg["scene"],"integrated")
             if job["backend"]=="native":
-                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"])
-                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
+                profile=engine.camera_input(cfg)
+                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"],sampling=profile)
+                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),
+                                 engine.volume_camera.release_policy.camera_precision(profile))
+                self.assertEqual(profile["use_adaptive_sampling"],job["threshold"]>0)
+                if not job["threshold"]:
+                    self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
+                else:
+                    self.assertLess(opts["NB_INSTANCED_NOISE"],.17)
+                    self.assertGreaterEqual(cap,48)
                 self.assertEqual(opts["NB_UNIFORM_CAMERA"],1)
                 self.assertEqual(opts["NB_ADAPTIVE"],0)
             else:
                 self.assertNotIn("frames",cfg) # the compositor interprets this key as a list
                 self.assertEqual((cfg["profile"],job["cycles"]),("scene",32))
+
+    def test_camera_request_replay(self):
+        cfg = dict(threshold=.03)
+        profile = engine.camera_input(cfg)
+        self.assertEqual(profile, engine.camera_input(dict(cfg, cycles=1, seed=5, id="new")))
+        for bad in (False, -.1, 2, "0.1", float("nan")):
+            with self.assertRaises(ValueError):
+                engine.camera_input(dict(cfg, threshold=bad))
+        job = next(x for x in self.suite["development"] if x["backend"] == "native")
+        saved = engine.config(job, self.tmp, 0, self.tmp)["saved"]
+        cam = engine.volume_camera
+        cap, opts = cam.request(7, 3, saved, sampling=profile)
+        receipt = dict(cap=cap, target=opts["NB_INSTANCED_NOISE"], pilot=4,
+                       histogram=[0] * 4 + [21] + [0] * (cap - 4))
+        self.assertEqual(cam.verify(receipt, 7, 3, cap, sampling=profile), 4)
+        with self.assertRaises(ValueError):
+            cam.verify(receipt, 7, 3, cap)
+        with self.assertRaises(ValueError):
+            cam.verify(dict(receipt, target=.17), 7, 3, cap, sampling=profile)
 
     def test_unchanged_registration(self):
         doc=plan.data(plan.INTEGRATED/"detail_regions.json")
