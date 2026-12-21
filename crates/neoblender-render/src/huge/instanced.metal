@@ -810,14 +810,14 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
     device Frame *accum [[buffer(16)]],
 #if NB_CAMERA_GUIDES
-    device float *peak [[buffer(17)]],
+    device packed_float3 *statistics [[buffer(17)]],
 #endif
     uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*batch.w+xy.x;
 #if NB_CAMERA_GUIDES
-    // Diagnostic for the denoiser only. Include the realized filter weight
-    // of each contributing path, including those from adjacent cells.
-    float strongest=batch.sample?peak[i]:0.f;
+    // The beauty film is untouched. Track the peak, weighted second
+    // moment and squared weight of every contributing camera path.
+    float3 stats=batch.sample?float3(statistics[i]):float3(0.f);
 #endif
     Frame sum={};
     if(batch.sample)sum=accum[i];
@@ -851,7 +851,10 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 Frame path=paths[a];
                 sum.rgb+=weight*path.rgb;
 #if NB_CAMERA_GUIDES
-                strongest=max(strongest,weight*avg3(path.rgb.xyz));
+                float value=avg3(path.rgb.xyz);
+                stats.x=max(stats.x,weight*value);
+                stats.y+=weight*value*value;
+                stats.z+=weight*weight;
 #endif
 #if NB_CAMERA_PASSES
                 sum.skyMist+=weight*path.skyMist;
@@ -865,9 +868,18 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         }
     }
 #if NB_CAMERA_GUIDES
-    // Both numerator and denominator are unnormalized at this point.
-    if(batch.sample+NB_GROUP==batch.spp)strongest/=max(1.e-20f,avg3(sum.rgb.xyz));
-    peak[i]=strongest;
+    if(batch.sample+NB_GROUP==batch.spp){
+        // Divide the population variance by effective sample count minus
+        // one to estimate variance of the mean for unequal filter weights.
+        float total=max(sum.ao.w,1.e-20f);
+        float energy=avg3(sum.rgb.xyz);
+        float mean=energy/total;
+        float dof=total*total/max(stats.z,1.e-20f)-1.f;
+        float variance=max(0.f,stats.y/total-mean*mean);
+        stats.x/=max(1.e-20f,energy);
+        stats.y=dof>1.e-5f?variance/dof:0.f;
+    }
+    statistics[i]=packed_float3(stats);
 #endif
     // Filter all signals with the same realized normalization. In
     // particular a constant transparent plate must have constant alpha.

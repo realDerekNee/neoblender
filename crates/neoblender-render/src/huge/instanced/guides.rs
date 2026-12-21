@@ -37,8 +37,13 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
 /// pixel. Require agreement of the noisy and filtered images, and use the
 /// brighter of their neighborhoods as support. Shrink only half the excess
 /// above one stop of local contrast. Preserve hue and every raw film plane.
-pub(super) fn filter_isolated(width: usize, raw: &[[f32; 3]], clean: &mut [[f32; 3]], share: &[f32]) -> Result<()> {
-    if width == 0 || raw.len() % width != 0 || raw.len() != clean.len() || raw.len() != share.len() {
+pub(super) fn filter_isolated(
+    width: usize,
+    raw: &[[f32; 3]],
+    clean: &mut [[f32; 3]],
+    stats: &[[f32; 3]],
+) -> Result<()> {
+    if width == 0 || raw.len() % width != 0 || raw.len() != clean.len() || raw.len() != stats.len() {
         return Err("invalid highlight guide".into());
     }
     let height = raw.len() / width;
@@ -47,7 +52,7 @@ pub(super) fn filter_isolated(width: usize, raw: &[[f32; 3]], clean: &mut [[f32;
     }
     let mean = |v: [f32; 3]| (v[0] + v[1] + v[2]) / 3.;
     for i in width..raw.len() - width {
-        if share[i] <= 0.5 || i % width == 0 || i % width == width - 1 {
+        if stats[i][0] <= 0.5 || i % width == 0 || i % width == width - 1 {
             continue;
         }
         let center = mean(clean[i]);
@@ -73,6 +78,47 @@ pub(super) fn filter_isolated(width: usize, raw: &[[f32; 3]], clean: &mut [[f32;
         }
     }
     Ok(())
+}
+
+/// One symmetric diffusion step on residual noise left by the guide
+/// network. Evaluate each edge from the original colors. Equal transfers
+/// in opposite directions preserve the linear sum in each channel.
+/// A constant signal has zero sample variance and a silhouette against
+/// black has zero shared color, so neither edge receives a contribution.
+pub(super) fn reduce_residual(width: usize, clean: &mut Plane, stats: &[[f32; 3]]) {
+    debug_assert_eq!(clean.len(), stats.len());
+    let mut next = clean.clone();
+    let transfer = |i: usize, j: usize, out: &mut Plane| {
+        let (a, b) = (clean[i], clean[j]);
+        let noise = 3. * (stats[i][1] + stats[j][1]);
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let shared = 4. * dot(a, b);
+        if !(noise > 0. && shared > 0. && noise.is_finite() && shared.is_finite()) {
+            return;
+        }
+        let delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let d = dot(delta, delta);
+        // Limit exchange by both relative color contrast (half strength
+        // at one stop) and signal above the Monte Carlo noise estimate.
+        // Four neighbors and self keep the update a convex combination.
+        let w = 0.2 * (noise / (noise + d)) * (shared / (shared + 8. * d));
+        for c in 0..3 {
+            let flux = w * delta[c];
+            out[i][c] += flux;
+            out[j][c] -= flux;
+        }
+    };
+    for start in (0..clean.len()).step_by(width) {
+        for i in start..start + width {
+            if i != start {
+                transfer(i - 1, i, &mut next);
+            }
+            if start != 0 {
+                transfer(i - width, i, &mut next);
+            }
+        }
+    }
+    *clean = next;
 }
 
 /// Keep a filtered beauty layer on the same linear scale as the raw passes
@@ -109,17 +155,17 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{filter_isolated, fold, match_radiance};
+    use super::{filter_isolated, fold, match_radiance, reduce_residual};
 
     #[test]
     fn single_path_hdr_spike_needs_both_neighborhoods_to_be_isolated() {
         let mut raw = [[1.; 3]; 9];
         raw[4] = [12., 6., 0.];
         let mut clean = raw;
-        let mut share = [0.5; 9];
+        let mut share = [[0.5, 0., 0.]; 9];
         filter_isolated(3, &raw, &mut clean, &share).unwrap();
         assert_eq!(clean, raw);
-        share[4] = 0.9;
+        share[4][0] = 0.9;
         filter_isolated(3, &raw, &mut clean, &share).unwrap();
         assert_eq!(clean[4], [8., 4., 0.]);
         for supported in [true, false] {
@@ -135,6 +181,34 @@ mod tests {
             assert_eq!(out, before);
         }
         assert!(filter_isolated(3, &raw, &mut clean, &share[1..]).is_err());
+    }
+
+    #[test]
+    fn variance_filter_conserves_color_and_respects_edges() {
+        let red = [1., 0., 0.];
+        let blue = [0., 0., 1.];
+        let original = vec![red, [0.; 3], [0.8, 0., 0.], blue];
+        let noisy = [[0., 1., 0.]; 4];
+        let mut out = original.clone();
+        reduce_residual(4, &mut out, &noisy);
+        assert_eq!(out, original);
+        reduce_residual(2, &mut out, &[[0.; 3]; 4]);
+        assert_eq!(out, original);
+        reduce_residual(2, &mut out, &[[0., f32::INFINITY, 0.]; 4]);
+        assert_eq!(out, original);
+        reduce_residual(2, &mut out, &noisy);
+        assert!(out[0][0] < 1. && out[2][0] > 0.8);
+        assert_eq!(out[1], [0.; 3]);
+        assert_eq!(out[3], blue);
+        let mut frame = vec![[0.1, 0.2, 0.3]; 9];
+        frame[4] = [0.7, 0.5, 0.4];
+        let input = frame.clone();
+        reduce_residual(3, &mut frame, &[[0., 1., 0.]; 9]);
+        for c in 0..3 {
+            let sum = |v: &[[f32; 3]]| v.iter().map(|x| x[c]).sum::<f32>();
+            assert!((sum(&input) - sum(&frame)).abs() < 1.0e-6);
+            assert!(frame.iter().all(|x| (input[0][c]..=input[4][c]).contains(&x[c])));
+        }
     }
 
     #[test]

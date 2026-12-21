@@ -1115,10 +1115,10 @@ fn render_inner<'scope>(
     // Independent storage keeps the original sums available to Noisy Image.
     let clean = shared::frames(d, "NB_DENOISED_FD", (w * h) as usize * 12, 1, live && mapped.is_some())?;
     let mut denoise_ms = Vec::new();
-    let path_peaks = if with_guides && reconstruct {
+    let path_stats = if with_guides && reconstruct {
         Some(
-            d.newBufferWithLength_options((w * h) as usize * 4, MTLResourceOptions::StorageModeShared)
-                .ok_or("camera path concentration")?,
+            d.newBufferWithLength_options((w * h) as usize * 12, MTLResourceOptions::StorageModeShared)
+                .ok_or("camera path statistics")?,
         )
     } else {
         None
@@ -1407,8 +1407,8 @@ fn render_inner<'scope>(
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
-                            if let Some(peak) = &path_peaks {
-                                enc.setBuffer_offset_atIndex(Some(peak), 0, 17);
+                            if let Some(stats) = &path_stats {
+                                enc.setBuffer_offset_atIndex(Some(stats), 0, 17);
                             }
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
@@ -1541,10 +1541,12 @@ fn render_inner<'scope>(
                 crate::oidn::denoise_on_profile(w as usize, h as usize, &color, None, None, spp, true, true)
             }
             .ok_or("failed to denoise Combined")?;
-            if let Some(peak) = &path_peaks {
-                // Reconstruct wrote one peak share per pixel before the frame fence.
-                let share = unsafe { std::slice::from_raw_parts(peak.contents().as_ptr().cast::<f32>(), color.len()) };
-                guides::filter_isolated(w as usize, &color, &mut rgb, share)?;
+            if let Some(stats) = &path_stats {
+                // Reconstruct wrote one packed float3 per pixel before the frame fence.
+                let stats =
+                    unsafe { std::slice::from_raw_parts(stats.contents().as_ptr().cast::<[f32; 3]>(), color.len()) };
+                guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
+                guides::reduce_residual(w as usize, &mut rgb, stats);
             }
             if with_guides && extended_film {
                 guides::match_radiance(&color, &mut rgb)?;
@@ -1595,7 +1597,8 @@ fn render_inner<'scope>(
         report["denoise_guides"] = json!(with_guides);
         if with_guides {
             report["guide_filter"] = json!("oidn_high_noisy_aux");
-            report["filter_isolated"] = json!(path_peaks.is_some());
+            report["filter_isolated"] = json!(path_stats.is_some());
+            report["variance_filter"] = json!(path_stats.is_some());
         }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
