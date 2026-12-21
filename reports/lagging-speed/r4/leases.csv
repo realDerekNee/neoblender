@@ -68,3 +68,11 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 34198-1,probe rays s meterk,2026-12-22T01:46:33.596+08:00,2026-12-22T01:47:31.311+08:00,57.8,[],[],[],accepted,False,exit 0 during [] end []
 34271-1,"ab short4 s r3d r4z+opaque 3 {""C"":""r4k+opaque"",""D"":""r4r+opaque+rect"",""E"":""r4n+opaque"",""F"":""r4e+opaque""}",2026-12-22T01:47:31.404+08:00,2026-12-22T01:47:31.655+08:00,0.34,[],[],[],rejected,False,exit 76 during [] end []
 34874-1,checks r4i,2026-12-22T01:47:31.748+08:00,2026-12-22T01:48:41.029+08:00,69.37,[],"[[""38151"", ""rustc""]]",[],rejected,False,"exit 0 during [('38312', 'rustc'), ('38295', 'rustc'), ('38151', 'rustc')] end []"
+35601-1,checks r4m,2026-12-22T01:48:41.122+08:00,2026-12-22T01:49:50.158+08:00,69.12,[],[],[],accepted,False,exit 0 during [] end []
+35638-1,"ab cost4 s r3d r4k+opaque 3 {""C"":""r4i+opaque"",""D"":""r4m+opaque""}",2026-12-22T01:49:50.248+08:00,2026-12-22T01:49:50.481+08:00,0.32,[],[],[],rejected,False,exit 76 during [] end []
+37256-0,checks r4e,2026-12-22T01:53:29.994+08:00,2026-12-22T01:53:41.635+08:00,11.73,[],[],[],accepted,False,exit 0 during [] end []
+34271-2,"ab short4 s r3d r4z+opaque 3 {""C"":""r4k+opaque"",""D"":""r4r+opaque+rect"",""E"":""r4n+opaque"",""F"":""r4e+opaque""}",2026-12-22T01:56:03.507+08:00,2026-12-22T01:56:31.329+08:00,27.91,[],"[[""41591"", ""rustc""]]","[[""41591"", ""rustc""]]",rejected,False,"exit 76 during [('41591', 'rustc')] end [['41591', 'rustc']]"
+38526-0,checks r4i,2026-12-22T01:56:31.418+08:00,2026-12-22T01:56:31.458+08:00,0.12,"[[""41591"", ""rustc""]]",[],"[[""41591"", ""rustc""]]",rejected,False,"reject before [['41591', 'rustc']] [('41591', 'rustc')]"
+35638-2,"ab cost4 s r3d r4k+opaque 3 {""C"":""r4i+opaque"",""D"":""r4m+opaque""}",2026-12-22T01:57:59.027+08:00,2026-12-22T01:57:59.341+08:00,0.4,[],[],[],rejected,False,exit 76 during [] end []
+34271-3,"ab short4 s r3d r4z+opaque 3 {""C"":""r4k+opaque"",""D"":""r4r+opaque+rect"",""E"":""r4n+opaque"",""F"":""r4e+opaque""}",2026-12-22T02:00:21.238+08:00,2026-12-22T02:04:21.536+08:00,240.38,[],[],[],accepted,True,exit 0 during [] end []
+38526-1,checks r4i,2026-12-22T02:04:21.627+08:00,2026-12-22T02:04:33.080+08:00,11.54,[],[],[],accepted,False,exit 0 during [] end []

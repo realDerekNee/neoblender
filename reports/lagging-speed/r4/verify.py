@@ -34,7 +34,64 @@ def films(base,group):
         close(row['noise_pct'],100*np.sqrt(np.mean((err-avg)**2)/np.mean(ref**2)))
         close(row['bias_pct'],100*err.mean()/ref.mean())
         close(row['worst_pct'],100*np.max(np.abs(avg/ref.mean((0,1)))))
+SPEAKER_BUILDS={
+    'kernel4': ('r3d','r4z','r4k'),
+    'holdkernel': ('r3d','r4z','r4k'),
+    'short4': ('r3d','r4z','r4k','r4r','r4n','r4e'),
+    'cost4': ('r3d','r4k','r4i','r4m'),
+}
+def speaker_run(row,base):
+    """Check each measured call against both the request and the effective settings."""
+    cycle=row['arm']=='Cycles'
+    assert row['code']=='s' and len(json.loads(row['series']))==3
+    if cycle:
+        assert row['cap']=='32' and row['program']=='Blender'
+    else:
+        program=SPEAKER_BUILDS[row['batch']][ord(row['arm'])-ord('A')]
+        assert row['program']==program
+        want=json.loads((ROOT/'opaque-flags.json').read_text())
+        want['SEED']=int(row['seed'])
+        if program=='r3d':del want['NB_STILL_OPAQUE_LOBES']
+        else:assert row['lobe']=='3'
+        if program=='r4r':want['NB_STILL_OPAQUE_RECT']=1
+        assert json.loads(row['flags'])==want
+    if not base:return
+    folder=base/row['batch']/row['code']/row['run']
+    request=json.loads((folder/'request.json').read_text())
+    stats=json.loads((folder/'stats.json').read_text())
+    assert request['sha']==row['binary_sha'] and request['owner']==stats['owner']==row['ticket'].split('-')[0]
+    assert stats['ticket']==row['ticket'] and stats['output']==row['linear_sha'] and stats['ref']==row['reference_sha']
+    assert stats['mode']=='still' and [stats['w'],stats['h']]==[1280,720]
+    assert stats['spp']==int(row['cap']) and stats['seed']==int(row['seed'])
+    close(stats['first_ms'],row['first_ms'])
+    close(stats['warm_ms'],row['wall_ms'])
+    if cycle:
+        config=json.loads(request['args'][-1])
+        assert config['direct_wall'] and config['capture_linear'] and config['runs']==4
+        assert stats['device']=='METAL' and stats['timer']=='render_call'
+        assert stats['denoiser']=='OPENIMAGEDENOISE' and stats['denoise_gpu'] and stats['adaptive']
+        assert stats['measured_ms']==json.loads(row['series'])
+        return
+    assert request['args'][3:7]==['1280','720','80','4']
+    assert stats['device']=='metal' and stats['denoise'] and stats['denoiser']=='oidn-quality-metal'
+    assert stats['hot']['ms']==json.loads(row['series']) and stats['adaptive']==.03
+    assert stats['active']==json.loads(row['active'])
+    for stage in ('trace','denoise'):
+        close(median(stats['hot'][stage]),row[stage+'_ms'])
+    control=json.loads((folder.parent/'cy-0'/'stats.json').read_text())['transport']
+    values=request['flags']['NB_SCENE_TRANSPORT']
+    assert list(map(float,values.split(',')))==control['controls']+control['depth']
+    log=(folder/'log').read_text()
+    assert ('NB_SCENE_EFFECTIVE '+values) in log.splitlines()
+    assert log.count('batch 4, adapt 0.150')==log.count('oidn[metal]: execute')==4
+    assert log.count('cache_hit true')==3 and log.count('cache_hit false')==1
+    for spp,alive,size in stats['active']:
+        assert log.splitlines().count(f'nb: active {alive}/{size} after {spp}')==4
+    if program=='r4r':
+        assert log.count('nb: fixed local entries 5 projected false')==4
+
 def check_run(row,base=None):
+    if row['batch'] in SPEAKER_BUILDS:speaker_run(row,base)
     if row['arm']=='Cycles':
         if base:
             log=(base/row['batch']/row['code']/row['run']/'log').read_text()
