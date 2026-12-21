@@ -128,6 +128,14 @@ def replay(key,mode,part,parts):
                      reference_control_mean=u.mean(),cycles_pair=ref,neo_pair=pair(x,t),
                      peak_change=float(np.max(abs(x-baseline[k][0]))),
                      peak_control_change=float(np.max(abs(t-baseline[k][1]))))
+            if key=="r6":
+                # Preserve the original scoring fields. These two diagnostics do not add gates.
+                row["neo_isolated"]=runner.paired.accept.isolated(x.mean(0))
+                row["cycles_isolated"]=runner.paired.accept.isolated(y.mean(0))
+                if mode!="seeds":
+                    for label,img in (("neo",x),("cycles",y)):
+                        row[label+"_half_error_pct"]=50*np.sqrt(np.mean((img[0]-img[1])**2)/
+                                                              np.mean(y.mean(0)**2))
             rows.append(row)
             if mode=="seeds":
                 for j,seed in enumerate(seeds):
