@@ -1,0 +1,238 @@
+{
+  "phone": {
+    "round": "r12",
+    "source_sha": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "linear_sha": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "chunks": {
+      "chunk_000000_512.exr": "b7f02443612addfe744235a3cf95af4c8d26642c7860320beff075896b8fbca7",
+      "chunk_000512_512.exr": "c94211e58e58edb6270ff80cc69ba841be5dacd10084343b04d37ee8a744b1d4",
+      "chunk_001024_512.exr": "260f640d07f8008a01776660327eb97a43bd1242e28be3644ec739150a8207e6",
+      "chunk_001536_512.exr": "bfed076529b22ed1fce12b934963d6eac272c29860bbe32cac2ccd68c95b6717",
+      "chunk_002048_512.exr": "040c140a2b6cedf31cb67cbe20dc628916aa880cecc9a38e7e85ae494441ac5d",
+      "chunk_002560_512.exr": "fad771d984f850a86fb219c4060b10c1664460effdc1be3a9b6fcfe645dfdd34",
+      "chunk_003072_512.exr": "cca2b13094d674cef590eb3d48b7d928ff5fe9153a9f4ae55c9696eb567a3cf4",
+      "chunk_003584_512.exr": "c013c852588dc199f45cbb38e1803c8a063f3f9da86ff82aa680aae16aae9069",
+      "chunk_004096_512.exr": "1b672ed3d89e3769359b12b82b9ba726be21dcabfdb915b85043be0463db1718",
+      "chunk_004608_512.exr": "54c73b7067dff70f62ac1386cef56a5ebbb6ffdfd55f024a7ff9974ef676cab4",
+      "chunk_006144_512.exr": "f29d4d2dcd1f0253f7dd64c45151144f44cd113be6f080586c94ba6a74331f7c",
+      "chunk_006656_512.exr": "da4eba9b2113017db4c257bb55cc723316808fc2b92537cc1f4a7d9e3cb33537",
+      "chunk_007168_512.exr": "c5e7efed083eb1af001f1ea9ab38bc84440bfa91d36106882743746e6a1e9c17",
+      "chunk_007680_512.exr": "8e86eacfcb49d7a1525a980511e81493e5b9b44f1e53d7c006273a5959789b9c",
+      "chunk_008192_512.exr": "73a0939b706e9b31ae7b642236f5c265b3a1d5e828f02f36521ee2bde09e2446",
+      "chunk_008704_512.exr": "6e702bc369495a32d6e815a9af2e5a24913f5accfd6e048b1292750654d8da61"
+    },
+    "offsets": [
+      0,
+      512,
+      1024,
+      1536,
+      2048,
+      2560,
+      3072,
+      3584,
+      4096,
+      4608,
+      6144,
+      6656,
+      7168,
+      7680,
+      8192,
+      8704
+    ],
+    "spp": 8192,
+    "chunk": 512,
+    "blender": "5.3.0",
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 0,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "receipt_sha": "76aaa52be7dfddfb22a08b8f20795b9efb9837ac3650a3297c893ef28cdace96"
+  },
+  "speaker": {
+    "round": "r15",
+    "source_sha": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "linear_sha": "7aa6a3bbbfa1bd11bb2908a779a218636cec17b3d3177e9e917273b662886046",
+    "chunks": {
+      "chunk_000000_512.exr": "524ab837f1c5e86d1b1329e68139258a363397440a21937c68f3e894182857a4",
+      "chunk_000512_512.exr": "3f14a361c68fec111a2c5ab61d2835cb0d00efdcb8c7adbd2c09061f2b198409",
+      "chunk_001536_512.exr": "0c6cd2f5e5f4daf2c24b0a8026eb9d3a62cc72afb361993d00215c48b84c8223",
+      "chunk_001024_512.exr": "e8a0e4b47e26835f8b1714297fd658f42b22990afa4db43e4182b595cea19fb5",
+      "chunk_006144_512.exr": "c7bffbcfa226b6cd566efeedb84e2fbc6eff4539522c68f539b482f8eed7fb1f",
+      "chunk_006656_512.exr": "cafc51cea2ee4c12b4420cf20f31354a94c71df156effa3a0215710ba29e2eae",
+      "chunk_007168_512.exr": "29f00bedf1f0f02688c784c10eb11e5826a225358b496e178463b0501c94b2f3",
+      "chunk_007680_512.exr": "6d51b55958dbc086ca6adfe3363890b050228980004da881ab863c447e6f5096",
+      "chunk_009728_512.exr": "491e98514666d515cd74e36afe75dd785145494fb2dd80dc76dfe7d2963d8011",
+      "chunk_009216_512.exr": "81c65f1d3769b334784d53a1851f4456863d238ec56c52606e2cbfbe08aaf5e1",
+      "chunk_010752_512.exr": "4db2fef3d5dadb50c766520377b2a9bb418b6d232feed34c29159fa7d343148e",
+      "chunk_010240_512.exr": "aa4395170ca1524b89a5caa52ebe965c53aaab200e43c7d10e1ec02f44c524a6",
+      "chunk_011264_512.exr": "04d951133439e47f4be5637fd305e85630e11ffe8bd40fb120b276fa57794682",
+      "chunk_011776_512.exr": "ea0c87f4d14eb71897bf0549cd90f2243cd5b814de5ed21094fac90f72609fe7",
+      "chunk_012800_512.exr": "b56214593e518a6cfba5cfe83b3b8fa0ad8ab5022ceeabed0a4480cd436ca2ef",
+      "chunk_012288_512.exr": "48050c746b9cc9953b94bd01a98d39ba0b032f09f80f013587d1b611859fa794"
+    },
+    "offsets": [
+      0,
+      512,
+      1024,
+      1536,
+      6144,
+      6656,
+      7168,
+      7680,
+      9216,
+      9728,
+      10240,
+      10752,
+      11264,
+      11776,
+      12288,
+      12800
+    ],
+    "spp": 8192,
+    "chunk": 512,
+    "blender": "5.3.0",
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 0,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "receipt_sha": "38ea52068cd0c1a73647af0a3717d20c768255987389c2e6f1efed909a39f757"
+  },
+  "water": {
+    "round": "r16",
+    "linear_sha": "0b82ab1c7873e30e74be39f220cdf96100ed8a489cbad302e9e9df810370a84e",
+    "chunks": {
+      "chunk_000000_2048.exr": "f89ae8d25d4f40c1bae143a93480c661dd52b12830023ffd316b6e62e963b371",
+      "chunk_002048_2048.exr": "8303f33d9251f6824d681564ff5c8adaa02727461565b0c68196e84e5e0d46fa",
+      "chunk_004096_2048.exr": "79942aa114bdd2e699ffc780a07ec43188a08e02611aab438e38cc1ab25f98c8",
+      "chunk_006144_2048.exr": "c813d70f3ef790b965ea5dfa079417b49bbb3cd12e214e8ccd40ea8cdc46f570"
+    },
+    "offsets": [
+      0,
+      2048,
+      4096,
+      6144
+    ],
+    "spp": 8192,
+    "chunk": 2048,
+    "blender": "5.3.0",
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 117,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "receipt_sha": "5ca7fc4b92596c8a1fa9516a9eff3458b3a29bed572efbe987298459b93f0bea"
+  }
+}
