@@ -1237,6 +1237,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
         uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+#if NB_WAVE
+    // Only the camera grid is band-local. Subsequent stages index this
+    // band's queue and recover absolute pixel and lane IDs from each path.
+    if(!batch.pad1)xy.y+=batch.pad0*NB_GROUP;
+#endif
     uint work_id=xy.y*batch.w+xy.x;
     uint lane=xy.y%NB_GROUP;
     xy.y/=NB_GROUP;
