@@ -100,6 +100,7 @@ pub(crate) fn filter_glossy() -> bool {
 pub fn apply_render_settings(_scene: &Scene) {}
 
 /// Indirect clamp value: the scene's (`apply_render_settings`) or the built-in 30.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn clamp_value() -> f32 {
     static OPT: OnceLock<f32> = OnceLock::new();
     *OPT.get_or_init(|| {
@@ -111,6 +112,7 @@ pub(crate) fn clamp_value() -> f32 {
 }
 
 /// Filter Glossy value: the scene's or the built-in 1.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn filter_value() -> f32 {
     static OPT: OnceLock<f32> = OnceLock::new();
     *OPT.get_or_init(|| {
@@ -6098,6 +6100,7 @@ enum Output {
     Still,
     // Sparse temporal observations share the still colour network.
     TemporalKey,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Capture,
     Interactive,
     Quality,

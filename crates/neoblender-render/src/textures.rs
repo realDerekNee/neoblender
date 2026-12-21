@@ -216,6 +216,7 @@ impl LoadedMap {
 
     /// First moment of a tangent-space normal chart before normalization.
     /// For unresolved, isotropic bump only. Length encodes cancellation.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn normal_moment(&self) -> [f32; 3] {
         let mut sum = [0f64; 3];
         for p in self.image.rgba.chunks_exact(4) {

@@ -1,4 +1,6 @@
 //! Reproduce bench/physics/video.py P9 (physics-audit@44e679e) on this branch.
+//! Metal only: elsewhere `main` says so and exits.
+#![cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 use neoblender_ir::*;
 
 use serde_json::{from_value, json, Value};
@@ -41,6 +43,7 @@ fn setup(v: &Value) -> (Scene, EvaluatedFrame) {
     (scene, frame)
 }
 // A translating coloured blocker throws a moving shadow. Same transform in every control.
+#[cfg(target_os = "macos")]
 fn motion(input: &Value, out: &str) {
     use neoblender_render::*;
     use std::io::Write;
@@ -95,6 +98,12 @@ fn motion(input: &Value, out: &str) {
     assert_eq!(stats.cpu_frames, 0);
 }
 
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    eprintln!("visibility_probe needs Metal (macOS)");
+}
+
+#[cfg(target_os = "macos")]
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     motion(

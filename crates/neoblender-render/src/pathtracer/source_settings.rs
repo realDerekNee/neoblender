@@ -50,6 +50,7 @@ impl Source {
         .then_some(settings)
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn filter(self) -> f32 {
         if self.blur > 0. {
             self.blur.recip()

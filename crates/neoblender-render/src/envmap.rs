@@ -318,6 +318,7 @@ impl EnvMap {
     }
 
     // Preserve the device parameter layout (0 baked, 1 constant, 2 HDR texture).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn device_kind(&self) -> u32 {
         if self.solid.is_some() {
             1
