@@ -16,6 +16,11 @@ pub(super) fn compact(p: &mut Program) -> usize {
         }
         ip += 4 + rows[ip][2] as usize;
     }
+    let pairs = if p.queries {
+        ao_pairs(rows, &offsets)
+    } else {
+        Vec::new()
+    };
     let leaves = rows[11][1] as usize;
     for j in 0..leaves {
         let start = ip + 8 * j;
@@ -45,7 +50,43 @@ pub(super) fn compact(p: &mut Program) -> usize {
             *v = slots[*v as usize] as f32;
         }
     }
+    // The last unused AO operand is metadata, not a register. Install it
+    // only after compaction so distances cannot be mistaken for indices.
+    for (first, second, radius) in pairs {
+        rows[first + 3][3] = radius;
+        rows[second + 3][3] = -1.;
+    }
     until.len()
+}
+
+// The query sampler is passed by value, so matching instructions use the
+// very same rays. Only pair disjoint queries with the same normal producer,
+// hemisphere, locality and sample count. Compare SSA IDs before slot reuse.
+fn ao_pairs(rows: &[[f32; 4]], offsets: &[usize]) -> Vec<(usize, usize, f32)> {
+    let mut pairs = Vec::new();
+    let mut previous = None;
+    for &at in offsets {
+        if rows[at][0] != 37. {
+            continue;
+        }
+        let mode = rows[at][1] as u32;
+        let inputs = rows[at + 1];
+        let r = offsets[inputs[0] as usize];
+        if mode & 2 != 0 || rows[r][0] != 0. || rows[r + 4][0] <= 0. {
+            previous = None;
+            continue;
+        }
+        let key = (mode & !1, inputs[1] as usize);
+        if let Some((first, old)) = previous {
+            if old == key {
+                pairs.push((first, at, rows[r + 4][0]));
+                previous = None;
+                continue;
+            }
+        }
+        previous = Some((at, key));
+    }
+    pairs
 }
 
 #[cfg(test)]
@@ -71,6 +112,31 @@ mod tests {
         let desc = json!({"node_instance":vec![[0.;4];11],"channels":[],
             "node_graph":{"version":2,"ops":nodes,"leaves":[[0,0,a],[0,0,b]]}});
         Program::read_instanced(Path::new("."), &desc, &mut Atlas::default()).unwrap()
+    }
+
+    #[test]
+    fn occlusion_pairing_respects_sample_domain_and_register_lifetimes() {
+        let offsets = [0, 5, 10, 14, 18, 22, 26];
+        let mut rows = vec![[0.; 4]; 30];
+        rows[4][0] = 0.25;
+        rows[9][0] = 12.;
+        for &at in &offsets[2..] {
+            rows[at] = [37., 240., 0., 0.];
+            rows[at + 1] = [1., 0., 0., 0.];
+        }
+        rows[15][0] = 0.;
+        rows[14][1] = 241.; // scalar and colour read the same occlusion
+        assert_eq!(ao_pairs(&rows, &offsets), vec![(10, 14, 0.25), (18, 22, 12.)]);
+        for mode in [224., 244., 248., 2.] {
+            rows[14][1] = mode;
+            assert!(ao_pairs(&rows, &offsets[..4]).is_empty());
+        }
+        rows[14][1] = 240.;
+        rows[15][1] = 1.;
+        assert!(ao_pairs(&rows, &offsets[..4]).is_empty());
+        rows[15][1] = 0.;
+        rows[15][0] = 2.; // data-dependent radius
+        assert!(ao_pairs(&rows, &offsets[..4]).is_empty());
     }
 
     #[test]

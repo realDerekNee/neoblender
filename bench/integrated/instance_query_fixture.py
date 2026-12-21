@@ -65,6 +65,25 @@ def create(folder):
         if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
             raise RuntimeError(str(dest))
 
+    # Two distances on identical directions. A single nearest-intersection
+    # lookup must reproduce two independent radius tests.
+    occlusion.only_local = False
+    bevel.inputs["Radius"].default_value = 0.18
+    short = tree.nodes.new("ShaderNodeAmbientOcclusion")
+    short.samples = occlusion.samples
+    short.inputs["Distance"].default_value = 0.25
+    normal = tree.nodes.new("ShaderNodeNewGeometry").outputs["Normal"]
+    tree.links.new(normal, occlusion.inputs["Normal"])
+    tree.links.new(normal, short.inputs["Normal"])
+    multiply = tree.nodes.new("ShaderNodeVectorMath")
+    multiply.operation = "MULTIPLY"
+    tree.links.new(short.outputs["Color"], multiply.inputs[0])
+    tree.links.new(occlusion.outputs["Color"], multiply.inputs[1])
+    tree.links.new(multiply.outputs[0], bsdf.inputs["Base Color"])
+    dest = folder / "paired.blend"
+    if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
+        raise RuntimeError(str(dest))
+
 
 def create_alpha(folder):
     """Unoccluded, emissive front layer on a transparent film."""
