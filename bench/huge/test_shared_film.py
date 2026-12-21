@@ -79,6 +79,12 @@ class SharedFilmTests(unittest.TestCase):
             np.testing.assert_array_equal(planes[2][:, :, 3], .25)
             np.testing.assert_array_equal(planes[6], .25)
 
+    def test_uniform_film_rejects_missing_guides(self):
+        from live_film import LiveFilm
+
+        with self.assertRaisesRegex(ValueError, "uniform film requires"):
+            LiveFilm(dict(width=2, height=2, source=".", count=1, uniform=True, denoise=True))
+
     def test_guides_need_a_filtered_target(self):
         from live_film import LiveFilm
 

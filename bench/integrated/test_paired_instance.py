@@ -55,6 +55,14 @@ class PairedFrameTests(unittest.TestCase):
             with self.subTest(key=k), self.assertRaises(ValueError):
                 check_pair(self.control, post, 12, 7, True, True)
 
+    def test_uniform_requires_the_same_prefilter_mode_on_every_layer(self):
+        for t in self.post["layer_traces"].values():
+            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True)
+        self.assertEqual(check_pair(self.control, self.post, 12, 7, True, True, True), (6, 7))
+        self.post["layer_traces"]["edge"].pop("noisy_guides")
+        with self.assertRaisesRegex(ValueError, "missing uniform"):
+            check_pair(self.control, self.post, 12, 7, True, True, True)
+
     def test_check_plain_single_layer_and_control(self):
         self.control["transport"].update(compositor=False, layers=[["main", True, 0]])
         self.post["trace"] = self.post.pop("layer_traces")["main"]

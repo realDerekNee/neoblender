@@ -590,6 +590,14 @@ fn render_inner<'scope>(
     if with_guides && (profile || staged || std::env::var_os("NB_DENOISED_FD").is_none()) {
         return Err("camera guides require in-frame denoising".into());
     }
+    let noisy_guides = std::env::var("NB_INSTANCED_NOISY_GUIDES").as_deref() == Ok("1");
+    if noisy_guides
+        && (!with_guides
+            || neoblender_ir::envvar::var("OIDN_PREFILTER").as_deref() != Ok("none")
+            || neoblender_ir::envvar::var("OIDN_QUALITY").as_deref() != Ok("high"))
+    {
+        return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
+    }
     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
     let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
@@ -1510,7 +1518,10 @@ fn render_inner<'scope>(
                     aux.as_ref().map(|a| a.1.as_slice()),
                     spp,
                     true,
-                    true,
+                    // The uniform path selects the same high quality network
+                    // but passes unfiltered auxiliaries as noisy inputs. The
+                    // original accurate path separately filters each guide.
+                    !noisy_guides,
                 )
                 .ok_or("failed to denoise film pass")?;
                 if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
@@ -1561,6 +1572,7 @@ fn render_inner<'scope>(
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
         report["denoise_guides"] = json!(with_guides);
+        report["noisy_guides"] = json!(noisy_guides);
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
