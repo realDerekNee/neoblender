@@ -1,0 +1,191 @@
+{
+  "integration": "8d6d4d4863ad964c6d04d35b189ab1e33cf60f15",
+  "base": "028641c35c841e794cd58a94bfdc1b9d4212fd9b",
+  "reference_inputs": {
+    "unchanged": true,
+    "functions": [
+      "bg",
+      "blender",
+      "config",
+      "cycles",
+      "display",
+      "reference"
+    ],
+    "scenes": 14,
+    "frames": 194,
+    "mode": "static protocol check only, actual Studio files not accessed"
+  },
+  "release_targets": 29,
+  "rust": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 539,
+      "passed": 95,
+      "not_run": 444,
+      "binary_sha256": "a3eec183995006648090d360619798f250c0f378adf5272d62384844eefaf6a7"
+    }
+  ],
+  "python": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "9964a0c2b9778dc8e0d99f16d6d71e313e2505f50e3d0819854e6d14a94179e8",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "26928eb0f1802e1320b5b16685f3dcb9aed3ff4397f8b9e1742b2f95d51e8b5a",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "6aa02aa2835912278edbd67602cfe58e7ff2a000cb83d1d008acb8c341493034",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 129,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7472921b3298134cb46618e6e3757319b2d309841bb618bda2d6f2cb65fbdd59",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 114,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "bbdbc22ed8ce8b434256ed0ef0fd4929e6349bc1a3a04e6ac54558c28ae71c6b",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "8f08d86210dee5ac245419d363a69324f1d16ade92c9f4532ad1966aef2278c8",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "8d465b2d7adce287236176bcb396d810001dde90ea18c44157db7dee394ac148",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 14,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "51d065da0cdc901b831bcfaca541090c2f1cdb3e4c1f8d208d52a6c5506f8176",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "fb3dd374b05c06d2ff53d896c1c11c070382345bb23b2929165367c3d29d740e",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "fa22ecfa632b101b9cdf9afa32480f83276ef2331ee1cba2331890f17ab4d0d7",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "6867bb9b772fa339aabe6b9f2c8af64d8ce2266576f0484dfcde59a83c29a382",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "0085f0728d4f252aa5a5cd230305a1e217efd7783f66e248a37ae54e9c64b014",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "d9a870363ff78bd88107167a64b17c8a4624eca19e4d92ba6c6eb6f725941447",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "803388d3dad76b54ad81f79a28887cfa7c1e42530514369e38b8cdc60bc11ef7",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "09e2f05a352b66eaf8672cc877bcc8db2e2d0b4ce1823d93a10f500baf552801",
+      "failures": []
+    }
+  ],
+  "passed": {
+    "rust": 132,
+    "python": 517,
+    "skipped": 0
+  },
+  "cpu": [
+    "product common 45 / 45",
+    "product needle 6 / 6",
+    "physics common 45 / 45",
+    "physics needle 6 / 6"
+  ],
+  "metallib_sources": {
+    "base": "bc2031b44d25f172d00606ca044000ca2388401ca6a42815311fe198bc7d1a95",
+    "packed": "6a8ffff5c323d9256bc7de061e055f8e8ef625556e2d2bc005773bbc69153fdb",
+    "simple": "3774ed65552c92b6cc10a517347c4a8763ecab670313d1dd17bc9ecbdd295f3b"
+  },
+  "strict_unavailable_rejected": true,
+  "measured_studio": false,
+  "rendered_gpu": false
+}

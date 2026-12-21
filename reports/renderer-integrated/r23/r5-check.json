@@ -1,0 +1,48 @@
+{
+  "evidence": "MacBook M4 Max R5 only, no R23 measurements",
+  "source": "13219193d4d25fe90b28029842c35ae993c43a46",
+  "inputs": {
+    "matched.csv": "0b4fe0f002d39ea26224184e1dfc0eb769a1a58c4d65f2dffdbf9ec70bc0e4d4",
+    "matched-camera.csv": "04297ca285c774d27c8d2584df6733f7de2a309be339d370966f5669eed87f53",
+    "matched-cold.csv": "302b1abc03ae85802e83ad094f716f4862ba363eed8b2afcf705e3367cce6c54",
+    "matched-cold-camera.csv": "eb70198ddff6ea6674392cbf0e10b6d4b120d649ae333bb70c06dce715a0016e",
+    "matched-boxes.csv": "0f32272f0e4c9b41601865aca2fe635ee4c6c24b0d46fcff78fd5f4634f5fdf3"
+  },
+  "simple_pairs": 6,
+  "library_pairs": 6,
+  "cold_all_options_pairs": 4,
+  "simple_median_trace_change_pct": -9.205174471118994,
+  "new_flags_ambient_first_ms": [
+    735.342834,
+    747.9142079999999,
+    1761.4299170000002
+  ],
+  "all_flags_cold_neo_ms": [
+    747.091541,
+    804.8654375,
+    836.934583
+  ],
+  "all_flags_cold_cycles_ms": [
+    1457.976667,
+    1700.805875,
+    2373.181041
+  ],
+  "speaker_samples": [
+    4.781666666666666,
+    4.793749999999999,
+    4.798333333333333
+  ],
+  "speaker_noise_pct": [
+    1.2305139987091314,
+    1.2338021673927653,
+    1.3176663439208327
+  ],
+  "cycles_noise_pct": [
+    0.7302844286200229,
+    0.7489884436766541,
+    0.753710222981836
+  ],
+  "noise_pass": 0,
+  "display_pass": 0,
+  "projection_pass": 36
+}
