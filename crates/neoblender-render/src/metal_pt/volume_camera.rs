@@ -4,6 +4,28 @@
 //! trace only one of them per dispatch. A pilot belongs to exactly one film.
 use super::*;
 
+/// Native wavefront accumulators, including the optional specular guide
+/// replacement, hold world-space normals. Project once at the film boundary.
+/// Keep the length of the mean (coverage) and the zero vector for misses.
+pub(super) fn camera_normals(pixels: &mut [[f32; 3]], axes: [[f32; 3]; 3]) {
+    use rayon::prelude::*;
+    pixels.par_iter_mut().with_min_len(32768).for_each(|pixel| {
+        let [x, y, z] = *pixel;
+        *pixel = axes.map(|[a, b, c]| a * x + b * y + c * z);
+    });
+}
+
+#[test]
+fn native_guide_uses_camera_forward_and_preserves_coverage() {
+    let mut pixels = [[0., 0., 1.], [0., 0., -0.5], [0.; 3]];
+    camera_normals(&mut pixels, [[1., 0., 0.], [0., 1., 0.], [0., 0., -1.]]);
+    assert_eq!(pixels, [[0., 0., -1.], [0., 0., 0.5], [0.; 3]]);
+    // Looking down +X with Z up. This must rotate the basis, not just flip Z.
+    let mut tilted = [[0.25, -0.5, 0.125], [-1., 0., 0.]];
+    camera_normals(&mut tilted, [[0., -1., 0.], [0., 0., 1.], [1., 0., 0.]]);
+    assert_eq!(tilted, [[0.5, 0.125, 0.25], [0., 0., -1.]]);
+}
+
 const LANES: u32 = 4;
 const HEADER: &str = r#"
 #include <metal_stdlib>

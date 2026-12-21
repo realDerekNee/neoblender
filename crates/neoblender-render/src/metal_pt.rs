@@ -7745,7 +7745,18 @@ fn render_attempt(
             },
             color: read(&acc_c),
             albedo: read(&acc_a),
-            normal: read(&acc_n),
+            normal: {
+                let mut guides = read(&acc_n);
+                // Only the shared native camera guarantees a full wavefront
+                // film. Other backends may already have camera-space guides.
+                if camera.is_some() {
+                    volume_camera::camera_normals(&mut guides, [cam.right, cam.up, cam.fwd]);
+                    if dbg {
+                        eprintln!("nb: native guide normal camera_forward_z");
+                    }
+                }
+                guides
+            },
             denoised,
             denoise_ms,
             denoise_scale,

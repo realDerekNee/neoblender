@@ -266,6 +266,12 @@ class Studio(unittest.TestCase):
                     self.assertEqual(edge_pass(n,c,e),Fraction(n,e)>=min(Fraction(9,10),Fraction(c,e)-Fraction(1,50)))
         self.assertIsNone(edge_pass(0,0,0))
 
+    def test_native_guides_must_record_each_camera_transform(self):
+        logs=(still_parity.OIDN+"\n")*3
+        with self.assertRaisesRegex(ValueError,"camera-space"):
+            still_parity.native_oidn(logs)
+        still_parity.native_oidn(logs+(still_parity.NATIVE_NORMAL+"\n")*3)
+
     def test_still_shader_parity(self):
         with self.assertRaisesRegex(ValueError,"Accurate"):
             still_parity.oidn((still_parity.OIDN+"\n")*2)
@@ -322,7 +328,7 @@ class Studio(unittest.TestCase):
                     self.assertFalse(replay)
                     receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
                 hot=dict(seed=int(env["SEED"]),cap=144,ms=[502,998] if replay else [4,6])
-                log=((still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
+                log=((still_parity.NATIVE_NORMAL+"\n"+still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
                      "BENCH_HOT "+json.dumps(hot)+"\n"+json.dumps(row))
                 (t.path/"native.log").write_text(log)

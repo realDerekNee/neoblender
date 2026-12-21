@@ -25,6 +25,14 @@ def oidn(log, count=3):
           "missing fresh Accurate albedo and normal prefilters")
 
 
+NATIVE_NORMAL = "nb: native guide normal camera_forward_z"
+
+
+def native_oidn(log):
+    oidn(log)
+    check(log.splitlines().count(NATIVE_NORMAL)==3,"missing camera-space normals on a native frame")
+
+
 def route(log, witness):
     loaded = []
     settings = []
@@ -80,7 +88,7 @@ def verify(out, ticket, row, inspect):
                                 ("use_adaptive_sampling","adaptive_threshold")},
               "native and Cycles camera requests differ")
         log = read(folder / "native.log")
-        oidn(log)
+        native_oidn(log)
         check(doc["route"] == route(log,witness)
               and doc["hot"]["seed"] == row["seed"] and doc["frame_index"] == row["frame"] and env.get("SEED")==str(row["seed"]),
               "native receipt is not from this seed and frame")
