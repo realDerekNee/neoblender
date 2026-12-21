@@ -47,32 +47,78 @@ pub(super) fn summarize(w: u32, h: u32, cap: u32, group: u32, budgets: &[u32]) -
     ))
 }
 
+/// Store a sparse tail in the existing full-frame path buffers. Each slot
+/// owns one 8x8 tile and one sample group. Two contiguous lookup tables
+/// translate in both directions without changing any sample identity.
+/// Return the first packed sample and slot count, or an empty tail.
+pub(super) fn pack_tail(w: u32, h: u32, group: u32, peak: u32, map: &mut [u32]) -> (u32, u32) {
+    let n = tile_count(w, h);
+    if w % 8 != 0 || h % 8 != 0 || peak <= pilot(group) + group || map.len() != n * 4 {
+        return (peak, 0);
+    }
+    let (budget, lookup) = map.split_at_mut(n);
+    let (starts, jobs) = lookup.split_at_mut(n);
+    // Locate the earliest complete group whose remaining work fits in n
+    // slots. A fully occupied film benefits from the regular dispatch.
+    let (mut lo, mut hi) = (pilot(group) / group, peak / group - 1);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        let work = budget
+            .iter()
+            .map(|&b| u64::from((b / group).saturating_sub(mid)))
+            .sum::<u64>();
+        if work <= n as u64 {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    let first = lo * group;
+    if first + group == peak {
+        return (peak, 0);
+    }
+    let mut slots = 0;
+    for (tile, (&limit, start)) in budget.iter().zip(starts).enumerate() {
+        *start = slots as u32;
+        for sample in (first..limit).step_by(group as usize) {
+            jobs[2 * slots] = tile as u32;
+            jobs[2 * slots + 1] = sample;
+            slots += 1;
+        }
+    }
+    (first, slots as u32)
+}
+
 /// Blend a bounded part of the measured color back into the guided estimate.
 /// OIDN has no per-pixel sample-count input. Give dense regions more trust,
 /// but suppress outliers relative to local signal with one weight for RGB.
 /// This acts on Combined only. The noisy film, guides and AO are read-only.
 pub(super) fn retain_detail(width: usize, budgets: &[u32], noisy: &[[f32; 3]], clean: &mut [[f32; 3]]) {
     let stride = width.div_ceil(8);
-    for (y, (raw, row)) in noisy.chunks_exact(width).zip(clean.chunks_exact_mut(width)).enumerate() {
-        let tile_row = &budgets[(y / 8) * stride..];
-        for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
-            // Smoothly approach a half blend. The two estimates are correlated,
-            // so never replace the guided image with a high-sample raw tile.
-            let confidence = n as f32 / (n as f32 + 32.);
-            let trust = (confidence * confidence).min(0.5);
-            for (measured, estimate) in input.iter().zip(output) {
-                let [r, g, b] = *estimate;
-                let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
-                let signal = r * r + g * g + b * b;
-                let residual = dr * dr + dg * dg + db * db;
-                if !signal.is_finite() || !residual.is_finite() {
-                    continue;
+    noisy
+        .par_chunks_exact(width)
+        .zip(clean.par_chunks_exact_mut(width))
+        .enumerate()
+        .for_each(|(y, (raw, row))| {
+            let tile_row = &budgets[(y / 8) * stride..];
+            for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
+                // Smoothly approach a half blend. The two estimates are correlated,
+                // so never replace the guided image with a high-sample raw tile.
+                let confidence = n as f32 / (n as f32 + 32.);
+                let trust = (confidence * confidence).min(0.5);
+                for (measured, estimate) in input.iter().zip(output) {
+                    let [r, g, b] = *estimate;
+                    let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
+                    let signal = r * r + g * g + b * b;
+                    let residual = dr * dr + dg * dg + db * db;
+                    if !signal.is_finite() || !residual.is_finite() {
+                        continue;
+                    }
+                    let weight = trust * signal / (signal + residual + 1.0e-20);
+                    *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
                 }
-                let weight = trust * signal / (signal + residual + 1.0e-20);
-                *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
             }
-        }
-    }
+        });
 }
 
 #[cfg(test)]
@@ -94,6 +140,37 @@ mod tests {
         retain_detail(2, &[64], &[[1., 1., 1.], [1.0e6, 1., 1.]], &mut edge);
         assert_eq!(edge[0], [1., 1., 1.]);
         assert!(edge[1][0] < 1.00001);
+    }
+
+    #[test]
+    fn packed_tail_matches_original_tile_and_sample_sequences() {
+        for group in [1, 2, 4] {
+            let mut map = [0; 32];
+            map[..8].copy_from_slice(&[4, 4, 4, 8, 12, 16, 20, 32]);
+            let (start, slots) = pack_tail(32, 16, group, 32, &mut map);
+            assert!(start >= 4 && start + group < 32 && slots <= 8);
+            assert!(
+                map[..8]
+                    .iter()
+                    .map(|&v| v.saturating_sub(start - group) / group)
+                    .sum::<u32>()
+                    > 8
+            );
+            let mut seen = 0;
+            for i in 0..8 {
+                assert_eq!(map[8 + i], seen);
+                for s in (start..map[i]).step_by(group as usize) {
+                    let base = 16 + seen as usize * 2;
+                    assert_eq!(&map[base..base + 2], &[i as u32, s]);
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, slots);
+        }
+        let mut dense = [48; 32];
+        assert_eq!(pack_tail(32, 16, 4, 48, &mut dense), (48, 0));
+        assert_eq!(pack_tail(31, 16, 4, 48, &mut dense), (48, 0));
+        assert_eq!(pack_tail(32, 16, 4, 8, &mut dense), (8, 0));
     }
 
     #[test]

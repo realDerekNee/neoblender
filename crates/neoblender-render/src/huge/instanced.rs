@@ -1190,7 +1190,7 @@ fn render_inner<'scope>(
             return Err("adaptive sampling requires finite camera footprints".into());
         }
         let map = d
-            .newBufferWithLength_options(adaptive::tile_count(w, h) * 4, MTLResourceOptions::StorageModeShared)
+            .newBufferWithLength_options(adaptive::tile_count(w, h) * 16, MTLResourceOptions::StorageModeShared)
             .ok_or("camera tile map")?;
         let scratch = d
             .newBufferWithLength_options(
@@ -1320,6 +1320,7 @@ fn render_inner<'scope>(
         }
         let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
         let mut last = spp;
+        let mut tail = (spp, 0u32);
         let mut busy = 0.;
         let mut shadow = 0.;
         for pass in 0..if profile { 20 } else { spp / group } {
@@ -1334,6 +1335,9 @@ fn render_inner<'scope>(
                 0
             };
             let sample = if profile { 0 } else { pass * group };
+            // The adaptive path and diagnostic mode are mutually exclusive.
+            let slots = if sample == tail.0 { tail.1 } else { 0 };
+            let rows = if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 };
             if let Some((active, ..)) = &continuations {
                 unsafe {
                     active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
@@ -1352,7 +1356,7 @@ fn render_inner<'scope>(
                         Ok(())
                     };
                     for stage in 0..if phase == 0 { stages } else { 1 } {
-                        let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
+                        let params = [w, h, sample, spp, seed, nlights, mode.max(slots), stage as u32];
                         if stage > 0 {
                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
                             let e = cb.computeCommandEncoder().ok_or("queue length")?;
@@ -1464,7 +1468,7 @@ fn render_inner<'scope>(
                                 MTLSize {
                                     width: w as usize,
                                     height: if phase == 0 || reconstruct {
-                                        (h * group) as usize
+                                        (rows * group) as usize
                                     } else {
                                         h as usize
                                     },
@@ -1486,7 +1490,7 @@ fn render_inner<'scope>(
                     if let (true, Some((weights, accumulated, kernel))) =
                         (phase == usize::from(deferred), &reconstruction)
                     {
-                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
+                        let params = [w, h, sample, spp, seed, nlights, slots, 0];
                         if let Some((map, scratch, estimator, allocate, goal)) = &estimate {
                             if sample < pilot {
                                 let enc = cb.computeCommandEncoder().ok_or("estimate")?;
@@ -1616,14 +1620,24 @@ fn render_inner<'scope>(
             }
             if sample + group == pilot {
                 if let Some((map, ..)) = &estimate {
-                    // The pilot command buffer is complete. From here the GPU
-                    // only reads the tile map until this frame is handed off.
-                    let budgets = unsafe {
-                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                    // The pilot command buffer is complete and the next one
+                    // has not started. Fill the lookup area after the budgets.
+                    // Both remain immutable on the GPU for the rest of the frame.
+                    let n = adaptive::tile_count(w, h);
+                    let storage =
+                        unsafe { std::slice::from_raw_parts_mut(map.contents().as_ptr().cast::<u32>(), 4 * n) };
+                    let (peak, mut receipt) = adaptive::summarize(w, h, spp, group, &storage[..n])?;
+                    if !deferred {
+                        tail = adaptive::pack_tail(w, h, group, peak, storage);
+                    }
+                    receipt["packed_slots"] = json!(tail.1);
+                    last = if tail.1 > 0 {
+                        receipt["packed_from"] = json!(tail.0);
+                        tail.0 + group
+                    } else {
+                        peak
                     };
-                    let (peak, receipt) = adaptive::summarize(w, h, spp, group, budgets)?;
                     sample_maps.push(receipt);
-                    last = peak;
                 }
             }
             if sample == 0 && mode == 0 {
@@ -1690,7 +1704,7 @@ fn render_inner<'scope>(
             for (offset, buffer) in [(0, Some(slot)), (32, clean_ao.as_ref())] {
                 let Some(buffer) = buffer else { continue };
                 let color: Vec<[f32; 3]> = pixels
-                    .chunks_exact(if extended_film { 64 } else { 48 })
+                    .par_chunks_exact(if extended_film { 64 } else { 48 })
                     .map(|p| {
                         std::array::from_fn(|i| {
                             let start = offset + 4 * i;
@@ -1712,7 +1726,10 @@ fn render_inner<'scope>(
                     !noisy_guides,
                 )
                 .ok_or("failed to denoise film pass")?;
-                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                if device != "metal"
+                    || rgb.len() != (w * h) as usize
+                    || !rgb.par_iter().all(|v| v.iter().all(|x| x.is_finite()))
+                {
                     return Err("invalid Metal OIDN output".into());
                 }
                 if let (0, Some((map, ..))) = (offset, &estimate) {

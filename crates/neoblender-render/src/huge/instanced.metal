@@ -917,9 +917,20 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         for(int x=-extent;x<=extent;x++){
             uint sx=xy.x+uint(x);
             if(sx>=batch.w)continue;
-            for(uint lane=0;lane<NB_GROUP;lane++){
+            uint samples_here=NB_GROUP;
+#if NB_ADAPTIVE
+            if(batch.pad0)samples_here=end-batch.sample;
+#endif
+            for(uint lane=0;lane<samples_here;lane++){
                 uint a=(lane*batch.h+sy)*batch.w+sx;
 #if NB_ADAPTIVE
+                if(batch.pad0){
+                    // Each pixel reduces its sample groups in original order.
+                    uint slot=budgets[tile_count(batch)+tile_address(xy,batch.w)]+lane/NB_GROUP;
+                    uint cols=batch.w/8u;
+                    uint2 pos=8u*uint2(slot%cols,slot/cols)+(xy&7u);
+                    a=((lane%NB_GROUP)*batch.h+pos.y)*batch.w+pos.x;
+                }
                 constexpr float weight=1.f;
 #else
                 float4 w=float4(weights[a]);
@@ -955,7 +966,11 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     }
     // Filter all signals with the same realized normalization. In
     // particular a constant transparent plate must have constant alpha.
-    if(batch.sample+NB_GROUP==end){
+    if(batch.sample+NB_GROUP==end
+#if NB_ADAPTIVE
+       || batch.pad0!=0u
+#endif
+    ){
         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
         sum.rgb*=factor;
 #if NB_CAMERA_GUIDES
@@ -1307,7 +1322,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     uint index=xy.y*batch.w+xy.x;
     uint sid=batch.sample+lane;
 #if NB_ADAPTIVE
-    if(!batch.pad1 && !needs_camera(xy,batch,budgets))return;
+    if(!batch.pad0 && !batch.pad1 && !needs_camera(xy,batch,budgets))return;
 #endif
 #ifdef NB_REPLAY
     b.variant=batch.pad0;
@@ -1325,6 +1340,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         sid=batch.sample+lane;
         index=address-lane*(batch.w*batch.h);
         xy=uint2(index%batch.w,index/batch.w);
+    }
+#endif
+#if NB_ADAPTIVE
+    // Keep film indices packed across queue boundaries. Only the sampler
+    // and rays need the original sensor coordinates and sample number.
+    if(batch.pad0){
+        uint slot=tile_address(xy,batch.w);
+        if(slot>=batch.pad0)return;
+        uint job=2u*(tile_count(batch)+slot);
+        uint tile=budgets[job],cols=batch.w/8u;
+        xy=8u*uint2(tile%cols,tile/cols)+(xy&7u);
+        sid=budgets[job+1u]+lane;
     }
 #endif
     Frame sum={};
