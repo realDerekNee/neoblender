@@ -2866,6 +2866,33 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
     !transmission && !transparent && !volume && ordinary_lights
 }
 
+// Still wavefront only. replay_stride_minus_one carries HDR guide (1),
+// liquid pilot (2) and emitter coverage (4) independently of the sampler.
+const EMITTER_COVERAGE: u32 = 4;
+
+fn can_track_emitters(p: &Params, transmission: bool, transparent: bool, volume: bool) -> bool {
+    p.mesh_entry >= 0 && p.guide_mode == 0 && p.flight_guide == 0
+        && !transmission && !transparent && !volume
+}
+
+#[test]
+fn emitter_coverage_leaves_other_classifiers_and_media_alone() {
+    let mut p = Params { mesh_entry: 0, ..Default::default() };
+    for mask in 0..8 {
+        assert_eq!(can_track_emitters(&p, mask & 1 != 0, mask & 2 != 0, mask & 4 != 0), mask == 0);
+    }
+    for mode in [1, 0x40, 0x400, 0x2000, 0x4000, 0x8000, 0x10000] {
+        p.guide_mode = mode;
+        assert!(!can_track_emitters(&p, false, false, false));
+    }
+    p.guide_mode = 0;
+    p.flight_guide = 1;
+    assert!(!can_track_emitters(&p, false, false, false));
+    p.flight_guide = 0;
+    p.mesh_entry = -1;
+    assert!(!can_track_emitters(&p, false, false, false));
+}
+
 // Pipeline specialization and material uploads must agree for this process.
 // The default path keeps the R2 reference evaluation intact.
 fn layer_mean_enabled() -> bool {
@@ -5101,7 +5128,19 @@ fn render_attempt(
         && plan.is_none()
         && !use_wf
         && neoblender_ir::envvar::var("CORE_BANDS").as_deref() == Ok("bounded");
-    let compact = core
+    // A thin emitter can keep only a few thousand lanes active for many
+    // groups. Use the existing compact list and original physical indices.
+    let track_emitters = !core && use_wf && adaptive.is_some() && !raster && !nodes
+        && !crate::pathtracer::physics_reference()
+        && can_track_emitters(&params, has_transmission, has_transparent, has_volume)
+        && neoblender_ir::envvar::var("STILL_EMITTER_COVERAGE").as_deref() == Ok("1");
+    if track_emitters {
+        params.replay_stride_minus_one |= EMITTER_COVERAGE;
+        if dbg {
+            eprintln!("nb: tracking camera-visible emitters");
+        }
+    }
+    let compact = (core || track_emitters)
         && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
         // In a bounded medium, the wavefront path queue also has two shadow
         // slots per path. Never compact the fused or unbounded volume path.
