@@ -7,6 +7,11 @@ from statistics import geometric_mean, median
 import numpy as np
 from PIL import Image
 
+if __package__:
+    from .release_policy import require_fresh_guides
+else:
+    from release_policy import require_fresh_guides
+
 
 SUITE = ("phone_dark", "perfume_glass", "speaker_light", "classroom", "monster",
          "volume", "water", "film", "spring", "junk")
@@ -70,6 +75,16 @@ def passes(neo, cycles):
     return valid_energy(neo) and valid_energy(cycles) and neo["noise_pct"] <= cycles["noise_pct"]
 
 
+def _fresh_guides(record):
+    # Some receipts store the request on the envelope and the observed hits
+    # on the result. Neither can contradict a clean comparison.
+    try:
+        require_fresh_guides(record.get("flags", {}))
+    except ValueError:
+        return False
+    return record.get("guide_hits", 0) in (0, "0")
+
+
 def time_of(rows, seeds, control):
     """Compare every required seed of one signed-off recipe to the measured control."""
     if not isinstance(control, dict) or not rows or not seeds or len(rows) != len(seeds):
@@ -77,6 +92,8 @@ def time_of(rows, seeds, control):
     pair = [*rows, control]
     for r in pair:
         if not isinstance(r, dict) or r.get("clean") is not True or not isinstance(r.get("row"), dict):
+            return None
+        if not _fresh_guides(r) or not _fresh_guides(r["row"]):
             return None
         ms = r["row"].get("warm_ms")
         if not _finite(ms) or ms <= 0 or not valid_energy(r.get("linear")):
@@ -108,7 +125,7 @@ def summarize(rows):
             return None
     rates = {}
     for row in rows:
-        if row.get("certified") is not True or row.get("physical") is not True:
+        if not _fresh_guides(row) or row.get("certified") is not True or row.get("physical") is not True:
             return None
         if row["scene"] == "perfume_glass" and row.get("detail_200pct") is not True:
             return None

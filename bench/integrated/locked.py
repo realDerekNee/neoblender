@@ -101,7 +101,10 @@ def inside(args, owner=None):
             os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
         with subprocess.Popen(
             args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            env=dict(os.environ, NB_BENCH_STOP_ON_RESET="1"), start_new_session=True,
+            # Production measurements can inherit an editing shell. Override
+            # both spellings through the primary flag only in the child.
+            env=dict(os.environ, NB_BENCH_STOP_ON_RESET="1", NB_STILL_EXACT_GUIDES="0"),
+            start_new_session=True,
         ) as job:
             collisions = set()
             try:
