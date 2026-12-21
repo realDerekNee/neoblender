@@ -91,6 +91,41 @@ pub(super) fn filter_isolated(
     Ok(())
 }
 
+// Return squared color distance and scale-independent agreement. A stop
+// of contrast gives half weight. A silhouette against black gives none.
+fn color_agreement(a: [f32; 3], b: [f32; 3], delta: [f32; 3]) -> (f32, f32) {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let d = dot(delta, delta);
+    let shared = dot(a, b);
+    let agreement = if shared > 0. && shared.is_finite() {
+        shared / (shared + 2. * d)
+    } else {
+        0.
+    };
+    (d, agreement)
+}
+
+/// Independent camera paths can support detail lost in a scattering
+/// region. Subtracting the brightest path's entire contribution gives a
+/// lower bound on the first-hit light carried by all the other samples.
+/// A lone bright path cannot restore itself, even at a surface edge.
+pub(super) fn retain_primary_detail(raw: &[[f32; 3]], clean: &mut [[f32; 3]], stats: &[PathStats]) {
+    debug_assert_eq!(raw.len(), clean.len());
+    debug_assert_eq!(raw.len(), stats.len());
+    for ((a, b), s) in raw.iter().zip(clean.iter_mut()).zip(stats) {
+        let support = (s.primary_share - s.peak_share).max(0.);
+        if support == 0. {
+            continue;
+        }
+        let delta = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+        let (_, agreement) = color_agreement(*a, *b, delta);
+        let trust = support * support * agreement;
+        for c in 0..3 {
+            b[c] += trust * delta[c];
+        }
+    }
+}
+
 /// One symmetric diffusion step on residual noise left by the guide
 /// network. Evaluate each edge from the original colors. Equal transfers
 /// in opposite directions preserve the linear sum in each channel.
@@ -102,17 +137,13 @@ pub(super) fn reduce_residual(width: usize, clean: &mut Plane, stats: &[PathStat
     let transfer = |i: usize, j: usize, out: &mut Plane| {
         let (a, b) = (clean[i], clean[j]);
         let noise = 3. * (stats[i].variance + stats[j].variance);
-        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-        let shared = 4. * dot(a, b);
-        if !(noise > 0. && shared > 0. && noise.is_finite() && shared.is_finite()) {
+        if !(noise > 0. && noise.is_finite()) {
             return;
         }
         let delta = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let d = dot(delta, delta);
-        // Limit exchange by both relative color contrast (half strength
-        // at one stop) and signal above the Monte Carlo noise estimate.
+        let (d, agreement) = color_agreement(a, b, delta);
         // Four neighbors and self keep the update a convex combination.
-        let w = 0.2 * (noise / (noise + d)) * (shared / (shared + 8. * d));
+        let w = 0.2 * (noise / (noise + d)) * agreement;
         for c in 0..3 {
             let flux = w * delta[c];
             out[i][c] += flux;
@@ -351,6 +382,27 @@ mod tests {
         assert_eq!(clean, [[1., 1., 0.], [3., 2., 0.]]);
         assert!(match_radiance(&raw, &mut clean[..1], None).is_err());
         assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1], None).is_err());
+    }
+
+    #[test]
+    fn independent_detail_needs_multiple_primary_paths_and_color_agreement() {
+        let shares = [(1., 1.), (0.25, 0.75), (0.25, 0.25), (1., 0.5), (1., 0.25)];
+        let stats = shares.map(|(primary_share, peak_share)| PathStats {
+            primary_share,
+            peak_share,
+            ..Default::default()
+        });
+        for scale in [0.03125, 1., 128.] {
+            let mut raw = [[2. * scale; 3]; 5];
+            raw[0] = [65536. * scale; 3];
+            raw[1] = [512. * scale; 3];
+            let mut clean = [[scale; 3]; 5];
+            clean[4] = [0.; 3];
+            super::retain_primary_detail(&raw, &mut clean, &stats);
+            assert_eq!(clean[..3], [[scale; 3]; 3]);
+            assert_eq!(clean[3], [1.125 * scale; 3]);
+            assert_eq!(clean[4], [0.; 3]);
+        }
     }
 
     #[test]
