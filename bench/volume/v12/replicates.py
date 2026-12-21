@@ -25,7 +25,9 @@ def run(top):
     overlap = []
     cmp = []
     for f in (16, 36):
-        a, b, r = [read(top / f"references/F{f}{suffix}.png") for suffix in ["-A", "-B", ""]]
+        a, b, r = [
+            read(top / f"references/F{f}{suffix}.png") for suffix in ["-A", "-B", ""]
+        ]
         seeds = sorted(
             {
                 v["seed"]
@@ -39,7 +41,10 @@ def run(top):
             if key == "glint" and f == 16:
                 for k in (150, 165, 180, 195, 210, 225):
                     for shape in ["pixels", "columns"]:
-                        aa, bb, cc = [(x >= k).any(0) if shape == "columns" else x >= k for x in (ya, yb, yr)]
+                        aa, bb, cc = [
+                            (x >= k).any(0) if shape == "columns" else x >= k
+                            for x in (ya, yb, yr)
+                        ]
                         overlap.append(
                             dict(
                                 threshold=k,
@@ -53,7 +58,8 @@ def run(top):
                             )
                         )
         for mode, stage in itertools.product(
-            ["fixed", "adaptive", "no-prior", "material"], ["raw", "oidn", "final"]
+            ["fixed", "adaptive", "no-prior", "material", "marginal"],
+            ["raw", "oidn", "final"],
         ):
             films = [top / f"images/f{f}-{s}-{mode}-{stage}.png" for s in seeds]
             films = [read(src) for src in films if src.exists()]
@@ -73,10 +79,16 @@ def run(top):
                     q = np.stack(list(map(project, images)), 0)
                     predicted = (q.mean(0) * (ca + cb) * 0.5).mean()
                     residual = np.mean(
-                        [(q[i] - ca) * (q[j] - cb) for i, j in itertools.permutations(range(len(images)), 2)]
+                        [
+                            (q[i] - ca) * (q[j] - cb)
+                            for i, j in itertools.permutations(range(len(images)), 2)
+                        ]
                     )
                     corr = np.mean(
-                        [np.mean(q[i] * q[j]) for i, j in itertools.combinations(range(len(images)), 2)]
+                        [
+                            np.mean(q[i] * q[j])
+                            for i, j in itertools.combinations(range(len(images)), 2)
+                        ]
                     )
                     assert abs(corr - 2 * predicted + gold - residual) < 1e-7
                     out.append(

@@ -116,13 +116,17 @@ if plan.get("inspect"):
         "sha256": hashlib.sha256(blend.read_bytes()).hexdigest(),
         "blender": bpy.app.version_string,
     }
-assert "FINISHED" in bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False, use_scripts=False)
+assert "FINISHED" in bpy.ops.wm.open_mainfile(
+    filepath=str(blend), load_ui=False, use_scripts=False
+)
 sc = bpy.context.scene
 if plan.get("inspect"):
     for i in (16, 36):
         sc.frame_set(i)
         checks[str(i)] = optical(sc)
-    Path(plan["inspect"]).write_text(json.dumps(checks, sort_keys=True, indent=1, default=str) + "\n")
+    Path(plan["inspect"]).write_text(
+        json.dumps(checks, sort_keys=True, indent=1, default=str) + "\n"
+    )
 # Counterfactuals affect a disposable copy in memory only. Never alter the
 # renderer profile or save a .blend. Keep extinction fixed for absorption.
 control = plan.get("control", "normal")
@@ -135,8 +139,9 @@ assert control in (
     "scatter-off",
     "unlimited",
     "groups",
+    "flat",
 )
-if control in {"groups", "unlimited"}:
+if control in {"groups", "unlimited", "flat"}:
     layer = sc.view_layers[0]
     lights = [ob for ob in sc.objects if ob.type == "LIGHT"]
     assert len(lights) == 9 and not len(layer.lightgroups)
@@ -144,7 +149,11 @@ if control in {"groups", "unlimited"}:
         group = layer.lightgroups.add(name=tag)
         assert group.name == tag
     for ob in lights:
-        tag = "Spot" if ob.data.type == "SPOT" else ("Key" if ob.name == "p108" else "Area")
+        tag = (
+            "Spot"
+            if ob.data.type == "SPOT"
+            else ("Key" if ob.name == "p108" else "Area")
+        )
         ob.lightgroup = tag
         assert ob.lightgroup == tag
     print("LIGHTGROUPS", [(ob.name, ob.lightgroup) for ob in lights], flush=True)
@@ -152,7 +161,10 @@ if control == "absorber":
     tree = bpy.data.materials["Fog medium"].node_tree
     scatter = next(n for n in tree.nodes if n.type == "VOLUME_SCATTER")
     absorb = next(n for n in tree.nodes if n.type == "VOLUME_ABSORPTION")
-    sigma = np.array(scatter.inputs["Color"].default_value[:3]) * scatter.inputs["Density"].default_value
+    sigma = (
+        np.array(scatter.inputs["Color"].default_value[:3])
+        * scatter.inputs["Density"].default_value
+    )
     sigma += (1.0 - np.array(absorb.inputs["Color"].default_value[:3])) * absorb.inputs[
         "Density"
     ].default_value
@@ -174,7 +186,9 @@ if control == "opaque-alpha":
         n.inputs["Alpha"].default_value = 1.0
 if control == "no-outer":
     mat = bpy.data.materials["Fog medium.001"]
-    next(n for n in mat.node_tree.nodes if n.type == "VOLUME_SCATTER").inputs["Density"].default_value = 0.0
+    next(n for n in mat.node_tree.nodes if n.type == "VOLUME_SCATTER").inputs[
+        "Density"
+    ].default_value = 0.0
 if control == "scatter-off":
     lights = [o for o in sc.objects if o.type == "LIGHT"]
     assert len(lights) == 9 and all(o.visible_volume_scatter for o in lights)
@@ -192,6 +206,8 @@ if hasattr(prefs, "metalrt"):
 for frame, x, y, w, h, spp, seed, target in plan["jobs"]:
     if control == "unlimited":
         sc.cycles.sample_clamp_indirect = expected["sample_clamp_indirect"]
+    if control == "flat":
+        sc.cycles.use_light_tree = expected["use_light_tree"]
     sc.frame_set(frame)
     if control == "muted":
         ob = bpy.data.objects["p108"]
@@ -208,6 +224,9 @@ for frame, x, y, w, h, spp, seed, target in plan["jobs"]:
     c = sc.cycles
     if control == "unlimited":
         c.sample_clamp_indirect = 0.0
+    if control == "flat":
+        c.use_light_tree = False
+        assert read_cycles(sc) == dict(expected, use_light_tree=False)
     c.device = "GPU"
     c.use_adaptive_sampling = False
     c.use_denoising = False
@@ -246,11 +265,15 @@ for frame, x, y, w, h, spp, seed, target in plan["jobs"]:
         print("MUTED", ob.name, key_power(), flush=True)
     if control == "unlimited":
         assert c.sample_clamp_indirect == 0.0
+    if control == "flat":
+        assert read_cycles(sc) == dict(expected, use_light_tree=False)
     inp = oiio.ImageInput.open(str(path))
     chunks, names = [], []
     while inp.seek_subimage(len(chunks), 0):
         names.extend(inp.spec().channelnames)
-        chunks.append(inp.read_image(len(chunks), 0, 0, inp.spec().nchannels, oiio.FLOAT))
+        chunks.append(
+            inp.read_image(len(chunks), 0, 0, inp.spec().nchannels, oiio.FLOAT)
+        )
     data = np.concatenate(chunks, axis=2)
     inp.close()
     assert data.shape[:2] == (h, w) and np.isfinite(data).all(), data.shape

@@ -31,7 +31,11 @@ def neo_logs(files, key, reg):
                 z[1, idx] += float(a["uncapped_R"])
         z[:, 3] = z[:, :3].sum(1)
         for state, m in zip(["on", "replay"], z):
-            rows.append(dict(region=reg, mode=key, clamp=state, seed=seed, **dict(zip(names, m))))
+            rows.append(
+                dict(
+                    region=reg, mode=key, clamp=state, seed=seed, **dict(zip(names, m))
+                )
+            )
     return rows
 
 
@@ -59,10 +63,21 @@ def cams(files, key, reg):
         diff = None
         if key == "on":
             with np.load(prior.with_name(prior.name + str(seed) + ".npz")) as b:
-                c = b["data"][..., next(i for i, v in enumerate(b["names"]) if v.endswith(".Combined.R"))]
+                c = b["data"][
+                    ...,
+                    next(
+                        i for i, v in enumerate(b["names"]) if v.endswith(".Combined.R")
+                    ),
+                ]
                 diff = np.max(np.abs(group["Combined"] - c))
         rows.append(
-            dict(region=reg, mode="cycles", clamp=key, seed=seed, **dict(zip(names, [np.mean(t) for t in m])))
+            dict(
+                region=reg,
+                mode="cycles",
+                clamp=key,
+                seed=seed,
+                **dict(zip(names, [np.mean(t) for t in m])),
+            )
         )
         checks.append(
             dict(
@@ -82,7 +97,10 @@ def groups():
     checks = []
     stats = []
     effects = []
-    for reg, human, muted, n in [("tiny", "groups", "unlimited", 32), ("body", "widegroups", "bodyfree", 6)]:
+    for reg, human, muted, n in [
+        ("tiny", "groups", "unlimited", 32),
+        ("body", "widegroups", "bodyfree", 6),
+    ]:
         for state, label in [("on", human), ("off", muted)]:
             files = list(refs.glob(label + "-*.npz"))
             if len(files) != n:
@@ -108,10 +126,16 @@ def groups():
                 "all-surfaces": ["cov1"],
                 "shared-pdf": ["cov3"],
                 "isolated": ["isolated"],
+                "marginal": ["marginal"],
             }
         else:
             sources = {
-                k: [p + str(i) for i in range(3)] for k, p in [("stock", "wide"), ("isolated", "newwide")]
+                k: [p + str(i) for i in range(3)]
+                for k, p in [
+                    ("stock", "wide"),
+                    ("isolated", "newwide"),
+                    ("marginal", "marginalwide"),
+                ]
             }
         for key, ds in sources.items():
             files = [f for d in ds for f in (root / d).glob("n-*.events.csv")]
@@ -131,45 +155,60 @@ def groups():
             if key == "stock" and len(m0) and len(m1):
                 stats += contrast(u, m1, reg + "_off-replay", names)
                 stats += contrast(u - a, m1 - m0, reg + "_extra-clipped", names)
-    for label, data in [("seeds", rows), ("check", checks), ("ci", stats), ("paired", effects)]:
+    for label, data in [
+        ("seeds", rows),
+        ("check", checks),
+        ("ci", stats),
+        ("paired", effects),
+    ]:
         if data:
             save(out / ("groups-" + label + ".csv"), data)
 
 
-def compare_arms():
+def compare_arms(model="isolated"):
+    prefix = "newwide" if model == "isolated" else model + "wide"
     r = []
     e = []
     c = []
     h = []
     q = []
     for reg, total, tag, n in [("tiny", 32, "fresh", 32), ("body", 3, "wide", 6)]:
-        srcs = ["isolated"] if reg == "tiny" else ["newwide" + str(i) for i in range(3)]
+        srcs = [model] if reg == "tiny" else [prefix + str(i) for i in range(3)]
         a = []
         for d in srcs:
-            a += native(root / d, "isolated", (12, 12) if reg == "tiny" else (body[3], body[2]))[0]
+            a += native(
+                root / d, model, (12, 12) if reg == "tiny" else (body[3], body[2])
+            )[0]
         if len(a) != 4 * total:
             continue
         old = load(out / (tag + "-seeds.csv"))
         b = matrix(old, "stock" if reg == "tiny" else "cpu")
-        v = matrix(a, "isolated")
+        v = matrix(a, model)
         ref = matrix(old, "cycles")
         assert len(b) == len(v) == total and len(ref) == n
         c += contrast(v, ref, reg)
         e += paired(v - b, reg)
         h.append(share(v, ref, reg))
         for channel in "RGB":
-            for m in ["stock" if reg == "tiny" else "cpu", "isolated"]:
+            for m in ["stock" if reg == "tiny" else "cpu", model]:
                 q += contrast(
-                    matrix(old if m != "isolated" else a, m, channel),
+                    matrix(old if m != model else a, m, channel),
                     matrix(old, "cycles", channel),
                     reg + "_" + m + "_" + channel,
                 )
         r += [dict(region=reg, **z) for z in a]
-    for label, rows in [("seeds", r), ("paired", e), ("ci", c), ("share", h), ("rgb", q)]:
+    for label, rows in [
+        ("seeds", r),
+        ("paired", e),
+        ("ci", c),
+        ("share", h),
+        ("rgb", q),
+    ]:
         if rows:
-            save(out / ("isolated-" + label + ".csv"), rows)
+            save(out / (model + "-" + label + ".csv"), rows)
 
 
 if __name__ == "__main__":
     compare_arms()
+    compare_arms("marginal")
     groups()

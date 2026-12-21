@@ -42,7 +42,7 @@ def compact(d, frame, seed, mode):
             runs.extend(glints(a, k))
         dst = imgs / (name + "-" + stage + ".png")
         if dst.exists():
-            assert mode == "material" and sha(dst) == sha(src)
+            assert sha(dst) == sha(src)
         else:
             shutil.move(src, dst)
         manifest[stage] = dict(png=sha(dst), means=sha(f))

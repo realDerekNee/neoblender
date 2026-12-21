@@ -11,6 +11,10 @@ sc = bpy.context.scene
 sc.render.engine = "CYCLES"
 sc.world = bpy.data.worlds.new("black")
 sc.world.color = (0, 0, 0)
+sc.world.use_nodes = True
+bg = next(x for x in sc.world.node_tree.nodes if x.type == "BACKGROUND")
+bg.inputs["Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+bg.inputs["Strength"].default_value = 0
 sc.cycles.device = "CPU"
 sc.cycles.samples = 512
 sc.cycles.use_adaptive_sampling = False
@@ -28,7 +32,9 @@ sc.render.use_persistent_data = True
 
 
 def sheet(name, size, x, angle, mirror):
-    bpy.ops.mesh.primitive_plane_add(size=size, location=(x, 0, 0), rotation=(0, math.radians(angle), 0))
+    bpy.ops.mesh.primitive_plane_add(
+        size=size, location=(x, 0, 0), rotation=(0, math.radians(angle), 0)
+    )
     obj = bpy.context.object
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
@@ -70,7 +76,12 @@ for indirect in (False, True):
             im.close()
             assert a.shape == (24, 24, 3) and np.isfinite(a).all()
             report.append(
-                dict(mirror=int(indirect), cap=limit, alpha=alpha, cycles=a[6:18, 6:18].mean(dtype=float))
+                dict(
+                    mirror=int(indirect),
+                    cap=limit,
+                    alpha=alpha,
+                    cycles=a[6:18, 6:18].mean(dtype=float),
+                )
             )
 (target / "control-sheet.json").write_text(json.dumps(report, indent=1) + "\n")
 print("CONTROL_READY", flush=True)
