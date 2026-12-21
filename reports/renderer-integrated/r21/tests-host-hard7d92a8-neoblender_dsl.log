@@ -1,0 +1,24 @@
+
+running 19 tests
+test tests::a_scene_without_a_camera_is_framed_like_cam_frame_all ... ok
+test tests::bare_mesh_statements_become_objects_or_explain ... ok
+test tests::blender_word_aliases_preserve_scene_geometry_and_materials ... ok
+test tests::camera_targets_accept_objects_and_meshes ... ok
+test tests::error_scent_suggests_nearest_operator ... ok
+test tests::eval_all_showcase_scripts_cleanly ... ok
+test tests::failing_eval_leaves_the_session_unchanged ... ok
+test tests::ik_chain_argument ... ok
+test tests::lint_flags_a_thin_part_piercing_a_slab ... ok
+test tests::lint_frame_check_uses_vertices_not_box_corners ... ok
+test tests::lint_frames_for_the_output_aspect ... ok
+test tests::lint_tolerances_follow_units ... ok
+test tests::lint_warns_about_visible_boolean_tools_only ... ok
+test tests::load_keeps_gltf_materials_parts_and_mat_override ... ok
+test tests::look_presets_overrides_and_errors ... ok
+test tests::robot_arm_ik_evaluates_along_timeline ... ok
+test tests::transactional_snapshot_rollback_and_delta_observe ... ok
+test tests::unknown_env_preset_is_an_error_with_a_hint ... ok
+test tests::unknown_material_preset_is_an_error_with_a_suggestion ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

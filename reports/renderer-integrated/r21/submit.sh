@@ -3,6 +3,8 @@ set -eu
 test "$(git branch --show-current)" = explore/renderer-integrated
 d=../../neoblender-renderer
 r=$d/integrated/r21
+# Archived R21. A two-fault stop must survive direct calls as well as series dispatch.
+if [[ -e "$r/STOP.json" ]]; then echo "R21 closed after consecutive device faults" >&2; exit 76; fi
 export PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 NB_BENCH_STOP_ON_RESET=1 NEOBLENDER_DAEMON=0 PYTHONUNBUFFERED=1
 if [[ "$1" == inside ]];then
   shift

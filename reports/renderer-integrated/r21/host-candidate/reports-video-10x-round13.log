@@ -1,0 +1,9 @@
+test_dont_count_unvisited_repair_lanes (test_counts.Counts.test_dont_count_unvisited_repair_lanes) ... ok
+test_missing_or_malformed_readback (test_counts.Counts.test_missing_or_malformed_readback) ... ok
+test_read_measured_counts_when_scheduler_overstates (test_counts.Counts.test_read_measured_counts_when_scheduler_overstates) ... ok
+test_wrong_assignment_even_with_identical_grand_total (test_counts.Counts.test_wrong_assignment_even_with_identical_grand_total) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK

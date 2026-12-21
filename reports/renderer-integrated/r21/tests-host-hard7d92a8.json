@@ -1,0 +1,23 @@
+[
+  {
+    "module": "neoblender_dsl",
+    "total": 19,
+    "passed": 19,
+    "not_run": 0,
+    "binary_sha256": "9ba011a4b6cb451e29bd37e24c02505c514b5af8b4e2e6a344ae3363c8c9d1fa"
+  },
+  {
+    "module": "neoblender_ir",
+    "total": 18,
+    "passed": 18,
+    "not_run": 0,
+    "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+  },
+  {
+    "module": "neoblender_render",
+    "total": 517,
+    "passed": 70,
+    "not_run": 447,
+    "binary_sha256": "8823437e1bf75aac27ae13511b26bfd655cb95ecafb273b1ab1f68700dbd9c6e"
+  }
+]

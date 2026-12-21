@@ -11,14 +11,14 @@
 Racing car 剩余分段立即取消。已有的低样本通道仅通过读取校验，未完成整图等价验证，已[清理](retired.csv)。不能拿 R19 显示图补作线性参考。该路径已停用。
 
 - 09:18:28 至 09:19:58，Barcelona 主票 77394 两颗及参考转换完整，系统无故障，连续故障计数归零。画质门独立判定。
-- **09:20:58.336，票 78457，WindowServer 671**。系统标注 Caused GPU Hang Error，Blender 78559 为 InnocentVictim，受影响的设备调用为 PSO_GENERIC.integrator_queued_paths_array。锁内设备占用 0、8、0、8、0%，WindowServer CPU 中位 43.2%。体积 Cycles 脚本 cy_once21.py，1920 × 1080、单次 1024 样本、种子 17431，09:20:35 起跑。未完成一次完整输出，未进入 Neo，未重排，四段计时不采用。[完整命令](evidence/volumeOnce/volume/cycles/single/request.json) · [设备日志](volumeOnce-recovery.log) · [任务输出](evidence/volumeOnce/volume/cycles/single/run.log)
+- **09:20:58.336，票 78457，WindowServer 671**。系统标注 Caused GPU Hang Error，Blender 78559 为 InnocentVictim，受影响的设备调用为 PSO_GENERIC.integrator_queued_paths_array。锁内设备占用 0、8、0、8、0%，WindowServer CPU 中位 44.6%。体积 Cycles 脚本 cy_once21.py，1920 × 1080、单次 1024 样本、种子 17431，09:20:35 起跑。未完成一次完整输出，未进入 Neo，未重排，四段计时不采用。[完整命令](evidence/volumeOnce/volume/cycles/single/request.json) · [设备日志](volumeOnce-recovery.log) · [任务输出](evidence/volumeOnce/volume/cycles/single/run.log)
 
 - 09:21:45 起，Barcelona 固定档 78902 及 Scanlands 分段试验 79894 依次无设备错误，后一票完成 360–449 行的 4 样本通道采集。分段底图和完整图尚未验证等价。后续校验失败，已核对并清除[分段临时文件](retired.csv)。
 
 ## 连续故障，停止 GPU
 
 - **09:24:25.753，票 80142，WindowServer 671**。Blender 80234 运行 narrow21.py，Scanlands 2538 × 1080，原生分块 128，4 样本，种子 233，校验整图。Blender 的 integrator_queued_shadow_paths_array 报 InnocentVictim。系统归属为 WindowServer 的 Hang，未提供内部编码器。入场 0、0、8、0、8%，WindowServer CPU 中位 43.0%。[完整命令](evidence/scanCheck/ref/request.json) · [渲染日志](evidence/scanCheck/ref/run.log) · [系统日志](scanCheck-recovery.log)
-- **09:32:10.543，票 81163，instanced 82741**。第二张是 Neo 独立诊断，未重开 Cycles。上层 Blender 81449，plain_output.py，输入重新导出的 ViewLayer，子进程参数为 `instanced <layer0> 48 7927 3 live`。启用 --profile scene --uniform、引导图及提交记录，辅助图重复复用双前缀为 0。系统明确点名 instanced 触发 GPU Hang，WindowServer 671 为 InnocentVictim。入场仍为 0、0、8、0、8%，WindowServer CPU 中位 44.0%。[完整命令及参数](evidence/scanObserve/post2/request.json) · [渲染日志](evidence/scanObserve/post2/run.log) · [系统日志](scanObserve-recovery.log)
+- **09:32:10.543，票 81163，instanced 82741**。第二张是 Neo 独立诊断，未重开 Cycles。上层 Blender 调用 plain_output.py，输入重新导出的 ViewLayer，子进程参数为 `instanced <layer0> 48 7927 3 live`。启用 --profile scene --uniform、引导图及提交记录，辅助图重复复用双前缀为 0。系统明确点名 instanced 触发 GPU Hang，WindowServer 671 为 InnocentVictim。入场仍为 0、0、8、0、8%，WindowServer CPU 中位 44.0%。[完整命令及参数](evidence/scanObserve/post2/request.json) · [渲染日志](evidence/scanObserve/post2/run.log) · [系统日志](scanObserve-recovery.log)
 
 09:32:12 客户端收到第二次故障的退出码 76。[连续故障检查](sentry21.py)截停了后续工作，GPU 队列及锁已空，未再提交任何 GPU 工作，包括测试。最后两次发生在不同程序，不能把它们归因给同一个进程。没有发现另一条渲染线违规抢占。后台 Blender 72020 的运行状态经监测为空闲。未关闭任何用户程序。
 

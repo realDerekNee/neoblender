@@ -1,0 +1,11 @@
+test_delegates_every_existing_dispatch (test_compat.GraphCases.test_delegates_every_existing_dispatch) ... ok
+test_empty_environment_combination (test_compat.GraphCases.test_empty_environment_combination) ... ok
+test_extinction_zero_limit (test_compat.GraphCases.test_extinction_zero_limit) ... ok
+test_hash_vectors (test_compat.GraphCases.test_hash_vectors) ... ok
+test_optical_coefficients (test_compat.GraphCases.test_optical_coefficients) ... ok
+test_particle_absent_or_child (test_compat.GraphCases.test_particle_absent_or_child) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.040s
+
+OK

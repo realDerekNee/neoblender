@@ -1,0 +1,91 @@
+test_long_wait_between_leases_is_skipped (test_mac_fault_windows.RecoveryTest.test_long_wait_between_leases_is_skipped) ... ok
+test_malformed_query_must_not_certify_a_measurement (test_mac_fault_windows.RecoveryTest.test_malformed_query_must_not_certify_a_measurement) ... ok
+test_only_last_lease_counts_and_end_is_inclusive (test_mac_fault_windows.RecoveryTest.test_only_last_lease_counts_and_end_is_inclusive) ... ok
+test_stopped_queue_still_requires_a_log_for_every_receipt (test_mac_fault_windows.RecoveryTest.test_stopped_queue_still_requires_a_log_for_every_receipt) ... ok
+test_cached_reference (test_mac_reference.ReferenceTest.test_cached_reference) ... tmpm1babdsd 2 groups, affected []
+tmpm1babdsd 2 groups, affected []
+tmpm1babdsd 2 groups, affected ['img', 'scene_cyclecontrol']
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+ok
+test_partial_sweeps_are_never_accepted (test_mac_reference.ReferenceTest.test_partial_sweeps_are_never_accepted) ... ok
+test_report_alone_rejects_stale_cpu_images (test_mac_reference.ReferenceTest.test_report_alone_rejects_stale_cpu_images) ... ok
+test_run_needs_clean_metal (test_mac_reference.ReferenceTest.test_run_needs_clean_metal) ... ok
+test_why_a_row_was_discarded (test_mac_reference.ReferenceTest.test_why_a_row_was_discarded) ... ok
+test_bad_or_missing_display_metrics (test_product_gate.QualityGate.test_bad_or_missing_display_metrics) ... ok
+test_isolated_artifacts_do_not_get_a_free_pass (test_product_gate.QualityGate.test_isolated_artifacts_do_not_get_a_free_pass) ... ok
+test_old_evaluator_refuses_new_speed_tables_before_io (test_product_gate.QualityGate.test_old_evaluator_refuses_new_speed_tables_before_io) ... ok
+test_lease_and_recovery_windows (test_product_reports.ProductChecks.test_lease_and_recovery_windows) ... ok
+test_measurements_use_fixed_gates (test_product_reports.ProductChecks.test_measurements_use_fixed_gates) ... ok
+test_missed_seed_cannot_earn_a_speedup (test_product_reports.ProductChecks.test_missed_seed_cannot_earn_a_speedup) ... ok
+test_one_page_summary_has_all_subjects_and_no_speed_credit_for_misses (test_product_reports.ProductChecks.test_one_page_summary_has_all_subjects_and_no_speed_credit_for_misses) ... ok
+test_reproduce_independent_physics_audit (test_product_reports.ProductChecks.test_reproduce_independent_physics_audit) ... ok
+test_shading_and_bounded_replay (test_product_reports.ProductChecks.test_shading_and_bounded_replay) ... ok
+test_short_pilot_and_routing (test_product_reports.ProductChecks.test_short_pilot_and_routing) ... ok
+test_split_decisions_match_actual_camera_path_counts (test_product_reports.ProductChecks.test_split_decisions_match_actual_camera_path_counts) ... ok
+test_disk_floor_is_checked_at_start_and_while_active (test_quiet.DiskTest.test_disk_floor_is_checked_at_start_and_while_active) ... DISCARD low disk space before launch
+clear / flock + PID 88264 2026-12-21T09:41:03
+DISCARD low disk space
+ok
+test_counter_change_invalidates_even_if_already_idle (test_quiet.GuardTest.test_counter_change_invalidates_even_if_already_idle) ... ok
+test_recovery_is_not_a_benchmark (test_quiet.GuardTest.test_recovery_is_not_a_benchmark) ... ok
+test_service_that_appears_mid_sample_is_not_ignored (test_quiet.GuardTest.test_service_that_appears_mid_sample_is_not_ignored) ... ok
+test_strict_reset_is_not_requeued (test_quiet.GuardTest.test_strict_reset_is_not_requeued) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+ok
+test_timeout_only_stops_the_benchmark_child (test_quiet.GuardTest.test_timeout_only_stops_the_benchmark_child) ... ok
+test_unknown_executable_or_foreground_is_never_queried (test_quiet.GuardTest.test_unknown_executable_or_foreground_is_never_queried) ... ok
+test_unready_busy_replaced_and_vanished (test_quiet.GuardTest.test_unready_busy_replaced_and_vanished) ... ok
+test_unsmoothed_fallback_is_not_a_valid_timing (test_quiet.GuardTest.test_unsmoothed_fallback_is_not_a_valid_timing) ... ok
+test_cancelled_queue_has_no_lease_or_fallback (test_quiet.LeaseTest.test_cancelled_queue_has_no_lease_or_fallback) ... ok
+test_exception_releases_and_records_cooldown (test_quiet.LeaseTest.test_exception_releases_and_records_cooldown) ... ok
+test_foreign_pid_invalidates_timing_without_removing_file (test_quiet.LeaseTest.test_foreign_pid_invalidates_timing_without_removing_file) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+DISCARD lost lock
+ok
+test_interrupted_job_is_stopped_before_release (test_quiet.LeaseTest.test_interrupted_job_is_stopped_before_release) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+ok
+test_new_entry_only_after_previous_exit_and_cooldown (test_quiet.LeaseTest.test_new_entry_only_after_previous_exit_and_cooldown) ... ok
+test_nice_only_wraps_validated_workers (test_quiet.LeaseTest.test_nice_only_wraps_validated_workers) ... ok
+test_real_child (test_quiet.LeaseTest.test_real_child) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+ok
+test_recovery_is_not_a_benchmark (test_quiet.LeaseTest.test_recovery_is_not_a_benchmark) ... ok
+test_stale_local_receipt_waits_outside_queue (test_quiet.LeaseTest.test_stale_local_receipt_waits_outside_queue) ... ok
+test_strict_reset_is_not_requeued (test_quiet.LeaseTest.test_strict_reset_is_not_requeued) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+ok
+test_term_stops_child_before_release_and_restores_handler (test_quiet.LeaseTest.test_term_stops_child_before_release_and_restores_handler) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+ok
+test_timeout_capped_at_570s_inside_queue (test_quiet.LeaseTest.test_timeout_capped_at_570s_inside_queue) ... renderer-core / FIFO 88264 2026-12-21T09:41:03
+DISCARD child timeout 
+ok
+test_timeout_only_stops_the_benchmark_child (test_quiet.LeaseTest.test_timeout_only_stops_the_benchmark_child) ... ok
+test_turn_rechecks_competitors_and_ownership_before_every_launch (test_quiet.LeaseTest.test_turn_rechecks_competitors_and_ownership_before_every_launch) ... DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+ok
+test_unsmoothed_fallback_is_not_a_valid_timing (test_quiet.LeaseTest.test_unsmoothed_fallback_is_not_a_valid_timing) ... ok
+test_victim_callbacks_also_invalidate_measurements (test_quiet.LeaseTest.test_victim_callbacks_also_invalidate_measurements) ... ok
+test_query_only_and_fail_closed (test_quiet.MemoryTest.test_query_only_and_fail_closed) ... ok
+test_reserve_is_checked_at_launch_and_monitored_while_active (test_quiet.MemoryTest.test_reserve_is_checked_at_launch_and_monitored_while_active) ... DISCARD low memory before launch
+clear / flock + PID 88264 2026-12-21T09:41:03
+DISCARD low memory
+ok
+test_cancelled_render_is_reaped_before_shared_release (test_quiet.SerialLeaseTest.test_cancelled_render_is_reaped_before_shared_release) ... ok
+test_each_job_joins_and_leaves_once (test_quiet.SerialLeaseTest.test_each_job_joins_and_leaves_once) ... ok
+test_interrupt_returns_ownership_to_shared_helper (test_quiet.SerialLeaseTest.test_interrupt_returns_ownership_to_shared_helper) ... ok
+test_preflight_collision_leaves_queue_without_launching (test_quiet.SerialLeaseTest.test_preflight_collision_leaves_queue_without_launching) ... ok
+test_replacement_is_only_observed (test_quiet.SerialLeaseTest.test_replacement_is_only_observed) ... ok
+test_wrong_pid_aborts_without_touching_the_file (test_quiet.SerialLeaseTest.test_wrong_pid_aborts_without_touching_the_file) ... ok
+test_adapter_delegates_once (test_quiet.TeamHelperTest.test_adapter_delegates_once) ... ok
+test_missing_queue_fails_closed (test_quiet.TeamHelperTest.test_missing_queue_fails_closed) ... ok
+test_actual_frames_and_calls (test_r2_reports.Reports.test_actual_frames_and_calls) ... ok
+test_product_receipts (test_r2_reports.Reports.test_product_receipts) ... ok
+
+----------------------------------------------------------------------
+Ran 57 tests in 0.085s
+
+OK

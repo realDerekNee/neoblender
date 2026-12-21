@@ -1,0 +1,40 @@
+{
+  "origin": {
+    "track": "sp",
+    "commit": "16a645e99e81982dedb568dacc1307318fb16f62",
+    "parent": "spab9971",
+    "stage": "sp16a645",
+    "code_id": "5216f8d38b5a931144e2467f46d0eefeb8eb8a7f",
+    "files": "3"
+  },
+  "proposal": "C",
+  "source": "e1604112:reports/lagging-speed/r3/WATER.md",
+  "tree": "c0a6459b1be4cc07fd1cd10d4aa36fdf82341fd1",
+  "stage": "hard7d92a8",
+  "checked": [
+    "prior",
+    "candidate",
+    "hard7d92a8"
+  ],
+  "gpu_ran": false,
+  "frame": [
+    640,
+    360
+  ],
+  "neo_cap": 4096,
+  "cycles": 8192,
+  "baseline_cap": 256,
+  "adaptive": 0.005,
+  "env": {
+    "NB_STILL_LOBE_LIMIT": 1,
+    "NB_STILL_RESERVE_FROM": 256,
+    "NB_STILL_RESERVE": "through",
+    "NB_STILL_THIN": 1,
+    "NB_GUIDE_BOUNDED": 1,
+    "NB_GUIDE_COMPACT": 4,
+    "NB_STILL_EXACT_GUIDES": 0,
+    "HB_STILL_EXACT_GUIDES": 0
+  },
+  "expected_debug": "specular reserve from=256 mask=2 cap=4096",
+  "additional_check_at": 1024
+}

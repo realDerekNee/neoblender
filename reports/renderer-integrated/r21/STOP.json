@@ -1,0 +1,13 @@
+{
+  "reason": "two consecutive device faults",
+  "labels": [
+    "scanCheck",
+    "scanObserve"
+  ],
+  "owners": [
+    80142,
+    81163
+  ],
+  "last": "2026-12-21T09:32:10.543-08:00",
+  "gpu": false
+}

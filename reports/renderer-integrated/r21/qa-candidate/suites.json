@@ -1,0 +1,140 @@
+[
+  {
+    "package": "bench/caustics",
+    "count": 42,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "fb5d04f5b2b297e60a0a5430d434f12bb8000fd7d21f88e92fbcaf7cde0cbb05",
+    "failures": []
+  },
+  {
+    "package": "bench/core",
+    "count": 57,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "738947cd57c21529c012bf473d69b6946513295f5f0884d6328084c87743cb65",
+    "failures": [
+      "ERROR: test_real_child (test_quiet.LeaseTest.test_real_child)"
+    ]
+  },
+  {
+    "package": "bench/eval/tests",
+    "count": 0,
+    "skipped": 0,
+    "rc": 5,
+    "sha256": "496f57e03ff01f5494d709e55597160843c8e66399bb2ec776670db539bc081c",
+    "failures": [
+      "ERROR: setUpClass (test_offline.OfflineTests)"
+    ]
+  },
+  {
+    "package": "bench/huge",
+    "count": 129,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "ef74f892b5f37ba36afadd78a2cadcec28b97609e51403e60128f012d06537f1",
+    "failures": [
+      "ERROR: test_denoised_plane_preserves_noisy_alpha_and_camera (test_shared_film.SharedFilmTests.test_denoised_plane_preserves_noisy_alpha_and_camera)",
+      "ERROR: test_extended_live_slot (test_shared_film.SharedFilmTests.test_extended_live_slot)",
+      "ERROR: test_filtered_ao_uses_its_own_slot (test_shared_film.SharedFilmTests.test_filtered_ao_uses_its_own_slot)",
+      "ERROR: test_mapped_frames_survive_child_exit (test_shared_film.SharedFilmTests.test_mapped_frames_survive_child_exit)"
+    ]
+  },
+  {
+    "package": "bench/integrated",
+    "count": 103,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "e9a380206a264c634dfbf2796d37b1259b172b938718a0101ca1e8d357444739",
+    "failures": [
+      "ERROR: test_competition_after_launch_must_not_auto_repeat (test_fifo.QueueClient.test_competition_after_launch_must_not_auto_repeat)",
+      "ERROR: test_editing_shell_does_not_enable_guide_reuse_in_a_timed_child (test_fifo.QueueClient.test_editing_shell_does_not_enable_guide_reuse_in_a_timed_child)",
+      "ERROR: test_failed_trial_logs_survive_reentry (test_fifo.QueueClient.test_failed_trial_logs_survive_reentry)",
+      "ERROR: test_fallback_retry_and_lock_replacement_fail_closed (test_fifo.QueueClient.test_fallback_retry_and_lock_replacement_fail_closed)",
+      "ERROR: test_reset_guard_inherited_by_child (test_fifo.QueueClient.test_reset_guard_inherited_by_child)",
+      "ERROR: test_postflight_discards_entire_pair (test_isolated_ticket.IndependentTurns.test_postflight_discards_entire_pair)"
+    ]
+  },
+  {
+    "package": "bench/integrated/compat",
+    "count": 6,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "c9da8dd7526a040a945f965cbc1c9e63601387081424c797de1284614b5d59c8",
+    "failures": []
+  },
+  {
+    "package": "bench/production",
+    "count": 83,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "0480744472187d7f7af0dd50f378629388f4fa04c064936d407791d5969b1f29",
+    "failures": []
+  },
+  {
+    "package": "bench/video_denoise",
+    "count": 39,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "4d355c616ed1b323446e8a2f90b2c9bbb797d6ff4bbb6e62db0cdb2a021373a4",
+    "failures": [
+      "ERROR: test_deadline_terminates_child (test_cycles_movie.MovieTimer.test_deadline_terminates_child)"
+    ]
+  },
+  {
+    "package": "bench/volume/v5",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "7d40c8637ce53456a76781af80bea11c01a13b99f07ddb6a7565f138467426f2",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v9",
+    "count": 5,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "ac20bd0ee5870fcbb1783cedc288433e8d9ac806984f4867b36199eda50c81b7",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round3",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "4f662eede1dd898d5bcfa9e72e7325df458582c5379c0cd7b213aeab33e02790",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round10",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "00aa75cbda4899b7ce4dd8f2f6faca0d942c58775bbcaca926a89447dad515f3",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round12",
+    "count": 5,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "6b0595e1c2a701e0895310d4b49d15522bb209570cc9c82a72a4419ff9e2cf00",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round13",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/sampling_test.py",
+    "count": 1,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "feb1f13666043cfc497aab5983fbda06658ff9a77b1810f25a9195b3f9f2aef0",
+    "failures": []
+  }
+]

@@ -1,0 +1,9 @@
+test_all_frames (test_guard.Gate.test_all_frames) ... ok
+test_border_and_patch (test_guard.Gate.test_border_and_patch) ... ok
+test_fail_closed (test_guard.Gate.test_fail_closed) ... ok
+test_gate_local (test_guard.Gate.test_gate_local) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.425s
+
+OK

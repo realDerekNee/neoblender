@@ -1,0 +1,9 @@
+test_chronology (test_replay.Cases.test_chronology) ... ok
+test_clamp_order (test_replay.Cases.test_clamp_order) ... ok
+test_rgb (test_replay.Cases.test_rgb) ... ok
+test_sampled_null_surfaces (test_replay.Cases.test_sampled_null_surfaces) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.038s
+
+OK

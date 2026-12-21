@@ -1,0 +1,154 @@
+{
+  "tree": "c0a6459b1be4cc07fd1cd10d4aa36fdf82341fd1",
+  "rendered": false,
+  "package": "af74f7d9836ffe6860dd402e97433794c909634c0ed92385092720882011c030",
+  "files": {
+    "METHODS.md": "772a2eb94376b086e3124d453a59fb201934398c5b1a275c461b57469dd88084",
+    "replay.py": "4b36400c85a252f50526a5cb82db9a20ea0c86075708043f0486ed2584097073",
+    "cycles.py": "c89640616d456cf0681325a3ab8e51b7d61e1e106fb77e5741ab108ee278eeea",
+    "scene.json": "a8caaa86077fcfa4dfcddaf92e0461a1e87e8152755d1b0126eb1e2d7cf8e4d7",
+    "data/035.nb": "4e252d9965466be57885076948523229308cba0c88f8ead778611248faa7d79f",
+    "data/plan.json": "6e98e3f1058a1b4ab6caa2916b44f18d6248516c7ba35e5941545d797bf2fb9f",
+    "data/volume-controls.json": "8a70df1274ade05a76a34410488216c13ae363f277d01a6666501d88be8dd0d7"
+  },
+  "same_ir": true,
+  "same_settings": true,
+  "plan": {
+    "declared_utc": "2026-12-21T15:51:00Z",
+    "before": "1dc7dbc03ebabbdcd977bd90f7e7a235249220a3",
+    "policy": "e6d29c438e25608dadcd5ff11d30e697f3547f72",
+    "source_sha256": "4e252d9965466be57885076948523229308cba0c88f8ead778611248faa7d79f",
+    "ir_sha256": "a8caaa86077fcfa4dfcddaf92e0461a1e87e8152755d1b0126eb1e2d7cf8e4d7",
+    "width": 1920,
+    "height": 1080,
+    "seeds": [
+      42,
+      17431,
+      7927
+    ],
+    "cycles_spp": 1024,
+    "reference": {
+      "seed": 9941,
+      "spp": 4096
+    },
+    "windows": [
+      [
+        "Fog transition",
+        692,
+        4,
+        256,
+        160
+      ],
+      [
+        "Beam edge",
+        420,
+        156,
+        256,
+        160
+      ],
+      [
+        "Spot falloff",
+        863,
+        518,
+        256,
+        160
+      ],
+      [
+        "Dark housing",
+        944,
+        757,
+        256,
+        160
+      ],
+      [
+        "Dark haze",
+        1312,
+        586,
+        256,
+        160
+      ],
+      [
+        "Lens rim",
+        845,
+        176,
+        256,
+        160
+      ]
+    ],
+    "gate": "For each seed and native top-left crop, both absolute and squared RGB8 error sums must be no greater than Cycles against the same AgX display of the linear reference. No masks or registration. Require full-frame linear noise parity, absolute bias <= 2%, worst channel <= 3% and no warm wall-time regression against Cycles. Separately compare bias with the unmodified transport at the same seed.",
+    "timing": "Each ticket includes all engines. One untimed warmup and one measured complete render per engine. Use the measured frame itself. No splitting, time subtraction or exact guide reuse.",
+    "columns": [
+      "Shared policy baseline",
+      "Candidate",
+      "Cycles 1024",
+      "Cycles 4096"
+    ]
+  },
+  "command": [
+    "gpu_bench",
+    "still",
+    "035.nb",
+    1920,
+    1080,
+    48,
+    2,
+    "TEMP"
+  ],
+  "shared": {
+    "NB_DEVICE": "gpu",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_WAVEFRONT": 1,
+    "NB_ADAPTIVE": 0,
+    "NB_INSTANCED_NOISE": 0.17,
+    "NB_VOLUME_PROFILE": "scene",
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_STILL_EXACT_GUIDES": 0,
+    "HB_STILL_EXACT_GUIDES": 0,
+    "NB_BENCH_LINEAR": 1,
+    "NB_DEBUG": 1,
+    "DENOISE": 1
+  },
+  "seeds": [
+    42,
+    17431,
+    7927
+  ],
+  "cache_check": [
+    {
+      "inline": false,
+      "bank": 0,
+      "addresses": 65280
+    },
+    {
+      "inline": false,
+      "bank": 1,
+      "addresses": 65280
+    },
+    {
+      "inline": false,
+      "bank": 2,
+      "addresses": 3840
+    },
+    {
+      "inline": true,
+      "bank": 0,
+      "addresses": 130560
+    },
+    {
+      "inline": true,
+      "bank": 1,
+      "addresses": 130560
+    },
+    {
+      "inline": true,
+      "bank": 2,
+      "addresses": 3840
+    }
+  ]
+}

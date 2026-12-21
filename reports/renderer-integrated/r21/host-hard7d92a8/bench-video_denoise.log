@@ -1,0 +1,44 @@
+test_connected_or_busy_bridge_is_concurrent (test_cycles_movie.MovieTimer.test_connected_or_busy_bridge_is_concurrent) ... ok
+test_deadline_terminates_child (test_cycles_movie.MovieTimer.test_deadline_terminates_child) ... ok
+test_effective_spp_counts_fresh_paths_including_partial_frames (test_cycles_movie.MovieTimer.test_effective_spp_counts_fresh_paths_including_partial_frames) ... ok
+test_incomplete_and_inconsistent_runs (test_cycles_movie.MovieTimer.test_incomplete_and_inconsistent_runs) ... ok
+test_isolated_run_retries_same_frames_and_yields_to_active_renderer (test_cycles_movie.MovieTimer.test_isolated_run_retries_same_frames_and_yields_to_active_renderer) ... ok
+test_isolation_includes_the_other_two_runs (test_cycles_movie.MovieTimer.test_isolation_includes_the_other_two_runs) ... ok
+test_lease_clamps_long_requests (test_cycles_movie.MovieTimer.test_lease_clamps_long_requests) ... ok
+test_listener_check_is_opt_in_and_preserves_encoder_detection (test_cycles_movie.MovieTimer.test_listener_check_is_opt_in_and_preserves_encoder_detection) ... ok
+test_no_ratio_without_actual_match (test_cycles_movie.MovieTimer.test_no_ratio_without_actual_match) ... ok
+test_one_shared_queue_entry_per_batch_including_exception (test_cycles_movie.MovieTimer.test_one_shared_queue_entry_per_batch_including_exception) ... ok
+test_provider_is_required_and_owns_both_ends_of_the_ticket (test_cycles_movie.MovieTimer.test_provider_is_required_and_owns_both_ends_of_the_ticket) ... ok
+test_publish_ratios_only_with_isolation_and_parity (test_cycles_movie.MovieTimer.test_publish_ratios_only_with_isolation_and_parity) ... ok
+test_reject_mixed_or_incomplete_timings (test_cycles_movie.MovieTimer.test_reject_mixed_or_incomplete_timings) ... ok
+test_resume_after_partial_chunk_and_charge_encode_once (test_cycles_movie.MovieTimer.test_resume_after_partial_chunk_and_charge_encode_once) ... ok
+test_single_trial_requires_final_clean_record_and_valid_wall_time (test_cycles_movie.MovieTimer.test_single_trial_requires_final_clean_record_and_valid_wall_time) ... ok
+test_timing_selection (test_cycles_movie.MovieTimer.test_timing_selection) ... ok
+test_waiting_between_tickets_is_outside_the_cpu_observation_window (test_cycles_movie.MovieTimer.test_waiting_between_tickets_is_outside_the_cpu_observation_window) ... ok
+test_a_gap_survives_the_measurement (test_lens_truth.NativeReflection.test_a_gap_survives_the_measurement) ... ok
+test_broad_light_alone_does_not_confirm_a_ridge (test_lens_truth.NativeReflection.test_broad_light_alone_does_not_confirm_a_ridge) ... ok
+test_distinct_seeds_and_causal_control (test_lens_truth.NativeReflection.test_distinct_seeds_and_causal_control) ... ok
+test_compact_observation_accounts_for_the_guide_once (test_path_audit.SampleLog.test_compact_observation_accounts_for_the_guide_once) ... ok
+test_duplicate_and_bad_counts (test_path_audit.SampleLog.test_duplicate_and_bad_counts) ... ok
+test_interior_history_coverage_matches_spatial_plan (test_path_audit.SampleLog.test_interior_history_coverage_matches_spatial_plan) ... ok
+test_interleaved_plans_and_hold (test_path_audit.SampleLog.test_interleaved_plans_and_hold) ... ok
+test_missing_or_disagreeing_dispatch (test_path_audit.SampleLog.test_missing_or_disagreeing_dispatch) ... ok
+test_visibility_recheck_is_not_charged_as_an_extra_repair (test_path_audit.SampleLog.test_visibility_recheck_is_not_charged_as_an_extra_repair) ... ok
+test_expected (test_references.Controls.test_expected) ... ok
+test_missing_frame_or_duplicate (test_references.Controls.test_missing_frame_or_duplicate) ... ok
+test_p8_frame_offsets_and_length (test_references.Controls.test_p8_frame_offsets_and_length) ... ok
+test_wrong_source (test_references.Controls.test_wrong_source) ... ok
+test_reject_unmatched_control (test_shoulder.ShoulderTests.test_reject_unmatched_control) ... ok
+test_true_shadow_and_displaced_streak (test_shoulder.ShoulderTests.test_true_shadow_and_displaced_streak) ... ok
+test_linear_ramp_and_endpoint_holds_are_invariant (test_temporal_probe.DisplayProbe.test_linear_ramp_and_endpoint_holds_are_invariant) ... ok
+test_real_brief_flash_can_also_be_attenuated (test_temporal_probe.DisplayProbe.test_real_brief_flash_can_also_be_attenuated) ... ok
+test_each_veto (test_verify.Verification.test_each_veto) ... ok
+test_equal (test_verify.Verification.test_equal) ... ok
+test_history_and_fallback (test_verify.Verification.test_history_and_fallback) ... ok
+test_p8_counterexample (test_verify.Verification.test_p8_counterexample) ... ok
+test_sweep (test_verify.Verification.test_sweep) ... ok
+
+----------------------------------------------------------------------
+Ran 39 tests in 1.557s
+
+OK

@@ -1,0 +1,12 @@
+test_changed_last_column_only_at_tail (test_protocol.TrialChecks.test_changed_last_column_only_at_tail) ... ok
+test_cooldown_precedes_even_the_first_shared_lock_attempt_after_failure (test_protocol.TrialChecks.test_cooldown_precedes_even_the_first_shared_lock_attempt_after_failure) ... 110.0 Yield GPU to other teams before first 31.0
+151.0 Yield GPU to other teams before next 31.0
+ok
+test_failed_prefix_is_not_carried_into_a_fresh_denoiser (test_protocol.TrialChecks.test_failed_prefix_is_not_carried_into_a_fresh_denoiser) ... ok
+test_fifo_ticket_per_measurement_and_release_on_failure (test_protocol.TrialChecks.test_fifo_ticket_per_measurement_and_release_on_failure) ... ok
+test_unannounced_single_dispatch_is_detected (test_protocol.TrialChecks.test_unannounced_single_dispatch_is_detected) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.049s
+
+OK

@@ -1,0 +1,9 @@
+test_cold_reject_resume_and_changed_inputs (test_delivery.FilmTests.test_cold_reject_resume_and_changed_inputs) ... ok
+test_local_broken_tiles (test_delivery.FilmTests.test_local_broken_tiles) ... ok
+test_spike_at_either_side_of_seam (test_delivery.FilmTests.test_spike_at_either_side_of_seam) ... ok
+test_suites_and_grouping (test_delivery.FilmTests.test_suites_and_grouping) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.006s
+
+OK

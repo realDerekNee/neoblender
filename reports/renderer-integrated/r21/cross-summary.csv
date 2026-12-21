@@ -1,0 +1,13 @@
+round,variant,ticket,count,error,gradient,joint,neo_median,cycles_median,cycles90,method
+21,barcaC,77394,16,12,0,0,39.219,73.714,6,linear-mean-then-display
+21,fixedBarca,78902,16,16,0,0,58.753,73.714,6,linear-mean-then-display
+20,adaptiveBarca,48765,16,12,0,0,38.265,73.714,6,linear-mean-then-display
+20,adaptiveLone,49707,16,14,8,6,84.193,92.861,8,linear-mean-then-display
+20,barcaC,42083,16,16,0,0,58.753,73.714,6,linear-mean-then-display
+20,loneC,41043,16,9,8,6,88.54,90.988,8,linear-mean-then-display
+20,monsterC,37680,8,2,0,0,71.829,79.022,2,linear-mean-then-display
+18,raceC,28033,8,8,0,0,74.56,80.113,0,legacy-display-mean-only
+18,barcaC,24729,8,8,0,0,67.342,83.808,4,legacy-display-mean-only
+18,loneC,25813,8,2,4,2,86.62,92.588,4,legacy-display-mean-only
+19,barcaC,83918,8,8,0,0,62.914,83.567,4,legacy-display-mean-only
+19,loneC,82284,8,2,4,2,86.103,92.588,4,legacy-display-mean-only

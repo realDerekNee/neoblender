@@ -1,0 +1,23 @@
+
+running 18 tests
+test envvar::tests::legacy_prefix_falls_back ... ok
+test expect::tests::kinds_round_trip ... ok
+test expect::tests::lengths_read_in_scene_units ... ok
+test math::tests::axis_aligned_ray_enters_a_box_a_hair_off_its_line ... ok
+test math::tests::rays_through_a_shared_edge_hit_one_of_its_triangles ... ok
+test math::tests::rays_through_shared_vertices_and_edges_do_not_slip_through ... ok
+test math::tests::same_hits_as_moller_trumbore_away_from_edges ... ok
+test mesh::corner_normal_tests::flat_and_angle_split_cube_like_blender ... ok
+test scene::capture_material_tests::nominal_absorption_preserves_legacy_and_thin_wall ... ok
+test scene::capture_material_tests::preset_names_are_all_real_presets ... ok
+test sky::tests::atmosphere_physics ... ok
+test sky::tests::date_and_time_parsing ... ok
+test sky::tests::optical_depth_quadrature ... ok
+test sky::tests::rise_noon_set_match_usno ... ok
+test sky::tests::sky_bake_is_deterministic_and_sun_aligned ... ok
+test sky::tests::sky_radiance_behaves ... ok
+test sky::tests::solar_position_matches_usno ... ok
+test sky::tests::sun_vector_convention ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+

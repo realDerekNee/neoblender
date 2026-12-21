@@ -6,7 +6,7 @@ from adaptive_dispatch21 import audit_dispatch
 r=Path(__file__).resolve().parent
 def read(f):return json.loads(f.read_bytes())
 rows=[]
-for label,orig in [('adaptiveBarca','barcaC'),('adaptiveLone','loneC')]:
+for label,orig in [('barcaC','fixedBarca')]:
     d=r/'evidence'/label
     if not (d/'manifest.json').exists():continue
     m=read(d/'manifest.json')

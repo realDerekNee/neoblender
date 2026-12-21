@@ -1,0 +1,20 @@
+{
+  "leases": 10,
+  "seconds": 518,
+  "longest": 151,
+  "queue_seconds": 2,
+  "artifacts": 152,
+  "requests": 25,
+  "device_faults": 4,
+  "final_streak": 2,
+  "stopped": true,
+  "ancestry": 39,
+  "builds": 16,
+  "changes": 16,
+  "paired_deltas": 0,
+  "allowed_defaults": 0,
+  "internal_pass": 0,
+  "extra_pass": 0,
+  "geomean": null,
+  "worst": null
+}

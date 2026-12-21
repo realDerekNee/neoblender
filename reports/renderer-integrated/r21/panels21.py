@@ -74,7 +74,7 @@ def make(label):
     paper=Image.new('RGB',(width,height),'#101820')
     draw=ImageDraw.Draw(paper)
     def text(x,y,msg,size=14,tint='#e4eff5',bold=False):draw.text((x,y),msg,font=font(size,bold),fill=tint)
-    text(18,12,f"{scene}    /    {label}    /    {inp['tree'][:8]}    /    FIFO {m['owner']}    /    1:1 pixels",19,bold=True)
+    text(18,12,f"{scene}    /    {label}    /    {inp['tree'][:8]}    /    FIFO {m['owner']}    /    1:1 pixels    /    Neo edge minimum 90%",19,bold=True)
     for i,msg in enumerate(['Cycles mean 2 x 256','Cycles 32','Neo (timed)','|Neo - reference| x 4']):
         text(18+i*302,47,msg,16,'#8ce5d0',True)
     top=76;rows=[]
@@ -94,7 +94,7 @@ def make(label):
             v=metric(*src,gate)
             ok=v['passed']
             accent='#8ce5d0' if ok else '#ffa78c'
-            text(18,top,f"{seed}    {track} {index}    ({x}, {y})    {w} x {h}     {gate}    "+('PASS' if ok else 'FAIL')+
+            text(18,top,f"{seed}    {track} {index}    ({x}, {y})    {w} x {h}    {gate} "+('PASS' if v['error_ok'] else 'FAIL')+"    Edge "+('PASS' if v['grad_ok'] else 'FAIL')+"    Overall "+('PASS' if ok else 'FAIL')+
                  f"      Cycles / Neo    MAE  {v['mae_c']:.3f} / {v['mae_n']:.3f}       RMSE  {v['rmse_c']:.3f} / {v['rmse_n']:.3f}    "+(f"Edge  {v['grad_c']:.1%} / {v['grad_n']:.1%}" if v['grad_energy'] else "Edge  n/a"),14,accent,True)
             residual=np.minimum(255,4*np.abs(src[0].astype(np.int16)-src[2])).astype(np.uint8)
             for col,pixels in enumerate(src+[residual]):paper.paste(Image.fromarray(pixels),(18+col*302,top+22))

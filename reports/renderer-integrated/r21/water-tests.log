@@ -1,0 +1,7 @@
+
+running 2 tests
+test metal_pt::generic_runtime_and_offline_metal_receive_the_same_source ... ok
+test metal_still::specular_budget_respects_original_checks_and_never_extends_the_cap ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 515 filtered out; finished in 0.00s
+

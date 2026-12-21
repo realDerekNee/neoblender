@@ -8,6 +8,7 @@ if out.resolve()!=r:
     for f in r.rglob('*'):
         if f.is_symlink() or not f.is_file():continue
         path=f.relative_to(r)
+        if path.parts[0]=='qa-candidate' and f.name!='suites.json':continue
         plot=len(path.parts)==1 and f.name.startswith(('uniform-','detail-','unpaired-')) and f.suffix=='.png'
         if not plot and (f.name.startswith('job-') or f.suffix not in ('.md','.py','.rs','.csv','.patch','.json','.sh','.txt','.log','.jsonl')):continue
         if path.parts[0]=='evidence':
