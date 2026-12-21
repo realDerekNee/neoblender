@@ -23,6 +23,7 @@ class Details(unittest.TestCase):
             seen.add(source)
             for seed in (17431, 7927):
                 rects = gate.registered(source, item["res"], seed)
+                self.assertEqual(len(rects), 4)
                 for _, (x, y, right, bottom) in rects:
                     self.assertEqual((right - x, bottom - y), (256, 192))
         self.assertEqual(len(seen), 9)
@@ -39,7 +40,7 @@ class Details(unittest.TestCase):
             ref, cy, neo, sheet = [Path(folder) / f"{k}.png" for k in ("ref", "cy", "neo", "sheet")]
             clean = Image.new("RGB", tuple(self.args[1]))
             clean.save(ref)
-            first, _, third = gate.registered(*self.args)
+            first, _, third, _ = gate.registered(*self.args)
             a, b = clean.copy(), clean.copy()
             a.putpixel(first[1][:2], (0, 0, 1))
             b.paste((255, 255, 255), third[1])

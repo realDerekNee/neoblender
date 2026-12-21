@@ -74,10 +74,20 @@ be measured but cannot pass the uniform gate without pre-registered regions.
 
 The offline check runs after both clocks stop. Blender applies the original
 view transform once to the mean of the two linear RGB frames. It uses RGB8
-PNG with zero dither, as for the last timed frames. Each of three fixed
+PNG with zero dither, as for the last timed frames. Each of four fixed
 256 by 192 crops compares RGB squared error against this common target.
-All three must be at most the same-seed Cycles error, independently for
+All four must be at most the same-seed Cycles error, independently for
 17431 and 7927. The comparison uses integer sums before converting to RMSE.
 The output includes `score.json`, `reference-display.png` and an unscaled
 `details.png` per seed. Coordinates start at the top left. No renderer
 reads the crop plan or reference frames.
+
+The three manually selected regions are unchanged. One of them contains
+a flat patch. A fourth region per project is fixed in `detail_extra.json`
+before the per-pixel variance experiment. It maximizes the summed RGB
+gradient dot product between the two held-out reference PNGs, considering
+horizontal and vertical adjacent pairs entirely inside the rectangle.
+Search on an eight-pixel raster, exclude all intersections with the three
+existing boxes and resolve ties in row-major order. The coordinates are
+frozen across devices. Earlier measurements of the fourth crop are
+retrospective checks.

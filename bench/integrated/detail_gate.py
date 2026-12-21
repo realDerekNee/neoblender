@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw
 
 
 REGIONS = Path(__file__).with_name("detail_regions.json")
+EXTRA = Path(__file__).with_name("detail_extra.json")
+EXTRA_SHA256 = "b933f51e74981d6b63e718b0cdef6d9b8556c8d6a6bb719264a9729efb99e666"
 PLAN_SHA256 = "d465a6fa52d802094d5d675d25e2bb3f5fe558b6e3a679ae0fa765744a348ac6"
 
 
@@ -33,6 +35,15 @@ def registered(source, size, seed):
         rects.append((title, (x, y, x + dx, y + dy)))
     if len(rects) != 3 or len({xy for _, xy in rects}) != 3:
         raise ValueError("three distinct detail crops required")
+    data = EXTRA.read_bytes()
+    if hashlib.sha256(data).hexdigest() != EXTRA_SHA256:
+        raise ValueError("supplementary detail plan changed")
+    extra = json.loads(data)
+    title, x, y = extra["scenes"][source]["box"]
+    if (extra["base"] != PLAN_SHA256 or not (0 <= x <= w - dx and 0 <= y <= h - dy)
+            or any(x < r and x + dx > l and y < b and y + dy > t for _, (l, t, r, b) in rects)):
+        raise ValueError("supplementary crop out of bounds or overlapping")
+    rects.append((title, (x, y, x + dx, y + dy)))
     return rects
 
 
@@ -70,7 +81,7 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
                 result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
         result.save(sheet)
     return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
-                plan_sha256=PLAN_SHA256, seed=seed, source=source)
+                plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
 
 
 def evaluate(blender, blend, ref, refrow, dest, result):
