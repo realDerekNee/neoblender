@@ -55,6 +55,15 @@ class PairedFrameTests(unittest.TestCase):
             with self.subTest(key=k), self.assertRaises(ValueError):
                 check_pair(self.control, post, 12, 7, True, True)
 
+    def test_uniform_rejects_an_internally_consistent_manual_budget(self):
+        self.post["layer_samples"]["main"] = 16
+        self.post["layer_traces"]["main"]["spp"] = 16
+        for trace in self.post["layer_traces"].values():
+            trace.update(denoiser="metal_oidn", denoise_ms=[2, 2, 2], denoise_guides=True, noisy_guides=True)
+        self.assertEqual(check_pair(self.control, self.post, 16, 7, True, True), (6, 7))
+        with self.assertRaisesRegex(ValueError, "uniform camera plan"):
+            check_pair(self.control, self.post, 16, 7, True, True, True)
+
     def test_uniform_requires_the_same_prefilter_mode_on_every_layer(self):
         for t in self.post["layer_traces"].values():
             t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True)

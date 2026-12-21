@@ -57,6 +57,8 @@ def warm(frames):
 def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=False):
     """Validate both sides and all layer clocks before reading a scored frame."""
     controls = control["transport"]
+    if uniform and (spp, guides) != camera_plan(controls):
+        raise ValueError("trace does not follow the uniform camera plan")
     cr, = control["rows"]
     if (cr["seed"], cr["spp"]) != (seed, 32) or seed in (233, 9941):
         raise ValueError("wrong Cycles timing seed or sample budget")
