@@ -2,7 +2,7 @@
 // Submissions write a fresh sample of Combined, Emit and AO at every pixel.
 using SceneAS=instance_acceleration_structure;
 using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
-struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
+struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1,firstRow;};
 // Last lane is a root UV flag for curves, or the linked interior program
 // offset for triangles with a combined surface/volume boundary.
 struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootOrVolume;};
@@ -942,9 +942,20 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         for(int x=-extent;x<=extent;x++){
             uint sx=xy.x+uint(x);
             if(sx>=batch.w)continue;
-            for(uint lane=0;lane<NB_GROUP;lane++){
+            uint samples_here=NB_GROUP;
+#if NB_ADAPTIVE
+            if(batch.pad0)samples_here=end-batch.sample;
+#endif
+            for(uint lane=0;lane<samples_here;lane++){
                 uint a=(lane*batch.h+sy)*batch.w+sx;
 #if NB_ADAPTIVE
+                if(batch.pad0){
+                    // Each pixel reduces its sample groups in original order.
+                    uint slot=budgets[tile_count(batch)+tile_address(xy,batch.w)]+lane/NB_GROUP;
+                    uint cols=batch.w/8u;
+                    uint2 pos=8u*uint2(slot%cols,slot/cols)+(xy&7u);
+                    a=((lane%NB_GROUP)*batch.h+pos.y)*batch.w+pos.x;
+                }
                 constexpr float weight=1.f;
 #else
                 float4 w=float4(weights[a]);
@@ -985,10 +996,15 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             }
         }
     }
+    bool finalGroup=batch.sample+NB_GROUP==end;
+#if NB_ADAPTIVE
+    // All remaining samples were reduced above for a packed tail.
+    finalGroup=finalGroup || batch.pad0!=0u;
+#endif
 #if NB_CAMERA_GUIDES
     // Statistics and film own the same per-pixel sample prefix. This can
     // end before the last group of the frame.
-    if(batch.sample+NB_GROUP==end){
+    if(finalGroup){
         // Divide the population variance by effective sample count minus
         // one to estimate variance of the mean for unequal filter weights.
         float total=max(sum.ao.w,1.e-20f);
@@ -1004,7 +1020,7 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
 #endif
     // Filter all signals with the same realized normalization. In
     // particular a constant transparent plate must have constant alpha.
-    if(batch.sample+NB_GROUP==end){
+    if(finalGroup){
         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
         sum.rgb*=factor;
 #if NB_CAMERA_GUIDES
@@ -1358,7 +1374,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #if NB_WAVE
     // Only the camera grid is band-local. Subsequent stages index this
     // band's queue and recover absolute pixel and lane IDs from each path.
-    if(!batch.pad1)xy.y+=batch.pad0*NB_GROUP;
+    if(!batch.pad1)xy.y+=batch.firstRow*NB_GROUP;
 #endif
     uint work_id=xy.y*batch.w+xy.x;
     uint lane=xy.y%NB_GROUP;
@@ -1366,7 +1382,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     uint index=xy.y*batch.w+xy.x;
     uint sid=batch.sample+lane;
 #if NB_ADAPTIVE
-    if(!batch.pad1 && !needs_camera(xy,batch,budgets))return;
+    if(!batch.pad0 && !batch.pad1 && !needs_camera(xy,batch,budgets))return;
 #endif
 #ifdef NB_REPLAY
     b.variant=batch.pad0;
@@ -1384,6 +1400,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         sid=batch.sample+lane;
         index=address-lane*(batch.w*batch.h);
         xy=uint2(index%batch.w,index/batch.w);
+    }
+#endif
+#if NB_ADAPTIVE
+    // Keep film indices packed across queue boundaries. Only the sampler
+    // and rays need the original sensor coordinates and sample number.
+    if(batch.pad0){
+        uint slot=tile_address(xy,batch.w);
+        if(slot>=batch.pad0)return;
+        uint job=2u*(tile_count(batch)+slot);
+        uint tile=budgets[job],cols=batch.w/8u;
+        xy=8u*uint2(tile%cols,tile/cols)+(xy&7u);
+        sid=budgets[job+1u]+lane;
     }
 #endif
     Frame sum={};

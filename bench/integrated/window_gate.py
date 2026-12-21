@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -36,26 +37,27 @@ def compare(spec, target, neo, cycles):
         ):
             raise ValueError("duplicate or invalid window")
         window = np.s_[y : y + h, x : x + w]
-        reference = target[window].astype(np.int16)
-        a, b = (int(np.abs(frame[window] - reference).sum(dtype=np.int64)) for frame in (neo, cycles))
+        reference = target[window].astype(np.int32)
+        differences = [frame[window] - reference for frame in (neo, cycles)]
+        a, b = (int(np.abs(delta).sum(dtype=np.int64)) for delta in differences)
+        u, v = (int(np.square(delta).sum(dtype=np.int64)) for delta in differences)
         count = 3 * w * h
-        rows[name] = {"neo_mae": a / count, "cycles_mae": b / count, "passed": a <= b}
+        rows[name] = {
+            "neo_mae": a / count,
+            "cycles_mae": b / count,
+            "neo_rmse": math.sqrt(u / count),
+            "cycles_rmse": math.sqrt(v / count),
+            "passed": a <= b and u <= v,
+        }
     if not rows:
         raise ValueError("missing windows")
     return rows
 
 
-def evaluate(spec, reference, pairs):
-    target = image(reference, spec)
+def evaluate(spec, pairs):
     source = spec["source_sha256"]
     expected = spec["reference"]["linear_mean_sha256"]
-    receipt = json.loads(reference.with_suffix(".json").read_text())
-    if (
-        receipt["source_sha256"] != source
-        or receipt["linear_mean_sha256"] != expected
-        or digest(reference) != receipt["png_sha256"]
-    ):
-        raise ValueError("display reference does not match the frozen target")
+    common = None
     results = {}
     for path in pairs:
         score, control, post = (
@@ -77,11 +79,19 @@ def evaluate(spec, reference, pairs):
         ):
             raise ValueError("timed linear frame changed")
         files = [path / "2.png", path / f"32-{seed}.png"]
+        reference = path / "reference-display.png"
+        hashes = {"neo": digest(files[0]), "cycles": digest(files[1]), "reference": digest(reference)}
+        if score["detail"]["png_sha256"] != hashes:
+            raise ValueError("display frames changed after timing")
+        target = image(reference, spec)
+        if common is not None and not np.array_equal(common, target):
+            raise ValueError("different display targets across seeds")
+        common = target
         windows = compare(spec, target, *(image(file, spec) for file in files))
         detail = all(row["passed"] for row in windows.values())
         results[seed] = {
             "windows": windows,
-            "png_sha256": [digest(file) for file in files],
+            "png_sha256": hashes,
             "detail": detail,
             "paired": score["passed"],
             "passed": detail and score["passed"],
@@ -94,9 +104,8 @@ def evaluate(spec, reference, pairs):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
-    parser.add_argument("reference", type=Path)
     parser.add_argument("pairs", type=Path, nargs="+")
     args = parser.parse_args()
-    results = evaluate(json.loads(args.manifest.read_text()), args.reference, args.pairs)
+    results = evaluate(json.loads(args.manifest.read_text()), args.pairs)
     print(json.dumps(results, indent=2))
     raise SystemExit(0 if all(row["passed"] for row in results.values()) else 1)

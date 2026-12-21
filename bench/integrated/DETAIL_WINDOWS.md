@@ -27,19 +27,21 @@ implied by that diagnostic.
 
 ## Reproduce the gate
 
-Use the same Blender build as the pair. Run the Blender reference step
-under the GPU queue. Set `manifest` to the precommitted JSON, `blend` to
-the project and `work` to the directory used for both uniform pairs.
+Run both uniform pairs with the integrated driver. Each pair now saves
+the display of the same linear mean and records hashes for all three PNGs.
+The six-window check is additional to the four shared regions. It keeps
+the original absolute error requirement and also requires the shared
+squared-error test on each of the six windows. Compare both integer sums
+before rounding. This also rejects isolated large errors.
+
+From this directory, with NumPy and Pillow installed, use the original
+pair directories and the frozen manifest.
 
 ```sh
-cd bench/integrated
-blender -b --factory-startup -Y --python-exit-code 1 -P detail_reference.py -- \
-    "$manifest" "$blend" "$work/reference" "$work/mean.png"
-python3 window_gate.py "$manifest" "$work/mean.png" "$work"/pair-*-uniform
+python3 window_gate.py scanlands-windows.json "$work"/pair-*-uniform
 ```
 
-The second command needs NumPy and Pillow. It verifies the source and
-linear reference identities, the paired controls and the linear checksums.
-Keep the original display PNGs with the pair. The gate records their hashes
-and reports `detail` separately from `paired`. A successful exit requires
-both on every seed. The structure diagnostic is separate from this test.
+The checker verifies the source and linear reference identities, paired
+controls and image checksums. A successful exit requires the local comparisons
+and the integrated pair checks on every seed. The structure diagnostic is
+separate from this test.
