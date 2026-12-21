@@ -1,0 +1,185 @@
+"""Offline negative and positive controls. No Blender, renderer, external lock, or actual scene."""
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from PIL import Image
+
+import engine
+import leases
+import plan
+import quality
+import run
+
+
+class Studio(unittest.TestCase):
+    def setUp(self):
+        self.root=tempfile.TemporaryDirectory()
+        self.addCleanup(self.root.cleanup)
+        self.tmp=Path(self.root.name)
+        self.suite=plan.sequence()
+
+    def test_override_by_either_name_denied(self):
+        with patch.dict(os.environ,{"NB_STILL_EXACT_GUIDES":"1","HB_STILL_EXACT_GUIDES":"1",
+                                    "NB_INSTANCED_NOISE":"0.635","NB_STILL_SPECIALIZE":"1",
+                                    "NB_STILL_SIMPLE_DIFFUSE":"1"}):
+            env=engine.flags(self.tmp)
+            plan.independent(env)
+            self.assertNotIn("NB_INSTANCED_NOISE",env)
+            self.assertNotIn("NB_STILL_SPECIALIZE",env)
+            self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"0")
+            for k in plan.FRESH:
+                with self.assertRaises(ValueError):
+                    plan.independent({**env,k:"1"})
+
+    def test_all_jobs_one_camera(self):
+        for job in self.suite["development"]+self.suite["holdout"]:
+            samples=plan.samples(job)
+            plan.complete(samples,job)
+            with self.assertRaises(ValueError):
+                plan.complete(samples+samples[:1],job)
+            with self.assertRaises(ValueError):
+                plan.complete(samples[1:],job)
+            # No project read, including for never-opened holdouts.
+            cfg=engine.config(job,self.tmp,0,self.tmp)
+            self.assertEqual(cfg["scene"],"integrated")
+            if job["backend"]=="native":
+                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"])
+                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
+                self.assertEqual(opts["NB_UNIFORM_CAMERA"],1)
+                self.assertEqual(opts["NB_ADAPTIVE"],0)
+            else:
+                self.assertNotIn("frames",cfg) # the compositor interprets this key as a list
+                self.assertEqual((cfg["profile"],job["cycles"]),("scene",32))
+
+    def test_unchanged_registration(self):
+        doc=plan.data(plan.INTEGRATED/"detail_regions.json")
+        for job in self.suite["development"]:
+            source=job.get("blend_sha256",job["source_sha256"])
+            res=next((v["res"] for v in doc["scenes"].values() if v["source"]==source),[480,320])
+            w,h=job.get("size",res)
+            arr=np.broadcast_to(np.array([3,1,0],np.uint8),(h,w,3))
+            boxes=plan.regions(job,arr)
+            self.assertGreaterEqual(len(boxes),4)
+            self.assertEqual(len(boxes),len({tuple(b) for b in boxes}))
+            self.assertTrue(all(x+w0<=w and y+h0<=h for _,x,y,w0,h0 in boxes))
+
+    def test_calibrated_edges_and_rmse(self):
+        def rgb(value,offset=0):
+            z=np.full((8,10,3),offset,np.uint8)
+            z[:,2:5]+=value
+            return z
+        for n,c,bias,expect in [(74,76,0,True),(73,76,0,False),(90,105,0,True),
+                                (89,105,0,False),(91,95,0,False),(95,95,0,True)]:
+            row,=quality.crop_results([("test",0,0,10,8)],rgb(n),rgb(c,35 if c in (76,105) else bias),rgb(100))
+            self.assertEqual(row["passed"],expect)
+        row,=quality.crop_results([("flat",0,0,10,8)],rgb(0),rgb(0),rgb(0))
+        self.assertFalse(row["passed"])
+
+    def test_motion_and_order(self):
+        a=np.zeros((6,8,3),np.uint8)
+        b=a+40
+        base,prev=quality.temporal([a,a,a],None)
+        self.assertTrue(base["passed"])
+        m,_=quality.temporal([a,b,b],prev)
+        self.assertFalse(m["passed"])
+        self.assertEqual(m["errors"]["moving_mae"],[40,0])
+        self.assertEqual(m["errors"]["adjacent_mse"],[1600,0])
+
+    def test_lease_private_inode_cleanup(self):
+        (self.tmp/".gpu-queue").mkdir()
+        lock=self.tmp/".gpu-bench.lock"
+        with self.assertRaises(ZeroDivisionError):
+            with leases.lease(lock):
+                self.assertEqual(int(lock.read_text()),os.getpid())
+                raise ZeroDivisionError()
+        self.assertFalse(lock.exists())
+        self.assertFalse(list((self.tmp/".gpu-queue").iterdir()))
+
+    def test_no_device_no_holdout(self):
+        with patch("run.subprocess.check_output",return_value='{"SPHardwareDataType":[{"machine_name":"Mac mini"}]}'):
+            with self.assertRaises(ValueError):
+                run.studio_info(run.EXE)
+        opt=type("Options",(),dict(freeze="x",output=self.tmp,action="holdout",holdouts=self.tmp))
+        for freeze in (None,"x"):
+            with self.assertRaises(ValueError):
+                run.select_stage(opt,self.suite,dict(revision="x",freeze=freeze))
+
+    def test_stop_after_two(self):
+        q=leases.Queue(self.tmp)
+        q.lock=self.tmp/".gpu-bench.lock"
+        (self.tmp/".gpu-queue").mkdir()
+        with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=["GPU Hang"]):
+            for n,exc in [(1,ValueError),(2,leases.StopDevice)]:
+                with self.assertRaises(exc):
+                    with q.take(f"case{n}") as t:
+                        t.meta["commands"].append(dict(tag="fake"))
+        self.assertFalse(q.lock.exists())
+        self.assertEqual(q.streak,2)
+
+    def test_partial_report_has_no_aggregate(self):
+        run.publish(self.tmp,self.suite,dict(revision="mock"))
+        z=plan.data(self.tmp/"SCORES.json")
+        self.assertEqual(len(z["scenes"]),18)
+        self.assertFalse(z["all_won"])
+        self.assertTrue(all("geomean" not in r for r in z["groups"].values()))
+
+    def test_synthetic_native_pair_and_replay(self):
+        src=self.tmp/"test.nb"
+        src.write_text("offline fixture")
+        job=dict(id="volume",size=[32,24],seeds=[37,85],ref=1024,cycles=1024,frames=1,backend="native",
+                 source=src.name,volume=True,ir="test.json",threshold=0,denoise=False)
+        base=self.tmp/"volume"
+        base.mkdir()
+        (self.tmp/".scratch").mkdir()
+        q=leases.Queue(self.tmp)
+        q.lock=self.tmp/".gpu-bench.lock"
+        (self.tmp/".gpu-queue").mkdir()
+        def fake(t,tag,args,env):
+            plan.independent(env)
+            t.meta["commands"].append(dict(rc=0,start=t.meta["take"],end=t.meta["take"],
+                                           log=tag+".log",flags=plan.FRESH))
+            f=.3+np.indices((24,32))[1][:,:,None]/100+np.arange(3)/10
+            if tag=="native":
+                self.assertEqual(args[3:7],[32,24,48,3])
+                self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"0")
+                f.astype("<f4").tofile(Path(args[-1])/"test_48spp.f32")
+                receipt=dict(target=.17,cap=48,pilot=4,histogram=[0]*4+[768]+[0]*44)
+                row=dict(first_ms=11,w=32,h=24,spp=48,device="metal",denoise=True,denoiser="oidn-quality-metal")
+                return ("NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
+                        ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
+                        "BENCH_HOT "+json.dumps(dict(seed=int(env["SEED"]),cap=48,ms=[4,6]))+"\n"+json.dumps(row))
+            cfg=json.loads(args[-1])
+            if cfg["task"]=="cycles":
+                first=cfg["range"][2]
+                delta=((-1 if first else 1)*.002 if cfg["reference"] else np.indices((24,32))[0][:,:,None]%2*.002)
+                (f+delta).astype("<f4").tofile(cfg["dest"])
+                row=dict(sample_range=cfg["range"],transport=dict(saved=cfg["saved"],res=[32,24],view={}),
+                         ms=[15,9,11][:cfg["runs"]],rgb_sha256=plan.digest(cfg["dest"]))
+            else:
+                for data,_,target in cfg["images"]:
+                    arr=np.fromfile(data,dtype="<f4").reshape(24,32,3)
+                    Image.fromarray((arr*100+.5).astype(np.uint8)).save(target)
+                row=dict(view={},count=len(cfg["images"]))
+            return "UNIFIED_BLENDER_02f0899d78e3\nRESULT "+json.dumps(row)
+        runid={"revision":"offline"}
+        with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=[]),\
+             patch.object(leases.Ticket,"call",fake):
+            run.run_job(job,self.tmp,self.tmp,q,runid,Path("fake"))
+        value=quality.result(job,self.tmp,plan.checksum(runid))
+        self.assertEqual(value["ratio"],2)
+        self.assertFalse(list((self.tmp/".scratch").iterdir()))
+        with self.assertRaises(ValueError):
+            quality.result(job,self.tmp,"other")
+        p=base/"000"/"seed-85.json"
+        row=plan.data(p)
+        row["fresh"]=False
+        plan.write(p,row)
+        with self.assertRaises(ValueError):
+            quality.result(job,self.tmp,plan.checksum(runid))
