@@ -92,6 +92,8 @@ struct Device {
     kind: &'static str,
     /// Most recently used last; a few sizes are kept so alternating sizes do not recommit filters.
     plans: Vec<Plan>,
+    // Only an admission hint. Never substitute this for checking both inputs.
+    still_seed: Option<u64>,
 }
 unsafe impl Send for Device {}
 
@@ -224,6 +226,7 @@ fn finish_device(api: &'static Api, dev: Handle, kind: &'static str) -> Option<M
         dev,
         kind,
         plans: Vec::new(),
+        still_seed: None,
     }))
 }
 
@@ -473,7 +476,7 @@ fn spawn_gpu_build(key: Key) {
                 let aux = key.4.then_some(&zero[..]);
                 let nrm = key.5.then_some(&zero[..]);
                 // The first execute compiles the kernels; do it here, not in a render.
-                let _ = unsafe { run(&mut d, false, key, &zero, aux, nrm) };
+                let _ = unsafe { run(&mut d, false, key, &zero, aux, nrm, None) };
             }
         }
         if let Ok(mut b) = BUILDING.lock() {
@@ -703,7 +706,7 @@ pub(crate) fn prepare_glass_plan(w: usize, h: usize) -> StillPlan {
                 let zero = vec![[0.; 3]; w * h];
                 // SAFETY: the shared mutex guards all access, each input
                 // has exactly the shape specified in the filter key.
-                if unsafe { run(&mut d, false, key, &zero, Some(&zero), Some(&zero)) }.is_none() {
+                if unsafe { run(&mut d, false, key, &zero, Some(&zero), Some(&zero), None) }.is_none() {
                     eprintln!("nb: failed parallel OIDN execution");
                 } else {
                     eprintln!(
@@ -759,6 +762,26 @@ fn exact_still_guide_limits() {
     assert!(!retain_guides(k, false, true));
 }
 
+// A stream of changing seeds would copy both large guide buffers on
+// every miss. Don't even allocate a snapshot for a changed seed. After
+// the stream settles the next frame can prime the cache again.
+fn admit_still_seed(previous: &mut Option<u64>, seed: Option<u64>) -> bool {
+    let Some(seed) = seed else { return false };
+    previous.replace(seed).is_none_or(|old| old == seed)
+}
+
+#[test]
+fn still_seed_switch_avoids_snapshots_until_input_settles() {
+    let mut previous = None;
+    assert!(!admit_still_seed(&mut previous, None));
+    assert!(admit_still_seed(&mut previous, Some(5)));
+    assert!(admit_still_seed(&mut previous, Some(5)));
+    for seed in [4, 3, 2, 1, 0, 1 << 32, u64::MAX] {
+        assert!(!admit_still_seed(&mut previous, Some(seed)));
+    }
+    assert!(admit_still_seed(&mut previous, Some(u64::MAX)));
+}
+
 /// Run `key` on device `d`, building (and caching) its plan if needed.
 unsafe fn run(
     d: &mut Device,
@@ -767,10 +790,18 @@ unsafe fn run(
     color: &[[f32; 3]],
     albedo: Option<&[[f32; 3]]>,
     normal: Option<&[[f32; 3]]>,
+    still_seed: Option<u64>,
 ) -> Option<Vec<[f32; 3]>> {
-    let opt_in = !edit && d.kind == "metal"
+    let opt_in = !edit && d.kind == "metal" && still_seed.is_some()
         && neoblender_ir::envvar::var("STILL_EXACT_GUIDES").as_deref() == Ok("1");
-    execute_plan(d, edit, key, color, albedo, normal, retain_guides(key, edit, opt_in))
+    let mut retain = retain_guides(key, edit, opt_in);
+    if opt_in && retain && !admit_still_seed(&mut d.still_seed, still_seed) {
+        retain = false;
+        if neoblender_ir::envvar::var_os("OIDN_DEBUG").is_some() {
+            eprintln!("oidn[metal]: seed change, no guide snapshot");
+        }
+    }
+    execute_plan(d, edit, key, color, albedo, normal, retain)
 }
 
 unsafe fn execute_plan(
@@ -956,7 +987,7 @@ pub fn denoise_on_profile(
     } else {
         OidnDevice::Primary
     };
-    denoise_scaled(w, h, color, albedo, normal, spp, policy, quality, None)
+    denoise_scaled(w, h, color, albedo, normal, spp, policy, quality, None, None)
 }
 
 /// [`denoise_on_profile`] with a fixed input scale (OIDN `inputScale`) instead of OIDN's autoexposure when
@@ -972,6 +1003,7 @@ pub(crate) fn denoise_scaled(
     policy: crate::pathtracer::OidnDevice,
     quality: bool,
     input_scale: Option<f32>,
+    still_seed: Option<u64>,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
     let n = w * h;
     if color.len() != n || n == 0 {
@@ -1028,7 +1060,7 @@ pub(crate) fn denoise_scaled(
                         let mut nrm = normal?.to_vec();
                         still_band::joint(w, &mut alb, &mut nrm, 16.);
                         // Do not silently benchmark a second filter on failure.
-                        return unsafe { run(&mut g, false, plan, color, Some(&alb), Some(&nrm)) }
+                        return unsafe { run(&mut g, false, plan, color, Some(&alb), Some(&nrm), None) }
                             .map(|out| (out, "oidn-full-joint-metal"));
                     }
                 }
@@ -1074,7 +1106,7 @@ pub(crate) fn denoise_scaled(
                                     still_band::joint(region.0, &mut alb, &mut nrm, 16.);
                                 }
                                 if let Some(filtered) =
-                                    unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
+                                    unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm), None) }
                                 {
                                     if region.3 == Guides::Joint
                                         && neoblender_ir::envvar::var("CORE_TANGENT").as_deref() == Ok("1")
@@ -1091,7 +1123,7 @@ pub(crate) fn denoise_scaled(
                         }
                     }
                 }
-                if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, gpu_key, color, albedo, normal) } {
+                if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, gpu_key, color, albedo, normal, still_seed) } {
                     return Some((out, "metal"));
                 }
             }
@@ -1104,7 +1136,7 @@ pub(crate) fn denoise_scaled(
             // Busy = a background build is running: do not wait for it.
             if let Ok(mut g) = gd.try_lock() {
                 if g.plans.iter().any(|p| p.key == key) {
-                    if let Some(out) = unsafe { run(&mut g, false, key, color, albedo, normal) } {
+                    if let Some(out) = unsafe { run(&mut g, false, key, color, albedo, normal, still_seed) } {
                         return Some((out, "metal"));
                     }
                 } else {
@@ -1116,5 +1148,5 @@ pub(crate) fn denoise_scaled(
     }
     let mut d = primary.lock().ok()?;
     let kind = d.kind;
-    unsafe { run(&mut d, false, key, color, albedo, normal) }.map(|v| (v, kind))
+    unsafe { run(&mut d, false, key, color, albedo, normal, still_seed) }.map(|v| (v, kind))
 }
