@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
-    println!("cargo:rerun-if-changed={src_rel}");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let lib_path = out_dir.join(format!("{name}.metallib"));
 
@@ -46,10 +45,61 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
     }
 }
 
+// Metal may cache the original source, including inactive #ifdef blocks.
+// Resolve just our two optional, non-nested switches before either compiler
+// sees a generic still. Emit byte ranges so the runtime fallback can reuse
+// the embedded optional shader without shipping a second copy of its body.
+fn generic_still_source() -> PathBuf {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let src = std::fs::read_to_string("src/metal_pt.metal").expect("read Metal tracer");
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    let mut start = 0;
+    let mut optional = false;
+    let mut keep = true;
+    for line in src.split_inclusive('\n') {
+        let next = offset + line.len();
+        match line.trim() {
+            "#ifdef NB_STILL_EXTRAS" | "#ifdef NB_PACKED_LOBES" => {
+                assert!(!optional, "nested optional still block");
+                ranges.push((start, offset));
+                optional = true;
+                keep = false;
+            }
+            "#else" if optional => {
+                assert!(!keep, "duplicate #else in optional still block");
+                start = next;
+                keep = true;
+            }
+            "#endif" if optional => {
+                if keep {
+                    ranges.push((start, offset));
+                }
+                optional = false;
+                keep = true;
+                start = next;
+            }
+            mark if optional && mark.starts_with('#') => panic!("unexpected directive in optional still block: {mark}"),
+            _ => {}
+        }
+        offset = next;
+    }
+    assert!(!optional, "unterminated optional still block");
+    ranges.push((start, src.len()));
+    let body: String = ranges.iter().map(|&(a, b)| &src[a..b]).collect();
+    let path = out.join("metal_pt.metal");
+    std::fs::write(&path, body).expect("write generic Metal tracer");
+    std::fs::write(out.join("still_ranges.rs"), format!("&{ranges:?}")).expect("write Metal source ranges");
+    path
+}
+
 fn main() {
     // `nb_cuda_built`: the CUDA / OptiX backend was compiled for real (feature `cuda` plus toolkit found).
     println!("cargo::rustc-check-cfg=cfg(nb_cuda_built)");
-    compile_metallib("src/metal_pt.metal", "metal_pt", true);
+    println!("cargo:rerun-if-changed=src/metal_pt.metal");
+    println!("cargo:rerun-if-changed=src/metal_post.metal");
+    let plain = generic_still_source();
+    compile_metallib(plain.to_str().expect("Metal source path"), "metal_pt", true);
     compile_metallib("src/metal_post.metal", "metal_post", false);
     #[cfg(feature = "cuda")]
     build_cuda();
