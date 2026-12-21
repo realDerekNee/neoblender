@@ -149,6 +149,11 @@ def run():
             for change,was,after in (("lost",True,False),("gained",False,True)):
                 changed=[k for k in old if (old[k]["status"]=="pass")==was and (now[k]["status"]=="pass")==after]
                 assert validation[key]["baseline"][change]==changed
+    freeze=js(DATA/"freeze-observation.json")
+    source=js(DATA/freeze["compared_to"][:12]/"build.json")
+    assert source["objects"]==freeze["objects"] and source["commit"]==freeze["compared_to"]
+    assert freeze["title"].startswith("FREEZE ") and not freeze["parent_diff_outside_reports"]
+    assert freeze["confirmation"]==dict.fromkeys(("freeze.txt","revision.txt"),freeze["revision"])
     check_production(DATA/"5603fd1edb9e",tables)
     print("verified",len(tables),"complete two-profile runs")
 

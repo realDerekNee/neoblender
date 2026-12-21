@@ -17,6 +17,26 @@
       "spatial_failed": [
         "port2"
       ]
+    },
+    "legacy26": {
+      "passed": 21,
+      "energy_failed": [],
+      "failed": [
+        "r8446",
+        "r257",
+        "r4324",
+        "r8136",
+        "r10265"
+      ]
+    },
+    "roughness104": {
+      "passed": 104,
+      "energy_failed": [],
+      "failed": []
+    },
+    "nodes89": {
+      "failed": [],
+      "identical_to_R9": 11
     }
   },
   "baseline": "5af3ee1b04b21e3bf04e7808090040399c672eba",

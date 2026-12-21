@@ -32,7 +32,7 @@ bash "$J/lease.sh" "$rev-r6" "$J/drive.py" r6 "$rev"
 
 ## 下一轮冻结版
 
-在台北 09:00 后 fetch `origin/explore/renderer-integrated`。从第一父链核对当天含 FREEZE 的提交信息、时间与完整提交号。08:16:20 已观察到 556902f7，注意同时检查标记可能早于 09:00。确认冻结线没有替代声明后，按该标记的完整提交号复跑。若冻结标记尚未发布，继续等，保留分支后续 HEAD 与冻结提交的区别。给上面的 build 和 gates 命令各追加 `full`，另外测 104 点粗糙度、历史 26 点及 production 实际入口的 89 项节点。千景两档照跑。冻结树原样打分，诊断结果单列。按新提交号写独立证据目录，11:15 前提供 README 可用的口径、分母、失分、提交号与未覆盖项。审查数据只推 explore/physics-audit。
+DK 已确认提前冻结并提前开跑。复验时 fetch `origin/explore/renderer-integrated`。从第一父链核对当天含 FREEZE 的提交信息、时间与完整提交号。08:16:20 已观察到 556902f7，9c420492 的 reports/renderer-integrated/r14/freeze.txt 和 revision.txt 已核对相同。两者都指向 556902f7，冻结标记早于 09:00。使用该标记的完整提交号复跑，保留分支后续 HEAD 与冻结提交的区别。给上面的 build 和 gates 命令各追加 `full`，另外测 104 点粗糙度、历史 26 点及 production 实际入口的 89 项节点。千景两档照跑。冻结树原样打分，诊断结果单列。按新提交号写独立证据目录，11:15 前提供 README 可用的口径、分母、失分、提交号与未覆盖项。审查数据只推 explore/physics-audit。
 
 ## 诊断复跑
 
@@ -51,4 +51,16 @@ bash "$J/lease.sh" old-r6 "$J/scale_trial.py" r6
 bash "$J/lease.sh" original "$J/normal.py" 1458ecdc
 "$PY" "$J/boundary_counterfactual.py" build
 bash "$J/lease.sh" boundary "$J/boundary_counterfactual.py" run
+```
+
+### 真实场景五笔的分段回放
+
+先按前文完成 5af3ee1b 和 5603fd1e 两档。这里以同渲染树 5af3ee1b 的实测程序作为 b01d63c0 对照。其余 4 个中间程序仅用于定位差异。复跑先核对 steps.csv 的构建指纹，变更工具链时另存结果。
+
+```sh
+seq=5af3ee1b,ef3aa97d,a28834e1,80946530,35466ba1,5603fd1e
+"$PY" "$J/steps.py" compile "$seq"
+bash "$J/lease.sh" prod-r5-steps "$J/steps.py" official "$seq" r5 r11072 r2524 r3921 r290 r10265 r11386 r4722 r87
+bash "$J/lease.sh" prod-r6-steps "$J/steps.py" official "$seq" r6 r4722 r11072 r2524 r3921 r290 r10265 r11386 r87
+bash "$J/lease.sh" prod-glass "$J/glass_noise.py"
 ```
