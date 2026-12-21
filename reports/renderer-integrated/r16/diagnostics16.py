@@ -10,6 +10,7 @@ def extract(file):
 for label,d in q.items():
     if not d.get('rc'):continue
     folder=r/label
+    if label.startswith('stage-'):folder=r/'reel'/label.removeprefix('stage-')/'film'
     if label.startswith('reel-base'):folder=r/'reel/base/film'
     if label.startswith(('movieRef','filmCtrl')):folder=r/'reel/base/control'
     log=r/('job-'+label+'.log')

@@ -1,0 +1,19 @@
+{
+  "control_frames": 24,
+  "cy_s": 99.3557613757439,
+  "reference_frames": 0,
+  "linear": false,
+  "certified": false,
+  "movie": {
+    "owner": "67687",
+    "stage": "base",
+    "tree": "8923bb64f30294948efe47fa0dff107002ecfe77",
+    "frames": 181,
+    "spp": 64,
+    "ms": 147074.730625,
+    "keys": 181,
+    "interiors": 0,
+    "sha": "fe0fc08e24ba802c1b4e17a1787454af2f638a001539b83269782f07b900f574"
+  },
+  "rgb_ok": false
+}

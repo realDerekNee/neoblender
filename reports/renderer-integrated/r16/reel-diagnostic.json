@@ -1,0 +1,69 @@
+{
+  "cycles": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 34.09108824443768,
+    "adjacent_rms": 3.7453804736457283,
+    "center_mae": 2.8997127647033607,
+    "change_mae": 19.612794312597693
+  },
+  "valid_reference_frames": 0,
+  "excluded": true,
+  "certified": false,
+  "base": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.661597255112472,
+    "adjacent_rms": 5.803909991385451,
+    "center_mae": 7.952303240740741,
+    "change_mae": 25.184951718138237
+  },
+  "transmission": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.661602572682444,
+    "adjacent_rms": 5.803909245974217,
+    "center_mae": 7.952296060528121,
+    "change_mae": 25.185069867188712
+  },
+  "layered-tests": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.661597592889816,
+    "adjacent_rms": 5.803892081619761,
+    "center_mae": 7.952305223336762,
+    "change_mae": 25.18509937941543
+  },
+  "normal": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.66161183803284,
+    "adjacent_rms": 5.803879843097559,
+    "center_mae": 7.952298632544582,
+    "change_mae": 25.185004226409728
+  },
+  "glass-test": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.661596857059177,
+    "adjacent_rms": 5.80392484178768,
+    "center_mae": 7.952300159679354,
+    "change_mae": 25.185045151709524
+  },
+  "textures": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.661589302738303,
+    "adjacent_rms": 5.8039040521772955,
+    "center_mae": 7.952296382030178,
+    "change_mae": 25.184890701755545
+  },
+  "bump": {
+    "n": 24,
+    "pairs": 23,
+    "psnr_db": 28.661594717450154,
+    "adjacent_rms": 5.803918523868606,
+    "center_mae": 7.952295685442387,
+    "change_mae": 25.184979094243733
+  }
+}

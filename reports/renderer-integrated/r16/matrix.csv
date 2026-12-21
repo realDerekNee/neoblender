@@ -16,7 +16,7 @@ transmission,base,Classroom,classroom,本档通过,2453.258667,-10.4055204999995
 transmission,base,Monster,monsterPanel,整票弃用,,,,,pending
 transmission,base,体积,volumeSeries,设备恢复,,,,,pending
 transmission,base,焦散,water,未过线性门,1117.645708,28.305958000000146,1,1,pending
-transmission,base,六秒手机片,film,缺测,,,,,pending
+transmission,base,六秒手机片,film,影片单端或缺线性,147346.154125,,,,pending
 transmission,base,Spring,springPair,单端弃票,,,,,pending
 transmission,base,Junk Shop,junk,本档通过,2208.7416454133104,-2.384271091584651,0,0,pending
 layered-tests,transmission,手机,phone,本档通过,708.8233339999999,-1.3859990000000835,0,0,pending
@@ -26,7 +26,7 @@ layered-tests,transmission,Classroom,classroom,本档通过,2458.8542915,5.59562
 layered-tests,transmission,Monster,monsterPanel,整票弃用,,,,,pending
 layered-tests,transmission,体积,volumeSeries,缺测,,,,,pending
 layered-tests,transmission,焦散,water,未过线性门,1112.644,-5.001708000000008,0,1,pending
-layered-tests,transmission,六秒手机片,film,缺测,,,,,pending
+layered-tests,transmission,六秒手机片,film,影片单端或缺线性,146325.489417,,,,pending
 layered-tests,transmission,Spring,springPair,单端弃票,,,,,pending
 layered-tests,transmission,Junk Shop,junk,纠偏有耗时成本,2243.6399365299376,34.898291116627206,1,0,pending
 normal,layered-tests,手机,phone,本档通过,710.2255,1.4021660000000793,0,0,pending
@@ -36,7 +36,7 @@ normal,layered-tests,Classroom,classroom,本档通过,2439.6361665000004,-19.218
 normal,layered-tests,Monster,monsterPanel,整票弃用,,,,,pending
 normal,layered-tests,体积,volumeSeries,缺测,,,,,pending
 normal,layered-tests,焦散,water,未过线性门,1116.512792,3.868791999999985,0,1,pending
-normal,layered-tests,六秒手机片,film,缺测,,,,,pending
+normal,layered-tests,六秒手机片,film,影片单端或缺线性,146333.380958,,,,pending
 normal,layered-tests,Spring,springPair,单端弃票,,,,,pending
 normal,layered-tests,Junk Shop,junk,本档通过,2201.5601879944825,-42.07974853545511,0,0,pending
 glass-test,normal,手机,phone,本档通过,710.02875,-0.19675000000006548,0,0,pending
@@ -46,7 +46,7 @@ glass-test,normal,Classroom,classroom,本档通过,2430.509791,-9.12637550000045
 glass-test,normal,Monster,monsterPanel,整票弃用,,,,,pending
 glass-test,normal,体积,volumeSeries,缺测,,,,,pending
 glass-test,normal,焦散,water,未过线性门,1122.2945829999999,5.781790999999885,0,1,pending
-glass-test,normal,六秒手机片,film,缺测,,,,,pending
+glass-test,normal,六秒手机片,film,影片单端或缺线性,147107.406667,,,,pending
 glass-test,normal,Spring,springPair,缺测,,,,,pending
 glass-test,normal,Junk Shop,junk,纠偏有耗时成本,2250.3056671211516,48.745479126669125,1,0,pending
 textures,normal,手机,phone,本档通过,711.027958,0.8024580000000014,0,0,pending
@@ -56,7 +56,7 @@ textures,normal,Classroom,classroom,本档通过,2444.9504165,5.314249999999447,
 textures,normal,Monster,monsterPanel,整票弃用,,,,,pending
 textures,normal,体积,volumeSeries,缺测,,,,,pending
 textures,normal,焦散,water,未过线性门,1113.966834,-2.545957999999928,0,1,pending
-textures,normal,六秒手机片,film,缺测,,,,,pending
+textures,normal,六秒手机片,film,影片单端或缺线性,146981.821792,,,,pending
 textures,normal,Spring,springPair,缺测,,,,,pending
 textures,normal,Junk Shop,junk,本档通过,2215.2120209612644,13.651832966781967,0,0,pending
 bump,textures,手机,phone,本档通过,714.224834,3.1968759999999747,0,0,pending
@@ -66,7 +66,7 @@ bump,textures,Classroom,classroom,本档通过,2426.423771,-18.52664549999963,0,
 bump,textures,Monster,monsterPanel,整票弃用,,,,,pending
 bump,textures,体积,volumeSeries,缺测,,,,,pending
 bump,textures,焦散,water,未过线性门,1114.8997920000002,0.9329580000000988,0,1,pending
-bump,textures,六秒手机片,film,缺测,,,,,pending
+bump,textures,六秒手机片,film,影片单端或缺线性,146852.178625,,,,pending
 bump,textures,Spring,springPair,缺测,,,,,pending
 bump,textures,Junk Shop,junk,本档通过,2230.2365839790937,15.024563017829223,0,0,pending
 direct,bump,手机,phone,本档通过,709.701375,-4.523459000000003,0,0,pending
@@ -76,7 +76,7 @@ direct,bump,Classroom,classroom,纠偏有耗时成本,2442.1024795000003,15.6787
 direct,bump,Monster,monsterPanel,整票弃用,,,,,pending
 direct,bump,体积,volumeSeries,缺测,,,,,pending
 direct,bump,焦散,water,未过线性门,1116.887,1.9872079999997823,0,1,pending
-direct,bump,六秒手机片,film,缺测,,,,,pending
+direct,bump,六秒手机片,film,设备恢复,,,,,pending
 direct,bump,Spring,springPair,缺测,,,,,pending
 direct,bump,Junk Shop,junk,本档通过,2219.939791495435,-10.296792483658464,0,0,pending
 exposure,direct,手机,phone,本档通过,709.862791,0.1614160000000311,0,0,pending

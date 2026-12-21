@@ -199,6 +199,39 @@ def verify():
     qa=csvrows('physics')
     assert len(qa)==len({(x['stage'],x['profile'],x['device']) for x in qa})==24
     assert all((x['passed_45'],x['passed_6'])==('45','6') for x in qa)
+    details=csvrows('physics-details')
+    assert len(details)==1224
+    for x in qa:
+        for suite,n in [('common',45),('needle',6)]:
+            group=[u for u in details if u['suite']==suite and all(x[k]==u[k] for k in ('device','profile','stage'))]
+            assert len(group)==len(set(u['check'] for u in group))==n
+            assert all(u['passed']=='True' and abs(float(u['value']))<=float(u['limit']) for u in group)
+    costs=csvrows('costs')
+    assert len(costs)==len({(x['scene'],x['stage']) for x in costs})==75
+    for x in costs:
+        a=lookup[x['scene'],x['stage']]
+        eq(a['delta_ms'],x['delta_ms'])
+        assert x['parent']==a['parent'] and x['slow']==a['slow']
+        same=programs[x['stage']][x['engine']]==programs[x['parent']][x['engine']]
+        assert x['same_engine']==str(same)
+    for x in csvrows('junk-phases'):
+        eq(sum(float(x[k]) for k in ('trace_ms','handoff_ms','post_ms')),x['total_ms'])
+        eq(x['total_ms'],lookup['junk',x['stage']]['neo_ms'])
+    films=csvrows('reel-variants')
+    assert len(films)==len(csvrows('film-breakdown'))==7
+    for x,y in zip(films,csvrows('film-breakdown'),strict=True):
+        assert (x['owner'],x['tree'],'neoblender',programs[x['stage']]['neoblender']) in jobs
+        assert x['stage']==y['stage'] and y['certified']=='False'
+        assert x['frames']==y['frames']=='181' and x['spp']=='64'
+        assert y['whole_frame_reuse']=='0' and int(y['temporal_history_pixels'])>0
+        eq(x['ms'],y['wall_ms'])
+        digest(x['sha'])
+    assert not json.loads((R/'reel-results.json').read_text())['certified']
+    assert all(z['excluded']=='True' for z in csvrows('reel-rgb-diagnostic'))
+    assert all(len([z for z in matrix if z['scope']==scene])==16 for scene in set(x['scope'] for x in matrix))
+    assert len({x['scope'] for x in matrix})==10
+    assert sum(int(x['wait_s']) for x in leases)==2 and sum(int(x['lease_s']) for x in leases)==5640
+    assert all(int(x['lease_s'])<=570 for x in leases)
     print('PASS',len(leases),'leases,',len(clean),'clean,',sum(map(len,results.values())),
           'seed records,',len(gates),'matched stages,',len(matrix),'cells,',len(passed),
           'eligible,',len(shortlist),'not slower, 0 default promotions')

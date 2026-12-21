@@ -36,3 +36,22 @@ with (r/'physics.csv').open('w') as f:
 summary=dict(workspace=totals,python=py,python_passed=sum(py.values()),additional=checks,physics_sets=len(data))
 (r/'test-summary.json').write_text(json.dumps(summary,indent=2)+'\n')
 print('Rust',totals,'python',sum(py.values()),'physics',len(data))
+
+rows=[]
+for dev,stage,mode,_,_ in data:
+    for tag in ('common','needle'):
+        p=r/(dev+'Q')/f'{stage}-{mode}-{tag}.csv'
+        for z in csv.DictReader(p.open()):
+            assert z['run']==dev+'Q' and z['branch']==f'{stage}-{mode}'
+            rows.append(dict(device=dev,stage=stage,profile=mode,suite=tag,check=z['check'],value=z['value'],limit=z['limit'],
+                    unit=z['unit'],passed=z['passed'],source_sha=hashlib.sha256(p.read_bytes()).hexdigest()))
+assert len(rows)==24*(45+6)
+with (r/'physics-details.csv').open('w') as f:
+    out=csv.DictWriter(f,fieldnames=list(rows[0]),lineterminator='\n')
+    out.writeheader()
+    out.writerows(rows)
+with (r/'qa-files.csv').open('w') as f:
+    out=csv.writer(f,lineterminator='\n')
+    out.writerow(['file','success_marker','sha256'])
+    for p in sorted(qa.glob('*.log')):
+        out.writerow([p.name,(qa/(p.stem+'.ok')).exists(),hashlib.sha256(p.read_bytes()).hexdigest()])

@@ -37,10 +37,10 @@ def overview():
      'volumeSeries':'透射版与覆盖率版分别在融合内核挂起，基线单票诊断也未追平噪声',
      'water':'多界面路径噪声超线，未走停用的级联配置',
      'classroom':'首要成本是追踪，标准降噪本身也超过 10× 的整帧预算',
-     'monsterPanel':'独占监控缺帧。未计分的输出显示接触光最耗时，法线与纹理改变偏差',
+     'monsterPanel':'独占监控缺帧。未计分的输出显示接触光最耗时，法线和纹理使通道偏差增加',
      'junk':'实例追踪和输出交接，按工程特征自动分流',
      'springPair':'WindowServer 两次触发恢复，诊断又触发磁盘保护。上次有效为 R14 F2 的 3.682×',
-     'film':'仅有显示域影片，缺线性结果。时间稳定性另查'}
+     'film':'时域 181 帧全为关键帧。候选发生设备恢复，缺整片对照和线性结果'}
     for k,name in labels.items():
         prev=previous[ids[k]]['ratio']
         a=lookup(k,'base')
@@ -112,6 +112,7 @@ def matrix():
             status='缺测';ms=delta=slow=worse=None
             if scene=='film':
                 if n in shots:status='影片单端或缺线性';ms=shots[n]['ms']
+                elif n=='direct' and q.get('stage-direct',{}).get('rc'):status='设备恢复'
             elif a:
                 ms=a['neo_ms'];delta=a['delta_ms'];slow=a['slow'];worse=a['degraded']
                 if not a['cy_ms']:status='单端'
