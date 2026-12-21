@@ -51,10 +51,14 @@ def check_trace(data, controls, spp, seed):
 def check_sampling(trace, cap):
     """Require one complete, area-weighted receipt per timed frame."""
     receipt = trace.get("adaptive") or {}
+    mode = os.getenv("NB_INSTANCED_DETAIL", "0")
+    if mode not in ("0", "1"):
+        raise ValueError("invalid camera detail policy")
+    detail = "measured_edges" if mode == "1" else "sample_confidence"
     group = trace.get("sample_group")
     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
             or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
-            or trace.get("reconstructed_guides") is not True or receipt.get("detail") != "sample_confidence"
+            or trace.get("reconstructed_guides") is not True or receipt.get("detail") != detail
             or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
             or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
             or len(receipt.get("frames", [])) != 3):

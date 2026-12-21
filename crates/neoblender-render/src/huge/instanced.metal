@@ -2008,6 +2008,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             float3 alb=guides.diff_alb+guides.spec_alb;
             float3 normal=dot(guides.nsum,guides.nsum)>1.e-12f?normalize(guides.nsum):n;
             float3 local=float3(dot(normal,cam[2].xyz),dot(normal,cam[3].xyz),-dot(normal,cam[1].xyz));
+#ifdef NB_MEASURED_EDGES
+            // Cycles stores denoising normals in camera space with forward +Z.
+            local.z=-local.z;
+#endif
             CameraFeatures current=features[guideIndex];
             current.albedo=packed_float3(float3(current.albedo)+saturate(tp*alb));
             current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
