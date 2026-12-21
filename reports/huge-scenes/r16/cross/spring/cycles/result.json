@@ -1,0 +1,354 @@
+{
+  "result": {
+    "transport": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M5 Max (GPU - 40 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        2164,
+        1080
+      ],
+      "max_bounces": 3,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 64,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.2999999523162842,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": false,
+      "caustics_refractive": false,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 5,
+      "view": "Filmic",
+      "look": "Medium Contrast",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": true,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "persistent": true,
+    "cpu_threads": [
+      "FIXED",
+      6
+    ],
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "project": {
+      "name": "Scene",
+      "scenes": [
+        "Scene"
+      ],
+      "version": [
+        2,
+        80,
+        75
+      ],
+      "camera": "Camera",
+      "frame": 5,
+      "engine": "CYCLES",
+      "resolution": [
+        2164,
+        1080,
+        100
+      ],
+      "layers": [
+        [
+          "View Layer",
+          true
+        ]
+      ],
+      "objects": 1046,
+      "materials": 48,
+      "trees": 67,
+      "nodes": {
+        "ShaderNodeOutputMaterial": 47,
+        "ShaderNodeAttribute": 18,
+        "ShaderNodeValToRGB": 170,
+        "ShaderNodeBump": 22,
+        "ShaderNodeMix": 170,
+        "ShaderNodeTexCoord": 27,
+        "ShaderNodeTexImage": 94,
+        "ShaderNodeBrightContrast": 2,
+        "ShaderNodeBsdfPrincipled": 26,
+        "ShaderNodeHairInfo": 13,
+        "ShaderNodeMath": 25,
+        "ShaderNodeBsdfDiffuse": 10,
+        "ShaderNodeMixShader": 33,
+        "ShaderNodeBsdfHair": 10,
+        "ShaderNodeGroup": 36,
+        "ShaderNodeLightPath": 6,
+        "ShaderNodeFresnel": 14,
+        "ShaderNodeBsdfRefraction": 2,
+        "ShaderNodeBsdfTransparent": 7,
+        "ShaderNodeBsdfAnisotropic": 7,
+        "ShaderNodeUVMap": 20,
+        "ShaderNodeBsdfTranslucent": 6,
+        "ShaderNodeEmission": 7,
+        "NodeReroute": 190,
+        "ShaderNodeTexNoise": 48,
+        "ShaderNodeMapping": 63,
+        "NodeFrame": 122,
+        "ShaderNodeObjectInfo": 5,
+        "ShaderNodeNewGeometry": 10,
+        "ShaderNodeHueSaturation": 30,
+        "ShaderNodeSeparateColor": 1,
+        "ShaderNodeInvert": 13,
+        "ShaderNodeRGBToBW": 2,
+        "ShaderNodeRGBCurve": 16,
+        "ShaderNodeAddShader": 1,
+        "ShaderNodeVectorTransform": 1,
+        "ShaderNodeTexGradient": 4,
+        "NodeGroupOutput": 19,
+        "NodeGroupInput": 19,
+        "GeometryNodeSetShadeSmooth": 2,
+        "GeometryNodeInputMeshEdgeAngle": 1,
+        "GeometryNodeInputEdgeSmooth": 1,
+        "GeometryNodeInputShadeSmooth": 1,
+        "FunctionNodeBooleanMath": 1,
+        "FunctionNodeCompare": 1,
+        "CompositorNodeBlur": 1,
+        "CompositorNodeInvert": 1,
+        "CompositorNodeEllipseMask": 1,
+        "CompositorNodeCurveRGB": 1,
+        "CompositorNodeRelativeToPixel": 1,
+        "CompositorNodeSeparateColor": 1,
+        "CompositorNodeSetAlpha": 1,
+        "ShaderNodeVectorMath": 2,
+        "CompositorNodeViewer": 1,
+        "CompositorNodeRLayers": 1,
+        "CompositorNodeMask": 1,
+        "CompositorNodeFilter": 1,
+        "CompositorNodeGroup": 1,
+        "ShaderNodeNormal": 1,
+        "ShaderNodeValue": 2,
+        "ShaderNodeLayerWeight": 2
+      },
+      "glass": [],
+      "images": 45,
+      "missing": [],
+      "particles": [
+        [
+          "boots_rough_out_leather.l",
+          5000,
+          3
+        ],
+        [
+          "boots_rough_out_leather_long.r",
+          5000,
+          3
+        ],
+        [
+          "boots_rough_out_leather_short.l",
+          8000,
+          15
+        ],
+        [
+          "boots_rough_out_leather_short.r",
+          8000,
+          30
+        ],
+        [
+          "Flowers",
+          20000,
+          5
+        ],
+        [
+          "Flowers.001",
+          120000,
+          5
+        ],
+        [
+          "Grass",
+          80000,
+          10
+        ],
+        [
+          "Grass.001",
+          300000,
+          10
+        ],
+        [
+          "hair_base",
+          1000,
+          50
+        ],
+        [
+          "hair_base.001",
+          1,
+          500
+        ],
+        [
+          "hair_braids_base",
+          1,
+          1800
+        ],
+        [
+          "hair_braids_base.001",
+          1,
+          20
+        ],
+        [
+          "hair_braids_locks",
+          1,
+          200
+        ],
+        [
+          "hair_braids_locks.001",
+          1,
+          100
+        ],
+        [
+          "hair_braids_locks_messy",
+          1,
+          100
+        ],
+        [
+          "hair_braids_side",
+          1,
+          4000
+        ],
+        [
+          "hair_braids_side.001",
+          1,
+          100
+        ],
+        [
+          "hair_eyebrows",
+          2,
+          30
+        ],
+        [
+          "hair_eyelashes",
+          0,
+          1
+        ],
+        [
+          "hair_long",
+          0,
+          200
+        ],
+        [
+          "hair_long.001",
+          0,
+          50
+        ],
+        [
+          "hair_ponytail",
+          1,
+          4000
+        ],
+        [
+          "jacket_particle",
+          1000,
+          30
+        ],
+        [
+          "ParticleSettings.005",
+          300,
+          100
+        ],
+        [
+          "pullover_particles_long",
+          200,
+          40
+        ],
+        [
+          "pullover_particles_short",
+          600,
+          80
+        ],
+        [
+          "scarf_particles",
+          80,
+          8
+        ]
+      ],
+      "texts": [
+        [
+          "generate_customprops.py",
+          false
+        ]
+      ],
+      "script_fail": false,
+      "script_reason": "",
+      "linked": [],
+      "compositor": [
+        "CompositorNodeViewer",
+        "ShaderNodeMix",
+        "NodeReroute",
+        "CompositorNodeRLayers",
+        "CompositorNodeMask",
+        "CompositorNodeFilter",
+        "CompositorNodeGroup",
+        "NodeGroupOutput"
+      ],
+      "original": {
+        "samples": 32,
+        "max_bounces": 3,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 4,
+        "transmission_bounces": 12,
+        "transparent_max_bounces": 64,
+        "volume_bounces": 0,
+        "blur_glossy": 1.0,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.2999999523162842,
+        "use_denoising": false,
+        "use_adaptive_sampling": false
+      }
+    },
+    "rows": [
+      {
+        "ms": [
+          9972.111791139469,
+          8284.456958062947,
+          8142.174541018903
+        ],
+        "seed": 17431,
+        "spp": 32,
+        "rgb_sha256": "4a77d29874962312e692aa8e1c30a691bddb37a4a37e2e7e053a9a62e0d333e9"
+      }
+    ],
+    "blender": "5.3.0",
+    "version": "02f0899d78e3",
+    "open_ms": 1100.6395411677659,
+    "prep_ms": 1137.4258750583977,
+    "first_footprint": 21429969368,
+    "build_queries": null,
+    "metal": null
+  },
+  "guard": {
+    "footprint": 22586369528,
+    "compiler_inclusive_upper": 23772982792,
+    "pid": 5447,
+    "lock": "/Users/derek/Documents/.gpu-bench.lock",
+    "start": 1797818238.4225814
+  },
+  "process_seconds": 28.841746958205476
+}

@@ -1,0 +1,230 @@
+{
+  "version": "A",
+  "guard": {
+    "peak": 15568476400,
+    "with_compilers": 15701254400,
+    "process_s": 10.73099987511523
+  },
+  "wall_ns": [
+    [
+      0,
+      1637222606406166,
+      1637224681542875
+    ],
+    [
+      1,
+      1637224984896500,
+      1637226805863166
+    ],
+    [
+      2,
+      1637227110587916,
+      1637228972239916
+    ]
+  ],
+  "wall_ms": [
+    2075.136709,
+    1820.966666,
+    1861.652
+  ],
+  "trace": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1925504,
+      "entries": [
+        "trace_instanced",
+        "resolve_instanced",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 3.713125,
+      "key": "00000001000005ab-c5ae7bf4257d86f98d0df288dd674043",
+      "matched_preview": false,
+      "status": "hit",
+      "total_ms": 5.175209,
+      "write_ms": 0.0
+    },
+    "attribute_wait_ms": 0.0,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bvh_ready_ms": 758.498792,
+    "compact": true,
+    "continuations": [],
+    "cycles_directional": true,
+    "device": "Apple M5 Max",
+    "effective_controls": [
+      [
+        3.0,
+        4.0,
+        4.0,
+        12.0
+      ],
+      [
+        64.0,
+        0.0,
+        1.0,
+        1.2999999523162842
+      ],
+      [
+        0.0,
+        10.0,
+        0.0,
+        0.0
+      ]
+    ],
+    "frame_updates": [
+      {
+        "intervals": [],
+        "meshes": [],
+        "moved": 0,
+        "ms": 3104.922042
+      },
+      {
+        "intervals": [],
+        "meshes": [],
+        "moved": 0,
+        "ms": 535.2133329999999
+      },
+      {
+        "intervals": [],
+        "meshes": [],
+        "moved": 0,
+        "ms": 521.7848339999999
+      }
+    ],
+    "geometry_wait_ms": 0.0,
+    "handoff_ms": [
+      12.843334,
+      11.389291,
+      11.012915999999999
+    ],
+    "height": 1080,
+    "intervals": [
+      [
+        1637219.00911825,
+        1637219.179714875
+      ],
+      [
+        1637219.2277141667,
+        1637219.3361522919
+      ],
+      [
+        1637219.3760761668,
+        1637219.472975875
+      ],
+      [
+        1637219.4765206252,
+        1637219.481175875
+      ],
+      [
+        1637219.483455125,
+        1637219.4867240002
+      ]
+    ],
+    "load_ms": 773.1925,
+    "lobe_slots": 4,
+    "max_registers": 48,
+    "metal": 9608380416,
+    "metal_rt": true,
+    "ms": [
+      4935.336958,
+      2127.735083,
+      2135.6795420000003
+    ],
+    "pipeline_ready_ms": 55.864625000000004,
+    "prep_ms": 179.061792,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      186.05166673660278,
+      183.75279172323644,
+      182.02662467956543
+    ],
+    "ribbon": true,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 41.435792,
+    "shadow_variants": 6,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 26,
+    "spp": 12,
+    "staged": false,
+    "stages": 1,
+    "texture_ms": 14.355583,
+    "timestamps": [],
+    "trace_ms": [
+      1680.7660833001137,
+      1590.878875227645,
+      1612.170541426167
+    ],
+    "width": 2164
+  },
+  "post": {
+    "rows": [
+      {
+        "phases_ms": {
+          "read": 1895.8543329499662,
+          "normalize": 8.960375096648932,
+          "nodes": 2.3667498026043177,
+          "blender": 169.66358409263194
+        },
+        "ms": 2076.8450419418514,
+        "sha": "6a897563c4e58e4b2df6975a9f71782241cd64a2f826a3fc10e4850729b9172b"
+      },
+      {
+        "phases_ms": {
+          "read": 1650.193041888997,
+          "normalize": 6.828458048403263,
+          "nodes": 0.5954580847173929,
+          "blender": 165.39191687479615
+        },
+        "ms": 1823.0088748969138,
+        "sha": "6a897563c4e58e4b2df6975a9f71782241cd64a2f826a3fc10e4850729b9172b"
+      },
+      {
+        "phases_ms": {
+          "read": 1675.618541194126,
+          "normalize": 8.46549984999001,
+          "nodes": 0.6666250992566347,
+          "blender": 178.57125005684793
+        },
+        "ms": 1863.3219162002206,
+        "sha": "6a897563c4e58e4b2df6975a9f71782241cd64a2f826a3fc10e4850729b9172b"
+      }
+    ],
+    "constant": {
+      "saved": [
+        [
+          "CMP-vignette",
+          "Blur.001",
+          1
+        ]
+      ],
+      "zero_factors": 0,
+      "ms": 2111.408584052697
+    },
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "cpu_threads": [
+      "FIXED",
+      6
+    ],
+    "requested": "project",
+    "prep_ms": 3262.7866249531507,
+    "passes": [
+      0
+    ],
+    "view": "Filmic",
+    "look": "Medium Contrast"
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "result": {
+    "stats": {
+      "degenerate": 0,
+      "points": 3286400,
+      "corners": 20368320,
+      "extra": 0,
+      "strands": 3200,
+      "triangles": 6789440,
+      "expanded": 6789440,
+      "placements": 38,
+      "mesh_records": 36
+    },
+    "atlas": {
+      "hits": 0,
+      "saved": 0,
+      "written": 3170893824,
+      "read": 0.2628936693072319,
+      "pack": 0.6707701657433063,
+      "write": 13.777918625622988,
+      "pngs": 129
+    },
+    "before_evaluation": false,
+    "restored": null,
+    "started_at": 1637396.112294375,
+    "manifest_ms": null,
+    "geometry_ms": null,
+    "layout_ms": null,
+    "published_ms": null,
+    "parts": {
+      "triangulate_ms": 7.301829289644957,
+      "write_ms": 127.99512501806021,
+      "tangents_ms": 1865.3142505791038,
+      "depsgraph": 0.14420087519101799,
+      "bulk_meshes": 36,
+      "bulk_instances": 36,
+      "bulk_triangles": 6789440,
+      "borrowed_bytes": 448220524,
+      "copied_bytes": 0,
+      "bulk_read_ms": 59.314040932804346,
+      "bulk_expand_ms": 127.99512501806021,
+      "program": 23.288160084281117,
+      "mesh_object": 25.225213087163866,
+      "place": 0.0008569587953388691,
+      "tangent_fallbacks": 6,
+      "bulk_keys": 3280000,
+      "paths": 0.04811787488870323
+    },
+    "seconds": 26.742965416051447,
+    "open_ms": 192.29358294978738,
+    "notes": [],
+    "channel_bindings": [],
+    "external": null
+  },
+  "guard": {
+    "footprint": 4347581528,
+    "compiler_inclusive_upper": 4480425064,
+    "pid": 11125,
+    "lock": "/Users/derek/Documents/.gpu-bench.lock",
+    "start": 1797818593.7150655
+  },
+  "process_seconds": 27.53825966711156
+}

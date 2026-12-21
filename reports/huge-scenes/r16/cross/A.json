@@ -1,0 +1,25 @@
+{
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "tree": "8c3bae168e26d03c4e93182226979f96911a69d5",
+  "cmd": [
+    "cargo",
+    "build",
+    "--offline",
+    "--release",
+    "--locked",
+    "-j2",
+    "-p",
+    "neoblender-render",
+    "--example",
+    "instanced",
+    "--features",
+    "huge-scenes,bench-linear"
+  ],
+  "sha": "482cb637b6dc342d7c1f7c63b83a95fa38250a705185d17df0d4a8f0436a9f4f",
+  "files": {
+    "crates/neoblender-render/src/huge/instanced.metal": "16e13966915f3cdba7e7baa8036113f67450a088fb2153542573b805549dac3d",
+    "crates/neoblender-render/src/huge/instanced/pipeline.rs": "d2b9c41cb0b45a06539f608443ce4589512212b324a879f12c0b504595d2dac1"
+  },
+  "lto": false,
+  "codegen": 8
+}

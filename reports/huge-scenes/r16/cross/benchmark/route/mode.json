@@ -1,0 +1,19 @@
+{
+  "scene": "benchmark",
+  "sha": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+  "features": {
+    "light_inputs": [],
+    "world_input": false,
+    "compositor": false,
+    "camera": "SplashScreen Camera",
+    "frame": 1
+  },
+  "mode": "instanced",
+  "guard": {
+    "footprint": 103957656,
+    "compiler_inclusive_upper": 236801192,
+    "pid": 11125,
+    "lock": "/Users/derek/Documents/.gpu-bench.lock",
+    "start": 1797818584.5599205
+  }
+}

@@ -1,0 +1,65 @@
+{
+  "command": [
+    "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/A/instanced",
+    "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/benchmark",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "sha": "482cb637b6dc342d7c1f7c63b83a95fa38250a705185d17df0d4a8f0436a9f4f",
+  "job": {
+    "scene": "junk",
+    "blend": "/Users/derek/Documents/.worktrees/.huge-cross16/source/main.blend",
+    "height": 1080,
+    "compositor": "project",
+    "source": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/benchmark",
+    "out": "/Users/derek/Documents/neoblender-huge-scenes/r16/cross/benchmark/A1/post",
+    "spp": 12,
+    "count": 3,
+    "width": 2160,
+    "auto_threads": false,
+    "script": "/Users/derek/Documents/.worktrees/.huge-cross16/frozen/plain_output13.py",
+    "gate": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/benchmarkA1-gate",
+    "pose": [
+      [
+        4.496359825134277,
+        -8.036633491516113,
+        0.6349354982376099,
+        0.10000000149011612
+      ],
+      [
+        -0.6173258423805237,
+        0.7602722644805908,
+        0.20222485065460205,
+        8.730000495910645
+      ],
+      [
+        0.7763159275054932,
+        0.630344033241272,
+        3.376346649019979e-05,
+        0.0624300852055835
+      ],
+      [
+        0.12744556367397308,
+        -0.1570112109184265,
+        0.9793391227722168,
+        100.0
+      ]
+    ]
+  },
+  "flags": {
+    "NB_MATERIAL_NODES": "1",
+    "NB_PACK_IMAGES": "1",
+    "NB_LARGE_ATLAS": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "NB_PHYSICS_REFERENCE": "0",
+    "INTEGRATED_FOOTPRINT": "1",
+    "NB_BENCH_STOP_ON_RESET": "1",
+    "NEOBLENDER_DAEMON": "0",
+    "NB_FRAME_UPDATES": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/benchmarkA1-gate",
+    "NB_INSTANCED_ARCHIVES": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/cache"
+  },
+  "lease": 11125,
+  "start": 1797818623.940882
+}

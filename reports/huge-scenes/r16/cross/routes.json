@@ -1,0 +1,153 @@
+{
+  "r14": "556902f7f6995a235da414600b6c153308e971a6",
+  "inputs": [
+    "junk",
+    "spring",
+    "monster",
+    "classroom",
+    "phone_dark",
+    "perfume_glass",
+    "speaker_light",
+    "water",
+    "volume",
+    "film"
+  ],
+  "scripts": {
+    "reports/renderer-integrated/r14/replay/rc14/delivery13.py": "6d9997119f2790962d219dc69b8e518af6dfde9a",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_large13.py": "d7bd0bf66885e1013c57dc2cd51f4f3a24685bb5",
+    "reports/renderer-integrated/r14/replay/rc14/production14.py": "a7279272decc0c88471c2c5d6798e9f18d49edd9",
+    "reports/renderer-integrated/r14/replay/rc14/project_mode14.py": "89121ae441ea3240a80f92a160d3d0ef3d68e568",
+    "reports/renderer-integrated/r14/replay/rc14/lane13.py": "5914aeb312a7b9409d49e1775eb60228ad01ac6d",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_film13.py": "da2dfd93989770263a64161a3a33e1e122c3ee1c",
+    "reports/renderer-integrated/r14/replay/rc14/media13.py": "ca333aa000d30254b3d0945faef426ef00db461d",
+    "reports/renderer-integrated/r14/replay/rc14/metrics13.py": "8f4dfefe32e7bfa36901d538e9fdda4526048e67",
+    "reports/renderer-integrated/r14/replay/rc14/plain_output13.py": "a2d6f0fe9ff8b71ed2cacf5bd19011d87a4ca121",
+    "reports/renderer-integrated/r14/replay/rc14/risk14.py": "ae514b4cb22d91dc61956e78fa94ed77d1ee6fec",
+    "reports/renderer-integrated/r14/replay/rc14/seed14.py": "d8391d417eb32adef6d6f402b70ed98032407303"
+  },
+  "dispatch_source": "d803f668420048ac269fe51f6cb21bea6657bd03:reports/renderer-integrated/r14/final/huge/",
+  "entries": {
+    "junk": {
+      "backend": "instanced",
+      "features": {
+        "light_inputs": [],
+        "world_input": false,
+        "compositor": false,
+        "camera": "SplashScreen Camera",
+        "frame": 1
+      },
+      "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+      "trace": {
+        "program": "instanced",
+        "head": "556902f7f6995a235da414600b6c153308e971a6",
+        "owner": "66659"
+      },
+      "evidence": {
+        "route.json": "93d4dc53ed8d7257f4b53bd9dc53d9bf7d18fea8",
+        "trace/request.json": "c21b7aa8f471f746cef748a450280fb339061391"
+      }
+    },
+    "spring": {
+      "backend": "instanced",
+      "features": {
+        "light_inputs": [],
+        "world_input": false,
+        "compositor": true,
+        "camera": "Camera",
+        "frame": 5
+      },
+      "source": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+      "trace": {
+        "program": "instanced",
+        "head": "556902f7f6995a235da414600b6c153308e971a6",
+        "owner": "67636"
+      },
+      "evidence": {
+        "route.json": "3a84d254f165932da762848e5e3257db87d6cbfb",
+        "trace/request.json": "b7d3a92975c4f416b2fb292768e540dbfc2b62e0"
+      }
+    },
+    "monster": {
+      "backend": "production",
+      "features": {
+        "light_inputs": [
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER",
+          "MIX_SHADER"
+        ],
+        "world_input": false,
+        "compositor": false,
+        "camera": "Camera",
+        "frame": 1
+      },
+      "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+      "trace": {
+        "program": "production",
+        "head": "556902f7f6995a235da414600b6c153308e971a6",
+        "owner": "69211"
+      },
+      "evidence": {
+        "route.json": "0407011847e453129908c3fd6bdefeb99f0280cd",
+        "trace/request.json": "88b57c807b37a338813c496507f6a22ce03a4cec"
+      }
+    },
+    "classroom": {
+      "backend": "production",
+      "features": {
+        "light_inputs": [
+          "LIGHT_FALLOFF"
+        ],
+        "world_input": false,
+        "compositor": false,
+        "camera": "renderCam",
+        "frame": 1
+      },
+      "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+      "trace": {
+        "program": "production",
+        "head": "556902f7f6995a235da414600b6c153308e971a6",
+        "owner": "71176"
+      },
+      "evidence": {
+        "route.json": "076aa47a2395d42cf62d5172c61a8389a04796ff",
+        "trace/request.json": "4064f28cc0dae7504050bac48f6ac70a16358bd2"
+      }
+    },
+    "phone_dark": {
+      "backend": "gpu_bench",
+      "command": "gpu_bench still",
+      "dispatch": "lane13.py:129"
+    },
+    "perfume_glass": {
+      "backend": "gpu_bench",
+      "command": "gpu_bench still",
+      "dispatch": "lane13.py:129"
+    },
+    "speaker_light": {
+      "backend": "gpu_bench",
+      "command": "gpu_bench still",
+      "dispatch": "lane13.py:129"
+    },
+    "water": {
+      "backend": "gpu_bench",
+      "command": "gpu_bench still",
+      "dispatch": "media13.py:16"
+    },
+    "volume": {
+      "backend": "gpu_bench",
+      "command": "gpu_bench still",
+      "dispatch": "media13.py:16"
+    },
+    "film": {
+      "backend": "neoblender",
+      "command": "neoblender eval",
+      "dispatch": "delivery_film13.py:50"
+    }
+  }
+}

@@ -1,0 +1,229 @@
+{
+  "version": "B",
+  "guard": {
+    "peak": 12485056680,
+    "with_compilers": 12843638968,
+    "process_s": 5.449583916924894
+  },
+  "wall_ns": [
+    [
+      0,
+      1637435230955958,
+      1637436145725458
+    ],
+    [
+      1,
+      1637436390742166,
+      1637437144574458
+    ],
+    [
+      2,
+      1637437362926875,
+      1637438124324166
+    ]
+  ],
+  "wall_ms": [
+    914.7695,
+    753.832292,
+    761.397291
+  ],
+  "trace": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1322800,
+      "entries": [
+        "trace_instanced",
+        "order_paths",
+        "dispatch_paths",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 474.76475,
+      "key": "00000001000005ab-4ea60e4b1064d7628b4347b7c3375b92",
+      "matched_preview": false,
+      "status": "empty",
+      "total_ms": 2105.2563339999997,
+      "write_ms": 11.919624999999996
+    },
+    "attribute_wait_ms": 4.2e-05,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bvh_ready_ms": 343.87745800000005,
+    "compact": true,
+    "continuations": [
+      [
+        4366436,
+        2595512,
+        1705166,
+        144641
+      ],
+      [
+        4366436,
+        2595512,
+        1705166,
+        144641
+      ],
+      [
+        4366436,
+        2595512,
+        1705166,
+        144641
+      ]
+    ],
+    "cycles_directional": true,
+    "device": "Apple M5 Max",
+    "effective_controls": [
+      [
+        4.0,
+        4.0,
+        6.0,
+        12.0
+      ],
+      [
+        8.0,
+        1.0,
+        0.5,
+        1.5
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "frame_updates": [
+      {
+        "intervals": [],
+        "meshes": [],
+        "moved": 0,
+        "ms": 0.081709
+      },
+      {
+        "intervals": [],
+        "meshes": [],
+        "moved": 0,
+        "ms": 307.88237499999997
+      },
+      {
+        "intervals": [],
+        "meshes": [],
+        "moved": 0,
+        "ms": 277.762042
+      }
+    ],
+    "geometry_wait_ms": 8.3e-05,
+    "handoff_ms": [
+      12.62075,
+      10.555666,
+      10.852583000000001
+    ],
+    "height": 1080,
+    "intervals": [
+      [
+        1637433.2403406668,
+        1637433.315442875
+      ],
+      [
+        1637433.3202195,
+        1637433.3251296252
+      ],
+      [
+        1637433.3255818752,
+        1637433.3257799167
+      ]
+    ],
+    "load_ms": 2248.9160410000004,
+    "lobe_slots": 4,
+    "max_registers": 15,
+    "metal": 9728278528,
+    "metal_rt": true,
+    "ms": [
+      839.359042,
+      991.7545,
+      961.861833
+    ],
+    "pipeline_ready_ms": 2248.580583,
+    "prep_ms": 208.35,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ribbon": true,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 40.52525,
+    "shadow_variants": 1,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 15,
+    "spp": 12,
+    "staged": false,
+    "stages": 5,
+    "texture_ms": 192.99775,
+    "timestamps": [],
+    "trace_ms": [
+      686.5752502344549,
+      682.975250063464,
+      683.2385000307113
+    ],
+    "width": 2160
+  },
+  "post": {
+    "rows": [
+      {
+        "ms": 56.286291917786,
+        "phases_ms": {
+          "read": 46.15308390930295,
+          "normalize": 8.292000042274594,
+          "blender": 1.841207966208458
+        },
+        "sha": "caf3a3ffd748716cc1b10c7aa13ce653f458a773f23fc77276a3528ee14bde34"
+      },
+      {
+        "ms": 59.155166847631335,
+        "phases_ms": {
+          "read": 51.13008292391896,
+          "normalize": 7.463374873623252,
+          "blender": 0.5617090500891209
+        },
+        "sha": "caf3a3ffd748716cc1b10c7aa13ce653f458a773f23fc77276a3528ee14bde34"
+      },
+      {
+        "ms": 65.93441707082093,
+        "phases_ms": {
+          "read": 55.71870901621878,
+          "normalize": 9.631749941036105,
+          "blender": 0.583958113566041
+        },
+        "sha": "caf3a3ffd748716cc1b10c7aa13ce653f458a773f23fc77276a3528ee14bde34"
+      }
+    ],
+    "compositor": false,
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "prep_ms": 191.22116593644023,
+    "passes": [
+      0
+    ],
+    "view": "Filmic",
+    "look": "Medium High Contrast",
+    "exposure": 0.0,
+    "gamma": 1.0,
+    "camera": "SplashScreen Camera",
+    "frame": 1,
+    "version": "02f0899d78e3"
+  }
+}

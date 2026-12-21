@@ -1,0 +1,65 @@
+{
+  "command": [
+    "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/B/instanced",
+    "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/spring",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "sha": "3709dba8e7637e5a52c493eb0e619c93847a1700198b57338125fbb1304892b2",
+  "job": {
+    "scene": "spring",
+    "blend": "/Users/derek/Documents/.worktrees/neoblender-huge-scenes/target/huge/r3/assets/spring.blend",
+    "height": 1080,
+    "compositor": "project",
+    "source": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/spring",
+    "out": "/Users/derek/Documents/neoblender-huge-scenes/r16/cross/spring/B1/post",
+    "spp": 12,
+    "count": 3,
+    "width": 2164,
+    "auto_threads": false,
+    "script": "/Users/derek/Documents/.worktrees/neo-huge-integrated/bench/huge/composite.py",
+    "gate": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/springB1-gate",
+    "pose": [
+      [
+        -2.403360366821289,
+        -5.155169486999512,
+        -0.2906454801559448,
+        0.10000000149011612
+      ],
+      [
+        -0.30193275213241577,
+        0.9224574565887451,
+        0.24064257740974426,
+        3.726383328437805
+      ],
+      [
+        0.9403398633003235,
+        0.32970190048217773,
+        -0.08401075005531311,
+        0.002272727272727273
+      ],
+      [
+        0.1568366438150406,
+        -0.2009201943874359,
+        0.966971218585968,
+        10000.0
+      ]
+    ]
+  },
+  "flags": {
+    "NB_MATERIAL_NODES": "1",
+    "NB_PACK_IMAGES": "1",
+    "NB_LARGE_ATLAS": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "NB_PHYSICS_REFERENCE": "0",
+    "INTEGRATED_FOOTPRINT": "1",
+    "NB_BENCH_STOP_ON_RESET": "1",
+    "NEOBLENDER_DAEMON": "0",
+    "NB_FRAME_UPDATES": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/springB1-gate",
+    "NB_INSTANCED_ARCHIVES": "/Users/derek/Documents/.worktrees/neo-huge-integrated/target/r16cross/cache"
+  },
+  "lease": 9071,
+  "start": 1797818395.252508
+}
