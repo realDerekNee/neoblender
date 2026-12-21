@@ -56,6 +56,11 @@ class TestSurface(unittest.TestCase):
         self.assertEqual(ops[narrow], ["channel_data", 5, [], [(0.1, 0, 0, 0)]])
         self.assertEqual(ops[wide], ["channel_data", 5, [], [(0.5, 0, 0, 0)]])
 
+    def test_sky_material_rejects_missing_evaluator_before_scale_lookup(self):
+        sky = Box(type="TEX_SKY", mute=False, inputs={"Vector": Box(is_linked=False)})
+        with self.assertRaisesRegex(Unsupported, "^TEX_SKY requires a dedicated texture evaluator"):
+            self.surface().output(Box(node=sky, name="Color"), 0)
+
     def test_nested_bump_translates_height_samples_before_texture_evaluation(self):
         c = self.surface()
         def value(v):
