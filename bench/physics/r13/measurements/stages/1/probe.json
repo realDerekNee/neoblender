@@ -1,0 +1,13 @@
+{
+  "ref": "a993c29e2993f7c326bd18b6eac5bb07b13adf89",
+  "revision": "a993c29e2993f7c326bd18b6eac5bb07b13adf89",
+  "binary": "pa993c29e29",
+  "probe_sha256": "3b3f0945539d0534deca0511e7d72e26d4201f70b2f1e62915b5c2457e38a177",
+  "adapter": "native-r7",
+  "dark": false,
+  "mirror": false,
+  "profiles": [
+    "physics",
+    "product"
+  ]
+}

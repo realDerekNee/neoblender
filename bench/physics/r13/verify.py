@@ -545,6 +545,11 @@ def summarize():
         data["deltas"]=counts(changes)
         data["screen_moves"]=counts(startup)
         assert set(extra)==set(data["deltas"]["changed"])
+        assert all("glass" in (pairs[k][0]["node"],pairs[k][0]["side"]) for k in extra)
+        data["glass_primary"]=sum(pairs[k][0]["node"]=="glass" for k in extra)
+        data["unaffected_failures"]=sum(k not in extra and y["status"]!="pass" for k,(x,y) in pairs.items())
+        data["worse_still_passing"]=sum(pairs[k][0]["status"]==pairs[k][1]["status"]=="pass"
+                                         for k in data["deltas"]["worse"])
         for field in METRICS:
             worse=[r for r in changes if field in r["worse"]]
             still=[r["case"] for r in worse if abs(r[field+"_fresh7"])-abs(r[field+"_fresh0"])>EPS]

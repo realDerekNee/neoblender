@@ -45,7 +45,7 @@ def final(key,rows):
     r5=key=="r5"
     for r in sorted(rows,key=lambda x:(-severity(x),int(x["case"][1:]))):
         assert r["source"]=="e89f5b49"
-        c=[r["case"],r["node"],r["spp"]]
+        c=[r["case"],r["node"]+" / "+r["side"],r["spp"]]
         if r5:
             c+=[fmt(r,"clamp"),num(r["clamp_abs_change_pp"],True),supplement(r,"clamp")]
         else:
@@ -67,10 +67,10 @@ def make():
         s+=["## "+key.upper()+" 正式预算","",
             f"共 {len(rows)} 景变化，{len(d['worse'])} 景至少一项变差。列出的变化中有 {sum(r['before']=='pass' for r in rows)} 景在冻结版通过。",""]
         if key=="r5":
-            s+=["| 场景 | 主材质 | 每种子 spp | 钳制差 | 增量 | 补种增量 | 正式判定 |",
+            s+=["| 场景 | 主材质 / 侧物体 | 每种子 spp | 钳制差 | 增量 | 补种增量 | 正式判定 |",
                 "|---|---|---:|---:|---:|---:|---|"]
         else:
-            s+=["| 场景 | 主材质 | 每种子 spp | 能量 % | 空间 % | 变差项 | 补种能量增量 | 补种空间增量 | 正式判定 |",
+            s+=["| 场景 | 主材质 / 侧物体 | 每种子 spp | 能量 % | 空间 % | 变差项 | 补种能量增量 | 补种空间增量 | 正式判定 |",
                 "|---|---|---:|---:|---:|---|---:|---:|---|"]
         s+=[final(key,rows),""]
     s+=["## 提至 1,024 spp 前的初筛","","只列加样前变化超过整理界线的重试景。初筛判定和加样清单与冻结版逐景相同。未加样的景已在上表列入，原始数据的 stage 列用 screen 和 final 区分。","","| 档位 | 场景 | 能量误差增量 | 空间误差增量 | 钳制差增量 | 变差项 |",
