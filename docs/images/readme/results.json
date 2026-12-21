@@ -339,5 +339,5 @@
     "freeze2_en": "FREEZE-2 (9ef956ac): CPU and Metal, product and strict tiers 45/45 each, small lights 6/6 each",
     "source": "integrated/r14/final2/TESTS.md; physics audit on FREEZE 556902f7: neoblender-readme-renderer/physics-audit-r12-README.md"
   },
-  "hero_variant": "C"
+  "hero_variant": "B"
 }
