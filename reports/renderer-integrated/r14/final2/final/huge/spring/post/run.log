@@ -1,0 +1,16 @@
+verified idle Studio worker 72020 (602, 59942, 29355, 219087, 44, 12377816208, 1158110713370625, 4)
+2026-12-20T18:21:02 lock 93408 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/composite.py:68: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  tree = sc.compositing_node_group
+2026-12-20T18:21:07 end 93408 0
+MEMORY_BYTES 4528230960 4707096240
+
+00:00.243  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend"
+00:01.285  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.R"].show_viewport[0]
+00:01.285  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.R"].show_viewport[0]
+00:01.285  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.L"].show_viewport[0]
+00:01.285  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.L"].show_viewport[0]
+RESULT {"rows": [{"phases_ms": {"read": 13.524417066946626, "normalize": 7.036207942292094, "nodes": 0.5813329480588436, "blender": 163.3626671973616}, "ms": 184.50462515465915, "sha": "81cd78e9298590ebb049a7a268f16a35a6eb08016c9a0a253ad2aca9f6ebefb3"}, {"phases_ms": {"read": 12.905667070299387, "normalize": 6.774458102881908, "nodes": 0.5677498411387205, "blender": 160.67995899356902}, "ms": 180.92783400788903, "sha": "81cd78e9298590ebb049a7a268f16a35a6eb08016c9a0a253ad2aca9f6ebefb3"}, {"phases_ms": {"read": 8.632374927401543, "normalize": 7.02708400785923, "nodes": 0.580750172957778, "blender": 163.5599578730762}, "ms": 179.80016698129475, "sha": "81cd78e9298590ebb049a7a268f16a35a6eb08016c9a0a253ad2aca9f6ebefb3"}], "constant": {"saved": [["CMP-vignette", "Blur.001", 1]], "zero_factors": 0, "ms": 2020.776999881491}, "project_device": ["CPU", "AUTO"], "configured": ["CPU", "AUTO"], "cpu_threads": ["FIXED", 6], "requested": "project", "prep_ms": 3175.182207953185, "passes": [0], "view": "Filmic", "look": "Medium Contrast"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

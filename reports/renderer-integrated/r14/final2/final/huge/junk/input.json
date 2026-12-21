@@ -1,0 +1,13 @@
+{
+  "source": {
+    "source": "junk-shop/x/junkshop/main.blend",
+    "sha256": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+    "size": 403887400
+  },
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1543620.\nPages active:                                1081386.\nPages inactive:                              1121948.\nPages speculative:                             25680.\nPages throttled:                                   0.\nPages wired down:                             246546.\nPages purgeable:                               13233.\n\"Translation faults\":                    23530226059.\nPages copy-on-write:                      1577414710.\nPages zero filled:                       25398856533.\nPages reactivated:                          35031364.\nPages purged:                               10201169.\nFile-backed pages:                            996999.\nAnonymous pages:                             1232015.\nPages stored in compressor:                   262315.\nPages occupied by compressor:                 128485.\nDecompressions:                             15428279.\nCompressions:                              250886728.\nPageins:                                   109393148.\nPageouts:                                       2092.\nSwapins:                                       49801.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 90%"
+  }
+}

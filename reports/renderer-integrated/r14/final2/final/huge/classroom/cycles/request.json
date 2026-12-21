@@ -1,0 +1,30 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "6",
+    "--python-exit-code",
+    "1",
+    "-P",
+    ".integrate/rc15/seed14.py",
+    "-P",
+    "bench/huge/project.py",
+    "--",
+    "{\"dest\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/huge/classroom/cycles\", \"scene\": \"classroom\", \"src\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/classroom.blend\", \"backend\": \"cycles\", \"rigs\": false, \"debug\": false, \"compositor\": \"project\", \"profile\": \"scene\", \"sweep\": \"32:17431:3\"}"
+  ],
+  "owner": "95447",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": "1"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

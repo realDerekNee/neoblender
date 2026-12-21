@@ -1,0 +1,105 @@
+verified idle Studio worker 72020 (602, 60033, 29394, 219386, 44, 12434723291, 1158625727500375, 4)
+2026-12-20T18:29:37 lock 97413 gpu_bench NB_PHYSICS_REFERENCE 0
+hb: bvh               2.87 ms
+hb: mats+env          0.04 ms
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: lights+tables     0.21 ms
+hb: metal library 5.24 ms
+hb: metal init       55.88 ms
+hb: metal-nn init    3.24 ms (shader compile 0.42 ms, 13 pipelines)
+nb: Metal core=false source_query=false refittable=false lights=4 selection=0
+hb: upload            8.44 ms
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)
+hb: adaptive after   16 spp:  99.1% of pixels still active
+nb: active 913237/921600 after 16
+hb: adaptive after   32 spp:  93.5% of pixels still active
+nb: active 861352/921600 after 32
+hb: adaptive after   48 spp:  83.6% of pixels still active
+nb: active 770011/921600 after 48
+hb: adaptive after   64 spp:  72.1% of pixels still active
+nb: active 664710/921600 after 64
+nb: commands n=24 p50=49.2514 p99=51.6662 max=57.5558 span=57.5558 ms
+hb: gpu AS build    2.81 ms
+hb: gpu kernel    955.82 ms (24 command buffers, 4 spp each)
+hb: gpu render      976.83 ms
+hb: readback          4.40 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.35 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.06 ms
+hb: metal init        0.00 ms
+nb: Metal core=false source_query=false refittable=false lights=4 selection=0
+hb: upload            0.31 ms
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit true)
+hb: adaptive after   16 spp:  99.1% of pixels still active
+nb: active 913237/921600 after 16
+hb: adaptive after   32 spp:  93.5% of pixels still active
+nb: active 861352/921600 after 32
+hb: adaptive after   48 spp:  83.6% of pixels still active
+nb: active 770011/921600 after 48
+hb: adaptive after   64 spp:  72.1% of pixels still active
+nb: active 664710/921600 after 64
+nb: commands n=24 p50=48.9405 p99=51.9440 max=52.1765 span=52.1765 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    955.75 ms (24 command buffers, 4 spp each)
+hb: gpu render      958.24 ms
+hb: readback          1.03 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               2.10 ms
+hb: mats+env          0.02 ms
+hb: lights+tables     0.09 ms
+hb: metal init        0.00 ms
+nb: Metal core=false source_query=false refittable=false lights=4 selection=0
+hb: upload            0.43 ms
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit true)
+hb: adaptive after   16 spp:  99.1% of pixels still active
+nb: active 913237/921600 after 16
+hb: adaptive after   32 spp:  93.5% of pixels still active
+nb: active 861352/921600 after 32
+hb: adaptive after   48 spp:  83.6% of pixels still active
+nb: active 770011/921600 after 48
+hb: adaptive after   64 spp:  72.1% of pixels still active
+nb: active 664710/921600 after 64
+nb: commands n=24 p50=49.2350 p99=52.0595 max=52.1739 span=52.1739 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    956.92 ms (24 command buffers, 4 spp each)
+hb: gpu render      959.40 ms
+hb: readback          1.02 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.37 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.06 ms
+hb: metal init        0.00 ms
+nb: Metal core=false source_query=false refittable=false lights=4 selection=0
+hb: upload            0.30 ms
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit true)
+hb: adaptive after   16 spp:  99.1% of pixels still active
+nb: active 913237/921600 after 16
+hb: adaptive after   32 spp:  93.5% of pixels still active
+nb: active 861352/921600 after 32
+hb: adaptive after   48 spp:  83.6% of pixels still active
+nb: active 770011/921600 after 48
+hb: adaptive after   64 spp:  72.1% of pixels still active
+nb: active 664710/921600 after 64
+nb: commands n=24 p50=49.0602 p99=51.9465 max=52.0281 span=52.0281 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    954.45 ms (24 command buffers, 4 spp each)
+hb: gpu render      956.73 ms
+hb: readback          1.03 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+BENCH_HOT {"cap":80,"denoise":[205.557417,204.266375,204.88554200000002],"ms":[1177.954542,1174.578708,1171.609792],"seed":2027,"trace":[961.122625,963.1978340000001,959.614459]}
+2026-12-20T18:29:42 end 97413 0
+
+{"denoise":true,"denoise_ms":204.88554200000002,"denoiser":"oidn-quality-metal","device":"metal","eval_ms":2.0578749999999997,"first_denoise_ms":441.23833299999995,"first_ms":1497.795541,"first_trace_ms":1048.842042,"h":720,"mode":"still","png":"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/speaker_light/auto0.03-80-2027/speaker_light_80spp.png","scene":"speaker_light","spp":80,"trace_ms":961.122625,"w":1280,"warm_ms":1174.578708}

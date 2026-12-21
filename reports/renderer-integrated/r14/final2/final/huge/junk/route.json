@@ -1,0 +1,11 @@
+{
+  "backend": "instanced",
+  "features": {
+    "light_inputs": [],
+    "world_input": false,
+    "compositor": false,
+    "camera": "SplashScreen Camera",
+    "frame": 1
+  },
+  "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb"
+}

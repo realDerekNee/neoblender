@@ -1,0 +1,17 @@
+verified idle Studio worker 72020 (602, 59970, 29367, 219179, 44, 12389832500, 1158221431439458, 4)
+2026-12-20T18:22:53 lock 94686 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T18:23:05 end 94686 0
+MEMORY_BYTES 2345487312 4152070104
+
+00:00.235  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+00:02.017  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/delivery-monster/surface-inputs.exr'
+00:02.700  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/delivery-monster/surface-inputs.exr'
+00:11.531  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/delivery-monster/tiles0.tga'
+00:11.617  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/delivery-monster/tiles1.tga'
+00:11.694  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/delivery-monster/tiles2.tga'
+00:11.769  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/delivery-monster/tiles3.tga'
+MESH_EXPORT_SECONDS 0.6651501250453293
+RESULT {"atlas_side": 4, "startup_ms": 778.05, "world_ms": 2.5203751865774393, "geometry_ms": 916.1471659317613, "material_ms": 10408.321958966553, "triangles": 1659166, "curves": 0, "lights": 9, "materials": 32, "tiles": 51, "seconds": 11.327917583053932, "launch_ns": 1797819773003575000}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

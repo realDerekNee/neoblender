@@ -1,0 +1,20 @@
+1797820359 TAKE volume 98649
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD dcd96a31f25ae48898c1e7018513e68daf00f94c
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD dcd96a31f25ae48898c1e7018513e68daf00f94c
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12455930750, 1158809014452708, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12456064750, 1158810052897750, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12456266125, 1158811112429500, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12456471000, 1158812167265333, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12456643000, 1158813227025291, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12456798833, 1158814269017541, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12456986666, 1158815321628166, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12457127666, 1158816377200000, 4)
+verified idle Studio worker 72020 (602, 60075, 29412, 219524, 44, 12457277000, 1158817436981333, 4)
+Sun Dec 20 18:32:49 2026 start part0 435 remaining
+Sun Dec 20 18:33:11 2026 start part1 413 remaining
+Sun Dec 20 18:33:32 2026 start part2 391 remaining
+Sun Dec 20 18:33:54 2026 EXCLUDED part2 76 verified idle Studio worker 72020 (602, 60089, 29418, 219570, 44, 12462035375, 1158862117194666, 4)
+2026-12-20T18:33:33 lock 986 ective": true, "caustics_refractive": true, "min_light_bounces": 0, "min_transparent_bounces": 0}, "device": ["Apple M4 Pro (GPU - 20 cores)"], "version": "02f0899d78e3", "view": "AgX"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

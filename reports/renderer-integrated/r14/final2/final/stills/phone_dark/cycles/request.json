@@ -1,0 +1,23 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/phone_dark.blend",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "bench/cycles_gpu_bench.py",
+    "--",
+    "{\"out\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/phone_dark/cycles\", \"stem\": \"phone_dark\", \"integration_audit\": true, \"capture_linear\": true, \"w\": 1280, \"h\": 720, \"denoiser\": \"OPENIMAGEDENOISE\", \"device\": \"METAL\", \"adaptive\": true, \"mode\": \"still\", \"spp\": [256], \"runs\": 4, \"dither\": 0, \"threshold\": 0.05}"
+  ],
+  "owner": "96341",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "exclusive_preflight": true,
+  "flags": {
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

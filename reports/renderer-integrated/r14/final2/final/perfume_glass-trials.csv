@@ -1,0 +1,2 @@
+scene,ticket,owner,clean,tag,seed,cap,avg_spp,ms,trace,denoise,noise_pct,bias_pct,worst_pct,nrmse_pct,rgb_pct,display_psnr,noise_ok,energy_ok,ref,raw,head
+perfume_glass,perfume_glass,96724,True,cycles,0,512,,4387.79691583477,,,5.920773129992506,0.18662249983456672,0.8509822676870179,5.922801988606106,"[0.8509822676870179, -0.4038284636780459, -0.5228476654868823]",39.84818520253966,True,True,d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e,6e1d82cbf1bf543f914eedaba5c0f718cdb214e1f4d16422ac98946d7dabcad9,9ef956ac45db03830974ec944cadf104a9fc4a34

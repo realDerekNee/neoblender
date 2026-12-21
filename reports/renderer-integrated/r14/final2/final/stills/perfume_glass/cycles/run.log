@@ -1,0 +1,13 @@
+verified idle Studio worker 72020 (602, 60019, 29388, 219340, 44, 12419624916, 1158496531529291, 4)
+2026-12-20T18:27:28 lock 96724 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T18:27:47 end 96724 0
+
+00:00.216  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/perfume_glass.blend"
+00:05.315  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/cycles/_cycles_bench_discard.png'
+00:09.751  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/cycles/_cycles_bench_discard.png'
+00:14.162  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/cycles/_cycles_bench_discard.png'
+00:18.592  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/cycles/perfume_glass_cycles_512spp.png'
+CYCLESJSON {"device": "METAL", "gpus": ["Apple M4 Pro (GPU - 20 cores)"], "blender": "5.3.0", "threshold": 0.009999999776482582, "sample_cap": 512, "use_light_tree": true, "version": "02f0899d78e3", "denoise_gpu": true, "transport": {"controls": [0.0, 10.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}, "measured_ms": [4392.989333951846, 4366.813541855663, 4387.79691583477], "mode": "still", "scene": "perfume_glass", "w": 1280, "h": 720, "spp": 512, "denoiser": "OPENIMAGEDENOISE", "adaptive": true, "first_ms": 5070.244207745418, "warm_ms": 4387.79691583477, "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/cycles/perfume_glass_cycles_512spp.png"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

@@ -1,0 +1,170 @@
+{
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "owner": "96724",
+  "clean": true,
+  "tag": "auto0.006",
+  "seed": 365,
+  "cap": 240,
+  "scene": "perfume_glass",
+  "input": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+  "reference": "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e",
+  "raw": "69c0018207ca80fe3db09434edbca1f238a83360fd8214a435d23ba3e0463509",
+  "display": "7bb9910725c64c454d532ad4196f95c63af006668c45eff5f82441521eea5127",
+  "linear": {
+    "noise_pct": 4.821851357618184,
+    "nrmse_pct": 4.822287019478519,
+    "bias_pct": 0.0886833147645719,
+    "rgb_pct": [
+      0.36043502218638324,
+      -0.11979995701039195,
+      -0.25671302228436926
+    ],
+    "worst_pct": 0.36043502218638324,
+    "negative": 0,
+    "psnr": 21.745876726714037
+  },
+  "image": {
+    "noise_pct": 7.963695104752285,
+    "nrmse_pct": 8.003551967505972,
+    "bias_pct": -2.500850429022517,
+    "rgb_pct": [
+      -3.647555719410523,
+      -2.395344452000512,
+      -1.2401320674943526
+    ],
+    "worst_pct": 3.647555719410523,
+    "negative": 0,
+    "psnr": 34.4151044973248
+  },
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": 5,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE_MIN": 1,
+    "NB_ADAPTIVE": 0.006,
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "row": {
+    "denoise": true,
+    "denoise_ms": 204.673875,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 1.6955,
+    "first_denoise_ms": 442.78429200000005,
+    "first_ms": 1618.429541,
+    "first_trace_ms": 1165.439042,
+    "h": 720,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/auto0.006-240-365/perfume_glass_240spp.png",
+    "scene": "perfume_glass",
+    "spp": 240,
+    "trace_ms": 1049.2522499999998,
+    "w": 1280,
+    "warm_ms": 1263.3343340000001,
+    "steps": {
+      "cap": 240,
+      "denoise": [
+        206.631666,
+        204.597334,
+        204.673875
+      ],
+      "ms": [
+        1267.020166,
+        1262.2997919999998,
+        1263.3343340000001
+      ],
+      "seed": 365,
+      "trace": [
+        1050.910625,
+        1048.200333,
+        1049.2522499999998
+      ]
+    },
+    "active": [
+      [
+        16,
+        195420,
+        921600
+      ],
+      [
+        32,
+        167885,
+        921600
+      ],
+      [
+        48,
+        151957,
+        921600
+      ],
+      [
+        64,
+        141288,
+        921600
+      ],
+      [
+        80,
+        133578,
+        921600
+      ],
+      [
+        96,
+        127499,
+        921600
+      ],
+      [
+        112,
+        122876,
+        921600
+      ],
+      [
+        128,
+        119224,
+        921600
+      ],
+      [
+        144,
+        115670,
+        921600
+      ],
+      [
+        160,
+        112864,
+        921600
+      ],
+      [
+        176,
+        110408,
+        921600
+      ],
+      [
+        192,
+        108395,
+        921600
+      ],
+      [
+        208,
+        106378,
+        921600
+      ],
+      [
+        224,
+        104951,
+        921600
+      ]
+    ],
+    "avg_spp": 47.569322916666664
+  }
+}

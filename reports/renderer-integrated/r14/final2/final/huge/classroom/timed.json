@@ -1,0 +1,25 @@
+{
+  "backend": "production",
+  "scene": "classroom",
+  "cap": 32,
+  "seed": 17431,
+  "owner": "95447",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "clean": true,
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/classroom.blend",
+    "sha256": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "size": 32045332
+  },
+  "cy_ms": [
+    3643.0590418167412,
+    3036.1701669171453,
+    3024.5157501194626
+  ],
+  "ms": [
+    6681.125375,
+    5630.658958,
+    5606.466958
+  ],
+  "preflight_only": false
+}

@@ -1,0 +1,139 @@
+{
+  "result": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1323536,
+      "entries": [
+        "trace_instanced",
+        "order_paths",
+        "dispatch_paths",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 555.101708,
+      "key": "00000001000003ff-4ea60e4b1064d7628b4347b7c3375b92",
+      "matched_preview": false,
+      "status": "empty",
+      "total_ms": 2093.024375,
+      "write_ms": 10.349207999999635
+    },
+    "attribute_wait_ms": 8.4e-05,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bvh_ready_ms": 448.310625,
+    "compact": true,
+    "continuations": [
+      [
+        4366433,
+        2595516,
+        1705167,
+        144656
+      ],
+      [
+        4366433,
+        2595516,
+        1705167,
+        144656
+      ],
+      [
+        4366433,
+        2595516,
+        1705167,
+        144656
+      ]
+    ],
+    "cycles_directional": true,
+    "device": "Apple M4 Pro",
+    "effective_controls": [
+      [
+        4.0,
+        4.0,
+        6.0,
+        12.0
+      ],
+      [
+        8.0,
+        1.0,
+        0.5,
+        1.5
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "geometry_wait_ms": 4.2e-05,
+    "handoff_ms": [
+      206.14625,
+      191.22454199999999,
+      145.830041
+    ],
+    "height": 1080,
+    "intervals": [
+      [
+        1157973.393364875,
+        1157973.5738176669
+      ],
+      [
+        1157973.5779960002,
+        1157973.5895970417
+      ],
+      [
+        1157973.590072125,
+        1157973.5902925418
+      ]
+    ],
+    "load_ms": 2242.3664580000004,
+    "lobe_slots": 4,
+    "max_registers": 15,
+    "metal": 9728262144,
+    "metal_rt": true,
+    "ms": [
+      2250.4661659999997,
+      2111.0295410000003,
+      2111.611042
+    ],
+    "pipeline_ready_ms": 2242.162708,
+    "prep_ms": 212.033083,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ribbon": true,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 50.710167,
+    "shadow_variants": 1,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 15,
+    "spp": 12,
+    "staged": false,
+    "stages": 5,
+    "texture_ms": 203.550875,
+    "timestamps": [],
+    "trace_ms": [
+      2095.6431669183075,
+      2109.6782500389963,
+      2110.2153747342527
+    ],
+    "width": 2160
+  },
+  "peak": [
+    11094004056,
+    11495413208
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1250744.\nPages active:                                1091307.\nPages inactive:                              1404281.\nPages speculative:                             26212.\nPages throttled:                                   0.\nPages wired down:                             246636.\nPages purgeable:                               13235.\n\"Translation faults\":                    23532938117.\nPages copy-on-write:                      1577459903.\nPages zero filled:                       25402191974.\nPages reactivated:                          35032420.\nPages purged:                               10201322.\nFile-backed pages:                           1282958.\nAnonymous pages:                             1238842.\nPages stored in compressor:                   262314.\nPages occupied by compressor:                 128485.\nDecompressions:                             15428313.\nCompressions:                              250886728.\nPageins:                                   109440850.\nPageouts:                                       2092.\nSwapins:                                       49801.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 90%"
+  }
+}

@@ -1,0 +1,11 @@
+verified idle Studio worker 72020 (602, 60068, 29409, 219501, 44, 12454117208, 1158795863893666, 4)
+2026-12-20T18:32:27 lock 97707 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T18:32:28 end 97707 0
+
+00:00.216  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/target/caustics/water.blend"
+CONFIG {'scene': 'water', 'device': 'metal', 'gpus': ['Apple M4 Pro (GPU - 20 cores)'], 'w': 640, 'h': 360, 'blender': '5.3.0', 'glossy': 1.0, 'clamp': 10.0, 'view': 'AgX', 'transport': {'controls': [0.0, 10.0, 1.0], 'depth': [12, 4, 4, 12, 0, 8], 'source': {'sample_clamp_direct': 0.0, 'sample_clamp_indirect': 10.0, 'blur_glossy': 1.0, 'max_bounces': 12, 'glossy_bounces': 4, 'diffuse_bounces': 4, 'transmission_bounces': 12, 'volume_bounces': 0, 'transparent_max_bounces': 8}, 'device': 'GPU', 'metal': ['Apple M4 Pro (GPU - 20 cores)'], 'seed': 117, 'minimum': [0, 0], 'caustics': [True, True], 'frame': 0, 'view': 'AgX', 'dither': 0.0}}
+mean [0.3322294056415558, 0.3322187066078186, 0.3322111964225769, 0.33222076296806335]
+ROW {"scene": "water", "device": "metal", "gpus": ["Apple M4 Pro (GPU - 20 cores)"], "w": 640, "h": 360, "blender": "5.3.0", "glossy": 1.0, "clamp": 10.0, "view": "AgX", "transport": {"controls": [0.0, 10.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 117, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}, "seed": 117, "spp": 8192, "means": [0.3322294056415558, 0.3322187066078186, 0.3322111964225769, 0.33222076296806335], "denoise": false, "adaptive": false, "seed_source": "117"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

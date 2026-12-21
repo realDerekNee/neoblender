@@ -1,0 +1,27 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../nb-caustics/target/caustics/water.blend",
+    "--python-exit-code",
+    "1",
+    "-P",
+    ".integrate/rc15/water-cy13.py",
+    "--",
+    "water",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/water/raw",
+    "chunk2048",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/water/raw",
+    "scene"
+  ],
+  "owner": "97707",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "exclusive_preflight": true,
+  "flags": {
+    "CAUSTICS_REFERENCE_SEED": 117,
+    "BENCH_CYCLES_SEED": 117
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

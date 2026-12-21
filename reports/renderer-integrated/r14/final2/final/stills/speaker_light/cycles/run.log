@@ -1,0 +1,13 @@
+verified idle Studio worker 72020 (602, 60026, 29391, 219363, 44, 12432751375, 1158609214494708, 4)
+2026-12-20T18:29:20 lock 97413 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T18:29:26 end 97413 0
+
+00:00.216  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/speaker_light.blend"
+00:01.933  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/speaker_light/cycles/_cycles_bench_discard.png'
+00:02.971  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/speaker_light/cycles/_cycles_bench_discard.png'
+00:04.003  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/speaker_light/cycles/_cycles_bench_discard.png'
+00:05.034  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/speaker_light/cycles/speaker_light_cycles_32spp.png'
+CYCLESJSON {"device": "METAL", "gpus": ["Apple M4 Pro (GPU - 20 cores)"], "blender": "5.3.0", "threshold": 0.009999999776482582, "sample_cap": 32, "use_light_tree": true, "version": "02f0899d78e3", "denoise_gpu": true, "transport": {"controls": [0.0, 10.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}, "measured_ms": [994.1953332163393, 988.0603339988738, 989.1117489896715], "mode": "still", "scene": "speaker_light", "w": 1280, "h": 720, "spp": 32, "denoiser": "OPENIMAGEDENOISE", "adaptive": true, "first_ms": 1686.6694171912968, "warm_ms": 989.1117489896715, "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/speaker_light/cycles/speaker_light_cycles_32spp.png"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

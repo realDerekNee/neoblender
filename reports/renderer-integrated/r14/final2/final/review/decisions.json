@@ -1,0 +1,65 @@
+{
+  "auto0.001-512-2027": {
+    "sha": "5e0b8b2ac89b5dc65756b0c562f4e71a3f4ec19119bf6e2eae62d22a24c8e7fd",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "黑底中有孤立橙斑，右竖线断裂。倒影主区平滑，右上转折处有零碎亮点。"
+  },
+  "auto0.001-512-365": {
+    "sha": "0dba957df766f3b7499d52042dbdc002f273d2bfad02d7ff5ccc14ee26b3a597",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "中央暗区颗粒分明，右侧白线断续。倒影大面平滑，右上角的亮斑边界仍粗糙。"
+  },
+  "auto0.001-512-7919": {
+    "sha": "e81a73cc990d35f4895b044780e03e535545dccfe38293c0dc30ee8a2a20d3b9",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "暗部黑底夹铜色颗粒，右竖线呈点状。倒影下半部平滑，右上角高光仍有碎边。"
+  },
+  "auto0.003-320-2027": {
+    "sha": "d7fc8c0f8e0bce12166feeab7af47e4875d71ef7d5f56423f4e02405c7c74652",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "暗部缺少连续的棕色层次，右缘竖线呈虚线，倒影靠右的边缘粗糙。"
+  },
+  "auto0.003-320-365": {
+    "sha": "4932a801a48769be935e10e89c317c5b3b48be7b1001255223a7c6489dcb649e",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内仍为黑底碎斑，右缘不连续，倒影右侧有成片黑点。"
+  },
+  "auto0.003-320-7919": {
+    "sha": "85b8dc985dde6a80f7fc2615677f0be3981e35cb3b088b5e802d6d6e3dd8543e",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内黑区夹杂亮斑，右侧琥珀色亮边缺段，倒影右侧仍有碎点。"
+  },
+  "auto0.006-240-2027": {
+    "sha": "d347e8c40412df663f62100aa976126e5641fd4682d58fede8e5879c0fbc6d27",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "暗部呈密集橙色短线，右缘出现间隔明显的亮点。倒影右上角到侧边有黑色颗粒。"
+  },
+  "auto0.006-240-365": {
+    "sha": "5f316671681451d7f1839f49f55eb1eec71cc0416dea10279d44094135977a90",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "左侧暗区近黑，中央铜色亮块零散。右竖线断开，倒影右侧黑点粘连。"
+  },
+  "auto0.006-240-7919": {
+    "sha": "349278bc21869c5e6f290549bfd6aa20f05f9db7f88122862888f9f277c58eda",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内大片黑底夹铜斑，右竖线断开。倒影右侧的黑斑集中在上半部。"
+  }
+}

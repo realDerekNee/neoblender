@@ -1,0 +1,112 @@
+verified idle Studio worker 72020 (602, 59935, 29352, 219064, 44, 12375811666, 1158088591915125, 4)
+2026-12-20T18:20:40 lock 93408 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/integrated/compat/instance_entry.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+2026-12-20T18:20:47 end 93408 0
+MEMORY_BYTES 5405103384 5583968664
+
+00:00.248  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend"
+00:01.269  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.R"].show_viewport[0]
+00:01.269  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.R"].show_viewport[0]
+00:01.269  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.L"].show_viewport[0]
+00:01.269  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.L"].show_viewport[0]
+MATERIAL sky 11 [7] []
+MATERIAL grass 115 [0] []
+MATERIAL MAT-peacock_eye.flower_stalks 210 [0, 1, 2] [('attr', 'Col_frost'), ('attr', 'Col')]
+MATERIAL MAT-peacock_eye.flower_petals 22 [0, 7] [('attr', 'Col_front'), ('attr', 'Col_back')]
+MATERIAL MAT-mannschild.bud.001 218 [0, 1, 2] [('attr', 'Col_frost')]
+MATERIAL MAT-mannschild.flower.001 20 [0, 7] [('attr', 'Col')]
+MATERIAL ground 10 [0] []
+MATERIAL Dirt 9 [0] []
+MATERIAL autumn_body.hair 32 [1, 14, 14] [('attr', 'hair_grey')]
+HAIR GEO_autumn_body.hair hair_base 3042 152100 5
+BULK hair_base True
+HAIR GEO_autumn_body.hair hair_long 3790 758000 17
+BULK hair_long True
+HAIR GEO_autumn_body.hair hair_long.001 3790 189500 17
+BULK hair_long.001 True
+MATERIAL autumn_eyes_cornea.001 13 [6, 4, 2] []
+MATERIAL autumn_eyes_eyeball_white.001 34 [1, 2] [('uv', 'default'), ('uv', 'gradients')]
+MATERIAL autumn_eyes_eyeball_brown.001 34 [1, 2] [('uv', 'default'), ('uv', 'gradients')]
+MATERIAL autumn_eyes_eyeball_black.001 34 [1, 2] [('uv', 'default'), ('uv', 'gradients')]
+MATERIAL autumn_teeth.001 21 [1, 2] []
+MATERIAL autumn_scarf.001 41 [6, 0, 5] [('uv', 'alpha'), ('uv', 'default'), ('uv', 'pattern')]
+MATERIAL autumn_body_mouth.003 27 [0] []
+MATERIAL autumn_body.002 42 [0] [('attr', 'sss')]
+MATERIAL MAT_spring.eyes_cornea 14 [4, 2, 6] []
+MATERIAL MAT_spring_hair_eyelashes 33 [6, 1, 14, 14, 6] []
+HAIR GEO_spring_eyelashes_low hair_eyelashes 1158 1158 17
+BULK hair_eyelashes True
+HAIR GEO_spring_eyelashes_up hair_eyelashes 1218 1218 17
+BULK hair_eyelashes True
+MATERIAL MAT_spring_hair_ponytail 44 [1, 14, 14, 6] [('uv', 'UV_main')]
+HAIR GEO-ponytail_emitter hair_ponytail 12 48000 65
+BULK hair_ponytail True
+MATERIAL MAT_spring_hair 41 [1, 14, 14, 6] [('uv', 'UV_main')]
+HAIR GEO_side_hair_emitter hair_braids_locks 1 200 33
+BULK hair_braids_locks True
+HAIR GEO_side_hair_emitter hair_braids_locks 1 200 33
+BULK hair_braids_locks True
+HAIR GEO_side_hair_emitter hair_braids_locks_messy 1 100 33
+BULK hair_braids_locks_messy True
+HAIR GEO_side_hair_emitter hair_braids_locks.001 1 100 33
+BULK hair_braids_locks.001 True
+MATERIAL MAT_spring_hair_eyebrows 30 [6, 1, 14, 14] []
+HAIR GEO_eyebrow_emitter hair_eyebrows 108 3240 17
+BULK hair_eyebrows False
+HAIR GEO-spring_body hair_base.001 86 43000 5
+BULK hair_base.001 True
+HAIR GEO-spring_body hair_braids_base 22 39600 33
+BULK hair_braids_base True
+HAIR GEO-spring_body hair_braids_side 24 96000 33
+BULK hair_braids_side True
+HAIR GEO-spring_body hair_braids_base.001 22 440 33
+BULK hair_braids_base.001 True
+HAIR GEO-spring_body hair_braids_side.001 26 2600 33
+BULK hair_braids_side.001 True
+MATERIAL MAT_spring.head 49 [0] [('attr', 'Col_sss')]
+MATERIAL MAT_spring.head.mouth_inside 49 [0] [('attr', 'Col_sss')]
+MATERIAL MAT_spring.hands 48 [0] [('attr', 'Col_sss')]
+MATERIAL MAT_spring.eyes_white 23 [0] [('attr', 'Col_iris'), ('uv', 'UV_main')]
+MATERIAL MAT_spring.eyes_iris 23 [0] [('attr', 'Col_iris'), ('uv', 'UV_main')]
+MATERIAL MAT_spring.eyes_pupil 10 [0] []
+MATERIAL MAT_spring.gums 54 [0] []
+MATERIAL MAT_spring.teeth 10 [0] []
+MATERIAL MAT_spring.jacket_hair_fluff 75 [1, 2, 5] [('uv', 'UV_main')]
+HAIR GEO-spring_jacket jacket_particle 1139 34170 9
+BULK jacket_particle True
+MATERIAL MAT_spring.jacket_hair_ends 74 [1, 2, 5] [('uv', 'UV_main')]
+HAIR GEO-spring_jacket ParticleSettings.005 422 42200 9
+BULK ParticleSettings.005 True
+MATERIAL MAT_spring.jacket 242 [0] [('attr', 'Col_dirt'), ('uv', 'UV_main')]
+MATERIAL MAT_spring.pullover_hair 44 [1, 2, 5] [('uv', 'UV_main')]
+HAIR GEO-spring_pullover pullover_particles_short 600 48000 9
+BULK pullover_particles_short True
+HAIR GEO-spring_pullover pullover_particles_long 200 8000 9
+BULK pullover_particles_long True
+MATERIAL MAT_spring.pullover 50 [0] [('uv', 'UV_main')]
+MATERIAL MAT_spring.boots_hair 64 [0, 5] []
+HAIR GEO_spring_boots.l boots_rough_out_leather.l 5000 15000 9
+BULK boots_rough_out_leather.l True
+HAIR GEO_spring_boots.l boots_rough_out_leather_short.l 8000 120000 9
+BULK boots_rough_out_leather_short.l True
+MATERIAL MAT_spring.boots 131 [0] [('attr', 'Col_dirt'), ('attr', 'Col_dark'), ('attr', 'Col_light'), ('attr', 'Col_creases')]
+HAIR GEO_spring_boots.r boots_rough_out_leather_long.r 5000 15000 9
+BULK boots_rough_out_leather_long.r True
+HAIR GEO_spring_boots.r boots_rough_out_leather_short.r 8000 240000 9
+BULK boots_rough_out_leather_short.r True
+MATERIAL MAT_spring.stitches 19 [0] []
+MATERIAL MAT_spring.hairband 43 [0] [('uv', 'UV_main')]
+MATERIAL MAT_spring.pants 43 [0] [('uv', 'UV_main')]
+MATERIAL MAT_spring.scarf_ends 41 [1, 2, 5] [('uv', 'UV_main')]
+HAIR GEO_spring_scarf scarf_particles 161 1288 9
+BULK scarf_particles True
+MATERIAL MAT_spring.scarf 48 [0] [('uv', 'UV_main'), ('attr', 'Col_dirt')]
+MATERIAL MAT_spring.button 32 [1, 2] [('uv', 'UV_main')]
+MATERIAL MAT_spring.stitches_button 34 [1, 2] [('uv', 'UV_main')]
+MATERIAL fog_glare 7 [13] []
+MATERIAL fog_glare_cold 7 [13] []
+RESULT {"stats": {"degenerate": 1341, "points": 33324542, "corners": 5786268, "extra": 4223340, "strands": 1859114, "triangles": 1928756, "expanded": 666998756, "placements": 245091, "mesh_records": 140052, "legacy_containers": 380009}, "atlas": {"hits": 0, "saved": 0, "written": 210652672, "read": 0.0110510413069278, "pack": 0.12324170931242406, "write": 0.04347500018775463, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1158089.1830675, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 2.2378340363502502, "write_ms": 33.189832931384444, "tangents_ms": 0.0, "depsgraph": 1.8587730000726879, "bulk_meshes": 52, "bulk_instances": 52, "bulk_triangles": 1928756, "borrowed_bytes": 128504892, "copied_bytes": 24, "bulk_read_ms": 321.56916917301714, "bulk_expand_ms": 33.189832931384444, "program": 0.6056556247640401, "mesh_object": 0.8779609140474349, "place": 0.3157897857017815, "paths": 1.3483210825361311, "bulk_roots": 1623258, "bulk_keys": 29551234}, "seconds": 6.678499166155234, "open_ms": 1127.0997910760343, "notes": [], "channel_bindings": [["Plane.021", "attr", "Col_frost", "absent", "black"], ["Plane.017", "attr", "Col_frost", "absent", "black"], ["Plane.019", "attr", "Col_frost", "absent", "black"], ["Plane.011", "attr", "Col_frost", "absent", "black"], ["GEO_autumn_scarf.endpiece", "uv", "default", "CORNER", "BYTE_COLOR"], ["Plane.004", "attr", "Col_sss", "absent", "black"]], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

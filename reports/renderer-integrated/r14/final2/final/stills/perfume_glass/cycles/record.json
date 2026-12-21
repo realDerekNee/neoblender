@@ -1,0 +1,109 @@
+{
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "owner": "96724",
+  "clean": true,
+  "tag": "cycles",
+  "seed": 0,
+  "cap": 512,
+  "scene": "perfume_glass",
+  "input": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "reference": "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e",
+  "raw": "6e1d82cbf1bf543f914eedaba5c0f718cdb214e1f4d16422ac98946d7dabcad9",
+  "display": "836be162020131d7efe7624d58c85d4d5bc490df4461ceb28c6e6a329dd0c1ed",
+  "linear": {
+    "noise_pct": 5.920773129992408,
+    "nrmse_pct": 5.922801988606106,
+    "bias_pct": 0.18662249983456672,
+    "rgb_pct": [
+      0.8509822676870179,
+      -0.4038284636780459,
+      -0.5228476654868823
+    ],
+    "worst_pct": 0.8509822676870179,
+    "negative": 0,
+    "psnr": 19.960393570992206
+  },
+  "image": {
+    "noise_pct": 4.281643310218217,
+    "nrmse_pct": 4.281823229288307,
+    "bias_pct": 0.12219650845571875,
+    "rgb_pct": [
+      0.15778623713676657,
+      0.0390157652982414,
+      0.17076901252441518
+    ],
+    "worst_pct": 0.17076901252441518,
+    "negative": 0,
+    "psnr": 39.84818520253966
+  },
+  "flags": {},
+  "row": {
+    "device": "METAL",
+    "gpus": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "blender": "5.3.0",
+    "threshold": 0.009999999776482582,
+    "sample_cap": 512,
+    "use_light_tree": true,
+    "version": "02f0899d78e3",
+    "denoise_gpu": true,
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "seed": 0,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "measured_ms": [
+      4392.989333951846,
+      4366.813541855663,
+      4387.79691583477
+    ],
+    "mode": "still",
+    "scene": "perfume_glass",
+    "w": 1280,
+    "h": 720,
+    "spp": 512,
+    "denoiser": "OPENIMAGEDENOISE",
+    "adaptive": true,
+    "first_ms": 5070.244207745418,
+    "warm_ms": 4387.79691583477,
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/stills/perfume_glass/cycles/perfume_glass_cycles_512spp.png"
+  }
+}

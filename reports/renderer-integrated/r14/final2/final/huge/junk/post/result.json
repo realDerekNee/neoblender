@@ -1,0 +1,62 @@
+{
+  "result": {
+    "rows": [
+      {
+        "ms": 16.04383299127221,
+        "phases_ms": {
+          "read": 7.278083125129342,
+          "normalize": 8.178916992619634,
+          "blender": 0.5868328735232353
+        },
+        "sha": "353e9c9ecd2d7b8a3d291a4982f71b18fa8d970507c8c8b348498feac42b2c9c"
+      },
+      {
+        "ms": 13.29012494534254,
+        "phases_ms": {
+          "read": 5.410583922639489,
+          "normalize": 7.296333089470863,
+          "blender": 0.5832079332321882
+        },
+        "sha": "353e9c9ecd2d7b8a3d291a4982f71b18fa8d970507c8c8b348498feac42b2c9c"
+      },
+      {
+        "ms": 20.78179200179875,
+        "phases_ms": {
+          "read": 13.010374968871474,
+          "normalize": 7.218541810289025,
+          "blender": 0.5528752226382494
+        },
+        "sha": "353e9c9ecd2d7b8a3d291a4982f71b18fa8d970507c8c8b348498feac42b2c9c"
+      }
+    ],
+    "compositor": false,
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "prep_ms": 186.3690831232816,
+    "passes": [
+      0
+    ],
+    "view": "Filmic",
+    "look": "Medium High Contrast",
+    "exposure": 0.0,
+    "gamma": 1.0,
+    "camera": "SplashScreen Camera",
+    "frame": 1,
+    "version": "02f0899d78e3"
+  },
+  "peak": [
+    933824480,
+    1112689760
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1244549.\nPages active:                                1091155.\nPages inactive:                              1410658.\nPages speculative:                             26210.\nPages throttled:                                   0.\nPages wired down:                             246608.\nPages purgeable:                               13233.\n\"Translation faults\":                    23533133031.\nPages copy-on-write:                      1577463754.\nPages zero filled:                       25402317738.\nPages reactivated:                          35032420.\nPages purged:                               10201322.\nFile-backed pages:                           1289377.\nAnonymous pages:                             1238646.\nPages stored in compressor:                   262314.\nPages occupied by compressor:                 128485.\nDecompressions:                             15428315.\nCompressions:                              250886728.\nPageins:                                   109441540.\nPageouts:                                       2092.\nSwapins:                                       49801.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 90%"
+  }
+}
