@@ -1558,7 +1558,7 @@ fn render_inner<'scope>(
                         })
                     })
                     .collect();
-                let (rgb, device) = crate::oidn::denoise_on_profile(
+                let (mut rgb, device) = crate::oidn::denoise_on_profile(
                     w as usize,
                     h as usize,
                     &color,
@@ -1572,7 +1572,10 @@ fn render_inner<'scope>(
                     !noisy_guides,
                 )
                 .ok_or("failed to denoise film pass")?;
-                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                if offset == 0 && with_guides && extended_film {
+                            guides::match_radiance(&color, &mut rgb)?;
+                        }
+                        if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
                     return Err("invalid Metal OIDN output".into());
                 }
                 // Each unlinked mapping is exactly one RGB frame. Its consumer

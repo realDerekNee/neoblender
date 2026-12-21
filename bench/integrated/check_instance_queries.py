@@ -38,7 +38,8 @@ def check(folder, blender, baseline=None):
 
     run("build", command + ["-P", BENCH / "integrated/instance_query_fixture.py", "--", inputs])
     results, films = {}, {}
-    for name in ("global", "local", "narrow", "paired", "alpha"):
+    mixed = ("toward", "away", "short", "wide")
+    for name in ("global", "local", "narrow", "paired", "alpha", *mixed):
         out = folder / name
         out.mkdir()
         cfg = dict(scene=name, blend=str(inputs / f"{name}.blend"), height=HEIGHT, out=str(out),
@@ -53,7 +54,7 @@ def check(folder, blender, baseline=None):
             data, = run(name + "-" + tag, [binary, out, str(SPP), "17431", "1", tag])
             if not (data["metal_rt"] and data["spp"] == SPP and data["seed"] == 17431):
                 raise ValueError("invalid query test configuration")
-            if name != "alpha" and not data["material_queries"]:
+            if name not in (*mixed, "alpha") and not data["material_queries"]:
                 raise ValueError("missing instance material queries")
             raw = np.fromfile(out / f"{tag}-0.film", "<f4").reshape(HEIGHT, WIDTH, -1) / SPP
             if not np.isfinite(raw).all() or raw[:, :, :3].max() <= 0:
@@ -61,17 +62,22 @@ def check(folder, blender, baseline=None):
             return raw
 
         pixels = trace(CURRENT, "current")
-        films[name] = pixels[:, :, :3]
+        films[name] = pixels[:, :, 8:11] if name in ("toward", "away") else pixels[:, :, :3]
         row = dict(sha256=hashlib.sha256(pixels).hexdigest(), stats=capture["stats"])
         results[name] = row
         if name == "alpha":
             checks = pixels[8:-8, 8:-8][:, :, [0, 3, 4, 8, 9, 10]]
             np.testing.assert_allclose(checks, 0.25, atol=2e-5)
             row["max_coverage_error"] = float(abs(checks - 0.25).max())
-        elif baseline:
+        elif baseline and name not in mixed:
             old = trace(baseline, "baseline")
             row["max_change"] = float(abs(old - pixels).max())
             np.testing.assert_allclose(pixels, old, rtol=1e-5, atol=2e-5)
+    for x, y in (("toward", "away"), ("short", "wide")):
+        if np.ptp(films[x]) <= 0:
+            raise ValueError(f"empty signal for {x}")
+        np.testing.assert_allclose(films[x], films[y], rtol=1e-5, atol=2e-5)
+        results[x + "-" + y] = float(abs(films[x] - films[y]).max())
     for x, y in (("global", "local"), ("local", "narrow"), ("global", "paired")):
         delta = float(abs(films[x] - films[y]).mean())
         if delta < 1e-5:

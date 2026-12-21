@@ -1077,6 +1077,7 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
 #ifdef NB_INSTANCED
 __attribute__((always_inline)) inline Closure node_surface(uint caustics, thread const Ctx &ctx, thread const NodePoint &q, device const float4 *g,
                             device const float4 *leaf, thread const float4 *reg, float3 wi,float blur,bool want,
+                            thread uint &scatter_lobe,
 #else
 inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
 #endif
@@ -1174,10 +1175,12 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
         float3 medium = NODE_RGB(27);
         float4 volume = NODE_REF(26);
         bool thin = !NB_COMPACT && medium.x == 4.f;
+#ifndef NB_INSTANCED
         if (medium.x > 0.f && !thin) {
             scatter = volume;
             profile = medium;
         }
+#endif
         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
         cn = ensure_valid_specular_reflection(q.ng, wi, cn);
         if (!NB_COMPACT && NODE_F(13) > WEIGHT_CUTOFF) {
@@ -1319,7 +1322,19 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             dw -= tw;
             node_push(cl, aov, want, K_TRANSLUCENT, n, tw, tw, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
         }
+#ifdef NB_INSTANCED
+        // The projected diffusion profile belongs to this leaf. A Mix
+        // may have emitted an unrelated diffuse closure before it.
+        uint slot = cl.n;
+#endif
         node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, saturate(NODE_F(25)), cb, 0.f, 0.f, -1.f);
+#ifdef NB_INSTANCED
+        if (medium.x > 0.f && !thin && cl.n > slot) {
+            scatter_lobe = slot;
+            scatter = volume;
+            profile = medium;
+        }
+#endif
     }
     return cl;
 }

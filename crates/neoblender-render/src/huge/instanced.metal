@@ -1545,10 +1545,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
         float3 wi=q.wi,base=0,profile=0;
         float rough=0,ior=1;
+        uint scatter_lobe=MAX_LOBES;
         Aov guides={};float4 scatter=0;
         float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
         uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
-        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,guides,base,rough,ior,n,scatter,profile,info);
+        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,scatter_lobe,guides,base,rough,ior,n,scatter,profile,info);
         if(camera){
             emission+=tp*cl.emission;
             float3 opacity=saturate(1.f-tr.xyz);
@@ -1570,7 +1571,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     Lobe l=cl.lobes[i];
                     if(l.kind==K_DIFFUSE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN ||
                        (l.kind==K_TOON && l.spec.x==0.f))
-                        diffuseN+=abs(avg3(l.weight))*l.n;
+                        diffuseN+=abs(avg3(l.weight))*l.n*(i==scatter_lobe?1.f-saturate(scatter.w):1.f);
                 }
                 float3 aoN=is_zero(diffuseN)?q.n:normalize(diffuseN);
                 float2 u=next4(stream,net).xy;
@@ -1606,52 +1607,49 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         SampledLamp lamp={};
         bool lit_entry=false;
         bool entrySpatialMis=false;
-        if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
-            for(uint j=0;j<cl.n;j++){
-                Lobe l=cl.lobes[j];
-                if(l.kind!=K_DIFFUSE)continue;
-                float amount=saturate(scatter.w);
-                // Burley samples one of the active RGB profiles. Account
-                // for that channel count in selection only. Throughput on
-                // both branches still divides by the actual probability.
-                float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
-                float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
-                cl.sw_sum-=l.sw*amount;
-                cl.lobes[j].weight*=1.f-amount;
-                cl.lobes[j].sw*=1.f-amount;
-                if(cl.sw_sum>1.e-7f){
-                    receiver=encode_receiver(n);
+        if(scatter_lobe<cl.n && scatter.w>0.f && maxc(scatter.xyz)>1.e-6f && info.depth.y==0u){
+            uint j=scatter_lobe;
+            Lobe l=cl.lobes[j];
+            float amount=saturate(scatter.w);
+            // Burley samples one of the active RGB profiles. Account
+            // for that channel count in selection only. Throughput on
+            // both branches still divides by the actual probability.
+            float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
+            float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
+            cl.sw_sum-=l.sw*amount;
+            cl.lobes[j].weight*=1.f-amount;
+            cl.lobes[j].sw*=1.f-amount;
+            if(cl.sw_sum>1.e-7f){
+                receiver=encode_receiver(n);
 #ifdef NB_MASKED_LIGHT_PDF
-                    // Full diffusion removes this diffuse lobe from the entry.
-                    // A sole remaining lobe has one visibility class.
-                    entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
+                // Full diffusion removes this diffuse lobe from the entry.
+                // A sole remaining lobe has one visibility class.
+                entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
 #endif
-                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
-                    lamp.total=light.total;
-                    if(maxc(light.le)>0.f){
-                        float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
-                        float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
-                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
-                    }
+                SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
+                lamp.total=light.total;
+                if(maxc(light.le)>0.f){
+                    float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium),limit);
                 }
-                float4 sample_disk=next4(stream,net);
-                if(sample_disk.w<prob){
-                    if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
-                    tp*=l.weight*(amount/max(1.e-7f,prob));
-                    // The projected exit shares the surface Fresnel response.
-                    // Its return albedo accounts for both legs in the medium.
-                    for(uint k=0;k<cl.n;k++){
-                        if(cl.lobes[k].kind==K_SPEC)
-                            cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
-                    }
-                    cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
-                    cl.smooth_ref=float4(0); // New normal after a subsurface exit.
-                    cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
-                }else{
-                    surface_prob=1.f-prob;lit_entry=true;
-                    tp/=max(1.f-prob,1.e-8f);
+            }
+            float4 sample_disk=next4(stream,net);
+            if(sample_disk.w<prob){
+                if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
+                tp*=l.weight*(amount/max(1.e-7f,prob));
+                // The projected exit shares the surface Fresnel response.
+                // Its return albedo accounts for both legs in the medium.
+                for(uint k=0;k<cl.n;k++){
+                    if(cl.lobes[k].kind==K_SPEC)
+                        cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
                 }
-                break;
+                cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
+                cl.smooth_ref=float4(0); // New normal after a subsurface exit.
+                cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
+            }else{
+                surface_prob=1.f-prob;lit_entry=true;
+                tp/=max(1.f-prob,1.e-8f);
             }
         }
         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
