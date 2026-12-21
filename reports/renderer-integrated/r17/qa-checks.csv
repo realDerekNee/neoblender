@@ -1,0 +1,39 @@
+name,sha256,marked,rust,python,error
+bvh-timing,9438bf151a20dcef545248ef2e2466b9f589c6910a2d8d7c2ac88bc0bb12b2fe,True,"[1, 0, 0, 456]","[0, 0]",
+clear-0,7ff9559772d25bc4957d3d0e10e3019ef029e90daddb14bdab3e92488ed3bbbb,True,"[1, 0, 0, 456]","[0, 0]",
+clear-1,4b0466ca07547b81b90ad0734a5976b5005b9147b49a0b23d2b4cdec13e40cd0,True,"[1, 0, 0, 456]","[0, 0]",
+cli-roundtrip,5aae466e02007bf5347ecb0fbd5a5f01adb798a9400392b24efc2c9b526ff333,True,[],"[0, 0]",
+core-animation,db4d0296ba85ef0cb1632d1646ebd69fe9231ba235b7d4aced1ec75aaaa10365,False,"[0, 1, 0, 456]","[0, 0]",history frame 4 direct=true 51.7859062129188 dB
+crop-aux,4106e97d2dd6680d7b010c62603234fcd0eb5e6034b569065a8d76014fe919b1,False,"[0, 1, 0, 456]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
+crop-base,857ce5bb5abcfe6e0cee9141de30a5fca9031c32b9d3b03d00c3f48658edd92d,False,"[0, 1, 0, 447]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
+crop-cpucheck,b4a6e0a1cd49e588c58557875609512ef70ec6e8f35c703c7bbbce61a66a6c91,True,"[1, 0, 0, 456]","[0, 0]",
+crop-directional,a816d10857ede80a14dcb8bc54a4a07afb24a594217332bd2d560fbc87bbfdd5,False,"[0, 1, 0, 448]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
+crop-emit,9da7ecee279cf1e0ba97ff3a1bb27cd5d5744ddd6443e1678e7d4bb5bb79fc96,False,"[0, 1, 0, 449]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
+crop-transmission,2ccbcc633d17ba56d07420cd25f3f003e99ed891969f55f3bbe26d4fd6be34a0,False,"[0, 1, 0, 447]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
+fog-strict,e7ca30edff8dad044790cc925b0497f5a701d772c9e5cd82903c1c1b660ca880,True,"[1, 0, 0, 456]","[0, 0]",
+history-base,e35f2442118d8ab658363836ff3cce6ae0576573a6c95481c7266eb1ca73ee99,False,"[0, 1, 0, 447]","[0, 0]",motion frame 9 direct=false 50.82372256192711 dB
+history-cpucheck,90e7a96684e10cddabf67fc39747b0d59b05a03db881dd3407d3ea38e56763fa,True,"[1, 0, 0, 456]","[0, 0]",
+history-directional,6bc764037586e5ef5918a954d26df16a053e5752215c0915b316681caad9dcad,False,"[0, 1, 0, 448]","[0, 0]",motion frame 10 direct=true 51.59360686150738 dB
+history-emit,9367007a70cd0e3da70ed939d8db7bc18346015579be87fb7063096e9b9f7ee7,True,"[1, 0, 0, 449]","[0, 0]",
+history-transmission,d80367eee622d46572fa082de1e5b7316fad2860ad2105f21d29ea9796e98d08,False,"[0, 1, 0, 447]","[0, 0]",history frame 2 direct=false 51.90742708785611 dB
+huge-native-host,2297801b3364e14a147302b0208399785f17695a67f3b74761936b5c068d3a6e,False,[],"[117, 0]",
+huge-native,a3ea1e3c3d5a42675b5254d26b7a15ee235171d2b489336c80f9930afa525579,False,[],"[117, 0]",ERROR: test_denoised_plane_preserves_noisy_alpha_and_camera (test_shared_film.SharedFilmTests.test_denoised_plane_preserves_noisy_ / ERROR: test_extended_live_slot (test_shared_film.SharedFilmTests.test_extended_live_slot) / ERROR: test_mapped_frames_survive_child_exit (test_shared_film.SharedFilmTests.test_mapped_frames_survive_child_exit)
+metal-correctness,02bb41a2b0f576d7c66b45aebc39af8e44815b5f905ab5350c25e4fb098fbfb7,True,"[30, 0, 0, 427]","[0, 0]",
+no-run,62a5521bc9641321620aa4e8709418a82c20baa75d7d464ac5d67835efad6d37,False,[],"[0, 0]",
+python-final,ef00e9e4d4408dde1f7387bcbc132a01cf2cb2d957f4209f3ebdf23cf362201c,False,[],"[453, 1]",FAIL: test_curve_and_fog_features_have_independent_storage (test_integration.Integration.test_curve_and_fog_features_have_indepen
+python-recheck,1a36d68caab5cd25eb40ed3beda7c8b59901fe49a3804e8608b919cd512617f1,True,[],"[453, 1]",
+render-cpucheck,47efb285de73bd53c9c7be6475b91c638371df1ce6c6f724a90b73c0343a3b80,True,"[405, 0, 52, 0]","[0, 0]",
+switch-0,6c8b8adb7fbe1c84c1ba1fadad828e297bc427c5ceab777b50b29d08513bdd33,True,"[1, 0, 0, 456]","[0, 0]",
+switch-1,886ec3569444eb78015060dfcfce4b3ee3165a58a749e9020ec0743accbb52da,True,"[1, 0, 0, 456]","[0, 0]",
+switch-2,9d34dfa5f3bb1f7e23e27dbf7d1c5545bd65b152fd4631182dd9636b5d1106a6,True,"[1, 0, 0, 456]","[0, 0]",
+terminal-strict-0,ba8f98c8c5db5c761f261dc0953d7e66045d695eaedc503d676bb22b1ae3fb12,True,"[1, 0, 0, 456]","[0, 0]",
+terminal-strict-1,74d731f96b2cae9a18e2a4922becbb01c74ad0c183eeeac01340eab2f59058c4,True,"[1, 0, 0, 456]","[0, 0]",
+test_camera_clip,f5eeb88c28a2332179f563ba8a6fc49f745a93718fe611da78ee89c671cd9941,True,[],"[0, 0]",
+test_editable_booleans,14ffcbf73cf224247f33dd9a2b0a5402049aaad0fe311e5391c6e33948742b47,True,[],"[0, 0]",
+vol-probe,83332f573ed6b87a217bc57ee967a380965227244c1bcf6c8986cf1a965cb1d3,True,"[1, 0, 0, 456]","[0, 0]",
+volume-window,21fdf6fabfaa2eb890eec15f80fd92bc62c75cb2c95b1d18482757ccd690200e,True,"[1, 0, 0, 456]","[0, 0]",
+wasm-timing,350679b90b19564c6714739cd73c4a3bc652aec4e59f887a4a7b6d91d9851c59,True,"[1, 0, 0, 4]","[0, 0]",
+window-fusion,97487782b44a126f5532bcee167d2442b58802f64bc43cd8c61b1acc526a7fd1,False,"[0, 1, 0, 456]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
+window-scene,21f0b5fc07b7996760bc8b8522eff98d860a90db1052abf9fb0b7adf2e5b415c,True,"[1, 0, 0, 456]","[0, 0]",
+window-strict,9a43cf5dde16398d9126a1eccd765cf154172769fb3f5cc674a2dec8f6e1bdc6,True,"[1, 0, 0, 456]","[0, 0]",
+workspace,1515102d6d83a2112593f0a7daa3a70189e4e4814dbd16d9e49ac82c718467b8,False,"[749, 1, 54, 0]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
