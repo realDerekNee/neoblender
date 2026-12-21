@@ -1041,7 +1041,20 @@ fn render_inner<'scope>(
     let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
     let mut timestamps = Vec::new();
     let mut frame_updates = Vec::new();
+    // Optional lockstep benchmark. The compositor owns the wall clock,
+    // starts each frame and waits for its fully published film before reading it.
+    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
+    if live {
+        println!("READY");
+    }
     for i in 0..runs {
+        if live {
+            let mut command = String::new();
+            std::io::stdin().read_line(&mut command).map_err(|e| e.to_string())?;
+            if command.trim() != format!("FRAME {i}") {
+                return Err("out of order live film request".into());
+            }
+        }
         let begin = Instant::now();
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
@@ -1332,6 +1345,9 @@ fn render_inner<'scope>(
                 .map_err(|e| e.to_string())?;
         }
         handoff.push(write_start.elapsed().as_secs_f64() * 1e3);
+        if live {
+            println!("FILM {i}");
+        }
     }
     let diagnostic = if let Some((bank, _, _)) = replay {
         let mut available = vec![];

@@ -7,7 +7,7 @@
 
 int nb_unpack_film(const simd_float4 *src, size_t w, size_t h, float samples,
                    simd_float4 *combined, simd_float4 *emission, simd_float4 *ao) {
-    if (!src || !combined || !w || !h || samples < 1 || (!!ao != !!emission)) return -1;
+    if (!src || (!combined && !emission && !ao) || !w || !h || !(samples >= 1)) return -1;
     enum { parts = 8 };
     int state[parts] = {0};
     int *statuses = state;
@@ -26,11 +26,9 @@ int nb_unpack_film(const simd_float4 *src, size_t w, size_t h, float samples,
                                    (((simd_uint4)c & exp) == exp));
                 simd_float4 rgba = a / samples;
                 largest = simd_max(largest, rgba);
-                combined[out+x] = rgba;
-                if (emission) {
-                    emission[out+x] = b / samples;
-                    ao[out+x] = c / samples;
-                }
+                if (combined) combined[out+x] = rgba;
+                if (emission) emission[out+x] = b / samples;
+                if (ao) ao[out+x] = c / samples;
             }
         }
         statuses[i] = simd_reduce_max(bad) ? -1 : (simd_reduce_max(largest.xyz) > 0.f);

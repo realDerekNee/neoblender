@@ -116,6 +116,10 @@ constant = {}
 if requested == "project" and os.getenv("NB_STATIC_MASK", "1") == "1":
     constant = prepare(bpy, sc, tree, out)
 
+from live_film import LiveFilm
+if job.get("live") and (single is not None or "film_fd" in job):
+    raise ValueError("live post requires a regular, resident frame clock")
+live = LiveFilm(job) if job.get("live") else None
 rows = []
 for i in range(job["count"]):
     t = time.perf_counter()
@@ -134,7 +138,7 @@ for i in range(job["count"]):
     handle = (
         shared_film.reader(job["film_fd"], w, h, job["count"], i)
         if "film_fd" in job
-        else open_film(Path(job["source"]) / f"{i}.film", w, h)
+        else open_film(live.frame(i) if live else Path(job["source"]) / f"{i}.film", w, h)
     )
     with handle as source:
         loaded = time.perf_counter()
@@ -193,6 +197,7 @@ print(
     json.dumps(
         {
             "rows": rows,
+            **({"trace": live.finish()} if live else {}),
             "constant": constant,
             **({"first_ms": (done - single) * 1000} if single is not None else {}),
             **(
