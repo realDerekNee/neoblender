@@ -346,6 +346,15 @@ impl Shadows {
                 }
             }
         }
+        // A traversal-order query cannot assign the transparent depth
+        // of an individual crossing. Keep this case on ordered hits.
+        if ops
+            .iter()
+            .zip(&live)
+            .any(|(op, live)| *live && op[0] == "path" && op[1] == 12)
+        {
+            return None;
+        }
         // Flags 2 (shadow) and 36 (diffuse reflection) differ in bits 1,
         // 2 and 5. Ignore unrelated camera tests and dead graph branches.
         let ray_dependent = ops
@@ -610,7 +619,9 @@ fn render_inner<'scope>(
         return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
     }
     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
-    let debug = format!(
+    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
+            let combined_only = live && !ao_pass;
+            let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
         u8::from(spec.environment.is_some()),
         u8::from(extended_film)
@@ -1142,7 +1153,6 @@ fn render_inner<'scope>(
     } else {
         None
     };
-    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
     let mapped = shared::frames(
         d,
         "NB_FILM_FD",
@@ -1648,6 +1658,7 @@ fn render_inner<'scope>(
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
     report["film_ao"] = json!(ao_pass);
     report["wave_bands"] = json!(bands);
+    report["combined_only"] = json!(combined_only);
     report["submission_ms"] = json!(submission_ms);
     if clean.is_some() {
         report["denoise_ao"] = json!(clean_ao.is_some());
@@ -1695,8 +1706,7 @@ mod tests {
                 let rows = wave_rows(w, h, lanes, expensive);
                 let budget = if expensive { 1 << 18 } else { 1 << 20 };
                 assert!(rows * w * lanes <= budget);
-                let covered = (0..h.div_ceil(rows))
-                    .flat_map(|band| band * rows..((band + 1) * rows).min(h));
+                let covered = (0..h.div_ceil(rows)).flat_map(|band| band * rows..((band + 1) * rows).min(h));
                 assert!(covered.eq(0..h));
             }
         }

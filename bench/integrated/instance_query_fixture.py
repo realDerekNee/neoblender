@@ -166,8 +166,44 @@ def create_mixed(folder):
         save(name)
 
 
+def create_shadow_budget(folder):
+    """The receiver sees one camera crossing and two more on the path to the sun."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.render.resolution_x, scene.render.resolution_y = 320, 180
+    scene.render.resolution_percentage = 100
+    scene.cycles.max_bounces = 3
+    scene.world = bpy.data.worlds.new("Black")
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 0.0
+    bpy.ops.object.camera_add(location=(0, 0, 5))
+    scene.camera = bpy.context.object
+    bpy.ops.object.light_add(type="SUN", location=(0, 0, 4))
+    bpy.context.object.data.energy = 3
+    bpy.ops.mesh.primitive_plane_add(size=20)
+    base = bpy.data.materials.new("Receiver")
+    base.use_nodes = True
+    bpy.context.object.data.materials.append(base)
+    veil = bpy.data.materials.new("Clear")
+    veil.use_nodes = True
+    tree = veil.node_tree
+    tr = tree.nodes.new("ShaderNodeBsdfTransparent")
+    tree.links.new(tr.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
+    for z in (1, 2):
+        bpy.ops.mesh.primitive_plane_add(size=20, location=(0, 0, z))
+        bpy.context.object.visible_camera = z == 2
+        bpy.context.object.data.materials.append(veil)
+    for cap in (2, 3):
+        scene.cycles.transparent_max_bounces = cap
+        dest = folder / f"budget{cap}.blend"
+        if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
+            raise RuntimeError(str(dest))
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[-1]).resolve()
     create(path)
     create_alpha(path)
     create_mixed(path)
+    create_shadow_budget(path)
