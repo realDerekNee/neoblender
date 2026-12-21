@@ -41,7 +41,7 @@ def install(engine):
         def mesh_with_defaults(obj, mesh):
             if len(obj.material_slots) and all(slot.material for slot in obj.material_slots):
                 return mesh_object(obj, mesh)
-            proxy = SimpleNamespace(name=obj.name, pass_index=obj.pass_index, color=obj.color,
+            proxy = SimpleNamespace(name=obj.name, original=obj.original, pass_index=obj.pass_index, color=obj.color,
                                     material_slots=Slots(obj.material_slots))
             return mesh_object(proxy, mesh)
 

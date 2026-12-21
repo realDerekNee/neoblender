@@ -408,6 +408,9 @@ struct NodePoint {
     float3x3 normalToWorld;
     device const float4 *channels;
     uint channelStride;
+#if NB_GENERATED_SHIFT
+    float4 restStep;
+#endif
 #endif
     NodeRay ray;
     float3 view;
@@ -856,7 +859,15 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             float4 value=q.strandColor;
             if(q.channelStride!=0u){
                 device const float4 *buf=q.channels+(mode/8u)*q.channelStride;
-                value=buf[q.attributes.x]*q.bary.x+buf[q.attributes.y]*q.bary.y+buf[q.attributes.z]*q.bary.z;
+                float3 weights=q.bary;
+#if NB_GENERATED_SHIFT
+                if(mode%8u==5u||mode%8u==6u){
+                    float2 d=mode%8u==5u?q.restStep.xy:q.restStep.zw;
+                    weights+=float3(-d.x-d.y,d);
+                    mode=0u;
+                }
+#endif
+                value=buf[q.attributes.x]*weights.x+buf[q.attributes.y]*weights.y+buf[q.attributes.z]*weights.z;
             }
             uint field=mode%8u;
             val=field==3u?float3(value.w):field>=2u?float3(avg3(value.xyz)):value.xyz;

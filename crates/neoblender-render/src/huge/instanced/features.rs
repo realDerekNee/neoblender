@@ -9,6 +9,7 @@ pub(super) struct Features {
     pub(super) emitter: bool,
     pub(super) queries: bool,
     pub(super) mixed: bool,
+    pub(super) generated_shift: bool,
     pub(super) lobes: usize,
 }
 
@@ -21,6 +22,9 @@ impl Features {
             return;
         }
         let ops = graph["ops"].as_array().unwrap();
+        self.generated_shift |= ops
+            .iter()
+            .any(|op| op[0] == "channel_data" && op[1].as_u64().is_some_and(|mode| matches!(mode % 8, 5 | 6)));
         self.queries |= ops.iter().any(|op| op[0] == "occlusion");
         let literal = |i: &Value| -> Option<f32> {
             let op = &ops[i.as_u64()? as usize];
