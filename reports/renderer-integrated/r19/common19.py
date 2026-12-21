@@ -7,6 +7,8 @@ w=root/'.integrate/rr19'
 sys.path.insert(0,str(v))
 sys.path.insert(0,str(w))
 import lane19 as l
+from fresh_timing19 import guard
+guard(l)
 stages={z['name']:z['tree'] for f in ('stages.csv',) if (r/f).exists() for z in csv.DictReader((r/f).open())}
 def bind(name,engine):
     assert name in stages

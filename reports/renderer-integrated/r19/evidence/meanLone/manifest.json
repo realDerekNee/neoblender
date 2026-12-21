@@ -1,0 +1,38 @@
+{
+  "label": "meanLone",
+  "task": "linear_cross19",
+  "owner": "18580",
+  "rc": 0,
+  "files": [
+    [
+      "convert/request.json",
+      2132,
+      "efe0eca26c198945dd8d68131aa887fb502d06c4a379f5e3352950cc1ac602e9"
+    ],
+    [
+      "convert/run.log",
+      631,
+      "7d8a67e5237565299272fcb00e471644d18c81b0148943f85e1460f9db0fd848"
+    ],
+    [
+      "display.json",
+      382,
+      "68fc8c0c338156486ab5ef34bc578a695270c9e433a8eedff97b38dc4d02ceec"
+    ],
+    [
+      "idle.json",
+      2691,
+      "2829128a00bbb874dd325bc1f4cacf00bfc028e435ac1484463d49f56930ec56"
+    ],
+    [
+      "mean.check.png",
+      1688750,
+      "0091879316d37720b68ec5d5cdbb5e15c2321bd2f916281378b4261962ae83d6"
+    ],
+    [
+      "mean.png",
+      1601154,
+      "481bc1ed0b5797b650f49653bf93779a71884089d40793da36ce5f72a373f2c9"
+    ]
+  ]
+}

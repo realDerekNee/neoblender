@@ -12,4 +12,4 @@ junk,junkC,80988,1c1f9b580dd9c610f61085f1f0be0b73036fe41b,3003.334103967063,3117
 lone-monk,loneC,82284,1c1f9b580dd9c610f61085f1f0be0b73036fe41b,3536.0569789772853,2608.0509789753705,928.0060000019148,2,6.605688953368302,6.901880937475909,0.3763142432913188,0.07092449841219846,0.6500019967557351,0.08540311203653046,True,False,True,,Regional display gate failed,dev,unscored,,,
 barcelona-pavilion,barcaC,83918,1c1f9b580dd9c610f61085f1f0be0b73036fe41b,3412.5288540963084,3177.1942920750007,235.33456202130765,2,7.489967457609323,18.775210608293037,0.30062731387914243,3.9374219498641083,0.6819895027369894,5.5942607204680055,False,True,True,,Failed shared linear comparison,dev,unscored,,,
 racing-car,raceC,84855,1c1f9b580dd9c610f61085f1f0be0b73036fe41b,,,,,,,,,,,,False,False,,"GPU Hang during second seed, discard both.",dev,unscored,,,
-scanlands,scan73,62830,,,,,,,,,,,,,False,False,,Reference and baseline recovered. Dynamic Neo measurements only.,dev,unscored,,,
+scanlands,scanSafe,14059,,,,,,,,,,,,,False,False,,384px reference complete. Cycles 32 failed on frame 3. No paired measurement.,dev,unscored,,,

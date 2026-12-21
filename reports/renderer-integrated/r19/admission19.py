@@ -28,5 +28,6 @@ with (r/'admission.csv').open('w') as f:
         else:
             assert row['code_patch_id']=='-' and c in ('90037585','cb02d557','7bf87cd3')
             out.writerow([row['branch'],c,'-','n/a','no','Reports or probes outside bench and crates'])
+    out.writerow(['explore/lagging-speed','e07d71f8','exactOff','no','no','Post-snapshot isolated tests only. Both cache prefixes must be disabled in paired runs.'])
     for name,why in [('visibleSerial','Restore per-object hidden ray mask in incremental BVH. Isolated verification only.'),('loose','Spring non-wave cost isolation only'),('density','Flat lamp MIS on new shader'),('sensor','Single-slot capture for temporal checks'),('probe','Unmodified film diagnostic'),('checked','Density-corrected film diagnostic'),('guideFast','Device hang waiting for FILM 1, rejected'),('tailProbe','Same-input filter only, no subsequent tracing. Never score as a frame.')]:
         out.writerow(['integrated','-',name,'no','no',why])

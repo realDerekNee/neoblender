@@ -1,0 +1,38 @@
+{
+  "label": "meanBarca",
+  "task": "linear_cross19",
+  "owner": "18814",
+  "rc": 0,
+  "files": [
+    [
+      "convert/request.json",
+      2170,
+      "874afe0e0064c46c39525d40db558b32ae8be0b35a02bfac7e2fbf22874360b8"
+    ],
+    [
+      "convert/run.log",
+      631,
+      "c5a1f9c4e31d69615cd6cc75b3262a06da882d1ac10406179873e21c9f62e4da"
+    ],
+    [
+      "display.json",
+      385,
+      "955c218183f5df8dfd5db0b8ac68796818c84f61759df333b96b01f996ab923c"
+    ],
+    [
+      "idle.json",
+      2688,
+      "1c2537342549e21883b712842916f24378294e975f0d2e0119b538b88605d91e"
+    ],
+    [
+      "mean.check.png",
+      3456187,
+      "aad8bf8f31ff06f94c6b0ea879fd55f96dc2bef6dcb8ea87b8559dbf043b8166"
+    ],
+    [
+      "mean.png",
+      3301726,
+      "53fe9502ccff6bbb72b58098f7b83590fde4bd56dcbe8ed88bba19dbe453df1f"
+    ]
+  ]
+}

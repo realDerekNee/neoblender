@@ -13,7 +13,7 @@ if out.resolve()!=r:
         if path.parts[0]=='evidence':
             if not (r/'evidence'/path.parts[1]/'manifest.json').exists():continue
             if f.name in ('inputs.json','data.jsonl','settings.json','native.json','programs.json'):continue
-            if f.suffix in ('.txt','.jsonl','.log') and path.as_posix() not in ('evidence/allC/qa/workspace.log','evidence/testVis/qa/workspace.log'):continue
+            if f.suffix in ('.txt','.jsonl','.log') and path.as_posix() not in ('evidence/allC/qa/workspace.log','evidence/testVis/qa/workspace.log','evidence/testFresh/qa/guide-proof.log'):continue
         if f.stat().st_size>(6000000 if plot else 900000):continue
         dst=out/path
         assert out.resolve() in dst.resolve().parents

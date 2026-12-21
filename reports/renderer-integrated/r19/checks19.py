@@ -1,7 +1,7 @@
 from common19 import *
 import subprocess as sp,re,tempfile,atexit
 label,_,tag,part=sys.argv[1:]
-assert part in ('cargo','drain','python','supplement')
+assert part in ('cargo','drain','python','supplement','exact')
 top=start(label)
 (top/'qa').mkdir()
 cargo_dir=w/'cargo'
@@ -89,6 +89,14 @@ def test(label,cmd,sec):
     return text,rc
 base=['cargo','test','--release','--locked','--offline','--features','neoblender-render/huge-scenes,neoblender-render/bench-linear','-j3']
 
+if part=='exact':
+    assert tag=='exactOff' and os.environ['NB_STILL_EXACT_GUIDES']==os.environ['HB_STILL_EXACT_GUIDES']=='0'
+    # The unit test injects retain=true/false locally. Neither invocation is a pairing against Cycles.
+    text,rc=test('guide-proof',base+['-p','neoblender-render','--lib','exact_still_','--','--include-ignored','--test-threads=1'],140)
+    assert rc==0 and '2 passed; 0 failed' in text and 'exact_still_guide_limits ... ok' in text
+    assert 'exact_still_metal_prefilters_match_fresh_filters_after_edits ... ok' in text
+    l.write(dict(stage=tag,owner=l.owner,tree=stages[tag],test_count=2,report_timing=False,log=l.digest(top/'qa/guide-proof.log')),top/'unit.json')
+    raise SystemExit()
 if part=='cargo':
     whole,status=test('workspace',base+['--workspace','--no-fail-fast','--','--test-threads=1','--skip','tests::gpu_matches_cpu_batched_animation'],440)
     assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in whole

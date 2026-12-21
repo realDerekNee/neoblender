@@ -1,0 +1,75 @@
+{
+  "tree": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "physical": [
+    {
+      "hardware": "cpuC",
+      "role": "physics",
+      "checks": "common",
+      "n": 45,
+      "sha256": "02ccbc6e5a958361ff0fb46a61b94e4084d039dff32f36a0f0cf7a8c9bf58571"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "physics",
+      "checks": "needle",
+      "n": 6,
+      "sha256": "844ec650c33f869eab04ee6c47597d961e8fcf248f1a8fd7ba3273a4f5edb557"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "product",
+      "checks": "common",
+      "n": 45,
+      "sha256": "12d82bee9c6ea9ccd70312bfe93b3eaf23b88690a3a97aea1b8799b53d2a32af"
+    },
+    {
+      "hardware": "cpuC",
+      "role": "product",
+      "checks": "needle",
+      "n": 6,
+      "sha256": "40c673ed6070de203a0e75e9f8326e29a9b6cd09b43540d201023c9367b70185"
+    },
+    {
+      "hardware": "metalC",
+      "role": "physics",
+      "checks": "common",
+      "n": 45,
+      "sha256": "0fc50dea8e61a4df7cf124015a8ba46495a9ed0acc536a2c6a820166e7a82512"
+    },
+    {
+      "hardware": "metalC",
+      "role": "physics",
+      "checks": "needle",
+      "n": 6,
+      "sha256": "c1f778ac43bba9dfb7b83cec94a1160bb29928ec02d7f1c4e9364d9ad3c72d69"
+    },
+    {
+      "hardware": "metalC",
+      "role": "product",
+      "checks": "common",
+      "n": 45,
+      "sha256": "fc78be4611263bc48d7ebf150df564f8334784ac48698f7e1a7f25976b8c3cd4"
+    },
+    {
+      "hardware": "metalC",
+      "role": "product",
+      "checks": "needle",
+      "n": 6,
+      "sha256": "4c3f9c30d248c1d2ebea6b9562de475328ae9aec65bb8bd7eba0035f2d32a37a"
+    }
+  ],
+  "ancestry": 39,
+  "tickets": 49,
+  "eligible": 3,
+  "internal": 3,
+  "faster": 2,
+  "geomean": null,
+  "worst_ratio": null,
+  "promoted": 0,
+  "failed_tickets": 12,
+  "max_hold": 331,
+  "wait_s": 9,
+  "held_s": 4711,
+  "buffers": 333,
+  "released_bytes": 6556281230
+}

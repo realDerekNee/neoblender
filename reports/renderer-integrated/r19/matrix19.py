@@ -17,7 +17,7 @@ paired=keyed('paired.csv','scene')
 keys=['phone','perfume','speaker','classroom','monster','volume','water','movie','spring','junk','lone-monk','barcelona-pavilion','racing-car','scanlands']
 blocked={'perfume':('perfumeInst','No safe 720p product run. Instance figures are diagnostic only.'),
          'movie':('serialC','Separate capture build. See temporal report.'),
-         'scanlands':('scan73','Reference and baseline recovered. Dynamic Neo measurements only.'),
+         'scanlands':('scanSafe','384px reference complete. Cycles 32 failed on frame 3. No paired measurement.'),
          'racing-car':('raceC','GPU Hang during second seed, discard both.')}
 from detail_gate19 import verified,subjects
 regions=verified()

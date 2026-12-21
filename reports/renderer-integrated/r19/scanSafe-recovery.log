@@ -1,0 +1,6 @@
+Timestamp               Ty Process[PID:TID]
+2026-12-21 07:02:37.987 E  Blender[14159:2ef76c6] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-21 07:02:37.987 E  WindowServer[671:2ef7a06] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-21 07:02:37.987 E  WindowServer[671:2ef7a06] [com.apple.coreanimation:Metal] MTLCommandBuffer 0x780c85f100, protection 0x0, label (null), error = Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-21 07:02:37.987 E  WindowServer[671:2ef7a06] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)
+2026-12-21 07:02:37.987 E  WindowServer[671:2ef7a06] [com.apple.coreanimation:Metal] MTLCommandBuffer 0x780e84fb80, protection 0x0, label (null), error = Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)

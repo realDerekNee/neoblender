@@ -72,6 +72,24 @@ def evaluate(n,key,label=None,variant=None,frame=2,role='main'):
         post=f'post{i}/{frame}.png'
         if png in hashes:paths[2]=validated(png)
         if post in hashes:paths[3]=validated(post)
+        if label=='scanBanded':
+            # Successful untimed controls. No time, score, or failed-frame PNG from scanSafe is used.
+            ref_job=root/'evidence/scanRefTiles'
+            sig=read(ref_job/'manifest.json')
+            assert not sig['rc'] and not manifest['rc'] and paths[2] is None
+            for rel,sz,h0 in sig['files']:
+                assert (ref_job/rel).stat().st_size==sz and sha(ref_job/rel)==h0
+            source=read(ref_job/'input.json')
+            q=obj(f'resident-{i}.json')
+            assert source['source']['sha256']==q['source']['sha256'] and q['seed']==seed and q['owner']==ticket
+            status=read(ref_job/'ref/result.json')['result']
+            postdata=obj(f'post{i}/result.json')['result']
+            assert status['version']==postdata['version']=='02f0899d78e3'
+            assert all(postdata[k]==status['transport'][k] for k in ('camera','frame','view','look','exposure','gamma'))
+            assert [(v['spp'],v['seed']) for v in status['rows']]==[(256,233),(256,9941)]
+            assert postdata['rows'][2]['sha']==q['neo_raw']
+            budgets.update(q['budgets'].values())
+            paths[:2]=[ref_job/'ref'/f'256-{v}.png' for v in (233,9941)]
         if ref in hashes:
             a=obj(ref)
             folder=Path(a['path']) if a['cached'] else base/'ref'
@@ -136,7 +154,7 @@ def evaluate(n,key,label=None,variant=None,frame=2,role='main'):
 for n in [18,19]:
     for k in ['raceC','barcaC','loneC']:evaluate(n,k)
 evaluate(18,'scanlands','scanC',role='missing')
-if (root/'evidence/scanSafe/manifest.json').exists():
+if (root/'evidence/scanSafe/manifest.json').exists() and not read(root/'evidence/scanSafe/manifest.json')['rc']:
     evaluate(19,'scanlands','scanSafe',role='protected')
 else:
     evaluate(19,'scanlands','scanBanded',role='missing')

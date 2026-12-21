@@ -1,0 +1,33 @@
+{
+  "label": "scanSafe",
+  "task": "guarded19",
+  "owner": "14059",
+  "rc": 76,
+  "files": [
+    [
+      "continuous.json",
+      44557,
+      "328be2ddffaf95a957fc3c99887df194afad56b327d4d0152041b40430af9151"
+    ],
+    [
+      "cycles1/request.json",
+      1628,
+      "f930fa5c2630bd8fdc963a3a859f0a98a5f9b9e2dc36380bf604ceb0ba8c3f21"
+    ],
+    [
+      "cycles1/run.log",
+      6488,
+      "72aec5528dafb66c482db0a56644c4d2497b704ba9d145408eb39b494a516d80"
+    ],
+    [
+      "idle.json",
+      2691,
+      "48b5a0365453507de5529f3798a02a445c8453018399e9709c381ab440b2ce3a"
+    ],
+    [
+      "input.json",
+      1904,
+      "3f41f5758fdf549f9b406970af5d770145056ad885f9c67c18cb39a3595dbc7b"
+    ]
+  ]
+}

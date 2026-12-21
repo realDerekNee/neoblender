@@ -34,3 +34,8 @@
 - 视频票 5887 在 06:45:32 采集 256 样本参考时遭遇 [WindowServer 671 挂起](seq008-recovery.log)，Blender 收到 Discarded。该段和后续未完成帧一并排除。没有复跑该组合。
 - 动画可见性修补的 [Rust 回归](evidence/testVis/qa/workspace.log)为 773 通过，0 失败，56 忽略，1 个双槽故障用例仍禁跑。新增两项通过。
 - 分块保护的方块预检 10576 在末端因预期 800 × 450 而失败。原入口强制按 1080 高度渲染，实际输出 1920 × 1080。修正测试前提，票 10781 双种子 1080p 通过，保留 [逐次读取的分块尺寸](evidence/tile1080/batch/native-tiles.json)。
+- [Scanlands 分块参考](evidence/scanRefTiles/ref/native-tiles.json)两张完成。票 14059 在首颗 Cycles 32 的第三帧遇到 [07:02:37 WindowServer 671 挂起](scanSafe-recovery.log)，不再重排。
+- 票 15682 在影片中段诊断遇到 [07:06:45 WindowServer 671 挂起](motionAB-recovery.log)。整张 GPU 票作废。保留先于渲染完成的 Blender 变换读取，用于核对 CPU 结构数据。
+- 票 17696 对晚到补丁执行两项[微型测试](evidence/testFresh/qa/guide-proof.log)，不计时。票 18580 与 18814 分别打开已有的两个开发工程，只用 Blender 转换已存在线性参考，没有调用渲染器。
+
+本轮 49 张登记，12 张作废，包含 8 次设备恢复。系统记录 5 次触发进程是 WindowServer，3 次是实例渲染进程。前者包括 Scanlands 原始两次、受保护基线一次和两段动画。后者包括 Scanlands 旧提交、Racing car 和 Junk Shop 滤波实验。没有将受影响进程当作故障来源。最后两次 WindowServer 事件后停止长时间 GPU 负载。

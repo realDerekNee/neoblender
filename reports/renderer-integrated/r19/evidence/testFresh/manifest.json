@@ -1,0 +1,23 @@
+{
+  "label": "testFresh",
+  "task": "checks19",
+  "owner": "17696",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "8d56d74288ef83e7db9841f9c74c26666a0febbeee4536f1b204aa9472d2651b"
+    ],
+    [
+      "qa/guide-proof.log",
+      949,
+      "ebd84907558bfa917e8589861cfe0dffdc472d4ac7179dd6b48a6cbd0ec2a8aa"
+    ],
+    [
+      "unit.json",
+      222,
+      "ae61d45504320c700b3282586b3f866b8e2ea611d56f0d4f9e7d4c974545e3b1"
+    ]
+  ]
+}

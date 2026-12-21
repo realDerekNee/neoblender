@@ -1,0 +1,48 @@
+{
+  "label": "scanRefTiles",
+  "task": "guarded19",
+  "owner": "11292",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2690,
+      "644efa3a0a4cca72e913a090062b2720a452f5e59ba1d8d3bdc190348ec540ec"
+    ],
+    [
+      "input.json",
+      1904,
+      "0e9d59f73865562d10e508b6862a5b40d94e03b2c37344c1081c3f50148c152d"
+    ],
+    [
+      "ref/256-233.png",
+      5924975,
+      "92af218de090854154a08e7aa16eece728b35cd53f0aa1d65f57001d44992545"
+    ],
+    [
+      "ref/256-9941.png",
+      5926480,
+      "9af3bd144e949b1f50325f1a4bb6570f618cfb2c0b107f582b9c41e3c05c9143"
+    ],
+    [
+      "ref/native-tiles.json",
+      513,
+      "9eb17c4da364731fcc04d810b9fc344cf861d02e565995ab0c77e77a2b44c6f0"
+    ],
+    [
+      "ref/request.json",
+      1638,
+      "84078e857ce12192ab6a9f7aca21631ec09b04f73507618c4bc390a79765fc8e"
+    ],
+    [
+      "ref/result.json",
+      7722,
+      "111edeb31ca344d5832e6063c222435ef54cad0bda8b3154b5feaed470c96e72"
+    ],
+    [
+      "ref/run.log",
+      6401,
+      "9336463c58d4aff1bfc16d6ce3e10c423e512614161c2af87dc5ed1b975af4c1"
+    ]
+  ]
+}

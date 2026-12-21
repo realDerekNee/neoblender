@@ -14,7 +14,7 @@ target = report/'evidence'/label
 target.mkdir(exist_ok=False)
 with tempfile.TemporaryDirectory(dir=base,prefix=label+'-') as temp:
     top=Path(temp)
-    env=dict(os.environ,I19_JOBDIR=temp,I19_LABEL=label,TMPDIR=temp)
+    env=dict(os.environ,I19_JOBDIR=temp,I19_LABEL=label,TMPDIR=temp,NB_STILL_EXACT_GUIDES='0',HB_STILL_EXACT_GUIDES='0')
     rc=1
     try:
         from idle19 import inspect

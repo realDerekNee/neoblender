@@ -1,0 +1,24 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "3",
+    "--python-exit-code",
+    "2",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r19/linear_display19.py",
+    "--",
+    "[{\"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/lone-monk/lone-monk_cycles_and_exposure-node_demo.blend\", \"controls\": {\"backend\": \"GPU\", \"rt\": \"ON\", \"devices\": [\"Apple M4 Pro (GPU - 20 cores)\"], \"optimization\": \"FULL\", \"res\": [1440, 1080], \"max_bounces\": 8, \"diffuse_bounces\": 2, \"glossy_bounces\": 2, \"transmission_bounces\": 2, \"transparent_max_bounces\": 8, \"volume_bounces\": 0, \"blur_glossy\": 10.0, \"sample_clamp_direct\": 0.0, \"sample_clamp_indirect\": 0.0, \"pixel_filter_type\": \"BLACKMAN_HARRIS\", \"filter_width\": 1.5, \"use_denoising\": false, \"use_adaptive_sampling\": false, \"use_light_tree\": true, \"caustics_reflective\": false, \"caustics_refractive\": false, \"sampling_pattern\": \"TABULATED_SOBOL\", \"scene\": \"daylight\", \"camera\": \"cam.001\", \"frame\": 4, \"view\": \"Filmic\", \"look\": \"Medium Contrast\", \"exposure\": -2.0, \"gamma\": 1.0, \"compositor\": true, \"layers\": [[\"View Layer\", true, 0]]}, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/meanLone-9eofhpym/mean.png\", \"check\": true, \"sources\": [[\"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/huge/lone-monk/ref/256-233.rgb\", \"1f55e51b334c6e1ded36121545dad69a2af8c41bcc47c026841482d0e7b497d3\"], [\"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/huge/lone-monk/ref/256-9941.rgb\", \"dccdbf88f4f3903dae9a342fe500e6c6ba6dffac4838400ec63ce9407e3ad98b\"]], \"version\": \"02f0899d78e3\"}]"
+  ],
+  "owner": "18580",
+  "head": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

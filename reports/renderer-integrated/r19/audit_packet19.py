@@ -42,8 +42,8 @@ for t in facts['physical']:
 assert len(facts['physical'])==8
 assert not any(s['rc'] or s['skipped'] or s['failures'] for s in load('evidence/qaPass/suites.json'))
 assert sum(s['count'] for s in load('evidence/qaPass/suites.json'))==480
-assert len(table('replay.csv'))==38
-for stage,parent,tree,sha in csv.reader((r/'local.csv').open()):
+assert len(table('replay.csv'))==40
+for stage,parent,patch_tree,sha in csv.reader((r/'local.csv').open()):
     assert sha==digest('series/'+stage+'.patch')
 spring=table('spring.csv')
 assert len(spring)==8 and len({s['ticket'] for s in spring})==1
@@ -67,6 +67,31 @@ for t in rows:
         k=t['label'] if t['scene']!='scanlands' else 'scanlands'
         g=gates[19,k]
         assert t['detail_ok']==g['detail_ok'] and bool(t['speedup'])==(g['eligible']=='True')
+from fresh_timing19 import KEYS
+controls=table('reuse-trees.csv')
+implementation={row['tree']:row for row in controls}
+assert {row['tree'] for row in table('stages.csv')} <= implementation.keys()
+requests=table('reuse-requests.csv')
+assert len(requests)==sum(1 for s in r.glob('evidence/**/request.json'))
+for req in requests:
+    assert digest(req['job'])==req['sha']
+    raw=load(req['job'])
+    assert all(str(raw['flags'].get(k,0))=='0' for k in KEYS)
+    if req['policy']=='unit':
+        assert req['job'].startswith('evidence/tinyC/') and not req['tree']
+        continue
+    assert raw['head']==req['tree']
+    if req['policy']=='explicit_zero':
+        assert all(str(raw['flags'][k])=='0' for k in KEYS)
+    else:
+        assert implementation[req['tree']]['still_opt_in']=='False'
+        assert implementation[req['tree']]['edit_only']=='True'
+assert implementation[tree]['still_opt_in']=='False'
+test=load('evidence/testFresh/unit.json')
+assert not test['report_timing'] and test['test_count']==2 and test['log']==digest('evidence/testFresh/qa/guide-proof.log')
+assert not any(row['tree']==test['tree'] for row in requests)
+assert len(table('pose-deltas.csv'))==181
+assert all(x['changed']=='False' for x in table('linear-display.csv'))
 scores=[]
 for x in rows:
     if not x['speedup']:

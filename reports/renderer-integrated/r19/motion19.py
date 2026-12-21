@@ -51,6 +51,18 @@ for k in ['sensor','visibleSerial']:
         stats=stats,movie=str(movie),sha=l.digest(movie),first=first,stop=stop)
     l.write(md[k],out/f'{k}.json')
     l.log('ab',k,stats['ms'])
+paired=[]
+for i in range(n):
+    def rgb(k):
+        f=out/(k+'-data')/f'sensor-{i:03}.f32'
+        a=np.fromfile(f,'<f4').reshape(shape)
+        assert np.isfinite(a).all() and a.max()>0
+        return a
+    a,b=rgb('sensor'),rgb('visibleSerial')
+    paired.append(dict(frame=first+i,before=hashlib.sha256(a).hexdigest(),after=hashlib.sha256(b).hexdigest(),
+        changed_pixels=int(np.any(a!=b,axis=-1).sum()),mae=float(np.abs(a-b).mean(dtype=np.float64)),
+        mean_before=float(a.mean(dtype=np.float64)),mean_after=float(b.mean(dtype=np.float64))))
+l.write(paired,out/'visibility-difference.json')
 # Cycles independently renders the same range once for both builds. It does not update either candidate.
 env=dict(CYCLES_METAL_SPECIALIZATION_LEVEL=0,CYCLES_METAL_DISABLE_BINARY_ARCHIVES=1)
 for samples in (96,256):
