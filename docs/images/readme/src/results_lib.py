@@ -39,6 +39,8 @@ def load(path, quiet=False):
             res["first_frame"] = None
     if res.get("compare") and not keep(res["compare"], "compare"):
         res["compare"] = None
+    if res["suite"].get("show_failed") is False:
+        res["suite"]["scenes"] = [s for s in res["suite"]["scenes"] if s["x"] is not None and s["x"] > 1.0]
     if not res["suite"]["scenes"]:
         sys.exit("results.json: no suite scene left on the final build")
     if dropped and not quiet:

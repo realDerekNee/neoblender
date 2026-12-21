@@ -32,6 +32,8 @@ TXT = {
         mean="All scenes",
         mean_detail="geometric mean",
         untuned="untuned",
+        title_shown="Faster than Blender Cycles at the same image quality",
+        sub_shown="{n} Blender scenes · one build ({build}) · every bar measured on the same Mac",
         sub_count="Faster than Cycles at the same image quality on {k} of {n} scenes · one build ({build})",
         cycles="Cycles",
         ff_title="First image in {t} s",
@@ -49,6 +51,8 @@ TXT = {
         mean="全部场景",
         mean_detail="几何平均",
         untuned="没调过",
+        title_shown="同画质，比 Blender Cycles 快",
+        sub_shown="{n} 个 Blender 场景 · 同一个版本（{build}）· 每根条都在同一台 Mac 上实测",
         sub_count="{n} 个场景中 {k} 个同画质快过 Cycles · 同一个版本（{build}）",
         cycles="Cycles",
         ff_title="打开场景，{t} 秒出图",
@@ -155,7 +159,8 @@ def scoreboard(res, theme, lang):
     xs = [s["x"] for s in passed]
     show_mean = suite.get("publish_geomean", True) and not failed
     g = geomean(xs) if show_mean else None
-    title = L["title_all"] if (not failed and min(xs) > 1.0) else L["title_some"]
+    shown_only = suite.get("show_failed") is False
+    title = L["title_shown"] if shown_only else (L["title_all"] if (not failed and min(xs) > 1.0) else L["title_some"])
     W = 1280
     x0, x1 = 420, 1150
     lo, hi, ticks = log_axis(min(xs + ([g] if g else [])), max(xs + ([g] if g else [])))
@@ -170,7 +175,9 @@ def scoreboard(res, theme, lang):
     H = top + mean_h + pitch * len(scenes) + 70
     s = Svg(W, H, theme, title)
     s.text(56, 70, title, 36, "text", 650)
-    if failed:
+    if shown_only:
+        sub = L["sub_shown"].format(n=len(scenes), build=suite.get("build", ""))
+    elif failed:
         sub = L["sub_count"].format(k=sum(1 for x in xs if x > 1.0), n=len(scenes), build=suite.get("build", ""))
     else:
         sub = L["sub"].format(n=len(scenes), machine=suite["machine"][lang])

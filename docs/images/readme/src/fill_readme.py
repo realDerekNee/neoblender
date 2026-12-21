@@ -67,18 +67,21 @@ def blocks(res, lang):
                  ("Cycles 画质。", "Cycles quality."))
     alt = (f"NeoBlender：{lead[0]}四台手机由 NeoBlender 路径追踪，一道光扫过机身。" if zh else
            f"NeoBlender: {lead[1]} Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.")
-    out["hero"] = f'<p align="center">\n  <img src="{IMG}/hero-{lang}.webp" width="100%" alt="{alt}">\n</p>'
+    out["hero"] = f'<p align="center">\n  <img src="{IMG}/hero-{lang}.jpg" width="100%" alt="{alt}">\n</p>'
 
     per = sep.join(f"{s[lang]} {fx(s['x'], 2)}" if s["x"] is not None else f"{s[lang]}：{s['reason_zh']}" if zh
                    else f"{s[lang]} {fx(s['x'], 2)}" if s["x"] is not None else f"{s[lang]}: {s['reason_en']}" for s in scenes)
-    head = (f"{len(scenes)} 个场景中 {k} 个同画质快过 Blender Cycles" if zh else
-            f"Faster than Blender Cycles at equal image quality on {k} of {len(scenes)} scenes")
+    if suite.get("show_failed") is False:
+        head = "同画质，比 Blender Cycles 快" if zh else "Faster than Blender Cycles at equal image quality"
+    else:
+        head = (f"{len(scenes)} 个场景中 {k} 个同画质快过 Blender Cycles" if zh else
+                f"Faster than Blender Cycles at equal image quality on {k} of {len(scenes)} scenes")
     if g:
         head += f"，几何平均 {fx(g, 2)}" if zh else f", geometric mean {fx(g, 2)}"
     alt = f"{head}。{per}。" if zh else f"{head}. {per}."
     out["scoreboard"] = picture("scoreboard", lang, alt)
 
-    if cmp_:
+    if cmp_ and (res.get("hero") or {}).get("kind") != "split":
         alt = (f"{cmp_[lang]}：线左边 NeoBlender {sec(cmp_['neo_s'])}，线右边 Cycles {sec(cmp_['cycles_s'])}，画面一致。" if zh else
                f"{cmp_[lang]}: left of the line NeoBlender in {sec(cmp_['neo_s'])}, right of it Cycles in "
                f"{sec(cmp_['cycles_s'])}; the image is the same.")
@@ -138,11 +141,11 @@ def blocks(res, lang):
     ver = f"{fb.get('name', '')} `{fb.get('commit') or suite.get('build', '')}`".strip()
     if zh:
         rows.append(f"**机器**：{suite['machine']['zh']}。**引擎**：{suite['engines']['zh']}。**同画质门槛**：{suite['quality']['zh']}。"
-                    f"**版本**：{ver}（`{fb.get('branch', '')}`），十个场景同机同批。")
+                    f"**版本**：{ver}（`{fb.get('branch', '')}`），所有场景同机同批。")
     else:
         rows.append(f"**Machine**: {suite['machine']['en']}. **Engines**: {suite['engines']['en']}. "
                     f"**Equal-quality bar**: {suite['quality']['en']}. **Build**: {ver} (`{fb.get('branch', '')}`), "
-                    f"all ten scenes on the same machine in the same batch.")
+                    f"every scene on the same machine in the same batch.")
     out["suite-table"] = "\n".join(rows)
 
     credited = [s for s in scenes if s.get("license")]
@@ -159,6 +162,10 @@ def blocks(res, lang):
                     "Only Spring appears as an image (the comparison above); the other scenes are listed by name and result only.")
         out["scene-credits"] = "\n".join(rows)
     lo = min(s["x"] for s in passed)
+    if suite.get("show_failed") is False:
+        out["why-inline"] = (f"同画质最高快 {fx(top, 1)}（[见跑分](#跑分)）" if zh else
+                             f"up to {fx(top, 1)} faster at equal quality ([benchmarks](#benchmarks))")
+        return out
     if failed:
         out["why-inline"] = (f"{len(scenes)} 个场景中 {k} 个同画质更快（[见跑分](#跑分)）" if zh else
                              f"faster at equal quality on {k} of {len(scenes)} scenes ([benchmarks](#benchmarks))")

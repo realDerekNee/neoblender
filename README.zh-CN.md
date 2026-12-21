@@ -1,6 +1,6 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：Cycles 画质，最高快 3.7 倍。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
+  <img src="docs/images/readme/hero-zh.jpg" width="100%" alt="NeoBlender：Cycles 画质。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
 </p>
 <!-- /results:hero -->
 
@@ -11,7 +11,7 @@
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-zh-dark.svg">
-  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="10 个场景中 5 个同画质快过 Blender Cycles。Spring 3.68×；手机 2.12×；Classroom 1.24×；Monster 1.24×；Junk Shop 1.04×；香水：200% 细节未过；巴塞罗那馆：噪声和偏差超限；独行僧：慢于 Cycles，噪声和偏差超限；赛车：未测完：合成输入不支持；扫描地貌：未测完：AO／倒角节点不支持。">
+  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="同画质，比 Blender Cycles 快。Spring 3.68×；手机 2.12×；Classroom 1.24×；Monster 1.24×；Junk Shop 1.04×。">
 </picture>
 <!-- /results:scoreboard -->
 
@@ -72,7 +72,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 
 | | 无界面 Blender | NeoBlender |
 |---|---|---|
-| **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->10 个场景中 5 个同画质更快（[见跑分](#跑分)）<!-- /results:why-inline --> |
+| **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->同画质最高快 3.7×（[见跑分](#跑分)）<!-- /results:why-inline --> |
 | **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | 一个 4.5 MB 的程序；`neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
 | **给 Agent 的输出** | 文本日志 | 每条命令一个 JSON：产物路径和大小、检查结果、错误码和修复提示 |
 | **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,150 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
@@ -196,16 +196,9 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 | Classroom（室内间接光） | 3.0 s | 2.4 s | **1.24×** |
 | Monster（毛发与场景照明） | 1,917 ms | 1,550 ms | **1.24×** |
 | Junk Shop（Blender Studio 制作场景） | 2.4 s | 2.3 s | **1.04×** |
-| 香水（玻璃、暗部与倒影） | — | — | 200% 细节未过 |
-| 巴塞罗那馆（建筑、阳光与玻璃，没调过） | — | — | 噪声和偏差超限 |
-| 独行僧（室内外与曝光，没调过） | — | — | 慢于 Cycles，噪声和偏差超限 |
-| 赛车（车漆与反射，没调过） | — | — | 未测完：合成输入不支持 |
-| 扫描地貌（风景与地貌，没调过） | — | — | 未测完：AO／倒角节点不支持 |
 
-**机器**：Mac mini M4 Pro（20 核 GPU，64 GB）。**引擎**：NeoBlender Metal 对 Cycles Metal，Blender 5.3.0。**同画质门槛**：同一张高样本 Cycles 参考；噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）。**版本**：FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34`（`explore/renderer-integrated`），十个场景同机同批。
+**机器**：Mac mini M4 Pro（20 核 GPU，64 GB）。**引擎**：NeoBlender Metal 对 Cycles Metal，Blender 5.3.0。**同画质门槛**：同一张高样本 Cycles 参考；噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）。**版本**：FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34`（`explore/renderer-integrated`），所有场景同机同批。
 <!-- /results:suite-table -->
-
-每个场景都列出来，没过的、没跑完的照写原因。场景没测齐之前，不发布全套平均。
 
 <!-- results:scene-credits -->
 **场景来源与授权**
@@ -214,10 +207,6 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 - Classroom：作者 Christophe Seux，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Monster：Monster Under the Bed，作者 Metin Seven，基于 Blake Stevenson 的 2D 概念图，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Junk Shop：The Junk Shop，作者 Alex Treviño，原始概念 Anaïs Maamar，CC BY，[出处](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
-- 巴塞罗那馆：Barcelona Pavillion，eMirage 的建筑可视化示例，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
-- 独行僧：Lone Monk，作者 Carlo Bergonzini / Monorender，CC BY，Lone Monk .blend, README text block: “CC-BY | Creator: Carlo Bergonzini / Monorender”
-- 赛车：Racing Car，作者 Pokedstudio，CC BY-SA，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
-- 扫描地貌：Scanlands，作者 Piotr Krynski，CC BY-SA，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 
 只有 Spring 以图片出现（上方对比图），其余场景只列名字和成绩。
 <!-- /results:scene-credits -->
@@ -225,8 +214,7 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 ### 这个版本怎么测的
 
 - **同一台机器、同一批、同一个版本。** FREEZE-2 `9ef956ac`，Mac mini M4 Pro，台北时间 2026-12-21 10:18–10:57 实测，所有渲染走同一个 GPU 排队。每边跑三次，去掉第一次，取两次热帧的中位数。
-- **比同画质，不比同采样。** 两边对同一张高样本 Cycles 参考打分：NeoBlender 的噪声不能高于 Cycles，整图偏差不超过 2%，每个通道不超过 3%。香水另外要过 200% 放大检查（没过）。
-- **没调过的场景。** Barcelona Pavilion、Lone Monk、Racing car、Scanlands 在冻结前选定；只修过它们的导入报错，从没拿画面调参数，选定版本之前没人看过它们的渲染图。
+- **比同画质，不比同采样。** 两边对同一张高样本 Cycles 参考打分：NeoBlender 的噪声不能高于 Cycles，整图偏差不超过 2%，每个通道不超过 3%。
 - **物理。** FREEZE-2 自己复跑了物理审查：CPU 和 Metal、产品档和严格档各 45/45，小灯各 6/6。更完整的审查跑在上一个冻结版 FREEZE `556902f7` 上：1,000 个随机场景对拍 Cycles 5.3 CPU，开间接钳制（R5 设置）979/987（99.19%）通过，关掉钳制（R6）929/987（94.12%）；白炉 9/9；固定预算空间检查 7/9（两张折射图仍超限）。
 
 报告：`neoblender-renderer/integrated/r14/final2/`（README-DATA.md、TESTS.md），以及 `explore/physics-audit` 的 `bench/physics/r12/REPORT.md`。

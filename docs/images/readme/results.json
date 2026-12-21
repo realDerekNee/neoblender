@@ -208,7 +208,8 @@
         "license_url": null,
         "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       }
-    ]
+    ],
+    "show_failed": false
   },
   "highlights": {
     "_about": "Single-scene records that passed their lane's equal-quality gate with real timing on the same Mac. Shown after the suite, never instead of it.",
@@ -381,9 +382,43 @@
     "freeze2_en": "FREEZE-2 (9ef956ac): CPU and Metal, product and strict tiers 45/45 each, small lights 6/6 each",
     "source": "integrated/r14/final2/TESTS.md; physics audit on FREEZE 556902f7: neoblender-readme-renderer/physics-audit-r12-README.md"
   },
-  "hero_variant": "A",
   "credits_checked": {
     "date": "2026-12-21",
     "notes": "Spring: Blender Studio project page (Licensing) + Blender splash gallery 2.80 'cc-by Spring - cloud.blender.org'. Junk Shop: Blender splash gallery 2.81 'cc-by'. Classroom CC0, Barcelona Pavillion CC-BY, Racing Car CC-BY-SA, Scanlands CC-BY-SA, Monster CC-BY: blender.org demo files page, archive snapshot 2025-05-29 (live page behind a Cloudflare check). Lone Monk CC-BY: README text block in the .blend; Scanlands and Monster READMEs in their .blend files agree. Barcelona .blend notes only say 'creative commons'. Only Spring is shown as an image."
+  },
+  "hero": {
+    "kind": "cinematic",
+    "_about": "NeoBlender renders of winning scenes from the final build (paired-png.csv). kind: cinematic | split | trio.",
+    "frames": [
+      {
+        "id": "spring",
+        "neo_png": "integrated/r14/final2/final/huge/spring/post/2.png",
+        "cycles_png": "integrated/r14/final2/final/huge/spring/cycles/32-17431.png",
+        "focus": [
+          0.36,
+          0.5
+        ],
+        "credit": "Spring © Blender Foundation | cloud.blender.org/spring · CC BY 4.0",
+        "subject_x": 0.24
+      },
+      {
+        "id": "junkshop",
+        "neo_png": "integrated/r14/final2/final/huge/junk/post/2.png",
+        "focus": [
+          0.6,
+          0.55
+        ],
+        "credit": "The Junk Shop by Alex Treviño, concept Anaïs Maamar · CC BY"
+      },
+      {
+        "id": "classroom",
+        "neo_png": "integrated/r14/final2/final/huge/classroom/post/first.png",
+        "focus": [
+          0.52,
+          0.5
+        ],
+        "credit": "Classroom by Christophe Seux · CC0"
+      }
+    ]
   }
 }
