@@ -397,7 +397,7 @@ impl Shadows {
     }
     fn source(&self) -> String {
         let mut out = format!(
-            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n#define NB_SCATTER_QUEUE_HOPS {SCATTER_QUEUE_HOPS}u\n",
+            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n",
             u8::from(self.fallback),
             u8::from(self.scattering)
         );
@@ -415,18 +415,11 @@ impl Shadows {
     }
 }
 
-// In scattering media the continuation queue thins out quickly. Sort
-// only the first two indirect hits, then keep tracing the remaining tail
-// in the last kernel. This never changes the transport bounce limit.
-const SCATTER_QUEUE_HOPS: usize = 2;
-
 fn wave_stages(wave: bool, scattering: bool, depth: usize) -> usize {
-    if !wave {
-        1
-    } else if scattering {
-        1 + depth.min(SCATTER_QUEUE_HOPS)
+    if wave {
+        1 + depth.min(pipeline::queued_depth(scattering))
     } else {
-        1 + depth
+        1
     }
 }
 
@@ -1940,11 +1933,8 @@ mod tests {
         for depth in 1..=12 {
             assert_eq!(wave_stages(true, true, depth), 1 + depth.min(2));
         }
-        let medium = Shadows {
-            scattering: true,
-            ..Shadows::default()
-        };
-        assert!(medium.source().contains("#define NB_SCATTER_QUEUE_HOPS 2u"));
+        assert_eq!(wave_stages(true, false, 32), 13);
+        assert_eq!(wave_stages(true, true, 32), 3);
     }
 
     #[test]
