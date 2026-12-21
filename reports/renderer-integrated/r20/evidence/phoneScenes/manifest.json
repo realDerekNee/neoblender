@@ -1,0 +1,23 @@
+{
+  "label": "phoneScenes",
+  "task": "isolate_products20",
+  "owner": "68279",
+  "rc": 76,
+  "files": [
+    [
+      "cycles/request.json",
+      1176,
+      "64dd0860e7f02c9ebe49f5eeeb8351f19f9d0733b8a225cd1faf62e2f11a9fec"
+    ],
+    [
+      "cycles/run.log",
+      4435,
+      "2b461a727659be448a98d40938e8e7578d5cc7c71ca9256ffdb1872b047bea86"
+    ],
+    [
+      "idle.json",
+      2691,
+      "610630ca5dd17190021104330ac989ca127afd701246a66ebdcb595c19e865ac"
+    ]
+  ]
+}

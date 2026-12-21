@@ -1,0 +1,28 @@
+{
+  "label": "scanRefTiles",
+  "task": "split20",
+  "owner": "66550",
+  "rc": 76,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "0d40abd0bef337a0704e227f0de2f7bd8a817dcb686033f5a061ad286092b79b"
+    ],
+    [
+      "input.json",
+      1903,
+      "c86d91c31843a4c7fcae7be1b148557663a40182c6a0df965a87c9d4462f5b51"
+    ],
+    [
+      "ref/request.json",
+      1796,
+      "e802f467c8755b04da608872a83a7a1824a5945c4c502414fc8e9a7d9acb0a1d"
+    ],
+    [
+      "ref/run.log",
+      5787,
+      "1bc05421d34423ef1e8d6867c82c79c5929759523f958feae820503890242cc4"
+    ]
+  ]
+}

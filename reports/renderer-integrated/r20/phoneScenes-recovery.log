@@ -1,0 +1,2 @@
+Timestamp               Ty Process[PID:TID]
+2026-12-21 08:52:45.592 E  Blender[68401:2f54ce1] (Metal) Execution of the command buffer was aborted due to an error during execution. Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)

@@ -2,3 +2,6 @@ label,ticket,rc,job,layer,pid,n,first,warm1,warm2,longest,pending
 serialSmoke,34742,0,global-serial,main,34913,36,12,12,12,32.5315,
 springNeo,54460,0,post1,View Layer,54725,321,129,85,107,407.94075,
 springNeo,54460,0,post2,View Layer,55210,392,128,136,128,383.861542,
+raceC,60672,76,post1,scene,61423,287,96,96,95,54.911875,
+raceC,60672,76,post1,rim,61467,327,109,109,109,42.979083,
+scanNeo,67268,76,post1,ViewLayer,67510,759,488,271,0,84.638,"(1, 3, 0, 323, 17)"

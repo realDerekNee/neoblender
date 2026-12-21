@@ -132,6 +132,9 @@ for key,label,cap in [('phone','phonePair',144),('speaker','speakerPair',80)]:
     if valid(reverse):product(key,reverse,e/reverse,['aux','sparse','candidate'],cap,False)
     sweep=label.replace('Pair','Sweep')
     if valid(sweep):product(key,sweep,e/sweep,['aux','candidate','s125','s150','s175'],cap,False)
+    for block,order in read(r/'product-order.json').items():
+        exp=key+block
+        if valid(exp):product(key,exp,e/exp,order,cap,False)
 csvfile('products-cost.csv',costs)
 
 other=[]

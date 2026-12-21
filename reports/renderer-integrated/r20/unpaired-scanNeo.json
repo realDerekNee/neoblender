@@ -1,0 +1,143 @@
+{
+  "label": "scanNeo",
+  "ticket": "67268",
+  "seeds": [
+    17431,
+    7927
+  ],
+  "scene": "scanlands",
+  "gate": null,
+  "reason": "no common linear reference",
+  "frames": {
+    "post1/0.png": "c209462204b64cd7e586611250d0dfedc0142d9aa9d67ed7073256def05813c5"
+  },
+  "chart": "d83dd8162170015ec5078196e2b95af26f4f0083c809b84875b564ed4d76f1bf",
+  "boxes": [
+    [
+      "integrated",
+      "MAE",
+      "roofs",
+      1520,
+      283,
+      288,
+      144
+    ],
+    [
+      "integrated",
+      "MAE",
+      "ramparts",
+      1764,
+      430,
+      288,
+      144
+    ],
+    [
+      "integrated",
+      "MAE",
+      "trees",
+      585,
+      71,
+      288,
+      144
+    ],
+    [
+      "integrated",
+      "MAE",
+      "wake",
+      293,
+      438,
+      288,
+      144
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u7ea2\u74e6\u5c4b\u9876",
+      1472,
+      258,
+      256,
+      192
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u57ce\u5899\u4e0e\u77f3\u780c\u57fa\u5ea7",
+      1608,
+      450,
+      256,
+      192
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u5d16\u58c1\u4e0e\u6811\u51a0",
+      606,
+      69,
+      256,
+      192
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u989d\u5916\u9ad8\u9891\u533a",
+      2104,
+      264,
+      256,
+      192
+    ],
+    [
+      "studio",
+      "both",
+      "Roof tiles",
+      1538,
+      286,
+      200,
+      112
+    ],
+    [
+      "studio",
+      "both",
+      "Stone wall",
+      1510,
+      406,
+      200,
+      112
+    ],
+    [
+      "studio",
+      "both",
+      "Trees",
+      1872,
+      257,
+      200,
+      112
+    ],
+    [
+      "studio",
+      "both",
+      "Water highlights",
+      1718,
+      912,
+      200,
+      112
+    ],
+    [
+      "studio",
+      "both",
+      "Underwater light",
+      375,
+      385,
+      200,
+      112
+    ],
+    [
+      "studio",
+      "both",
+      "Boat wakes",
+      322,
+      473,
+      200,
+      112
+    ]
+  ]
+}

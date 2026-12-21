@@ -10,7 +10,7 @@ def export(f,rows):
         writer=csv.DictWriter(fp,fieldnames=list(rows[0]),lineterminator='\n')
         writer.writeheader();writer.writerows(rows)
 result=[];timeline=[]
-for label in ('serialSmoke','springSafe','springNeo','raceC','scanSafe'):
+for label in ('serialSmoke','springSafe','springNeo','raceC','scanSafe','scanNeo'):
     d=r/'evidence'/label
     if not (d/'manifest.json').exists():continue
     m=read(d/'manifest.json')
@@ -41,7 +41,7 @@ for label in ('serialSmoke','springSafe','springNeo','raceC','scanSafe'):
             assert entries and not pending
         for pid,ent in entries.items():
             layer=layers.get(pid,'main')
-            if label!='serialSmoke' and not m['rc']:
+            if label!='serialSmoke' and (not m['rc'] or (f.parent/'result.json').is_file()):
                 assert pid in layers
                 rec=read(f.parent/'result.json')['result']
                 tr=rec['layer_traces'][layer] if 'layer_traces' in rec else rec['trace']

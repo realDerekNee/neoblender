@@ -1,0 +1,53 @@
+{
+  "label": "poseOnly",
+  "task": "motion_metadata20",
+  "owner": "69121",
+  "rc": 0,
+  "files": [
+    [
+      "export/request.json",
+      681,
+      "6e7d620e20b808a9f9d6623bea93c697b41258d3bb8d5ee5aaa4f353d25ab023"
+    ],
+    [
+      "export/run.log",
+      503,
+      "e9d1f834c5dce51564eeef8d52e55421509ebf461d58500bf89a49180d7f14ad"
+    ],
+    [
+      "idle.json",
+      2692,
+      "182ddd9178c995927929c5fd386e5828dfb60968154e333215e9a295aef20fed"
+    ],
+    [
+      "inspection.json",
+      381,
+      "31a8da828ef16f115c4951f676119dda19f00930c80835553241729fb727b0b4"
+    ],
+    [
+      "motion/request.json",
+      808,
+      "82a10f7b51c610c27eec2d2b3ad62ed9653e3304684230c26aad78974c2bd03b"
+    ],
+    [
+      "motion/run.log",
+      444,
+      "05875d1c6e9316ce3973b4940ec5a26aada901a47bd15634641a677d3077bd99"
+    ],
+    [
+      "poses-blender.json",
+      62541,
+      "693989b05480d91b7aa25a2e63468f674812f4304958978be01a65fc43ed189a"
+    ],
+    [
+      "v13/saved-controls.json",
+      714,
+      "6d3b3c20f0af4346173947e91915dafcf11db79ebc8cd5fe0ef70840aeacfc80"
+    ],
+    [
+      "v13/source.json",
+      816,
+      "721cdeddab30f66dce1916b6f72b34b31e6bbf979e2a574b85a2e06238de8671"
+    ]
+  ]
+}

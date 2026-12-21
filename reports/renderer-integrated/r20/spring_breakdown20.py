@@ -32,9 +32,18 @@ for k,seed in enumerate((17431,7927),1):
         peak=max(t,key=lambda x:float(x['ms']))
         row=dict(seed=seed,frame=frame,wall=q['ms'][frame],trace=length(t),resolve=length(e),rest=q['ms'][frame]-length(rows),
                  n=len(t),over100=sum(float(x['ms'])>100 for x in t),peak=peak['ms'],start=peak['y'],rows=peak['rows'])
+        single=[x for x in t if int(x['rows'])==1]
+        row.update(single_n=len(single),single_ms=length(single),
+                   single_peak=max((float(x['ms']) for x in single),default=0.0),
+                   rest_bands_ms=length(t)-length(single))
         lines.append(row)
         print(seed,frame,*[round(float(x),2) for x in list(row.values())[2:]])
 with (r/'spring-time.csv').open('w') as f:
     writer=csv.DictWriter(f,fieldnames=list(lines[0]),lineterminator='\n')
     writer.writeheader()
     writer.writerows(lines)
+for seed in (17431,7927):
+    hot=[row for row in lines if row['seed']==seed and row['frame']]
+    print(seed,sum(row['single_n'] for row in hot),
+          *[round(statistics.median(row[k] for row in hot),3) for k in ('single_ms','rest_bands_ms')],
+          round(max(row['single_peak'] for row in hot),3))

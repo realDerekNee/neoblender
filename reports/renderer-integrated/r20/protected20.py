@@ -29,6 +29,11 @@ if args[0]=='spring':
     assert proof['serial']['tree']==stages['serial'] and proof['serial']['max_diff']==0
     assert proof['serial']['trace']['serial_scheduled'] and proof['serial']['trace']['deferred']
 elif mode=='pair':
+    portions=r/'evidence/scanRefTiles/ref/subsets.json'
+    if portions.exists():
+        proof=l.read(portions)
+        assert proof['untimed'] and proof['script']==l.digest(r/'ref_slices20.py')
+        assert [(z[0],z[1],z[2],z[3]) for z in proof['ranges']]==[(256,num,start,16) for num in (233,9941) for start in range(0,256,16)]
     rec=l.read(w/'tmp/ref-scanlands/receipt.json')
     loc=r/'evidence'/rec['label']
     assert rec['tree']==stages['progress'] and l.read(loc/'manifest.json')['rc']==0

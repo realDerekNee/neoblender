@@ -1,0 +1,25 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/poseOnly-y3l3n9rv/v13/film.blend",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "2",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r20/pose_scene20.py",
+    "--",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/poseOnly-y3l3n9rv/poses-blender.json"
+  ],
+  "owner": "69121",
+  "head": "4009fec74991ba0f2fcf0fb6d1e4c1d9e2af9ccf",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

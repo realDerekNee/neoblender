@@ -1,0 +1,78 @@
+{
+  "label": "scanFixture",
+  "task": "split20",
+  "owner": "66282",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      182,
+      "c79a82cc84d2bce77120a8dab2462be8157c719f667d059058f9dd773b7564df"
+    ],
+    [
+      "idle.json",
+      2690,
+      "eeeb18d7c1d0a4f7801e2d026d7ef9f8cb57c8ee7bb69b7e49d9107cb987c5d8"
+    ],
+    [
+      "proof.json",
+      239,
+      "ea240ad0835a00ee2a9879fdea513317ac8d91fd31a4534e925db77c81e1c0cc"
+    ],
+    [
+      "split/32-233.png",
+      213308,
+      "65775de1a5f950a17d57c197959a3a57f39c87c74b32580532707fd7344c4d4d"
+    ],
+    [
+      "split/native-tiles.json",
+      507,
+      "3eb9a0c9c15405dc43fc56711282e63ac672ed0a6bed16cd62cc5c5c240e94ea"
+    ],
+    [
+      "split/request.json",
+      1695,
+      "ff521352c1dc604162a0aea013528e49beb5ee6a21d7cf3026c70c3948f18060"
+    ],
+    [
+      "split/result.json",
+      2716,
+      "44776ebcd2cda9e7126f31e7ec87e9c0f89996cd0c5d171736f7790b3afa4ab1"
+    ],
+    [
+      "split/run.log",
+      4614,
+      "d6838d96a067cfad98be5b2f45d96ab2a97f4187d386c3bcb29a334471198a79"
+    ],
+    [
+      "split/subsets.json",
+      577,
+      "5102c8b9c6778a237f8febbdd2bdbc8115a5d7e15d3e8efcb96c5a21a29f660d"
+    ],
+    [
+      "whole/32-233.png",
+      213786,
+      "122e1af382e4d1e7352267b934a4800f19b17091872aa5241a629b36f8b51f9a"
+    ],
+    [
+      "whole/native-tiles.json",
+      390,
+      "5ca8418e99f9bd9e677b4bc19f3fc9e2e18d656eafef197fe50ad9f7a1c24c6f"
+    ],
+    [
+      "whole/request.json",
+      2027,
+      "76f9d55add61a1e2b268f740fcf2a3fb7d33d78b19227e558b903f4fb83290a2"
+    ],
+    [
+      "whole/result.json",
+      2689,
+      "afaf47da3c7ae0067c424265814e5e9cef9926ee731a6bfe73a42db34d75e04b"
+    ],
+    [
+      "whole/run.log",
+      4227,
+      "3d5b034d7258afec76419c628b094bc80f7a5fbaf13da152d7598d235598e2b3"
+    ]
+  ]
+}

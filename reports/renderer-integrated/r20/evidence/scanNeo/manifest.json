@@ -1,0 +1,68 @@
+{
+  "label": "scanNeo",
+  "task": "solo20",
+  "owner": "67268",
+  "rc": 76,
+  "files": [
+    [
+      "1-capture0/features.json",
+      1880,
+      "497bc8f1bb02e1c0031f203dca22b853e790f11d6da6911b948569284d5e0168"
+    ],
+    [
+      "1-capture0/graphs.json",
+      296628,
+      "dc525167f60afd15106223955206f08ba639330a2a734730029c35a32a6d5e09"
+    ],
+    [
+      "1-capture0/request.json",
+      1487,
+      "b05cf8f92a4254386497b414539b03d1c203567eb88523a685f4d2e5214bec4e"
+    ],
+    [
+      "1-capture0/result.json",
+      3009,
+      "f2b8b4041696c0a9b031e005e62d65c84f3c94ef8c8cc55f3540a35216355c5a"
+    ],
+    [
+      "1-capture0/run.log",
+      14324,
+      "dffd0d821c5f7f309e7a619e81dc5a490fa52300202850bcd01c6b194610e311"
+    ],
+    [
+      "continuous.json",
+      27980,
+      "33a91edacd8a92bd9a9c1969995398a452378c505e4562a830a7949919ad7c28"
+    ],
+    [
+      "idle.json",
+      2690,
+      "ee8b3dc90c1f4dac65cbf517c3f537abd676d7b23435ba3e5ecaeaa6e023886e"
+    ],
+    [
+      "input.json",
+      1903,
+      "dc691c8750a3ce9e4b3f04e438fe056b10df9bab4e1de53a6fd6e31d6894d76c"
+    ],
+    [
+      "post1/0.png",
+      4785407,
+      "c209462204b64cd7e586611250d0dfedc0142d9aa9d67ed7073256def05813c5"
+    ],
+    [
+      "post1/request.json",
+      1868,
+      "3d31fbc856d96fa35c94ef4c52958249d8fd897a5f0adca1773c5c64e9a099e3"
+    ],
+    [
+      "post1/run.log",
+      51894,
+      "53ba8eeba9f66b4f8db48f0197fe05d82ddce15d0428d92bff8a737f67606182"
+    ],
+    [
+      "source-controls.json",
+      884,
+      "5326ce95bec3914ac31f5e1b148e4642998d64d6d89488eee80ec80ff228480c"
+    ]
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "2",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/seed14.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r20/ref_slices20.py",
+    "--",
+    "{\"scene\": \"fixture\", \"blend\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/scanFixture-jregoh0c/fixture.blend\", \"src\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/scanFixture-jregoh0c/fixture.blend\", \"profile\": \"scene\", \"height\": 1080, \"backend\": \"cycles\", \"cycles_control\": true, \"rigs\": false, \"debug\": false, \"compositor\": \"project\", \"dest\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/scanFixture-jregoh0c/split\", \"sweep\": \"32:233:2\"}"
+  ],
+  "owner": "66282",
+  "head": "336c7e79d72b19a586eda5bb0307dd782cb616e6",
+  "exclusive_preflight": true,
+  "flags": {
+    "R20_CAMERA": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/huge/project.py",
+    "R20_CAMERA_HASH": "163311ab120bac68853021873218431a97408688916b268590a3fcfdff2307ff",
+    "R20_NATIVE_SHA": "22c04ba0842098ac13ff14d78bfa6305ab00028c9c4c4da7907b5b04c2e7d87c",
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

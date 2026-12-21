@@ -1,0 +1,9 @@
+label,ticket,local_time,process,pid,reason,victims,sha
+junkOrder,22971,2026-12-21 07:28:57.144,instanced,23557,kIOGPUCommandBufferCallbackErrorHang,5,1754f1a9b256f985b1fd8d4107e4e27db73b3aa077162af73543a6c394f9d9ed
+classC,38818,2026-12-21 07:54:53.975,Blender,39591,kIOGPUCommandBufferCallbackErrorImpactingInteractivity,0,1e73d9cd57052329457d0960ab048d08f23c29a0ac9ddae0ba97512e4d68871e
+springSafe,50743,2026-12-21 08:17:18.513,WindowServer,671,kIOGPUCommandBufferCallbackErrorHang,3,ec9dbd3ad5e1267c4fe27da8c1fe9890473b297621e136343321f5008c10f37b
+perfumeRaw,52073,2026-12-21 08:20:38.372,WindowServer,671,kIOGPUCommandBufferCallbackErrorHang,3,2048c406c670cbceb1616540796dbf638e78eeaedc5e655425705c4a20da866d
+raceC,60672,2026-12-21 08:38:47.402,WindowServer,671,kIOGPUCommandBufferCallbackErrorHang,3,10c6ba13a874c155308dbb98e0bfe47dc126012f02ff3dc0cdd51aae45249b6c
+scanRefTiles,66550,2026-12-21 08:47:48.368,unknown,,victims only,25,04f0fe75d46d9734be7832b128a04083943b4edea0eaf9c85d0f33027fb145f7
+scanNeo,67268,2026-12-21 08:50:51.791,instanced,67510,kIOGPUCommandBufferCallbackErrorHang,5,ccbae9fde52e397ea88208c09f5306ad7239295a699bfa74f40924ea550c8beb
+phoneScenes,68279,2026-12-21 08:52:45.592,Blender,68401,kIOGPUCommandBufferCallbackErrorImpactingInteractivity,0,a9932e8c959e28a8674ef97b93c5d0dd25e9e8f30ef206b7b9d7585455503913

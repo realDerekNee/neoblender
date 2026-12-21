@@ -1,0 +1,38 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/integrated/compat/compositor_entry.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/huge/composite.py",
+    "--",
+    "{\"scene\": \"splash-pokedstudio\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/racing-car/x/splash-pokedstudio.blend\", \"height\": 1080, \"profile\": \"scene\", \"live\": true, \"live_shared\": true, \"denoise\": true, \"guides\": true, \"use_denoising\": false, \"seed\": 17431, \"width\": 1963, \"spp\": 12, \"count\": 3, \"layer_sources\": {\"scene\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/raceC-tsi8rdhk/tmphlir3wwk/layer0\", \"rim\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/raceC-tsi8rdhk/tmphlir3wwk/layer1\"}, \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/raceC-tsi8rdhk/tmphlir3wwk/layer0\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/raceC-tsi8rdhk/post1\", \"compositor\": \"project\"}"
+  ],
+  "owner": "60672",
+  "head": "336c7e79d72b19a586eda5bb0307dd782cb616e6",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "NB_PROGRESS_BANDS": 1,
+    "NB_LIMIT_SERIAL": 0,
+    "R17_OWN_INSTANCED": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/bin/progress/instanced",
+    "R17_LAYER_LIMITS": "{\"scene\": [12], \"rim\": [12, 70]}",
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

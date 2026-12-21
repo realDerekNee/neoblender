@@ -1,0 +1,15 @@
+scene,category,label,main,ticket,rc,diagnostic,cycles_ms,neo_ms,delta_ms,speedup,gap_to_parity_ms,gap_to_ten_ms,detail,status
+phone,internal,phonePair,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,35197,0,,1508.4385829977691,711.892916,-796.5456669977691,2.1189121974600025,0,561.0490577002231,,qualified-faster
+perfume,internal,perfumeRaw,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,52073,76,glassOnly,,,,,,,,invalid-ticket
+speaker,internal,speakerPair,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,36291,0,,987.7829581964761,1174.924917,187.14195880352395,0.8407200697714678,187.14195880352395,1076.1466211803524,,qualified-no-faster
+classroom,internal,classC,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,38818,76,classRaw,,,,,,,,invalid-ticket
+monster,internal,monsterC,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,37680,0,,2087.0406250469387,1770.6175829516724,-316.4230420952663,,,,,unqualified
+volume,internal,volumeOnce,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,46330,0,,76055.84291717969,7859.734042,-68196.10887517969,,,,,unqualified
+water,internal,waterShort,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,47181,0,,33114.40458288416,1133.4072079999999,-31980.997374884162,,,,,unqualified
+animation,internal,motionAB,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,,,,,,,,,,,absent
+spring,internal,springSafe,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,50743,76,springNeo,,,,,,,,invalid-ticket
+junk,internal,junkC,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,39851,0,,3116.651666467078,2750.7059165509418,-365.94574991613626,1.1330370315904177,0,2439.040749904234,,qualified-faster
+lone-monk,development,loneC,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,41043,0,,2612.281542038545,3209.7392914583907,597.4577494198456,,,,9/16,unqualified
+barcelona-pavilion,development,barcaC,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,42083,0,,3240.2888329233974,3247.768437489867,7.4796045664697886,0.9976970018920898,7.4796045664697886,2923.7395541975275,16/16,qualified-no-faster
+racing-car,development,raceC,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,60672,76,,,,,,,,,invalid-ticket
+scanlands,development,scanRefTiles,a41ffdea49d96e1a5d27ce57f722dce7f99cce51,66550,76,scanNeo,,,,,,,,invalid-ticket

@@ -11,6 +11,10 @@ python3 -B audit_packet20.py
 python3 -B panels20.py check
 python3 -B fresh_timing20.py
 python3 -B idle_test20.py
+python3 -B overview20.py check
+python3 -B report_check20.py
+python3 -B safety_check20.py check
+python3 -B motioncheck20.py poseOnly check
 ```
 
 - [审计程序](audit_packet20.py)检查票号、互斥、采集结果、保留文件摘要、程序来源、两项禁用标志、逐颗质量与倍数。Git 排除了中间图、部分日志和大型工程数据，校验文件数与共享目录有区别。证据中有本机绝对路径，未把本机依赖嵌入仓库。

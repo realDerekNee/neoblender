@@ -11,12 +11,13 @@ def save(name,rows):
 obs=list(csv.DictReader((r/'products-cost.csv').open()))
 results=[];diff=[]
 for typ in ('phone','speaker'):
-    for stg in ('Pair','Reverse'):
+    for stg in ('Pair','Reverse','Scenes','Studio'):
         label=typ+stg
         curr=[x for x in obs if x['label']==label]
         if not curr:continue
         folder=r/'evidence'/label
         seq=['aux','prior','oldExact','sp5eb536','spab9971','sp16a645','sp959076','candidate','sparse'] if stg=='Pair' else ['aux','sparse','candidate']
+        if stg in ('Scenes','Studio'):seq=read(r/'product-order.json')[stg]
         assert list(dict.fromkeys(x['tag'] for x in curr))==seq
         assert read(r/'builds/aux.json')['tree'].startswith('22bb78e2')
         cg=read(folder/'cycles/record.json')
@@ -45,6 +46,7 @@ for typ in ('phone','speaker'):
                 assert t['flags']['NB_ADAPTIVE_MIN']==1 and t['flags']['NB_WAVEFRONT']==1
             assert len(set(compact))==1
             results.append(dict(scene=typ,label=label,owner=curr[0]['owner'],stage=tag,total=center(batch,'total_ms'),trace=center(batch,'trace_ms'),denoise=center(batch,'denoise_ms'),cycles=center(batch,'cy_ms'),actual=center(batch,'actual'),compact=compact[0],commands=st.median(groups),passing=sum(x['pass_linear']=='True' for x in batch)))
+        if stg in ('Scenes','Studio'):continue
         left=subset('candidate');right=subset('sparse')
         for a,b in zip(left,right):
             d=dict(label=label,owner=a['owner'],seed=a['seed'],identical=a['raw']==b['raw'])

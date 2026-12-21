@@ -6,6 +6,13 @@ label=sys.argv[1] if len(sys.argv)>1 else 'motionAB'
 d=r/'evidence'/label
 def read(f):return json.loads(f.read_bytes())
 def save(file,rows):
+    if sys.argv[2:]==['check']:
+        import io
+        buf=io.StringIO()
+        c=csv.DictWriter(buf,fieldnames=list(rows[0]),lineterminator='\n')
+        c.writeheader();c.writerows(rows)
+        assert buf.getvalue().encode()==(r/file).read_bytes(),file
+        return
     with (r/file).open('w') as out:
         c=csv.DictWriter(out,fieldnames=list(rows[0]),lineterminator='\n')
         c.writeheader();c.writerows(rows)
@@ -38,6 +45,12 @@ for i,(actual,target) in enumerate(zip(a['poses'],c['poses'])):
 save('pose-deltas.csv',poses)
 delta={k:max(t[k] for t in poses) for k in poses[0] if k!='frame'}
 print('pose maxima',delta)
+if label=='poseOnly':
+    assert owner['rc']==0 and not read(d/'inspection.json')['rendered']
+    assert len(poses)==181 and not (d/'motion.json').exists()
+    assert max(delta.values())<0.001
+    print('Verified 181 non-rendering poses and per-ray masks only')
+    raise SystemExit()
 if owner['rc']:
     print('EXCLUDED',ticket,owner['rc'],'non-rendering pose checks only')
     assert not (d/'motion.json').exists()

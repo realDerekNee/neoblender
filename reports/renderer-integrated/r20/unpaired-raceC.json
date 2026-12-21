@@ -1,0 +1,90 @@
+{
+  "label": "raceC",
+  "ticket": "60672",
+  "seeds": [
+    17431,
+    7927
+  ],
+  "scene": "racing-car",
+  "gate": null,
+  "reason": "no common linear reference",
+  "frames": {
+    "cycles1/32-17431.png": "3fbc41a63485ba3b3534f45117f84dd552b84d25afc3ead13ce85de326a7b1bb",
+    "post1/2.png": "0489672847a51ae876dde678262b0b328fe2a0d0415ff2fca7bcb608b496b20b"
+  },
+  "chart": "75af7a94933a81dc644adfb4f5499f55fc7008d89d6773750ec14e4b51a5a50f",
+  "boxes": [
+    [
+      "integrated",
+      "MAE",
+      "instruments",
+      624,
+      440,
+      288,
+      144
+    ],
+    [
+      "integrated",
+      "MAE",
+      "treads",
+      1064,
+      602,
+      288,
+      144
+    ],
+    [
+      "integrated",
+      "MAE",
+      "chassis",
+      684,
+      690,
+      288,
+      144
+    ],
+    [
+      "integrated",
+      "MAE",
+      "hose",
+      1188,
+      350,
+      288,
+      144
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u683c\u6805\u548c\u706f\u7ec4",
+      594,
+      460,
+      256,
+      192
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u80ce\u7eb9\u548c\u8f6e\u8f90",
+      1030,
+      620,
+      256,
+      192
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u4f20\u52a8\u53ca\u8f66\u8eab\u8fb9\u7f18",
+      1250,
+      416,
+      256,
+      192
+    ],
+    [
+      "four",
+      "RMSE",
+      "\u989d\u5916\u9ad8\u9891\u533a",
+      760,
+      784,
+      256,
+      192
+    ]
+  ]
+}

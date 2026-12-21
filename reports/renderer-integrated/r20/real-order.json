@@ -1,0 +1,47 @@
+{
+  "ScenesA": [
+    "sceneBase",
+    "sc2c4c41",
+    "sc033474",
+    "sc8be6e6",
+    "sc32fae3",
+    "sca81012"
+  ],
+  "ScenesB": [
+    "sca81012",
+    "sc13996b",
+    "scf3d4cd",
+    "scb28bcc",
+    "sce6d29c"
+  ],
+  "StudioA": [
+    "sp959076",
+    "hard527b6d",
+    "hardd313af",
+    "hard95ab5c",
+    "hard4429b5"
+  ],
+  "StudioB": [
+    "hard4429b5",
+    "hard2c57e6",
+    "hardcc00cc",
+    "hard893a65",
+    "hardcc2506",
+    "harde5c332"
+  ],
+  "StudioC": [
+    "harde5c332",
+    "hardaed8f5",
+    "hard2872fd",
+    "hard3fab6d",
+    "candidate"
+  ],
+  "SpeedA": [
+    "prior",
+    "oldExact",
+    "sp5eb536",
+    "spab9971",
+    "sp16a645",
+    "sp959076"
+  ]
+}
