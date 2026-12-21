@@ -1,0 +1,11 @@
+running 8 tests
+test pathtracer::glass_exit_roulette_preserves_clamps_and_rough_interfaces ... ok
+test pathtracer::r8_flat_selection_is_normalized_and_supports_mesh_only ... ok
+test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok
+test pathtracer::transport::tests::r7_strict_closure_constants_do_not_escape_into_product ... ok
+test pathtracer::transport::tests::r7_volume_steps_are_independent_of_surface_limits ... ok
+test pathtracer::transport::tests::r8_light_selection_is_per_scene_and_never_overrides_reference ... ok
+test pathtracer::transport::tests::r8_packet_shift_is_independent_of_light_selection ... ok
+test metal_pt::caustics::tests::r7_authored_glass_matches_cycles_on_both_sides ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 409 filtered out; finished in 0.01s
