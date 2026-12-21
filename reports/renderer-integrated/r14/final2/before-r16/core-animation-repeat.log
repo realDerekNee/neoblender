@@ -1,0 +1,19 @@
+verified idle Studio worker 72020 (602, 59774, 29282, 218531, 44, 12282334291, 1157370884653375, 4)
+
+running 1 test
+test tests::core_animation_audit ... AUDIT,original,96,64,4,false,12,227.334,27.724,0,0,160.0000
+AUDIT,original,96,64,4,true,12,39.472,28.741,0,0,160.0000
+AUDIT,motion,321,181,4,false,12,126.301,100.568,0,0,160.0000
+AUDIT,motion,321,181,4,true,12,119.662,102.219,0,0,160.0000
+
+thread 'tests::core_animation_audit' (46664121) panicked at crates/neoblender-render/src/lib.rs:1653:21:
+history frame 5 direct=false 51.32594737203442 dB
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    tests::core_animation_audit
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 446 filtered out; finished in 1.24s

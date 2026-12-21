@@ -1,0 +1,8 @@
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/smoke_post.py:15: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  scene.compositing_node_group = tree
+SOCKETS ['Image', 'Alpha', 'Noisy Image']
+COMPAT_WARNING Noisy Image uses instance Combined before project compositing
+SYNTHETIC_COMPOSITOR_OK
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

@@ -1,0 +1,14 @@
+
+running 1 test
+
+thread 'tests::gpu_matches_cpu_in_a_window' (46684263) panicked at crates/neoblender-render/src/lib.rs:710:13:
+GPU window diverges from the CPU window: 36.8 dB
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tests::gpu_matches_cpu_in_a_window ... FAILED
+
+failures:
+
+failures:
+    tests::gpu_matches_cpu_in_a_window
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 447 filtered out; finished in 3.00s

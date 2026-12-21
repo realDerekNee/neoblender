@@ -1,0 +1,20 @@
+
+running 1 test
+test tests::core_animation_audit ... AUDIT,original,96,64,4,false,12,225.889,25.806,0,0,160.0000
+AUDIT,original,96,64,4,true,12,39.603,29.231,0,0,160.0000
+AUDIT,motion,321,181,4,false,12,127.302,101.275,0,0,160.0000
+AUDIT,motion,321,181,4,true,12,120.500,101.369,0,0,160.0000
+AUDIT,history,321,181,8,false,12,194.457,170.193,0,0,160.0000
+AUDIT,history,321,181,8,true,12,184.102,172.128,0,0,160.0000
+
+thread 'tests::core_animation_audit' (46657522) panicked at crates/neoblender-render/src/lib.rs:1653:21:
+glass frame 0 direct=false 52.00928860004909 dB
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED
+
+failures:
+
+failures:
+    tests::core_animation_audit
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 446 filtered out; finished in 2.21s

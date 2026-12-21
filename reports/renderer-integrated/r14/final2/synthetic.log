@@ -1,0 +1,54 @@
+verified idle Studio worker 72020 (602, 59865, 29322, 218834, 44, 12337916583, 1157810051731541, 4)
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/make_synthetic.py:11: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  s.world.use_nodes=True
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/make_synthetic.py:27: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  s.compositing_node_group=tree
+SYNTHETIC_INPUT Depth
+SYNTHETIC_INPUT Mist
+SYNTHETIC_INPUT Environment
+SYNTHETIC_INPUT Noisy Image
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/make_synthetic.py:44: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  m.use_nodes=True
+Info: Saved as "input.blend"
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
+00:00.244  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/tmp94s6wcqk/input.blend"
+00:00.528  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/tmp94s6wcqk/project_environment.exr'
+COMPAT_WARNING linked world + compositor: constant solid-angle mean of the world, directional variation lost
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/integrated/compat/instance_entry.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+COMPAT_WARNING Probe: mixed boundary uses a slightly inset medium shell, thin/open surfaces approximate
+MATERIAL Probe.003 5 [6] []
+COMPAT_WARNING Probe.004 needs compatibility lowering (mixed volume or blackbody volume)
+MATERIAL Probe.004 15 [13] []
+COMPAT_WARNING Probe.001 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+COMPAT_WARNING standalone RANDOM_WALK_LEGACY via instanced subsurface profile, no dielectric highlight
+MATERIAL Probe.001 10 [0] []
+COMPAT_WARNING Probe.002 needs compatibility lowering (PARTICLE_INFO.Random)
+MATERIAL Probe.002 7 [0] []
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
+SYNTHETIC_INSTANCE_OK
+Ready for build 3.5 MiB
+Pipeline 1770.8 ms, acceleration structures 57.8 ms
+Ready to trace at 1770.8 ms
+samples 1 GPU 12.0 ms
+samples 8 GPU 39.6 ms
+samples 1 GPU 3.6 ms
+samples 8 GPU 31.0 ms
+samples 1 GPU 3.5 ms
+samples 8 GPU 31.2 ms
+SYNTHETIC_METAL_OK
+00:00.271  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc15/tmp94s6wcqk/input.blend"
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/composite.py:68: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  tree = sc.compositing_node_group
+COMPAT_WARNING Depth uses coarse camera visibility, no transparency or motion
+COMPAT_WARNING Mist uses coarse camera visibility, no transparency or motion
+COMPAT_WARNING Environment uses coarse camera visibility, no transparency or motion
+COMPAT_WARNING Noisy Image uses instance Combined before project compositing
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
+SYNTHETIC_POST_OK

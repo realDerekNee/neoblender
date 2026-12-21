@@ -1,0 +1,47 @@
+
+running 29 tests
+test huge::tests::flat_furnace_and_point_power ... ok
+test huge::tests::real_instances_and_render_reset ... ok
+test lightmix::tests::core_metal_bands_odd_frame ... ok
+test lightmix::tests::core_metal_checkpoint ... nb: Metal retry 1/1, restarting at sample 512 (injected test failure after trace command 1)
+checkpoint replay maximum channel error 0/255
+ok
+test lightmix::tests::core_metal_groups_conserve_and_refit ... ok
+test lightmix::tests::core_metal_quality_guide_reuse ... ok
+test lightmix::tests::core_metal_replay ... nb: Metal retry 1/1, restarting at sample 0 (injected test failure after trace command 1)
+nb: Metal retry 1/1, restarting at sample 0 (injected test failure after trace command 1)
+clean vs serial max scaled raw error 0.00000034889453
+ok
+test lightmix::tests::core_metal_replay_adaptive_glass ... nb: Metal retry 1/1, restarting at sample 0 (injected test failure after trace command 1)
+ok
+test lightmix::tests::core_metal_scale_invariance ... relative radiance difference 0
+ok
+test lightmix::tests::core_metal_sparse_fused ... ok
+test metal_pt::caustics::tests::core_metal_caustic_mask_density ... ok
+test metal_pt::core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples ... ok
+test metal_pt::core_metal_budget_masks ... ok
+test metal_pt::core_metal_caustic_mask ... ok
+test metal_pt::core_metal_diffuse_receivers ... ok
+test metal_pt::core_metal_focus_guards ... ok
+test metal_pt::core_metal_focus_liquid_neighbors ... ok
+test metal_pt::core_metal_glass_margins_require_a_span_and_dark_neighbours ... ok
+test metal_pt::core_metal_plane_filter ... ok
+test metal_pt::core_metal_plane_filter_gradients ... ok
+test metal_pt::core_metal_plane_proximity ... ok
+test metal_pt::core_metal_refinement_never_reactivates_a_stopped_pixel ... ok
+test metal_pt::core_metal_reflected_detail_mask ... ok
+test metal_pt::core_metal_stable_glass_requires_uniform_guides_and_both_error_checks ... ok
+test metal_pt::core_metal_surround_requires_consistent_illumination ... ok
+test metal_pt::flight_test::concave_intervals_match_cpu ... mesh intervals 1024 max error 0.0000005
+ok
+test metal_pt::flight_test::guided_slab_conserves_rgb ... guide slab 0 max error 0.0003400
+guide slab 1 max error 0.0003400
+guide slab 2 max error 0.0002455
+guide slab 3 max error 0.0000000
+guide slab 4 max error 0.0000000
+guide slab 5 max error 0.0005786
+ok
+test metal_pt::flight_test::sharp_glass_does_not_enable_volume_history ... ok
+test pathtracer::prepared::tests::prepared_textures_survive_eviction_and_clip_only_primary_rays ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 419 filtered out; finished in 6.05s

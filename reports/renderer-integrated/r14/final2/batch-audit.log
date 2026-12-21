@@ -1,0 +1,14 @@
+Sun Dec 20 18:02:58 PST 2026 TAKE audit 86073
+target/int15/gpu_bench: OK
+target/int15/instanced: OK
+target/int15/libnbmesh.dylib: OK
+target/int15/neoblender: OK
+target/int15/production: OK
+target/int15/volume_frames: OK
+target/int15/volume_ir: OK
+verified idle Studio worker 72020 (602, 59683, 29243, 218232, 44, 12244312041, 1157027295609500, 4)
+Sun Dec 20 18:02:58 2026 verify post-r10/metal 473
+Sun Dec 20 18:03:03 2026 post-r10/metal 0
+verified idle Studio worker 72020 (602, 59683, 29243, 218232, 44, 12244740333, 1157032407437625, 4)
+verified idle Studio worker 72020 (602, 59683, 29243, 218232, 44, 12244740333, 1157032439996250, 4)
+Sun Dec 20 18:03:04 2026 verify workspace 468

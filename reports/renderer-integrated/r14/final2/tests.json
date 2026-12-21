@@ -1,0 +1,18 @@
+{
+  "freeze": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "source": "a99fcadb3135e92393e8c73439eca05cff0c57c1",
+  "passed": 741,
+  "failed": 1,
+  "ignored": 53,
+  "supplemented": 53,
+  "gates": {
+    "cpu-product-common": 45,
+    "cpu-product-needle": 6,
+    "cpu-physics-common": 45,
+    "cpu-physics-needle": 6,
+    "metal-product-common": 45,
+    "metal-product-needle": 6,
+    "metal-physics-common": 45,
+    "metal-physics-needle": 6
+  }
+}

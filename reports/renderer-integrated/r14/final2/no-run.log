@@ -1,0 +1,4 @@
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-render)
+   Compiling neoblender-cli v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-cli)
+   Compiling neoblender-wasm v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-wasm)
+    Finished `release` profile [optimized] target(s) in 58.57s
