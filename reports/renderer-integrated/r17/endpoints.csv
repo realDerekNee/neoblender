@@ -1,0 +1,3 @@
+label,scene,engine,before,after,owner,t0,t1,delta_ms,delta_pct,repeat_ms,slower,noise_pct_change,noise_pct_variation,bias_pct_change,bias_pct_variation,worst_pct_change,worst_pct_variation,numeric,loss,status
+phone,phone_dark,gpu_bench,base,aux,15215,708.59375,564.667833,-143.92591700000003,-20.31148553031974,8.938250000000039,False,0.0014417678173415105,0.10794909298822608,0.0012903652982271252,0.07656366535441497,0.002214131285152743,0.06376741419445464,True,False,no_observed_loss
+classFallback,classroom,production,base,aux,28476,2442.8740835,2470.8593539999997,27.985270499999842,1.1455879240367668,26.610333000000082,True,-8.446587851373977e-06,0.0,-7.259532393139034e-06,0.0,-5.000417264339196e-06,0.0,True,False,time

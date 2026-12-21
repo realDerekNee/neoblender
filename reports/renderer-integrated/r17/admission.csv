@@ -1,0 +1,20 @@
+stage,commit,parent,paired,slower,loss,numeric_fail,scope,decision
+transmission,00d978d4f2bd101ca2681cfeef3f8698981ae31f,base,2,0,0,0,same-lease pairs only,isolated
+tests,949f42955453ba60a5ca37f52f8108973f9c911a,transmission,2,1,0,0,same-lease pairs only,isolated
+clock,5505d024a9bcb8f1556bdf9db4a9a44fbeffbcdc,tests,2,0,0,0,same-lease pairs only,isolated
+directional,873a3506afb0163b7c4b7ca59eeb15e13c48440c,clock,2,0,0,0,same-lease pairs only,isolated
+emit,f318643d617928c16bfc2d120252c43a9f0291ce,directional,2,1,0,0,same-lease pairs only,isolated
+sparse,48bd7efd55628dcce871b58536d7e3c81ee45d00,emit,2,0,0,0,same-lease pairs only,isolated
+queries,40e00cbe31a424a50b3715df2f398cef248b0456,sparse,2,0,0,0,same-lease pairs only,isolated
+world,fef6e4ff7c00afb96cd5379776afbc360a41a499,queries,2,0,0,0,same-lease pairs only,isolated
+filters,9988d2b9c6a76b08e714dbc734b79210d1632610,world,2,0,0,0,same-lease pairs only,isolated
+grouped,2240cba614123408e711ee91a37e06240bbb44bc,filters,2,0,0,0,same-lease pairs only,isolated
+oidn,ea26c4619b3755b0841309142bea58a62265d4be,grouped,2,0,0,0,same-lease pairs only,isolated
+packed,cb298abe579d89c0faea7f881a275e178a1c05a5,oidn,3,0,0,0,same-lease pairs only,isolated
+interior,5ddf5f190e9c0304c2368b6649fd3c1cb44d1e6e,packed,3,0,0,0,same-lease pairs only,isolated
+bins,de602a6f287db30c7c9efae3585f77bf807199c6,interior,3,0,0,0,same-lease pairs only,isolated
+coords,401fcc6a860628f96ca5abac20b0c2b06857cdbd,bins,3,0,0,0,same-lease pairs only,isolated
+sky,6bb779ddd9d5b23e417fc10600428d8072e10514,coords,3,0,0,0,same-lease pairs only,isolated
+reflection,6d3102ea694c866d8b96404bdd6fae201ba139fa,sky,3,1,0,0,same-lease pairs only,isolated
+opacity,4ddd1fa1514e41cd6823389f988b6f70df0e5e3c,reflection,3,0,0,0,same-lease pairs only,isolated
+aux,51ef4738aa84c6d611e2c036ed8b1736f6e25969,opacity,3,0,0,0,same-lease pairs only,isolated

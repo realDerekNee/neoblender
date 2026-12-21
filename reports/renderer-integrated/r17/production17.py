@@ -8,6 +8,12 @@ from seed14 import verify as verify_seeds
 from scene_profile import require_saved
 import subprocess as sp
 label,_,key,failure,*names=sys.argv[1:]
+switched=names in (['switch'],['switch-tail'])
+if switched:
+    from r1common import space,pick
+    space()
+    for stg in ('speedR1','auxR1'):
+        stages[stg]=l.read(r/'builds'/(stg+'.json'))['tree']
 stage='aux'
 failure_log=(r/failure/'capture0/run.log').read_text()
 assert ('node_graph.Unsupported: nested bump' in failure_log or 'ValueError: linked light ' in failure_log)
@@ -23,6 +29,9 @@ import equal_noise as eq
 assert Path(eq.__file__).resolve().is_relative_to(tree)
 start(label)
 out=r/label
+if switched:
+    out=out/"switch"
+    out.mkdir()
 if key in ('classroom','monster'):
     controls=l.from_file(l.o,key)
     src=Path(controls['path'])
@@ -178,11 +187,27 @@ def subtree(tag):
 with tempfile.TemporaryDirectory(dir=ram) as temp:
     base=out
     draw=capture(l,key,src,out,Path(temp),st,job,env)
-    for tag in names:
-        if l.timeleft()<45:break
+    if switched:
+        cases=[('baseline','tests',0),('before','directional',0),('off','emit',0),('on','emit',1),
+               ('r1off','speedR1',0),('r1on','speedR1',1),('joff','auxR1',0),('jon','auxR1',1)]
+        if names==['switch-tail']:
+            assert label=='r1classEnd' and key=='classroom'
+            cases=cases[4:]
+        plan=[(code+str(i),tag,flag) for i,order in enumerate((cases,cases[::-1])) for code,tag,flag in order]
+    else:plan=[(tag,tag,0) for tag in names]
+    for code,tag,active in plan:
+        if l.timeleft()<45:
+            if switched:raise SystemExit(74)
+            break
         assert subtree(tag)==subtree(stage)
-        executable=bind(tag,'production')
-        base=out/tag
+        if switched:
+            space(730)
+            executable=pick(tag,'production')
+            env.pop('NB_STILL_EMITTER_COVERAGE',None)
+            if active:env['NB_STILL_EMITTER_COVERAGE']=1
+            assert env['NB_ADAPTIVE']==0 and 'NB_STILL_SPECIALIZE' not in env
+        else:executable=bind(tag,'production')
+        base=out/code
         base.mkdir()
         wall=draw(base,12,'')
         f=base/'post/2.rgb'

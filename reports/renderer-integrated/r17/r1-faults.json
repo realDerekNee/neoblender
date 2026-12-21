@@ -1,0 +1,141 @@
+[
+  {
+    "folder": "r1speaker/batch/focus-192-2027",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/speedR1/bin/gpu_bench",
+        "still",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+        "1280",
+        "720",
+        "192",
+        "4",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/r1speaker/batch/focus-192-2027"
+      ],
+      "owner": "35581",
+      "head": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_DEVICE": "gpu",
+        "BENCH_REQUIRE_GPU": 1,
+        "BENCH_DEVICE": "gpu",
+        "DENOISE": 1,
+        "NB_BENCH_LINEAR": 1,
+        "NB_WAVEFRONT": 1,
+        "NB_RENDER_CORE": 0,
+        "NB_DENOISER": "quality",
+        "NB_OIDN_DEVICE": "metal",
+        "NB_PHYSICS_REFERENCE": 0,
+        "NB_CORE_DIFFUSE": 0,
+        "NB_DEBUG": 1,
+        "RAYON_NUM_THREADS": 5,
+        "NB_OIDN_PREFILTER": "accurate",
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE_MIN": 16,
+        "NB_ADAPTIVE": 0.12,
+        "NB_STILL_EMITTER_COVERAGE": 1,
+        "SEED": 2027,
+        "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+      },
+      "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852"
+    },
+    "markers": [
+      "2026-12-21T01:21:53 lock 35581 gpu_bench NB_PHYSICS_REFERENCE 0",
+      "nb: tracking camera-visible emitters",
+      "nb: trace preset=false fixed=false sort_hits=false materials=false",
+      "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.600, cache_hit false)",
+      "nb: active 13025/921600 after 32",
+      "nb: active 3793/921600 after 48",
+      "nb: active 2951/921600 after 64",
+      "nb: active 2854/921600 after 80",
+      "nb: active 2816/921600 after 96",
+      "nb: active 2816/921600 after 112",
+      "nb: active 2814/921600 after 128",
+      "nb: active 2814/921600 after 144",
+      "nb: active 2814/921600 after 160",
+      "nb: active 2812/921600 after 176",
+      "nb: tracking camera-visible emitters",
+      "nb: trace preset=false fixed=false sort_hits=false materials=false",
+      "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.600, cache_hit true)",
+      "nb: active 22074/921600 after 32",
+      "nb: active 4480/921600 after 48",
+      "nb: active 3058/921600 after 64",
+      "nb: active 2862/921600 after 80",
+      "nb: active 2813/921600 after 96",
+      "nb: active 2813/921600 after 112",
+      "nb: active 2813/921600 after 128",
+      "nb: active 2813/921600 after 144",
+      "nb: active 2813/921600 after 160",
+      "nb: active 2811/921600 after 176",
+      "GPU benchmark failed before CPU fallback (Metal trace command 2 failed (2): Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))",
+      "2026-12-21T01:21:55 end 35581 1",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "system": [
+      "2026-12-21 01:21:55.424 E  gpu_bench[36110:2dab408] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+      "2026-12-21 01:21:55.424 E  WindowServer[671:2daa6db] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)",
+      "2026-12-21 01:21:55.424 E  WindowServer[671:2daa6db] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)",
+      "2026-12-21 01:21:55.424 E  WindowServer[671:2daa6db] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)"
+    ],
+    "log_sha256": "1050fd5317d233e642cf40351fb24f0940094d7fefff5913bfe5ca403254758f"
+  },
+  {
+    "folder": "speakerSerial/batch/fine-192-365",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/speedR1/bin/gpu_bench",
+        "still",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+        "1280",
+        "720",
+        "192",
+        "4",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/speakerSerial/batch/fine-192-365"
+      ],
+      "owner": "40489",
+      "head": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_DEVICE": "gpu",
+        "BENCH_REQUIRE_GPU": 1,
+        "BENCH_DEVICE": "gpu",
+        "DENOISE": 1,
+        "NB_BENCH_LINEAR": 1,
+        "NB_WAVEFRONT": 1,
+        "NB_RENDER_CORE": 0,
+        "NB_DENOISER": "quality",
+        "NB_OIDN_DEVICE": "metal",
+        "NB_PHYSICS_REFERENCE": 0,
+        "NB_CORE_DIFFUSE": 0,
+        "NB_DEBUG": 1,
+        "RAYON_NUM_THREADS": 5,
+        "NB_OIDN_PREFILTER": "accurate",
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE_MIN": 32,
+        "NB_ADAPTIVE": 0.12,
+        "NB_STILL_EMITTER_COVERAGE": 1,
+        "NB_CORE_PACED": 1,
+        "NB_CORE_TRACE_PATHS": 131072,
+        "SEED": 365,
+        "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+      },
+      "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852"
+    },
+    "markers": [
+      "2026-12-21T01:31:41 lock 40489 gpu_bench NB_PHYSICS_REFERENCE 0",
+      "nb: tracking camera-visible emitters",
+      "nb: trace preset=false fixed=false sort_hits=false materials=false",
+      "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 1, adapt 0.600, cache_hit false)",
+      "GPU benchmark failed before CPU fallback (Metal trace command 390 failed (2): Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))",
+      "2026-12-21T01:31:44 end 40489 1",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "system": [
+      "2026-12-21 01:31:44.943 E  WindowServer[671:2db3115] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)",
+      "2026-12-21 01:31:44.943 E  gpu_bench[40587:2db3752] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+      "2026-12-21 01:31:44.943 E  WindowServer[671:2db3115] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)",
+      "2026-12-21 01:31:44.943 E  WindowServer[671:2db3115] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)"
+    ],
+    "log_sha256": "ee07b36f90e0aeea9d789d12eb1c60bf3d56b82715f49a0dd60a9a3f67f374d3"
+  }
+]
