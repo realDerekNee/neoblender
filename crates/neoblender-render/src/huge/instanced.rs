@@ -19,6 +19,27 @@ mod registers;
 mod shared;
 mod world;
 
+// fault[0] remains the hard error mask. Only diagnostic builds of the shader
+// can access the two nine-word records following it (see trace_interval).
+const INTERVAL_WORDS: usize = 9;
+const WALK_WORDS: usize = 1 + 2 * INTERVAL_WORDS;
+
+fn log_intervals(status: &[u32; WALK_WORDS]) {
+    let (records, _) = status[1..].as_chunks::<INTERVAL_WORDS>();
+    for (site, record) in ["transmit_scene", "scatter_disk"].into_iter().zip(records) {
+        let [count, x, y, prior, distance, next, curve, instance, primitive] = *record;
+        if count == 0 {
+            eprintln!("NB_DEBUG_INTERVAL {site} none");
+            continue;
+        }
+        eprintln!(
+            "NB_DEBUG_INTERVAL {site} count={count} pixel=({x},{y}) prior={:?} distance={:?} next={:?} \
+             bits=[{prior:08x},{distance:08x},{next:08x}] curve={curve} instance={instance} primitive={primitive}",
+            f32::from_bits(prior), f32::from_bits(distance), f32::from_bits(next),
+        );
+    }
+}
+
 // Specialize small layouts, not texture IDs or constants. If any program
 // needs the VM, zero selects the interpreted branch of the same kernel.
 #[derive(Default)]
@@ -698,7 +719,11 @@ fn render_inner<'scope>(
     {
         return Err("invalid diagnostic window".into());
     }
-    let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
+    let debug_interval = std::env::var("NB_DEBUG_INTERVAL").as_deref() == Ok("1");
+    let mut debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
+    if debug_interval {
+        debug.push_str("#define NB_DEBUG_INTERVAL 1\n");
+    }
     let extended_film = spec.camera_passes.is_some() && !profile;
     // An explicit consumer pass set takes priority over the old transparent-film
     // convention. Material graph AO is evaluated independently of the film.
@@ -1485,7 +1510,14 @@ fn render_inner<'scope>(
     let mut stream_counts = vec![];
     // A shader guard trips only on an invalid or exhausted walk.
     // The frame must fail closed rather than publish incomplete lighting.
-    let fault = buf_with(d, &[0u32]).ok_or("walk status")?;
+    let words = if debug_interval { WALK_WORDS } else { 1 };
+    let fault = buf_with(d, &[0u32; WALK_WORDS][..words]).ok_or("walk status")?;
+    let diagnostics = || {
+        if debug_interval {
+            // SAFETY: debug mode allocates WALK_WORDS and callers have fenced the writers.
+            log_intervals(unsafe { &*fault.contents().as_ptr().cast::<[u32; WALK_WORDS]>() });
+        }
+    };
     let mut submissions = Vec::new();
     let mut submission_ms = Vec::new();
     let mut handoff = vec![];
@@ -1945,6 +1977,7 @@ fn render_inner<'scope>(
                     // SAFETY: submit waits for all encoders which reference the shared word.
                     let flags = unsafe { fault.contents().as_ptr().cast::<u32>().read() };
                     if flags != 0 {
+                        diagnostics();
                         return Err(format!(
                             "instance walk guard {flags:#x} frame {i} group {pass} phase {phase} rows {first_row}+{height} segment {segment}"
                         ));
@@ -2202,6 +2235,7 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct && estimate.is_none(),"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    diagnostics();
     // The scalar reports the peak. Exact per-pass boundaries are recorded
     // alongside the command timestamps, in frame, sample and row order.
     report["submissions"] = json!(submissions);

@@ -59,6 +59,9 @@ struct SceneBuffers{
     device const float4 *programs;
     device const float *tables;
     device atomic_uint *fault;
+#ifdef NB_DEBUG_INTERVAL
+    uint2 pixel;
+#endif
 #ifdef NB_REPLAY
     uint variant;
     device uint4 *counts;
@@ -77,6 +80,24 @@ inline void reject_walk(thread const SceneBuffers &b,uint reason){
 inline bool forward_hit(float prior,float distance,float next){
     return distance>=prior && next>distance && isfinite(next);
 }
+enum : uint { NB_TRANSMIT=0u, NB_DISK=1u };
+#ifdef NB_DEBUG_INTERVAL
+// One first failure per site. The host reads only after the command buffer fence.
+inline void trace_interval(thread const SceneBuffers &b,uint site,float prior,ProjectHit h,float next){
+    device atomic_uint *record=b.fault+1u+site*9u;
+    if(atomic_fetch_add_explicit(record,1u,memory_order_relaxed))return;
+    uint words[]={b.pixel.x,b.pixel.y,as_type<uint>(prior),as_type<uint>(h.distance),as_type<uint>(next),
+                  uint(h.type==intersection_type::curve),h.instance_id,h.primitive_id};
+    for(uint i=0;i<8;i++)atomic_store_explicit(record+i+1,words[i],memory_order_relaxed);
+}
+#endif
+
+// Only a finite positive ribbon distance one representable step below the
+// lower bound is eligible for a fresh query. Never move the lower bound back.
+inline bool rounded_below(float distance,float lower){
+    uint bits=as_type<uint>(distance);
+    return bits>0u && bits<0x7f7fffffu && bits+1u==as_type<uint>(lower);
+}
 // Reject self hits using the radius of the candidate strand, even for rays
 // leaving a different strand. A query makes progress through the BVH without
 // restarting an intersection at a rounded copy of the previous hit distance.
@@ -88,12 +109,25 @@ inline bool accept_ribbon(thread const SceneBuffers &b,uint id,uint primitive,fl
     float radius=a+t*(x+t*((3.f*(c-a)-2.f*x-y)+t*(2.f*(a-c)+x+y)));
     return distance>2.f*radius;
 }
+template<bool retry=false>
 inline ProjectHit intersect_scene(SceneAS as,thread const SceneBuffers &b,ray r,uint mask){
 #if NB_ROUND
     intersection_query<triangle_data,instancing,curve_data> it;
-    it.reset(r,as,mask);
+    if(retry){
+        // The instance Opaque flag otherwise bypasses candidate filtering.
+        intersection_params ip;
+        ip.force_opacity(forced_opacity::non_opaque);
+        it.reset(r,as,mask,ip);
+    }else it.reset(r,as,mask);
     for(uint candidates=0;it.next();++candidates){
         if(candidates==NB_QUERY_LIMIT){reject_walk(b,NB_BAD_QUERY);return ProjectHit{};}
+        if(retry){
+            bool curve=it.get_candidate_intersection_type()==intersection_type::curve;
+            float t=curve?it.get_candidate_curve_distance():it.get_candidate_triangle_distance();
+            if(curve && rounded_below(t,r.min_distance))continue;
+            if(!(t>=r.min_distance && isfinite(t))){reject_walk(b,NB_BAD_INTERVAL);return ProjectHit{};}
+            if(!curve){it.commit_triangle_intersection();continue;}
+        }
         if(it.get_candidate_intersection_type()==intersection_type::curve &&
            accept_ribbon(b,it.get_candidate_instance_id(),it.get_candidate_primitive_id(),
                           it.get_candidate_curve_parameter(),it.get_candidate_curve_distance()))
@@ -113,6 +147,32 @@ inline ProjectHit intersect_scene(SceneAS as,thread const SceneBuffers &b,ray r,
     intersector<triangle_data,instancing,curve_data> tr;
     return tr.intersect(r,as,mask);
 #endif
+}
+
+inline float walk_next(uint site,float t){
+    return site==NB_DISK ? t+max(1.e-7f,t*4.f*FLT_EPSILON) : t+max(1.e-6f,t*8.f*FLT_EPSILON);
+}
+
+// A rounded curve may hide a valid exit or blocker. Search the identical
+// interval once, without committing that candidate. No new sample or bounce.
+inline bool check_interval(SceneAS as,thread const SceneBuffers &b,uint site,ray r,
+                           thread ProjectHit &hit,thread float &next){
+    next=walk_next(site,hit.distance);
+    if(forward_hit(r.min_distance,hit.distance,next))return true;
+#ifdef NB_DEBUG_INTERVAL
+    trace_interval(b,site,r.min_distance,hit,next);
+#endif
+#if NB_ROUND
+    if(hit.type==intersection_type::curve && rounded_below(hit.distance,r.min_distance) &&
+       next>hit.distance && isfinite(next)){
+        hit=intersect_scene<true>(as,b,r,site==NB_DISK?63u:16u);
+        if(hit.type==intersection_type::none)return true;
+        next=walk_next(site,hit.distance);
+        if(forward_hit(r.min_distance,hit.distance,next))return true;
+    }
+#endif
+    reject_walk(b,NB_BAD_INTERVAL);
+    return false;
 }
 
 inline float3x3 covectors(float3x3 a){
@@ -428,6 +488,9 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         b.counts[0].y++;
 #endif
         auto hit=intersect_scene(as,b,r,16u);
+        // Resolve the interval before accumulating extinction or changing media.
+        float next;
+        if(hit.type!=intersection_type::none && !check_interval(as,b,NB_TRANSMIT,r,hit,next))return 0.f;
         // An opaque blocker makes the preceding medium integral irrelevant.
         if(hit.type!=intersection_type::none && (shape(b,hit).flags&4u))return 0.f;
 #if NB_SCATTERING
@@ -466,8 +529,6 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         if(maxc(vis)<1.e-6f)return 0.f;
         }
         at=hit.distance;
-        float next=at+max(1.e-6f,at*8.f*FLT_EPSILON);
-        if(!forward_hit(r.min_distance,at,next)){reject_walk(b,NB_BAD_INTERVAL);return 0.f;}
         r.min_distance=next;
         if(r.min_distance>=r.max_distance)return vis;
     }
@@ -883,8 +944,9 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
     for(uint step=0;step<48u&&test.min_distance<test.max_distance;step++){
         auto h=intersect_scene(as,b,test,63u);
         if(h.type==intersection_type::none)break;
-        float next=h.distance+max(1.e-7f,h.distance*4.f*FLT_EPSILON);
-        if(!forward_hit(test.min_distance,h.distance,next)){reject_walk(b,NB_BAD_INTERVAL);return false;}
+        float next;
+        if(!check_interval(as,b,NB_DISK,test,h,next))return false;
+        if(h.type==intersection_type::none)break;
         test.min_distance=next;
         if(h.instance_id!=owner)continue;
         auto q=project_point(b,h,test,NodeRay{},float2(0));
@@ -1200,6 +1262,9 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
     uint pixels=batch.w*batch.h;
     uint slot=index+lane*pixels;
     Frame sum=film[slot];
+#ifdef NB_DEBUG_INTERVAL
+    b.pixel=xy+uint2(cam[10].xy);
+#endif
     for(uint j=0;j<uint(sum.ao.w);j++){
         PendingLight ticket=pending[slot+j*NB_GROUP*pixels];
         ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
@@ -1212,6 +1277,9 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
     uint index=xy.y*batch.w+xy.x;
     uint pixels=batch.w*batch.h;
     Frame sum=film[index];
+#ifdef NB_DEBUG_INTERVAL
+    b.pixel=xy+uint2(cam[10].xy);
+#endif
     for(uint lane=0;lane<NB_GROUP;++lane){
         Frame extra=film[index+lane*pixels];
         if(lane!=0u){
@@ -1683,6 +1751,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     // and wavefront buffers packed, including across continuation stages.
     xy+=uint2(cam[10].xy);
     film_size=uint2(cam[10].zw);
+#endif
+#ifdef NB_DEBUG_INTERVAL
+    b.pixel=xy;
 #endif
     uint pixel=hash_u32((xy.y*film_size.x+xy.x)^hash_u32(batch.seed));
     uint seed;
