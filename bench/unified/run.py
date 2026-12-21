@@ -20,6 +20,7 @@ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARG
 from release_policy import MAX_CAMERA_CAP
 import audit
 import still_build
+import cycles_policy
 from engine import Frame
 from leases import LOCK, Queue, StopDevice
 from quality import measure, result, measurement_hash
@@ -109,7 +110,7 @@ def publish(output,plan,run):
     dev=rows[:14]
     internal=[r for r in dev if r["scene"] not in ("racing-car","lone-monk","barcelona-pavilion","scanlands")]
     check(len(internal)==10,"incomplete internal list")
-    doc=dict(revision=run["revision"],scenes=rows,physical=physical,all_won=all((r["ratio"] or 0)>=1 for r in rows),
+    doc=dict(revision=run["revision"],cycles_protocol=cycles_policy.POLICY,scenes=rows,physical=physical,all_won=all((r["ratio"] or 0)>=1 for r in rows),
              groups={})
     for name,group in [("internal10",internal),("development14",dev),("sealed4",rows[14:])]:
         ok=[r for r in group if r["ratio"] is not None]
@@ -122,6 +123,7 @@ def publish(output,plan,run):
     write(output/"SCORES.json",doc)
     lines=["# Mac Studio · "+run["revision"],"",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
+           "R23 使用 Cycles 默认自适应和 Accurate 双辅助图降噪，全程计时。禁止混用 R22 计时。参考为两张独立 256 样本原色均值。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for row in rows:
@@ -195,7 +197,7 @@ def execute(options,plan,revision,assets,binaries):
     os.environ["NB_INSTANCED_DETAIL"]="0"
     machine=studio_info(options.blender)
     binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
-                 studio=machine,flags=FRESH,camera=dict(base=CAMERA_CAP,target=NOISE_TARGET,
+                 studio=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(base=CAMERA_CAP,target=NOISE_TARGET,
                                                         ceiling=MAX_CAMERA_CAP,policy="relative_budget_v1"))
     if (out/"run.json").exists():
         run=data(out/"run.json")
@@ -255,7 +257,8 @@ def main():
         return
     if opt.action=="summary":
         run=data(opt.output/"run.json")
-        check(run["suite"]==checksum(plan) and run["revision"]==source_tree(),"mixed scorecard")
+        check(run.get("cycles_protocol")==cycles_policy.POLICY and run["suite"]==checksum(plan)
+              and run["revision"]==source_tree(),"mixed scorecard")
         publish(opt.output,plan,run)
         return
     revision=source_tree()

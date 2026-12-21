@@ -8,6 +8,9 @@ import time
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
+import cycles_policy
+
 
 def require(ok, reason):
     if not ok:
@@ -39,7 +42,7 @@ def load(job):
     r = sc.render
     r.resolution_x,r.resolution_y,r.resolution_percentage = w,h,100
     r.dither_intensity = 0
-    require(not r.use_border and sc.camera is not None,"unknown camera or region")
+    require(cycles_policy.full_region(r) and sc.camera is not None,"missing camera or partial frame")
     return sc
 
 
@@ -84,19 +87,10 @@ def native(job, sc):
     is_ref = job["reference"]
     seed,n,offset,count = job["range"]
     c.samples,c.seed,c.use_animated_seed,c.time_limit = n,seed,False,0
-    c.use_adaptive_sampling = not is_ref and job["threshold"]>0
-    if c.use_adaptive_sampling:
-        c.adaptive_threshold=job["threshold"]
-    c.use_denoising=not is_ref and job["denoise"]
-    if c.use_denoising:
-        c.denoiser="OPENIMAGEDENOISE"
-        c.denoising_prefilter="ACCURATE"
-        if hasattr(c,"denoising_use_gpu"):
-            c.denoising_use_gpu=True
-    c.use_sample_subset = count!=n
-    if c.use_sample_subset:
-        c.sample_offset,c.sample_subset_length = offset,count
-    require(is_ref or (n==job["cycles"] and offset==0 and count==n),"partial timed frame")
+    require(job["cycles_protocol"] == cycles_policy.POLICY and offset==0 and count==n and
+            (n,job["runs"])==((256,1) if is_ref else (job["cycles"],3)),
+            "partial or invalid Cycles job")
+    sampling = cycles_policy.configure(sc, is_ref)
     fmt = r.image_settings
     fmt.file_format,fmt.color_mode,fmt.color_depth,fmt.exr_codec = "OPEN_EXR","RGB","32","NONE"
 
@@ -109,9 +103,7 @@ def native(job, sc):
         require((c.samples,c.seed,c.use_animated_seed,c.time_limit)==(n,seed,False,0) and
                 c.use_sample_subset==(count!=n) and (count==n or
                 (c.sample_offset,c.sample_subset_length)==(offset,count)),"sample range mismatch")
-        require(c.use_adaptive_sampling==(not is_ref and job["threshold"]>0) and
-                (not c.use_adaptive_sampling or abs(c.adaptive_threshold-job["threshold"])<1.e-6)
-                and c.use_denoising==(not is_ref and job["denoise"]), "changed sampling")
+        require(cycles_policy.receipt(sc,is_ref) == sampling, "changed sampling")
         return dict(saved=saved,view=view(sc),devices=devices,rt=prefs.metalrt,backend=c.device,
                     persistent=r.use_persistent_data,res=[r.resolution_x,r.resolution_y])
     transport = settings()
@@ -132,7 +124,7 @@ def native(job, sc):
     require(np.isfinite(rgb).all() and rgb.max()>0,"invalid film")
     rgb.tofile(dst)
     Path(path).unlink()
-    return dict(transport=transport, ms=times, rgb_sha256=hashlib.sha256(rgb).hexdigest(),
+    return dict(transport=transport, sampling=sampling, ms=times, rgb_sha256=hashlib.sha256(rgb).hexdigest(),
                 sample_range=[seed,n,offset,count],denoised=c.use_denoising,adaptive=c.use_adaptive_sampling,
                 threshold=c.adaptive_threshold if c.use_adaptive_sampling else None)
 

@@ -13,6 +13,7 @@ from paired_instance import check_pair, read, warm
 from scene_profile import flag, require_effective
 import volume_camera
 import still_parity
+import cycles_policy
 from release_policy import select_backend
 
 STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
@@ -21,10 +22,10 @@ STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
 
 def camera_input(cfg):
     """The same active sampling request passed to the two renderers before timing."""
-    target=cfg["threshold"]
-    if type(target) not in (int,float) or not 0 <= target <= 1:
-        raise ValueError("invalid relative camera error")
-    return dict(use_adaptive_sampling=target>0, adaptive_threshold=target)
+    target=cfg["adaptive_threshold"]
+    cycles_policy.assert_threshold(target)
+    check(cfg["use_adaptive_sampling"] is True, "inactive timing camera")
+    return dict(use_adaptive_sampling=True, adaptive_threshold=target)
 
 
 def flags(scratch):
@@ -63,8 +64,7 @@ def config(job, assets, frame, scratch):
     if instance:
         cfg.update(height=job["height"],blend=str(source))
     else:
-        cfg.update(frames=job["frames"],frame=frame,size=job["size"],volume=job["volume"],denoise=job["denoise"],
-                   threshold=job["threshold"],cycles=job["cycles"])
+        cfg.update(frames=job["frames"],frame=frame,size=job["size"],volume=job["volume"],cycles=job["cycles"])
         if "blend" in job:
             cfg["blend"] = str(assets/job["blend"])
         else:
@@ -96,12 +96,12 @@ class Frame:
             row=self.bg(ticket,"cycles",HUGE/"project.py",
                         dict(src=str(self.source),backend="cycles",rigs=False,debug=False,
                              dest=str(self.temp),compositor="project",sweep=f"{n}:{seed}:{runs}",
-                             cycles_control=True,unified=True))
+                             cycles_control=True,unified=True,cycles_protocol=cycles_policy.POLICY,reference=reference))
             t=row["transport"]
             check(row["blender"]=="5.3.0" and row["version"]==VERSION and row["persistent"]
                   and t["backend"]=="GPU" and t["rt"]=="ON" and t["devices"]
-                  and not t["use_adaptive_sampling"] and not t["use_denoising"]
                   and t.get("use_sample_subset") is False, "unexpected Cycles mode")
+            cycles_policy.check_project(t,row["sampling"],reference)
             r,=row["rows"]
             check((r["seed"],r["spp"])==(seed,n),"wrong project control")
             path=self.temp/f"{n}-{seed}.rgb"
@@ -109,23 +109,37 @@ class Frame:
         else:
             path=self.temp/"cycles.rgb"
             row=self.bg(ticket,"cycles",HERE/"blender_job.py",
-                        dict(task="cycles",dest=str(path),reference=reference,range=entry,runs=runs))
-            check(tuple(row["sample_range"])==entry and row["transport"]["saved"]==self.cfg["saved"],
+                        dict(task="cycles",dest=str(path),reference=reference,range=entry,runs=runs,
+                             cycles_protocol=cycles_policy.POLICY))
+            cycles_policy.validate(row["sampling"],reference)
+            check(tuple(row["sample_range"])==entry and row["transport"]["saved"]==self.cfg["saved"]
+                  and row["transport"]["backend"]=="GPU" and row["transport"]["rt"]=="ON"
+                  and row["transport"]["persistent"] and row["transport"]["devices"],
                   "bad Cycles sample receipt")
             r=row
             ident=row["transport"]
             t=ident
         check(len(r["ms"])==runs and all(x>0 and np.isfinite(x) for x in r["ms"]),"missing clocks")
-        if hasattr(self,"identity"):
-            check(ident==self.identity,"controls changed since first reference")
-        else:
-            self.identity=ident
-            self.transport=t
-            self.w,self.h=t["res"]
-            self.shape=(self.h,self.w,3)
-            self.view=({k:t[k] for k in ("camera","frame","view","look","exposure","gamma")}
-                       if self.instance else t["view"])
+        if not reference:
+            check(hasattr(self,"identity") and (n,offset,count)==(self.job["cycles"],0,self.job["cycles"]),
+                  "missing raw reference or changed timing cap")
+            self.sampling=camera_input(row["sampling"])
+        self.bind_transport(ident)
         return row,r,path
+
+    def bind_transport(self,ident):
+        def stable(v):
+            return dict(v,transport=cycles_policy.static_transport(v["transport"])) if self.instance else v
+        if hasattr(self,"identity"):
+            check(stable(ident)==stable(self.identity),"controls changed since first reference")
+            return
+        self.identity=ident
+        t=ident["transport"] if self.instance else ident
+        self.transport=t
+        self.w,self.h=t["res"]
+        self.shape=(self.h,self.w,3)
+        self.view=({k:t[k] for k in ("camera","frame","view","look","exposure","gamma")}
+                   if self.instance else t["view"])
 
     def display(self, ticket, tag, files):
         images=[(str(path),digest(path),str(self.out/(name+".png"))) for name,path in files]
@@ -185,12 +199,14 @@ class Frame:
         check(self.layers and (self.transport["compositor"] or len(self.layers)==1),"invalid layer coverage")
 
     def instanced(self,t,seed,control):
-        cap,guides=camera_plan(self.transport)
-        active=self.transport["compositor"]
+        # The reference is deliberately raw. Drive T from the measured camera only.
+        timed=control["transport"]
+        cap,guides=camera_plan(timed)
+        active=timed["compositor"]
         post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),
                      dict(live=True,live_shared=True,denoise=guides,guides=guides,uniform=True,
-                          sampling_profile=self.transport,
-                          use_denoising=self.transport["use_denoising"],seed=seed,width=self.w,spp=cap,
+                          sampling_profile=timed,
+                          use_denoising=timed["use_denoising"],seed=seed,width=self.w,spp=cap,
                           count=3,layer_sources=self.layers,source=next(iter(self.layers.values())),
                           out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
         check_pair(control,post,cap,seed,guides,guides,True)
@@ -208,7 +224,7 @@ class Frame:
         # Never accept a stale film from another seed or from the other compiler.
         dest=self.temp/(f"source-{seed}" if witness else f"embedded-{seed}")
         dest.mkdir()
-        profile=camera_input(self.cfg)
+        profile=self.sampling
         cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"],sampling=profile)
         env=dict(self.env,**{k:str(v) for k,v in opts.items()},SEED=str(seed))
         if self.job["frames"]>1:
@@ -260,7 +276,7 @@ class Frame:
         with self.queue.take(label+"-display") as t:
             self.display(t,"display",paths)
         meta=dict(ticket=label,seed=seed,frame=self.frame,sha256=[sha,cr["rgb_sha256"],self.refhash],
-                  samples=means,neo_frames=times,cycles_frames=cr["ms"],
+                  samples=means,cycles_sampling=control["sampling"],neo_frames=times,cycles_frames=cr["ms"],
                   neo_ms=warm(times),cycles_ms=warm(cr["ms"]),fresh=True)
         if native:
             meta.update(still_route=native["route"],source_match=True if native["route"]["loaded"] else None)

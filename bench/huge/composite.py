@@ -76,6 +76,8 @@ if any(n.type == "OUTPUT_FILE" for n in tree.nodes):
 if "use_denoising" in job:
     sc.cycles.use_denoising = job["use_denoising"]
     for layer in sc.view_layers:
+        if job.get("uniform") and layer.use:
+            layer.cycles.use_denoising = job["use_denoising"]
         layer.update_render_passes()
 expected_passes = input_passes(tree)
 unavailable = []

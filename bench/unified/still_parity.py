@@ -76,6 +76,9 @@ def verify(out, ticket, row, inspect):
         check(env.get("NB_STILL_METALLIB") == ("0" if witness else "1")
               and all(env.get(k) == v for k,v in DEFAULTS.items()), "wrong native feature selection")
         doc = data(folder / "native.json")
+        check(doc["sampling"]=={k:row["cycles_sampling"][k] for k in
+                                ("use_adaptive_sampling","adaptive_threshold")},
+              "native and Cycles camera requests differ")
         log = read(folder / "native.log")
         oidn(log)
         check(doc["route"] == route(log,witness)

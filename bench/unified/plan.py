@@ -69,9 +69,9 @@ def sequence():
     check(len(plan["development"]) == 14 and len(plan["holdout"]) == 4, "wrong suite size")
     check(len(set(x["id"] for x in rows)) == len(rows), "duplicate scene")
     for r in rows:
-        check(r["frames"] in (1, 181) and type(r["cycles"]) is int and r["ref"] >= r["cycles"] > 0,
+        check(r["frames"] in (1, 181) and type(r["cycles"]) is int and r["cycles"] > 0 and r["ref"] == 512,
               "invalid reference or controls")
-        check(not set(r).intersection(("neo_spp", "noise", "cap", "min_spp", "roi_flags", "candidate")),
+        check(not set(r).intersection(("neo_spp", "noise", "cap", "min_spp", "roi_flags", "candidate", "threshold", "denoise")),
               "per-scene camera override")
         check(len(set(r["seeds"])) == len(r["seeds"]) > 0 and not set(r["seeds"]) & {233, 9941, 587, 117},
               "duplicate or reference seed")
@@ -82,12 +82,9 @@ def sequence():
 
 def samples(job):
     # Each tuple is (seed, full count, first sample, count in this ticket).
-    if job["backend"] == "instance":
-        return [(seed, 256, 0, 256) for seed in (233, 9941)]
-    n = job["ref"]
-    length = min(512, n)
-    seed = job.get("reference_seed", 9941)
-    return [(seed, n, i, min(length, n - i)) for i in range(0, n, length)]
+    first = job.get("reference_seed", 233)
+    check(first in (233, 117, 587), "invalid independent reference seed")
+    return [(seed, 256, 0, 256) for seed in (first, 9941)]
 
 
 def complete(parts, job):

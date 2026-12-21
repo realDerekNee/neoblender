@@ -11,6 +11,7 @@ import bpy
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "bench/integrated"))
 from release_policy import compositor_active, pin_timing_seed
+import cycles_policy
 job = json.loads(sys.argv[-1])
 dest = Path(job["dest"])
 
@@ -284,10 +285,18 @@ def render():
     # The timing seed, like the sample budget, is supplied by the sweep.
     # Animated seeds can otherwise collapse independent references to one.
     seed_channels = pin_timing_seed(sc) if job.get("cycles_control") and job["backend"] == "cycles" else 0
-    if job.get("unified"):
-        c.use_sample_subset = False
-    c.use_adaptive_sampling = False
-    c.use_denoising = False
+    paired = job.get("cycles_protocol") is not None
+    if paired:
+        if job["cycles_protocol"] != cycles_policy.POLICY or job["backend"] != "cycles":
+            raise ValueError("invalid R23 sampling protocol")
+        if not cycles_policy.full_region(r):
+            raise ValueError("partial Cycles film")
+        sampling = cycles_policy.configure(sc, job["reference"])
+    else:
+        if job.get("unified"):
+            c.use_sample_subset = False
+        c.use_adaptive_sampling = False
+        c.use_denoising = False
     c.time_limit = 0
     c.use_animated_seed = False
     r.resolution_x = round(1080 * r.resolution_x / r.resolution_y)
@@ -322,7 +331,8 @@ def render():
         return dict(
             backend=c.device,
             rt=prefs.metalrt,
-            **({"use_sample_subset": c.use_sample_subset} if job.get("unified") else {}),
+            **({"use_sample_subset": c.use_sample_subset} if job.get("unified") or paired else {}),
+            **({"adaptive_threshold": c.adaptive_threshold} if paired and not job["reference"] else {}),
             devices=devices,
             optimization=prefs.kernel_optimization_level,
             res=[w, h],
@@ -415,6 +425,9 @@ def render():
     for spec in job["sweep"].split(","):
         spp, seed, count = map(int, spec.split(":"))
         times = []
+        if paired and ((spp, count) != ((256, 1) if job["reference"] else (32, 3))
+                       or (seed in (233, 9941)) != job["reference"]):
+            raise ValueError("invalid reference or timed sweep")
         if not (job.get("skeletal") or job.get("keep_settings")) or (
             c.samples,
             c.seed,
@@ -457,6 +470,9 @@ def render():
                 raise ValueError(f"requested samples/seed {(spp, seed)}, rendered {(c.samples, c.seed)}")
             wanted = dict(settings, frame=STEPS[step] if take is not None else settings["frame"])
             actual = transport()
+            if paired and (cycles_policy.receipt(sc, job["reference"]) != sampling
+                           or c.time_limit != 0 or c.use_animated_seed):
+                raise ValueError("Cycles profile drift")
             if wanted != actual:
                 changed = {key: (v, actual[key]) for key, v in wanted.items() if actual[key] != v}
                 raise ValueError(f"settings changed during render {changed}")
@@ -507,6 +523,7 @@ def render():
         json.dumps(
             {
                 "transport": settings,
+                **({"sampling": sampling} if paired else {}),
                 "persistent": r.use_persistent_data,
                 "cpu_threads": [r.threads_mode, r.threads],
                 "configured": configured,

@@ -14,6 +14,7 @@ import sysconfig
 from pathlib import Path
 
 import numpy as np
+import cycles_policy
 
 from equal_noise import load, passes, score
 from release_policy import camera_plan, camera_precision, layer_samples
@@ -132,7 +133,8 @@ def run(args):
         if phase != "pair" or args.spp is not None or args.metal_oidn or args.metal_guides:
             raise ValueError("--uniform is a complete pair policy and cannot be overridden")
         settings = json.loads((base / "reference/cycles.json").read_text())["transport"]
-        args.spp, args.metal_guides = camera_plan(settings)
+        args.spp, args.metal_guides = camera_plan(dict(settings, use_adaptive_sampling=True,
+                                                    adaptive_threshold=cycles_policy.DEFAULT_THRESHOLD))
     elif args.spp is None:
         args.spp = 12
     denoise = args.metal_oidn or args.metal_guides
@@ -163,7 +165,9 @@ def run(args):
     def cycles(sweep):
         row = blender("cycles", "project.py",
                       dict(cfg, src=str(blend), backend="cycles", rigs=False, debug=False,
-                           dest=str(dest), compositor="project", sweep=sweep, cycles_control=True))
+                           dest=str(dest), compositor="project", sweep=sweep, cycles_control=True,
+                           **(dict(cycles_protocol=cycles_policy.POLICY,reference=phase=="reference")
+                              if uniform or phase=="reference" else {})))
         if not (row["persistent"] and row["transport"]["rt"] == "ON"
                 and row["transport"]["backend"] == "GPU"):
             raise RuntimeError("expected resident Cycles Metal RT")
@@ -201,7 +205,15 @@ def run(args):
     target = (a + b) * 0.5
     del a, b
     control = cycles(f"32:{args.seed}:3")
-    if any(control[k] != refrow[k] for k in ("transport", "version", "configured", "project_device")):
+    if any(control[k] != refrow[k] for k in ("version", "configured", "project_device")):
+        raise ValueError("changed Cycles controls")
+    if uniform:
+        cycles_policy.check_project(control["transport"],control["sampling"],False)
+        cycles_policy.check_project(controls,refrow["sampling"],True)
+        if cycles_policy.static_transport(control["transport"]) != cycles_policy.static_transport(controls):
+            raise ValueError("changed project transport")
+        controls = control["transport"]
+    elif {k:v for k,v in controls.items() if k != "use_sample_subset"} != control["transport"]:
         raise ValueError("changed Cycles controls")
     active = controls["compositor"]
     if not active and len(layers) != 1:

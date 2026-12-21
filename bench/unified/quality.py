@@ -11,6 +11,7 @@ from detail_gate import sharpness, edge_pass
 from equal_noise import score, passes
 from paired_instance import warm
 import still_parity
+import cycles_policy
 
 
 def crop_results(boxes, neo, cy, ref, panel=None, zoom=1):
@@ -118,6 +119,36 @@ def inspect_ticket(out, name, pair=False):
               and cmd["flags"].get("HB_STILL_EXACT_GUIDES")=="0","bad command, clock or reuse")
 
 
+def timed_evidence(out, name, job, row):
+    folder=out/"tickets"/name
+    lease=data(folder/"lease.json")
+    check("cycles.json" in lease["files"],"missing Cycles timing receipt")
+    cy=data(folder/"cycles.json")
+    sampling=cycles_policy.validate(cy.get("sampling",{}),False)
+    check(row["cycles_sampling"]==sampling,"timing profile mismatch")
+    if job["backend"]=="native":
+        check(cy["sample_range"]==[row["seed"],job["cycles"],0,job["cycles"]],
+              "wrong native cap or seed")
+        measured=cy
+        still_parity.verify(out,name,row,inspect_ticket)
+    else:
+        from paired_instance import check_pair
+        from release_policy import camera_plan
+        cycles_policy.check_project(cy["transport"],sampling,False)
+        measured,=cy["rows"]
+        check("post.json" in lease["files"] and "post.log" in lease["files"],"missing post evidence")
+        post=data(folder/"post.json")
+        cap,guides=camera_plan(cy["transport"])
+        check_pair(cy,post,cap,row["seed"],True,guides,True)
+        traces=post["layer_traces"].values() if cy["transport"]["compositor"] else [post["trace"]]
+        still_parity.oidn((folder/"post.log").read_text(errors="replace"),
+                          sum(3*(1+int(x.get("denoise_ao",False))) for x in traces))
+        check(post["rows"][-1]["sha"]==row["sha256"][0] and
+              [x["ms"] for x in post["rows"]]==row["neo_frames"], "changed Neo film or clock")
+    check(measured["ms"]==row["cycles_frames"] and measured["rgb_sha256"]==row["sha256"][1],
+          "changed Cycles film or clock")
+
+
 def measurement_hash(folder):
     return checksum({str(p.relative_to(folder)):digest(p) for p in sorted(folder.glob("[0-9][0-9][0-9]/*.json"))})
 
@@ -150,8 +181,7 @@ def result(job,out,identity):
                   row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
                   "unbound pair")
             inspect_ticket(out,key,True)
-            if job["backend"]=="native":
-                still_parity.verify(out,key,row,inspect_ticket)
+            timed_evidence(out,key,job,row)
             check(row["linear"]==passes(row["neo"],row["cycles"]),"linear gate changed")
             inspect_ticket(out,key+"-display")
             for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:
