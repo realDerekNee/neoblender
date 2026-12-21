@@ -6,6 +6,7 @@ import time
 import traceback
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
@@ -98,14 +99,40 @@ def data(items, field, n=1, dtype=np.float32):
     return a.reshape(-1, n)
 
 
-def target(mat):
-    out = next(
+def material_output(mat):
+    return next(
         n
         for n in mat.node_tree.nodes
         if n.type == "OUTPUT_MATERIAL"
         and n.is_active_output
         and n.target in ("CYCLES", "ALL")
     )
+
+
+def output_view(mat, output, part):
+    # Both evaluators reference the original node links and values. This
+    # read-only view presents one output domain to the single-domain compiler.
+    class Inputs:
+        def __getitem__(self, key):
+            if isinstance(key, slice):
+                return [self[0], self[1]][key]
+            if key == 1 - part or (part == 1 and key == "Displacement"):
+                return SimpleNamespace(is_linked=False)
+            return output.inputs[key]
+
+    class Material:
+        node_tree = SimpleNamespace(nodes=[SimpleNamespace(
+            type=output.type, target=output.target, is_active_output=True, inputs=Inputs(),
+        )])
+
+        def __getattr__(self, key):
+            return getattr(mat, key)
+
+    return Material()
+
+
+def target(mat):
+    out = material_output(mat)
     return source(out.inputs[0]) or source(out.inputs[1])
 
 
@@ -252,7 +279,18 @@ def program(mat):
             controls["images"],
             previous["images"] if incremental else None,
         )
-        s = c.compile(target(mat), mat)
+        output = material_output(mat)
+        volume = source(output.inputs[1])
+        if volume and output.inputs[0].is_linked and not volume.type.startswith("BSDF_"):
+            s = c.compile(target(mat), output_view(mat, output, 0))
+            v = Surface(out, images, atlas, controls["images"], previous["images"] if incremental else None)
+            medium = v.compile(volume, output_view(mat, output, 1))
+            if v.channels or medium["node_graph"].get("attribute"):
+                raise ValueError("volume interior cannot interpolate surface attributes")
+            medium.update(channels=[], name=key + " (volume)")
+            s["boundary"] = medium
+        else:
+            s = c.compile(target(mat), mat)
         controls["materials"][key] = [
             [n.name, j, v.name, v.default_value]
             for n in mat.node_tree.nodes
@@ -288,6 +326,10 @@ def bind(mat, lo, hi, o):
         [mat.pass_index, 0.0, 0.0, 0.0],
         *axes,
     ]
+    if "boundary" in m:
+        volume = m.pop("boundary")
+        m["medium_index"] = len(materials)
+        materials.append(dict(volume, node_instance=m["node_instance"]))
     materials.append(m)
     return m
 

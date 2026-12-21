@@ -8,11 +8,13 @@ pub(super) struct Features {
     pub(super) extended: bool,
     pub(super) emitter: bool,
     pub(super) queries: bool,
+    pub(super) mixed: bool,
     pub(super) lobes: usize,
 }
 
 impl Features {
     pub(super) fn observe(&mut self, material: &Value) {
+        self.mixed |= material.get("medium_index").is_some();
         let graph = &material["node_graph"];
         if graph["version"] != 2 {
             self.extended = true;
