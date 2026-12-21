@@ -1,0 +1,14 @@
+verified idle Studio worker 72020 (602, 59529, 29177, 217724, 44, 12013937250, 1155646909570500, 4)
+2026-12-20T17:39:58 lock 81366 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/project_mode14.py:24: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  compositor=bool(sc.render.use_compositing and sc.compositing_node_group is not None),
+2026-12-20T17:39:59 end 81366 0
+MEMORY_BYTES 0 178865280
+
+00:00.210  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/racing-car/x/splash-pokedstudio.blend"
+00:00.233  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+00:00.240  color_management | WARNING scene look "Agfa Agfacolor Vista 400" not found, setting default "None".
+PROJECT_INPUTS {"light_inputs": [], "world_input": false, "compositor": true, "camera": "Camera.002", "frame": 7}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

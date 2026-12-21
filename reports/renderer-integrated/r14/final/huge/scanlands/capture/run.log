@@ -1,0 +1,38 @@
+verified idle Studio worker 72020 (602, 59564, 29192, 217839, 44, 12030646958, 1155781118295375, 4)
+2026-12-20T17:42:12 lock 81980 Blender NB_PHYSICS_REFERENCE 0
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 830, in render
+    seen[key] = mesh_object(o, o.data)
+                ~~~~~~~~~~~^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 77, in measured
+    result = fn(*args)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 382, in mesh_object
+    m = bind(mat, lo, hi, o)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 268, in bind
+    m = program(mat).copy()
+        ~~~~~~~^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 77, in measured
+    result = fn(*args)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 244, in program
+    s = c.compile(target(mat), mat)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/bridge/node_graph.py", line 902, in compile
+    require(not (output.inputs[0].is_linked and output.inputs[1].is_linked), "mixed volume and surface")
+    ~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/bridge/node_graph.py", line 19, in require
+    raise Unsupported(message)
+node_graph.Unsupported: mixed volume and surface
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 960, in <module>
+    raise RuntimeError("incomplete export")
+RuntimeError: incomplete export
+
+Error: script failed, file: 'bench/huge/instanced.py', exiting.
+2026-12-20T17:42:14 end 81980 1
+MEMORY_BYTES 1413204392 8449953320
+
+00:00.281  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/scanlands/blender-3.3-splash.blend"
+MATERIAL Material 10 [0] []
+failed {'degenerate': 0, 'points': 0, 'corners': 1812, 'extra': 0, 'strands': 0, 'triangles': 604, 'expanded': 604, 'placements': 0, 'mesh_records': 2}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

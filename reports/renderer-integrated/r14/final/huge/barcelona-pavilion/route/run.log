@@ -1,0 +1,12 @@
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12003463166, 1155579990873833, 4)
+2026-12-20T17:38:51 lock 80684 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/project_mode14.py:24: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  compositor=bool(sc.render.use_compositing and sc.compositing_node_group is not None),
+2026-12-20T17:38:52 end 80684 0
+MEMORY_BYTES 0 178865280
+
+00:00.208  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend"
+PROJECT_INPUTS {"light_inputs": [], "world_input": true, "compositor": true, "camera": "Camera", "frame": 1}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

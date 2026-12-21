@@ -1,6 +1,6 @@
 # NeoBlender R14 冻结前报告
 
-[09:00 起的 R14 正式实测](final/REPORT.md)已单列，内部十项通过六项，两项慢于 Cycles，整套无分。[README 数据](final/README-DATA.md)保留十行，其中五行有值。下文只记录冻结前预跑。
+[09:00 起的 R14 正式实测](final/REPORT.md)已单列，内部十项通过六项，两项慢于 Cycles，整套无分。[README 数据](final/README-DATA.md)保留十行，其中五行有值。[四个留出](final/HOLDOUT.md)均已执行，未取得完整配对。下文只记录冻结前预跑。
 
 **正式冻结提交为 `556902f7f6995a235da414600b6c153308e971a6`**，已推至 `explore/renderer-integrated`。物理审查和 Mac mini 定稿共用此提交。后续报告提交仅补证据，不改变计时版本。[冻结标识](freeze.txt) · [48 项移植复核](audit/ports-556902f7.csv) · [入口检查](audit/safety-freeze.json) · [冻结后离线核验](audit/release-check.log)
 

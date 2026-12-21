@@ -1,0 +1,13 @@
+{
+  "source": {
+    "source": "barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend",
+    "sha256": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+    "size": 8485449
+  },
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1397043.\nPages active:                                1076691.\nPages inactive:                              1244390.\nPages speculative:                             54169.\nPages throttled:                                   0.\nPages wired down:                             248389.\nPages purgeable:                               12476.\n\"Translation faults\":                    23452783563.\nPages copy-on-write:                      1576093883.\nPages zero filled:                       25327008540.\nPages reactivated:                          35017857.\nPages purged:                               10188344.\nFile-backed pages:                           1138917.\nAnonymous pages:                             1236333.\nPages stored in compressor:                   257946.\nPages occupied by compressor:                 126983.\nDecompressions:                             15418807.\nCompressions:                              250874745.\nPageins:                                   108775128.\nPageouts:                                       2092.\nSwapins:                                       49801.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 90%"
+  }
+}

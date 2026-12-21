@@ -1,0 +1,35 @@
+1797817120 TAKE barcelona-pavilion 80684
+VERIFIED 556902f7f6995a235da414600b6c153308e971a6 HEAD 7434bbb4befc4d94b004ade8d838a7c194fd395e
+VERIFIED 556902f7f6995a235da414600b6c153308e971a6 HEAD 7434bbb4befc4d94b004ade8d838a7c194fd395e
+VERIFIED 556902f7f6995a235da414600b6c153308e971a6 HEAD 7434bbb4befc4d94b004ade8d838a7c194fd395e
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12001800333, 1155570684890333, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12002091083, 1155571746805958, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12002274875, 1155572807157666, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12002469291, 1155573866831458, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12002642500, 1155574905424750, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12002818666, 1155575959539875, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12002963250, 1155577016489875, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12003204208, 1155578078201208, 4)
+verified idle Studio worker 72020 (602, 59501, 29165, 217632, 44, 12003349208, 1155579130299916, 4)
+Sun Dec 20 17:38:50 2026 same build .blend profile=scene
+Sun Dec 20 17:38:50 2026 start route 520 remaining
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../../neoblender-renderer/integrated/r14/final/dk_holdout.py", line 75, in <module>
+    main(sys.argv[1])
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../../neoblender-renderer/integrated/r14/final/dk_holdout.py", line 69, in main
+    a.run(action)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/delivery13.py", line 188, in run
+    large(l,label)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/delivery_large13.py", line 172, in run
+    try:draw()
+        ^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/delivery_large13.py", line 93, in draw
+    mode,info=route(l,src,base)
+              ^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/production14.py", line 13, in route
+    backend=choose(info)
+            ^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/project_mode14.py", line 29, in choose
+    if info['compositor']:raise ValueError('linked light or world requires production, whose Combined output cannot replace an active compositor')
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ValueError: linked light or world requires production, whose Combined output cannot replace an active compositor

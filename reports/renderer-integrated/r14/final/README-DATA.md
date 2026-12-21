@@ -1,8 +1,8 @@
 # NeoBlender 的 README 数据交付
 
-**本轮首屏有 5/10 行可用，状态为 `incomplete`。** 四项快于 Cycles，Junk Shop 慢于 Cycles。香水未通过，四个留出场景没有开启。五项缺口保留为空，不能发布整套速度声明或宣称留出全部胜出。
+**本轮首屏有 5/10 行可用，状态为 `incomplete`。** 四项快于 Cycles，Junk Shop 慢于 Cycles。香水未通过。四个指定留出均已在冻结版上尝试，1 个入口不支持，3 个材质导出失败，完整配对 0/4。五个缺口保留为空，不能发布整套速度声明。
 
-[机器可读结果](results.json) · [十行中英文数据](readme-scenes.csv) · [计分原表](summary.csv) · [内部十项](REPORT.md) · [字段复核](readme_rows.py)
+[机器可读结果](results.json) · [十行中英文数据](readme-scenes.csv) · [计分原表](summary.csv) · [四景故障及回执](HOLDOUT.md) · [内部十项](REPORT.md) · [字段复核](readme_rows.py)
 
 - 冻结提交为 `556902f7f6995a235da414600b6c153308e971a6`，分支 `explore/renderer-integrated`。报告的后续提交不能替换这个版本号。
 - 统一使用 64 GiB 的 Mac mini M4 Pro，20 核 GPU。NeoBlender Metal 对 Blender 5.3.0 `02f0899d78e3` 的 Cycles Metal。计时均取自 2026 年 12 月 21 日台北 09:00 之后。
@@ -17,12 +17,16 @@
 | Junk Shop | Blender Studio 制作场景 | 否 | 2.4029 | 4.1455 | **0.580×** | 2 |
 | Perfume | 玻璃、暗部与倒影 | 否 | — | — | [设备故障及视觉否决](discarded-perfume/REPORT.md) | 7 |
 | Phone | 产品布光与高光 | 否 | 1.5120 | 0.7117 | 2.124× | 6 |
-| Barcelona Pavilion | 建筑、阳光与玻璃 | 是 | — | — | 封存 | 12 |
-| Lone Monk | 室内外与曝光 | 是 | — | — | 封存 | 13 |
-| Racing car | 车漆与反射 | 是 | — | — | 封存 | 14 |
-| Scanlands | 风景与地貌 | 是 | — | — | 封存 | 15 |
+| Barcelona Pavilion | 建筑、阳光与玻璃 | 是 | — | — | [无分，世界输入与合成器冲突](HOLDOUT.md) | 12 |
+| Lone Monk | 室内外与曝光 | 是 | — | — | [无分，不支持粒子随机值](HOLDOUT.md) | 13 |
+| Racing car | 车漆与反射 | 是 | — | — | [无分，独立次表面散射导出失败](HOLDOUT.md) | 14 |
+| Scanlands | 风景与地貌 | 是 | — | — | [无分，不支持表面和体积混合](HOLDOUT.md) | 15 |
 
-来源的 8、9、10、11 行为内部音箱、焦散、体积和六秒片，不补首屏空位。两张票在独占状态下发生 Metal Hang。影片未交齐 181 帧，冻结采集器的留出条件未达到。[两张故障票](faults.json)记录原始错误及片长。`holdout_win=false` 在这里表示没有证据认定全胜。
+来源的 8、9、10、11 行为内部音箱、焦散、体积和六秒片，不补首屏空位。香水和影片的[故障票](faults.json)保留原状，焦散和体积的噪声超限也保留原判。
+
+**DK 决定在十项都已有结果并退锁后开测留出，无分也算本轮已执行。** 顺序要求是为了防止看过留出结果再回头调整。仅对本轮的原始十张回执放行，冻结程序、控制项及清单不变。没有重试、另选版本或替换工程。[开测决定和执行方式](ORDER.md)
+
+[四景实测明细](holdout.csv)另列单端计时。Lone Monk、Racing car、Scanlands 的 Cycles 32 样本热帧分别为 2.5025、10.2722、16.6912 秒。Barcelona Pavilion 在计时前停止。四景都没有 Neo 计时或共同高样本参考，故表内两端同画质时间及倍数都留空。所有留出行的 `untuned` 仍为真，`holdout_win=false` 表示未满足四项全部胜出的条件。
 
 ## 可用的图片和限制
 

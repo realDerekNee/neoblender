@@ -31,7 +31,10 @@ def main():
         pid=t['owner']
         got={}
         for x in lines:
-            if not x.endswith(' .integrate/rc14/delivery_start13.sh '+key):continue
+            assert key in registry['suite']+registry['untuned']
+            entry=('../../neoblender-renderer/integrated/r14/final/dk_start14.sh'
+                   if key in registry['untuned'] else '.integrate/rc14/delivery_start13.sh')
+            if not x.endswith(' '+entry+' '+key):continue
             match=re.match(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(take|free)\s+nb-integrated-r4\s+pid\s+(\d+)\s',x)
             if not match or match.group(3)!=pid:continue
             time=int(datetime.strptime(match.group(1),'%Y-%m-%d %H:%M:%S').replace(tzinfo=LOCAL).timestamp())

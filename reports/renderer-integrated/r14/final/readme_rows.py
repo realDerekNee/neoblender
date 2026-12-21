@@ -8,6 +8,8 @@ def main():
     with (D/'summary.csv').open() as f:
         by_line=dict(enumerate(csv.DictReader(f),2))
     details={'perfume':'Metal Hang and rejected 200% crops'}
+    holdout={r['scene']:r for r in json.loads((D/'holdout-audit.json').read_text())['scenes']}
+    assert set(holdout)=={item['id'] for item in data['suite']['scenes'] if item['untuned']}
     delivered=[]
     items=data['suite']['scenes']
     assert len(items)==len({x['id'] for x in items})==10
@@ -23,7 +25,12 @@ def main():
             assert r['cycles_s'] is r['neo_s'] is None and row['certified']=='False'
         else:
             assert row['certified']=='True' and math.isclose(r['x'],r['cycles_s']/r['neo_s'],rel_tol=1e-12)
-        delivered.append(dict(**r,reason=details.get(r['id'],r['result']),
+        extra=holdout.get(r['id'],{})
+        if extra:
+            assert extra['certified']==(r['x'] is not None) and extra['build']==r['build']
+            assert extra['x']==r['x']
+        delivered.append(dict(**r,reason=extra.get('reason',details.get(r['id'],r['result'])),
+                              diagnostic_source=extra.get('evidence'),
                               machine=meta['machine'],blender=meta['blender'],threshold=meta['threshold']))
     with (D/'readme-scenes.csv').open('w') as f:
         w=csv.DictWriter(f,fieldnames=list(delivered[0]),lineterminator='\n')

@@ -92,7 +92,17 @@ def check():
             count+=1
     missing=[r['id'] for r in hero['suite']['scenes'] if r['x'] is None]
     selected=[r['scene'] for r in roster[:10] if r['certified']=='True']
-    assert len(selected)==6 and len(missing)==5
+    assert len(selected)==6
+    assert len(tickets)==14 and [t['scene'] for t in tickets[10:]]==reg['untuned']
+    assert all(r['owner']==queue[r['scene']]['pid'] for r in roster[10:])
+    assert all(t['request']>=tickets[9]['return'] for t in tickets[10:])
+    blind_ok=[r['scene'] for r in roster[10:] if r['certified']=='True']
+    assert len(missing)==5-len(blind_ok) and 'perfume' in missing
+    assert all(item['result']!='封存' for item in hero['suite']['scenes'] if item['untuned'])
+    assert [r['id'] for r in rows('readme-scenes.csv')]==[r['id'] for r in hero['suite']['scenes']]
+    audit=read('holdout-audit.json')
+    assert audit['original_ten_unchanged'] and audit['approved_by']=='DK'
+    assert [r['scene'] for r in audit['scenes'] if r['certified']]==blind_ok
     assert len(rows('residuals.csv'))==22
     for file,n in [('collector-tests.log',14),('integration-tests.log',68)]:
         text=(D/file).read_text()
@@ -102,8 +112,10 @@ def check():
                 internal_receipts=len(tickets[:10]),valid_tickets=sum(r['return_code']=='0' for r in tickets[:10]),
                 total_wait_s=sum(int(r['wait_s']) for r in tickets[:10]),total_held_s=sum(int(r['held_s']) for r in tickets[:10]),
                 max_held_s=max(int(r['held_s']) for r in tickets[:10]),certified=selected,readme_missing=missing,
+                holdout_receipts=4,holdout_certified=blind_ok,holdout_all_won=hero['holdout_win'],
+                holdout_held_s=sum(int(r['held_s']) for r in tickets[10:]),
                 internal_aggregate=None,readme_status=hero['status'],scorer_errors=read('errors.json'),
-                sha256={k:digest(D/k) for k in ['summary.csv','verified.json','certified.csv','tickets.csv','faults.json','internal.json','results.json','readme-scenes.csv','residuals.csv']})
+                sha256={k:digest(D/k) for k in ['holdout-audit.json','holdout.csv','summary.csv','verified.json','certified.csv','tickets.csv','faults.json','internal.json','results.json','readme-scenes.csv','residuals.csv']})
     (D/'validation.json').write_text(json.dumps(result,ensure_ascii=False,indent=2)+'\n')
     print('Release, 48 baseline checks, tickets, scores, README rows, paired image digests and',count,'report links checked.')
 if __name__=='__main__':
