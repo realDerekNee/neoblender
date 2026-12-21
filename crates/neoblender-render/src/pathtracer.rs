@@ -32,6 +32,7 @@ use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
 
 pub(crate) mod transport;
+mod nested_faces;
 use transport::Transport;
 pub(crate) mod coat;
 pub(crate) mod conductor;
@@ -4864,7 +4865,15 @@ fn prepare_still(
         (Vec::new(), lock, materials, obj_ids, radius)
     } else {
         // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
-        let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let (mut tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        // Prepared imports can have auxiliary arrays indexed by original
+        // face number. Keep that contract, even when this option is set.
+        if !sample_emission_maps && neoblender_ir::envvar::var("STILL_NESTED_FACES").as_deref() == Ok("1") {
+            let count = nested_faces::partition(&mut tris, &materials);
+            if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!("nb: partitioned {count} nested opaque faces");
+            }
+        }
         let radius = scene_radius_from_tris(&tris);
         (tris, OnceLock::new(), materials, obj_ids, radius)
     };
