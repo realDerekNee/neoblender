@@ -1118,6 +1118,7 @@ fn render_inner<'scope>(
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
     let rows = if wave {
         wave_rows(w, h, group, shadows.scattering || features.queries)
     } else if !profile && !split {
@@ -1234,7 +1235,6 @@ fn render_inner<'scope>(
     // Optional diagnostic. Force independent GPU timestamps around the
     // queue scan / permutation, each path stage and the final film filter.
     // Separate command buffers add overhead; never mix these with timings.
-    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
     let mut timestamps = Vec::new();
     let mut frame_updates = Vec::new();
     // Optional lockstep benchmark. The compositor owns the wall clock,
@@ -1661,6 +1661,7 @@ fn render_inner<'scope>(
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
     report["film_ao"] = json!(ao_pass);
     report["wave_bands"] = json!(bands);
+    report["deferred"] = json!(deferred);
     report["combined_only"] = json!(combined_only);
     report["submission_ms"] = json!(submission_ms);
     if clean.is_some() {
