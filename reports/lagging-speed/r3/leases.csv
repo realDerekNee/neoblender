@@ -24,3 +24,12 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 34424-0,screen focus w trial2+through512 trial2+through1024 trial2+through2048 trial2+through4096,2026-12-21T21:24:17.516+08:00,2026-12-21T21:25:01.132+08:00,43.73,[],[],[],accepted,False
 37092-0,"ab full h bare r3a+e+reuse 3 {""C"":""r3a+e+reuse+sparse""}",2026-12-21T21:30:57.843+08:00,2026-12-21T21:32:44.603+08:00,106.85,[],[],[],accepted,True
 37110-0,ab full c bare r3a+e+reuse 2,2026-12-21T21:32:44.704+08:00,2026-12-21T21:35:41.627+08:00,177.02,[],[],[],accepted,True
+38782-0,build trial3,2026-12-21T21:37:44.842+08:00,2026-12-21T21:38:20.326+08:00,35.58,[],[],[],accepted,False
+38795-0,screen pilot3 w trial3+chain trial3+through4096+thin trial3+through4096+chain+thin trial3+through4096+chain,2026-12-21T21:38:20.427+08:00,2026-12-21T21:39:21.770+08:00,61.44,[],[],[],accepted,False
+38844-0,"media split p plain+limit trial2+limit+edge 3 {""C"":""trial2+limit+reflect1024"",""D"":""trial2+limit+reflect1024+ed",2026-12-21T21:39:21.883+08:00,2026-12-21T21:41:17.508+08:00,115.73,[],[],[],accepted,True
+40408-0,checks r3b,2026-12-21T21:47:10.626+08:00,2026-12-21T21:48:48.305+08:00,97.77,[],[],[],accepted,False
+40661-0,"media gate w plain+limit r3b+limit+through4096 3 {""C"":""r3b+limit+through4096+thin""}",2026-12-21T21:48:48.407+08:00,2026-12-21T21:54:57.057+08:00,368.74,[],[],[],accepted,True
+40675-0,"media gate p plain+limit r3b+limit+reflect1024+edge 3 {""C"":""r3b+limit+both1024+edge"",""D"":""r3b+limit+both1024+e",2026-12-21T21:54:57.165+08:00,2026-12-21T21:57:19.606+08:00,142.54,[],[],[],accepted,True
+40847-0,build trialedit,2026-12-21T21:57:19.708+08:00,2026-12-21T21:57:48.131+08:00,28.52,[],[],[],accepted,False
+40860-0,ab edit h trialedit trialedit+reuse 2,2026-12-21T21:57:48.233+08:00,2026-12-21T21:58:49.332+08:00,61.19,[],[],[],accepted,True
+40877-0,ab edit c trialedit trialedit+reuse 2,2026-12-21T21:58:49.433+08:00,2026-12-21T22:01:43.229+08:00,173.89,[],[],[],accepted,True
