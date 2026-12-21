@@ -1665,9 +1665,10 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     // Match the original device's transport definitions even when a later
-    // render first uses a bounded transmission pipeline.
+    // render first requests an optional wavefront shading pipeline.
     shader_defines: String,
     safe_math: bool,
+    still_lib: OnceLock<Result<Retained<ProtocolObject<dyn MTLLibrary>>, String>>,
     packed_lib: OnceLock<Result<Retained<ProtocolObject<dyn MTLLibrary>>, String>>,
     /// Lazy fused pipelines keyed by all function constants, including prepared path features.
     psos: Box<[OnceLock<Result<Pso, String>>]>,
@@ -1831,6 +1832,7 @@ impl Gpu {
         mask: u32,
         fog_mode: u32,
     ) -> Result<Pso, String> {
+        let extras = name == "wf_shade" && (shade.directional || shade.emitters || shade.lobe_limit != 0);
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
         let hv = has_volume;
@@ -1917,17 +1919,24 @@ impl Gpu {
                 );
             }
             fc.setConstantValue_type_atIndex(NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18);
-            fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
-            if name == "wf_shade" {
+            if extras {
+                fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
                 fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
                 if shade.lobe_limit != 0 {
                     fc.setConstantValue_type_atIndex(NonNull::from(&shade.lobe_limit).cast(), MTLDataType::UInt, 21);
                 }
             }
         }
-        let lib = if name == "wf_shade" && shade.lobe_limit != 0 {
-            self.packed_lib.get_or_init(|| {
-                let defines = format!("{}#define NB_PACKED_LOBES 1\n", self.shader_defines);
+        // Setting a function constant to false still changes generic shader
+        // compilation. Don't compile the optional code or bind its slots there.
+        let lib = if extras {
+            let (slot, packed) = if shade.lobe_limit == 0 {
+                (&self.still_lib, "")
+            } else {
+                (&self.packed_lib, "#define NB_PACKED_LOBES 1\n")
+            };
+            slot.get_or_init(|| {
+                let defines = format!("{}#define NB_STILL_EXTRAS 1\n{packed}", self.shader_defines);
                 compile_still_library(&self.dev, &defines, self.safe_math)
             }).as_ref().map_err(Clone::clone)?
         } else {
@@ -2293,10 +2302,9 @@ fn init() -> Result<Gpu, String> {
     let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
     let stage = std::env::var("NB_STILL_STAGE_PROBE").ok();
     let safe_math = neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some();
-    let mut shader_defines = String::new();
-    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
-        lib
-    } else {
+    // Capture settings for lazy libraries even when the base library came
+    // from a precompiled metallib. Don't read a later scene's environment.
+    let shader_defines = {
         // A scene's pinned clamp / glossy filter values (render_settings) replace the shader's built-in constants.
         let pinned = format!(
             "{}{}",
@@ -2341,7 +2349,11 @@ fn init() -> Result<Gpu, String> {
             eprintln!("nb: diagnostic stage={stage}");
             src.insert_str(0, flags);
         }
-        shader_defines = src;
+        src
+    };
+    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
+        lib
+    } else {
         compile_still_library(&dev, &shader_defines, safe_math)?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
@@ -2400,6 +2412,7 @@ fn init() -> Result<Gpu, String> {
         lib,
         shader_defines,
         safe_math,
+        still_lib: OnceLock::new(),
         packed_lib: OnceLock::new(),
         // Three prepared-only shader features. Allocate lazy slots off the stack.
         psos: (0..(1024 * 8)).map(|_| OnceLock::new()).collect(),
@@ -10233,8 +10246,13 @@ fn core_metal_emitter_pipelines_do_not_leak_across_stills() {
                 g.wf_spec(false, false, false, false, false, false, shade, false, false, 0)
                     .unwrap()
             };
+            let loaded = g.still_lib.get().is_some();
+            let packed_loaded = g.packed_lib.get().is_some();
             let off = lookup(false);
+            assert_eq!(g.still_lib.get().is_some(), loaded || directional);
             let on = lookup(true);
+            assert!(matches!(g.still_lib.get(), Some(Ok(_))));
+            assert_eq!(g.packed_lib.get().is_some(), packed_loaded);
             assert!(!std::ptr::eq(off, on));
             assert!(std::ptr::eq(off, lookup(false)));
             assert!(std::ptr::eq(on, lookup(true)));

@@ -119,12 +119,14 @@ constant bool FC_INLINE_RAYS [[function_constant(17)]];
 // 0 = general. Bounded single scattering uses 1 for uniform density,
 // 2 for trilinear buffer reads or 3 for the hardware 3D sampler.
 constant uint FC_FOG_MODE [[function_constant(18)]];
+#ifdef NB_STILL_EXTRAS
 // Only the ordinary still wavefront sets this bit, from the current
 // scene's Transport. Unrelated kernels retain the dynamic choice.
 constant bool FC_WF_DIRECTIONAL [[function_constant(19)]];
 constant bool WF_DIRECTIONAL = is_function_constant_defined(FC_WF_DIRECTIONAL) && FC_WF_DIRECTIONAL;
 // Only the eligible still wf_shade pipeline needs the primary-emitter tag.
 constant bool FC_WF_EMITTERS [[function_constant(20)]];
+#endif
 #ifdef NB_PACKED_LOBES
 // Maximum number of nonempty packed lobes, proven from the material table.
 constant uint FC_WF_LOBE_LIMIT [[function_constant(21)]];
@@ -1077,7 +1079,11 @@ inline bool use_directional(thread const Closure &c) {
 #if NB_REF
     return false;
 #else
+#ifdef NB_STILL_EXTRAS
     return WF_DIRECTIONAL || c.directional;
+#else
+    return c.directional;
+#endif
 #endif
 }
 inline uint allowed_caustics(thread const Closure &c) {
@@ -1260,7 +1266,9 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     // settings. Remove both per-closure fields on this shader variant.
     directional = false;
 #else
+#ifdef NB_STILL_EXTRAS
     directional = WF_DIRECTIONAL || directional;
+#endif
     c.directional = directional;
     c.caustics = caustics;
 #endif
@@ -1747,10 +1755,24 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     return r;
 }
 
+#if NB_FIXED_REF
 // Fixed slots share exactly the reciprocal exit factors of the generic loop.
 template<uint K>
 inline void add_fixed_ref(thread const Closure &c, float3 wi, float3 wo, bool trans,
-                          thread float3 &f, thread float &pdf, uint hidden=0u) {
+                          thread float3 &f, thread float &pdf) {
+    Lobe l = c.lobes[K];
+    if (l.sw <= 0.f) return;
+    l.kind = K; // push_lobe's fixed-slot invariant
+    float4 r = compensated_lobe(c, l, wi, wo, trans);
+    f += r.xyz * exit_layer(c, K, wo);
+    pdf += l.sw * r.w;
+}
+#endif
+#ifdef NB_STILL_EXTRAS
+// The still-only variant respects light visibility even on fixed slots.
+template<uint K>
+inline void add_still_ref(thread const Closure &c, float3 wi, float3 wo, bool trans,
+                          thread float3 &f, thread float &pdf, uint hidden) {
     Lobe l = c.lobes[K];
     if (l.sw <= 0.f || (lobe_ray(K, trans) & hidden) != 0u) return;
     l.kind = K; // push_lobe's fixed-slot invariant
@@ -1758,6 +1780,7 @@ inline void add_fixed_ref(thread const Closure &c, float3 wi, float3 wo, bool tr
     f += r.xyz * exit_layer(c, K, wo);
     pdf += l.sw * r.w;
 }
+#endif
 #endif
 
 inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
@@ -1778,15 +1801,17 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
     bool behind_spec = FC_FIXED_LOBES && c.lobes[K_SPEC].sw>0.f && sampled!=K_SPEC &&
         dot(c.lobes[K_SPEC].tint,wo)*dot(c.lobes[K_SPEC].tint,c.lobes[K_SPEC].n)<0.f;
 #if NB_RECIPROCAL
+#ifdef NB_STILL_EXTRAS
     if (WF_DIRECTIONAL && FC_FIXED_LOBES && !diffuse_share) {
         // Match the packed closure's insertion order for both NEE and
         // the sampled direction. Respect each light's visibility mask.
-        add_fixed_ref<K_COAT>(c, wi, wo, geo_trans, f, pdf, hidden);
-        add_fixed_ref<K_METAL>(c, wi, wo, geo_trans, f, pdf, hidden);
-        if (FC_HAS_TRANSMISSION) add_fixed_ref<K_GLASS>(c, wi, wo, geo_trans, f, pdf, hidden);
-        if (!behind_spec) add_fixed_ref<K_SPEC>(c, wi, wo, geo_trans, f, pdf, hidden);
-        add_fixed_ref<K_DIFFUSE>(c, wi, wo, geo_trans, f, pdf, hidden);
+        add_still_ref<K_COAT>(c, wi, wo, geo_trans, f, pdf, hidden);
+        add_still_ref<K_METAL>(c, wi, wo, geo_trans, f, pdf, hidden);
+        if (FC_HAS_TRANSMISSION) add_still_ref<K_GLASS>(c, wi, wo, geo_trans, f, pdf, hidden);
+        if (!behind_spec) add_still_ref<K_SPEC>(c, wi, wo, geo_trans, f, pdf, hidden);
+        add_still_ref<K_DIFFUSE>(c, wi, wo, geo_trans, f, pdf, hidden);
     } else
+#endif
 #if NB_FIXED_REF
     if (FC_FIXED_LOBES && !diffuse_share && !hidden) {
         // Same numeric slot order as the physical loop below.
@@ -9048,6 +9073,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
             if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
+#ifdef NB_STILL_EXTRAS
                 // Two agreeing halves can still miss subpixel emitter edges.
                 // Keep an observed primary hit and its regular dilation ring
                 // active. Do not classify reflected or indirect contributions.
@@ -9055,6 +9081,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     !FC_HAS_VOLUME && !FC_HAS_TRANSMISSION && !FC_HAS_TRANSPARENT &&
                     !NB_REF && layered_coverage_pass(P))
                     outs[pid].L.w = 2.f;
+#endif
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf != 0.0f && P.mesh_entry >= 0) {
                     uint mli = tri_to_mesh[htri];
