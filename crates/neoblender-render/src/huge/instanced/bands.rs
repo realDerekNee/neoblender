@@ -34,6 +34,37 @@ impl Scheduler {
     }
 }
 
+/// Active pixels per scanline in each eight-row tile strip. The pilot
+/// has already completed and the GPU keeps this map read-only. Keep
+/// the right edge exact, including an incomplete final tile.
+pub(super) fn active_widths(width: u32, budgets: &[u32], sample: u32) -> Vec<u32> {
+    budgets
+        .chunks_exact(width.div_ceil(8) as usize)
+        .map(|row| {
+            row.iter()
+                .enumerate()
+                .filter(|(_, n)| **n > sample)
+                .map(|(x, _)| (width - 8 * x as u32).min(8))
+                .sum()
+        })
+        .collect()
+}
+
+/// A camera path may enqueue at most one continuation at each stage.
+/// Bound storage by the actual number of active lanes, independently
+/// of the scheduler's time limit. Include blank rows in the film span.
+pub(super) fn fit(widths: &[u32], first: u32, wanted: u32, capacity: u32) -> (u32, u32) {
+    let mut pixels = 0;
+    for y in first..first + wanted {
+        let width = widths[(y / 8) as usize];
+        if width > capacity - pixels {
+            return (y - first, pixels);
+        }
+        pixels += width;
+    }
+    (wanted, pixels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -55,6 +86,59 @@ mod tests {
             assert_eq!(y, height);
         }
         sizes
+    }
+
+    #[test]
+    fn sparse_spans_cover_partial_tiles_and_respect_both_limits() {
+        let budgets = [4, 4, 6, 8, 4, 4, 6, 8, 8];
+        let widths = active_widths(19, &budgets, 4);
+        assert_eq!(widths, [3, 8, 19]);
+        assert_eq!(fit(&widths, 0, 18, 38), (9, 32));
+        assert_eq!(fit(&widths, 7, 2, 38), (2, 11));
+        assert_eq!(fit(&widths, 16, 2, 38), (2, 38));
+        assert_eq!(active_widths(19, &budgets, 6), [0, 8, 11]);
+        assert_eq!(fit(&[0, 0, 19], 1, 17, 19), (16, 19));
+    }
+
+    #[test]
+    fn each_adaptive_path_fits_a_single_queue_slot_even_on_a_slow_device() {
+        let (w, h, lanes) = (253, 89, 2);
+        let budgets: Vec<u32> = (0..super::super::adaptive::tile_count(w, h))
+            .map(|i| 4 + 2 * (i * 13 % 23) as u32)
+            .collect();
+        let mut total = 0;
+        let mut counts = vec![];
+        for cost in [1., 3.] {
+            let mut s = Scheduler::for_frame(h, w * lanes);
+            let mut submitted = 0;
+            let mut bands = 0;
+            for start in (0..48).step_by(lanes as usize) {
+                let widths = active_widths(w, &budgets, start);
+                let mut y = 0;
+                while y < h {
+                    let (rows, pixels) = fit(&widths, y, s.next_rows(h - y), 19 * w);
+                    assert!(rows >= 1 && pixels <= 19 * w);
+                    let expected = (y..y + rows)
+                        .map(|j| {
+                            (0..w)
+                                .filter(|x| budgets[((j / 8) * w.div_ceil(8) + x / 8) as usize] > start)
+                                .count() as u32
+                        })
+                        .sum::<u32>();
+                    assert_eq!(expected, pixels);
+                    submitted += pixels * lanes;
+                    s.observe(rows, cost * (f64::from(pixels) / 120. + 1.));
+                    bands += 1;
+                    y += rows;
+                }
+            }
+            if total != 0 {
+                assert_eq!(total, submitted);
+            }
+            total = submitted;
+            counts.push(bands);
+        }
+        assert!(counts[1] > counts[0]);
     }
 
     #[test]

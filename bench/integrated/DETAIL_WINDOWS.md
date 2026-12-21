@@ -35,7 +35,7 @@ the project and `work` to the directory used for both uniform pairs.
 cd bench/integrated
 blender -b --factory-startup -Y --python-exit-code 1 -P detail_reference.py -- \
     "$manifest" "$blend" "$work/reference" "$work/mean.png"
-python3 detail_gate.py "$manifest" "$work/mean.png" "$work"/pair-*-uniform
+python3 window_gate.py "$manifest" "$work/mean.png" "$work"/pair-*-uniform
 ```
 
 The second command needs NumPy and Pillow. It verifies the source and
