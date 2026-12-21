@@ -2071,10 +2071,8 @@ impl Gpu {
             };
             slot.get_or_init(|| {
                 #[cfg(feature = "still-metallib")]
-                if shade.lobe_limit != 0 {
-                    if let Some(lib) = offline::load(&self.dev, &self.shader_defines, self.safe_math, true) {
-                        return Ok(lib);
-                    }
+                if let Some(lib) = offline::load(&self.dev, &self.shader_defines, self.safe_math, Some(packed)) {
+                    return Ok(lib);
                 }
                 let src = format!("{}#define NB_STILL_EXTRAS 1\n{packed}{SRC}", self.shader_defines);
                 compile_still_library(&self.dev, &src, self.safe_math)
@@ -2512,7 +2510,7 @@ fn init() -> Result<Gpu, String> {
     };
     let prebuilt = || {
         #[cfg(feature = "still-metallib")]
-        if let Some(lib) = offline::load(&dev, &shader_defines, safe_math, false) {
+        if let Some(lib) = offline::load(&dev, &shader_defines, safe_math, None) {
             return Some(lib);
         }
         load_precompiled_library(&dev)

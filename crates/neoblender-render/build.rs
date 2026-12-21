@@ -62,9 +62,16 @@ fn still_libraries(plain: &std::path::Path) {
     for (name, extra, src) in [
         ("still_base", "", plain),
         ("still_packed", "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n", std::path::Path::new("src/metal_pt.metal")),
+        ("still_simple", "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n", std::path::Path::new("src/metal_pt.metal")),
     ] {
         let path = plain.with_file_name(format!("{name}.metal"));
         let body = std::fs::read_to_string(src).expect("read still shader");
+        if name == "still_simple" && !body.contains("#ifdef NB_STILL_SIMPLE_DIFFUSE") {
+            // Some builds compile the short diffuse path into the packed shader.
+            std::fs::write(&path, []).expect("clear unused source");
+            std::fs::write(path.with_extension("metallib"), []).expect("clear unused library");
+            continue;
+        }
         std::fs::write(&path, format!("{FLAGS}{extra}{body}")).expect("write still shader");
         compile_metallib(path.to_str().expect("Metal source path"), name, true);
     }
