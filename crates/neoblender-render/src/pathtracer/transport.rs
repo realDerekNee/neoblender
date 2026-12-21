@@ -56,6 +56,15 @@ impl Transport {
         }
     }
 
+    // A partial coverage draw is a continuation decision. For an emitter
+    // sampled only by NEE, integrate that decision BEFORE the nonlinear clamp.
+    // A unit return retains the old stochastic estimator when the cap is off.
+    #[inline]
+    pub(super) fn nee_coverage(self, pass: f32, bounce: u32) -> f32 {
+        let cap = if bounce > 0 { self.indirect } else { self.direct };
+        if cap > 0. && pass > 0. && pass < 1. { 1. - pass } else { 1. }
+    }
+
     pub fn clamp(self, rgb: [f32; 3], bounce: i32) -> [f32; 3] {
         let limit = if bounce > 0 { self.indirect } else { self.direct };
         let sum = rgb[0].abs() + rgb[1].abs() + rgb[2].abs();
@@ -86,6 +95,20 @@ mod tests {
         assert_eq!(c.steps(12, false, false, false), 5);
         assert_eq!(c.steps(1, false, false, false), 3);
         assert_eq!(c.steps(12, false, false, true), 14);
+    }
+
+    #[test]
+    fn direct_light_coverage_precedes_the_sample_clamp() {
+        let t = Transport { direct: 3., indirect: 12., ..Default::default() };
+        // White radiance 3, opacity 1/8. Clamping the selected full hit first
+        // would yield 1/8 instead of 3/8, even with infinitely many samples.
+        for (bounce, pass, expected) in [(0, 0.875, 0.375), (0, 0.5, 1.), (1, 0.5, 1.5)] {
+            let a = t.nee_coverage(pass, bounce);
+            assert_eq!(t.clamp([a * 3.; 3], bounce as i32), [expected; 3]);
+        }
+        assert_eq!(t.nee_coverage(0., 0), 1.);
+        assert_eq!(t.nee_coverage(1., 0), 1.);
+        assert_eq!(Transport::default().nee_coverage(0.875, 1), 1.);
     }
 
     #[test]

@@ -3924,6 +3924,9 @@ fn trace_path<const SPLIT: bool>(
         prev_alpha = false;
         // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles)
         let pass = mi.alpha_pass(tri, Some([h.u, h.v]));
+        let shadow_depth = n_transp;
+        let coverage = ctx.transport.nee_coverage(pass, bounce);
+        let mut shadow_only = false;
         if pass > 0.0 {
             let ua = s.next1();
             if ua < pass {
@@ -3932,7 +3935,8 @@ fn trace_path<const SPLIT: bool>(
                 }
                 prev_alpha = true;
                 n_transp += 1;
-                if n_transp > ctx.transport.transparent {
+                shadow_only = coverage < 1. && !terminate_next && mi.m.thickness != Some(0.);
+                if !shadow_only && n_transp > ctx.transport.transparent {
                     break;
                 }
                 if contact_flag > 1.5 {
@@ -3946,11 +3950,13 @@ fn trace_path<const SPLIT: bool>(
                     o = p;
                 }
                 skip = h.tri;
-                continue;
+                if !shadow_only {
+                    continue;
+                }
             }
         }
 
-        if camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
+        if !shadow_only && camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
             raster_depth = Some(path_len * ctx.camera_basis.map_or(1., |b| dot(d, b.0)));
         }
         // Textures in object space + bump. Bump is skipped once the path has scattered diffusely
@@ -4058,7 +4064,7 @@ fn trace_path<const SPLIT: bool>(
 
         // Source raster ambient is not a specular environment. Preserve its
         // diffuse term on camera-visible surfaces without injecting a GI source.
-        if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
+        if !shadow_only && camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
             #[cfg(test)]
             if record {
                 let e = ctx.transport.clamp(mul(tp, mul(ctx.raster_ambient, scale(surf.base, (1. - surf.metallic) * (1. - mi.m.transmission)))), bounce as i32 - 1);
@@ -4079,7 +4085,7 @@ fn trace_path<const SPLIT: bool>(
             );
         }
         // Emission (surface hit)
-        if !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
+        if !shadow_only && !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
             let w = if camera_ray || mis_pdf == 0.0 {
                 1.0
             } else if let (Some(me), Some(&mli)) = (ctx.lights.mesh_entry, ctx.lights.tri_to_mesh.get(h.tri as usize)) {
@@ -4116,7 +4122,7 @@ fn trace_path<const SPLIT: bool>(
         // GGX alpha (perceptual roughness squared), not perceptual roughness.
         // Comparing it to 0.075 directly incorrectly classified roughness up
         // to sqrt(0.075) as a perfect mirror, including softly reflecting metals.
-        if aov_open {
+        if !shadow_only && aov_open {
             let mut diff_alb = [0.0f32; 3];
             let mut spec_alb = [0.0f32; 3];
             let mut sum_w = 0.0f32;
@@ -4147,21 +4153,29 @@ fn trace_path<const SPLIT: bool>(
         }
 
         // Russian roulette (Cycles: after min_bounce = 1)
-        if rr && !survive_surface(&mut tp, s, interval_mass) {
+        if !shadow_only && rr && !survive_surface(&mut tp, s, interval_mass) {
             break;
         }
 
         if cl.n == 0 {
+            if shadow_only && n_transp <= ctx.transport.transparent { continue; }
             break;
         }
 
+        // On a transparent continuation, evaluate the shadow with a copy. Keep
+        // the original ray's dimensions, throughput, MIS state and alpha budget.
+        let mut draw = *s;
+        let mut direct_tp = tp;
+        if shadow_only && !has_vol && rr && !survive_surface(&mut direct_tp, &mut draw, interval_mass) {
+            if n_transp > ctx.transport.transparent { break; }
+            continue;
+        }
         let direct_only = ctx.raster_direct_rough && surf.rough > GUIDE_ROUGHNESS && mi.m.transmission <= WEIGHT_CUTOFF;
-        let u_light = s.next4();
-        let u_bsdf = s.next4();
+        let u_light = draw.next4();
 
         // Next-event estimation
         if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light) {
-            if ls.pdf > 0.0 && !is_zero(ls.le) {
+            if (!shadow_only || !ls.mis) && ls.pdf > 0.0 && !is_zero(ls.le) {
                 let (f, bpdf) = if ls.glossy {
                     eval_closure(&cl, wi, ls.dir)
                 } else {
@@ -4190,7 +4204,7 @@ fn trace_path<const SPLIT: bool>(
                             tmax,
                             h.tri,
                             ls.skip_tri,
-                            n_transp,
+                            shadow_depth,
                             ctx.transport.transparent,
                         );
                         if vis > 0.0 {
@@ -4199,7 +4213,9 @@ fn trace_path<const SPLIT: bool>(
                             } else {
                                 1.0
                             };
-                            let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
+                            // A competing BSDF hit must retain its original pair of MIS weights.
+                            let a = if ls.mis || mi.m.thickness == Some(0.) { 1. } else { coverage };
+                            let c = scale(mul(mul(mul(direct_tp, tr_med), f), ls.le), a * (vis * w / ls.pdf));
                             let branch = if SPLIT {
                                 split.branch.at_hit(
                                     camera_ray,
@@ -4221,6 +4237,12 @@ fn trace_path<const SPLIT: bool>(
             }
         }
 
+        if shadow_only {
+            if n_transp > ctx.transport.transparent { break; }
+            continue;
+        }
+        *s = draw;
+        let u_bsdf = s.next4();
         if direct_only {
             break;
         }

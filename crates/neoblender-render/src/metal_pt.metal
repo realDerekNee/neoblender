@@ -2296,6 +2296,13 @@ inline bool survive_surface(thread float3 &tp, thread Sampler &s, float mass) {
     return true;
 }
 
+// Matches Transport::nee_coverage. Only surface NEE with no competing
+// emitter-hit estimator uses the deterministic material fraction.
+inline float nee_coverage(constant Params &P, float pass, uint bounce) {
+    float cap = bounce > 0u ? P.transport.indirect : P.transport.direct;
+    return !NB_UNCLAMPED && cap > 0.f && pass > 0.f && pass < 1.f ? 1.f - pass : 1.f;
+}
+
 inline float3 add_clamped(constant Params &P, thread float3 &L, float3 cc, int bounce_for_clamp) {
     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
     if (!NB_UNCLAMPED) {
@@ -3557,26 +3564,31 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float3 n = nl > 1e-7f ? nraw / nl : gn;
 
         bool rr = roulette_depth(st.bounce, st.n_transp, st.mis_distance);
+        uint shadow_depth = st.n_transp;
+        float coverage = 1.f;
+        bool shadow_only = false;
         if (FC_HAS_TRANSPARENT) {
             float transparency = texture_alpha(c,h.tri,h.u,h.v);
+            coverage = nee_coverage(P, transparency, st.bounce);
             if (transparency > 0.0f) {
                 float ua = next1(s);
                 if (ua < transparency) {
                     if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s, interval_mass)) return false;
                     st.n_transp += 1;
-                    if (st.n_transp > P.transport.transparent) return false;
+                    shadow_only = coverage < 1.f && !st.terminate_next;
+                    if (!shadow_only && st.n_transp > P.transport.transparent) return false;
                     st.mis_distance += h.t;
                     if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
                         TriV tv=c.triv[h.tri];
                         st.o=tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz;
                         st.skip_tri=h.tri|EXACT_SURFACE_BIT|SOURCE_ALPHA_BIT;
                     } else {st.o = p;st.skip_tri = h.tri;}
-                    return true;
+                    if (!shadow_only) return true;
                 }
             }
         }
 
-        if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
+        if (!shadow_only && FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
         float3 base = m.base.xyz;
         float rough = m.base.w;
         if (m.proc != 0u) {
@@ -3605,9 +3617,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
         Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
-        if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
+        if(!shadow_only && FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
             accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
-        if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
+        if (!shadow_only && !is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf != 0.0f && P.mesh_entry >= 0) {
                 uint mli = c.tri_to_mesh[h.tri];
@@ -3623,7 +3635,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             accumulate(c, 1u, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
         }
 
-        if (st.aov_open) {
+        if (!shadow_only && st.aov_open) {
             if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
                 st.albedo = st.aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f));
                 st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
@@ -3635,33 +3647,40 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if (rr && !survive_surface(st.tp, s, interval_mass)) return false;
+        if (!shadow_only && rr && !survive_surface(st.tp, s, interval_mass)) return false;
 
-        if (cl.n == 0) return false;
+        if (cl.n == 0) return shadow_only && st.n_transp <= P.transport.transparent;
 
         bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
-        float4 u_light = next4(s, c.sobol);
-        float4 u_bsdf = next4(s, c.sobol);
+        // Sampling a local shadow must not advance the transmitted ray.
+        Sampler draw = s;
+        float3 direct_tp = st.tp;
+        if (shadow_only && !FC_HAS_VOLUME && rr && !survive_surface(direct_tp, draw, interval_mass)) return st.n_transp <= P.transport.transparent;
+        float4 u_light = next4(draw, c.sobol);
+        float4 u_bsdf = next4(draw, c.sobol);
 
         LightSample ls;
-        if (sample_light(c, p, u_light, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
-            if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+        if (sample_light(c, p, u_light, ls, n, draw,st.camera_ray,GuideLobe{wi,rough,metal})) {
+            if ((!shadow_only || !ls.mis) && ls.pdf > 0.0f && !is_zero(ls.le)) {
                 float4 fe = eval_closure(cl, wi, ls.dir);
+                if (!ls.mis) fe.xyz *= coverage;
                 if (!is_zero(fe.xyz)) {
                     float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                     float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                     if (maxc(tr_med) > 1e-6f) {
-                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, P.transport.transparent-st.n_transp);
+                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, P.transport.transparent-shadow_depth);
                         if (vis > 0.0f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
-                            accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
+                            accumulate(c, ls.group, st.L, direct_tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
                         }
                     }
                 }
             }
         }
 
+        if (shadow_only) return st.n_transp <= P.transport.transparent;
+        s = draw;
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
         if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
@@ -5134,22 +5153,27 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float3 n = nl > 1e-7f ? nraw / nl : gn;
 
             bool rr = roulette_depth(bounce, n_transp, mis_distance);
+            uint shadow_depth = n_transp;
+            float coverage = 1.f;
+            bool shadow_only = false;
             if (FC_HAS_TRANSPARENT) {
                 float transparency = m.p2.y;
+                coverage = nee_coverage(P, transparency, bounce);
                 if (transparency > 0.0f) {
                     float ua = next1(s);
                     if (ua < transparency) {
                         if (FC_HAS_VOLUME && rr && !survive_surface(tp, s, interval_mass)) break;
                         n_transp += 1u;
-                        if (n_transp > P.transport.transparent) break;
+                        shadow_only = coverage < 1.f && !terminate_next;
+                        if (!shadow_only && n_transp > P.transport.transparent) break;
                         mis_distance += wh.x;
                         if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
                             TriV tv=c.triv[htri];
                             o=tv.v0.xyz+wh.y*tv.e1.xyz+wh.z*tv.e2.xyz;
                             next_skip=htri|EXACT_SURFACE_BIT|SOURCE_ALPHA_BIT;
                         } else {o=p;next_skip=htri;}
-                        alive = true;
-                        break;
+                        alive = n_transp <= P.transport.transparent;
+                        if (!shadow_only) break;
                     }
                 }
             }
@@ -5180,9 +5204,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
             Closure cl = build_closure(P.transport.directional != 0, diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
 
-            if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
+            if(!shadow_only && FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
-            if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
+            if (!shadow_only && !is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf != 0.0f && P.mesh_entry >= 0) {
                     uint mli = tri_to_mesh[htri];
@@ -5198,7 +5222,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 add_clamped(P, L_add, tp * cl.emission * w, int(bounce) - 1);
             }
 
-            if (aov_open) {
+            if (!shadow_only && aov_open) {
                 if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
                     outs[pid].alb = half4(half3(aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f))), 0.0h);
                     outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
@@ -5210,29 +5234,34 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (terminate_next) break;
 
-            if (rr && !survive_surface(tp, s, interval_mass)) break;
+            if (!shadow_only && rr && !survive_surface(tp, s, interval_mass)) break;
 
             if (cl.n == 0) break;
 
             bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
-            float4 u_light = next4(s, sobol_t);
-            float4 u_bsdf = next4(s, sobol_t);
+            // Sampling a local shadow must not advance the transmitted ray.
+            Sampler draw = s;
+            float3 direct_tp = tp;
+            if (shadow_only && !FC_HAS_VOLUME && rr && !survive_surface(direct_tp, draw, interval_mass)) break;
+            float4 u_light = next4(draw, sobol_t);
+            float4 u_bsdf = next4(draw, sobol_t);
 
             LightSample ls;
-            if (sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
-                if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+            if (sample_light(c, p, u_light, ls, n, draw,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
+                if ((!shadow_only || !ls.mis) && ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
+                    if (!ls.mis) fe.xyz *= coverage;
                     if (!is_zero(fe.xyz)) {
                         float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
-                            float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
+                            float3 contrib = direct_tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
                             if (maxc(contrib) > 1e-6f) {
                                 float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                                 float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                                 sh.so_tmax = float4(so, tmax);
                                 sh.d_pid = float4(ls.dir, as_type<float>(pid));
-                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (n_transp << 8)));
+                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (shadow_depth << 8)));
                                 sh_p = float4(p, as_type<float>(htri));
                                 emit_shadow = true;
                             }
@@ -5241,6 +5270,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
             }
 
+            if (shadow_only) break;
+            s = draw;
             if (direct_only)break;
             float3 wo, f; float pdf; uint label;
             if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
