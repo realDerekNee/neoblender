@@ -25,10 +25,21 @@ For an integrated runner that supplies its own device settings and clocks,
 call `release_policy.camera_plan(transport)` once for the active camera.
 Forward the returned budget as `spp` and the guide flag as both `denoise`
 and `guides`. Pass `uniform=True`, `live=True` and `live_shared=True` to
-the existing project compositor or plain film job as appropriate. The plan
-uses 12 camera samples with both auxiliary buffers on all supported films.
-The original view layer overrides are applied at trace and normalization.
-Never supply a different cap, guide mode or version per project or seed.
+the existing project compositor or plain film job as appropriate.
+
+The uniform policy starts with four samples, rounded up to a whole GPU
+group and capped by the layer budget. At each source pixel it estimates
+variance of the square root of mean linear RGB before reconstruction. Each
+8 by 8 tile pools these variances and uses the smallest complete group
+count that targets a standard error of 0.08, up to 32 camera samples.
+Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
+the same camera policy, guide mode and version for every project and seed.
+
+Reconstruction gathers an equal prefix from each contributing source
+and normalizes at the actual stopping count. Its film scale stays at the
+layer cap for existing consumers. The per-frame adaptive histogram counts
+output pixels by their reconstruction sample count. The trace additionally
+covers source cells at the filter boundary. Both costs are timed.
 
 Verify the full set of layer traces with
 `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.

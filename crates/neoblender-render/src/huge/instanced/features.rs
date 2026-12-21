@@ -11,6 +11,7 @@ pub(super) struct Features {
     pub(super) mixed: bool,
     pub(super) generated_shift: bool,
     pub(super) bump: bool,
+    pub(super) hosek: bool,
     pub(super) lobes: usize,
 }
 
@@ -26,6 +27,7 @@ impl Features {
         self.generated_shift |= ops
             .iter()
             .any(|op| op[0] == "channel_data" && op[1].as_u64().is_some_and(|mode| matches!(mode % 8, 5 | 6)));
+        self.hosek |= ops.iter().any(|op| op[0] == "hosek_sky");
         self.bump |= ops.iter().any(|op| op[0] == "bump");
         self.queries |= ops.iter().any(|op| op[0] == "occlusion");
         let literal = |i: &Value| -> Option<f32> {
@@ -88,7 +90,8 @@ impl Features {
 
     pub(super) fn defines(&self) -> String {
         format!(
-            "#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            "{}#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            if self.hosek { "#define NB_HOSEK 1\n" } else { "" },
             u8::from(self.bump),
             u8::from(!self.extended),
             self.slots()

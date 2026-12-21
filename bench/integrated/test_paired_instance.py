@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from release_policy import CAMERA_CAP, NOISE_TARGET
 from paired_instance import CONTROLS, check_pair, run
 
 
@@ -65,12 +66,26 @@ class PairedFrameTests(unittest.TestCase):
             check_pair(self.control, self.post, 16, 7, True, True, True)
 
     def test_uniform_requires_the_same_prefilter_mode_on_every_layer(self):
+        self.post["layer_samples"]["main"] = self.post["layer_traces"]["main"]["spp"] = CAMERA_CAP
         for t in self.post["layer_traces"].values():
-            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True)
-        self.assertEqual(check_pair(self.control, self.post, 12, 7, True, True, True), (6, 7))
+            counts = [0] * (t["spp"] + 1)
+            counts[4] = counts[8] = 320 * 90
+            receipt = dict(min=4, max=8, mean=6, histogram=counts)
+            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True,
+                     sample_group=2, adaptive=dict(target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
+        self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
+        for key in ("target", "pilot", "frames"):
+            bad = copy.deepcopy(self.post)
+            bad["layer_traces"]["edge"]["adaptive"].pop(key)
+            with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+        bad = copy.deepcopy(self.post)
+        bad["layer_traces"]["main"]["adaptive"]["frames"][2]["histogram"][4] -= 1
+        with self.assertRaisesRegex(ValueError, "incomplete adaptive"):
+            check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
         self.post["layer_traces"]["edge"].pop("noisy_guides")
         with self.assertRaisesRegex(ValueError, "missing uniform"):
-            check_pair(self.control, self.post, 12, 7, True, True, True)
+            check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True)
 
     def test_check_plain_single_layer_and_control(self):
         self.control["transport"].update(compositor=False, layers=[["main", True, 0]])

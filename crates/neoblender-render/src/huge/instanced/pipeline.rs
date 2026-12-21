@@ -56,6 +56,7 @@ pub(super) struct Generator<'a> {
     pub layer_offset: usize,
     pub spp: u32,
     pub profile: bool,
+    pub adaptive: bool,
     pub debug: &'a str,
 }
 impl Generator<'_> {
@@ -80,6 +81,7 @@ impl Generator<'_> {
             layer_offset,
             spp,
             profile,
+            adaptive,
             debug,
         } = *self;
 
@@ -120,6 +122,12 @@ impl Generator<'_> {
             && (0.5..=1.5).contains(&radius)
             && ((gaussian && w >= 5 && h >= 5)
                 || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2));
+        let adaptive = adaptive && reconstruct;
+        let debug = if adaptive {
+            format!("{debug}#define NB_ADAPTIVE 1\n")
+        } else {
+            debug.to_owned()
+        };
         let debug = format!(
             "{debug}#define NB_FOOTPRINT {}\n#define NB_FILTER_GAUSS {}\n",
             u8::from(reconstruct),
@@ -165,7 +173,9 @@ impl Generator<'_> {
             .replace("// NB_NODE_LIBRARY", include_str!("../../material_nodes.metal"))
             .replace(
                 "// NB_INSTANCED_LIBRARY",
-                &include_str!("../instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
+                &include_str!("../instanced.metal")
+                    .replace("// NB_ADAPTIVE_LIBRARY", if adaptive { include_str!("adaptive.metal") } else { "" })
+                    .replace("// SHADOW_GRAPH", &shadows.source())
             )
     );
         let specialize = !profile && !layouts.bodies.is_empty() && (!shadows.scattering || !layouts.fallback);
@@ -193,6 +203,9 @@ impl Generator<'_> {
             entries.push("resolve_instanced");
         }
         if reconstruct {
+            if adaptive {
+                entries.push("estimate_instanced");
+            }
             entries.push("reconstruct_instanced");
         }
         if profile {
@@ -275,6 +288,7 @@ mod tests {
                 layer_offset: 0,
                 spp: 12,
                 profile,
+                adaptive: false,
                 debug: "#define NB_BORDER 0\n",
             }
             .build(
@@ -333,6 +347,7 @@ mod tests {
             layer_offset: 0,
             spp: 16,
             profile: false,
+            adaptive: false,
             debug: "",
         };
         let inputs = |w| Inputs {
@@ -369,6 +384,7 @@ mod tests {
                 layer_offset: 0,
                 spp: 9,
                 profile: false,
+                adaptive: false,
                 debug: "#define NB_BORDER 0\n",
             };
             generator.build(

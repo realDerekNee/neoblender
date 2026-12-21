@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from equal_noise import load, passes, score
-from release_policy import camera_plan, layer_samples
+from release_policy import NOISE_TARGET, camera_plan, layer_samples
 
 ROOT = Path(__file__).resolve().parents[2]
 HUGE = ROOT / "bench/huge"
@@ -46,6 +46,29 @@ def check_trace(data, controls, spp, seed):
             and [data["width"], data["height"]] == controls["res"]
             and np.array_equal(np.array(data["effective_controls"], np.float32), expected)):
         raise ValueError("instanced camera, sample budget or transport mismatch")
+
+
+def check_sampling(trace, cap):
+    """Require one complete, area-weighted receipt per timed frame."""
+    receipt = trace.get("adaptive") or {}
+    group = trace.get("sample_group")
+    if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
+            or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
+            or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
+            or len(receipt.get("frames", [])) != 3):
+        raise ValueError("missing uniform adaptive sampling policy")
+    pixels = trace["width"] * trace["height"]
+    for frame in receipt["frames"]:
+        counts = frame["histogram"]
+        if (len(counts) != cap + 1 or any(type(n) is not int or n < 0 for n in counts)
+                or sum(counts) != pixels):
+            raise ValueError("incomplete adaptive sample map")
+        used = [i for i, n in enumerate(counts) if n]
+        if (min(used) < receipt["pilot"] or any(i % group for i in used)
+                or min(used) != frame["min"] or max(used) != frame["max"]
+                or abs(sum(i * counts[i] for i in used) / pixels - frame["mean"]) > 1e-9
+                or not np.isfinite(frame["mean"])):
+            raise ValueError("invalid adaptive sample distribution")
 
 
 def warm(frames):
@@ -84,6 +107,8 @@ def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=Fa
             raise ValueError("different denoising policy")
         if uniform and not (denoise and guides and trace.get("noisy_guides")):
             raise ValueError("missing uniform camera guides")
+        if uniform:
+            check_sampling(trace, budget)
         warm(trace["trace_ms"])
         if denoise:
             warm(trace["denoise_ms"])
