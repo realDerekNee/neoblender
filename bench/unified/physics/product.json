@@ -1,0 +1,7929 @@
+{
+  "inputs": {
+    "cases": {
+      "area": {
+        "camera": {
+          "lens_mm": 36,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 48,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 12.566370614359172,
+            "id": "L",
+            "kind": {
+              "position": [
+                0,
+                0,
+                2
+              ],
+              "size": [
+                2,
+                2
+              ],
+              "target": [
+                0,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 48,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "beer": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "emission": [
+                1,
+                1,
+                1
+              ],
+              "emission_strength": 1,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 16,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "haze": {
+            "fog_height": 0.1,
+            "fog_visibility": 0,
+            "height": 1,
+            "visibility": 5
+          },
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "bounce": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.8,
+                0.8
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 512,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "clamp1": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "clamp100": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 100
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            100,
+            100,
+            100
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "clearChannel": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                3
+              ],
+              [
+                8,
+                -8,
+                3
+              ],
+              [
+                8,
+                8,
+                3
+              ],
+              [
+                -8,
+                8,
+                3
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 16,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "camera_background": [
+            1,
+            1,
+            1
+          ],
+          "fog_color": [
+            0,
+            0.5,
+            1
+          ],
+          "fog_density": 1.0,
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "coat": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 1,
+              "clearcoat_roughness": 0.35,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "cornell": {
+        "camera": {
+          "lens_mm": 42,
+          "position": [
+            0,
+            -3.45,
+            1
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            1
+          ],
+          "up": [
+            0,
+            0,
+            1
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 64,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 13.5,
+            "id": "L",
+            "kind": {
+              "position": [
+                0,
+                -0.12,
+                1.98
+              ],
+              "size": [
+                0.6,
+                0.6
+              ],
+              "target": [
+                0,
+                -0.12,
+                0.98
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "back": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.72,
+                0.72,
+                0.72
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -1,
+                1,
+                0
+              ],
+              [
+                1,
+                1,
+                0
+              ],
+              [
+                1,
+                1,
+                2
+              ],
+              [
+                -1,
+                1,
+                2
+              ]
+            ]
+          },
+          "floor": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.72,
+                0.72,
+                0.72
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -1,
+                -1,
+                0
+              ],
+              [
+                1,
+                -1,
+                0
+              ],
+              [
+                1,
+                1,
+                0
+              ],
+              [
+                -1,
+                1,
+                0
+              ]
+            ]
+          },
+          "left": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.68,
+                0.055,
+                0.04
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -1,
+                -1,
+                0
+              ],
+              [
+                -1,
+                1,
+                0
+              ],
+              [
+                -1,
+                1,
+                2
+              ],
+              [
+                -1,
+                -1,
+                2
+              ]
+            ]
+          },
+          "low": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.72,
+                0.72,
+                0.72
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -0.76,
+                -0.58,
+                0
+              ],
+              [
+                -0.16,
+                -0.58,
+                0
+              ],
+              [
+                -0.16,
+                0.04,
+                0
+              ],
+              [
+                -0.76,
+                0.04,
+                0
+              ],
+              [
+                -0.76,
+                -0.58,
+                0.56
+              ],
+              [
+                -0.16,
+                -0.58,
+                0.56
+              ],
+              [
+                -0.16,
+                0.04,
+                0.56
+              ],
+              [
+                -0.76,
+                0.04,
+                0.56
+              ]
+            ]
+          },
+          "right": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.055,
+                0.5,
+                0.095
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                1,
+                1,
+                0
+              ],
+              [
+                1,
+                -1,
+                0
+              ],
+              [
+                1,
+                -1,
+                2
+              ],
+              [
+                1,
+                1,
+                2
+              ]
+            ]
+          },
+          "roof": {
+            "faces": [
+              [
+                0,
+                2,
+                1
+              ],
+              [
+                0,
+                3,
+                2
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.72,
+                0.72,
+                0.72
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -1,
+                -1,
+                2
+              ],
+              [
+                1,
+                -1,
+                2
+              ],
+              [
+                1,
+                1,
+                2
+              ],
+              [
+                -1,
+                1,
+                2
+              ]
+            ]
+          },
+          "tall": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.72,
+                0.72,
+                0.72
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0.09,
+                0.06,
+                0
+              ],
+              [
+                0.68,
+                0.06,
+                0
+              ],
+              [
+                0.68,
+                0.7,
+                0
+              ],
+              [
+                0.09,
+                0.7,
+                0
+              ],
+              [
+                0.09,
+                0.06,
+                1.29
+              ],
+              [
+                0.68,
+                0.06,
+                1.29
+              ],
+              [
+                0.68,
+                0.7,
+                1.29
+              ],
+              [
+                0.09,
+                0.7,
+                1.29
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 512,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "di16": {
+        "camera": {
+          "lens_mm": 30,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 48,
+        "lights": [
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.5,
+            "id": "0",
+            "kind": {
+              "position": [
+                0.63,
+                0.0,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 5.0,
+            "id": "1",
+            "kind": {
+              "position": [
+                -0.6267634144640011,
+                0.5741668941078253,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 7.5,
+            "id": "2",
+            "kind": {
+              "position": [
+                0.09354503571021008,
+                -1.0659030567054284,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 10.0,
+            "id": "3",
+            "kind": {
+              "position": [
+                0.7848868362132038,
+                1.0237444282335448,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 12.5,
+            "id": "4",
+            "kind": {
+              "position": [
+                -1.486917604513762,
+                -0.2630133787225581,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.5,
+            "id": "5",
+            "kind": {
+              "position": [
+                1.459695593463805,
+                -0.9285412077136646,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 5.0,
+            "id": "6",
+            "kind": {
+              "position": [
+                -0.5062257988840737,
+                1.883145092801981,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 7.5,
+            "id": "7",
+            "kind": {
+              "position": [
+                -0.29037232464603285,
+                -0.559092043477332,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 10.0,
+            "id": "8",
+            "kind": {
+              "position": [
+                0.7984236377536096,
+                0.2915813688771846,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 12.5,
+            "id": "9",
+            "kind": {
+              "position": [
+                -0.9890489009530826,
+                0.4082674019848994,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.5,
+            "id": "10",
+            "kind": {
+              "position": [
+                0.5467586494671842,
+                -1.168398467661106,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 5.0,
+            "id": "11",
+            "kind": {
+              "position": [
+                0.45192227620301717,
+                1.4407866796550708,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 7.5,
+            "id": "12",
+            "kind": {
+              "position": [
+                -1.4968177841638046,
+                -0.8674309891921993,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 10.0,
+            "id": "13",
+            "kind": {
+              "position": [
+                1.9045165081217987,
+                -0.4187085744184745,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 12.5,
+            "id": "14",
+            "kind": {
+              "position": [
+                -0.3623298827925679,
+                0.5153804963670278,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.5,
+            "id": "15",
+            "kind": {
+              "position": [
+                -0.109236991081579,
+                -0.8429515287247796,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 48,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "di17": {
+        "camera": {
+          "lens_mm": 30,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 48,
+        "lights": [
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.3529411764705883,
+            "id": "0",
+            "kind": {
+              "position": [
+                0.63,
+                0.0,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 4.705882352941177,
+            "id": "1",
+            "kind": {
+              "position": [
+                -0.6267634144640011,
+                0.5741668941078253,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 7.0588235294117645,
+            "id": "2",
+            "kind": {
+              "position": [
+                0.09354503571021008,
+                -1.0659030567054284,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 9.411764705882353,
+            "id": "3",
+            "kind": {
+              "position": [
+                0.7848868362132038,
+                1.0237444282335448,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 11.764705882352942,
+            "id": "4",
+            "kind": {
+              "position": [
+                -1.486917604513762,
+                -0.2630133787225581,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.3529411764705883,
+            "id": "5",
+            "kind": {
+              "position": [
+                1.459695593463805,
+                -0.9285412077136646,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 4.705882352941177,
+            "id": "6",
+            "kind": {
+              "position": [
+                -0.5062257988840737,
+                1.883145092801981,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 7.0588235294117645,
+            "id": "7",
+            "kind": {
+              "position": [
+                -0.29037232464603285,
+                -0.559092043477332,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 9.411764705882353,
+            "id": "8",
+            "kind": {
+              "position": [
+                0.7984236377536096,
+                0.2915813688771846,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 11.764705882352942,
+            "id": "9",
+            "kind": {
+              "position": [
+                -0.9890489009530826,
+                0.4082674019848994,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.3529411764705883,
+            "id": "10",
+            "kind": {
+              "position": [
+                0.5467586494671842,
+                -1.168398467661106,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 4.705882352941177,
+            "id": "11",
+            "kind": {
+              "position": [
+                0.45192227620301717,
+                1.4407866796550708,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 7.0588235294117645,
+            "id": "12",
+            "kind": {
+              "position": [
+                -1.4968177841638046,
+                -0.8674309891921993,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 9.411764705882353,
+            "id": "13",
+            "kind": {
+              "position": [
+                1.9045165081217987,
+                -0.4187085744184745,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 11.764705882352942,
+            "id": "14",
+            "kind": {
+              "position": [
+                -0.3623298827925679,
+                0.5153804963670278,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.3529411764705883,
+            "id": "15",
+            "kind": {
+              "position": [
+                -0.109236991081579,
+                -0.8429515287247796,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 4.705882352941177,
+            "id": "16",
+            "kind": {
+              "position": [
+                0.8181769597131259,
+                0.6895552643512963,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 48,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "di32": {
+        "camera": {
+          "lens_mm": 30,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 48,
+        "lights": [
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.25,
+            "id": "0",
+            "kind": {
+              "position": [
+                0.63,
+                0.0,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.5,
+            "id": "1",
+            "kind": {
+              "position": [
+                -0.6267634144640011,
+                0.5741668941078253,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.75,
+            "id": "2",
+            "kind": {
+              "position": [
+                0.09354503571021008,
+                -1.0659030567054284,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 5.0,
+            "id": "3",
+            "kind": {
+              "position": [
+                0.7848868362132038,
+                1.0237444282335448,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 6.25,
+            "id": "4",
+            "kind": {
+              "position": [
+                -1.486917604513762,
+                -0.2630133787225581,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.25,
+            "id": "5",
+            "kind": {
+              "position": [
+                1.459695593463805,
+                -0.9285412077136646,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.5,
+            "id": "6",
+            "kind": {
+              "position": [
+                -0.5062257988840737,
+                1.883145092801981,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.75,
+            "id": "7",
+            "kind": {
+              "position": [
+                -0.29037232464603285,
+                -0.559092043477332,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 5.0,
+            "id": "8",
+            "kind": {
+              "position": [
+                0.7984236377536096,
+                0.2915813688771846,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 6.25,
+            "id": "9",
+            "kind": {
+              "position": [
+                -0.9890489009530826,
+                0.4082674019848994,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.25,
+            "id": "10",
+            "kind": {
+              "position": [
+                0.5467586494671842,
+                -1.168398467661106,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.5,
+            "id": "11",
+            "kind": {
+              "position": [
+                0.45192227620301717,
+                1.4407866796550708,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.75,
+            "id": "12",
+            "kind": {
+              "position": [
+                -1.4968177841638046,
+                -0.8674309891921993,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 5.0,
+            "id": "13",
+            "kind": {
+              "position": [
+                1.9045165081217987,
+                -0.4187085744184745,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 6.25,
+            "id": "14",
+            "kind": {
+              "position": [
+                -0.3623298827925679,
+                0.5153804963670278,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.25,
+            "id": "15",
+            "kind": {
+              "position": [
+                -0.109236991081579,
+                -0.8429515287247796,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.5,
+            "id": "16",
+            "kind": {
+              "position": [
+                0.8181769597131259,
+                0.6895552643512963,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.75,
+            "id": "17",
+            "kind": {
+              "position": [
+                -1.288898201502449,
+                0.05330502944143454,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 5.0,
+            "id": "18",
+            "kind": {
+              "position": [
+                1.07032801117917,
+                -1.0651281371202446,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 6.25,
+            "id": "19",
+            "kind": {
+              "position": [
+                -0.07990365835533093,
+                1.728153756290636,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.25,
+            "id": "20",
+            "kind": {
+              "position": [
+                -1.249389711560604,
+                -1.4971724512047737,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.5,
+            "id": "21",
+            "kind": {
+              "position": [
+                0.6243741352974699,
+                0.08400559012075783,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.75,
+            "id": "22",
+            "kind": {
+              "position": [
+                -0.697727132872033,
+                0.48546559924898103,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 5.0,
+            "id": "23",
+            "kind": {
+              "position": [
+                0.23483954932220932,
+                -1.0439111006566324,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 6.25,
+            "id": "24",
+            "kind": {
+              "position": [
+                0.6413694997466437,
+                1.1192609904730622,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.25,
+            "id": "25",
+            "kind": {
+              "position": [
+                -1.4385687293454303,
+                -0.4589335583169685,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.5,
+            "id": "26",
+            "kind": {
+              "position": [
+                1.5704743270982862,
+                -0.7256103554423581,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.75,
+            "id": "27",
+            "kind": {
+              "position": [
+                -0.7528079527735843,
+                1.7988274476004766,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 5.0,
+            "id": "28",
+            "kind": {
+              "position": [
+                -0.21322874931912378,
+                -0.5928182693404466,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 6.25,
+            "id": "29",
+            "kind": {
+              "position": [
+                0.7524136562900368,
+                0.3954411332022231,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.25,
+            "id": "30",
+            "kind": {
+              "position": [
+                -1.0346560259211186,
+                0.27273963412954466,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.5,
+            "id": "31",
+            "kind": {
+              "position": [
+                0.6976729551580134,
+                -1.085058730042335,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 48,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "di65": {
+        "camera": {
+          "lens_mm": 30,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 48,
+        "lights": [
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "0",
+            "kind": {
+              "position": [
+                0.63,
+                0.0,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "1",
+            "kind": {
+              "position": [
+                -0.6267634144640011,
+                0.5741668941078253,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "2",
+            "kind": {
+              "position": [
+                0.09354503571021008,
+                -1.0659030567054284,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "3",
+            "kind": {
+              "position": [
+                0.7848868362132038,
+                1.0237444282335448,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "4",
+            "kind": {
+              "position": [
+                -1.486917604513762,
+                -0.2630133787225581,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 0.6153846153846154,
+            "id": "5",
+            "kind": {
+              "position": [
+                1.459695593463805,
+                -0.9285412077136646,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.2307692307692308,
+            "id": "6",
+            "kind": {
+              "position": [
+                -0.5062257988840737,
+                1.883145092801981,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.8461538461538463,
+            "id": "7",
+            "kind": {
+              "position": [
+                -0.29037232464603285,
+                -0.559092043477332,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.4615384615384617,
+            "id": "8",
+            "kind": {
+              "position": [
+                0.7984236377536096,
+                0.2915813688771846,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.076923076923077,
+            "id": "9",
+            "kind": {
+              "position": [
+                -0.9890489009530826,
+                0.4082674019848994,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "10",
+            "kind": {
+              "position": [
+                0.5467586494671842,
+                -1.168398467661106,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "11",
+            "kind": {
+              "position": [
+                0.45192227620301717,
+                1.4407866796550708,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "12",
+            "kind": {
+              "position": [
+                -1.4968177841638046,
+                -0.8674309891921993,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "13",
+            "kind": {
+              "position": [
+                1.9045165081217987,
+                -0.4187085744184745,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "14",
+            "kind": {
+              "position": [
+                -0.3623298827925679,
+                0.5153804963670278,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 0.6153846153846154,
+            "id": "15",
+            "kind": {
+              "position": [
+                -0.109236991081579,
+                -0.8429515287247796,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.2307692307692308,
+            "id": "16",
+            "kind": {
+              "position": [
+                0.8181769597131259,
+                0.6895552643512963,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.8461538461538463,
+            "id": "17",
+            "kind": {
+              "position": [
+                -1.288898201502449,
+                0.05330502944143454,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.4615384615384617,
+            "id": "18",
+            "kind": {
+              "position": [
+                1.07032801117917,
+                -1.0651281371202446,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.076923076923077,
+            "id": "19",
+            "kind": {
+              "position": [
+                -0.07990365835533093,
+                1.728153756290636,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "20",
+            "kind": {
+              "position": [
+                -1.249389711560604,
+                -1.4971724512047737,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "21",
+            "kind": {
+              "position": [
+                0.6243741352974699,
+                0.08400559012075783,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "22",
+            "kind": {
+              "position": [
+                -0.697727132872033,
+                0.48546559924898103,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "23",
+            "kind": {
+              "position": [
+                0.23483954932220932,
+                -1.0439111006566324,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "24",
+            "kind": {
+              "position": [
+                0.6413694997466437,
+                1.1192609904730622,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 0.6153846153846154,
+            "id": "25",
+            "kind": {
+              "position": [
+                -1.4385687293454303,
+                -0.4589335583169685,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.2307692307692308,
+            "id": "26",
+            "kind": {
+              "position": [
+                1.5704743270982862,
+                -0.7256103554423581,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.8461538461538463,
+            "id": "27",
+            "kind": {
+              "position": [
+                -0.7528079527735843,
+                1.7988274476004766,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.4615384615384617,
+            "id": "28",
+            "kind": {
+              "position": [
+                -0.21322874931912378,
+                -0.5928182693404466,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.076923076923077,
+            "id": "29",
+            "kind": {
+              "position": [
+                0.7524136562900368,
+                0.3954411332022231,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "30",
+            "kind": {
+              "position": [
+                -1.0346560259211186,
+                0.27273963412954466,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "31",
+            "kind": {
+              "position": [
+                0.6976729551580134,
+                -1.085058730042335,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "32",
+            "kind": {
+              "position": [
+                0.2557689605767752,
+                1.4881808488236488,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "33",
+            "kind": {
+              "position": [
+                -1.3677861230936939,
+                -1.0592738651889428,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "34",
+            "kind": {
+              "position": [
+                1.9433408076205558,
+                -0.1610170967217056,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 0.6153846153846154,
+            "id": "35",
+            "kind": {
+              "position": [
+                -0.4278162698334674,
+                0.46246431134280813,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.2307692307692308,
+            "id": "36",
+            "kind": {
+              "position": [
+                0.004139505975653547,
+                -0.8499899202286327,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.8461538461538463,
+            "id": "37",
+            "kind": {
+              "position": [
+                0.7189238648230001,
+                0.7924950956239168,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.4615384615384617,
+            "id": "38",
+            "kind": {
+              "position": [
+                -1.2844962230225203,
+                -0.11903551167983303,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.076923076923077,
+            "id": "39",
+            "kind": {
+              "position": [
+                1.202796578059785,
+                -0.9128967037993245,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "40",
+            "kind": {
+              "position": [
+                -0.3096259582687514,
+                1.7020669099557038,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "41",
+            "kind": {
+              "position": [
+                -1.0385964532209666,
+                -1.6503991660676607,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "42",
+            "kind": {
+              "position": [
+                0.6075970185030578,
+                0.16651084981524394,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "43",
+            "kind": {
+              "position": [
+                -0.7562295228711056,
+                0.3880939431866207,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "44",
+            "kind": {
+              "position": [
+                0.3719398548983686,
+                -1.0032750093260474,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 0.6153846153846154,
+            "id": "45",
+            "kind": {
+              "position": [
+                0.4863973758835767,
+                1.1947876768420282,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.2307692307692308,
+            "id": "46",
+            "kind": {
+              "position": [
+                -1.3645271778704757,
+                -0.6466572359858312,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.8461538461538463,
+            "id": "47",
+            "kind": {
+              "position": [
+                1.6532045652310066,
+                -0.5097201835314729,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.4615384615384617,
+            "id": "48",
+            "kind": {
+              "position": [
+                -0.9859450409828053,
+                1.6823829457532595,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.076923076923077,
+            "id": "49",
+            "kind": {
+              "position": [
+                -0.13227693242281835,
+                -0.6159568273416646,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "50",
+            "kind": {
+              "position": [
+                0.6929656512371798,
+                0.4922383631996101,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "51",
+            "kind": {
+              "position": [
+                -1.0617843102050595,
+                0.13234076697059735,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "52",
+            "kind": {
+              "position": [
+                0.8361269000477871,
+                -0.9823399650917588,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "53",
+            "kind": {
+              "position": [
+                0.055047639974934885,
+                1.5089962747910248,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "54",
+            "kind": {
+              "position": [
+                -1.2143259551330239,
+                -1.2321982286508406,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 0.6153846153846154,
+            "id": "55",
+            "kind": {
+              "position": [
+                1.9474572580571583,
+                0.09955012827965423,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.2307692307692308,
+            "id": "56",
+            "kind": {
+              "position": [
+                -0.48566190623429295,
+                0.40128856553965364,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.8461538461538463,
+            "id": "57",
+            "kind": {
+              "position": [
+                0.11744207192000918,
+                -0.8418475870032148,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 2.4615384615384617,
+            "id": "58",
+            "kind": {
+              "position": [
+                0.6068308702664735,
+                0.8812810532921008,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 3.076923076923077,
+            "id": "59",
+            "kind": {
+              "position": [
+                -1.2571532859342267,
+                -0.2892500919010689,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 0.6153846153846154,
+            "id": "60",
+            "kind": {
+              "position": [
+                1.3137833328361814,
+                -0.7443610376435991,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 1.2307692307692308,
+            "id": "61",
+            "kind": {
+              "position": [
+                -0.5338183732627594,
+                1.6455813393348568,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 1.8461538461538463,
+            "id": "62",
+            "kind": {
+              "position": [
+                -0.8092539786071933,
+                -1.774149936760822,
+                2.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              1,
+              0.5,
+              0.25
+            ],
+            "energy": 2.4615384615384617,
+            "id": "63",
+            "kind": {
+              "position": [
+                0.5799682870427464,
+                0.2460422443904756,
+                1.0
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          },
+          {
+            "color": [
+              0.25,
+              0.5,
+              1
+            ],
+            "energy": 3.076923076923077,
+            "id": "64",
+            "kind": {
+              "position": [
+                -0.8012257383313491,
+                0.28379097278698695,
+                1.5
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 48,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "dielectric": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "diffuse": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "direct": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.8,
+                0.8
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 512,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "glass": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "gray": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.18,
+                0.18,
+                0.18
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "grazing": {
+        "camera": {
+          "lens_mm": 350,
+          "position": [
+            2,
+            0,
+            0.35
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0.85,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "matched": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "metal": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0.85,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "meters1": {
+        "camera": {
+          "dof_focus_dist": 1,
+          "dof_fstop": 1,
+          "lens_mm": 100,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 16,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "emission": [
+                1,
+                1,
+                1
+              ],
+              "emission_strength": 1,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                0,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 128,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "meters2": {
+        "camera": {
+          "dof_focus_dist": 2,
+          "dof_fstop": 1,
+          "lens_mm": 100,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 16,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "emission": [
+                1,
+                1,
+                1
+              ],
+              "emission_strength": 1,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                0,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 128,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "millimeters1": {
+        "camera": {
+          "dof_focus_dist": 1000,
+          "dof_fstop": 1,
+          "lens_mm": 100,
+          "position": [
+            0,
+            0,
+            2000
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 16,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "emission": [
+                1,
+                1,
+                1
+              ],
+              "emission_strength": 1,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -4000,
+                0
+              ],
+              [
+                4000,
+                -4000,
+                0
+              ],
+              [
+                4000,
+                4000,
+                0
+              ],
+              [
+                0,
+                4000,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "millimeters",
+        "w": 128,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "millimeters2": {
+        "camera": {
+          "dof_focus_dist": 2000,
+          "dof_fstop": 1,
+          "lens_mm": 100,
+          "position": [
+            0,
+            0,
+            2000
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 16,
+        "lights": [],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "emission": [
+                1,
+                1,
+                1
+              ],
+              "emission_strength": 1,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -4000,
+                0
+              ],
+              [
+                4000,
+                -4000,
+                0
+              ],
+              [
+                4000,
+                4000,
+                0
+              ],
+              [
+                0,
+                4000,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "millimeters",
+        "w": 128,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "mirror": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "port2": {
+        "camera": {
+          "lens_mm": 24,
+          "position": [
+            0,
+            0,
+            0.5
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 40,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 8.042477193189871,
+            "id": "L",
+            "kind": {
+              "position": [
+                0,
+                0,
+                2
+              ],
+              "size": [
+                1.6,
+                1.6
+              ],
+              "target": [
+                0,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.02,
+                0.02,
+                0.02
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -2,
+                -2,
+                0
+              ],
+              [
+                2,
+                -2,
+                0
+              ],
+              [
+                2,
+                2,
+                0
+              ],
+              [
+                -2,
+                2,
+                0
+              ]
+            ]
+          },
+          "port": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -1.5,
+                -1.5,
+                0.65
+              ],
+              [
+                1.5,
+                -1.5,
+                0.65
+              ],
+              [
+                1.5,
+                1.5,
+                0.65
+              ],
+              [
+                -1.5,
+                1.5,
+                0.65
+              ],
+              [
+                -1.5,
+                -1.5,
+                0.85
+              ],
+              [
+                1.5,
+                -1.5,
+                0.85
+              ],
+              [
+                1.5,
+                1.5,
+                0.85
+              ],
+              [
+                -1.5,
+                1.5,
+                0.85
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 512,
+        "units": "meters",
+        "w": 40,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "port60": {
+        "camera": {
+          "lens_mm": 24,
+          "position": [
+            0,
+            0,
+            0.5
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 40,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 8.042477193189871,
+            "id": "L",
+            "kind": {
+              "position": [
+                0,
+                0,
+                2
+              ],
+              "size": [
+                1.6,
+                1.6
+              ],
+              "target": [
+                0,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.6,
+                0.6,
+                0.6
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -2,
+                -2,
+                0
+              ],
+              [
+                2,
+                -2,
+                0
+              ],
+              [
+                2,
+                2,
+                0
+              ],
+              [
+                -2,
+                2,
+                0
+              ]
+            ]
+          },
+          "port": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -1.5,
+                -1.5,
+                0.65
+              ],
+              [
+                1.5,
+                -1.5,
+                0.65
+              ],
+              [
+                1.5,
+                1.5,
+                0.65
+              ],
+              [
+                -1.5,
+                1.5,
+                0.65
+              ],
+              [
+                -1.5,
+                -1.5,
+                0.85
+              ],
+              [
+                1.5,
+                -1.5,
+                0.85
+              ],
+              [
+                1.5,
+                1.5,
+                0.85
+              ],
+              [
+                -1.5,
+                1.5,
+                0.85
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 512,
+        "units": "meters",
+        "w": 40,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "roughglass": {
+        "camera": {
+          "lens_mm": 80,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [],
+        "objects": {
+          "slab": {
+            "faces": [
+              [
+                3,
+                2,
+                1
+              ],
+              [
+                3,
+                1,
+                0
+              ],
+              [
+                4,
+                5,
+                6
+              ],
+              [
+                4,
+                6,
+                7
+              ],
+              [
+                0,
+                1,
+                5
+              ],
+              [
+                0,
+                5,
+                4
+              ],
+              [
+                1,
+                2,
+                6
+              ],
+              [
+                1,
+                6,
+                5
+              ],
+              [
+                2,
+                3,
+                7
+              ],
+              [
+                2,
+                7,
+                6
+              ],
+              [
+                3,
+                0,
+                4
+              ],
+              [
+                3,
+                4,
+                7
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.5,
+              "metallic": 0,
+              "roughness": 0.45,
+              "transmission": 1
+            },
+            "vertices": [
+              [
+                -4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                -4,
+                -0.2
+              ],
+              [
+                4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                4,
+                -0.2
+              ],
+              [
+                -4,
+                -4,
+                0
+              ],
+              [
+                4,
+                -4,
+                0
+              ],
+              [
+                4,
+                4,
+                0
+              ],
+              [
+                -4,
+                4,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            1,
+            1,
+            1
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "scatter": {
+        "camera": {
+          "lens_mm": 160,
+          "position": [
+            0,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            0,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 24,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 157.91367041742973,
+            "id": "p",
+            "kind": {
+              "position": [
+                0.7,
+                0,
+                1
+              ],
+              "radius": 0,
+              "type": "point"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                -8,
+                -8,
+                0
+              ],
+              [
+                8,
+                -8,
+                0
+              ],
+              [
+                8,
+                8,
+                0
+              ],
+              [
+                -8,
+                8,
+                0
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 384,
+        "units": "meters",
+        "w": 24,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "fog_color": [
+            0.2,
+            0.5,
+            1
+          ],
+          "fog_density": 1.0,
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "tinybounce_17431": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.04,
+                0.04
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "tinybounce_69061": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.04,
+                0.04
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 69061,
+        "spp": 128,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "tinybounce_91387": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.04,
+                0.04
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                1,
+                1,
+                1
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 1,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 91387,
+        "spp": 128,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "tinydirect_17431": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.04,
+                0.04
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 17431,
+        "spp": 128,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "tinydirect_69061": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.04,
+                0.04
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 69061,
+        "spp": 128,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      },
+      "tinydirect_91387": {
+        "camera": {
+          "lens_mm": 40,
+          "position": [
+            1,
+            0,
+            2
+          ],
+          "sensor_width_mm": 36,
+          "target": [
+            1,
+            0,
+            0
+          ],
+          "up": [
+            0,
+            1,
+            0
+          ]
+        },
+        "cycles": {
+          "blur_glossy": 0,
+          "glossy_bounces": 8,
+          "sample_clamp_indirect": 0
+        },
+        "denoise": false,
+        "h": 32,
+        "lights": [
+          {
+            "color": [
+              1,
+              1,
+              1
+            ],
+            "energy": 2.0106192982974678,
+            "id": "L",
+            "kind": {
+              "position": [
+                1,
+                0,
+                2
+              ],
+              "size": [
+                0.04,
+                0.04
+              ],
+              "target": [
+                1,
+                0,
+                1
+              ],
+              "type": "area"
+            }
+          }
+        ],
+        "objects": {
+          "p": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0.8,
+                0.8,
+                0.8
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0.5,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -8,
+                0
+              ],
+              [
+                5,
+                -8,
+                0
+              ],
+              [
+                5,
+                8,
+                0
+              ],
+              [
+                0,
+                8,
+                0
+              ]
+            ]
+          },
+          "wall": {
+            "faces": [
+              [
+                0,
+                1,
+                2
+              ],
+              [
+                0,
+                2,
+                3
+              ]
+            ],
+            "material": {
+              "alpha": 1.0,
+              "base_color": [
+                0,
+                0,
+                0
+              ],
+              "clearcoat": 0.0,
+              "ior": 1.0,
+              "metallic": 0,
+              "roughness": 0,
+              "transmission": 0
+            },
+            "vertices": [
+              [
+                0,
+                -6,
+                0
+              ],
+              [
+                0,
+                6,
+                0
+              ],
+              [
+                0,
+                6,
+                0.9
+              ],
+              [
+                0,
+                -6,
+                0.9
+              ]
+            ]
+          }
+        },
+        "seed": 91387,
+        "spp": 128,
+        "units": "meters",
+        "w": 64,
+        "world": {
+          "bg_color": [
+            0,
+            0,
+            0
+          ],
+          "preset": "solid",
+          "strength": 1
+        }
+      }
+    },
+    "reciprocity": {
+      "coat": {
+        "alpha": 1.0,
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "clearcoat": 1,
+        "clearcoat_roughness": 0.35,
+        "ior": 1.5,
+        "metallic": 0,
+        "roughness": 0.5,
+        "transmission": 0
+      },
+      "dielectric": {
+        "alpha": 1.0,
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "clearcoat": 0.0,
+        "ior": 1.5,
+        "metallic": 0,
+        "roughness": 0.5,
+        "transmission": 0
+      },
+      "diffuse": {
+        "alpha": 1.0,
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "clearcoat": 0.0,
+        "ior": 1.0,
+        "metallic": 0,
+        "roughness": 0.5,
+        "transmission": 0
+      },
+      "gray": {
+        "alpha": 1.0,
+        "base_color": [
+          0.18,
+          0.18,
+          0.18
+        ],
+        "clearcoat": 0.0,
+        "ior": 1.0,
+        "metallic": 0,
+        "roughness": 0.5,
+        "transmission": 0
+      },
+      "metal": {
+        "alpha": 1.0,
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "clearcoat": 0.0,
+        "ior": 1.0,
+        "metallic": 1,
+        "roughness": 0.85,
+        "transmission": 0
+      },
+      "roughglass": {
+        "alpha": 1.0,
+        "base_color": [
+          1,
+          1,
+          1
+        ],
+        "clearcoat": 0.0,
+        "ior": 1.5,
+        "metallic": 0,
+        "roughness": 0.45,
+        "transmission": 1
+      }
+    }
+  },
+  "settings": {
+    "NB_RENDER_CORE": "1",
+    "NB_WAVEFRONT": "1"
+  }
+}

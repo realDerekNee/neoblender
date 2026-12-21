@@ -16,9 +16,10 @@ python3 -B bench/unified/run.py plan
 python3 -B -c 'import sys;sys.path.insert(0,"bench/unified");import run;print(run.source_tree())'
 cargo build -j4 --locked --release --workspace --bins \
   --features neoblender-render/huge-scenes,neoblender-render/bench-linear \
-  --example production --example gpu_bench --example volume_ir --example volume_frames --example instanced
+  --example physics_audit --example production --example gpu_bench --example volume_ir --example volume_frames --example instanced
 sh bench/first_frame/build_mesh.sh
 sh bench/huge/build_planes.sh
 python3 -B -m unittest discover -s bench/unified -p 'test_*.py'
+python3 -B bench/unified/audit.py "target/.host/probe-$$"
 python3 -B bench/unified/run.py stamp
 python3 -B bench/unified/run.py verify

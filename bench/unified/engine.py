@@ -18,7 +18,10 @@ STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
 
 
 def flags(scratch):
-    return dict(clean_env(), NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
+    base=clean_env()
+    if "UNIFIED_OIDN_FILE" in base:
+        base["NB_OIDN_LIB"]=base.pop("UNIFIED_OIDN_FILE")
+    return dict(base, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
                 NB_CLAMP_INDIRECT="1", NB_PHYSICS_REFERENCE="0", INTEGRATED_FOOTPRINT="1",
                 NB_STILL_OPAQUE_LOBES="1", NB_STILL_LOBE_LIMIT="1", NB_STILL_SIMPLE_DIFFUSE="0",
                 NB_GUIDE_BOUNDED="1", NB_GUIDE_COMPACT="4", NB_OIDN_PREFILTER="accurate",

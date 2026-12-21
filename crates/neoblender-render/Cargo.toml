@@ -17,6 +17,7 @@ jpeg-decoder = { version = "0.3", default-features = false }
 # Only for examples/gpu_bench.rs (scene scripts in, renders out), which builds without the Blender bridge, so it
 # also runs on Windows.
 [dev-dependencies]
+serde.workspace = true
 neoblender-dsl = { path = "../neoblender-dsl" }
 neoblender-kernel = { path = "../neoblender-kernel" }
 
@@ -45,3 +46,7 @@ cc = { version = "1.2", optional = true }
 [[example]]
 name = "instanced"
 required-features = ["huge-scenes"]
+
+[[example]]
+name = "physics_audit"
+required-features = ["huge-scenes", "bench-linear"]

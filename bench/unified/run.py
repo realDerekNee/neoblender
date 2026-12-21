@@ -17,13 +17,14 @@ import time
 
 from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARGET, check, checksum,
                   data, digest, read, samples, sequence, write, clean_env)
+import audit
 from engine import Frame
 from leases import LOCK, Queue, StopDevice
 from quality import measure, result
 
 EXE=Path("/Applications/Blender.app/Contents/MacOS/Blender")
 PAYLOAD=["neoblender","libnbmesh.dylib","libnbplanes.dylib"] + [
-    "examples/"+s for s in ("production","gpu_bench","volume_ir","volume_frames","instanced")]
+    "examples/"+s for s in ("physics_audit","production","gpu_bench","volume_ir","volume_frames","instanced")]
 GIB=1<<30
 
 
@@ -65,12 +66,13 @@ def studio_info(exe):
     check(info["machine_name"]=="Mac Studio","release locked to Mac Studio")
     check(int(call("/usr/sbin/sysctl","-n","hw.memsize"))>=64*GIB,"need 64 GiB")
     sdk=call(str(exe),"--version")
-    check(sdk.startswith("Blender 5.3.0\n") and re.search(r"build hash:\s*"+VERSION+r"\b",sdk),
+    check(re.search(r"^Blender 5\.3\.0(?:\s|$)",sdk) and re.search(r"build hash:\s*"+VERSION+r"\b",sdk),
           "Blender must be 5.3.0 "+VERSION)
     uid=info.get("platform_UUID") or info.get("serial_number")
     check(uid and (LOCK.parent/".gpu-queue").is_dir(),"missing Studio identity or queue")
     oidn=exe.resolve().parents[1]/"Resources/lib/libOpenImageDenoise.dylib"
     check(oidn.is_file(),"missing bundled OIDN")
+    os.environ["UNIFIED_OIDN_FILE"]=str(oidn)
     return dict(model=info["machine_name"],chip=info["chip_type"],machine=checksum(uid),
                 os=platform.mac_ver()[0],version=VERSION,blender=digest(exe),oidn=digest(oidn))
 
@@ -96,10 +98,15 @@ def card(output,plan,identity):
 
 def publish(output,plan,run):
     rows=card(output,plan,checksum(run))
+    physical=audit.receipt(output,checksum(run))
+    if not physical:
+        for item in rows:
+            if item["quality"]:
+                item.update(ratio=None,quality=False,reason="awaiting Metal physical checks")
     dev=rows[:14]
     internal=[r for r in dev if r["scene"] not in ("racing-car","lone-monk","barcelona-pavilion","scanlands")]
     check(len(internal)==10,"incomplete internal list")
-    doc=dict(revision=run["revision"],scenes=rows,all_won=all((r["ratio"] or 0)>=1 for r in rows),
+    doc=dict(revision=run["revision"],scenes=rows,physical=physical,all_won=all((r["ratio"] or 0)>=1 for r in rows),
              groups={})
     for name,group in [("internal10",internal),("development14",dev),("sealed4",rows[14:])]:
         ok=[r for r in group if r["ratio"] is not None]
@@ -111,6 +118,7 @@ def publish(output,plan,run):
         doc["groups"][name]=metrics
     write(output/"SCORES.json",doc)
     lines=["# Mac Studio · "+run["revision"],"",
+           "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for row in rows:
@@ -162,6 +170,7 @@ def select_stage(options,plan,run):
         return plan["development"],options.assets
     check(options.freeze and options.freeze==run["revision"]==run["freeze"],"same predeclared freeze required")
     check(options.holdouts is not None,"--holdouts required")
+    check(audit.receipt(options.output,checksum(run)), "Metal physics receipts required before holdout")
     for job in plan["development"]:
         root=options.output/job["id"]
         check((root/"done.json").is_file() and not (root/"failure.json").exists(),
@@ -188,6 +197,14 @@ def execute(options,plan,revision,assets,binaries):
     jobs,assets_dir=select_stage(options,plan,run)
     queue=Queue(out)
     (out/".scratch").mkdir(exist_ok=True)
+    if not (out/"physical.json").exists():
+        check(not list((out/"tickets").glob("audit-*")), "incomplete Metal probes, no automatic retry")
+        try:
+            audit.run(ROOT/"target/release/examples/physics_audit",out,checksum(run),queue)
+        except Exception as e:
+            write(out/"STOP.json",dict(reason=str(e),at=time.time()))
+            publish(out,plan,run)
+            raise
     for job in jobs:
         base=out/job["id"]
         if base.exists():
