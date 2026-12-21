@@ -324,6 +324,7 @@ def program(mat):
 
 def bind(mat, lo, hi, o):
     m = program(mat).copy()
+    m["emission_sampling"] = getattr(getattr(mat, "cycles", None), "emission_sampling", "AUTO")
     scale = np.divide(1.0, hi - lo, out=np.zeros(3), where=hi != lo)
     axes = np.eye(4)[:3].tolist()
     m["node_instance"] = [
