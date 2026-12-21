@@ -1,0 +1,20 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 301fc1a6..e2848566 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1732,7 +1732,15 @@ fn render_inner<'scope>(
+                         enc.endEncoding();
+                     }
+                     peak = peak.max(d.currentAllocatedSize());
++                    #[cfg(feature = "bench-linear")]
++                    if std::env::var("NB_PROGRESS_BANDS").as_deref() == Ok("1") {
++                        eprintln!("R20_BEGIN {} {} {} {} {} {}", i, pass, phase, first_row, height, std::process::id());
++                    }
+                     let span = complete(&cb)?;
++                    #[cfg(feature = "bench-linear")]
++                    if std::env::var("NB_PROGRESS_BANDS").as_deref() == Ok("1") {
++                        eprintln!("R20_END {} {} {} {} {} {} {:.6}", i, pass, phase, first_row, height, std::process::id(), (span[1]-span[0])*1000.);
++                    }
+                     let ms = (span[1] - span[0]) * 1000.;
+                     if split {
+                         timestamps.push(json!([i, pass, phase, stages, "film", ms]));

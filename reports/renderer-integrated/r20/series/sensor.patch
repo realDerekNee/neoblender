@@ -1,0 +1,32 @@
+diff --git a/crates/neoblender-render/src/video_temporal.rs b/crates/neoblender-render/src/video_temporal.rs
+index 98fcdd2f..04460c4b 100644
+--- a/crates/neoblender-render/src/video_temporal.rs
++++ b/crates/neoblender-render/src/video_temporal.rs
+@@ -435,7 +435,27 @@ pub(crate) fn render(
+         .ok()
+         .and_then(|mut p| p.set_display(opt.view, opt.exposure).then_some(p));
+     let mut transition = (budget.quality && stratum == Stratum::Static && simple).then(video_edge::EdgeWindow::default);
++    #[cfg(feature = "bench-linear")]
++    let sensor = neoblender_ir::envvar::var_os("VIDEO_LINEAR_DIR");
+     let mut emit = |index: usize, hdr: &[[f32; 3]]| -> Result<(), String> {
++        #[cfg(feature = "bench-linear")]
++        if let Some(dir) = &sensor {
++            if hdr.len() != (w * h) as usize {
++                return Err("incorrect sensor extent".into());
++            }
++            let path = std::path::Path::new(dir).join(format!("sensor-{index:03}.f32"));
++            let mut bytes = Vec::with_capacity(hdr.len() * 12);
++            for rgb in hdr {
++                for value in rgb {
++                    if !value.is_finite() {
++                        return Err("non-finite temporal sensor".into());
++                    }
++                    bytes.extend_from_slice(&value.to_le_bytes());
++                }
++            }
++            std::fs::File::create_new(&path).and_then(|mut file| file.write_all(&bytes))
++                .map_err(|err| format!("serial sensor {index}: {err}"))?;
++        }
+         let t = Instant::now();
+         let mut image = if let Some(p) = &mut post {
+             p.display_only(

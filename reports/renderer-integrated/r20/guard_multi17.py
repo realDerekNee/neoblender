@@ -62,11 +62,34 @@ def install(api):
         peaks[:]=[max(used,peaks[0]),max(sum(sizes),peaks[1]),max(sizes[1],peaks[2])]
         if peaks[0]>26*2**30 or peaks[1]>27*2**30 or shutil.disk_usage(Path.cwd()).free<650*2**20:
             raise RuntimeError('DISCARD device memory plus RAM staging, or free storage')
+        # A renderer that has already passed exact parent, executable and layer
+        # validation can exit between the two ps snapshots. Never waive a live
+        # or unknown process. Bound the reaping window and fail closed.
         remaining=[]
         for pid,n in busy:
             if n=='instanced' and pid in own:continue
             if n=='instanced' and retired(pid,seen.values(),snapshot,job.pid):
                 print('RETIRED_LAYER',pid,file=sys.stderr,flush=True)
+                continue
+            if n=='instanced' and pid in seen.values() and pid not in own:
+                import time
+                for _ in range(3):
+                    time.sleep(.015)
+                    try:os.kill(int(pid),0)
+                    except ProcessLookupError:
+                        print('REAPED_R20',pid,job.pid,file=sys.stderr,flush=True)
+                        break
+                    except OSError:
+                        remaining.append((pid,n))
+                        break
+                    info=sp.run(['ps','-p',str(int(pid)),'-o','ppid=,state='],text=True,capture_output=True)
+                    if not info.returncode:
+                        a=info.stdout.split()
+                        if len(a)!=2 or a[0]!=str(job.pid) or not a[1].startswith('Z'):
+                            remaining.append((pid,n))
+                            break
+                else:
+                    remaining.append((pid,n))
                 continue
             remaining.append((pid,n))
         return remaining

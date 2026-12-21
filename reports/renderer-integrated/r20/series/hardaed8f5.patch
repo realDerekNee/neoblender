@@ -1,0 +1,54 @@
+diff --git a/bench/integrated/DETAIL_WINDOWS.md b/bench/integrated/DETAIL_WINDOWS.md
+new file mode 100644
+index 00000000..8af93d1d
+--- /dev/null
++++ b/bench/integrated/DETAIL_WINDOWS.md
+@@ -0,0 +1,26 @@
++# Display detail acceptance
++
++Freeze the window manifest before rendering the candidate. The manifest is
++used offline only. The renderer must never load it or the references.
++
++For each seed, keep the final timed frame of each renderer with the project
++view transform, look, exposure and gamma. Use the same reference as the
++linear score. Average the two independent Cycles 256 frames in linear RGB
++before applying that same Blender display transform once, without dither.
++Save 8-bit RGB, with the origin at top left. Each manifest row is a label,
++x, y, width and height in native pixels. No registration, resizing, contrast
++adjustment or masks. At 200% repeat each pixel in a 2 by 2 block.
++
++Compare the sum of absolute 8-bit RGB differences to the reference in
++every window, dividing by the channel count for display only. A tie passes.
++One failure on either seed fails the local gate even if the overall linear
++score passes. Require the original paired quality and time checks too.
++
++A low absolute error can still hide texture loss. In addition, compare the
++display luminance band (Gaussian sigma 0.8 minus sigma 2.0 pixels) to the
++structure shared by both independently rendered high-sample images. Use
++the mean cross product with those images divided by their mutual cross
++product. Report amplitude relative to 100%, along with the baseline and
++the controls. Inspect full-size and 200% comparisons for blur, false edges,
++bright outliers and noise. No additional numerical pass threshold is
++implied by that diagnostic.
+diff --git a/bench/integrated/scanlands-windows.json b/bench/integrated/scanlands-windows.json
+new file mode 100644
+index 00000000..afe7d264
+--- /dev/null
++++ b/bench/integrated/scanlands-windows.json
+@@ -0,0 +1,16 @@
++{
++  "baseline": "e5c332d1f017e99173e67410f0d9bb9c6e99e256",
++  "source_sha256": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
++  "width": 2538,
++  "height": 1080,
++  "seeds": [17431, 7927],
++  "reference": {"spp": 256, "seeds": [233, 9941], "linear_mean_sha256": "ba5abe02455fd6b8ea0cc62430b221b04527efa457a3f313530e8e6d2db12b72"},
++  "windows": [
++    ["Roof tiles", 1538, 286, 200, 112],
++    ["Stone wall", 1510, 406, 200, 112],
++    ["Trees", 1872, 257, 200, 112],
++    ["Water highlights", 1718, 912, 200, 112],
++    ["Underwater light", 375, 385, 200, 112],
++    ["Boat wakes", 322, 473, 200, 112]
++  ]
++}

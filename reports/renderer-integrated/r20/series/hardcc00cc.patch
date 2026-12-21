@@ -1,0 +1,195 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 3e132134..440aadcc 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1504,8 +1504,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         }
+ #endif
+ #if NB_WAVE
+-        // Shade coherent camera hits immediately. Regroup indirect paths.
+-        if(!terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
++        // Falling through on the last queue hop shades this same hit
++        // and all subsequent bounces in the current path loop.
++        bool regroup=!NB_SCATTERING || stage<NB_SCATTER_QUEUE_HOPS;
++        if(regroup && !terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+         uint bin=hash_u32(shape(b,h).program)&63u;
+         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
+         uint dest=0;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index a173ffc8..d282e3bb 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -397,7 +397,7 @@ impl Shadows {
+     }
+     fn source(&self) -> String {
+         let mut out = format!(
+-            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n",
++            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n#define NB_SCATTER_QUEUE_HOPS {SCATTER_QUEUE_HOPS}u\n",
+             u8::from(self.fallback),
+             u8::from(self.scattering)
+         );
+@@ -415,6 +415,21 @@ impl Shadows {
+     }
+ }
+ 
++// In scattering media the continuation queue thins out quickly. Sort
++// only the first two indirect hits, then keep tracing the remaining tail
++// in the last kernel. This never changes the transport bounce limit.
++const SCATTER_QUEUE_HOPS: usize = 2;
++
++fn wave_stages(wave: bool, scattering: bool, depth: usize) -> usize {
++    if !wave {
++        1
++    } else if scattering {
++        1 + depth.min(SCATTER_QUEUE_HOPS)
++    } else {
++        1 + depth
++    }
++}
++
+ /// Separate storage batching from scheduling. Expensive visibility queries
+ /// and participating media add work at each vertex. Bound the number of
+ /// primary paths (including simultaneous sample lanes) per wave submission.
+@@ -993,7 +1008,12 @@ fn render_inner<'scope>(
+     } else {
+         None
+     };
+-    let stages = if wave { depth as usize + 1 } else { 1 };
++    let stages = wave_stages(wave, shadows.scattering, depth as usize);
++    // A shared footprint can spread one outlier to adjacent pixels.
++    // The adaptive inverse-CDF path has independent footprints instead.
++    let scattered_guides = with_guides && reconstruct && wave && shadows.scattering;
++    let shared_scatter = scattered_guides && noise_target.is_none();
++    let primary_match = scattered_guides && noise_target.is_some() && !extended_film;
+     let mut peak = d.currentAllocatedSize();
+     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
+     let prep = start.elapsed().as_secs_f64() * 1e3;
+@@ -1778,7 +1798,7 @@ fn render_inner<'scope>(
+                     }
+                 });
+                 let mut guided = None;
+-                if let Some(stats) = stats.filter(|_| wave && shadows.scattering) {
++                if let Some(stats) = stats.filter(|_| shared_scatter) {
+                     let (albedo, normal) = aux.as_ref().ok_or("missing camera guides")?;
+                     guided = Some(guides::reduce_scattered(w as usize, &color, stats, albedo, normal));
+                 }
+@@ -1802,7 +1822,9 @@ fn render_inner<'scope>(
+                         guides::reduce_residual(w as usize, &mut rgb, stats);
+                     }
+                     if with_guides && extended_film {
+-                        guides::match_radiance(&color, &mut rgb)?;
++                        guides::match_radiance(&color, &mut rgb, None)?;
++                    } else if primary_match {
++                        guides::match_radiance(&color, &mut rgb, stats)?;
+                     }
+                 }
+                 if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+@@ -1868,7 +1890,8 @@ fn render_inner<'scope>(
+         if with_guides {
+             report["filter_isolated"] = json!(path_stats.is_some());
+             report["variance_filter"] = json!(path_stats.is_some());
+-            report["scattered_filter"] = json!(path_stats.is_some() && wave && shadows.scattering);
++            report["scattered_filter"] = json!(shared_scatter);
++            report["primary_match"] = json!(primary_match);
+         }
+     }
+     if let Some(goal) = noise_target {
+@@ -1904,6 +1927,20 @@ mod tests {
+         assert!(!homogeneous(&json!({})));
+     }
+ 
++    #[test]
++    fn sparse_tails_stop_sorting_before_the_transport_limit() {
++        assert_eq!(wave_stages(false, true, 8), 1);
++        assert_eq!(wave_stages(true, false, 12), 13);
++        for depth in 1..=12 {
++            assert_eq!(wave_stages(true, true, depth), 1 + depth.min(2));
++        }
++        let medium = Shadows {
++            scattering: true,
++            ..Shadows::default()
++        };
++        assert!(medium.source().contains("#define NB_SCATTER_QUEUE_HOPS 2u"));
++    }
++
+     #[test]
+     fn wave_commands_bound_all_sample_lanes_even_on_the_last_band() {
+         for (w, h, lanes) in [(23, 17, 1), (2560, 1081, 2), (1920, 1080, 4), (4096, 63, 3)] {
+diff --git a/crates/neoblender-render/src/huge/instanced/guides.rs b/crates/neoblender-render/src/huge/instanced/guides.rs
+index c935294a..c46e76ad 100644
+--- a/crates/neoblender-render/src/huge/instanced/guides.rs
++++ b/crates/neoblender-render/src/huge/instanced/guides.rs
+@@ -235,16 +235,23 @@ pub(super) fn reduce_scattered(
+ /// Keep a filtered beauty layer on the same linear scale as the raw passes
+ /// it will be composited with. Estimate each gain from this frame alone,
+ /// before curves or glare. Leave the raw film and guide planes untouched.
+-pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result<()> {
+-    if raw.len() != clean.len() || raw.is_empty() {
++///
++/// For independent camera samples in media, only match first-hit light.
++/// Using the same primary fraction p for both estimates and the update
++/// restores sum(p * raw) while leaving (1 - p) * clean alone. This
++/// avoids putting indirectly lit outliers back into the filtered beauty.
++pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]], primary: Option<&[PathStats]>) -> Result<()> {
++    if raw.len() != clean.len() || raw.is_empty() || primary.is_some_and(|p| p.len() != raw.len()) {
+         return Err("invalid color planes".into());
+     }
+     let mut source = [0.; 3];
+     let mut filtered = [0.; 3];
+-    for (a, b) in raw.iter().zip(clean.iter()) {
++    let weight = |i: usize| primary.map_or(1., |p| p[i].primary_share);
++    for (i, (a, b)) in raw.iter().zip(clean.iter()).enumerate() {
++        let p = f64::from(weight(i));
+         for c in 0..3 {
+-            source[c] += f64::from(a[c]);
+-            filtered[c] += f64::from(b[c]);
++            source[c] += p * f64::from(a[c]);
++            filtered[c] += p * f64::from(b[c]);
+         }
+     }
+     let mut scale = [1.; 3];
+@@ -256,9 +263,10 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result
+             scale[c] = (source[c] / filtered[c]) as f32;
+         }
+     }
+-    for v in clean {
++    for (i, v) in clean.iter_mut().enumerate() {
++        let p = weight(i);
+         for c in 0..3 {
+-            v[c] *= scale[c];
++            v[c] *= (1. - p) + p * scale[c];
+         }
+     }
+     Ok(())
+@@ -339,10 +347,28 @@ mod tests {
+     fn filtered_layer_preserves_channel_sums_and_spatial_ratios() {
+         let raw = [[0., 2., 0.], [4., 1., 0.]];
+         let mut clean = [[0.5, 2., 0.], [1.5, 4., 0.]];
+-        match_radiance(&raw, &mut clean).unwrap();
++        match_radiance(&raw, &mut clean, None).unwrap();
+         assert_eq!(clean, [[1., 1., 0.], [3., 2., 0.]]);
+-        assert!(match_radiance(&raw, &mut clean[..1]).is_err());
+-        assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1]).is_err());
++        assert!(match_radiance(&raw, &mut clean[..1], None).is_err());
++        assert!(match_radiance(&[[f32::NAN; 3]], &mut clean[..1], None).is_err());
++    }
++
++    #[test]
++    fn primary_match_leaves_indirect_outliers_out_of_the_gain() {
++        let stats = [0., 0.5, 1.].map(|primary_share| PathStats {
++            primary_share,
++            ..Default::default()
++        });
++        for exposure in [0.03125, 1., 64.] {
++            let raw = [[1.0e5 * exposure; 3], [4. * exposure; 3], [4. * exposure; 3]];
++            let mut clean = [[2. * exposure; 3]; 3];
++            assert!(match_radiance(&raw, &mut clean, Some(&stats[..1])).is_err());
++            match_radiance(&raw, &mut clean, Some(&stats)).unwrap();
++            assert_eq!(clean, [[2. * exposure; 3], [3. * exposure; 3], [4. * exposure; 3]]);
++        }
++        let mut black = [[0.; 3]; 3];
++        match_radiance(&[[1.; 3]; 3], &mut black, Some(&stats)).unwrap();
++        assert_eq!(black, [[0.; 3]; 3]);
+     }
+ 
+     #[test]

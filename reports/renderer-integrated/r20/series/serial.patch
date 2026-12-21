@@ -1,0 +1,85 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index c047328e..3004c176 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1375,6 +1375,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+     // Only the camera grid is band-local. Subsequent stages index this
+     // band's queue and recover absolute pixel and lane IDs from each path.
+     if(!batch.pad1)xy.y+=batch.firstRow*NB_GROUP;
++#else
++    // Only the camera launch is local. Deferred resolve uses the entire film.
++    xy.y+=batch.firstRow*NB_GROUP;
+ #endif
+     uint work_id=xy.y*batch.w+xy.x;
+     uint lane=xy.y%NB_GROUP;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index e2848566..467775a1 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1334,6 +1334,8 @@ fn render_inner<'scope>(
+     // queue scan / permutation, each path stage and the final film filter.
+     // Separate command buffers add overhead; never mix these with timings.
+     let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
++    let stripe = !wave && !split && !profile && noise_target.is_none()
++        && std::env::var("NB_LIMIT_SERIAL").as_deref() == Ok("1");
+     let mut timestamps = Vec::new();
+     let mut frame_updates = Vec::new();
+     // Optional lockstep benchmark. The compositor owns the wall clock,
+@@ -1352,7 +1354,10 @@ fn render_inner<'scope>(
+         let begin = Instant::now();
+         // A sparse adaptive tail can fill the queue cheaply. The next
+         // frame always starts with a dense pilot, even for a static view.
+-        let mut scheduler = wave.then(|| bands::Scheduler::for_frame(max_span, w * group));
++        // The serial shader can follow a path all the way through the scene.
++        // Learn a safe camera band size again on each fresh frame.
++        let span_limit = if stripe { (1_048_576 / w / group).clamp(1, h) } else { max_span };
++        let mut scheduler = (wave || stripe).then(|| bands::Scheduler::for_frame(span_limit, w * group));
+         // Every command from frame i-1 has completed, including resolve and
+         // handoff. Only change shared storage inside this quiescent interval.
+         if let Some(path) = updates.as_deref() {
+@@ -1423,9 +1428,10 @@ fn render_inner<'scope>(
+             while next_row < dispatch_rows || pending {
+                 let phase = usize::from(next_row == dispatch_rows);
+                 let first_row = if phase == 0 { next_row } else { 0 };
+-                let wanted = scheduler
++                // The deferred pass consumes a complete film. Run it exactly once.
++                let wanted = if phase == 1 { h } else { scheduler
+                     .as_ref()
+-                    .map_or(dispatch_rows, |s| s.next_rows(dispatch_rows - first_row));
++                    .map_or(dispatch_rows, |s| s.next_rows(dispatch_rows - first_row)) };
+                 let (height, pixels) = if widths.is_empty() {
+                     let count = wanted.min(rows);
+                     (count, w * count)
+@@ -1766,8 +1772,10 @@ fn render_inner<'scope>(
+                 if !split && !profile {
+                     submission_ms.push(measured);
+                     if let Some(scheduler) = &mut scheduler {
+-                        rows_per_band.push(height);
+-                        scheduler.observe(height, measured);
++                        if phase == 0 {
++                            rows_per_band.push(height);
++                            scheduler.observe(height, measured);
++                        }
+                     }
+                 }
+                 if phase == 1 {
+@@ -1805,7 +1813,7 @@ fn render_inner<'scope>(
+                     sample_maps.push(receipt);
+                 }
+             }
+-            if wave && !split && !profile {
++            if (wave || stripe) && !split && !profile {
+                 bands_per_group.push(bands);
+                 if sparse {
+                     widths_per_group.push(widths);
+@@ -1978,7 +1986,9 @@ fn render_inner<'scope>(
+     // The scalar reports the peak. Exact per-pass boundaries are recorded
+     // alongside the command timestamps, in frame, sample and row order.
+     report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
+-    if wave && !split && !profile {
++    if (wave || stripe) && !split && !profile {
++        report["serial_scheduled"] = json!(stripe);
++        report["deferred"] = json!(deferred);
+         report["wave_target_ms"] = json!(bands::TARGET_MS);
+         report["wave_capacity_rows"] = json!(max_span);
+         report["wave_capacity_paths"] = json!(rows * w * group);

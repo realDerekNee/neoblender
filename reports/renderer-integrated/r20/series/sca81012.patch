@@ -1,0 +1,89 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index ceedf061..78d99a43 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1093,7 +1093,7 @@ static_assert(sizeof(Continuation)==192,"continuation stride");
+ // The queue shrinks after each bounce. One SIMD group turns 64 bin counts
+ // into offsets and emits the dispatch size for both following kernels.
+ enum : uint { NB_BIN_PREFIX = 1024u - 64u };
+-static_assert(16u+13u*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
++static_assert(NB_QUEUE_DEPTH+1u<16u && 16u+(NB_QUEUE_DEPTH+1u)*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
+ kernel void dispatch_paths(constant Batch &batch [[buffer(1)]],device uint *active [[buffer(19)]],
+         device uint *groups [[buffer(24)]],uint lane [[thread_index_in_threadgroup]],
+         uint width [[threads_per_simdgroup]]){
+@@ -1463,7 +1463,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+ #if NB_WAVE
+         // Shade coherent camera hits immediately. Regroup indirect paths.
+-        if(!terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
++        if(!terminal && stage<NB_QUEUE_DEPTH && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+         uint bin=hash_u32(shape(b,h).program)&63u;
+         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
+         uint dest=0;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index c817acde..59a5b29c 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -973,7 +973,11 @@ fn render_inner<'scope>(
+     } else {
+         None
+     };
+-    let stages = if wave { depth as usize + 1 } else { 1 };
++    let stages = if wave {
++        (depth as usize).min(pipeline::MAX_QUEUED_DEPTH) + 1
++    } else {
++        1
++    };
+     let mut peak = d.currentAllocatedSize();
+     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
+     let prep = start.elapsed().as_secs_f64() * 1e3;
+diff --git a/crates/neoblender-render/src/huge/instanced/pipeline.rs b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+index 2e69b2ee..66860639 100644
+--- a/crates/neoblender-render/src/huge/instanced/pipeline.rs
++++ b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+@@ -2,6 +2,10 @@
+ //! any shader used without a byte-for-byte check against the final graph.
+ use super::*;
+ 
++// Only the first twelve indirect hits need queues. A path that still
++// carries energy at that point finishes in the last kernel invocation.
++pub(super) const MAX_QUEUED_DEPTH: usize = 12;
++
+ #[derive(Deserialize)]
+ pub(super) struct Inputs {
+     pub w: u32,
+@@ -104,7 +108,7 @@ impl Generator<'_> {
+         let surface_wave = !profile
+             && !shadows.scattering
+             && within_budget
+-            && (4.0..=12.).contains(&depth)
++            && depth >= 4.0
+             && depth.fract() == 0.
+             && (!layouts.fallback || !deferred)
+             && !layouts.bodies.is_empty()
+@@ -144,7 +148,7 @@ impl Generator<'_> {
+         let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
+         let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
+         let debug = format!(
+-            "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
++            "{debug}#define NB_GROUP {group}u\n#define NB_QUEUE_DEPTH {MAX_QUEUED_DEPTH}u\n#define NB_WAVE {}\n{}",
+             u8::from(wave),
+             features.defines()
+         );
+@@ -322,12 +326,14 @@ mod tests {
+         assert!(!surface.entries.contains(&"resolve_instanced"));
+         assert!(surface.source.contains("#define NB_SCATTERING 0"));
+         assert_eq!(surface.group, 4);
+-        for depth in [8., 12.] {
++        for depth in [8., 12., 13., 18., 32.] {
+             let long = plan(depth, 1440, false, false, 0, true, false);
+             assert!(long.wave && long.specialize && !long.deferred);
+             assert!(long.pending_size > 768 << 20);
+         }
+-        assert!(!plan(13., 1440, false, false, 0, false, false).wave);
++        let deep = plan(18., 1440, false, false, 0, false, false);
++        assert!(deep.wave && deep.source.contains("#define NB_QUEUE_DEPTH 12u"));
++        assert!(!plan(18.5, 1440, false, false, 0, false, false).wave);
+         for p in [
+             plan(3., 1920, false, false, 0, false, false),
+             plan(4., 1920, false, true, 2, false, false),

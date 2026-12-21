@@ -14,16 +14,17 @@ def audit_dispatch(t):
     counts=t.get('wave_bands_per_group') or [t['wave_bands']]*(groups*3)
     assert len(counts)==groups*3 and min(counts)>0 and max(counts)==t['wave_bands']
     rows=t.get('wave_rows')
-    pos=0;frames=[]
+    pos=0;frames=[]; row_cursor=0
     for i in range(3):
         start=pos
         for n in counts[i*groups:(i+1)*groups]:
             if rows is not None:
-                assert 0<min(rows[pos:pos+n])<=max(rows[pos:pos+n])<=t['wave_capacity_rows']
-                assert sum(rows[pos:pos+n])==t['height']
+                assert 0<min(rows[row_cursor:row_cursor+n])<=max(rows[row_cursor:row_cursor+n])<=t['wave_capacity_rows']
+                assert sum(rows[row_cursor:row_cursor+n])==t['height']
+                row_cursor+=n
             pos+=n+extra
         part=measured[start:pos]
         assert len(part)==pos-start
         frames.append(dict(frame=i,submissions=len(part),longest=max(part),gpu=sum(part)))
-    assert pos==len(measured) and (rows is None or len(rows)==pos)
+    assert pos==len(measured) and (rows is None or len(rows)==row_cursor)
     return frames

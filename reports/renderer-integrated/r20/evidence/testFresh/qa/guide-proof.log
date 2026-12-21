@@ -1,0 +1,18 @@
+warning: function `denoise_camera_film` is never used
+   --> crates/neoblender-render/src/oidn.rs:945:15
+    |
+945 | pub(crate) fn denoise_camera_film(
+    |               ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `neoblender-render` (lib test) generated 1 warning
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/cargo/release/deps/neoblender_render-1f8b5e209a56d32e)
+
+running 2 tests
+test oidn::exact_still_guide_limits ... ok
+test oidn::exact_still_metal_prefilters_match_fresh_filters_after_edits ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 501 filtered out; finished in 0.48s
+

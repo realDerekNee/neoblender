@@ -1,0 +1,142 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 440aadcc..1e45a7e2 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1129,7 +1129,7 @@ static_assert(sizeof(Continuation)==192,"continuation stride");
+ // The queue shrinks after each bounce. One SIMD group turns 64 bin counts
+ // into offsets and emits the dispatch size for both following kernels.
+ enum : uint { NB_BIN_PREFIX = 1024u - 64u };
+-static_assert(16u+13u*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
++static_assert(NB_QUEUE_DEPTH+1u<16u && 16u+(NB_QUEUE_DEPTH+1u)*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
+ kernel void dispatch_paths(constant Batch &batch [[buffer(1)]],device uint *active [[buffer(19)]],
+         device uint *groups [[buffer(24)]],uint lane [[thread_index_in_threadgroup]],
+         uint width [[threads_per_simdgroup]]){
+@@ -1504,10 +1504,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         }
+ #endif
+ #if NB_WAVE
+-        // Falling through on the last queue hop shades this same hit
+-        // and all subsequent bounces in the current path loop.
+-        bool regroup=!NB_SCATTERING || stage<NB_SCATTER_QUEUE_HOPS;
+-        if(regroup && !terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
++        // Shade coherent camera hits immediately. Regroup indirect paths.
++        if(!terminal && stage<NB_QUEUE_DEPTH && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+         uint bin=hash_u32(shape(b,h).program)&63u;
+         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
+         uint dest=0;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 1fc860d8..c8f76bda 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -397,7 +397,7 @@ impl Shadows {
+     }
+     fn source(&self) -> String {
+         let mut out = format!(
+-            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n#define NB_SCATTER_QUEUE_HOPS {SCATTER_QUEUE_HOPS}u\n",
++            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n",
+             u8::from(self.fallback),
+             u8::from(self.scattering)
+         );
+@@ -415,18 +415,11 @@ impl Shadows {
+     }
+ }
+ 
+-// In scattering media the continuation queue thins out quickly. Sort
+-// only the first two indirect hits, then keep tracing the remaining tail
+-// in the last kernel. This never changes the transport bounce limit.
+-const SCATTER_QUEUE_HOPS: usize = 2;
+-
+ fn wave_stages(wave: bool, scattering: bool, depth: usize) -> usize {
+-    if !wave {
+-        1
+-    } else if scattering {
+-        1 + depth.min(SCATTER_QUEUE_HOPS)
++    if wave {
++        1 + depth.min(pipeline::queued_depth(scattering))
+     } else {
+-        1 + depth
++        1
+     }
+ }
+ 
+@@ -1940,11 +1933,8 @@ mod tests {
+         for depth in 1..=12 {
+             assert_eq!(wave_stages(true, true, depth), 1 + depth.min(2));
+         }
+-        let medium = Shadows {
+-            scattering: true,
+-            ..Shadows::default()
+-        };
+-        assert!(medium.source().contains("#define NB_SCATTER_QUEUE_HOPS 2u"));
++        assert_eq!(wave_stages(true, false, 32), 13);
++        assert_eq!(wave_stages(true, true, 32), 3);
+     }
+ 
+     #[test]
+diff --git a/crates/neoblender-render/src/huge/instanced/pipeline.rs b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+index 2e69b2ee..f18eba09 100644
+--- a/crates/neoblender-render/src/huge/instanced/pipeline.rs
++++ b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+@@ -2,6 +2,17 @@
+ //! any shader used without a byte-for-byte check against the final graph.
+ use super::*;
+ 
++// The host and Metal must agree on the last queue. Scattering queues
++// thin out quickly. Finish the tail in the current shader invocation,
++// preserving the transport depth and all subsequent random draws.
++pub(super) fn queued_depth(scattering: bool) -> usize {
++    if scattering {
++        2
++    } else {
++        12
++    }
++}
++
+ #[derive(Deserialize)]
+ pub(super) struct Inputs {
+     pub w: u32,
+@@ -104,7 +115,7 @@ impl Generator<'_> {
+         let surface_wave = !profile
+             && !shadows.scattering
+             && within_budget
+-            && (4.0..=12.).contains(&depth)
++            && depth >= 4.0
+             && depth.fract() == 0.
+             && (!layouts.fallback || !deferred)
+             && !layouts.bodies.is_empty()
+@@ -143,8 +154,9 @@ impl Generator<'_> {
+         let query = !profile && !shadows.scattering && !shadows.fallback;
+         let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
+         let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
++        let queue_depth = queued_depth(shadows.scattering);
+         let debug = format!(
+-            "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
++            "{debug}#define NB_GROUP {group}u\n#define NB_QUEUE_DEPTH {queue_depth}u\n#define NB_WAVE {}\n{}",
+             u8::from(wave),
+             features.defines()
+         );
+@@ -322,12 +334,14 @@ mod tests {
+         assert!(!surface.entries.contains(&"resolve_instanced"));
+         assert!(surface.source.contains("#define NB_SCATTERING 0"));
+         assert_eq!(surface.group, 4);
+-        for depth in [8., 12.] {
++        for depth in [8., 12., 13., 18., 32.] {
+             let long = plan(depth, 1440, false, false, 0, true, false);
+             assert!(long.wave && long.specialize && !long.deferred);
+             assert!(long.pending_size > 768 << 20);
+         }
+-        assert!(!plan(13., 1440, false, false, 0, false, false).wave);
++        let deep = plan(18., 1440, false, false, 0, false, false);
++        assert!(deep.wave && deep.source.contains("#define NB_QUEUE_DEPTH 12u"));
++        assert!(!plan(18.5, 1440, false, false, 0, false, false).wave);
+         for p in [
+             plan(3., 1920, false, false, 0, false, false),
+             plan(4., 1920, false, true, 2, false, false),
+@@ -340,6 +354,7 @@ mod tests {
+         let medium = plan(4., 1920, false, false, 0, false, true);
+         assert!(medium.wave && !medium.query && !medium.deferred);
+         assert!(medium.source.contains("#define NB_SCATTERING 1"));
++        assert!(medium.source.contains("#define NB_QUEUE_DEPTH 2u"));
+     }
+ 
+     #[test]

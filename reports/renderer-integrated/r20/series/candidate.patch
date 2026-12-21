@@ -1,0 +1,1423 @@
+diff --git a/bench/integrated/DETAIL_WINDOWS.md b/bench/integrated/DETAIL_WINDOWS.md
+index 8f54855f..4b0201de 100644
+--- a/bench/integrated/DETAIL_WINDOWS.md
++++ b/bench/integrated/DETAIL_WINDOWS.md
+@@ -27,19 +27,21 @@ implied by that diagnostic.
+ 
+ ## Reproduce the gate
+ 
+-Use the same Blender build as the pair. Run the Blender reference step
+-under the GPU queue. Set `manifest` to the precommitted JSON, `blend` to
+-the project and `work` to the directory used for both uniform pairs.
++Run both uniform pairs with the integrated driver. Each pair now saves
++the display of the same linear mean and records hashes for all three PNGs.
++The six-window check is additional to the four shared regions. It keeps
++the original absolute error requirement and also requires the shared
++squared-error test on each of the six windows. Compare both integer sums
++before rounding. This also rejects isolated large errors.
++
++From this directory, with NumPy and Pillow installed, use the original
++pair directories and the frozen manifest.
+ 
+ ```sh
+-cd bench/integrated
+-blender -b --factory-startup -Y --python-exit-code 1 -P detail_reference.py -- \
+-    "$manifest" "$blend" "$work/reference" "$work/mean.png"
+-python3 window_gate.py "$manifest" "$work/mean.png" "$work"/pair-*-uniform
++python3 window_gate.py scanlands-windows.json "$work"/pair-*-uniform
+ ```
+ 
+-The second command needs NumPy and Pillow. It verifies the source and
+-linear reference identities, the paired controls and the linear checksums.
+-Keep the original display PNGs with the pair. The gate records their hashes
+-and reports `detail` separately from `paired`. A successful exit requires
+-both on every seed. The structure diagnostic is separate from this test.
++The checker verifies the source and linear reference identities, paired
++controls and image checksums. A successful exit requires the local comparisons
++and the integrated pair checks on every seed. The structure diagnostic is
++separate from this test.
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index 3031b1a8..e5063be8 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -60,3 +60,34 @@ scene action or driver would otherwise replace it. The process reports the
+ number of affected channels. It checks samples, seed, view and transport
+ after every render. Preserve the integration host's resource limits, thread
+ settings, device recovery checks and admission requirements separately.
++
++## Native-resolution detail gate
++
++A uniform pair requires the full-image, time **and** detail gates. Register the
++regions before measuring any new input. The checked-in `detail_regions.json`
++identifies the original nine projects by source digest. Its digest is pinned
++in `detail_gate.py`. The reference digests recorded in the plan describe the
++files used for selection. On a different host, supply its two current
++high-sample frames as usual. The helper verifies their hashes and the hash
++of their linear average against the full-image target. An unknown input can
++be measured but cannot pass the uniform gate without pre-registered regions.
++
++The offline check runs after both clocks stop. Blender applies the original
++view transform once to the mean of the two linear RGB frames. It uses RGB8
++PNG with zero dither, as for the last timed frames. Each of four fixed
++256 by 192 crops compares RGB squared error against this common target.
++All four must be at most the same-seed Cycles error, independently for
++17431 and 7927. The comparison uses integer sums before converting to RMSE.
++The output includes `score.json`, `reference-display.png` and an unscaled
++`details.png` per seed. Coordinates start at the top left. No renderer
++reads the crop plan or reference frames.
++
++The three manually selected regions are unchanged. One of them contains
++a flat patch. A fourth region per project is fixed in `detail_extra.json`
++before the per-pixel variance experiment. It maximizes the summed RGB
++gradient dot product between the two held-out reference PNGs, considering
++horizontal and vertical adjacent pairs entirely inside the rectangle.
++Search on an eight-pixel raster, exclude all intersections with the three
++existing boxes and resolve ties in row-major order. The coordinates are
++frozen across devices. Earlier measurements of the fourth crop are
++retrospective checks.
+diff --git a/bench/integrated/detail_extra.json b/bench/integrated/detail_extra.json
+new file mode 100644
+index 00000000..a735df39
+--- /dev/null
++++ b/bench/integrated/detail_extra.json
+@@ -0,0 +1,88 @@
++{
++  "declared": "2026-12-21T23:04:15.541201+08:00",
++  "base": "d465a6fa52d802094d5d675d25e2bb3f5fe558b6e3a679ae0fa765744a348ac6",
++  "selection": "Max signed RGB neighbour gradient dot product across the two held-out 256-sample reference PNGs, 8-pixel grid, ties in raster order. Exclude any intersection with existing crops.",
++  "scenes": {
++    "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b": {
++      "box": [
++        "额外高频区",
++        536,
++        584
++      ],
++      "gradient_dot": 55533542,
++      "ref_9941_png": "35ecbb3304511b06fdc0a3465732da313d43d96db5e60ada0dac7544c4fb13c7"
++    },
++    "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a": {
++      "box": [
++        "额外高频区",
++        1448,
++        360
++      ],
++      "gradient_dot": 222269561,
++      "ref_9941_png": "4f405df30d1ec3a0e3fdac3ea2f1616ae0a5c8be38a95c1f88586aaf8d8e8f57"
++    },
++    "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc": {
++      "box": [
++        "额外高频区",
++        760,
++        784
++      ],
++      "gradient_dot": 65914664,
++      "ref_9941_png": "318fdd8cf2c508cb20cce280a222668067a3877d574d229b1e404f2bfce80dd4"
++    },
++    "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6": {
++      "box": [
++        "额外高频区",
++        2104,
++        264
++      ],
++      "gradient_dot": 251548492,
++      "ref_9941_png": "9b8861d95092225db30d9c4df8dbf4043242373959742f3c5078dcb824324bfe"
++    },
++    "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c": {
++      "box": [
++        "额外高频区",
++        656,
++        560
++      ],
++      "gradient_dot": 114153737,
++      "ref_9941_png": "6aabc0fbd97f10cca86a9cd98739b773f00b4b952ab16bdd0fcb13e09417ccaa"
++    },
++    "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc": {
++      "box": [
++        "额外高频区",
++        912,
++        344
++      ],
++      "gradient_dot": 45702724,
++      "ref_9941_png": "04b35a911a712d39ad43c57b075e762c72b234616cec0e8d1f895cc9bbe94f4c"
++    },
++    "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d": {
++      "box": [
++        "额外高频区",
++        1040,
++        128
++      ],
++      "gradient_dot": 18521830,
++      "ref_9941_png": "4442b7d49efecb96a13f6eac9f91ce18bc11475f089e521d778271675da5896b"
++    },
++    "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4": {
++      "box": [
++        "额外高频区",
++        1528,
++        392
++      ],
++      "gradient_dot": 151049273,
++      "ref_9941_png": "26df44974a14b307771c92df1137fb9725e9ecf7d9051ed8c8791ef578000a45"
++    },
++    "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d": {
++      "box": [
++        "额外高频区",
++        696,
++        96
++      ],
++      "gradient_dot": 34690764,
++      "ref_9941_png": "13132146f4014a888666b39da2d2cc556b361baf8d504ec5e905a95e0e488613"
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/bench/integrated/detail_gate.py b/bench/integrated/detail_gate.py
+new file mode 100644
+index 00000000..8164db62
+--- /dev/null
++++ b/bench/integrated/detail_gate.py
+@@ -0,0 +1,108 @@
++"""Offline native-resolution detail comparisons. No renderer imports this module."""
++import hashlib
++import json
++import math
++import subprocess
++from pathlib import Path
++
++import numpy as np
++from PIL import Image, ImageDraw
++
++
++REGIONS = Path(__file__).with_name("detail_regions.json")
++EXTRA = Path(__file__).with_name("detail_extra.json")
++EXTRA_SHA256 = "b933f51e74981d6b63e718b0cdef6d9b8556c8d6a6bb719264a9729efb99e666"
++PLAN_SHA256 = "d465a6fa52d802094d5d675d25e2bb3f5fe558b6e3a679ae0fa765744a348ac6"
++
++
++def registered(source, size, seed):
++    data = REGIONS.read_bytes()
++    if hashlib.sha256(data).hexdigest() != PLAN_SHA256:
++        raise ValueError("detail plan changed")
++    plan = json.loads(data)
++    found = [item for item in plan["scenes"].values() if item["source"] == source]
++    if not found:
++        return None
++    entry, = found
++    if list(size) != entry["res"] or seed not in plan["timing_seeds"]:
++        raise ValueError("unregistered detail resolution or timing seed")
++    w, h = size
++    dx, dy = plan["width"], plan["height"]
++    rects = []
++    for title, x, y in entry["boxes"]:
++        if not (0 <= x < x + dx <= w and 0 <= y < y + dy <= h):
++            raise ValueError("detail crop outside image")
++        rects.append((title, (x, y, x + dx, y + dy)))
++    if len(rects) != 3 or len({xy for _, xy in rects}) != 3:
++        raise ValueError("three distinct detail crops required")
++    data = EXTRA.read_bytes()
++    if hashlib.sha256(data).hexdigest() != EXTRA_SHA256:
++        raise ValueError("supplementary detail plan changed")
++    extra = json.loads(data)
++    title, x, y = extra["scenes"][source]["box"]
++    if (extra["base"] != PLAN_SHA256 or not (0 <= x <= w - dx and 0 <= y <= h - dy)
++            or any(x < r and x + dx > l and y < b and y + dy > t for _, (l, t, r, b) in rects)):
++        raise ValueError("supplementary crop out of bounds or overlapping")
++    rects.append((title, (x, y, x + dx, y + dy)))
++    return rects
++
++
++def compare(source, size, seed, neo, cycles, reference, sheet=None):
++    """Score each box separately. Compare integer sums of squares before rounding."""
++    rects = registered(source, size, seed)
++    if rects is None:
++        return dict(passed=False, reason="no pre-registered regions", boxes=[])
++    images = []
++    hashes = {}
++    for key, path in (("neo", neo), ("cycles", cycles), ("reference", reference)):
++        with Image.open(path) as im:
++            if im.size != tuple(size) or im.mode != "RGB" or im.format != "PNG":
++                raise ValueError("expected full-resolution display RGB PNG")
++            images.append(im.copy())
++        hashes[key] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
++    boxes = []
++    for title, xy in rects:
++        a, b, ref = [np.asarray(im.crop(xy), np.int32) for im in images]
++        n, c = [int(np.square(rgb - ref).sum(dtype=np.int64)) for rgb in (a, b)]
++        boxes.append(dict(title=title, xyxy=xy, neo_sse=n, cycles_sse=c,
++                          neo_rmse=math.sqrt(n / ref.size), cycles_rmse=math.sqrt(c / ref.size),
++                          passed=n <= c))
++    if sheet is not None:
++        x, y, x1, y1 = rects[0][1]
++        w, h = x1 - x, y1 - y
++        result = Image.new("RGB", (3 * (w + 4) - 4, len(rects) * (h + 26)), "#181a20")
++        text = ImageDraw.Draw(result)
++        for i, row in enumerate(boxes):
++            pos = i * (h + 26)
++            labels = [f"Neo {row['neo_rmse']:.4f}", f"Cycles {row['cycles_rmse']:.4f}",
++                      f"Reference    seed {seed}    box {i+1}"]
++            for j, (im, label) in enumerate(zip(images, labels)):
++                text.text((j * (w + 4) + 4, pos + 5), label, fill="white")
++                result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
++        result.save(sheet)
++    return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
++                plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
++
++
++def evaluate(blender, blend, ref, refrow, dest, result):
++    """Called after all pair clocks have stopped. Use this host's linear reference."""
++    controls = refrow["transport"]
++    source, seed = result["source_sha256"], result["seed"]
++    if registered(source, controls["res"], seed) is None:
++        return dict(passed=False, reason="no pre-registered regions", boxes=[])
++    display = dest / "reference-display.png"
++    job = dict(blend=str(blend), controls=controls, version=refrow["version"], out=str(display),
++               sources=[[str(ref / f"256-{r['seed']}.rgb"), r["rgb_sha256"]] for r in refrow["rows"]])
++    cmd = [blender, "-b", "--factory-startup", "-Y", "-t", "6", "--python-exit-code", "1",
++           "-P", Path(__file__).with_name("display_reference.py"), "--", json.dumps([job])]
++    log = dest / "display.log"
++    with log.open("x") as stream:
++        subprocess.run(cmd, stdout=stream, stderr=subprocess.STDOUT, check=True)
++    receipt, = [json.loads(line[8:]) for line in log.read_text().splitlines() if line.startswith("DISPLAY ")]
++    if receipt["linear_sha256"] != result["ref"]:
++        raise ValueError("different reference for linear and detail scores")
++    detail = compare(source, controls["res"], seed, dest / "2.png", dest / f"32-{seed}.png",
++                     display, dest / "details.png")
++    if receipt["png_sha256"] != detail["png_sha256"]["reference"]:
++        raise ValueError("changed display reference")
++    return detail
+diff --git a/bench/integrated/detail_reference.py b/bench/integrated/detail_reference.py
+deleted file mode 100644
+index 47c598b2..00000000
+--- a/bench/integrated/detail_reference.py
++++ /dev/null
+@@ -1,49 +0,0 @@
+-"""Blender entry point for one frozen linear reference and its display receipt."""
+-
+-import hashlib
+-import json
+-import sys
+-from pathlib import Path
+-
+-import bpy
+-import numpy as np
+-
+-
+-def digest(path):
+-    with path.open("rb") as handle:
+-        return hashlib.file_digest(handle, "sha256").hexdigest()
+-
+-
+-def render(manifest, blend, folder, output):
+-    spec = json.loads(manifest.read_text())
+-    ref = spec["reference"]
+-    source = digest(blend)
+-    if source != spec["source_sha256"] or output.suffix != ".png":
+-        raise ValueError("unexpected project or display format")
+-    w, h = spec["width"], spec["height"]
+-    rgb = np.zeros((h, w, 3), np.float64)
+-    for seed in ref["seeds"]:
+-        rgb += np.fromfile(folder / f"{ref['spp']}-{seed}.rgb", "<f4").reshape(h, w, 3)
+-    rgb /= len(ref["seeds"])
+-    linear = hashlib.sha256(rgb).hexdigest()
+-    if linear != ref["linear_mean_sha256"] or not np.isfinite(rgb).all():
+-        raise ValueError("different linear target")
+-    if bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False, use_scripts=False) != {"FINISHED"}:
+-        raise RuntimeError("could not load display settings")
+-    scene = bpy.context.scene
+-    scene.render.dither_intensity = 0
+-    settings = scene.render.image_settings
+-    settings.file_format, settings.color_mode, settings.color_depth = "PNG", "RGB", "8"
+-    target = bpy.data.images.new("Reference", width=w, height=h, alpha=True, float_buffer=True)
+-    target.alpha_mode = "PREMUL"
+-    pixels = np.ones((h, w, 4), dtype="f")
+-    pixels[:, :, :3] = rgb[::-1]
+-    target.pixels.foreach_set(pixels.ravel())
+-    target.update()
+-    target.save_render(str(output), scene=scene)
+-    receipt = {"source_sha256": source, "linear_mean_sha256": linear, "png_sha256": digest(output)}
+-    output.with_suffix(".json").write_text(json.dumps(receipt, indent=2) + "\n")
+-
+-
+-if __name__ == "__main__":
+-    render(*(Path(arg).resolve() for arg in sys.argv[sys.argv.index("--") + 1 :]))
+diff --git a/bench/integrated/detail_regions.json b/bench/integrated/detail_regions.json
+new file mode 100644
+index 00000000..8550c46b
+--- /dev/null
++++ b/bench/integrated/detail_regions.json
+@@ -0,0 +1,275 @@
++{
++  "declared": "2026-12-21T22:45:24.182605+08:00",
++  "origin": "top-left, x and y inclusive, no resampling",
++  "width": 256,
++  "height": 192,
++  "metric": "RGB RMSE in 8-bit display values against Blender view transform of mean linear 256-233 and 256-9941; no offsets, alignment, sharpening or channels omitted",
++  "pass_rule": "Each crop and each seed independently: RMSE(Neo,ref) <= RMSE(Cycles,ref), without rounding; also require original full-image gates and timing.",
++  "timing_seeds": [
++    17431,
++    7927
++  ],
++  "scenes": {
++    "lone-monk": {
++      "source": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
++      "res": [
++        1440,
++        1080
++      ],
++      "boxes": [
++        [
++          "木门和拱柱",
++          600,
++          390
++        ],
++        [
++          "石雕与瓦面",
++          438,
++          208
++        ],
++        [
++          "前景石阶",
++          30,
++          715
++        ]
++      ],
++      "ref_233_png": "347e2a37fe04ae0c69837561ccb7c8db78926fe54619eddb5ca1b77e67a34530",
++      "refs": [
++        "3594ba9d5c13927e93671c9310b10af2f02cfb8798abb9c02d77ddffe5880f9a",
++        "f9cf5270913777ddd6ea4d2c5c427984d880b846bedeab49f09d5dc5956f4561"
++      ]
++    },
++    "barcelona-pavilion": {
++      "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
++      "res": [
++        1920,
++        1080
++      ],
++      "boxes": [
++        [
++          "石材墙面",
++          105,
++          340
++        ],
++        [
++          "玻璃与门框",
++          905,
++          339
++        ],
++        [
++          "水面与睡莲",
++          950,
++          724
++        ]
++      ],
++      "ref_233_png": "6f1d91ae62b215a0da4ba322e88ade711b86e2dc1eada67801e3744a676dd809",
++      "refs": [
++        "85dd7b4cef4851492f1a7c4d11a30ab0c5e31f1cb645a34dd5066d9ad799350b",
++        "2a8dfa62a65b2863404d673a0b6d998f8bd8ae4cd216638b40480b4d7123c239"
++      ]
++    },
++    "racing-car": {
++      "source": "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc",
++      "res": [
++        1963,
++        1080
++      ],
++      "boxes": [
++        [
++          "格栅和灯组",
++          594,
++          460
++        ],
++        [
++          "胎纹和轮辐",
++          1030,
++          620
++        ],
++        [
++          "传动及车身边缘",
++          1250,
++          416
++        ]
++      ],
++      "ref_233_png": "9cc4d2096a7db3e0f61fd7b7fdac8904dabfd403e94f1bbfa8f945c6529436a5",
++      "refs": [
++        "3e755c9b362f8bd50a46adab70a3057a6486da8d627b06c836e8c2d12a1b9ffc",
++        "e2e59d487fe0eb16954fd80be5fe21abc35bd81c6250fb888c78021273df45db"
++      ]
++    },
++    "scanlands": {
++      "source": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
++      "res": [
++        2538,
++        1080
++      ],
++      "boxes": [
++        [
++          "红瓦屋顶",
++          1472,
++          258
++        ],
++        [
++          "城墙与石砌基座",
++          1608,
++          450
++        ],
++        [
++          "崖壁与树冠",
++          606,
++          69
++        ]
++      ],
++      "ref_233_png": "f3e831c8b1329d0c85d038e3a568e7719fb8cd98219f5c256c2c894e1f797111",
++      "refs": [
++        "c0d989a5779ebbe24d77fa81dd106d2919594714e6805d72faecf020db0c84bd",
++        "8e04f7ed0054d990b884f323bfbc4300be198866c51c92d6a26a4ddd3bd7ced7"
++      ]
++    },
++    "perfume_glass": {
++      "source": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
++      "res": [
++        1920,
++        1080
++      ],
++      "boxes": [
++        [
++          "泵头与瓶肩",
++          812,
++          238
++        ],
++        [
++          "瓶身折射边缘",
++          914,
++          548
++        ],
++        [
++          "底座与倒影",
++          742,
++          758
++        ]
++      ],
++      "ref_233_png": "64e1b742d37c659debe944d30f13bb0368c4aa12b69c14e6e6278eba86b51e2d",
++      "refs": [
++        "d45e2909d6156a3ccd721f28894c229699f46fe52eb51ee3bddd3ccfe255ed65",
++        "6a27930af98437f3c8562712fbcdf51798aefd58947f2e546e374e153fe99e20"
++      ]
++    },
++    "phone_dark": {
++      "source": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
++      "res": [
++        1920,
++        1080
++      ],
++      "boxes": [
++        [
++          "镜头与外圈",
++          731,
++          146
++        ],
++        [
++          "侧键与高光边缘",
++          1194,
++          352
++        ],
++        [
++          "圆角与反射",
++          1151,
++          875
++        ]
++      ],
++      "ref_233_png": "b72bee085fe943b0905c34e25582ae21ac8ad012d2eb7b60b1f482df769489c8",
++      "refs": [
++        "02c22a21f3fd6853eb1b2cff013edd57f53f869eb4fdcf656706b81f493de4c2",
++        "1ecda83638d378e826aa0ec554835dd46d95a7bc7970c707c21c0f530196dde0"
++      ]
++    },
++    "speaker_light": {
++      "source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
++      "res": [
++        1920,
++        1080
++      ],
++      "boxes": [
++        [
++          "顶缘与控制条",
++          775,
++          83
++        ],
++        [
++          "织物网面",
++          861,
++          400
++        ],
++        [
++          "底缘与曲面",
++          1041,
++          681
++        ]
++      ],
++      "ref_233_png": "65e3959db6ef5472239be4c5e8e0afe9e20a520b28e3e0961a4a69ed91cc1598",
++      "refs": [
++        "e0ab88a5f35bf1a93910099e46b3b2d7197f38ff1387b7287ebe99c00c4a91e0",
++        "3fc72ed15421ef92382df1d9c44755940860c8c32d421f0e82f8e2896ebd11c1"
++      ]
++    },
++    "classroom": {
++      "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
++      "res": [
++        1920,
++        1080
++      ],
++      "boxes": [
++        [
++          "黑板粉笔字",
++          850,
++          343
++        ],
++        [
++          "窗框与百叶窗",
++          1615,
++          194
++        ],
++        [
++          "桌椅与木纹",
++          440,
++          708
++        ]
++      ],
++      "ref_233_png": "393cd4819836e9bda77463f2e84c9686e0605796e52506310ade8c2075d11cfd",
++      "refs": [
++        "62ef54452f47b3326d7b7580371c40e9afb00bc78efd2f7d72c65ba92c46de83",
++        "e83504a52605c822998cc0625fae78da50e7a88e711250bd7fd212970e7dfb20"
++      ]
++    },
++    "monster": {
++      "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
++      "res": [
++        1080,
++        1080
++      ],
++      "boxes": [
++        [
++          "面罩和织物",
++          435,
++          84
++        ],
++        [
++          "床单褶皱",
++          329,
++          307
++        ],
++        [
++          "眼睛与绒面",
++          239,
++          687
++        ]
++      ],
++      "ref_233_png": "8d6678b677e8993f2571f7c842533758c45598298d491eeb7c2d06738016d7e5",
++      "refs": [
++        "bae1df199f5d8c8d7269c72af3cdbcfd4d35ffa8547a25ba576c30ac9218b64d",
++        "554cb1c2b66c752247878a1174e45bade5e7f5239bd8271271ee17b0bebedfde"
++      ]
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/bench/integrated/display_reference.py b/bench/integrated/display_reference.py
+new file mode 100644
+index 00000000..68cc370f
+--- /dev/null
++++ b/bench/integrated/display_reference.py
+@@ -0,0 +1,61 @@
++"""Generate display references from the paired linear targets in Blender, outside timing."""
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++import numpy as np
++
++
++def convert(job):
++    import bpy
++
++    if bpy.ops.wm.open_mainfile(filepath=job["blend"], load_ui=False, use_scripts=False) != {"FINISHED"}:
++        raise ValueError("project load failed")
++    scene = bpy.context.scene
++    control = job["controls"]
++    view = scene.view_settings
++    if (bpy.app.autoexec_fail or bpy.app.build_hash.decode() != job["version"]
++            or scene.name != control["scene"] or scene.frame_current != control["frame"]
++            or not scene.camera or scene.camera.name != control["camera"]
++            or [view.view_transform, view.look, view.exposure, view.gamma] !=
++            [control[k] for k in ("view", "look", "exposure", "gamma")]):
++        raise ValueError("different reference view settings or Blender")
++    render = scene.render
++    w, h = control["res"]
++    render.resolution_x, render.resolution_y, render.resolution_percentage = w, h, 100
++    render.dither_intensity = 0
++    render.image_settings.file_format = "PNG"
++    render.image_settings.color_mode = "RGB"
++    render.image_settings.color_depth = "8"
++    image = bpy.data.images.new("Linear display target", width=w, height=h, alpha=True, float_buffer=True)
++    image.alpha_mode = "PREMUL"
++    pixels = np.ones((h, w, 4), np.float32)
++    sources = []
++    for path, expected in job["sources"]:
++        data = np.fromfile(path, dtype="<f4").reshape(h, w, 3)
++        if hashlib.sha256(data).hexdigest() != expected or not np.isfinite(data).all():
++            raise ValueError("changed linear reference")
++        sources.append(data.astype(np.float64))
++    a, b = sources
++    if np.array_equal(a, b):
++        raise ValueError("identical reference frames")
++    target = (a + b) * 0.5
++
++    def save(frame, dest):
++        pixels[:, :, :3] = frame[::-1]
++        image.pixels.foreach_set(pixels.ravel())
++        image.update()
++        image.save_render(str(dest), scene=scene)
++
++    dest = Path(job["out"])
++    if job.get("check"):
++        save(a, dest.with_suffix(".check.png"))
++    save(target, dest)
++    return dict(linear_sha256=hashlib.sha256(target).hexdigest(),
++                png_sha256=hashlib.sha256(dest.read_bytes()).hexdigest(), view=view.view_transform)
++
++
++if __name__ == "__main__":
++    for spec in json.loads(sys.argv[-1]):
++        print("DISPLAY", json.dumps(convert(spec)), flush=True)
+diff --git a/bench/integrated/paired_instance.py b/bench/integrated/paired_instance.py
+index 428185af..ad4c69cf 100644
+--- a/bench/integrated/paired_instance.py
++++ b/bench/integrated/paired_instance.py
+@@ -215,6 +215,10 @@ def run(args):
+                   wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
+                   cycles_warm_ms=cy_ms, quality=passes(neo, cy), time=neo_ms <= cy_ms,
+                   passed=passes(neo, cy) and neo_ms <= cy_ms)
++    if uniform:
++        from detail_gate import evaluate
++        result["detail"] = evaluate(args.blender, blend, ref, refrow, dest, result)
++        result["passed"] = result["passed"] and result["detail"]["passed"]
+     (dest / "score.json").write_text(json.dumps(result, indent=2))
+     return result
+ 
+diff --git a/bench/integrated/test_detail_gate.py b/bench/integrated/test_detail_gate.py
+new file mode 100644
+index 00000000..78a042f9
+--- /dev/null
++++ b/bench/integrated/test_detail_gate.py
+@@ -0,0 +1,58 @@
++import json
++import tempfile
++import unittest
++from pathlib import Path
++from unittest.mock import patch
++
++from PIL import Image
++
++import detail_gate as gate
++
++
++class Details(unittest.TestCase):
++    def setUp(self):
++        self.plan = json.loads(gate.REGIONS.read_text())
++        self.entry = next(iter(self.plan["scenes"].values()))
++        self.args = (self.entry["source"], self.entry["res"], 17431)
++
++    def test_fixed_coordinates(self):
++        seen = set()
++        for item in self.plan["scenes"].values():
++            source = item["source"]
++            self.assertNotIn(source, seen)
++            seen.add(source)
++            for seed in (17431, 7927):
++                rects = gate.registered(source, item["res"], seed)
++                self.assertEqual(len(rects), 4)
++                for _, (x, y, right, bottom) in rects:
++                    self.assertEqual((right - x, bottom - y), (256, 192))
++        self.assertEqual(len(seen), 9)
++        with self.assertRaises(ValueError):
++            gate.registered(self.args[0], [100, 100], 7927)
++        with self.assertRaises(ValueError):
++            gate.registered(self.args[0], self.args[1], 233)
++        self.assertIsNone(gate.registered("unknown", self.args[1], 17431))
++        with patch.object(gate, "REGIONS", Path(__file__)), self.assertRaises(ValueError):
++            gate.registered(*self.args)
++
++    def test_one_bad_pixel_fails_even_when_other_boxes_improve(self):
++        with tempfile.TemporaryDirectory() as folder:
++            ref, cy, neo, sheet = [Path(folder) / f"{k}.png" for k in ("ref", "cy", "neo", "sheet")]
++            clean = Image.new("RGB", tuple(self.args[1]))
++            clean.save(ref)
++            first, _, third, _ = gate.registered(*self.args)
++            a, b = clean.copy(), clean.copy()
++            a.putpixel(first[1][:2], (0, 0, 1))
++            b.paste((255, 255, 255), third[1])
++            a.save(neo)
++            b.save(cy)
++            result = gate.compare(*self.args, neo, cy, ref, sheet)
++            self.assertFalse(result["passed"])
++            self.assertEqual(result["boxes"][0]["neo_sse"], 1)
++            self.assertEqual(result["boxes"][2]["cycles_sse"], 255**2 * 256 * 192 * 3)
++            self.assertTrue(gate.compare(*self.args, cy, cy, ref)["passed"])
++            with Image.open(sheet) as board:
++                self.assertEqual(board.getpixel((0, 26)), (0, 0, 1))
++            clean.crop(first[1]).save(neo)
++            with self.assertRaises(ValueError):
++                gate.compare(*self.args, neo, cy, ref)
+diff --git a/bench/integrated/test_window_gate.py b/bench/integrated/test_window_gate.py
+index 183e5158..df3cc930 100644
+--- a/bench/integrated/test_window_gate.py
++++ b/bench/integrated/test_window_gate.py
+@@ -20,6 +20,14 @@ class DetailGate(unittest.TestCase):
+         self.assertFalse(rows["edge"]["passed"])
+         self.assertEqual(rows["edge"]["neo_mae"], 1 / 3)
+ 
++    def test_single_bright_error_can_fail_rmse_alone(self):
++        self.neo[0, 1, 0] = 245
++        self.cycles[0] = 254
++        row = compare(self.spec, self.ref, self.neo, self.cycles)["top"]
++        self.assertLess(row["neo_mae"], row["cycles_mae"])
++        self.assertGreater(row["neo_rmse"], row["cycles_rmse"])
++        self.assertFalse(row["passed"])
++
+     def test_equal_absolute_errors_pass(self):
+         self.ref.fill(127)
+         self.neo.fill(0)
+diff --git a/bench/integrated/window_gate.py b/bench/integrated/window_gate.py
+index 49455602..53898706 100644
+--- a/bench/integrated/window_gate.py
++++ b/bench/integrated/window_gate.py
+@@ -2,6 +2,7 @@
+ 
+ import argparse
+ import json
++import math
+ from pathlib import Path
+ 
+ import numpy as np
+@@ -36,26 +37,27 @@ def compare(spec, target, neo, cycles):
+         ):
+             raise ValueError("duplicate or invalid window")
+         window = np.s_[y : y + h, x : x + w]
+-        reference = target[window].astype(np.int16)
+-        a, b = (int(np.abs(frame[window] - reference).sum(dtype=np.int64)) for frame in (neo, cycles))
++        reference = target[window].astype(np.int32)
++        differences = [frame[window] - reference for frame in (neo, cycles)]
++        a, b = (int(np.abs(delta).sum(dtype=np.int64)) for delta in differences)
++        u, v = (int(np.square(delta).sum(dtype=np.int64)) for delta in differences)
+         count = 3 * w * h
+-        rows[name] = {"neo_mae": a / count, "cycles_mae": b / count, "passed": a <= b}
++        rows[name] = {
++            "neo_mae": a / count,
++            "cycles_mae": b / count,
++            "neo_rmse": math.sqrt(u / count),
++            "cycles_rmse": math.sqrt(v / count),
++            "passed": a <= b and u <= v,
++        }
+     if not rows:
+         raise ValueError("missing windows")
+     return rows
+ 
+ 
+-def evaluate(spec, reference, pairs):
+-    target = image(reference, spec)
++def evaluate(spec, pairs):
+     source = spec["source_sha256"]
+     expected = spec["reference"]["linear_mean_sha256"]
+-    receipt = json.loads(reference.with_suffix(".json").read_text())
+-    if (
+-        receipt["source_sha256"] != source
+-        or receipt["linear_mean_sha256"] != expected
+-        or digest(reference) != receipt["png_sha256"]
+-    ):
+-        raise ValueError("display reference does not match the frozen target")
++    common = None
+     results = {}
+     for path in pairs:
+         score, control, post = (
+@@ -77,11 +79,19 @@ def evaluate(spec, reference, pairs):
+         ):
+             raise ValueError("timed linear frame changed")
+         files = [path / "2.png", path / f"32-{seed}.png"]
++        reference = path / "reference-display.png"
++        hashes = {"neo": digest(files[0]), "cycles": digest(files[1]), "reference": digest(reference)}
++        if score["detail"]["png_sha256"] != hashes:
++            raise ValueError("display frames changed after timing")
++        target = image(reference, spec)
++        if common is not None and not np.array_equal(common, target):
++            raise ValueError("different display targets across seeds")
++        common = target
+         windows = compare(spec, target, *(image(file, spec) for file in files))
+         detail = all(row["passed"] for row in windows.values())
+         results[seed] = {
+             "windows": windows,
+-            "png_sha256": [digest(file) for file in files],
++            "png_sha256": hashes,
+             "detail": detail,
+             "paired": score["passed"],
+             "passed": detail and score["passed"],
+@@ -94,9 +104,8 @@ def evaluate(spec, reference, pairs):
+ if __name__ == "__main__":
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("manifest", type=Path)
+-    parser.add_argument("reference", type=Path)
+     parser.add_argument("pairs", type=Path, nargs="+")
+     args = parser.parse_args()
+-    results = evaluate(json.loads(args.manifest.read_text()), args.reference, args.pairs)
++    results = evaluate(json.loads(args.manifest.read_text()), args.pairs)
+     print(json.dumps(results, indent=2))
+     raise SystemExit(0 if all(row["passed"] for row in results.values()) else 1)
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index fcc1b1fe..c047328e 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -2,7 +2,7 @@
+ // Submissions write a fresh sample of Combined, Emit and AO at every pixel.
+ using SceneAS=instance_acceleration_structure;
+ using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
+-struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
++struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1,firstRow;};
+ // Last lane is a root UV flag for curves, or the linked interior program
+ // offset for triangles with a combined surface/volume boundary.
+ struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootOrVolume;};
+@@ -942,9 +942,20 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+         for(int x=-extent;x<=extent;x++){
+             uint sx=xy.x+uint(x);
+             if(sx>=batch.w)continue;
+-            for(uint lane=0;lane<NB_GROUP;lane++){
++            uint samples_here=NB_GROUP;
++#if NB_ADAPTIVE
++            if(batch.pad0)samples_here=end-batch.sample;
++#endif
++            for(uint lane=0;lane<samples_here;lane++){
+                 uint a=(lane*batch.h+sy)*batch.w+sx;
+ #if NB_ADAPTIVE
++                if(batch.pad0){
++                    // Each pixel reduces its sample groups in original order.
++                    uint slot=budgets[tile_count(batch)+tile_address(xy,batch.w)]+lane/NB_GROUP;
++                    uint cols=batch.w/8u;
++                    uint2 pos=8u*uint2(slot%cols,slot/cols)+(xy&7u);
++                    a=((lane%NB_GROUP)*batch.h+pos.y)*batch.w+pos.x;
++                }
+                 constexpr float weight=1.f;
+ #else
+                 float4 w=float4(weights[a]);
+@@ -985,10 +996,15 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+             }
+         }
+     }
++    bool finalGroup=batch.sample+NB_GROUP==end;
++#if NB_ADAPTIVE
++    // All remaining samples were reduced above for a packed tail.
++    finalGroup=finalGroup || batch.pad0!=0u;
++#endif
+ #if NB_CAMERA_GUIDES
+     // Statistics and film own the same per-pixel sample prefix. This can
+     // end before the last group of the frame.
+-    if(batch.sample+NB_GROUP==end){
++    if(finalGroup){
+         // Divide the population variance by effective sample count minus
+         // one to estimate variance of the mean for unequal filter weights.
+         float total=max(sum.ao.w,1.e-20f);
+@@ -1004,7 +1020,7 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+ #endif
+     // Filter all signals with the same realized normalization. In
+     // particular a constant transparent plate must have constant alpha.
+-    if(batch.sample+NB_GROUP==end){
++    if(finalGroup){
+         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
+         sum.rgb*=factor;
+ #if NB_CAMERA_GUIDES
+@@ -1358,7 +1374,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #if NB_WAVE
+     // Only the camera grid is band-local. Subsequent stages index this
+     // band's queue and recover absolute pixel and lane IDs from each path.
+-    if(!batch.pad1)xy.y+=batch.pad0*NB_GROUP;
++    if(!batch.pad1)xy.y+=batch.firstRow*NB_GROUP;
+ #endif
+     uint work_id=xy.y*batch.w+xy.x;
+     uint lane=xy.y%NB_GROUP;
+@@ -1366,7 +1382,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+     uint index=xy.y*batch.w+xy.x;
+     uint sid=batch.sample+lane;
+ #if NB_ADAPTIVE
+-    if(!batch.pad1 && !needs_camera(xy,batch,budgets))return;
++    if(!batch.pad0 && !batch.pad1 && !needs_camera(xy,batch,budgets))return;
+ #endif
+ #ifdef NB_REPLAY
+     b.variant=batch.pad0;
+@@ -1385,6 +1401,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         index=address-lane*(batch.w*batch.h);
+         xy=uint2(index%batch.w,index/batch.w);
+     }
++#endif
++#if NB_ADAPTIVE
++    // Keep film indices packed across queue boundaries. Only the sampler
++    // and rays need the original sensor coordinates and sample number.
++    if(batch.pad0){
++        uint slot=tile_address(xy,batch.w);
++        if(slot>=batch.pad0)return;
++        uint job=2u*(tile_count(batch)+slot);
++        uint tile=budgets[job],cols=batch.w/8u;
++        xy=8u*uint2(tile%cols,tile/cols)+(xy&7u);
++        sid=budgets[job+1u]+lane;
++    }
+ #endif
+     Frame sum={};
+ #if !NB_FOOTPRINT
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index f9ee63bb..301fc1a6 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1249,7 +1249,7 @@ fn render_inner<'scope>(
+             return Err("adaptive sampling requires finite camera footprints".into());
+         }
+         let map = d
+-            .newBufferWithLength_options(adaptive::tile_count(w, h) * 4, MTLResourceOptions::StorageModeShared)
++            .newBufferWithLength_options(adaptive::tile_count(w, h) * 16, MTLResourceOptions::StorageModeShared)
+             .ok_or("camera tile map")?;
+         let scratch = d
+             .newBufferWithLength_options(
+@@ -1383,6 +1383,7 @@ fn render_inner<'scope>(
+         }
+         let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
+         let mut sample_end = spp;
++        let mut tail = (spp, 0u32);
+         let mut busy = 0.;
+         let mut shadow = 0.;
+         for pass in 0..if profile { 20 } else { spp / group } {
+@@ -1403,7 +1404,11 @@ fn render_inner<'scope>(
+             let mut counts_by_depth = vec![0u32; stages - 1];
+             // Match needs_camera exactly. Do not consult the map until
+             // the pilot fence, including on subsequent resident frames.
+-            let widths = if sparse && sample >= pilot {
++            let slots = if sample == tail.0 { tail.1 } else { 0 };
++            // The packed tail is a dense rectangle of jobs in scratch
++            // storage. Only unpacked groups use the sensor's occupancy.
++            let dispatch_rows = if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 };
++            let widths = if sparse && slots == 0 && sample >= pilot {
+                 let map = &estimate.as_ref().ok_or("missing sample map")?.0;
+                 let budgets = unsafe {
+                     std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+@@ -1415,10 +1420,12 @@ fn render_inner<'scope>(
+             let mut next_row = 0;
+             let mut pending = deferred;
+             let mut bands = 0u32;
+-            while next_row < h || pending {
+-                let phase = usize::from(next_row == h);
++            while next_row < dispatch_rows || pending {
++                let phase = usize::from(next_row == dispatch_rows);
+                 let first_row = if phase == 0 { next_row } else { 0 };
+-                let wanted = scheduler.as_ref().map_or(h, |s| s.next_rows(h - first_row));
++                let wanted = scheduler
++                    .as_ref()
++                    .map_or(dispatch_rows, |s| s.next_rows(dispatch_rows - first_row));
+                 let (height, pixels) = if widths.is_empty() {
+                     let count = wanted.min(rows);
+                     (count, w * count)
+@@ -1434,7 +1441,7 @@ fn render_inner<'scope>(
+                 } else {
+                     pending = false;
+                 }
+-                let last = next_row == h && !pending;
++                let last = next_row == dispatch_rows && !pending;
+                 if let Some((active, ..)) = &continuations {
+                     unsafe {
+                         active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+@@ -1452,14 +1459,29 @@ fn render_inner<'scope>(
+                         Ok(())
+                     };
+                     for stage in 0..if phase == 0 { stages } else { 1 } {
+-                        let offset = if wave { first_row } else { mode };
+-                        let params = [w, h, sample, spp, seed, nlights, offset, stage as u32];
++                        // Replay and adaptive mode are mutually exclusive.
++                        // Band origins are independent of the packed job count.
++                        let params = [
++                            w,
++                            h,
++                            sample,
++                            spp,
++                            seed,
++                            nlights,
++                            mode.max(slots),
++                            stage as u32,
++                            first_row,
++                        ];
+                         if stage > 0 {
+                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                             let e = cb.computeCommandEncoder().ok_or("queue length")?;
+                             e.setComputePipelineState(scan);
+                             unsafe {
+-                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                e.setBytes_length_atIndex(
++                                    NonNull::from(&params).cast(),
++                                    std::mem::size_of_val(&params),
++                                    1,
++                                );
+                                 e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                 e.setBuffer_offset_atIndex(Some(args), 0, 24);
+                             }
+@@ -1473,7 +1495,11 @@ fn render_inner<'scope>(
+                             let e = cb.computeCommandEncoder().ok_or("reorder")?;
+                             e.setComputePipelineState(sort);
+                             unsafe {
+-                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                e.setBytes_length_atIndex(
++                                    NonNull::from(&params).cast(),
++                                    std::mem::size_of_val(&params),
++                                    1,
++                                );
+                                 e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                 e.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+                                 e.setBuffer_offset_atIndex(Some(order), 0, 23);
+@@ -1525,7 +1551,11 @@ fn render_inner<'scope>(
+                             }
+                             enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
+                             enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
+-                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                            enc.setBytes_length_atIndex(
++                                NonNull::from(&params).cast(),
++                                std::mem::size_of_val(&params),
++                                1,
++                            );
+                             for (j, b) in [
+                                 &cam,
+                                 &lamps,
+@@ -1586,13 +1616,17 @@ fn render_inner<'scope>(
+                     // Neighbouring filter footprints can straddle a band edge.
+                     // Reconstruct exactly once from the complete sample group.
+                     if let (true, Some((weights, accumulated, kernel))) = (last, &reconstruction) {
+-                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
++                        let params = [w, h, sample, spp, seed, nlights, slots, 0, 0];
+                         if let Some((map, scratch, estimator, allocate, goal)) = &estimate {
+                             if sample < pilot {
+                                 let enc = cb.computeCommandEncoder().ok_or("estimate")?;
+                                 enc.setComputePipelineState(estimator);
+                                 unsafe {
+-                                    enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                    enc.setBytes_length_atIndex(
++                                        NonNull::from(&params).cast(),
++                                        std::mem::size_of_val(&params),
++                                        1,
++                                    );
+                                     enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                                     enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
+                                 }
+@@ -1614,7 +1648,11 @@ fn render_inner<'scope>(
+                                 let enc = cb.computeCommandEncoder().ok_or("allocate samples")?;
+                                 enc.setComputePipelineState(allocate);
+                                 unsafe {
+-                                    enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                    enc.setBytes_length_atIndex(
++                                        NonNull::from(&params).cast(),
++                                        std::mem::size_of_val(&params),
++                                        1,
++                                    );
+                                     enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
+                                     enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
+                                     enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+@@ -1637,7 +1675,11 @@ fn render_inner<'scope>(
+                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                         enc.setComputePipelineState(kernel);
+                         unsafe {
+-                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                            enc.setBytes_length_atIndex(
++                                NonNull::from(&params).cast(),
++                                std::mem::size_of_val(&params),
++                                1,
++                            );
+                             enc.setBuffer_offset_atIndex(Some(&cam), 0, 2);
+                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+@@ -1735,14 +1777,24 @@ fn render_inner<'scope>(
+             }
+             if sample + group == pilot {
+                 if let Some((map, ..)) = &estimate {
+-                    // The pilot command buffer is complete. From here the GPU
+-                    // only reads the tile map until this frame is handed off.
+-                    let budgets = unsafe {
+-                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
++                    // The pilot command buffer is complete and the next one
++                    // has not started. Fill the lookup area after the budgets.
++                    // Both remain immutable on the GPU for the rest of the frame.
++                    let n = adaptive::tile_count(w, h);
++                    let storage =
++                        unsafe { std::slice::from_raw_parts_mut(map.contents().as_ptr().cast::<u32>(), 4 * n) };
++                    let (peak, mut receipt) = adaptive::summarize(w, h, spp, group, &storage[..n])?;
++                    if !deferred {
++                        tail = adaptive::pack_tail(w, h, group, peak, storage);
++                    }
++                    receipt["packed_slots"] = json!(tail.1);
++                    sample_end = if tail.1 > 0 {
++                        receipt["packed_from"] = json!(tail.0);
++                        tail.0 + group
++                    } else {
++                        peak
+                     };
+-                    let (peak, receipt) = adaptive::summarize(w, h, spp, group, budgets)?;
+                     sample_maps.push(receipt);
+-                    sample_end = peak;
+                 }
+             }
+             if wave && !split && !profile {
+@@ -1807,7 +1859,7 @@ fn render_inner<'scope>(
+             for (offset, buffer) in [(0, Some(slot)), (32, clean_ao.as_ref())] {
+                 let Some(buffer) = buffer else { continue };
+                 let color: Vec<[f32; 3]> = pixels
+-                    .chunks_exact(if extended_film { 64 } else { 48 })
++                    .par_chunks_exact(if extended_film { 64 } else { 48 })
+                     .map(|p| {
+                         std::array::from_fn(|i| {
+                             let start = offset + 4 * i;
+@@ -1842,7 +1894,10 @@ fn render_inner<'scope>(
+                     !noisy_guides,
+                 )
+                 .ok_or("failed to denoise film pass")?;
+-                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
++                if device != "metal"
++                    || rgb.len() != (w * h) as usize
++                    || !rgb.par_iter().all(|v| v.iter().all(|x| x.is_finite()))
++                {
+                     return Err("invalid Metal OIDN output".into());
+                 }
+                 if offset == 0 {
+@@ -2191,7 +2246,10 @@ mod tests {
+             m["node_graph"]["leaves"][0][2][3] = json!(1);
+             m["node_graph"]["ops"].as_array_mut().unwrap().truncate(2);
+             if spatial {
+-                m["node_graph"]["ops"].as_array_mut().unwrap().push(json!(["coord", 0, [], []]));
++                m["node_graph"]["ops"]
++                    .as_array_mut()
++                    .unwrap()
++                    .push(json!(["coord", 0, [], []]));
+                 m["node_graph"]["leaves"][0][2][1] = json!(2);
+             }
+             let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.rs b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+index 0b5d49cd..0722961a 100644
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.rs
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+@@ -47,32 +47,78 @@ pub(super) fn summarize(w: u32, h: u32, cap: u32, group: u32, budgets: &[u32]) -
+     ))
+ }
+ 
++/// Store a sparse tail in the existing full-frame path buffers. Each slot
++/// owns one 8x8 tile and one sample group. Two contiguous lookup tables
++/// translate in both directions without changing any sample identity.
++/// Return the first packed sample and slot count, or an empty tail.
++pub(super) fn pack_tail(w: u32, h: u32, group: u32, peak: u32, map: &mut [u32]) -> (u32, u32) {
++    let n = tile_count(w, h);
++    if w % 8 != 0 || h % 8 != 0 || peak <= pilot(group) + group || map.len() != n * 4 {
++        return (peak, 0);
++    }
++    let (budget, lookup) = map.split_at_mut(n);
++    let (starts, jobs) = lookup.split_at_mut(n);
++    // Locate the earliest complete group whose remaining work fits in n
++    // slots. A fully occupied film benefits from the regular dispatch.
++    let (mut lo, mut hi) = (pilot(group) / group, peak / group - 1);
++    while lo < hi {
++        let mid = lo + (hi - lo) / 2;
++        let work = budget
++            .iter()
++            .map(|&b| u64::from((b / group).saturating_sub(mid)))
++            .sum::<u64>();
++        if work <= n as u64 {
++            hi = mid;
++        } else {
++            lo = mid + 1;
++        }
++    }
++    let first = lo * group;
++    if first + group == peak {
++        return (peak, 0);
++    }
++    let mut slots = 0;
++    for (tile, (&limit, start)) in budget.iter().zip(starts).enumerate() {
++        *start = slots as u32;
++        for sample in (first..limit).step_by(group as usize) {
++            jobs[2 * slots] = tile as u32;
++            jobs[2 * slots + 1] = sample;
++            slots += 1;
++        }
++    }
++    (first, slots as u32)
++}
++
+ /// Blend a bounded part of the measured color back into the guided estimate.
+ /// OIDN has no per-pixel sample-count input. Give dense regions more trust,
+ /// but suppress outliers relative to local signal with one weight for RGB.
+ /// This acts on Combined only. The noisy film, guides and AO are read-only.
+ pub(super) fn retain_detail(width: usize, budgets: &[u32], noisy: &[[f32; 3]], clean: &mut [[f32; 3]]) {
+     let stride = width.div_ceil(8);
+-    for (y, (raw, row)) in noisy.chunks_exact(width).zip(clean.chunks_exact_mut(width)).enumerate() {
+-        let tile_row = &budgets[(y / 8) * stride..];
+-        for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
+-            // Smoothly approach a half blend. The two estimates are correlated,
+-            // so never replace the guided image with a high-sample raw tile.
+-            let confidence = n as f32 / (n as f32 + 32.);
+-            let trust = (confidence * confidence).min(0.5);
+-            for (measured, estimate) in input.iter().zip(output) {
+-                let [r, g, b] = *estimate;
+-                let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
+-                let signal = r * r + g * g + b * b;
+-                let residual = dr * dr + dg * dg + db * db;
+-                if !signal.is_finite() || !residual.is_finite() {
+-                    continue;
++    noisy
++        .par_chunks_exact(width)
++        .zip(clean.par_chunks_exact_mut(width))
++        .enumerate()
++        .for_each(|(y, (raw, row))| {
++            let tile_row = &budgets[(y / 8) * stride..];
++            for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
++                // Smoothly approach a half blend. The two estimates are correlated,
++                // so never replace the guided image with a high-sample raw tile.
++                let confidence = n as f32 / (n as f32 + 32.);
++                let trust = (confidence * confidence).min(0.5);
++                for (measured, estimate) in input.iter().zip(output) {
++                    let [r, g, b] = *estimate;
++                    let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
++                    let signal = r * r + g * g + b * b;
++                    let residual = dr * dr + dg * dg + db * db;
++                    if !signal.is_finite() || !residual.is_finite() {
++                        continue;
++                    }
++                    let weight = trust * signal / (signal + residual + 1.0e-20);
++                    *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
+                 }
+-                let weight = trust * signal / (signal + residual + 1.0e-20);
+-                *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
+             }
+-        }
+-    }
++        });
+ }
+ 
+ #[cfg(test)]
+@@ -96,6 +142,37 @@ mod tests {
+         assert!(edge[1][0] < 1.00001);
+     }
+ 
++    #[test]
++    fn packed_tail_matches_original_tile_and_sample_sequences() {
++        for group in [1, 2, 4] {
++            let mut map = [0; 32];
++            map[..8].copy_from_slice(&[4, 4, 4, 8, 12, 16, 20, 32]);
++            let (start, slots) = pack_tail(32, 16, group, 32, &mut map);
++            assert!(start >= 4 && start + group < 32 && slots <= 8);
++            assert!(
++                map[..8]
++                    .iter()
++                    .map(|&v| v.saturating_sub(start - group) / group)
++                    .sum::<u32>()
++                    > 8
++            );
++            let mut seen = 0;
++            for i in 0..8 {
++                assert_eq!(map[8 + i], seen);
++                for s in (start..map[i]).step_by(group as usize) {
++                    let base = 16 + seen as usize * 2;
++                    assert_eq!(&map[base..base + 2], &[i as u32, s]);
++                    seen += 1;
++                }
++            }
++            assert_eq!(seen, slots);
++        }
++        let mut dense = [48; 32];
++        assert_eq!(pack_tail(32, 16, 4, 48, &mut dense), (48, 0));
++        assert_eq!(pack_tail(31, 16, 4, 48, &mut dense), (48, 0));
++        assert_eq!(pack_tail(32, 16, 4, 8, &mut dense), (8, 0));
++    }
++
+     #[test]
+     fn partial_tiles_are_weighted_by_area() {
+         let (peak, stats) = summarize(10, 9, 32, 4, &[4, 8, 12, 32]).unwrap();
+diff --git a/crates/neoblender-render/src/huge/instanced/guides.rs b/crates/neoblender-render/src/huge/instanced/guides.rs
+index 4d178385..b5d2d6c7 100644
+--- a/crates/neoblender-render/src/huge/instanced/guides.rs
++++ b/crates/neoblender-render/src/huge/instanced/guides.rs
+@@ -1,6 +1,7 @@
+ //! Camera features are private to a denoising request. The compositor's
+ //! raw Emit, AO and Noisy Image streams keep their original layout.
+ use super::Result;
++use rayon::prelude::*;
+ 
+ type Plane = Vec<[f32; 3]>;
+ 
+@@ -21,26 +22,35 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
+     }
+     let mut albedo = vec![[0.; 3]; n];
+     let mut normal = vec![[0.; 3]; n];
+-    for lane in samples.chunks_exact(n) {
+-        for ((a, b), v) in albedo.iter_mut().zip(&mut normal).zip(lane) {
+-            for j in 0..3 {
+-                a[j] += v[j];
+-                b[j] += v[j + 3];
+-            }
+-        }
+-    }
+-    // Keep subpixel coverage in the length of a mixed foreground/background
+-    // normal. Reconstruction and direct lane sums both use spp units.
++    // Complete each disjoint block before touching the next one. Reduce
++    // lanes in the original order and keep fractional normal coverage.
+     let inv = 1. / spp as f32;
+-    for (a, b) in albedo.iter_mut().zip(&mut normal) {
+-        for j in 0..3 {
+-            if !a[j].is_finite() || !b[j].is_finite() {
+-                return Err("non-finite camera guide".into());
++    const BLOCK: usize = 4096;
++    albedo
++        .par_chunks_mut(BLOCK)
++        .zip(normal.par_chunks_mut(BLOCK))
++        .enumerate()
++        .try_for_each(|(block, (albedo, normal))| -> Result<()> {
++            let begin = block * BLOCK;
++            for lane in samples.chunks_exact(n) {
++                for ((a, b), v) in albedo.iter_mut().zip(normal.iter_mut()).zip(&lane[begin..]) {
++                    for j in 0..3 {
++                        a[j] += v[j];
++                        b[j] += v[j + 3];
++                    }
++                }
+             }
+-            a[j] = (a[j] * inv).clamp(0., 1.);
+-            b[j] = (b[j] * inv).clamp(-1., 1.);
+-        }
+-    }
++            for (a, b) in albedo.iter_mut().zip(normal) {
++                for j in 0..3 {
++                    if !a[j].is_finite() || !b[j].is_finite() {
++                        return Err("non-finite camera guide".into());
++                    }
++                    a[j] = (a[j] * inv).clamp(0., 1.);
++                    b[j] = (b[j] * inv).clamp(-1., 1.);
++                }
++            }
++            Ok(())
++        })?;
+     Ok((albedo, normal))
+ }
+ 
+@@ -542,6 +552,19 @@ mod tests {
+         assert_eq!(out[0], raw[0]);
+     }
+ 
++    #[test]
++    fn guide_blocks_do_not_mix_pixels_at_a_partial_boundary() {
++        let n = 4099;
++        let mut lanes = vec![[0.; 6]; n * 2];
++        lanes[4095][1] = 1.;
++        lanes[4096 + n][2] = 1.;
++        lanes[n * 2 - 1][4] = -1.;
++        let (albedo, normal) = fold(&lanes, n, 2).unwrap();
++        assert_eq!(albedo[4095], [0., 0.5, 0.]);
++        assert_eq!(albedo[4096], [0., 0., 0.5]);
++        assert_eq!(normal[n - 1], [0., -0.5, 0.]);
++    }
++
+     #[test]
+     fn camera_lanes_sum_in_order_and_normalize_once() {
+         let mut lanes = [[0.; 6]; 4];

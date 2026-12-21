@@ -1,0 +1,181 @@
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index 6f4e7ee1..e5063be8 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -74,10 +74,20 @@ be measured but cannot pass the uniform gate without pre-registered regions.
+ 
+ The offline check runs after both clocks stop. Blender applies the original
+ view transform once to the mean of the two linear RGB frames. It uses RGB8
+-PNG with zero dither, as for the last timed frames. Each of three fixed
++PNG with zero dither, as for the last timed frames. Each of four fixed
+ 256 by 192 crops compares RGB squared error against this common target.
+-All three must be at most the same-seed Cycles error, independently for
++All four must be at most the same-seed Cycles error, independently for
+ 17431 and 7927. The comparison uses integer sums before converting to RMSE.
+ The output includes `score.json`, `reference-display.png` and an unscaled
+ `details.png` per seed. Coordinates start at the top left. No renderer
+ reads the crop plan or reference frames.
++
++The three manually selected regions are unchanged. One of them contains
++a flat patch. A fourth region per project is fixed in `detail_extra.json`
++before the per-pixel variance experiment. It maximizes the summed RGB
++gradient dot product between the two held-out reference PNGs, considering
++horizontal and vertical adjacent pairs entirely inside the rectangle.
++Search on an eight-pixel raster, exclude all intersections with the three
++existing boxes and resolve ties in row-major order. The coordinates are
++frozen across devices. Earlier measurements of the fourth crop are
++retrospective checks.
+diff --git a/bench/integrated/detail_extra.json b/bench/integrated/detail_extra.json
+new file mode 100644
+index 00000000..a735df39
+--- /dev/null
++++ b/bench/integrated/detail_extra.json
+@@ -0,0 +1,88 @@
++{
++  "declared": "2026-12-21T23:04:15.541201+08:00",
++  "base": "d465a6fa52d802094d5d675d25e2bb3f5fe558b6e3a679ae0fa765744a348ac6",
++  "selection": "Max signed RGB neighbour gradient dot product across the two held-out 256-sample reference PNGs, 8-pixel grid, ties in raster order. Exclude any intersection with existing crops.",
++  "scenes": {
++    "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b": {
++      "box": [
++        "额外高频区",
++        536,
++        584
++      ],
++      "gradient_dot": 55533542,
++      "ref_9941_png": "35ecbb3304511b06fdc0a3465732da313d43d96db5e60ada0dac7544c4fb13c7"
++    },
++    "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a": {
++      "box": [
++        "额外高频区",
++        1448,
++        360
++      ],
++      "gradient_dot": 222269561,
++      "ref_9941_png": "4f405df30d1ec3a0e3fdac3ea2f1616ae0a5c8be38a95c1f88586aaf8d8e8f57"
++    },
++    "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc": {
++      "box": [
++        "额外高频区",
++        760,
++        784
++      ],
++      "gradient_dot": 65914664,
++      "ref_9941_png": "318fdd8cf2c508cb20cce280a222668067a3877d574d229b1e404f2bfce80dd4"
++    },
++    "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6": {
++      "box": [
++        "额外高频区",
++        2104,
++        264
++      ],
++      "gradient_dot": 251548492,
++      "ref_9941_png": "9b8861d95092225db30d9c4df8dbf4043242373959742f3c5078dcb824324bfe"
++    },
++    "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c": {
++      "box": [
++        "额外高频区",
++        656,
++        560
++      ],
++      "gradient_dot": 114153737,
++      "ref_9941_png": "6aabc0fbd97f10cca86a9cd98739b773f00b4b952ab16bdd0fcb13e09417ccaa"
++    },
++    "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc": {
++      "box": [
++        "额外高频区",
++        912,
++        344
++      ],
++      "gradient_dot": 45702724,
++      "ref_9941_png": "04b35a911a712d39ad43c57b075e762c72b234616cec0e8d1f895cc9bbe94f4c"
++    },
++    "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d": {
++      "box": [
++        "额外高频区",
++        1040,
++        128
++      ],
++      "gradient_dot": 18521830,
++      "ref_9941_png": "4442b7d49efecb96a13f6eac9f91ce18bc11475f089e521d778271675da5896b"
++    },
++    "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4": {
++      "box": [
++        "额外高频区",
++        1528,
++        392
++      ],
++      "gradient_dot": 151049273,
++      "ref_9941_png": "26df44974a14b307771c92df1137fb9725e9ecf7d9051ed8c8791ef578000a45"
++    },
++    "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d": {
++      "box": [
++        "额外高频区",
++        696,
++        96
++      ],
++      "gradient_dot": 34690764,
++      "ref_9941_png": "13132146f4014a888666b39da2d2cc556b361baf8d504ec5e905a95e0e488613"
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/bench/integrated/detail_gate.py b/bench/integrated/detail_gate.py
+index d9513b54..8164db62 100644
+--- a/bench/integrated/detail_gate.py
++++ b/bench/integrated/detail_gate.py
+@@ -10,6 +10,8 @@ from PIL import Image, ImageDraw
+ 
+ 
+ REGIONS = Path(__file__).with_name("detail_regions.json")
++EXTRA = Path(__file__).with_name("detail_extra.json")
++EXTRA_SHA256 = "b933f51e74981d6b63e718b0cdef6d9b8556c8d6a6bb719264a9729efb99e666"
+ PLAN_SHA256 = "d465a6fa52d802094d5d675d25e2bb3f5fe558b6e3a679ae0fa765744a348ac6"
+ 
+ 
+@@ -33,6 +35,15 @@ def registered(source, size, seed):
+         rects.append((title, (x, y, x + dx, y + dy)))
+     if len(rects) != 3 or len({xy for _, xy in rects}) != 3:
+         raise ValueError("three distinct detail crops required")
++    data = EXTRA.read_bytes()
++    if hashlib.sha256(data).hexdigest() != EXTRA_SHA256:
++        raise ValueError("supplementary detail plan changed")
++    extra = json.loads(data)
++    title, x, y = extra["scenes"][source]["box"]
++    if (extra["base"] != PLAN_SHA256 or not (0 <= x <= w - dx and 0 <= y <= h - dy)
++            or any(x < r and x + dx > l and y < b and y + dy > t for _, (l, t, r, b) in rects)):
++        raise ValueError("supplementary crop out of bounds or overlapping")
++    rects.append((title, (x, y, x + dx, y + dy)))
+     return rects
+ 
+ 
+@@ -70,7 +81,7 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
+                 result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
+         result.save(sheet)
+     return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
+-                plan_sha256=PLAN_SHA256, seed=seed, source=source)
++                plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
+ 
+ 
+ def evaluate(blender, blend, ref, refrow, dest, result):
+diff --git a/bench/integrated/test_detail_gate.py b/bench/integrated/test_detail_gate.py
+index 220616a7..78a042f9 100644
+--- a/bench/integrated/test_detail_gate.py
++++ b/bench/integrated/test_detail_gate.py
+@@ -23,6 +23,7 @@ class Details(unittest.TestCase):
+             seen.add(source)
+             for seed in (17431, 7927):
+                 rects = gate.registered(source, item["res"], seed)
++                self.assertEqual(len(rects), 4)
+                 for _, (x, y, right, bottom) in rects:
+                     self.assertEqual((right - x, bottom - y), (256, 192))
+         self.assertEqual(len(seen), 9)
+@@ -39,7 +40,7 @@ class Details(unittest.TestCase):
+             ref, cy, neo, sheet = [Path(folder) / f"{k}.png" for k in ("ref", "cy", "neo", "sheet")]
+             clean = Image.new("RGB", tuple(self.args[1]))
+             clean.save(ref)
+-            first, _, third = gate.registered(*self.args)
++            first, _, third, _ = gate.registered(*self.args)
+             a, b = clean.copy(), clean.copy()
+             a.putpixel(first[1][:2], (0, 0, 1))
+             b.paste((255, 255, 255), third[1])

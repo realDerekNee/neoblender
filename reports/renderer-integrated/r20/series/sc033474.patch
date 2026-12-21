@@ -1,0 +1,332 @@
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index 409865b1..c07736fa 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -31,15 +31,16 @@ The uniform policy starts with four samples, rounded up to a whole GPU
+ group and capped by the layer budget. At each source pixel it estimates
+ variance of the square root of mean linear RGB before reconstruction. Each
+ 8 by 8 tile pools these variances and uses the smallest complete group
+-count that targets a standard error of 0.08, up to 32 camera samples.
++count that targets a standard error of 0.17 times the square root of the
++frame's mean pilot intensity, up to 32 camera samples.
+ Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
+ the same camera policy, guide mode and version for every project and seed.
+ 
+-Reconstruction gathers an equal prefix from each contributing source
+-and normalizes at the actual stopping count. Its film scale stays at the
+-layer cap for existing consumers. The per-frame adaptive histogram counts
+-output pixels by their reconstruction sample count. The trace additionally
+-covers source cells at the filter boundary. Both costs are timed.
++Draw each destination's samples directly from the project filter's
++inverse CDF. The color, guides and requested passes share an independent
++sample prefix for each destination. Normalize at the actual stopping
++count and keep the layer cap as the film scale for existing consumers.
++The adaptive receipt includes the filter method and a pixel histogram.
+ 
+ Verify the full set of layer traces with
+ `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.
+diff --git a/bench/integrated/release_policy.py b/bench/integrated/release_policy.py
+index b107faac..5891de4e 100644
+--- a/bench/integrated/release_policy.py
++++ b/bench/integrated/release_policy.py
+@@ -84,8 +84,8 @@ def input_passes(tree):
+     return channels
+ 
+ 
+-# Standard error on sqrt of scene-linear intensity, measured before filtering.
+-NOISE_TARGET = 0.08
++# Relative standard error on sqrt of scene-linear intensity, measured before filtering.
++NOISE_TARGET = 0.17
+ CAMERA_CAP = 32
+ 
+ 
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index ba42d937..51b8f4c9 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -887,8 +887,11 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+         normal=float3(prior.normal);
+     }
+ #endif
+-    // Deterministic gather on raw independent samples, including all AOVs.
+-#if NB_FILTER_GAUSS
++    // With independent inverse-CDF draws the camera filter is already
++    // in the sampling density. All AOVs and guides use the same prefix.
++#if NB_ADAPTIVE
++    constexpr int extent=0;
++#elif NB_FILTER_GAUSS
+     constexpr int extent=2;
+     float width=cam[7].w;
+     float k=-8.f/(width*width);
+@@ -903,6 +906,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+             if(sx>=batch.w)continue;
+             for(uint lane=0;lane<NB_GROUP;lane++){
+                 uint a=(lane*batch.h+sy)*batch.w+sx;
++#if NB_ADAPTIVE
++                constexpr float weight=1.f;
++#else
+                 float4 w=float4(weights[a]);
+ #if NB_FILTER_GAUSS
+                 float2 offset=float2(x,y)+w.xy;
+@@ -912,6 +918,7 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+                 float wx=x<0?w.y:(x>0?w.x:1.f-w.x-w.y);
+                 float wy=y<0?w.w:(y>0?w.z:1.f-w.z-w.w);
+                 float weight=wx*wy;
++#endif
+ #endif
+                 sum.ao.w+=weight;
+                 Frame path=paths[a];
+@@ -1363,7 +1370,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         seed=hash_u32(pixel^hash_u32(sid+1u));
+         float4 cameraSample=next4(stream,net);
+         float2 jitter=cameraSample.xy;
+-#if NB_FOOTPRINT
++#if NB_FOOTPRINT && !NB_ADAPTIVE
+         device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
+         float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
+         float4 fy=camera_cell(cdf,jitter.y,cell.y,batch.h);
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index a4faf4f8..6a37deaf 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -910,7 +910,11 @@ fn render_inner<'scope>(
+         .flatten()
+         .copied()
+         .collect();
+-    let filter = if reconstruct && spec.pixel_filter == footprint::Filter::Gaussian {
++    // Independent inverse-CDF camera samples allow each tile to stop
++    // without tracing a halo or correlating the inputs to the denoiser.
++    let filter = if noise_target.is_some() {
++        buf_with(d, &spec.pixel_filter.inverse())
++    } else if reconstruct && spec.pixel_filter == footprint::Filter::Gaussian {
+         buf_with(d, &footprint::gaussian(radius))
+     } else if reconstruct {
+         buf_with(d, &footprint::table(radius))
+@@ -1183,17 +1187,28 @@ fn render_inner<'scope>(
+             .ok_or("camera tile map")?;
+         let scratch = d
+             .newBufferWithLength_options(
+-                if group < pilot { (w * h) as usize * 8 } else { 8 },
++                (adaptive::tile_count(w, h) + if group < pilot { (w * h) as usize } else { 0 }) * 8,
+                 MTLResourceOptions::StorageModePrivate,
+             )
+             .ok_or("camera moments")?;
+-        Some((map, scratch, pipe("estimate_instanced")?, goal))
++        Some((
++            map,
++            scratch,
++            pipe("estimate_instanced")?,
++            pipe("allocate_instanced")?,
++            goal,
++        ))
+     } else {
+         None
+     };
+     let reconstruction = if reconstruct {
++        let weight_bytes = if estimate.is_some() {
++            8
++        } else {
++            (w * h * group) as usize * 8
++        };
+         let weights = d
+-            .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
++            .newBufferWithLength_options(weight_bytes, MTLResourceOptions::StorageModePrivate)
+             .ok_or("filter weights")?;
+         let accumulated = if let Some(frames) = &mapped {
+             frames[0].clone()
+@@ -1465,16 +1480,14 @@ fn render_inner<'scope>(
+                         (phase == usize::from(deferred), &reconstruction)
+                     {
+                         let params = [w, h, sample, spp, seed, nlights, 0, 0];
+-                        if let Some((map, scratch, estimator, goal)) = &estimate {
++                        if let Some((map, scratch, estimator, allocate, goal)) = &estimate {
+                             if sample < pilot {
+                                 let enc = cb.computeCommandEncoder().ok_or("estimate")?;
+                                 enc.setComputePipelineState(estimator);
+                                 unsafe {
+                                     enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+-                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
+                                     enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                                     enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
+-                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+                                 }
+                                 enc.dispatchThreadgroups_threadsPerThreadgroup(
+                                     MTLSize {
+@@ -1490,6 +1503,29 @@ fn render_inner<'scope>(
+                                 );
+                                 enc.endEncoding();
+                             }
++                            if sample + group == pilot {
++                                let enc = cb.computeCommandEncoder().ok_or("allocate samples")?;
++                                enc.setComputePipelineState(allocate);
++                                unsafe {
++                                    enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
++                                    enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
++                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
++                                }
++                                enc.dispatchThreadgroups_threadsPerThreadgroup(
++                                    MTLSize {
++                                        width: 1,
++                                        height: 1,
++                                        depth: 1,
++                                    },
++                                    MTLSize {
++                                        width: 256,
++                                        height: 1,
++                                        depth: 1,
++                                    },
++                                );
++                                enc.endEncoding();
++                            }
+                         }
+                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                         enc.setComputePipelineState(kernel);
+@@ -1710,7 +1746,7 @@ fn render_inner<'scope>(
+     } else {
+         Value::Null
+     };
+-    let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
++    let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct && estimate.is_none(),"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+     report["film_ao"] = json!(ao_pass);
+     if clean.is_some() {
+         report["denoise_ao"] = json!(clean_ao.is_some());
+@@ -1721,7 +1757,8 @@ fn render_inner<'scope>(
+         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+     }
+     if let Some(goal) = noise_target {
+-        report["adaptive"] = json!({"target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
++        report["adaptive"] =
++            json!({"filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+     }
+     report["pixel_filter"] = json!(spec.pixel_filter);
+     report["environment"] = json!(spec.environment);
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.metal b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+index 2eec2c44..f35f10bc 100644
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.metal
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+@@ -7,54 +7,65 @@ inline uint tile_address(uint2 xy, uint width){
+     return (xy.y/8u)*((width+7u)/8u)+xy.x/8u;
+ }
+ 
++// The first entries of scratch hold per-tile variance and radiant energy.
++// Smaller lane groups need additional storage for the incomplete pilot.
++inline uint tile_count(constant Batch &batch){
++    return ((batch.w+7u)/8u)*((batch.h+7u)/8u);
++}
+ kernel void estimate_instanced(constant Batch &batch [[buffer(1)]],
+-        constant float &target [[buffer(2)]], device const Frame *paths [[buffer(13)]],
+-        device float2 *moments [[buffer(14)]], device uint *budgets [[buffer(25)]],
++        device const Frame *paths [[buffer(13)]], device float2 *scratch [[buffer(14)]],
+         uint2 xy [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]]){
+     uint i=xy.y*batch.w+xy.x;
++    uint n=min(pilot_count,batch.spp);
+     float2 sums=0.f;
+     if(xy.x<batch.w && xy.y<batch.h){
+-        if(batch.sample) sums=moments[i];
++        uint j=tile_count(batch)+i;
++        if(batch.sample)sums=scratch[j];
+         for(uint lane=0;lane<NB_GROUP;lane++){
+             float3 rgb=paths[i+lane*batch.w*batch.h].rgb.xyz;
+-            float l=sqrt(max(0.f,avg3(rgb)));
+-            sums+=float2(l,l*l);
++            float l=max(0.f,avg3(rgb));
++            sums+=float2(sqrt(l),l);
+         }
+-        if(batch.sample+NB_GROUP<min(pilot_count,batch.spp)) moments[i]=sums;
+-    }
+-    if(batch.sample+NB_GROUP<min(pilot_count,batch.spp))return;
+-    if(batch.spp<=pilot_count){
+-        if(!tid)budgets[tile_address(xy,batch.w)]=batch.spp;
+-        return;
++        if(batch.sample+NB_GROUP<n)scratch[j]=sums;
+     }
+-    threadgroup float variance[64];
+-    variance[tid]=max(0.f,sums.y-sums.x*sums.x/float(pilot_count))/float(pilot_count-1u);
++    if(batch.sample+NB_GROUP<n)return;
++    threadgroup float2 aggregate[64];
++    float variance=max(0.f,sums.y-sums.x*sums.x/float(n))/max(1.f,float(n)-1.f);
++    aggregate[tid]=float2(variance,sums.y/float(n));
+     for(uint stride=32u;stride;stride>>=1u){
+         threadgroup_barrier(mem_flags::mem_threadgroup);
+-        if(tid<stride)variance[tid]+=variance[tid+stride];
++        if(tid<stride)aggregate[tid]+=aggregate[tid+stride];
+     }
+     if(tid==0u){
+         uint area=min(8u,batch.w-xy.x)*min(8u,batch.h-xy.y);
+-        // Estimated standard error of the mean = sigma / sqrt(n).
+-        float wanted=variance[0]/(float(area)*target*target);
+-        uint groups=uint(ceil(min(wanted,float(batch.spp))/float(NB_GROUP)));
+-        budgets[tile_address(xy,batch.w)]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
++        scratch[tile_address(xy,batch.w)]=aggregate[0]/float2(float(area),1.f);
++    }
++}
++
++// The camera target is relative to the pilot's mean radiance. Scaling a
++// scene's lighting uniformly should not change its sampling effort.
++kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant float &target [[buffer(2)]],
++        device const float2 *stats [[buffer(14)]],device uint *budgets [[buffer(25)]],
++        uint tid [[thread_index_in_threadgroup]]){
++    threadgroup float totals[256];
++    float energy=0.f;
++    uint count=tile_count(batch);
++    for(uint i=tid;i<count;i+=256u)energy+=stats[i].y;
++    totals[tid]=energy;
++    for(uint stride=128u;stride;stride>>=1u){
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        if(tid<stride)totals[tid]+=totals[tid+stride];
++    }
++    threadgroup_barrier(mem_flags::mem_threadgroup);
++    float mean=totals[0]/float(batch.w*batch.h);
++    float denominator=max(mean*target*target,1.e-20f);
++    for(uint i=tid;i<count;i+=256u){
++        float wanted=min(stats[i].x/denominator,float(batch.spp));
++        uint groups=uint(ceil(wanted/float(NB_GROUP)));
++        budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
+     }
+ }
+ 
+-// Each destination owns a complete, equally weighted prefix. A source
+-// cell remains active for as long as any filter footprint can still use it.
+-// This also prevents loading stale samples from lanes that have stopped.
+ inline bool needs_camera(uint2 xy,constant Batch &batch,device const uint *budgets){
+-    if(batch.sample<min(pilot_count,batch.spp))return true;
+-    uint tile=tile_address(xy,batch.w);
+-    if(batch.sample<budgets[tile])return true;
+-    constexpr uint r=NB_FILTER_GAUSS?2u:1u;
+-    uint2 lo=max(xy,uint2(r))-r;
+-    uint2 hi=min(xy+r,uint2(batch.w,batch.h)-1u);
+-    uint2 a=lo/8u,b=hi/8u;
+-    if(all(a==b))return false;
+-    uint stride=(batch.w+7u)/8u;
+-    return batch.sample<max(max(budgets[a.y*stride+a.x],budgets[a.y*stride+b.x]),
+-                            max(budgets[b.y*stride+a.x],budgets[b.y*stride+b.x]));
++    return batch.sample<min(pilot_count,batch.spp)||batch.sample<budgets[tile_address(xy,batch.w)];
+ }
+diff --git a/crates/neoblender-render/src/huge/instanced/pipeline.rs b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+index ee801cd9..2e69b2ee 100644
+--- a/crates/neoblender-render/src/huge/instanced/pipeline.rs
++++ b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+@@ -119,9 +119,10 @@ impl Generator<'_> {
+         // four standard deviations and we retain the full six-sigma tail.
+         let gaussian = pixel_filter == footprint::Filter::Gaussian;
+         let reconstruct = !profile
+-            && (0.5..=1.5).contains(&radius)
+-            && ((gaussian && w >= 5 && h >= 5)
+-                || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2));
++            && (adaptive
++                || ((0.5..=1.5).contains(&radius)
++                    && ((gaussian && w >= 5 && h >= 5)
++                        || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2))));
+         let adaptive = adaptive && reconstruct;
+         let debug = if adaptive {
+             format!("{debug}#define NB_ADAPTIVE 1\n")
+@@ -204,7 +205,7 @@ impl Generator<'_> {
+         }
+         if reconstruct {
+             if adaptive {
+-                entries.push("estimate_instanced");
++                entries.extend(["estimate_instanced", "allocate_instanced"]);
+             }
+             entries.push("reconstruct_instanced");
+         }

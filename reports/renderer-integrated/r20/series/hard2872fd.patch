@@ -1,0 +1,498 @@
+diff --git a/bench/integrated/DETAIL_WINDOWS.md b/bench/integrated/DETAIL_WINDOWS.md
+index 8af93d1d..995de518 100644
+--- a/bench/integrated/DETAIL_WINDOWS.md
++++ b/bench/integrated/DETAIL_WINDOWS.md
+@@ -24,3 +24,22 @@ product. Report amplitude relative to 100%, along with the baseline and
+ the controls. Inspect full-size and 200% comparisons for blur, false edges,
+ bright outliers and noise. No additional numerical pass threshold is
+ implied by that diagnostic.
++
++## Reproduce the gate
++
++Use the same Blender build as the pair. Run the Blender reference step
++under the GPU queue. Set `manifest` to the precommitted JSON, `blend` to
++the project and `work` to the directory used for both uniform pairs.
++
++```sh
++cd bench/integrated
++blender -b --factory-startup -Y --python-exit-code 1 -P detail_reference.py -- \
++    "$manifest" "$blend" "$work/reference" "$work/mean.png"
++python3 detail_gate.py "$manifest" "$work/mean.png" "$work"/pair-*-uniform
++```
++
++The second command needs NumPy and Pillow. It verifies the source and
++linear reference identities, the paired controls and the linear checksums.
++Keep the original display PNGs with the pair. The gate records their hashes
++and reports `detail` separately from `paired`. A successful exit requires
++both on every seed. The structure diagnostic is separate from this test.
+diff --git a/bench/integrated/detail_gate.py b/bench/integrated/detail_gate.py
+new file mode 100644
+index 00000000..49455602
+--- /dev/null
++++ b/bench/integrated/detail_gate.py
+@@ -0,0 +1,102 @@
++"""Check fixed, native-resolution windows on both timed display frames."""
++
++import argparse
++import json
++from pathlib import Path
++
++import numpy as np
++from paired_instance import check_pair, digest
++from PIL import Image
++
++
++def image(path, spec):
++    with Image.open(path) as pic:
++        if (
++            pic.format != "PNG"
++            or pic.size != (spec["width"], spec["height"])
++            or pic.mode not in ("RGB", "RGBA")
++        ):
++            raise ValueError(f"expected native RGB PNG: {path}")
++        return np.asarray(pic.convert("RGB"))
++
++
++def compare(spec, target, neo, cycles):
++    shape = (spec["height"], spec["width"], 3)
++    if any(a.shape != shape or a.dtype != np.uint8 for a in (target, neo, cycles)):
++        raise ValueError("expected native display RGB8")
++    rows = {}
++    for name, x, y, w, h in spec["windows"]:
++        if (
++            not name
++            or name in rows
++            or min(x, y) < 0
++            or min(w, h) <= 0
++            or x + w > shape[1]
++            or y + h > shape[0]
++        ):
++            raise ValueError("duplicate or invalid window")
++        window = np.s_[y : y + h, x : x + w]
++        reference = target[window].astype(np.int16)
++        a, b = (int(np.abs(frame[window] - reference).sum(dtype=np.int64)) for frame in (neo, cycles))
++        count = 3 * w * h
++        rows[name] = {"neo_mae": a / count, "cycles_mae": b / count, "passed": a <= b}
++    if not rows:
++        raise ValueError("missing windows")
++    return rows
++
++
++def evaluate(spec, reference, pairs):
++    target = image(reference, spec)
++    source = spec["source_sha256"]
++    expected = spec["reference"]["linear_mean_sha256"]
++    receipt = json.loads(reference.with_suffix(".json").read_text())
++    if (
++        receipt["source_sha256"] != source
++        or receipt["linear_mean_sha256"] != expected
++        or digest(reference) != receipt["png_sha256"]
++    ):
++        raise ValueError("display reference does not match the frozen target")
++    results = {}
++    for path in pairs:
++        score, control, post = (
++            json.loads((path / name).read_text()) for name in ("score.json", "cycles.json", "post.json")
++        )
++        seed = score["seed"]
++        if seed in results or seed not in spec["seeds"]:
++            raise ValueError("duplicate or unexpected seed")
++        if (
++            any(row["source_sha256"] != source for row in (score, control, post))
++            or score["ref"] != expected
++            or not score["uniform"]
++        ):
++            raise ValueError("different scene, reference or camera policy")
++        check_pair(control, post, score["cap"], seed, denoise=True, guides=True, uniform=True)
++        if (
++            digest(path / "2.rgb") != post["rows"][-1]["sha"]
++            or digest(path / f"32-{seed}.rgb") != control["rows"][-1]["rgb_sha256"]
++        ):
++            raise ValueError("timed linear frame changed")
++        files = [path / "2.png", path / f"32-{seed}.png"]
++        windows = compare(spec, target, *(image(file, spec) for file in files))
++        detail = all(row["passed"] for row in windows.values())
++        results[seed] = {
++            "windows": windows,
++            "png_sha256": [digest(file) for file in files],
++            "detail": detail,
++            "paired": score["passed"],
++            "passed": detail and score["passed"],
++        }
++    if not results or set(results) != set(spec["seeds"]):
++        raise ValueError("incomplete seed coverage")
++    return results
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("manifest", type=Path)
++    parser.add_argument("reference", type=Path)
++    parser.add_argument("pairs", type=Path, nargs="+")
++    args = parser.parse_args()
++    results = evaluate(json.loads(args.manifest.read_text()), args.reference, args.pairs)
++    print(json.dumps(results, indent=2))
++    raise SystemExit(0 if all(row["passed"] for row in results.values()) else 1)
+diff --git a/bench/integrated/detail_reference.py b/bench/integrated/detail_reference.py
+new file mode 100644
+index 00000000..47c598b2
+--- /dev/null
++++ b/bench/integrated/detail_reference.py
+@@ -0,0 +1,49 @@
++"""Blender entry point for one frozen linear reference and its display receipt."""
++
++import hashlib
++import json
++import sys
++from pathlib import Path
++
++import bpy
++import numpy as np
++
++
++def digest(path):
++    with path.open("rb") as handle:
++        return hashlib.file_digest(handle, "sha256").hexdigest()
++
++
++def render(manifest, blend, folder, output):
++    spec = json.loads(manifest.read_text())
++    ref = spec["reference"]
++    source = digest(blend)
++    if source != spec["source_sha256"] or output.suffix != ".png":
++        raise ValueError("unexpected project or display format")
++    w, h = spec["width"], spec["height"]
++    rgb = np.zeros((h, w, 3), np.float64)
++    for seed in ref["seeds"]:
++        rgb += np.fromfile(folder / f"{ref['spp']}-{seed}.rgb", "<f4").reshape(h, w, 3)
++    rgb /= len(ref["seeds"])
++    linear = hashlib.sha256(rgb).hexdigest()
++    if linear != ref["linear_mean_sha256"] or not np.isfinite(rgb).all():
++        raise ValueError("different linear target")
++    if bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False, use_scripts=False) != {"FINISHED"}:
++        raise RuntimeError("could not load display settings")
++    scene = bpy.context.scene
++    scene.render.dither_intensity = 0
++    settings = scene.render.image_settings
++    settings.file_format, settings.color_mode, settings.color_depth = "PNG", "RGB", "8"
++    target = bpy.data.images.new("Reference", width=w, height=h, alpha=True, float_buffer=True)
++    target.alpha_mode = "PREMUL"
++    pixels = np.ones((h, w, 4), dtype="f")
++    pixels[:, :, :3] = rgb[::-1]
++    target.pixels.foreach_set(pixels.ravel())
++    target.update()
++    target.save_render(str(output), scene=scene)
++    receipt = {"source_sha256": source, "linear_mean_sha256": linear, "png_sha256": digest(output)}
++    output.with_suffix(".json").write_text(json.dumps(receipt, indent=2) + "\n")
++
++
++if __name__ == "__main__":
++    render(*(Path(arg).resolve() for arg in sys.argv[sys.argv.index("--") + 1 :]))
+diff --git a/bench/integrated/test_detail_gate.py b/bench/integrated/test_detail_gate.py
+new file mode 100644
+index 00000000..a98b62f2
+--- /dev/null
++++ b/bench/integrated/test_detail_gate.py
+@@ -0,0 +1,40 @@
++import unittest
++
++import numpy as np
++from detail_gate import compare
++
++
++class DetailGate(unittest.TestCase):
++    def setUp(self):
++        self.spec = {"width": 4, "height": 2, "windows": [["top", 0, 0, 4, 1], ["edge", 3, 1, 1, 1]]}
++        self.ref = np.full((2, 4, 3), 255, np.uint8)
++        self.neo = self.ref.copy()
++        self.cycles = self.ref.copy()
++
++    def test_rejects_one_window_despite_lower_global_error(self):
++        self.neo[1, 3, 0] = 254
++        self.cycles[0] = 0
++        rows = compare(self.spec, self.ref, self.neo, self.cycles)
++        self.assertTrue(rows["top"]["passed"])
++        self.assertEqual(rows["top"]["cycles_mae"], 255)
++        self.assertFalse(rows["edge"]["passed"])
++        self.assertEqual(rows["edge"]["neo_mae"], 1 / 3)
++
++    def test_equal_absolute_errors_pass(self):
++        self.ref.fill(127)
++        self.neo.fill(0)
++        self.cycles.fill(254)
++        self.assertTrue(
++            all(v["passed"] for v in compare(self.spec, self.ref, self.neo, self.cycles).values())
++        )
++
++    def test_no_clipped_empty_or_duplicate_windows(self):
++        box = self.spec["windows"][0]
++        for windows in ([], [box, box], [["a", 0, 0, 0, 1]], [["a", -1, 0, 1, 1]], [["a", 3, 1, 2, 1]]):
++            with self.subTest(windows=windows), self.assertRaises(ValueError):
++                compare(dict(self.spec, windows=windows), self.ref, self.neo, self.cycles)
++
++    def test_missing_or_non_display_pixels_fail(self):
++        for frame in (self.neo[:, :-1], self.neo.astype(float), np.full_like(self.neo, np.nan, dtype=float)):
++            with self.assertRaises(ValueError):
++                compare(self.spec, self.ref, frame, self.cycles)
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index bf609a82..fd951854 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -859,6 +859,9 @@ struct CameraFeatures { packed_float3 albedo, normal; };
+ // path.ao.w is private scratch, not a public AO channel or filter weight.
+ // Only those paths need to identify coherent first-surface illumination.
+ #define NB_TRACK_PRIMARY (NB_CAMERA_GUIDES && NB_FOOTPRINT && NB_WAVE && NB_SCATTERING)
++// Non-extended adaptive films can reuse emit.w for the guide coverage
++// of each ray. Reconstruction restores the public weight to batch.spp.
++#define NB_GUIDE_COVERAGE (NB_TRACK_PRIMARY && NB_ADAPTIVE && !NB_CAMERA_PASSES)
+ static_assert(sizeof(CameraFeatures)==24,"camera guide stride");
+ #endif
+ #if NB_FOOTPRINT
+@@ -999,8 +1002,17 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
+         sum.rgb*=factor;
+ #if NB_CAMERA_GUIDES
+-        albedo*=factor;
+-        normal*=factor;
++#if NB_GUIDE_COVERAGE
++        // A null crossing contributes the front opacity, then surviving
++        // camera paths contribute the layers behind it. Their realized
++        // weight need not equal the number of paths. Keep misses in the
++        // denominator so silhouettes retain fractional coverage.
++        float guide_factor=sum.emit.w>0.f?float(batch.spp)/sum.emit.w:factor;
++#else
++        float guide_factor=factor;
++#endif
++        albedo*=guide_factor;
++        normal*=guide_factor;
+ #endif
+         sum.emit.xyz*=factor;
+         sum.ao.xyz*=factor;
+@@ -1467,6 +1479,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+ #if NB_TRACK_PRIMARY
+     float primary=stage?film[guideIndex].ao.w:0.f;
++#if NB_GUIDE_COVERAGE
++    float coverage=stage?film[guideIndex].emit.w:0.f;
++#endif
+ #endif
+     float4 regs[NB_PROJECT_REGS];
+     for(uint step=first;step<96u;++step){
+@@ -1515,6 +1530,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         // Write once before the first queue hop. Later stages recover
+         // this lane by absolute address, independently of queue order.
+         if(!stage)film[guideIndex].ao.w=primary;
++#if NB_GUIDE_COVERAGE
++        if(!stage)film[guideIndex].emit.w=coverage;
++#endif
+ #endif
+         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
+             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
+@@ -1548,6 +1566,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+ #if NB_CAMERA_PASSES
+             if(camera)sum.skyMist.xyz+=background;
++#elif NB_GUIDE_COVERAGE
++            if(camera)coverage+=saturate(avg3(tp));
+ #endif
+             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
+             else L+=clipped(background,hitLimit);
+@@ -1671,6 +1691,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+             current.albedo=packed_float3(float3(current.albedo)+saturate(tp*alb));
+             current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
+             features[guideIndex]=current;
++#if NB_GUIDE_COVERAGE
++            coverage+=saturate(avg3(tp*opacity));
++#endif
+ #endif
+ #if NB_FILM_AO
+             if(any(opacity>0.f)){
+@@ -1700,7 +1723,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         L+=clipped(tp*cl.emission,hitLimit);
+         if(mesh.flags&1u){
+             float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
+-            if(random_f(seed)<prob){
++            // Advance the regular stream even when replacing the camera
++            // draw. Each null layer gets its own progressive dimension.
++            float decision=random_f(seed);
++#if NB_ADAPTIVE && NB_SCATTERING
++            if(camera){
++                Sampler pass=stream;
++                pass.pixel_seed^=0x168cb1c5u;
++                pass.group=info.transparent;
++                decision=next1(pass);
++            }
++#endif
++            if(decision<prob){
+                 if(++info.transparent>uint(cam[7].x))break;
+                 tp*=tr.xyz/prob;
+                 medium=across;glow=acrossGlow;
+@@ -1926,7 +1960,16 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         bool directMedium=cam[7].y==0.f;
+         if(info.depth.x<=3u && (directMedium || (info.depth.x>=2u && cam[8].y==0.f))){
+             float chance=directMedium?clamp(maxc(tp)/rouletteScale,.125f,1.f):clamp(2.f*maxc(tp),.25f,1.f);
++#if NB_ADAPTIVE
++            // Separate from the later roulette at the next hit, and
++            // independent of the light, direction and camera sequences.
++            Sampler early=stream;
++            early.pixel_seed^=0xd7318a5bu;
++            early.group=info.depth.x;
++            if(next1(early)>=chance)break;
++#else
+             if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
++#endif
+             tp/=chance;
+             if(directMedium)rouletteScale/=chance;
+         }
+@@ -1943,6 +1986,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+     sum.ao+=float4(ao,1);
+ #if NB_TRACK_PRIMARY
+     sum.ao.w=info.depth.x==0u?avg3(L):primary;
++#if NB_GUIDE_COVERAGE
++    sum.emit.w=coverage;
++#endif
+ #endif
+ #if NB_DEFER
+     sum.ao.w=float(queued);
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index e42b6dd5..76c785ce 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1815,7 +1815,10 @@ fn render_inner<'scope>(
+                 if offset == 0 {
+                     if let Some(stats) = stats {
+                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
+-                        if !primary_match {
++                        if primary_match {
++                            let aux = aux.as_ref().ok_or("missing camera guides")?;
++                            guides::restore_contrast(w as usize, &color, &mut rgb, stats, aux);
++                        } else {
+                             guides::reduce_residual(w as usize, &mut rgb, stats);
+                         }
+                     }
+@@ -1899,6 +1902,7 @@ fn render_inner<'scope>(
+             report["variance_filter"] = json!(path_stats.is_some() && !primary_match);
+             report["scattered_filter"] = json!(shared_scatter);
+             report["primary_match"] = json!(primary_match);
++            report["guide_contrast"] = json!(primary_match);
+         }
+     }
+     if let Some(goal) = noise_target {
+diff --git a/crates/neoblender-render/src/huge/instanced/guides.rs b/crates/neoblender-render/src/huge/instanced/guides.rs
+index c46e76ad..4d178385 100644
+--- a/crates/neoblender-render/src/huge/instanced/guides.rs
++++ b/crates/neoblender-render/src/huge/instanced/guides.rs
+@@ -44,6 +44,63 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
+     Ok((albedo, normal))
+ }
+ 
++/// Restore a measured edge where the color network lost local contrast.
++/// A single gain preserves chromaticity. Work from an immutable snapshot
++/// so that neither scan direction nor neighboring corrections feed back.
++pub(super) fn restore_contrast(
++    width: usize,
++    raw: &[[f32; 3]],
++    clean: &mut [[f32; 3]],
++    stats: &[PathStats],
++    guides: &(Plane, Plane),
++) {
++    let (albedo, normal) = guides;
++    if width < 3 || clean.len() / width < 3 {
++        return;
++    }
++    let energy = |[r, g, b]: [f32; 3]| (r + g + b).max(0.);
++    let original: Vec<_> = clean.iter().copied().map(energy).collect();
++    let rows = clean.len() / width;
++    for y in 1..rows - 1 {
++        for x in 1..width - 1 {
++            let i = y * width + x;
++            let center = original[i];
++            let measured = energy(raw[i]);
++            let ring = |p: &[f32]| (p[i - 1] + p[i + 1] + p[i - width] + p[i + width]) * 0.25;
++            let around = ring(&original);
++            if center <= 0. || (center - around) * (measured - center) <= 0. {
++                continue;
++            }
++            // Do not bring back a bright isolated path. The guide may
++            // itself carry the same sample and cannot count as evidence.
++            if center > around && stats[i].peak_share - stats[i].primary_share > 0.5 {
++                continue;
++            }
++            let variation = |p: &Plane| {
++                let mut sum = 0.;
++                for j in 0..3 {
++                    let mean = (p[i - 1][j] + p[i + 1][j] + p[i - width][j] + p[i + width][j]) * 0.25;
++                    sum += (p[i][j] - mean).powi(2);
++                }
++                sum
++            };
++            let edge = variation(albedo) + variation(normal);
++            // Geometry and reflectance give extra support. A reflection
++            // or cast shadow can have neither. Fade at hard steps, bound
++            // the gain to half a pixel's energy and never pass the raw value.
++            // Start at one third. The transition scale is squared
++            // distance in the two bounded RGB guides, not radiance.
++            let support = (edge + 0.008) / (edge + 0.024);
++            let d = (center - around) / (center + around);
++            let bound = support * 4. * d.abs() / (1. + 16. * d * d);
++            let gain = 1. + ((measured - center) / center).clamp(-bound, bound);
++            for v in &mut clean[i] {
++                *v *= gain;
++            }
++        }
++    }
++}
++
+ /// OIDN can leave an isolated HDR spike when one path carries most of a
+ /// pixel. Require agreement of the noisy and filtered images, and use the
+ /// brighter of their neighborhoods as support. Shrink only half the excess
+@@ -276,6 +333,49 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]], primary:
+ mod tests {
+     use super::{filter_isolated, fold, match_radiance, reduce_residual, reduce_scattered, PathStats};
+ 
++    #[test]
++    fn contrast_needs_a_measured_edge_and_protects_indirect_spikes() {
++        let run = |measured: f32, feature: f32, indirect: f32| {
++            let mut image = vec![[1., 2., 3.]; 9];
++            image[4] = [1.25, 2.5, 3.75];
++            let mut raw = image.clone();
++            raw[4] = [measured, 2. * measured, 3. * measured];
++            let mut guides = (vec![[0.; 3]; 9], vec![[0.; 3]; 9]);
++            guides.0[4] = [feature; 3];
++            let mut stats = [PathStats::default(); 9];
++            stats[4].peak_share = indirect;
++            super::restore_contrast(3, &raw, &mut image, &stats, &guides);
++            assert_eq!(image[0], [1., 2., 3.]);
++            assert_eq!(image[4][1], 2. * image[4][0]);
++            image[4][0]
++        };
++        assert_eq!(run(0.75, 1., 0.), 1.25);
++        assert_eq!(run(10., 1., 0.95), 1.25);
++        assert_eq!(run(1.3, 1., 0.), 1.3);
++        let supported = run(10., 1., 0.);
++        assert!(1.25 < run(10., 0., 0.) && run(10., 0., 0.) < supported);
++        assert!(supported <= 1.5 * 1.25);
++    }
++
++    #[test]
++    fn contrast_is_exposure_invariant_and_skips_flat_and_tiny_images() {
++        let run = |scale: f32| {
++            let mut image = vec![[scale; 3]; 16];
++            let mut raw = image.clone();
++            image[5] = [scale * 0.8; 3];
++            raw[5] = [0.; 3];
++            let guides = (vec![[1.; 3]; 16], vec![[0.; 3]; 16]);
++            let stats = [PathStats::default(); 16];
++            super::restore_contrast(2, &raw, &mut image, &stats, &guides);
++            assert_eq!(image[5][0], scale * 0.8);
++            super::restore_contrast(4, &raw, &mut image, &stats, &guides);
++            assert_eq!(image[10], [scale; 3]);
++            assert!(image[5][0] < scale * 0.8);
++            image[5][0] / scale
++        };
++        assert_eq!(run(0.03125), run(1024.));
++    }
++
+     #[test]
+     fn single_path_hdr_spike_needs_both_neighborhoods_to_be_isolated() {
+         let mut raw = [[1.; 3]; 9];

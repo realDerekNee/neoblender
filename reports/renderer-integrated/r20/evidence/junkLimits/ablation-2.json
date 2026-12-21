@@ -1,0 +1,36 @@
+{
+  "stage": "boundedProbe",
+  "tree": "ef39bc912d2ae818251001d17bfc9ae129a2fb17",
+  "order": 2,
+  "mode": "capped",
+  "export": "boundedProbe",
+  "trace": [
+    2284.0673758182675,
+    2301.9686255138367,
+    2300.4567932803184
+  ],
+  "warm_trace": 2301.2127093970776,
+  "denoise": [
+    724.4840839999999,
+    555.196542,
+    1924.199583
+  ],
+  "warm_filter": 1239.6980625,
+  "noisy": false,
+  "total": [
+    3127.364540938288,
+    2882.9044168815017,
+    4250.083207851276
+  ],
+  "warm": 2882.9044168815017,
+  "sha": [
+    "6f1700376e14a1a7dab9921b6a29b422ceabd7be41bc8af2616ba120db99a93b",
+    "6f1700376e14a1a7dab9921b6a29b422ceabd7be41bc8af2616ba120db99a93b",
+    "bed57b76888f09fad950e3ff2c4bf44656bd76d40854352bade46ee6a5941e92"
+  ],
+  "stages": 5,
+  "group": 4,
+  "bands": 12,
+  "submissions": 36,
+  "peak": 97.81862515956163
+}

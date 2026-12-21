@@ -1,0 +1,120 @@
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index b14906af..0d9e6753 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -1102,6 +1102,18 @@ struct AdaptiveGpu {
+ }
+ impl AdaptiveGpu {
+     fn new(g: &Gpu, npx: usize, compact: bool) -> Result<Self, String> {
++        Self::with_reuse(g, npx, compact, false)
++    }
++
++    fn with_reuse(g: &Gpu, npx: usize, compact: bool, reuse: bool) -> Result<Self, String> {
++        // No function constants. Only the pipelines are immutable. The
++        // masks, half sums and indirect indices belong to a single film.
++        let build = || Ok((g.make_plain_pso("adaptive_check")?, g.make_plain_pso("adaptive_dilate")?));
++        let (check, dilate) = if reuse {
++            g.adaptive_psos.get_or_init(build).clone()?
++        } else {
++            build()?
++        };
+         let private = |bytes| {
+             g.dev
+                 .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
+@@ -1126,8 +1138,8 @@ impl AdaptiveGpu {
+             active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
+             // [live, reverse leftmost, one past rightmost, decision flags]
+             count: buf_with(&g.dev, &[0u32; 4]).ok_or("adaptive count")?,
+-            check: g.make_plain_pso("adaptive_check")?,
+-            dilate: g.make_plain_pso("adaptive_dilate")?,
++            check,
++            dilate,
+         })
+     }
+     fn check(
+@@ -1711,6 +1723,7 @@ struct Gpu {
+     node_psos: OnceLock<Box<[OnceLock<Result<Pso, String>>]>>,
+     /// Wavefront unspecialized helper pipelines.
+     wf_common: OnceLock<Result<WfCommonPsos, String>>,
++    adaptive_psos: OnceLock<Result<(Pso, Pso), String>>,
+     opaque_bound: OnceLock<Result<BoundPsos, String>>,
+     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
+     guide_psos: [OnceLock<Result<Pso, String>>; 2],
+@@ -2473,6 +2486,7 @@ fn init() -> Result<Gpu, String> {
+         node_lib: OnceLock::new(),
+         node_psos: OnceLock::new(),
+         wf_common: OnceLock::new(),
++        adaptive_psos: OnceLock::new(),
+         opaque_bound: OnceLock::new(),
+         guide_psos: [OnceLock::new(), OnceLock::new()],
+         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
+@@ -5475,7 +5489,12 @@ fn render_attempt(
+     if track_emitters && dbg {
+         eprintln!("nb: tracking camera-visible emitters");
+     }
+-    let compact = (core || track_emitters)
++    let sparse = !core && use_wf && adaptive.is_some() && !raster && !nodes
++        && !has_transmission && !has_transparent && !has_volume && params.mesh_entry < 0
++        && !crate::pathtracer::physics_reference() && params.guide_mode == 0 && params.flight_guide == 0
++        && progress.stride == 0 && progress.start == 0 && !attempt.recovering() && npx == film_npx
++        && neoblender_ir::envvar::var("STILL_SPARSE").as_deref() == Ok("1");
++    let compact = (core || track_emitters || sparse)
+         && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
+         // In a bounded medium, the wavefront path queue also has two shadow
+         // slots per path. Never compact the fused or unbounded volume path.
+@@ -5484,7 +5503,16 @@ fn render_attempt(
+         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
+     #[cfg(test)]
+     let compact = compact && !crate::metal_still::TEST_DENSE.get();
+-    let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
++    let mut adaptive_gpu = adaptive.map(|_| {
++        if sparse && compact {
++            if dbg {
++                eprintln!("nb: compact opaque still with cached adaptive pipelines");
++            }
++            AdaptiveGpu::with_reuse(g, npx, true, true)
++        } else {
++            AdaptiveGpu::new(g, npx, compact)
++        }
++    }).transpose()?;
+     if let Some(mask) = adaptive_gpu.as_mut() {
+         mask.neighbor = neighbor;
+         mask.flat_end = flat_end;
+@@ -6252,7 +6280,12 @@ fn render_attempt(
+                 film_batch
+             } else if packed {
+                 let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
+-                if has_volume {
++                if sparse {
++                    // Repack at most two complete groups. The original pool
++                    // and the next convergence boundary still cap work, and
++                    // wf_resolve_range adds each film group separately.
++                    packed_samples.min(2 * film_batch)
++                } else if has_volume {
+                     // A sparse set of surviving rays may concentrate on
+                     // refractive edges. Limit work per encoder as well as
+                     // queue capacity. Never change the reduction group.
+@@ -10727,6 +10760,23 @@ fn core_metal_reflected_detail_mask() {
+     });
+ }
+ 
++#[cfg(test)]
++#[test]
++#[ignore = "requires an idle Metal ray-tracing GPU"]
++fn core_metal_cached_adaptive_pipelines_keep_masks_private() {
++    objc2::rc::autoreleasepool(|_| {
++        let g = gpu().unwrap();
++        let a = AdaptiveGpu::with_reuse(g, 129, true, true).unwrap();
++        let b = AdaptiveGpu::with_reuse(g, 31, true, true).unwrap();
++        assert!(std::ptr::eq(&*a.check, &*b.check));
++        assert!(std::ptr::eq(&*a.dilate, &*b.dilate));
++        assert!(!std::ptr::eq(&*a.active, &*b.active));
++        assert!(!std::ptr::eq(&*a.half_sum, &*b.half_sum));
++        assert_eq!(a.indices.unwrap().length(), 129 * 4);
++        assert_eq!(b.indices.unwrap().length(), 31 * 4);
++    });
++}
++
+ #[cfg(test)]
+ #[test]
+ #[ignore = "requires an idle Metal ray-tracing GPU"]

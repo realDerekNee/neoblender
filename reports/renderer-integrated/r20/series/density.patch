@@ -1,0 +1,137 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index c047328e..09ed2277 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -588,12 +588,13 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
+ }
+ #endif
+ 
+-struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
++struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf,ratio;uint mask;bool shadow;};
+ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u){
+     SampledLamp v={};
+ #ifdef NB_FIXED_LAMP_COUNT
+     count=NB_FIXED_LAMP_COUNT;
+ #endif
++    v.ratio=1.f;
+     float total=0;
+     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
+ #if NB_WORLD
+@@ -662,6 +663,10 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
+ #ifdef NB_LAMP_POLICY
+         // An emitter excluded from BSDF sampling has no competing PDF.
+         if(flags&64u)v.misPdf=INFINITY;
++#endif
++#ifdef NB_FLAT_LAMP_MASS
++        // (p/q)*clip(f/p,L) = clip(f/q,L*p/q); never clip f/q at L.
++        if(surface)v.ratio=NB_FLAT_LAMP_MASS*total/(float(count)*a);
+ #endif
+         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
+ #if NB_PAIR_VISIBILITY
+@@ -687,7 +692,7 @@ inline float lamp_hit_pdf(uint label,float pdf){
+     return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
+ }
+ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
+-                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver){
++                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,bool clamped){
+     float3 radiance=0;
+ #ifdef NB_FIXED_LAMP_COUNT
+     count=NB_FIXED_LAMP_COUNT;
+@@ -734,6 +739,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
+         }
+         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
+                     light_importance(l,p,receiver)/(total*area*jac);
++#ifdef NB_FLAT_LAMP_MASS
++        if(clamped)other=NB_FLAT_LAMP_MASS/(float(count)*area*jac);
++#endif
+         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
+         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
+     }
+@@ -1594,7 +1602,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         if(!camera&&previousTotal>0.f){
+             float offset=max(0.f,dot(r.origin-previousP,r.direction));
+             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
+-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver),hitLimit);
++            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver,hitLimit>0.f),hitLimit);
+         }
+         if(h.type==intersection_type::none){
+ #if NB_WORLD
+@@ -1837,8 +1845,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 lamp.total=light.total;
+                 if(maxc(light.le)>0.f){
+                     float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+-                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+-                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),limit);
++                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf*(limit>0.f?light.ratio:1.f),eval.w*(1.f-prob));
++                    if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),limit*light.ratio);
+                 }
+             }
+             float4 sample_disk=next4(stream,net);
+@@ -1903,7 +1911,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         if(maxc(lamp.le)>0.f){
+             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
+             float3 bsdf=eval.xyz;
+-            float w=pair_balance(lamp.misPdf,eval.w);
++            float directLimit=limit*lamp.ratio;
++            float w=pair_balance(lamp.misPdf*(limit>0.f?lamp.ratio:1.f),eval.w);
+ #if NB_DEFER
+             float2 weights=float2(1.f,0.f);
+ #if NB_PAIR_VISIBILITY
+@@ -1921,8 +1930,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 if(lamp.shadow){
+                     uint slot=index+((queued++)*NB_GROUP+lane)*(batch.w*batch.h);
+                     pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
+-                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),info.transparent,window,weights};
+-                }else L+=clipped(tp*bsdf*lamp.le,limit);
++                        packed_float3(lamp.dir),directLimit,packed_float3(tp*bsdf*lamp.le),info.transparent,window,weights};
++                }else L+=clipped(tp*bsdf*lamp.le,directLimit);
+ #else
+                 // For dim unobstructed contributions, sample visibility
+                 // proportionally and compensate with inverse probability.
+@@ -1934,7 +1943,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+                 if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
+                     float3 vis=visibility(as,b,p,ng,lamp,window,dot(ng,lamp.dir)<0.f?across:medium,info.transparent);
+-                    L+=clipped(energy*vis,limit)/test;
++                    L+=clipped(energy*vis,directLimit)/test;
+                 }
+ #endif
+             }
+@@ -1949,7 +1958,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                 Lobe mirror=cl.lobes[j];
+                 if(mirror.kind!=K_METAL || cl.lobes[1u-j].kind!=K_GLASS)continue;
+                 float3 reflected=reflect(-wi,mirror.n);
+-                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u);
++                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u,false);
+                 float extra=mirror.sw*min(16.f,maxc(incident));
+                 cl.sw_sum+=extra;
+                 cl.lobes[j].sw+=extra;
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 301fc1a6..fa420bb1 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -789,6 +789,16 @@ fn render_inner<'scope>(
+     if noise_target.is_some() && (profile || !noisy_guides) {
+         return Err("adaptive trace requires the guided camera path".into());
+     }
++    // For a clamped, non-tree distribution the reference density must also
++    // be used by the inverse MIS leg. Keep masked and volume proposals intact.
++    let flat_nee = !reference && !spec.light_tree && spec.environment.is_none()
++        && !spec.lamps.is_empty() && !shadows.scattering
++        && spec.lamps.iter().all(|l| l[4][3] as u32 & 14 == 14)
++        && (effective[2][0] > 0. || effective[2][1] > 0.);
++    let lamp_mass = if features.emitter { 0.5f32 } else { 1.0f32 };
++    let debug = if flat_nee {
++        format!("{debug}#define NB_FLAT_LAMP_MASS {lamp_mass:.1}f\n")
++    } else { debug };
+     let generator = pipeline::Generator {
+         layer_offset,
+         spp,
+@@ -1980,6 +1990,7 @@ fn render_inner<'scope>(
+         report["wave_bands_per_group"] = json!(bands_per_group);
+         report["wave_rows"] = json!(rows_per_band);
+     }
++    report["flat_analytic_mass"] = json!(if flat_nee { lamp_mass } else { 0. });
+     report["submission_ms"] = json!(submission_ms);
+     report["film_ao"] = json!(ao_pass);
+     if clean.is_some() {

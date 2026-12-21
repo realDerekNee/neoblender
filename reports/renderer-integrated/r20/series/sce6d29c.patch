@@ -1,0 +1,402 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index c9261f8c..f70cb2c7 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -917,9 +917,20 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+         for(int x=-extent;x<=extent;x++){
+             uint sx=xy.x+uint(x);
+             if(sx>=batch.w)continue;
+-            for(uint lane=0;lane<NB_GROUP;lane++){
++            uint samples_here=NB_GROUP;
++#if NB_ADAPTIVE
++            if(batch.pad0)samples_here=end-batch.sample;
++#endif
++            for(uint lane=0;lane<samples_here;lane++){
+                 uint a=(lane*batch.h+sy)*batch.w+sx;
+ #if NB_ADAPTIVE
++                if(batch.pad0){
++                    // Each pixel reduces its sample groups in original order.
++                    uint slot=budgets[tile_count(batch)+tile_address(xy,batch.w)]+lane/NB_GROUP;
++                    uint cols=batch.w/8u;
++                    uint2 pos=8u*uint2(slot%cols,slot/cols)+(xy&7u);
++                    a=((lane%NB_GROUP)*batch.h+pos.y)*batch.w+pos.x;
++                }
+                 constexpr float weight=1.f;
+ #else
+                 float4 w=float4(weights[a]);
+@@ -955,7 +966,11 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+     }
+     // Filter all signals with the same realized normalization. In
+     // particular a constant transparent plate must have constant alpha.
+-    if(batch.sample+NB_GROUP==end){
++    if(batch.sample+NB_GROUP==end
++#if NB_ADAPTIVE
++       || batch.pad0!=0u
++#endif
++    ){
+         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
+         sum.rgb*=factor;
+ #if NB_CAMERA_GUIDES
+@@ -1307,7 +1322,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+     uint index=xy.y*batch.w+xy.x;
+     uint sid=batch.sample+lane;
+ #if NB_ADAPTIVE
+-    if(!batch.pad1 && !needs_camera(xy,batch,budgets))return;
++    if(!batch.pad0 && !batch.pad1 && !needs_camera(xy,batch,budgets))return;
+ #endif
+ #ifdef NB_REPLAY
+     b.variant=batch.pad0;
+@@ -1326,6 +1341,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         index=address-lane*(batch.w*batch.h);
+         xy=uint2(index%batch.w,index/batch.w);
+     }
++#endif
++#if NB_ADAPTIVE
++    // Keep film indices packed across queue boundaries. Only the sampler
++    // and rays need the original sensor coordinates and sample number.
++    if(batch.pad0){
++        uint slot=tile_address(xy,batch.w);
++        if(slot>=batch.pad0)return;
++        uint job=2u*(tile_count(batch)+slot);
++        uint tile=budgets[job],cols=batch.w/8u;
++        xy=8u*uint2(tile%cols,tile/cols)+(xy&7u);
++        sid=budgets[job+1u]+lane;
++    }
+ #endif
+     Frame sum={};
+ #if !NB_FOOTPRINT
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index fb6a1790..35691e2a 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1190,7 +1190,7 @@ fn render_inner<'scope>(
+             return Err("adaptive sampling requires finite camera footprints".into());
+         }
+         let map = d
+-            .newBufferWithLength_options(adaptive::tile_count(w, h) * 4, MTLResourceOptions::StorageModeShared)
++            .newBufferWithLength_options(adaptive::tile_count(w, h) * 16, MTLResourceOptions::StorageModeShared)
+             .ok_or("camera tile map")?;
+         let scratch = d
+             .newBufferWithLength_options(
+@@ -1320,6 +1320,7 @@ fn render_inner<'scope>(
+         }
+         let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
+         let mut last = spp;
++        let mut tail = (spp, 0u32);
+         let mut busy = 0.;
+         let mut shadow = 0.;
+         for pass in 0..if profile { 20 } else { spp / group } {
+@@ -1334,6 +1335,9 @@ fn render_inner<'scope>(
+                 0
+             };
+             let sample = if profile { 0 } else { pass * group };
++            // The adaptive path and diagnostic mode are mutually exclusive.
++            let slots = if sample == tail.0 { tail.1 } else { 0 };
++            let rows = if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 };
+             if let Some((active, ..)) = &continuations {
+                 unsafe {
+                     active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+@@ -1352,7 +1356,7 @@ fn render_inner<'scope>(
+                         Ok(())
+                     };
+                     for stage in 0..if phase == 0 { stages } else { 1 } {
+-                        let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
++                        let params = [w, h, sample, spp, seed, nlights, mode.max(slots), stage as u32];
+                         if stage > 0 {
+                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                             let e = cb.computeCommandEncoder().ok_or("queue length")?;
+@@ -1464,7 +1468,7 @@ fn render_inner<'scope>(
+                                 MTLSize {
+                                     width: w as usize,
+                                     height: if phase == 0 || reconstruct {
+-                                        (h * group) as usize
++                                        (rows * group) as usize
+                                     } else {
+                                         h as usize
+                                     },
+@@ -1486,7 +1490,7 @@ fn render_inner<'scope>(
+                     if let (true, Some((weights, accumulated, kernel))) =
+                         (phase == usize::from(deferred), &reconstruction)
+                     {
+-                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
++                        let params = [w, h, sample, spp, seed, nlights, slots, 0];
+                         if let Some((map, scratch, estimator, allocate, goal)) = &estimate {
+                             if sample < pilot {
+                                 let enc = cb.computeCommandEncoder().ok_or("estimate")?;
+@@ -1616,14 +1620,24 @@ fn render_inner<'scope>(
+             }
+             if sample + group == pilot {
+                 if let Some((map, ..)) = &estimate {
+-                    // The pilot command buffer is complete. From here the GPU
+-                    // only reads the tile map until this frame is handed off.
+-                    let budgets = unsafe {
+-                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
++                    // The pilot command buffer is complete and the next one
++                    // has not started. Fill the lookup area after the budgets.
++                    // Both remain immutable on the GPU for the rest of the frame.
++                    let n = adaptive::tile_count(w, h);
++                    let storage =
++                        unsafe { std::slice::from_raw_parts_mut(map.contents().as_ptr().cast::<u32>(), 4 * n) };
++                    let (peak, mut receipt) = adaptive::summarize(w, h, spp, group, &storage[..n])?;
++                    if !deferred {
++                        tail = adaptive::pack_tail(w, h, group, peak, storage);
++                    }
++                    receipt["packed_slots"] = json!(tail.1);
++                    last = if tail.1 > 0 {
++                        receipt["packed_from"] = json!(tail.0);
++                        tail.0 + group
++                    } else {
++                        peak
+                     };
+-                    let (peak, receipt) = adaptive::summarize(w, h, spp, group, budgets)?;
+                     sample_maps.push(receipt);
+-                    last = peak;
+                 }
+             }
+             if sample == 0 && mode == 0 {
+@@ -1690,7 +1704,7 @@ fn render_inner<'scope>(
+             for (offset, buffer) in [(0, Some(slot)), (32, clean_ao.as_ref())] {
+                 let Some(buffer) = buffer else { continue };
+                 let color: Vec<[f32; 3]> = pixels
+-                    .chunks_exact(if extended_film { 64 } else { 48 })
++                    .par_chunks_exact(if extended_film { 64 } else { 48 })
+                     .map(|p| {
+                         std::array::from_fn(|i| {
+                             let start = offset + 4 * i;
+@@ -1712,7 +1726,10 @@ fn render_inner<'scope>(
+                     !noisy_guides,
+                 )
+                 .ok_or("failed to denoise film pass")?;
+-                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
++                if device != "metal"
++                    || rgb.len() != (w * h) as usize
++                    || !rgb.par_iter().all(|v| v.iter().all(|x| x.is_finite()))
++                {
+                     return Err("invalid Metal OIDN output".into());
+                 }
+                 if let (0, Some((map, ..))) = (offset, &estimate) {
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.rs b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+index 0b5d49cd..0722961a 100644
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.rs
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+@@ -47,32 +47,78 @@ pub(super) fn summarize(w: u32, h: u32, cap: u32, group: u32, budgets: &[u32]) -
+     ))
+ }
+ 
++/// Store a sparse tail in the existing full-frame path buffers. Each slot
++/// owns one 8x8 tile and one sample group. Two contiguous lookup tables
++/// translate in both directions without changing any sample identity.
++/// Return the first packed sample and slot count, or an empty tail.
++pub(super) fn pack_tail(w: u32, h: u32, group: u32, peak: u32, map: &mut [u32]) -> (u32, u32) {
++    let n = tile_count(w, h);
++    if w % 8 != 0 || h % 8 != 0 || peak <= pilot(group) + group || map.len() != n * 4 {
++        return (peak, 0);
++    }
++    let (budget, lookup) = map.split_at_mut(n);
++    let (starts, jobs) = lookup.split_at_mut(n);
++    // Locate the earliest complete group whose remaining work fits in n
++    // slots. A fully occupied film benefits from the regular dispatch.
++    let (mut lo, mut hi) = (pilot(group) / group, peak / group - 1);
++    while lo < hi {
++        let mid = lo + (hi - lo) / 2;
++        let work = budget
++            .iter()
++            .map(|&b| u64::from((b / group).saturating_sub(mid)))
++            .sum::<u64>();
++        if work <= n as u64 {
++            hi = mid;
++        } else {
++            lo = mid + 1;
++        }
++    }
++    let first = lo * group;
++    if first + group == peak {
++        return (peak, 0);
++    }
++    let mut slots = 0;
++    for (tile, (&limit, start)) in budget.iter().zip(starts).enumerate() {
++        *start = slots as u32;
++        for sample in (first..limit).step_by(group as usize) {
++            jobs[2 * slots] = tile as u32;
++            jobs[2 * slots + 1] = sample;
++            slots += 1;
++        }
++    }
++    (first, slots as u32)
++}
++
+ /// Blend a bounded part of the measured color back into the guided estimate.
+ /// OIDN has no per-pixel sample-count input. Give dense regions more trust,
+ /// but suppress outliers relative to local signal with one weight for RGB.
+ /// This acts on Combined only. The noisy film, guides and AO are read-only.
+ pub(super) fn retain_detail(width: usize, budgets: &[u32], noisy: &[[f32; 3]], clean: &mut [[f32; 3]]) {
+     let stride = width.div_ceil(8);
+-    for (y, (raw, row)) in noisy.chunks_exact(width).zip(clean.chunks_exact_mut(width)).enumerate() {
+-        let tile_row = &budgets[(y / 8) * stride..];
+-        for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
+-            // Smoothly approach a half blend. The two estimates are correlated,
+-            // so never replace the guided image with a high-sample raw tile.
+-            let confidence = n as f32 / (n as f32 + 32.);
+-            let trust = (confidence * confidence).min(0.5);
+-            for (measured, estimate) in input.iter().zip(output) {
+-                let [r, g, b] = *estimate;
+-                let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
+-                let signal = r * r + g * g + b * b;
+-                let residual = dr * dr + dg * dg + db * db;
+-                if !signal.is_finite() || !residual.is_finite() {
+-                    continue;
++    noisy
++        .par_chunks_exact(width)
++        .zip(clean.par_chunks_exact_mut(width))
++        .enumerate()
++        .for_each(|(y, (raw, row))| {
++            let tile_row = &budgets[(y / 8) * stride..];
++            for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
++                // Smoothly approach a half blend. The two estimates are correlated,
++                // so never replace the guided image with a high-sample raw tile.
++                let confidence = n as f32 / (n as f32 + 32.);
++                let trust = (confidence * confidence).min(0.5);
++                for (measured, estimate) in input.iter().zip(output) {
++                    let [r, g, b] = *estimate;
++                    let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
++                    let signal = r * r + g * g + b * b;
++                    let residual = dr * dr + dg * dg + db * db;
++                    if !signal.is_finite() || !residual.is_finite() {
++                        continue;
++                    }
++                    let weight = trust * signal / (signal + residual + 1.0e-20);
++                    *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
+                 }
+-                let weight = trust * signal / (signal + residual + 1.0e-20);
+-                *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
+             }
+-        }
+-    }
++        });
+ }
+ 
+ #[cfg(test)]
+@@ -96,6 +142,37 @@ mod tests {
+         assert!(edge[1][0] < 1.00001);
+     }
+ 
++    #[test]
++    fn packed_tail_matches_original_tile_and_sample_sequences() {
++        for group in [1, 2, 4] {
++            let mut map = [0; 32];
++            map[..8].copy_from_slice(&[4, 4, 4, 8, 12, 16, 20, 32]);
++            let (start, slots) = pack_tail(32, 16, group, 32, &mut map);
++            assert!(start >= 4 && start + group < 32 && slots <= 8);
++            assert!(
++                map[..8]
++                    .iter()
++                    .map(|&v| v.saturating_sub(start - group) / group)
++                    .sum::<u32>()
++                    > 8
++            );
++            let mut seen = 0;
++            for i in 0..8 {
++                assert_eq!(map[8 + i], seen);
++                for s in (start..map[i]).step_by(group as usize) {
++                    let base = 16 + seen as usize * 2;
++                    assert_eq!(&map[base..base + 2], &[i as u32, s]);
++                    seen += 1;
++                }
++            }
++            assert_eq!(seen, slots);
++        }
++        let mut dense = [48; 32];
++        assert_eq!(pack_tail(32, 16, 4, 48, &mut dense), (48, 0));
++        assert_eq!(pack_tail(31, 16, 4, 48, &mut dense), (48, 0));
++        assert_eq!(pack_tail(32, 16, 4, 8, &mut dense), (8, 0));
++    }
++
+     #[test]
+     fn partial_tiles_are_weighted_by_area() {
+         let (peak, stats) = summarize(10, 9, 32, 4, &[4, 8, 12, 32]).unwrap();
+diff --git a/crates/neoblender-render/src/huge/instanced/guides.rs b/crates/neoblender-render/src/huge/instanced/guides.rs
+index e195e904..01ed50cf 100644
+--- a/crates/neoblender-render/src/huge/instanced/guides.rs
++++ b/crates/neoblender-render/src/huge/instanced/guides.rs
+@@ -1,6 +1,7 @@
+ //! Camera features are private to a denoising request. The compositor's
+ //! raw Emit, AO and Noisy Image streams keep their original layout.
+ use super::Result;
++use rayon::prelude::*;
+ 
+ type Plane = Vec<[f32; 3]>;
+ 
+@@ -10,26 +11,35 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
+     }
+     let mut albedo = vec![[0.; 3]; n];
+     let mut normal = vec![[0.; 3]; n];
+-    for lane in samples.chunks_exact(n) {
+-        for ((a, b), v) in albedo.iter_mut().zip(&mut normal).zip(lane) {
+-            for j in 0..3 {
+-                a[j] += v[j];
+-                b[j] += v[j + 3];
+-            }
+-        }
+-    }
+-    // Keep subpixel coverage in the length of a mixed foreground/background
+-    // normal. Reconstruction and direct lane sums both use spp units.
++    // Complete each disjoint block before touching the next one. Reduce
++    // lanes in the original order and keep fractional normal coverage.
+     let inv = 1. / spp as f32;
+-    for (a, b) in albedo.iter_mut().zip(&mut normal) {
+-        for j in 0..3 {
+-            if !a[j].is_finite() || !b[j].is_finite() {
+-                return Err("non-finite camera guide".into());
++    const BLOCK: usize = 4096;
++    albedo
++        .par_chunks_mut(BLOCK)
++        .zip(normal.par_chunks_mut(BLOCK))
++        .enumerate()
++        .try_for_each(|(block, (albedo, normal))| -> Result<()> {
++            let begin = block * BLOCK;
++            for lane in samples.chunks_exact(n) {
++                for ((a, b), v) in albedo.iter_mut().zip(normal.iter_mut()).zip(&lane[begin..]) {
++                    for j in 0..3 {
++                        a[j] += v[j];
++                        b[j] += v[j + 3];
++                    }
++                }
+             }
+-            a[j] = (a[j] * inv).clamp(0., 1.);
+-            b[j] = (b[j] * inv).clamp(-1., 1.);
+-        }
+-    }
++            for (a, b) in albedo.iter_mut().zip(normal) {
++                for j in 0..3 {
++                    if !a[j].is_finite() || !b[j].is_finite() {
++                        return Err("non-finite camera guide".into());
++                    }
++                    a[j] = (a[j] * inv).clamp(0., 1.);
++                    b[j] = (b[j] * inv).clamp(-1., 1.);
++                }
++            }
++            Ok(())
++        })?;
+     Ok((albedo, normal))
+ }
+ 
+@@ -37,6 +47,19 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
+ mod tests {
+     use super::fold;
+ 
++    #[test]
++    fn guide_blocks_do_not_mix_pixels_at_a_partial_boundary() {
++        let n = 4099;
++        let mut lanes = vec![[0.; 6]; n * 2];
++        lanes[4095][1] = 1.;
++        lanes[4096 + n][2] = 1.;
++        lanes[n * 2 - 1][4] = -1.;
++        let (albedo, normal) = fold(&lanes, n, 2).unwrap();
++        assert_eq!(albedo[4095], [0., 0.5, 0.]);
++        assert_eq!(albedo[4096], [0., 0., 0.5]);
++        assert_eq!(normal[n - 1], [0., -0.5, 0.]);
++    }
++
+     #[test]
+     fn camera_lanes_sum_in_order_and_normalize_once() {
+         let mut lanes = [[0.; 6]; 4];

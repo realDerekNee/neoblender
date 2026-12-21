@@ -1,0 +1,35 @@
+diff --git a/bench/integrated/paired_instance.py b/bench/integrated/paired_instance.py
+index a2d55134..646e763f 100644
+--- a/bench/integrated/paired_instance.py
++++ b/bench/integrated/paired_instance.py
+@@ -53,6 +53,8 @@ def check_sampling(trace, cap):
+     receipt = trace.get("adaptive") or {}
+     group = trace.get("sample_group")
+     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
++            or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
++            or trace.get("reconstructed_guides") is not True
+             or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
+             or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
+             or len(receipt.get("frames", [])) != 3):
+diff --git a/bench/integrated/test_paired_instance.py b/bench/integrated/test_paired_instance.py
+index e9beb4ac..74841c85 100644
+--- a/bench/integrated/test_paired_instance.py
++++ b/bench/integrated/test_paired_instance.py
+@@ -72,9 +72,15 @@ class PairedFrameTests(unittest.TestCase):
+             counts[4] = counts[8] = 320 * 90
+             receipt = dict(min=4, max=8, mean=6, histogram=counts)
+             t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True,
+-                     sample_group=2, adaptive=dict(target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
++                     sample_group=2, shared_filter=False, reconstructed_guides=True,
++                     adaptive=dict(filter="inverse_cdf", target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
+         self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
+-        for key in ("target", "pilot", "frames"):
++        for attr, value in (("shared_filter", True), ("reconstructed_guides", False)):
++            bad = copy.deepcopy(self.post)
++            bad["layer_traces"]["edge"][attr] = value
++            with self.assertRaisesRegex(ValueError, "uniform adaptive"):
++                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
++        for key in ("target", "pilot", "frames", "filter"):
+             bad = copy.deepcopy(self.post)
+             bad["layer_traces"]["edge"]["adaptive"].pop(key)
+             with self.assertRaisesRegex(ValueError, "uniform adaptive"):

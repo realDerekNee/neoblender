@@ -1,0 +1,18 @@
+{
+  "label": "drainC",
+  "task": "checks20",
+  "owner": "28756",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2690,
+      "200a2426683d7516630686414d68100210d78a191f24b40ff9d22ac4de8fe0f7"
+    ],
+    [
+      "qa/bounded.log",
+      2050,
+      "a92f6841335f7e3d0f9def95df22f8c2915690d47e395ad99493b05fe97bb78a"
+    ]
+  ]
+}

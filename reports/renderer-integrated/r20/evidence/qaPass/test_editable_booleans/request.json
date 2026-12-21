@@ -1,0 +1,20 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/host-checks/candidate-qaPass/neoblender_bridge/test_editable_booleans.py"
+  ],
+  "owner": "28147",
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

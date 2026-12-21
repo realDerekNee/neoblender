@@ -1,0 +1,18 @@
+{
+  "label": "allC",
+  "task": "checks20",
+  "owner": "25661",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2691,
+      "b2e926a8a77adb18854c329fcaf3ba4540711514ca8778ca6f7e1e46a587b7c7"
+    ],
+    [
+      "qa/workspace.log",
+      77706,
+      "3c5ad3d4f2a107742921f6886cf5b1b6e02bda321f195e72283ef712a4dd4b07"
+    ]
+  ]
+}

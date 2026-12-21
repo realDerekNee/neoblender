@@ -1,0 +1,192 @@
+diff --git a/bench/huge/instanced.py b/bench/huge/instanced.py
+index 7f3fd513..dcab37f1 100644
+--- a/bench/huge/instanced.py
++++ b/bench/huge/instanced.py
+@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
+ if req.get("pillow"):
+     sys.path.append(req["pillow"])
+ from atlas_surface import Surface
+-from light_range import emission_profile, light_strength
++from light_range import emission_profile, lamp_flags, light_strength
+ from mesh_displacement import displace_mesh, needs_displacement
+ from generated_coords import bind_generated, from_rest, request_rest_positions
+ from export_cache import (
+@@ -745,7 +745,7 @@ def lamp(o, m):
+                 [*axis.normalized(), x],
+                 [*other.normalized(), y],
+                 [*-m.col[2].xyz.normalized(), float(light.use_shadow)],
+-                [*rgb.tolist(), visibility(o)],
++                [*rgb.tolist(), lamp_flags(visibility(o), light.cycles)],
+                 [
+                     light.diffuse_factor,
+                     light.specular_factor,
+diff --git a/bench/huge/light_range.py b/bench/huge/light_range.py
+index 7f91aa5d..dd667ce0 100644
+--- a/bench/huge/light_range.py
++++ b/bench/huge/light_range.py
+@@ -3,6 +3,16 @@
+ import math
+ 
+ 
++def lamp_flags(mask, cycles):
++    """Pack the Cycles light controls with the six visibility bits, exactly in a float."""
++    cap = cycles.max_bounces
++    if not (0 <= mask < 64 and 0 <= cap <= 1024):
++        raise ValueError("unsupported lamp visibility or bounce limit")
++    # A zero upper field keeps existing captures equivalent to the unlimited default.
++    limit = 0 if cap == 1024 else cap + 1
++    return mask | (int(not cycles.use_multiple_importance_sampling) << 6) | (limit << 7)
++
++
+ def _link(socket, node_type, output=None):
+     if not socket.is_linked:
+         raise ValueError("unlinked distance graph")
+diff --git a/bench/huge/test_light_range.py b/bench/huge/test_light_range.py
+index 3a22ffea..562f45b6 100644
+--- a/bench/huge/test_light_range.py
++++ b/bench/huge/test_light_range.py
+@@ -1,7 +1,7 @@
+ import unittest
+ from types import SimpleNamespace as Node
+ 
+-from light_range import emission_profile, light_strength
++from light_range import emission_profile, lamp_flags, light_strength
+ 
+ 
+ def value(x):
+@@ -13,6 +13,18 @@ def link(node, name="Value"):
+ 
+ 
+ class LightRangeTests(unittest.TestCase):
++    def test_lamp_controls_keep_all_six_visibility_bits(self):
++        for mask in (0, 1, 2, 4, 8, 16, 32, 62, 63):
++            for mis in (False, True):
++                for cap in (0, 1, 2, 290, 1023, 1024):
++                    bits = lamp_flags(mask, Node(max_bounces=cap, use_multiple_importance_sampling=mis))
++                    self.assertEqual(bits & 63, mask)
++                    self.assertEqual(bits & 64 == 0, mis)
++                    self.assertEqual((bits >> 7) - 1 if bits >> 7 else 1024, cap)
++                    self.assertLess(bits, 2**24)
++                    if mis and cap == 1024:
++                        self.assertEqual(bits, mask)
++
+     def setUp(self):
+         self.em = Node(type="EMISSION", mute=False)
+         length = link(Node(type="LIGHT_PATH", mute=False), "Ray Length")
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index c07736fa..329b6edb 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -5,7 +5,8 @@ candidate. Keep a separate record for raw film comparisons. The raw entry
+ point preserves its existing behavior.
+ 
+ Run every invocation under the local GPU queue. Use a fresh work directory
+-per source file and build. Regenerate the exports after a node schema change.
++per source file and build. Regenerate exports when node schemas or light controls change.
++The per-light MIS switch and bounce limit require a fresh capture.
+ The reference and export steps are outside the frame clock.
+ 
+ ```bash
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 51b8f4c9..ceedf061 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -578,7 +578,7 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
+ #endif
+ 
+ struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
+-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f){
++__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u){
+     SampledLamp v={};
+ #ifdef NB_FIXED_LAMP_COUNT
+     count=NB_FIXED_LAMP_COUNT;
+@@ -610,7 +610,13 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
+         f-=a;
+         if(f>0.f)continue;
+         uint kind=lamp_kind(l);
+-        v.mask=uint(l.power.w);v.shadow=l.z.w>0.f;
++#ifdef NB_LAMP_POLICY
++        // Cycles tests the bounce limit after the light draw. Rejecting
++        // here leaves selection probabilities of all other lamps intact.
++        uint flags=uint(l.power.w),limit=flags>>7u;
++        if(limit!=0u && bounce>=limit)return v;
++#endif
++        v.mask=uint(l.power.w)&63u;v.shadow=l.z.w>0.f;
+         v.le=l.power.xyz*(total/a);
+         if(kind==2u){
+             float2 xy=polar(u.yz)*tan(l.y.w*.5f);
+@@ -642,6 +648,10 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
+             v.le*=lamp_range(l,v.dist);
+ #endif
+         }
++#ifdef NB_LAMP_POLICY
++        // An emitter excluded from BSDF sampling has no competing PDF.
++        if(flags&64u)v.misPdf=INFINITY;
++#endif
+         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
+ #if NB_PAIR_VISIBILITY
+         // A competing continuous diffuse draw can hit a finite softbox.
+@@ -679,6 +689,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
+     for(uint i=0;i<count;i++){
+         constant LampData &l=b.lights[i];
+         if((uint(l.power.w)&mask)==0u)continue;
++#ifdef NB_LAMP_POLICY
++        if(mask!=1u && (uint(l.power.w)&64u))continue;
++#endif
+         uint kind=lamp_kind(l);
+         float3 center=l.center.xyz-p;
+         float area,jac,scale=1.f;
+@@ -1517,7 +1530,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+             auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
+             if(maxc(span.weight)>0.f){
+                 float3 p=r.origin+span.t*r.direction;
+-                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,0u,false);
++                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,0u,false,-1.f,info.depth.x);
+                 if((lamp.mask&32u)&&maxc(lamp.le)>0.f){
+                     float g=span.g;
+                     float den=max(1.e-7f,1.f+g*g-2.f*g*dot(r.direction,lamp.dir));
+@@ -1689,7 +1702,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+                     // A sole remaining lobe has one visibility class.
+                     entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
+ #endif
+-                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
++                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver,true,-1.f,info.depth.x);
+                     lamp.total=light.total;
+                     if(maxc(light.le)>0.f){
+                         float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+@@ -1756,7 +1769,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+ #endif
+             }
+-            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn);
++            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn,info.depth.x);
+         }
+         if(maxc(lamp.le)>0.f){
+             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 6a37deaf..c817acde 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -410,6 +410,9 @@ impl Shadows {
+ /// archive by arbitrary scene sizes. Position, color and power stay dynamic.
+ fn lamp_defines(lamps: &[[[f32; 4]; 6]]) -> String {
+     let mut code = String::new();
++    if lamps.iter().any(|l| l[4][3] >= 64.) {
++        code.push_str("#define NB_LAMP_POLICY 1\n");
++    }
+     if lamps.len() <= 1 {
+         code.push_str(&format!("#define NB_FIXED_LAMP_COUNT {}u\n", lamps.len()));
+     }
+@@ -1801,6 +1804,12 @@ mod tests {
+         assert!(single.contains("NB_FIXED_LAMP_COUNT 1u"));
+         assert!(single.contains("NB_FIXED_LAMP_KIND 2u"));
+         assert!(single.contains("NB_FULL_SURFACE_LIGHTS"));
++        assert!(!single.contains("NB_LAMP_POLICY"));
++        let mut limited = sun;
++        limited[4][3] += 64. + 128. * 3.;
++        let encoded = lamp_defines(&[sun, limited]);
++        assert!(encoded.contains("NB_LAMP_POLICY"));
++        assert!(encoded.contains("NB_FULL_SURFACE_LIGHTS"));
+         let many = lamp_defines(&[area, area]);
+         assert!(!many.contains("NB_FIXED_LAMP_COUNT"));
+         assert!(many.contains("NB_FIXED_LAMP_KIND 0u"));

@@ -1,0 +1,192 @@
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index 329b6edb..3031b1a8 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -33,7 +33,7 @@ group and capped by the layer budget. At each source pixel it estimates
+ variance of the square root of mean linear RGB before reconstruction. Each
+ 8 by 8 tile pools these variances and uses the smallest complete group
+ count that targets a standard error of 0.17 times the square root of the
+-frame's mean pilot intensity, up to 32 camera samples.
++frame's mean pilot intensity, up to 48 camera samples.
+ Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
+ the same camera policy, guide mode and version for every project and seed.
+ 
+@@ -42,6 +42,11 @@ inverse CDF. The color, guides and requested passes share an independent
+ sample prefix for each destination. Normalize at the actual stopping
+ count and keep the layer cap as the film scale for existing consumers.
+ The adaptive receipt includes the filter method and a pixel histogram.
++Keep the guided Combined detail correction inside the denoising clock.
++For a local count n, return at most min(0.5, (n / (n + 32))²) of the
++measured residual. Multiply by the ratio of guided RGB squared magnitude
++to the sum of guided and residual squared magnitudes. This dampens large
++outliers without changing the original AO or Noisy Image planes.
+ 
+ Verify the full set of layer traces with
+ `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.
+diff --git a/bench/integrated/paired_instance.py b/bench/integrated/paired_instance.py
+index 646e763f..428185af 100644
+--- a/bench/integrated/paired_instance.py
++++ b/bench/integrated/paired_instance.py
+@@ -54,7 +54,7 @@ def check_sampling(trace, cap):
+     group = trace.get("sample_group")
+     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
+             or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
+-            or trace.get("reconstructed_guides") is not True
++            or trace.get("reconstructed_guides") is not True or receipt.get("detail") != "sample_confidence"
+             or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
+             or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
+             or len(receipt.get("frames", [])) != 3):
+diff --git a/bench/integrated/release_policy.py b/bench/integrated/release_policy.py
+index 5891de4e..13e78c15 100644
+--- a/bench/integrated/release_policy.py
++++ b/bench/integrated/release_policy.py
+@@ -86,7 +86,7 @@ def input_passes(tree):
+ 
+ # Relative standard error on sqrt of scene-linear intensity, measured before filtering.
+ NOISE_TARGET = 0.17
+-CAMERA_CAP = 32
++CAMERA_CAP = 48
+ 
+ 
+ def camera_plan(controls):
+diff --git a/bench/integrated/test_paired_instance.py b/bench/integrated/test_paired_instance.py
+index 74841c85..066fcd67 100644
+--- a/bench/integrated/test_paired_instance.py
++++ b/bench/integrated/test_paired_instance.py
+@@ -73,14 +73,15 @@ class PairedFrameTests(unittest.TestCase):
+             receipt = dict(min=4, max=8, mean=6, histogram=counts)
+             t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True,
+                      sample_group=2, shared_filter=False, reconstructed_guides=True,
+-                     adaptive=dict(filter="inverse_cdf", target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
++                     adaptive=dict(filter="inverse_cdf", detail="sample_confidence",
++                     target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
+         self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
+         for attr, value in (("shared_filter", True), ("reconstructed_guides", False)):
+             bad = copy.deepcopy(self.post)
+             bad["layer_traces"]["edge"][attr] = value
+             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+                 check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+-        for key in ("target", "pilot", "frames", "filter"):
++        for key in ("target", "pilot", "frames", "filter", "detail"):
+             bad = copy.deepcopy(self.post)
+             bad["layer_traces"]["edge"]["adaptive"].pop(key)
+             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index 78d99a43..c9261f8c 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1669,7 +1669,17 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         // probability also enters the indirect clamp.
+         if(info.depth.x>1u){
+             float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
++#if NB_ADAPTIVE
++            // Scramble a separate one-dimensional net for each bounce.
++            // A shared specular chain then stratifies its survival draws
++            // without shifting any BSDF, light or lens dimension.
++            Sampler rr=stream;
++            rr.pixel_seed^=0x69b8fb03u;
++            rr.group=info.depth.x;
++            if(next1(rr)>=survive)break;
++#else
+             if(random_f(seed)>=survive)break;
++#endif
+             tp/=survive;
+         }
+         // Direct light at the entry is independent of choosing a continuation.
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 59a5b29c..fb6a1790 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1698,7 +1698,7 @@ fn render_inner<'scope>(
+                         })
+                     })
+                     .collect();
+-                let (rgb, device) = crate::oidn::denoise_on_profile(
++                let (mut rgb, device) = crate::oidn::denoise_on_profile(
+                     w as usize,
+                     h as usize,
+                     &color,
+@@ -1715,6 +1715,13 @@ fn render_inner<'scope>(
+                 if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                     return Err("invalid Metal OIDN output".into());
+                 }
++                if let (0, Some((map, ..))) = (offset, &estimate) {
++                    // The same validated map remains immutable until the next frame.
++                    let budgets = unsafe {
++                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
++                    };
++                    adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
++                }
+                 // Each unlinked mapping is exactly one RGB frame. Its consumer
+                 // cannot resume until FILM and finishes reading before the next FRAME.
+                 unsafe {
+@@ -1764,8 +1771,7 @@ fn render_inner<'scope>(
+         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+     }
+     if let Some(goal) = noise_target {
+-        report["adaptive"] =
+-            json!({"filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
++        report["adaptive"] = json!({"detail":"sample_confidence", "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+     }
+     report["pixel_filter"] = json!(spec.pixel_filter);
+     report["environment"] = json!(spec.environment);
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.rs b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+index eddc7186..0b5d49cd 100644
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.rs
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+@@ -47,9 +47,55 @@ pub(super) fn summarize(w: u32, h: u32, cap: u32, group: u32, budgets: &[u32]) -
+     ))
+ }
+ 
++/// Blend a bounded part of the measured color back into the guided estimate.
++/// OIDN has no per-pixel sample-count input. Give dense regions more trust,
++/// but suppress outliers relative to local signal with one weight for RGB.
++/// This acts on Combined only. The noisy film, guides and AO are read-only.
++pub(super) fn retain_detail(width: usize, budgets: &[u32], noisy: &[[f32; 3]], clean: &mut [[f32; 3]]) {
++    let stride = width.div_ceil(8);
++    for (y, (raw, row)) in noisy.chunks_exact(width).zip(clean.chunks_exact_mut(width)).enumerate() {
++        let tile_row = &budgets[(y / 8) * stride..];
++        for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
++            // Smoothly approach a half blend. The two estimates are correlated,
++            // so never replace the guided image with a high-sample raw tile.
++            let confidence = n as f32 / (n as f32 + 32.);
++            let trust = (confidence * confidence).min(0.5);
++            for (measured, estimate) in input.iter().zip(output) {
++                let [r, g, b] = *estimate;
++                let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
++                let signal = r * r + g * g + b * b;
++                let residual = dr * dr + dg * dg + db * db;
++                if !signal.is_finite() || !residual.is_finite() {
++                    continue;
++                }
++                let weight = trust * signal / (signal + residual + 1.0e-20);
++                *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
++            }
++        }
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn detail_follows_actual_counts_including_partial_tiles() {
++        let noisy = [[2., 1., 0.]; 81];
++        let mut a = [[1., 0.5, 0.]; 81];
++        let mut b = [[3., 1.5, 0.]; 81];
++        retain_detail(9, &[4, 8, 32, 64], &noisy, &mut a);
++        retain_detail(9, &[4, 8, 32, 64], &[[6., 3., 0.]; 81], &mut b);
++        assert!(a[0][0] > 1. && a[0][0] < a[8][0] && a[8][0] < a[72][0] && a[72][0] < a[80][0]);
++        for (x, y) in a.iter().zip(b) {
++            assert_eq!(x[0], 2. * x[1]);
++            assert!((3. * x[0] - y[0]).abs() < 1e-6);
++        }
++        let mut edge = [[1., 1., 1.]; 2];
++        retain_detail(2, &[64], &[[1., 1., 1.], [1.0e6, 1., 1.]], &mut edge);
++        assert_eq!(edge[0], [1., 1., 1.]);
++        assert!(edge[1][0] < 1.00001);
++    }
++
+     #[test]
+     fn partial_tiles_are_weighted_by_area() {
+         let (peak, stats) = summarize(10, 9, 32, 4, &[4, 8, 12, 32]).unwrap();
