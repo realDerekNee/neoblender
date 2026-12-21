@@ -1,6 +1,6 @@
 //! Single-part uncompressed OpenEXR 2 scanlines. All samples are FLOAT, so
 //! negative normals, HDR values and distances survive losslessly. Specification:
-//! https://openexr.com/en/latest/OpenEXRFileLayout.html
+//! <https://openexr.com/en/latest/OpenEXRFileLayout.html>
 use crate::HdrFrame;
 use std::{
     collections::BTreeMap,
