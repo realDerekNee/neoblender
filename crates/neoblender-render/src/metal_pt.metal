@@ -6559,6 +6559,15 @@ struct WfState {
     uint4 meta;        // x = pixel_idx, y = sample_index, z = group|guard|bounce|n_vol, w = counts|flags
 };
 
+// In the ordinary adaptive wavefront, L.w and half_sum.w can carry a
+// coverage tag. Leave pilot classifiers, flight histories, importance
+// weights and replay passes alone. Queue compaction and delta sampling
+// do not change the meaning of either channel.
+inline bool layered_coverage_pass(constant Params &P) {
+    constexpr uint compatible = 0x1000u | 0x40u | 0x20u;
+    return (P.guide_mode & ~compatible) == 0x800u && P.flight_guide == 0u;
+}
+
 struct WfOut {
     float4 L;   // xyz = radiance, w = 1.0 if path was spawned (adaptive tracking)
     half4 alb;  // xyz = albedo
@@ -8916,6 +8925,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             device const MatG &m = mats[tri.mat];
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
+            // Two transmissions followed by another transmissive interface
+            // establish a layered footprint before the next BSDF draw or
+            // roulette. Include specular views of the stack. Require no
+            // emitter hit, brightness threshold or agreement between paths.
+            if (FC_HAS_TRANSMISSION && !FC_HAS_VOLUME && !NB_REF && n_diff == 0u &&
+                n_trans >= 2u && m.p1.z > WEIGHT_CUTOFF && layered_coverage_pass(P))
+                outs[pid].L.w = 2.f;
             // A glossy floor can be nearly black for the whole pilot even
             // when its reflected glass has high variance. Mark the actual
             // reflected interface, not every pixel on the floor.
@@ -9597,6 +9613,13 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         } else {
             own[i]=still_neighbors_flat(i,P.width,P.height,planes,(code>>16)&7u,sum,aov,normals);
         }
+        return;
+    }
+    // wf_resolve accumulates the coverage tag across all completed
+    // groups. Reserve the remaining budget on the first observation.
+    // The regular 3x3 mask also keeps the sampled silhouette alive.
+    if (layered_coverage_pass(P) && half_sum[i].w > 0.f) {
+        own[i] = 0u;
         return;
     }
     float n=max(aov[i].w,1.f);
