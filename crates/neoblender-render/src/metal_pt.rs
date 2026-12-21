@@ -2372,8 +2372,8 @@ fn init() -> Result<Gpu, String> {
         }
         // Nested cost probes apply only to prepared stills. The normal
         // compiled program contains no diagnostic branches or counters.
-        if let Some(ref stage) = stage {
-            let flags = match stage.as_str() {
+        if let Some(stage) = stage.as_deref() {
+            let flags = match stage {
                 "histogram" => "#define NB_STAGE_HIST 1\n",
                 "hit" => "#define NB_STAGE_HIT 1\n",
                 "primary" => "#define NB_STAGE_PRIMARY 1\n#define NB_STAGE_NO_SHADOW 1\n",
