@@ -1,0 +1,303 @@
+{
+  "branch": "explore/renderer-integrated",
+  "revision": "236b2d8203b621ebcbfc99222840b0a5cac7ce46",
+  "protocol": "r23-adaptive-oidn-accurate-v1",
+  "parent": "141cb15349746baef447542df7936f82233a1d97",
+  "T": "7da8e43baf026f33cf5624ec20610ad8bd47cea2",
+  "patch_sha256": "741c27dc304ed8b7104e70b0a3e14b1fcf6bd25e65e830f0ecbed4c0959d0b9d",
+  "all_18_caps_seeds_and_frames_preserved": true,
+  "kit": {
+    "revision": "236b2d8203b621ebcbfc99222840b0a5cac7ce46",
+    "kit_id": "1f62d9397dac6b3f8be8ac78f0c4b9a6447c9f21116efbada5af9e5ec1c11f1e",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 696,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 77,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_spp": 256,
+    "release_tree": "1c5e9315700c71034bcae8f34562eed400a80d332207f530b192fe09eea45b1c"
+  },
+  "zip_returned_from_studio_byte_identical": true,
+  "studio_folder": "/Users/derek/Documents/.neoblender-context",
+  "offline_only": true,
+  "gpu_rendered": false,
+  "blender_launched": false,
+  "compiled_test_programs": 29,
+  "rust": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 541,
+      "passed": 96,
+      "not_run": 445,
+      "binary_sha256": "68d17bd7ec4631f08a46a77f68af9eb0dd077f82b8eb4aba664364fcc588f2fd"
+    }
+  ],
+  "rust_offline_passed": 133,
+  "python": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "25c7416bb319954aeeddf7498378b36a661e28c30d948053af10bc143b5117e5",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "88e6eb971ecbb5d7aba8c28ee210577bca4c2084f124733fd7379ae95d1dfc03",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "f01a8ca9b865eec590daf657eddef8955c99b83d6dbdbe9a2375e395ff85eddc",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 129,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "37098e3a3ccea0c3a8f1e13399124a843ddee7ba072287eb2aa3fcaea154866c",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 119,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "664b4460acd6dcda0e962365ae19c0e75a2ca5308898a523fb044d5959d0e302",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "dba4ff294795be67e523507646c2fcc02e6c315528eee5b82c351c653cf434a8",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "e9574f8f6b879b0bd996463931a547c2fea402b691d102dfb2b676efe5eca734",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 23,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "c31926ebeaf39541ec25fe825b01681621ff98fb0e0c50220db436579952216a",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "deff89c2fd463b378cf2886e2cfd577f83e48e85ef578c01c8854007dac45176",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "cf2399815f636dbca75ccae6d0ed453aa2c05aa5d4f85675edd9e20fcd6caeef",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "af529fc3333b3c48fde4b182726ce94854097b2c31d14aae428a93199aec1195",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "4f662eede1dd898d5bcfa9e72e7325df458582c5379c0cd7b213aeab33e02790",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "2f415611dbccd41980edce1e8790599bfd98567dcf89559382a8be625aff88e7",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "23e7462336101b4f14404420cdd7bb9cb3040800b7de8ae3587678086b0bd2b2",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "feb1f13666043cfc497aab5983fbda06658ff9a77b1810f25a9195b3f9f2aef0",
+      "failures": []
+    }
+  ],
+  "python_passed": 531,
+  "kit_tests_repeated": 23,
+  "cache_manifest_first_frame_only": {
+    "barcelona-pavilion": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "48a5266c9bf6151e0e3f0523f6f2d1fd33d79738ed3737d1b89244601e070b6f"
+    },
+    "classroom": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "7b48e0f00e04ce71fb5ec83f044cc1f0a5e8608d96f673ca2bc83aafcd7e08cd"
+    },
+    "film": {
+      "old_spp": 256,
+      "raw_prefix": 1,
+      "frame": 0,
+      "v1_fingerprint": "99eadcebf755087fe453c3cb538f82f9cffcf5f0047e1287bf7964cc718c0979"
+    },
+    "junk-shop": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "4842a551e934c51130ebff8d3d491eb9bf39ffd7f6eaf01038def04414bb89d1"
+    },
+    "lone-monk": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "51f75fa8a7a637ad661dcfbe4b65bbca770267cf8999fedbfc41205763b49d13"
+    },
+    "monster": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "795992fdbada42035c6c614cc6fa9bd3b605c7ef58ca6d77af600bfce9b2b62f"
+    },
+    "perfume_glass": {
+      "old_spp": 16384,
+      "raw_prefix": 0
+    },
+    "phone_dark": {
+      "old_spp": 8192,
+      "raw_prefix": 0
+    },
+    "racing-car": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "a9a64c0865fc4a23cb0b7368d72ca2ec999534e6f91845aae7fc0b0fad06a789"
+    },
+    "scanlands": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "f73f735ba441bb8f23ca6a9c125009709644613e8d99022a094a43e616d11616"
+    },
+    "speaker_light": {
+      "old_spp": 8192,
+      "raw_prefix": 0
+    },
+    "spring": {
+      "old_spp": 512,
+      "raw_prefix": 2,
+      "frame": 0,
+      "v1_fingerprint": "dee7cec61bd1ee309cda938548ea9029bdad5bcae715078a27113d446cca7139"
+    },
+    "volume": {
+      "old_spp": 4096,
+      "raw_prefix": 0
+    },
+    "water": {
+      "old_spp": 8192,
+      "raw_prefix": 0
+    }
+  },
+  "cpu_physics": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "46e2c395aeede63a11e3e06ff0f786403decb43c1834748bfc51def9b75f7ab4",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "c28ae4a9744872ffd3e28d08117fc689642aa5cd91cc847164ff649dc036acd5"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "19a9af345bc0156b52eeb3a34c6a4c58ecf5b5ea526a45d8342eb2e1efd4ab45"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "c3dbc24ead37029c7d386a5b7ebbec5e88622a07fa280a2aac2932c8cfe0729b"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "2e540b8a88bd1b2004d7ed350e7254258ebde1a3d4184aced275d849fab5e9d5"
+      }
+    }
+  },
+  "kit_cargo_check": true,
+  "kit_c_bridges_built": true,
+  "kit_metal_compiled": false,
+  "gpu_qualification": null,
+  "log_hashes": {
+    "build.log": "ba4487ec93e421e78dbd9fd4026980d661f79cb27dbfed8e900e5dbf5fdce94a",
+    "test-build.log": "1a9472bb5e3ee067335ed716ef0ff3f9d385a2053ef7e60b88fcdeb54553101d",
+    "cpu.log": "836f5c859d07241bbd578567f2e7b70c4dc7f65ca61d8847468ce5e25ac5deb1",
+    "kit-tests.log": "7608fc713157d45df257a75d2f2a13d14f81ccade8f45658e29946f2e13ecdb2",
+    "kit-check.log": "6ead523236076f2b4f576d002d67aa989421c0df5efd8867618072c65e144003",
+    "test-parity.log": "370fce238906867e46317b98cb90ea6902b3214d388f7d8f253ad7b595714c2a",
+    "python.log": "c4bbb71d98df95ced42f3d103fd51e726e3f721d8d6feb3adb39cbb10495ac5b"
+  }
+}
