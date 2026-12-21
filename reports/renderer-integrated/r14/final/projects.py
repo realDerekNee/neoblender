@@ -49,7 +49,15 @@ def projects():
                 assert 'INTEGRATED_SEED_END ' in (log/'run.log').read_text()
             assert record['ref']==cy['ref'] and sha(post/'2.rgb')==record['raw']
             assert sha(d/'cycles/32-17431.rgb')==cy['raw']
+            phase1=phase0=handoff=post_ms=wait=None
             if record['tag']=='instanced':
+                # resolve_ms is the whole phase-1 command buffer including film reconstruction.
+                phase1=median(t['resolve_ms'][1:])
+                phase0=trace-phase1
+                handoff=median(t['handoff_ms'][1:])
+                wait=median(t['ms'][1:])-trace
+                post_ms=median([it['ms'] for it in load(post/'result.json')['result']['rows'][1:]])
+                assert len(t['ms'])==3 and abs(hot-phase0-phase1-handoff-post_ms-wait)<1e-5
                 settings=load(post/'result.json')['result']
                 for field in ('look','view'):
                     assert settings[field]==controls[field]
@@ -72,6 +80,7 @@ def projects():
             rows.append(dict(scene=key,cap=cap,backend=pair['backend'],owner=pair['owner'],first_cycles_ms=pair['cy_ms'][0],first_neo_ms=pair['ms'][0],
                 hot_cycles_ms=base,hot_neo_ms=hot,trace_ms=trace,trace_share_pct=100*trace/hot,
                 denoise_ms=median(t['denoise_ms'][1:]) if t.get('denoise_ms') else None,non_trace_ms=other,
+                trace_shade_ms=phase0,visibility_film_phase1_ms=phase1,submit_wait_ms=wait,handoff_ms=handoff,output_ms=post_ms,
                 goal_ms=base/10,gap_ms=hot-base/10,noise_cycles=cy['noise_pct'],noise_neo=record['noise_pct'],
                 bias_neo=record['bias_pct'],worst_neo=record['worst_pct'],noise_energy_ok=qualified,
                 working_gib=observed[0],with_compiler_gib=observed[1],export_gib=load(d/'end.json')['bytes']/2**30,build=ledger['head']))

@@ -1,0 +1,36 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/int14/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final/volume/035.nb",
+    "1920",
+    "1080",
+    "640",
+    "3",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final/volume/neo-42"
+  ],
+  "owner": "75264",
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "NB_BENCH_LINEAR": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_RENDER_CORE": 1,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "SEED": 42,
+    "RAYON_NUM_THREADS": 4,
+    "NB_VOLUME_PROFILE": "scene",
+    "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final/volume-controls.json",
+    "NB_WAVEFRONT": 0,
+    "NB_ADAPTIVE": 0.01,
+    "NB_CORE_FOCUS": 80,
+    "NB_CORE_PACK": 1
+  },
+  "program": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764"
+}

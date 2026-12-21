@@ -1,0 +1,7 @@
+verified idle Studio worker 72020 (602, 59427, 29131, 217396, 44, 11810363916, 1154333806458250, 4)
+2026-12-20T17:18:05 lock 75264 gpu_bench NB_PHYSICS_REFERENCE 0
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+BENCH_HOT {"cap":640,"denoise":[467.35275,463.685833],"ms":[10604.344334,10597.432459],"seed":42,"trace":[10111.085707999999,10114.780709]}
+2026-12-20T17:18:37 end 75264 0
+
+{"denoise":true,"denoise_ms":467.35275,"denoiser":"oidn-quality-metal","device":"metal","eval_ms":8.621583000000001,"first_denoise_ms":628.649458,"first_ms":11042.860499999999,"first_trace_ms":10392.754458000001,"h":1080,"mode":"still","png":"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final/volume/neo-42/035_640spp.png","scene":"035","spp":640,"trace_ms":10114.780709,"w":1920,"warm_ms":10604.344334}

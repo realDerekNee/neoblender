@@ -1,0 +1,61 @@
+{
+  "freeze": "556902f7f6995a235da414600b6c153308e971a6",
+  "all_ten_returned": true,
+  "valid_receipts": 8,
+  "failed": {
+    "film": {
+      "pid": "77297",
+      "receipt_status": 76,
+      "exclusive_preflight": true,
+      "log": "film/neo/run.log",
+      "request": "film/neo/request.json",
+      "error": "Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+      "accepted": false,
+      "ratio": null,
+      "neo": {
+        "file": "temporal.mp4",
+        "sha256": "d40edc5989bd1a2f3c63b5233ea4371831d474cdccf97e556a8066da22a51afe",
+        "codec": "h264",
+        "decoded": 102,
+        "pts_seconds": [
+          0,
+          3.3666666666666667
+        ],
+        "contiguous_30fps": true,
+        "expected": 181,
+        "accepted": false
+      },
+      "cycles": {
+        "file": "cycles96-000-007.mp4",
+        "sha256": "0ce5be373c3344903ae37c83fdf4c6524ed498cff933ad215603e3d4ae412c0f",
+        "codec": "h264",
+        "decoded": 8,
+        "pts_seconds": [
+          0,
+          0.23333333333333334
+        ],
+        "contiguous_30fps": true,
+        "expected": 181,
+        "accepted": false
+      },
+      "first_segment_seconds": 38.526377874892205,
+      "completed_movie_receipt": false,
+      "independent_reference_frames": 0,
+      "temporal_comparison": null
+    },
+    "perfume_glass": {
+      "pid": "72645",
+      "receipt_status": 76,
+      "exclusive_preflight": true,
+      "log": "stills/perfume_glass/auto0.001-512-7919/run.log",
+      "request": "stills/perfume_glass/auto0.001-512-7919/request.json",
+      "error": "GPU benchmark failed before CPU fallback (Metal trace command 184 failed (2) [ideal guide 0+600 1280x25]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+      "accepted": false,
+      "ratio": null
+    }
+  },
+  "complete_suite": false,
+  "film_continuation_permitted": false,
+  "holdout_eligible_by_frozen_rules": false,
+  "internal_ratio": null
+}
