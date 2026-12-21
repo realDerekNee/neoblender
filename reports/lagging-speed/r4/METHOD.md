@@ -90,3 +90,17 @@ python3 -B "$report/probe/sound_check.py" "$report" kernel4/AC holdkernel/AC ker
 用本支实测文件重新生成通用 Metal 源，与 `949f4295`、`95907607`、`ef547c17` 的 547051 字节完全一致，SHA-256 为 `e8df617354a04ca7331bf192844a1d1007669bb920c519cd06cfb4b0d0a2733e`。通用库未变不能推导出所有硬件上首帧或热帧都不退步。新加的着色代码仍由原来的 `NB_STILL_OPAQUE_LOBES=1` 控制。没有新增默认开关。
 
 [离线测试日志](integration-tests.txt) · [源码校验入口](probe/verify_sources.py) · [计时与冷启动数据](frames.csv)
+
+## 补充票据复核
+
+`verify.py` 对 `kernel4`、`holdkernel`、`short4` 和 `cost4` 逐个检查程序、参数和热帧个数。在本机提供原始目录时，另核对两端相同的传输参数、进程持票标识、实际设备、三次热帧和保存图的时间对应、四次完整调用的 OIDN 执行记录以及逐帧各检查点的活跃数。原有阈值在 `adaptive.rs` 里按 UI 输入乘 5 存储，0.03 在 Metal 日志中为 0.150。四次管线调用一冷三热，四次都执行准确预滤。
+
+控制进程在计时进行中发现的外部任务包括 `12797-0`、`17876-0`、`34271-2` 的 rustc 与 `35638-3` 的 Blender。四张票全部隔离。另有五张非计时测试票记录外部编译，已在无干扰环境重排。交接时中止的 `25768-1` 也没有计分。所有入表的票都有干净的开头、过程和收尾记录，详见 [leases.csv](leases.csv)。
+
+共核验 21 张计时票的 445 份计时输出、98 组配对对照和 21 个程序变体的 168 份源码快照。79 次本线持锁记录中最长 240.38 秒。四张新增的音箱票合计 100 份线性输出，逐一读回原图和高样本参考复算，另有 345 份已核验的前期输出。可从仓库根目录复算主表及音箱单项对照。
+
+```sh
+report=reports/lagging-speed/r4
+python3 -B "$report/probe/overview.py" "$report" conserve4/s/B holdspeaker/s/B kernel4/s/C holdkernel/s/C short4/s/C short4/s/E cost4/s/B cost4/s/D crossseed/h/C scan4/c/B budget/p/B holdbudget/p/B
+python3 -B "$report/probe/sound_check.py" "$report" kernel4/AC holdkernel/AC short4/AC short4/AE short4/BD short4/CE short4/CF cost4/AB cost4/BC cost4/BD cost4/AD
+```

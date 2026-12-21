@@ -19,7 +19,8 @@
   "r4m": "95907607",
   "r4r": "a4e85ec1",
   "r4n": "6d228541",
-  "r4e": "ef547c17"
+  "r4e": "ef547c17",
+  "r4i": "ef547c17"
  },
  "changes": {
   "91b30d7ef318eeeaa3cfe53d1f0a92cd5e5dceaeab2b75e4832e9d09dc88cce6-8f9625a8b1738735ff5fc151268124d18c1c33f6bb236c0dd907ee27f95aa2ca": [
@@ -846,6 +847,40 @@
     9106,
     "",
     "#ifdef NB_PACKED_LOBES\n            // The packed opaque material contract excludes null hits, volume,\n            // and random walks. Height and closure setup consume no samples.\n            // Let emissive hits and open guides finish before termination.\n            if (WF_PLAIN_OPAQUE && !camera_ray && !aov_open && is_zero(m.emis.xyz)) {\n                if (terminate_next) break;\n                if (rr && !survive_surface(tp, s, interval_mass)) break;\n                rr = false;\n            }\n#endif\n"
+   ]
+  ],
+  "ccb672c8b6c8b9b2f53d71eec5380287e2f63b0324fdc32aadd9cdf74000681d-0042813a4e45aca9f82274d3f6012845fa55d68cc23708e47a42453d2d07eeb7": [
+   [
+    6979,
+    6979,
+    "",
+    "#ifdef NB_PACKED_LOBES\n                // In an unsplit triangle AS the upload enumerates the entire\n                // face array in order. Preserve the map for split geometry.\n                out.tri = WF_PLAIN_OPAQUE && !FC_HAS_TRANSPARENT ? h.primitive_id : prim_to_tri[h.primitive_id];\n#else\n"
+   ],
+   [
+    6980,
+    6980,
+    "",
+    "#endif\n"
+   ]
+  ],
+  "020e0c2f19fa8261fef1c5eb0dc0975907c5f42ae56c07344febad9997211fce-0541c4e9720b335044c52bb94f45ac332e86711a4c8033d32ab2ab98f826c7e7": [
+   [
+    1966,
+    1967,
+    "        let extras = name == \"wf_shade\" && (shade.directional || shade.emitters || shade.lobe_limit != 0);\n",
+    "        let extras = name == \"wf_shade\" && (shade.directional || shade.emitters || shade.lobe_limit != 0)\n            || name == \"wf_intersect\" && shade.lobe_limit != 0 && !has_transparent && !has_transmission && !source_query;\n"
+   ],
+   [
+    2272,
+    2273,
+    "                        ShadeSpec::default(),\n",
+    "                        if name == \"wf_intersect\" && shade.lobe_limit != 0 { shade } else { ShadeSpec::default() },\n"
+   ],
+   [
+    4928,
+    4928,
+    "",
+    "        debug_assert!(has_transparent || prim_to_tri.iter().copied().eq(0..tris.len() as u32));\n"
    ]
   ]
  }
