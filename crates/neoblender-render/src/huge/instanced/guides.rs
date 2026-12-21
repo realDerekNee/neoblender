@@ -33,6 +33,48 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
     Ok((albedo, normal))
 }
 
+/// OIDN can leave an isolated HDR spike when one path carries most of a
+/// pixel. Require agreement of the noisy and filtered images, and use the
+/// brighter of their neighborhoods as support. Shrink only half the excess
+/// above one stop of local contrast. Preserve hue and every raw film plane.
+pub(super) fn filter_isolated(width: usize, raw: &[[f32; 3]], clean: &mut [[f32; 3]], share: &[f32]) -> Result<()> {
+    if width == 0 || raw.len() % width != 0 || raw.len() != clean.len() || raw.len() != share.len() {
+        return Err("invalid highlight guide".into());
+    }
+    let height = raw.len() / width;
+    if width < 3 || height < 3 {
+        return Ok(());
+    }
+    let mean = |v: [f32; 3]| (v[0] + v[1] + v[2]) / 3.;
+    for i in width..raw.len() - width {
+        if share[i] <= 0.5 || i % width == 0 || i % width == width - 1 {
+            continue;
+        }
+        let center = mean(clean[i]);
+        let both = center.min(mean(raw[i]));
+        if both <= 1. {
+            continue;
+        }
+        // Adjacent candidates cannot both exceed twice the brighter
+        // neighborhood. The immutable raw value also guards an earlier edit.
+        let mut support = 0_f32;
+        for row in [i - width, i, i + width] {
+            for j in row - 1..=row + 1 {
+                if j != i {
+                    support = support.max(mean(raw[j])).max(mean(clean[j]));
+                }
+            }
+        }
+        if both > 2. * support {
+            let gain = 0.5 + support / center;
+            for c in &mut clean[i] {
+                *c *= gain;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Keep a filtered beauty layer on the same linear scale as the raw passes
 /// it will be composited with. Estimate each gain from this frame alone,
 /// before curves or glare. Leave the raw film and guide planes untouched.
@@ -67,7 +109,33 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]]) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{fold, match_radiance};
+    use super::{filter_isolated, fold, match_radiance};
+
+    #[test]
+    fn single_path_hdr_spike_needs_both_neighborhoods_to_be_isolated() {
+        let mut raw = [[1.; 3]; 9];
+        raw[4] = [12., 6., 0.];
+        let mut clean = raw;
+        let mut share = [0.5; 9];
+        filter_isolated(3, &raw, &mut clean, &share).unwrap();
+        assert_eq!(clean, raw);
+        share[4] = 0.9;
+        filter_isolated(3, &raw, &mut clean, &share).unwrap();
+        assert_eq!(clean[4], [8., 4., 0.]);
+        for supported in [true, false] {
+            let mut src = raw;
+            let mut out = raw;
+            if supported {
+                src[0] = [3.; 3];
+            } else {
+                out[0] = [3.; 3];
+            }
+            let before = out;
+            filter_isolated(3, &src, &mut out, &share).unwrap();
+            assert_eq!(out, before);
+        }
+        assert!(filter_isolated(3, &raw, &mut clean, &share[1..]).is_err());
+    }
 
     #[test]
     fn filtered_layer_preserves_channel_sums_and_spatial_ratios() {

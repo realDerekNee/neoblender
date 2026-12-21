@@ -1114,6 +1114,14 @@ fn render_inner<'scope>(
     // Independent storage keeps the original sums available to Noisy Image.
     let clean = shared::frames(d, "NB_DENOISED_FD", (w * h) as usize * 12, 1, live && mapped.is_some())?;
     let mut denoise_ms = Vec::new();
+    let path_peaks = if with_guides && reconstruct {
+        Some(
+            d.newBufferWithLength_options((w * h) as usize * 4, MTLResourceOptions::StorageModeShared)
+                .ok_or("camera path concentration")?,
+        )
+    } else {
+        None
+    };
     let reconstruction = if reconstruct {
         let weights = d
             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
@@ -1398,6 +1406,9 @@ fn render_inner<'scope>(
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
+                            if let Some(peak) = &path_peaks {
+                                enc.setBuffer_offset_atIndex(Some(peak), 0, 17);
+                            }
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
                             MTLSize {
@@ -1529,6 +1540,11 @@ fn render_inner<'scope>(
                 crate::oidn::denoise_on_profile(w as usize, h as usize, &color, None, None, spp, true, true)
             }
             .ok_or("failed to denoise Combined")?;
+            if let Some(peak) = &path_peaks {
+                // Reconstruct wrote one peak share per pixel before the frame fence.
+                let share = unsafe { std::slice::from_raw_parts(peak.contents().as_ptr().cast::<f32>(), color.len()) };
+                guides::filter_isolated(w as usize, &color, &mut rgb, share)?;
+            }
             if with_guides && extended_film {
                 guides::match_radiance(&color, &mut rgb)?;
             }
@@ -1578,6 +1594,7 @@ fn render_inner<'scope>(
         report["denoise_guides"] = json!(with_guides);
         if with_guides {
             report["guide_filter"] = json!("oidn_high_noisy_aux");
+            report["filter_isolated"] = json!(path_peaks.is_some());
         }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
@@ -1739,6 +1756,17 @@ mod tests {
         assert_eq!(shadows.add(&m, &mut program), 0);
         assert!(shadows.fallback);
         assert!(shadows.bodies.is_empty());
+    }
+
+    #[test]
+    fn transparent_depth_needs_ordered_shadow_hits() {
+        let mut m = material(6);
+        m["node_graph"]["ops"][2][1] = json!(12);
+        m["node_graph"]["leaves"][0][2][0] = json!(3);
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        let mut shadows = Shadows::default();
+        assert_eq!(shadows.add(&m, &mut p), 0);
+        assert!(shadows.fallback);
     }
 
     #[test]

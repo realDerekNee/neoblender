@@ -808,8 +808,17 @@ inline float4 camera_cell(device const float4 *table, float u, uint cell, uint w
 kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     constant float4 *cam [[buffer(2)]],
     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
-    device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
+    device Frame *accum [[buffer(16)]],
+#if NB_CAMERA_GUIDES
+    device float *peak [[buffer(17)]],
+#endif
+    uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*batch.w+xy.x;
+#if NB_CAMERA_GUIDES
+    // Diagnostic for the denoiser only. Include the realized filter weight
+    // of each contributing path, including those from adjacent cells.
+    float strongest=batch.sample?peak[i]:0.f;
+#endif
     Frame sum={};
     if(batch.sample)sum=accum[i];
     // Deterministic gather on raw independent samples, including all AOVs.
@@ -841,6 +850,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 sum.ao.w+=weight;
                 Frame path=paths[a];
                 sum.rgb+=weight*path.rgb;
+#if NB_CAMERA_GUIDES
+                strongest=max(strongest,weight*avg3(path.rgb.xyz));
+#endif
 #if NB_CAMERA_PASSES
                 sum.skyMist+=weight*path.skyMist;
                 sum.emit.xyz+=weight*path.emit.xyz;
@@ -852,6 +864,11 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             }
         }
     }
+#if NB_CAMERA_GUIDES
+    // Both numerator and denominator are unnormalized at this point.
+    if(batch.sample+NB_GROUP==batch.spp)strongest/=max(1.e-20f,avg3(sum.rgb.xyz));
+    peak[i]=strongest;
+#endif
     // Filter all signals with the same realized normalization. In
     // particular a constant transparent plate must have constant alpha.
     if(batch.sample+NB_GROUP==batch.spp){
@@ -959,17 +976,13 @@ struct Continuation {
     packed_float3 glow; float total;
     packed_float3 emission; uint group;
     packed_float3 ao;
-#if NB_SCATTERING
-    uint scatters;
-#else
-    // A surface-only queue has no volume count. Carry the inverse
-    // continuation probability in its place without growing the record.
+    // Keep the inverse continuation probability available across
+    // volume and surface events. The two bounded counters share a word.
     float rouletteScale;
-#endif
     // Visibility is six bits. Carry the previous proposal in bit six
     // across regrouping. The high byte carries the receiver lobe class.
     float2 window; uint mask,step;
-    uint flags,transparent,medium,instance;
+    uint flags; ushort transparent,scatters; uint medium,instance;
     uint4 depth;
     // Save the closest hit instead of re-intersecting the incoming ray.
     // A resumed surface only needs the incoming origin and direction.
@@ -1284,11 +1297,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
         previousSpatialMis=(task.mask&64u)!=0u;
         info.flags=task.flags&255u;receiver=(task.flags>>8u)|(task.mask&0xff000000u);info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
-#if NB_SCATTERING
         scatters=task.scatters;
-#else
         rouletteScale=task.rouletteScale;
-#endif
     }
 #endif
 #if NB_CAMERA_PASSES
@@ -1358,12 +1368,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),
-#if NB_SCATTERING
-            scatters,
-#else
             rouletteScale,
-#endif
-            window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
+            window,mask|(uint(previousSpatialMis)<<6u)|(receiver&0xff000000u),step,info.flags|(receiver<<8u),ushort(info.transparent),ushort(scatters),medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
 #if NB_CAMERA_PASSES
@@ -1746,20 +1752,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             rouletteScale/=chance;
         }
 #elif NB_WAVE && NB_SCATTERING
-        // These queues do not carry an additional clamp scale. Use the
-        // earlier test only when the project has no indirect limit.
-        if(info.depth.x>=2u && info.depth.x<=3u && cam[8].y==0.f){
-            float chance=clamp(2.f*maxc(tp),.25f,1.f);
+        // A direct-only medium has no indirect scattering continuation
+        // to compete with this surface branch. Preserve the project clamps
+        // on surviving paths, including after a change of medium.
+        bool directMedium=cam[7].y==0.f;
+        if(info.depth.x<=3u && (directMedium || (info.depth.x>=2u && cam[8].y==0.f))){
+            float chance=directMedium?clamp(maxc(tp)/rouletteScale,.125f,1.f):clamp(2.f*maxc(tp),.25f,1.f);
             if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
             tp/=chance;
+            if(directMedium)rouletteScale/=chance;
         }
 #endif
         if(info.depth.x>3u && info.depth.x<=uint(cam[6].x) && all(info.depth.yzw<=uint3(cam[6].yzw))){
-#if NB_WAVE && !NB_SCATTERING
             float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
-#else
-            float survive=min(1.f,sqrt(maxc(tp)));
-#endif
             if(random_f(seed)>=survive)break;
             tp/=survive;
         }
