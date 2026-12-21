@@ -140,6 +140,10 @@ constant bool FC_WF_EMITTERS [[function_constant(20)]];
 // Maximum number of nonempty packed lobes, proven from the material table.
 constant uint FC_WF_LOBE_LIMIT [[function_constant(21)]];
 constant uint WF_LOBE_LIMIT = is_function_constant_defined(FC_WF_LOBE_LIMIT) ? FC_WF_LOBE_LIMIT : 0u;
+// opaque_lobe_limit admits only a coat over a conductor or dielectric.
+// Procedural base, roughness and bump do not change the lobe kinds.
+// The other packed pipeline has its own material contract.
+constant bool WF_PLAIN_OPAQUE = WF_LOBE_LIMIT != 0u && !FC_HAS_TRANSMISSION;
 #endif
 
 // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
@@ -1290,7 +1294,11 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     float alpha0 = rough * rough;
     float metallic_in = metal, ior_in = surface_ior, trans_in = m.p1.z, coat_in = second ? m.p2.w : m.p1.w;
 
+#ifdef NB_PACKED_LOBES
+    if (!WF_PLAIN_OPAQUE && ((m.flags & 256u) || (second && sheen_layer.w > 0.f))) {
+#else
     if ((m.flags & 256u) || (second && sheen_layer.w > 0.f)) {
+#endif
         float4 sheet = second ? sheen_layer : m.color2;
         float3 abc = sheen_ltc(tab, dot(sheen_n,wi), second ? sheen_rough : m.pa);
         if (abc.x > 1.e-5f && abc.z > 1.e-5f) {
@@ -1333,7 +1341,11 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     float coat_entry = w.x;
     if (!SIMPLE_SURFACES && !is_zero(emission)) c.emission = emission * w;
 
+#ifdef NB_PACKED_LOBES
+    if (!WF_PLAIN_OPAQUE && (m.flags & 512u)) {
+#else
     if (m.flags & 512u) {
+#endif
         // Emission was already scaled at extraction for the mesh-light CDF.
         float3 wt = m.color2.xyz * m.color2.w;
         Lobe lt = Lobe{K_TRANSLUCENT,1.f,1.f,avg3(wt),wi,float3(0),wt};
@@ -1344,7 +1356,11 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     float mu = max(dot(wi, sn), 0.0f);
     float3 cb = clamp(base, 0.0f, 1.0f);
 
+#ifdef NB_PACKED_LOBES
+    if (!WF_PLAIN_OPAQUE && (m.flags & 4096u)) {
+#else
     if (m.flags & 4096u) {
+#endif
         float3 tint = (m.flags & MATERIAL_TINTED_GLOSS) ? cb : m.color2.xyz;
         float3 reflectance = tint*m.color2.w;
         float3 axis = (m.flags&4194304u) ? ensure_valid_specular_reflection(ng,wi,coat_n) : sn;
@@ -1362,7 +1378,11 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         float s = pow(1.0f - mu, 5.0f);
         float3 alb = mix(cb, float3(1.0f), s);
         Lobe l; l.kind = K_METAL; l.n = sn; l.alpha = max(alpha0, blur); l.eta = 1.0f; l.tint = cb;
+#ifdef NB_PACKED_LOBES
+        if (!WF_PLAIN_OPAQUE && (m.flags & 32u)) {
+#else
         if (m.flags & 32u) {
+#endif
             l.eta = -1.f;
             alb = cb;
             if (m.flags & 32768u) {
@@ -1541,6 +1561,9 @@ inline float bump_visibility(float3 reference,float3 normal,float3 wo) {
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans, bool directional = false) {
     if (l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
+#ifdef NB_PACKED_LOBES
+    if (!WF_PLAIN_OPAQUE) {
+#endif
     if (l.kind == K_FIBER) return fiber_eval(l,wi,wo);
     if (l.kind == K_TRANSLUCENT) {
         float pdf = geo_trans ? max(0.f,-dot(n,wo))*INV_PI_F : 0.f;
@@ -1573,6 +1596,9 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float pdf=avg*INV_PI_F;
         return float4(l.weight*pdf,pdf);
     }
+#ifdef NB_PACKED_LOBES
+    }
+#endif
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
         float c = dot(n, wo);
@@ -2048,18 +2074,34 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_GLOSSY;
     } else
 #endif
+#ifdef NB_PACKED_LOBES
+    if (!WF_PLAIN_OPAQUE && l.kind == K_FIBER) {
+#else
     if (l.kind == K_FIBER) {
+#endif
         wo=fiber_sample(l,wi,u,label);
+#ifdef NB_PACKED_LOBES
+    } else if (!WF_PLAIN_OPAQUE && l.kind == K_TRANSLUCENT) {
+#else
     } else if (l.kind == K_TRANSLUCENT) {
+#endif
         wo = -to_world(sample_cos_hemisphere(u.y,u.z),t,b,l.n);
         label = L_TRANSMIT;
+#ifdef NB_PACKED_LOBES
+    } else if (!WF_PLAIN_OPAQUE && l.kind == K_SHEEN) {
+#else
     } else if (l.kind == K_SHEEN) {
+#endif
         float3 axis = wi - l.n*dot(l.n,wi);
         if (dot(axis,axis) > 1.e-9f) { t = normalize(axis); b = cross(l.n,t); }
         float3 v = sample_cos_hemisphere(u.y,u.z);
         wo = safe_normalize(t*(v.x-l.eta*v.z) + b*v.y + l.n*(l.alpha*v.z));
         label = L_DIFFUSE;
+#ifdef NB_PACKED_LOBES
+    } else if(!WF_PLAIN_OPAQUE && l.kind==K_CONE){
+#else
     } else if(l.kind==K_CONE){
+#endif
         float phi=TAU_F*u.w;
         float3 axis=l.n*l.eta+sqrt(max(0.f,1.f-l.eta*l.eta))*(t*cos(phi)+b*sin(phi));
         make_frame(axis,t,b);
