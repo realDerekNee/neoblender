@@ -9,21 +9,14 @@ pub(super) struct Features {
     pub(super) emitter: bool,
     pub(super) queries: bool,
     pub(super) mixed: bool,
-    pub(super) bump: bool,
     pub(super) generated_shift: bool,
+    pub(super) bump: bool,
     pub(super) lobes: usize,
-}
-
-pub(super) fn uses_bump(material: &Value) -> bool {
-    material["node_graph"]["ops"]
-        .as_array()
-        .is_some_and(|ops| ops.iter().any(|op| op[0] == "bump"))
 }
 
 impl Features {
     pub(super) fn observe(&mut self, material: &Value) {
         self.mixed |= material.get("medium_index").is_some();
-        self.bump |= uses_bump(material);
         let graph = &material["node_graph"];
         if graph["version"] != 2 {
             self.extended = true;
@@ -33,6 +26,7 @@ impl Features {
         self.generated_shift |= ops
             .iter()
             .any(|op| op[0] == "channel_data" && op[1].as_u64().is_some_and(|mode| matches!(mode % 8, 5 | 6)));
+        self.bump |= ops.iter().any(|op| op[0] == "bump");
         self.queries |= ops.iter().any(|op| op[0] == "occlusion");
         let literal = |i: &Value| -> Option<f32> {
             let op = &ops[i.as_u64()? as usize];
@@ -94,7 +88,8 @@ impl Features {
 
     pub(super) fn defines(&self) -> String {
         format!(
-            "#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            "#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            u8::from(self.bump),
             u8::from(!self.extended),
             self.slots()
         )

@@ -4,6 +4,34 @@ import release_policy as policy
 
 
 class ReleasePolicy(unittest.TestCase):
+    def test_pin_only_the_scenes_comparison_seed(self):
+        from types import SimpleNamespace as Item
+
+        def curve(path="cycles.seed", mute=False):
+            return Item(data_path=path, mute=mute)
+
+        seed, driver, other, camera, clamp, muted = (
+            curve(), curve(), curve(), curve("camera.location"), curve("cycles.sample_clamp_direct"), curve(mute=True))
+        bags = {2: Item(fcurves=[seed, camera, muted]), 3: Item(fcurves=[other])}
+        action = Item(layers=[Item(strips=[Item(channelbag=bags.get)])])
+        scene = Item(animation_data=Item(action=action, action_slot=2, drivers=[driver, clamp]))
+        self.assertEqual(policy.pin_timing_seed(scene), 2)
+        self.assertTrue(seed.mute and driver.mute and muted.mute)
+        self.assertFalse(camera.mute or other.mute or clamp.mute)
+        self.assertEqual(policy.pin_timing_seed(scene), 0)
+        self.assertEqual(policy.pin_timing_seed(Item(animation_data=None)), 0)
+
+    def test_camera_budget_is_independent_of_identity_and_saved_layer_order(self):
+        controls = dict(res=[512, 256], layers=[["main", True, 0], ["second", True, 70]])
+        normal = policy.camera_plan(controls)
+        other = dict(controls, scene="another", layers=[["detail", True, 70], ["background", True, 0]])
+        self.assertEqual(normal, policy.camera_plan(other))
+        samples, guides = normal
+        self.assertTrue(guides)
+        self.assertEqual(policy.layer_samples("USE", samples, 70), 70)
+        with self.assertRaises(ValueError):
+            policy.camera_plan(dict(controls, layers=[["disabled", False, 0]]))
+
     def test_layer_budgets(self):
         self.assertEqual(policy.layer_samples("USE", 12, 70), 70)
         self.assertEqual(policy.layer_samples("IGNORE", 12, 70), 12)

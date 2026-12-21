@@ -155,6 +155,8 @@ class Compiler:
     def __init__(self, out, images):
         self.out, self.images = out, images
         self.ops, self.leaves = [], []
+        # Automatic displacement uses a tenth of a ray differential.
+        self.bump_width = 0.1
         self.emitted = {}
         self.seen, self.const = {}, {}
         self.channels = []
@@ -180,6 +182,8 @@ class Compiler:
                 v = (a + b, a - b, a * b, a / b if b else 0.0)[mode & 127]
             if np.isfinite(v):
                 return self.literal(float(np.clip(v, 0, 1) if mode & 128 else v))
+        if self.instanced and not rows and (op == "bump" or (op == "coord" and mode >= 32)):
+            rows = [(self.bump_width, 0., 0., 0.)]
         key = (op, mode, tuple(args), tuple(map(tuple, rows)))
         if key in self.emitted:
             return self.emitted[key]
@@ -199,7 +203,7 @@ class Compiler:
         if not socket.is_linked:
             return self.literal(socket.default_value)
         out = socket.links[0].from_socket
-        key = (out.as_pointer(), shift, tuple(x.as_pointer() for x in self.groups))
+        key = (out.as_pointer(), shift, self.bump_width if shift else None, tuple(x.as_pointer() for x in self.groups))
         if key not in self.seen:
             self.seen[key] = self.output(out, shift)
         i = self.seen[key]
@@ -210,7 +214,25 @@ class Compiler:
     def coord(self, name, shift=0):
         self.needs.add(name)
         names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal"
-        return self.emit("coord", mode=enum(name, names) + 32 * shift)
+        code = enum(name, names)
+        if not isinstance(shift, tuple):
+            return self.emit("coord", mode=code + 32 * shift)
+        # A differential taken within another bump is centred on the
+        # outer sample. In the tangent plane the supported position, UV
+        # and generated coordinates are affine. Form the translated
+        # coordinate *before* evaluating textures and other nonlinear nodes.
+        dx, dy = shift
+        if code > 3 or not (dx or dy):
+            return self.emit("coord", mode=code)
+        if dx:
+            x = self.emit("coord", mode=code + 32, rows=[(dx, 0., 0., 0.)])
+        if dy:
+            y = self.emit("coord", mode=code + 64, rows=[(dy, 0., 0., 0.)])
+        if dx and dy:
+            center = self.emit("coord", mode=code)
+            delta = self.emit("vector", [y, center, self.zero, self.zero], 1)
+            return self.emit("vector", [x, delta, self.zero, self.zero], 0)
+        return x if dx else y
 
     def channel(self, kind, name, mode):
         pair = (kind, name)
@@ -548,9 +570,21 @@ class Compiler:
                 self.needs.add("MikkTSpace")
             return self.emit("normal", [get("Color"), get("Strength")], enum(n.space, "TANGENT WORLD OBJECT"))
         if t == "BUMP":
-            require(not shift, "nested bump")
-            a = [self.input(n.inputs["Height"], axis) for axis in range(3)]
-            return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
+            require(self.instanced or not shift, "nested bump")
+            width = n.inputs.get("Filter Width") if self.instanced else None
+            previous = self.bump_width
+            if shift:
+                dx, dy = shift if isinstance(shift, tuple) else ((previous, 0.) if shift == 1 else (0., previous))
+                shift = (dx, dy)
+            try:
+                if width is not None:
+                    require(not width.is_linked, "linked bump filter width")
+                    self.bump_width = float(width.default_value)
+                offsets = [(dx, dy), (dx + self.bump_width, dy), (dx, dy + self.bump_width)] if shift else range(3)
+                a = [self.input(n.inputs["Height"], axis) for axis in offsets]
+                return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
+            finally:
+                self.bump_width = previous
         if self.instanced and t == "TEX_WHITE_NOISE" and n.noise_dimensions == "1D":
             # In 5.3 the 1D node exposes only W, with no Vector socket.
             return self.emit("white", [get("W")], 2 + int(out.name == "Color"))
@@ -575,6 +609,10 @@ class Compiler:
             if t == "TEX_WHITE_NOISE":
                 require(n.noise_dimensions == "3D", "white noise dimension")
                 return self.emit("white", [uv], color)
+            # A sky texture, for example, needs a directional evaluation.
+            # Keep the node type in the rejection and do not substitute its
+            # default socket color through the compatibility exporter.
+            require(n.inputs.get("Scale") is not None, f"{t} requires a dedicated texture evaluator")
             scale = get("Scale")
             if t == "TEX_CHECKER":
                 return self.emit("checker", [uv, scale, get(1), get(2)], color)

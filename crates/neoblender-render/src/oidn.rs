@@ -855,27 +855,6 @@ pub fn denoise_on(
     denoise_on_profile(w, h, color, albedo, normal, spp, gpu_ok, false)
 }
 
-/// A resident instance film supplies two fresh, noisy camera guides on
-/// each frame. Use the high-quality RT network's noisy-auxiliary path
-/// directly, without two separate auxiliary prefilters or a device change.
-#[cfg(feature = "huge-scenes")]
-pub(crate) fn denoise_camera_film(
-    w: usize,
-    h: usize,
-    color: &[[f32; 3]],
-    albedo: &[[f32; 3]],
-    normal: &[[f32; 3]],
-) -> Option<(Vec<[f32; 3]>, &'static str)> {
-    let n = w.checked_mul(h)?;
-    if n == 0 || color.len() != n || albedo.len() != n || normal.len() != n {
-        return None;
-    }
-    let mut d = device()?.lock().ok()?;
-    let key = (w, h, 6, Guides::Noisy, true, true, None);
-    let rgb = unsafe { run(&mut d, false, key, color, Some(albedo), Some(normal)) }?;
-    Some((rgb, d.kind))
-}
-
 /// Select the high-quality clean-guide network for difficult specular stills, without changing process environment.
 #[allow(clippy::too_many_arguments)]
 pub fn denoise_on_profile(

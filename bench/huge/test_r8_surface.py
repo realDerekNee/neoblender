@@ -38,6 +38,57 @@ class TestSurface(unittest.TestCase):
     def surface(self, previous=None):
         return Surface(HERE, {}, self.atlas, self.bindings, previous)
 
+    def test_shifted_coordinate_width_survives_instancing_and_rest_remap(self):
+        with patch.object(sys, "path", [str(HERE), *sys.path]):
+            from generated_coords import bind_generated
+        c = self.surface()
+        middle = c.coord("Generated")
+        narrow = c.coord("Generated", 1)
+        c.bump_width = 0.5
+        self.assertEqual(c.coord("Generated"), middle)
+        wide = c.coord("Generated", 1)
+        self.assertNotEqual(narrow, wide)
+        self.assertEqual(c.coord("Generated", 1), wide)
+        m = {"node_graph": {"ops": c.ops}, "channels": []}
+        bind_generated(m)
+        ops = m["node_graph"]["ops"]
+        self.assertEqual(ops[middle], ["channel_data", 0, [], []])
+        self.assertEqual(ops[narrow], ["channel_data", 5, [], [(0.1, 0, 0, 0)]])
+        self.assertEqual(ops[wide], ["channel_data", 5, [], [(0.5, 0, 0, 0)]])
+
+    def test_sky_material_rejects_missing_evaluator_before_scale_lookup(self):
+        sky = Box(type="TEX_SKY", mute=False, inputs={"Vector": Box(is_linked=False)})
+        with self.assertRaisesRegex(Unsupported, "^TEX_SKY requires a dedicated texture evaluator"):
+            self.surface().output(Box(node=sky, name="Color"), 0)
+
+    def test_nested_bump_translates_height_samples_before_texture_evaluation(self):
+        c = self.surface()
+        def value(v):
+            return Box(is_linked=False, default_value=v)
+        uv = Box(node=Box(type="NEW_GEOMETRY", mute=False), name="Position",
+                 type="VECTOR", as_pointer=lambda: 3)
+        height = Box(is_linked=True, links=[Box(from_socket=uv)], type="VALUE")
+        bump = Box(type="BUMP", mute=False, invert=False, inputs={
+            "Height": height, "Filter Width": value(0.25), "Strength": value(1),
+            "Distance": value(2), "Normal": value([0, 0, 0])})
+        c.bump_width = 0.5
+        idx = c.output(Box(node=bump), 1)
+        op, _, args, payload = c.ops[idx]
+        self.assertEqual((op, payload, c.bump_width), ("bump", [(0.25, 0, 0, 0)], 0.5))
+
+        def offset(i):
+            op, mode, ids, data = c.ops[i]
+            if op == "scalar":
+                return offset(ids[0])
+            if op == "coord":
+                return {3: (0, 0), 35: (data[0][0], 0), 67: (0, data[0][0])}[mode] if data else (0, 0)
+            self.assertEqual(op, "vector")
+            return tuple(x + (-1 if mode else 1) * y for x, y in zip(offset(ids[0]), offset(ids[1])))
+
+        self.assertEqual([offset(i) for i in args[:3]], [(0.5, 0), (0.75, 0), (0.5, 0.25)])
+        idx = c.output(Box(node=bump), (0.25, 0.75))
+        self.assertEqual([offset(i) for i in c.ops[idx][2][:3]], [(0.25, 0.75), (0.5, 0.75), (0.25, 1)])
+
     def test_missing_file_on_first_capture_and_edit(self):
         self.atlas.layout.return_value = (0, 0, False)
         for previous in (None, {}):

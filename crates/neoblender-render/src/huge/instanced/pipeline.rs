@@ -143,7 +143,6 @@ impl Generator<'_> {
             "{debug}#define NB_GENERATED_SHIFT {}\n",
             u8::from(features.generated_shift)
         );
-        let debug = format!("{debug}#define NB_CAMERA_BUMP {}\n", u8::from(features.bump));
         let debug = format!("{debug}#define NB_MIXED_BOUNDARY {}\n", u8::from(features.mixed));
         let debug = format!("{debug}#define NB_NODE_QUERIES {}\n", u8::from(features.queries));
         let reference = crate::pathtracer::physics_reference();
@@ -175,7 +174,7 @@ impl Generator<'_> {
         } else {
             source
         };
-        let source = if shadows.scattering && !profile {
+        let source = if !profile && shadows.scattering && layouts.media != 0 {
             source.replace("// NB_MEDIUM_GRAPH", &layouts.medium_source())
         } else {
             source.replace("// NB_MEDIUM_GRAPH", "return node_eval(g,q,r);")

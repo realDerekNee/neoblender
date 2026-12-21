@@ -71,8 +71,8 @@ impl Layouts {
             return "return node_eval(g,q,r);".into();
         }
         let mut code = self.graph(self.media);
-        // A large unrelated surface program must not force every medium
-        // step through the interpreter. Only unknown layouts fall through.
+        // A long surface graph can share the scene with small volume graphs.
+        // Layout zero always executes the original interpreter.
         if self.fallback {
             code.push_str("return node_eval(g,q,r);");
         }
@@ -115,6 +115,8 @@ struct Spec {
     #[serde(default)]
     pixel_filter: footprint::Filter,
     lamps: Vec<[[f32; 4]; 6]>,
+    #[serde(default)]
+    lamp_ranges: Vec<[f32; 4]>,
     #[serde(default)]
     light_tree: bool,
     materials: Vec<Value>,
@@ -327,6 +329,8 @@ impl Shadows {
                 0 => {
                     let alpha = &ops[reg(7)];
                     if alpha[0] != "constant" || alpha[3][0][0].as_f64() != Some(1.) {
+                        // A Principled surface contributes its uncovered fraction.
+                        // Its BSDF, normal and emission are dead on this shadow ray.
                         live[reg(0)] = true;
                         live[reg(7)] = true;
                         terms.push((reg(0), reg(7), true));
@@ -380,13 +384,11 @@ impl Shadows {
             }
             pos = data + len;
         }
-        for (weight, value, alpha) in terms {
-            let (w, v) = (slots[weight], slots[value]);
+        for (w, value, alpha) in terms {
             if alpha {
-                // The same scalar opacity and closure weight as transparency().
-                writeln!(out, "t+=r[{w}].x*(1.f-saturate(r[{v}].x));").ok()?;
+                writeln!(out, "t+=r[{}].x*(1.f-saturate(r[{}].x));", slots[w], slots[value]).ok()?;
             } else {
-                writeln!(out, "t+=r[{w}].x*max(r[{v}].xyz,0.f);").ok()?;
+                writeln!(out, "t+=r[{}].x*max(r[{}].xyz,0.f);", slots[w], slots[value]).ok()?;
             }
         }
         out.push_str("return max(t,0.f);");
@@ -419,6 +421,27 @@ impl Shadows {
 fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
     let budget = if expensive { 1 << 19 } else { 1 << 21 };
     (budget / w / lanes).clamp(1, h)
+}
+
+/// Specialize only properties shared by every emitter after live edits.
+/// A variable count avoids unrolling long lists or keying the pipeline
+/// archive by arbitrary scene sizes. Position, color and power stay dynamic.
+fn lamp_defines(lamps: &[[[f32; 4]; 6]]) -> String {
+    let mut code = String::new();
+    if lamps.len() <= 1 {
+        code.push_str(&format!("#define NB_FIXED_LAMP_COUNT {}u\n", lamps.len()));
+    }
+    if let Some(first) = lamps.first() {
+        let kind = first[0][3];
+        if (0.0..=4.0).contains(&kind) && kind.fract() == 0. && lamps.iter().all(|l| l[0][3] == kind) {
+            code.push_str(&format!("#define NB_FIXED_LAMP_KIND {}u\n", kind as u32));
+        }
+    }
+    // The environment is always visible to all three surface components.
+    if lamps.iter().all(|l| l[4][3] as u32 & 14 == 14) {
+        code.push_str("#define NB_FULL_SURFACE_LIGHTS 1\n");
+    }
+    code
 }
 
 /// Bound simultaneous sample storage. Batches keep independent path state,
@@ -596,23 +619,51 @@ fn render_inner<'scope>(
     }
     let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
     let extended_film = spec.camera_passes.is_some() && !profile;
+    // An explicit consumer pass set takes priority over the old transparent-film
+    // convention. Material graph AO is evaluated independently of the film.
+    let ao_pass = match std::env::var("NB_INSTANCED_AO").as_deref() {
+        Ok("0") => false,
+        Ok("1") => true,
+        Err(std::env::VarError::NotPresent) => spec.camera_passes.map_or(spec.camera[5][3] > 0., |v| v[3] > 0.),
+        _ => return Err("invalid film AO request".into()),
+    };
+    let debug = format!("{debug}#define NB_FILM_AO {}\n", u8::from(ao_pass));
     let with_guides = std::env::var("NB_INSTANCED_GUIDES").as_deref() == Ok("1");
     if with_guides && (profile || staged || std::env::var_os("NB_DENOISED_FD").is_none()) {
         return Err("camera guides require in-frame denoising".into());
     }
-    let live_mode = std::env::var("NB_LIVE_FILM");
-    let combined_only = live_mode.as_deref() == Ok("combined");
-    let live = combined_only || live_mode.as_deref() == Ok("1");
-    let debug = format!(
-        "{debug}#define NB_CAMERA_GUIDES {}\n#define NB_COMBINED_ONLY {}\n",
-        u8::from(with_guides),
-        u8::from(combined_only)
-    );
+    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
+    let noisy_guides = std::env::var("NB_INSTANCED_NOISY_GUIDES").as_deref() == Ok("1");
+    if noisy_guides
+        && (!with_guides
+            || neoblender_ir::envvar::var("OIDN_PREFILTER").as_deref() != Ok("none")
+            || neoblender_ir::envvar::var("OIDN_QUALITY").as_deref() != Ok("high"))
+    {
+        return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
+    }
+    let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
     let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
         u8::from(spec.environment.is_some()),
         u8::from(extended_film)
     );
+    let light_code = lamp_defines(&spec.lamps);
+    let debug = format!("{debug}{light_code}");
+    let ranged = !spec.lamp_ranges.is_empty();
+    if ranged
+        && (spec.lamp_ranges.len() != spec.lamps.len()
+            || spec
+                .lamp_ranges
+                .iter()
+                .any(|v| !v.iter().all(|x| x.is_finite()) || v[1] < 0.))
+    {
+        return Err("invalid light distance ranges".into());
+    }
+    let debug = if ranged {
+        format!("{debug}#define NB_LAMP_RANGE 1\n")
+    } else {
+        debug
+    };
     let world = world::append(dir, spec.environment, &mut shading)?;
     let c = &spec.stats;
     if spec.basis != "catmull_rom"
@@ -673,7 +724,6 @@ fn render_inner<'scope>(
             u32::from(program.medium) * 2
                 + u32::from(program.transparent)
                 + 128 * u32::from(program.queries)
-                + 1024 * u32::from(features::uses_bump(m))
                 + shadows.add(m, &mut program)
                 + 64 * u32::from(may_emit(m))
                 + 32 * u32::from(
@@ -887,12 +937,19 @@ fn render_inner<'scope>(
     if lights.is_empty() {
         lights.push([[0.; 4]; 6]);
     }
-    let lamps = buf_with(d, &lights).ok_or("lamps")?;
-    let mut camera = spec.camera.to_vec();
-    if spec.border.is_some() {
-        camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
+    let lamps = if ranged {
+        let mut rows = Vec::with_capacity(lights.len() * 7);
+        for (lamp, range) in lights.iter().zip(&spec.lamp_ranges) {
+            rows.extend_from_slice(lamp);
+            rows.push(*range);
+        }
+        buf_with(d, &rows)
+    } else {
+        buf_with(d, &lights)
     }
-    camera.resize(11, [0.; 4]);
+    .ok_or("lamps")?;
+    let mut camera = spec.camera.to_vec();
+    camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     camera.push(world);
     camera.push(spec.camera_passes.unwrap_or_default());
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
@@ -902,9 +959,22 @@ fn render_inner<'scope>(
         .ok_or("film")?;
     let guide_count = (w * h * group) as usize;
     let camera_guides = if with_guides {
+        let storage = if reconstruct {
+            MTLResourceOptions::StorageModePrivate
+        } else {
+            MTLResourceOptions::StorageModeShared
+        };
         Some(
-            d.newBufferWithLength_options(guide_count * 24, MTLResourceOptions::StorageModeShared)
+            d.newBufferWithLength_options(guide_count * 24, storage)
                 .ok_or("camera guide buffer")?,
+        )
+    } else {
+        None
+    };
+    let filtered_guides = if with_guides && reconstruct {
+        Some(
+            d.newBufferWithLength_options((w * h) as usize * 24, MTLResourceOptions::StorageModeShared)
+                .ok_or("reconstructed camera guides")?,
         )
     } else {
         None
@@ -1117,6 +1187,13 @@ fn render_inner<'scope>(
     )?;
     // Independent storage keeps the original sums available to Noisy Image.
     let clean = shared::frames(d, "NB_DENOISED_FD", (w * h) as usize * 12, 1, live && mapped.is_some())?;
+    let clean_ao = shared::frames(
+        d,
+        "NB_DENOISED_AO_FD",
+        (w * h) as usize * 12,
+        1,
+        with_guides && clean.is_some() && ao_pass,
+    )?;
     let mut denoise_ms = Vec::new();
     let path_stats = if with_guides && reconstruct {
         Some(
@@ -1419,8 +1496,12 @@ fn render_inner<'scope>(
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
+                            if let (Some(raw), Some(out)) = (&camera_guides, &filtered_guides) {
+                                enc.setBuffer_offset_atIndex(Some(raw), 0, 17);
+                                enc.setBuffer_offset_atIndex(Some(out), 0, 18);
+                            }
                             if let Some(stats) = &path_stats {
-                                enc.setBuffer_offset_atIndex(Some(stats), 0, 17);
+                                enc.setBuffer_offset_atIndex(Some(stats), 0, 19);
                             }
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
@@ -1546,37 +1627,69 @@ fn render_inner<'scope>(
                 return Err("instanced denoising requires Metal OIDN".into());
             }
             let inv = 1.0 / spp as f32;
-            let color: Vec<[f32; 3]> = pixels
-                .chunks_exact(if extended_film { 64 } else { 48 })
-                .map(|p| std::array::from_fn(|i| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) * inv))
-                .collect();
-            let (mut rgb, device) = if let Some(g) = &camera_guides {
-                // The trace command buffer has completed. One six-float record
-                // per camera lane, written only at stage zero in this frame.
-                let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), guide_count) };
-                let (albedo, normal) = guides::fold(raw, color.len(), spp)?;
-                crate::oidn::denoise_camera_film(w as usize, h as usize, &color, &albedo, &normal)
+
+            let aux = if let Some(g) = &camera_guides {
+                // Reconstruction has applied the RGB weights across all lanes.
+                // A direct film keeps one accumulated record per lane instead.
+                let (g, count) = match &filtered_guides {
+                    Some(out) => (out, (w * h) as usize),
+                    None => (g, guide_count),
+                };
+                let raw = unsafe { std::slice::from_raw_parts(g.contents().as_ptr().cast::<[f32; 6]>(), count) };
+                Some(guides::fold(raw, (w * h) as usize, spp)?)
             } else {
-                crate::oidn::denoise_on_profile(w as usize, h as usize, &color, None, None, spp, true, true)
-            }
-            .ok_or("failed to denoise Combined")?;
-            if let Some(stats) = &path_stats {
-                // Reconstruct wrote one packed float3 per pixel before the frame fence.
-                let stats =
-                    unsafe { std::slice::from_raw_parts(stats.contents().as_ptr().cast::<[f32; 3]>(), color.len()) };
-                guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
-                guides::reduce_residual(w as usize, &mut rgb, stats);
-            }
-            if with_guides && extended_film {
-                guides::match_radiance(&color, &mut rgb)?;
-            }
-            if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
-                return Err("invalid Metal OIDN output".into());
-            }
-            // The second unlinked mapping is exactly one RGB frame. Its consumer
-            // cannot resume until FILM and finishes reading before the next FRAME.
-            unsafe {
-                std::ptr::copy_nonoverlapping(rgb.as_ptr(), slot[0].contents().as_ptr().cast::<[f32; 3]>(), rgb.len());
+                None
+            };
+            for (offset, buffer) in [(0, Some(slot)), (32, clean_ao.as_ref())] {
+                let Some(buffer) = buffer else { continue };
+                let color: Vec<[f32; 3]> = pixels
+                    .chunks_exact(if extended_film { 64 } else { 48 })
+                    .map(|p| {
+                        std::array::from_fn(|i| {
+                            let start = offset + 4 * i;
+                            f32::from_le_bytes(p[start..start + 4].try_into().unwrap()) * inv
+                        })
+                    })
+                    .collect();
+                let (mut rgb, device) = crate::oidn::denoise_on_profile(
+                    w as usize,
+                    h as usize,
+                    &color,
+                    aux.as_ref().map(|a| a.0.as_slice()),
+                    aux.as_ref().map(|a| a.1.as_slice()),
+                    spp,
+                    true,
+                    // The uniform path selects the same high quality network
+                    // but passes unfiltered auxiliaries as noisy inputs. The
+                    // original accurate path separately filters each guide.
+                    !noisy_guides,
+                )
+                .ok_or("failed to denoise film pass")?;
+                if offset == 0 {
+                    if let Some(stats) = &path_stats {
+                        // Reconstruct wrote one packed float3 per pixel before the frame fence.
+                        let stats = unsafe {
+                            std::slice::from_raw_parts(stats.contents().as_ptr().cast::<[f32; 3]>(), color.len())
+                        };
+                        guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
+                        guides::reduce_residual(w as usize, &mut rgb, stats);
+                    }
+                    if with_guides && extended_film {
+                        guides::match_radiance(&color, &mut rgb)?;
+                    }
+                }
+                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                    return Err("invalid Metal OIDN output".into());
+                }
+                // Each unlinked mapping is exactly one RGB frame. Its consumer
+                // cannot resume until FILM and finishes reading before the next FRAME.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        rgb.as_ptr(),
+                        buffer[0].contents().as_ptr().cast::<[f32; 3]>(),
+                        rgb.len(),
+                    );
+                }
             }
             denoise_ms.push(start.elapsed().as_secs_f64() * 1e3);
         }
@@ -1616,20 +1729,24 @@ fn render_inner<'scope>(
         report["wave_bands_per_group"] = json!(bands_per_group);
         report["wave_rows"] = json!(rows_per_band);
     }
-    report["combined_only"] = json!(combined_only);
     report["submission_ms"] = json!(submission_ms);
+    report["film_ao"] = json!(ao_pass);
     if clean.is_some() {
+        report["denoise_ao"] = json!(clean_ao.is_some());
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
         report["denoise_guides"] = json!(with_guides);
+        report["noisy_guides"] = json!(noisy_guides);
+        report["reconstructed_guides"] = json!(filtered_guides.is_some());
         if with_guides {
-            report["guide_filter"] = json!("oidn_high_noisy_aux");
             report["filter_isolated"] = json!(path_stats.is_some());
             report["variance_filter"] = json!(path_stats.is_some());
         }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
+    report["lamp_defines"] = json!(light_code);
+    report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] > 0.).count());
     report["camera_passes"] = json!(spec.camera_passes);
     report["material_queries"] = json!(features.queries);
     if updates.is_some() {
@@ -1668,6 +1785,30 @@ mod tests {
         }
         assert_eq!(wave_rows(1 << 19, 4, 1, true), 1);
         assert_eq!(wave_rows(320, 180, 1, true), 180);
+    }
+
+    #[test]
+    fn lamp_specialization_requires_uniform_kind_and_complete_visibility() {
+        let mut sun = [[0.; 4]; 6];
+        sun[0][3] = 2.;
+        sun[4][3] = 62.;
+        let mut area = sun;
+        area[0][3] = 0.;
+        assert!(lamp_defines(&[]).contains("NB_FIXED_LAMP_COUNT 0u"));
+        let single = lamp_defines(&[sun]);
+        assert!(single.contains("NB_FIXED_LAMP_COUNT 1u"));
+        assert!(single.contains("NB_FIXED_LAMP_KIND 2u"));
+        assert!(single.contains("NB_FULL_SURFACE_LIGHTS"));
+        let many = lamp_defines(&[area, area]);
+        assert!(!many.contains("NB_FIXED_LAMP_COUNT"));
+        assert!(many.contains("NB_FIXED_LAMP_KIND 0u"));
+        let mixed = lamp_defines(&[sun, area]);
+        assert!(!mixed.contains("NB_FIXED_LAMP_KIND"));
+        assert!(mixed.contains("NB_FULL_SURFACE_LIGHTS"));
+        area[4][3] = 6.;
+        assert!(lamp_defines(&[sun, area]).is_empty());
+        area[0][3] = 1.5;
+        assert!(!lamp_defines(&[area]).contains("NB_FIXED_LAMP_KIND"));
     }
 
     #[test]
@@ -1730,6 +1871,7 @@ mod tests {
         layouts.observe(&mut p);
         assert_eq!(layouts.media, 0);
         assert!(layouts.medium_source().contains("node_eval"));
+        assert_eq!(layouts.medium_source().matches("case ").count(), 0);
         // Simulate a second layout before the identical medium ops.
         p.rows[11][0] = 3.;
         layouts.observe(&mut p);
@@ -1847,6 +1989,7 @@ mod tests {
             border: None,
             camera: [[0.; 4]; 10],
             lamps: vec![],
+            lamp_ranges: vec![],
             light_tree: false,
             materials: vec![m.clone()],
             assets: vec![],

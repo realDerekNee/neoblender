@@ -36,6 +36,30 @@ def validate_product(flags, width, height, cap, seed):
         raise ValueError("unvalidated joint prefilter")
 
 
+def pin_timing_seed(scene):
+    """Keep the requested comparison seed across dependency graph updates.
+
+    Only used in a disposable Cycles benchmark process. Animation on other
+    slots, camera transforms, render controls and node graphs stays active.
+    """
+    animation = scene.animation_data
+    if not animation:
+        return 0
+    channels = list(animation.drivers)
+    if animation.action and animation.action_slot:
+        for layer in animation.action.layers:
+            for strip in layer.strips:
+                bag = strip.channelbag(animation.action_slot)
+                if bag:
+                    channels.extend(bag.fcurves)
+    count = 0
+    for channel in channels:
+        if channel.data_path == "cycles.seed" and not channel.mute:
+            channel.mute = True
+            count += 1
+    return count
+
+
 def compositor_active(scene):
     return bool(scene.render.use_compositing and scene.compositing_node_group is not None)
 
@@ -58,6 +82,19 @@ def input_passes(tree):
     if not channels:
         raise ValueError("missing render passes")
     return channels
+
+
+def camera_plan(controls):
+    """One camera budget and guide policy for all live instanced film inputs.
+
+    All live camera films provide both auxiliary buffers. Layer overrides are
+    applied separately by layer_samples, including project BOUNDED and IGNORE.
+    No output pixels, scene names or benchmark data are inputs to the plan.
+    """
+    width, height = controls["res"]
+    if width < 1 or height < 1 or not any(active for _, active, _ in controls["layers"]):
+        raise ValueError("missing live camera input")
+    return 12, True
 
 
 def layer_samples(mode, requested, override):
