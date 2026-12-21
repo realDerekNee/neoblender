@@ -12,6 +12,7 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {}: {}", addr, e))?;
     eprintln!("NeoBlender HTTP worker listening on http://{}", addr);
     let session = Arc::new(Mutex::new(SceneSession::new()));
+    let mut live = crate::live::LiveTap::from_env();
 
     for stream in listener.incoming().flatten() {
         let mut s = stream;
@@ -44,13 +45,15 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
             let _ = reader.read_exact(&mut body);
         }
 
+        let t_call = crate::live::now_ms();
         let (status, ctype, payload): (&str, &str, Vec<u8>) = match (method, path) {
             ("GET", "/health") => (
                 "200 OK",
                 "application/json",
-                json!({"ok": true, "engine": "neoblender", "version": env!("CARGO_PKG_VERSION")})
-                    .to_string()
-                    .into_bytes(),
+                json!({"ok": true, "engine": "neoblender", "version": env!("CARGO_PKG_VERSION"),
+                       "live": live.as_ref().and_then(|t| t.view())})
+                .to_string()
+                .into_bytes(),
             ),
             ("GET", "/observe") => {
                 let guard = session.lock().unwrap();
@@ -131,6 +134,47 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
             ),
         };
 
+        if let (Some(tap), "POST") = (live.as_mut(), method) {
+            let args: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
+            let ok = status.starts_with("200");
+            let (text, image) = if ctype == "image/png" {
+                (String::new(), Some(payload.as_slice()))
+            } else {
+                // The same compact lines MCP answers with (lint, expect, error), not the whole JSON body.
+                let v: Value = serde_json::from_slice(&payload).unwrap_or(json!({}));
+                let text = ["lint_text", "expect_text", "error"]
+                    .iter()
+                    .filter_map(|k| v.get(*k).and_then(|x| x.as_str()))
+                    .filter(|x| !x.is_empty())
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let text = if v
+                    .get("lint_text")
+                    .and_then(|x| x.as_str())
+                    .is_some_and(|x| !x.is_empty())
+                {
+                    format!("LINT:\n{text}")
+                } else {
+                    text
+                };
+                (text, None)
+            };
+            let tool = path.trim_start_matches('/');
+            let guard = session.lock().unwrap();
+            tap.emit(
+                crate::live::Call {
+                    iface: "http",
+                    tool,
+                    args: &args,
+                    ok,
+                    text: &text,
+                    t_call,
+                    image,
+                },
+                &guard.scene,
+            );
+        }
         let header = format!(
             "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             status,

@@ -18,3 +18,11 @@ __pycache__/
 
 /.integrate/
 /.audit/tools-r2/
+
+/live/node_modules/
+/live/dist/
+/live/recordings/*.local.nbl
+/live/.tmp/
+/live/.agent-tmp/
+/live/worker/site/
+/live/worker/.wrangler/
