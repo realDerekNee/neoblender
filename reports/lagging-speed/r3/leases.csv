@@ -33,3 +33,9 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 40847-0,build trialedit,2026-12-21T21:57:19.708+08:00,2026-12-21T21:57:48.131+08:00,28.52,[],[],[],accepted,False
 40860-0,ab edit h trialedit trialedit+reuse 2,2026-12-21T21:57:48.233+08:00,2026-12-21T21:58:49.332+08:00,61.19,[],[],[],accepted,True
 40877-0,ab edit c trialedit trialedit+reuse 2,2026-12-21T21:58:49.433+08:00,2026-12-21T22:01:43.229+08:00,173.89,[],[],[],accepted,True
+41689-0,build meterc,2026-12-21T22:06:22.192+08:00,2026-12-21T22:06:47.087+08:00,24.99,[],[],[],accepted,False
+41704-0,diag changed h timestamp meterc meterc+reuse+sparse meterc+reuse+sparse meterc,2026-12-21T22:06:47.190+08:00,2026-12-21T22:07:01.632+08:00,14.54,[],[],[],accepted,False
+41718-0,diag changed c timestamp meterc meterc+reuse meterc+reuse meterc,2026-12-21T22:07:01.854+08:00,2026-12-21T22:07:47.299+08:00,45.66,[],[],[],accepted,False
+42874-0,ab safe s plain r3a+reuse 3,2026-12-21T22:07:47.398+08:00,2026-12-21T22:09:12.224+08:00,84.92,[],[],[],accepted,True
+43645-0,build trialtile,2026-12-21T22:09:12.321+08:00,2026-12-21T22:09:37.338+08:00,25.11,[],[],[],accepted,False
+43662-0,"ab tile c trialtile+reuse+8x8 trialtile+reuse+8x4 2 {""C"":""trialtile+reuse+4x8"",""D"":""trialtile+reuse+8x16""}",2026-12-21T22:09:37.431+08:00,2026-12-21T22:11:01.103+08:00,83.76,[],[],[],rejected,False

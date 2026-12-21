@@ -34,6 +34,58 @@ def films(base,group):
         close(row['noise_pct'],100*np.sqrt(np.mean((err-avg)**2)/np.mean(ref**2)))
         close(row['bias_pct'],100*err.mean()/ref.mean())
         close(row['worst_pct'],100*np.max(np.abs(avg/ref.mean((0,1)))))
+def check_run(row,base=None):
+    if row['arm']=='Cycles':
+        return
+    opts=json.loads(row['flags'])
+    code=row['code']
+    assert row['emitter']=='False'
+    assert opts.get('NB_DENOISER')=='quality' and opts.get('NB_OIDN_DEVICE')=='metal'
+    assert opts.get('NB_RENDER_CORE')==0 and opts.get('NB_PHYSICS_REFERENCE')==0
+    if code in 'pshw':
+        assert opts.get('DENOISE')==1 and opts.get('BENCH_REQUIRE_GPU')==1
+        active=json.loads(row['active'])
+        if active:
+            assert all(l[0]<r[0] and l[1]>=r[1] and l[2]==r[2] for l,r in zip(active,active[1:]))
+            assert active[0][2]==(640*360 if code in 'pw' else 1280*720)
+            assert active[-1][0]<int(row['cap'])
+            spp=active[0][0]+sum((r[0]-l[0])*l[1]/l[2] for l,r in zip(active,active[1:]+[[int(row['cap'])]]))
+            close(row['avg_spp'],spp)
+    if code=='s':
+        assert int(row['cap'])==80 and opts['NB_ADAPTIVE']==.03
+        assert not any(k.startswith('NB_STILL_EMITTER') for k in opts)
+    if code=='h':
+        assert int(row['cap'])==144 and opts['NB_ADAPTIVE']==.017
+    if code in 'pw':
+        seeds={'p':(73,389,607),'w':(171,353,517)}
+        assert int(row['seed']) in seeds[code]
+        assert opts['NB_GUIDE_BOUNDED']==1 and opts['NB_GUIDE_COMPACT']==4
+        assert opts['NB_STILL_LOBE_LIMIT']==1 and row['lobe']
+        if opts.get('NB_STILL_RESERVE'):
+            assert row['reserve']=='True'
+            assert opts['NB_STILL_RESERVE_FROM']==(320 if code=='p' else 256)
+        if opts.get('NB_STILL_GLASS_DETAIL'):
+            assert row['detail']=='True'
+    if opts.get('NB_STILL_SPARSE'):
+        assert row['sparse']=='True'
+    if opts.get('NB_STILL_EXACT_GUIDES') and row['batch']!='pilot':
+        total=len(json.loads(row['series']))+1
+        assert int(row['guide_hits'])+int(row['guide_misses'])==total
+        assert int(row['guide_misses'])>=1
+        if row['batch']=='edit':assert int(row['guide_hits'])==0
+    if base:
+        folder=base/row['batch']/code/row['run']
+        request=json.loads((folder/'request.json').read_text())
+        assert {k:v for k,v in request['flags'].items() if k not in {'NB_SCENE_TRANSPORT','NB_DUMP_AOV'}}==opts
+        if code in 'pw':
+            assert list(map(int,request['args'][3:5]))==[640,360]
+        if row['batch']=='grid':
+            assert 'lab: fused tile '+opts['NB_STILL_TILE']+' ' in (folder/'log').read_text()
+        if row['batch']=='edit' and code=='h':
+            wanted=[int(row['seed'])+41*i for i in range(3,-1,-1)]
+            assert [int(l.split('=')[1]) for l in (folder/'log').read_text().splitlines()
+                    if l.startswith('LAB frame seed=')]==wanted
+
 def main(base=None):
     leases={x['ticket']:x for x in rows('leases')}
     assert all(0<float(l['held_seconds'])<600 for l in leases.values())
@@ -53,6 +105,7 @@ def main(base=None):
         times=len(neo)//(2*len(sides))
         assert times>=2 and [z['arm'] for z in neo]==sides*times+sides[::-1]*times
         for f in group:
+            check_run(f,base)
             wall=json.loads(f['series'])
             assert min(wall)>0 and len(f['linear_sha'])==64
             close(wall[-1],f['last_wall_ms'])

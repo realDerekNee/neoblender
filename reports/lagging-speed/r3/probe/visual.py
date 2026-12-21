@@ -53,6 +53,9 @@ def analyze(batch):
     labels=[('Ref 8192','ref'),('Cycles 512','cy'),('Base 320','A')]
     if batch=='split':labels.extend([('Edge','B'),('Reflect','C'),('Both','D')])
     elif batch=='gate':labels.extend([('Reflect','B'),('Both paths','C'),('Reuse','D')])
+    elif batch=='matched':labels=labels[:2]+[('Full 1024','A'),('Reflect','B'),('Both paths','C')]
+    elif batch=='ring':labels=labels[:2]+[('Both edge','A'),('Both lines','B'),('Refl 1024','C'),('Refl 1536','D')]
+    else:raise ValueError(batch)
     pv.panel(batch,batch,labels)
 if __name__=='__main__':
     for batch in sys.argv[1:]:analyze(batch)

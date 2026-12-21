@@ -43,7 +43,7 @@ def verify(tag):
                         assert np.isclose(err.mean(),float(q['mae']),rtol=0,atol=1e-10)
                         assert (err.max(-1)>24).sum()==int(q['off24'])
                         count+=1
-    assert count>=150
+    assert count == 12*(n-1)*len(seeds)
     print(tag,n*len(seeds)*len(views),'2x cells,',count,'local MAE and outlier checks')
 if __name__=='__main__':
     for f in sorted(root.glob('*-parts.csv')):

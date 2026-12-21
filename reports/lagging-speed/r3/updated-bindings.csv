@@ -1,0 +1,385 @@
+scene,process,side,kind,item,occurrences
+h,0-meterc-365,A,buffer,acc_a bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,acc_c bytes=14745616 allocated=14761984 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,acc_n bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,b_lights bytes=480 allocated=480 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,b_mats bytes=864 allocated=864 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,b_p2t bytes=50360 allocated=65536 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,b_tris bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,b_triv bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,ctrl bytes=96 allocated=96 offset256=0 storage=0,3
+h,0-meterc-365,A,buffer,wf.ctrl bytes=96 allocated=96 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.hits bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.outs bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.q_a bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.q_b bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.q_exact bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.rays bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.shadows bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.shadows_p bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,0-meterc-365,A,buffer,wf.states bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,0-meterc-365,A,constants,"wf_intersect 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,0-meterc-365,A,constants,"wf_intersect_exact 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,0-meterc-365,A,constants,"wf_shade 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,0-meterc-365,A,constants,"wf_shadow 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,0-meterc-365,A,grid,start=0 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=100 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=104 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=108 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=112 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=116 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=12 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=120 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=124 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=128 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=132 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=136 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=140 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=16 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=20 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=24 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=28 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=32 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=36 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=4 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=40 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=44 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=48 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=52 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=56 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=60 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=64 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=68 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=72 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=76 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=8 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=80 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=84 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=88 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=92 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,grid,start=96 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,0-meterc-365,A,pso,adaptive_check width=32 max=1024 threadgroup_bytes=0,3
+h,0-meterc-365,A,pso,adaptive_dilate width=32 max=1024 threadgroup_bytes=0,3
+h,0-meterc-365,A,pso,wf_init width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_intersect width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_intersect_exact width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_prep_step width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_raygen width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_raygen_refine width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_resolve width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_resolve_refine width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_shade width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,pso,wf_shadow width=32 max=1024 threadgroup_bytes=0,1
+h,0-meterc-365,A,threadgroups,"raygen=8x8 indirect=16,32 params=688",3
+h,0-meterc-365,A,wf_tg,64,3
+h,1-meterc-365,B,buffer,acc_a bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,acc_c bytes=14745616 allocated=14761984 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,acc_n bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,b_lights bytes=480 allocated=480 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,b_mats bytes=864 allocated=864 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,b_p2t bytes=50360 allocated=65536 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,b_tris bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,b_triv bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,ctrl bytes=96 allocated=96 offset256=0 storage=0,3
+h,1-meterc-365,B,buffer,wf.ctrl bytes=96 allocated=96 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.hits bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.outs bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.q_a bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.q_b bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.q_exact bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.rays bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.shadows bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.shadows_p bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,1-meterc-365,B,buffer,wf.states bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,1-meterc-365,B,constants,"wf_intersect 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,1-meterc-365,B,constants,"wf_intersect_exact 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,1-meterc-365,B,constants,"wf_shade 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,1-meterc-365,B,constants,"wf_shadow 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,1-meterc-365,B,grid,start=0 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,1-meterc-365,B,grid,start=104 width=1280 rows=121 spp=8 lanes=153667 packed=true,3
+h,1-meterc-365,B,grid,start=112 width=1280 rows=114 spp=8 lanes=145037 packed=true,3
+h,1-meterc-365,B,grid,start=12 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,1-meterc-365,B,grid,start=120 width=1280 rows=114 spp=8 lanes=145037 packed=true,3
+h,1-meterc-365,B,grid,start=128 width=1280 rows=107 spp=8 lanes=136346 packed=true,3
+h,1-meterc-365,B,grid,start=136 width=1280 rows=107 spp=8 lanes=136346 packed=true,3
+h,1-meterc-365,B,grid,start=16 width=1280 rows=139 spp=8 lanes=176801 packed=true,3
+h,1-meterc-365,B,grid,start=24 width=1280 rows=139 spp=8 lanes=176801 packed=true,3
+h,1-meterc-365,B,grid,start=32 width=1280 rows=137 spp=8 lanes=174497 packed=true,3
+h,1-meterc-365,B,grid,start=4 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,1-meterc-365,B,grid,start=40 width=1280 rows=137 spp=8 lanes=174497 packed=true,3
+h,1-meterc-365,B,grid,start=48 width=1280 rows=135 spp=8 lanes=172014 packed=true,3
+h,1-meterc-365,B,grid,start=56 width=1280 rows=135 spp=8 lanes=172014 packed=true,3
+h,1-meterc-365,B,grid,start=64 width=1280 rows=131 spp=8 lanes=167657 packed=true,3
+h,1-meterc-365,B,grid,start=72 width=1280 rows=131 spp=8 lanes=167657 packed=true,3
+h,1-meterc-365,B,grid,start=8 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,1-meterc-365,B,grid,start=80 width=1280 rows=127 spp=8 lanes=161304 packed=true,3
+h,1-meterc-365,B,grid,start=88 width=1280 rows=127 spp=8 lanes=161304 packed=true,3
+h,1-meterc-365,B,grid,start=96 width=1280 rows=121 spp=8 lanes=153667 packed=true,3
+h,1-meterc-365,B,pso,adaptive_check width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,adaptive_dilate width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_init width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_intersect width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_intersect_exact width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_prep_step width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_raygen width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_raygen_refine width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_resolve width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_resolve_refine width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_shade width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,pso,wf_shadow width=32 max=1024 threadgroup_bytes=0,1
+h,1-meterc-365,B,threadgroups,"raygen=8x8 indirect=16,32 params=688",3
+h,1-meterc-365,B,wf_tg,64,3
+h,2-meterc-365,B,buffer,acc_a bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,acc_c bytes=14745616 allocated=14761984 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,acc_n bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,b_lights bytes=480 allocated=480 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,b_mats bytes=864 allocated=864 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,b_p2t bytes=50360 allocated=65536 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,b_tris bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,b_triv bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,ctrl bytes=96 allocated=96 offset256=0 storage=0,3
+h,2-meterc-365,B,buffer,wf.ctrl bytes=96 allocated=96 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.hits bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.outs bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.q_a bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.q_b bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.q_exact bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.rays bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.shadows bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.shadows_p bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,2-meterc-365,B,buffer,wf.states bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,2-meterc-365,B,constants,"wf_intersect 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,2-meterc-365,B,constants,"wf_intersect_exact 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,2-meterc-365,B,constants,"wf_shade 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,2-meterc-365,B,constants,"wf_shadow 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,2-meterc-365,B,grid,start=0 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,2-meterc-365,B,grid,start=104 width=1280 rows=121 spp=8 lanes=153667 packed=true,3
+h,2-meterc-365,B,grid,start=112 width=1280 rows=114 spp=8 lanes=145037 packed=true,3
+h,2-meterc-365,B,grid,start=12 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,2-meterc-365,B,grid,start=120 width=1280 rows=114 spp=8 lanes=145037 packed=true,3
+h,2-meterc-365,B,grid,start=128 width=1280 rows=107 spp=8 lanes=136346 packed=true,3
+h,2-meterc-365,B,grid,start=136 width=1280 rows=107 spp=8 lanes=136346 packed=true,3
+h,2-meterc-365,B,grid,start=16 width=1280 rows=139 spp=8 lanes=176801 packed=true,3
+h,2-meterc-365,B,grid,start=24 width=1280 rows=139 spp=8 lanes=176801 packed=true,3
+h,2-meterc-365,B,grid,start=32 width=1280 rows=137 spp=8 lanes=174497 packed=true,3
+h,2-meterc-365,B,grid,start=4 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,2-meterc-365,B,grid,start=40 width=1280 rows=137 spp=8 lanes=174497 packed=true,3
+h,2-meterc-365,B,grid,start=48 width=1280 rows=135 spp=8 lanes=172014 packed=true,3
+h,2-meterc-365,B,grid,start=56 width=1280 rows=135 spp=8 lanes=172014 packed=true,3
+h,2-meterc-365,B,grid,start=64 width=1280 rows=131 spp=8 lanes=167657 packed=true,3
+h,2-meterc-365,B,grid,start=72 width=1280 rows=131 spp=8 lanes=167657 packed=true,3
+h,2-meterc-365,B,grid,start=8 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,2-meterc-365,B,grid,start=80 width=1280 rows=127 spp=8 lanes=161304 packed=true,3
+h,2-meterc-365,B,grid,start=88 width=1280 rows=127 spp=8 lanes=161304 packed=true,3
+h,2-meterc-365,B,grid,start=96 width=1280 rows=121 spp=8 lanes=153667 packed=true,3
+h,2-meterc-365,B,pso,adaptive_check width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,adaptive_dilate width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_init width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_intersect width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_intersect_exact width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_prep_step width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_raygen width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_raygen_refine width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_resolve width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_resolve_refine width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_shade width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,pso,wf_shadow width=32 max=1024 threadgroup_bytes=0,1
+h,2-meterc-365,B,threadgroups,"raygen=8x8 indirect=16,32 params=688",3
+h,2-meterc-365,B,wf_tg,64,3
+h,3-meterc-365,A,buffer,acc_a bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,acc_c bytes=14745616 allocated=14761984 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,acc_n bytes=14745600 allocated=14745600 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,b_lights bytes=480 allocated=480 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,b_mats bytes=864 allocated=864 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,b_p2t bytes=50360 allocated=65536 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,b_tris bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,b_triv bytes=604320 allocated=606208 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,ctrl bytes=96 allocated=96 offset256=0 storage=0,3
+h,3-meterc-365,A,buffer,wf.ctrl bytes=96 allocated=96 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.hits bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.outs bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.q_a bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.q_b bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.q_exact bytes=14745600 allocated=14745600 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.rays bytes=117964800 allocated=117964800 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.shadows bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.shadows_p bytes=58982400 allocated=58982400 offset256=0 storage=2,3
+h,3-meterc-365,A,buffer,wf.states bytes=176947200 allocated=176947200 offset256=0 storage=2,3
+h,3-meterc-365,A,constants,"wf_intersect 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,3-meterc-365,A,constants,"wf_intersect_exact 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,3-meterc-365,A,constants,"wf_shade 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,3-meterc-365,A,constants,"wf_shadow 0..18=false,false,false,false,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+h,3-meterc-365,A,grid,start=0 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=100 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=104 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=108 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=112 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=116 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=12 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=120 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=124 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=128 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=132 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=136 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=140 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=16 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=20 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=24 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=28 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=32 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=36 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=4 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=40 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=44 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=48 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=52 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=56 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=60 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=64 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=68 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=72 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=76 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=8 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=80 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=84 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=88 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=92 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,grid,start=96 width=1280 rows=720 spp=4 lanes=921600 packed=false,3
+h,3-meterc-365,A,pso,adaptive_check width=32 max=1024 threadgroup_bytes=0,3
+h,3-meterc-365,A,pso,adaptive_dilate width=32 max=1024 threadgroup_bytes=0,3
+h,3-meterc-365,A,pso,wf_init width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_intersect width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_intersect_exact width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_prep_step width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_raygen width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_raygen_refine width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_resolve width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_resolve_refine width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_shade width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,pso,wf_shadow width=32 max=1024 threadgroup_bytes=0,1
+h,3-meterc-365,A,threadgroups,"raygen=8x8 indirect=16,32 params=688",3
+h,3-meterc-365,A,wf_tg,64,3
+c,0-meterc,A,buffer,slot10 bytes=645136 allocated=655360 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot11 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot12 bytes=8388608 allocated=8388608 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot13 bytes=4194304 allocated=4194304 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot15 bytes=394304 allocated=409600 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot16 bytes=16384 allocated=16384 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot17 bytes=12288 allocated=12288 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot18 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot2 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot20 bytes=33177616 allocated=33193984 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot21 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot22 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot23 bytes=241654576 allocated=241664000 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot24 bytes=5232 allocated=5232 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot25 bytes=4656 allocated=4656 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot26 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot27 bytes=48 allocated=48 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot3 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot30 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot4 bytes=9312 allocated=9312 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot5 bytes=44432 allocated=49152 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot6 bytes=1248 allocated=1248 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot7 bytes=52 allocated=52 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot8 bytes=48 allocated=48 offset256=0 storage=0,3
+c,0-meterc,A,buffer,slot9 bytes=2580544 allocated=2588672 offset256=0 storage=0,3
+c,0-meterc,A,constants,"render 0..18=true,false,true,true,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+c,0-meterc,A,grid,start=0 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,0-meterc,A,grid,start=3 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,0-meterc,A,grid,start=6 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,0-meterc,A,grid,start=9 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,0-meterc,A,pso,render width=32 max=1024 threadgroup_bytes=0,1
+c,1-meterc,B,buffer,slot10 bytes=645136 allocated=655360 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot11 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot12 bytes=8388608 allocated=8388608 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot13 bytes=4194304 allocated=4194304 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot15 bytes=394304 allocated=409600 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot16 bytes=16384 allocated=16384 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot17 bytes=12288 allocated=12288 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot18 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot2 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot20 bytes=33177616 allocated=33193984 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot21 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot22 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot23 bytes=241654576 allocated=241664000 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot24 bytes=5232 allocated=5232 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot25 bytes=4656 allocated=4656 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot26 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot27 bytes=48 allocated=48 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot3 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot30 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot4 bytes=9312 allocated=9312 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot5 bytes=44432 allocated=49152 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot6 bytes=1248 allocated=1248 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot7 bytes=52 allocated=52 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot8 bytes=48 allocated=48 offset256=0 storage=0,3
+c,1-meterc,B,buffer,slot9 bytes=2580544 allocated=2588672 offset256=0 storage=0,3
+c,1-meterc,B,constants,"render 0..18=true,false,true,true,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+c,1-meterc,B,grid,start=0 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,1-meterc,B,grid,start=3 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,1-meterc,B,grid,start=6 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,1-meterc,B,grid,start=9 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,1-meterc,B,pso,render width=32 max=1024 threadgroup_bytes=0,1
+c,2-meterc,B,buffer,slot10 bytes=645136 allocated=655360 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot11 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot12 bytes=8388608 allocated=8388608 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot13 bytes=4194304 allocated=4194304 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot15 bytes=394304 allocated=409600 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot16 bytes=16384 allocated=16384 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot17 bytes=12288 allocated=12288 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot18 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot2 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot20 bytes=33177616 allocated=33193984 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot21 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot22 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot23 bytes=241654576 allocated=241664000 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot24 bytes=5232 allocated=5232 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot25 bytes=4656 allocated=4656 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot26 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot27 bytes=48 allocated=48 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot3 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot30 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot4 bytes=9312 allocated=9312 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot5 bytes=44432 allocated=49152 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot6 bytes=1248 allocated=1248 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot7 bytes=52 allocated=52 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot8 bytes=48 allocated=48 offset256=0 storage=0,3
+c,2-meterc,B,buffer,slot9 bytes=2580544 allocated=2588672 offset256=0 storage=0,3
+c,2-meterc,B,constants,"render 0..18=true,false,true,true,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+c,2-meterc,B,grid,start=0 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,2-meterc,B,grid,start=3 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,2-meterc,B,grid,start=6 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,2-meterc,B,grid,start=9 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,2-meterc,B,pso,render width=32 max=1024 threadgroup_bytes=0,1
+c,3-meterc,A,buffer,slot10 bytes=645136 allocated=655360 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot11 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot12 bytes=8388608 allocated=8388608 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot13 bytes=4194304 allocated=4194304 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot15 bytes=394304 allocated=409600 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot16 bytes=16384 allocated=16384 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot17 bytes=12288 allocated=12288 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot18 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot2 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot20 bytes=33177616 allocated=33193984 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot21 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot22 bytes=33177600 allocated=33177600 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot23 bytes=241654576 allocated=241664000 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot24 bytes=5232 allocated=5232 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot25 bytes=4656 allocated=4656 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot26 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot27 bytes=48 allocated=48 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot3 bytes=60096384 allocated=60096512 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot30 bytes=5008032 allocated=5013504 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot4 bytes=9312 allocated=9312 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot5 bytes=44432 allocated=49152 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot6 bytes=1248 allocated=1248 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot7 bytes=52 allocated=52 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot8 bytes=48 allocated=48 offset256=0 storage=0,3
+c,3-meterc,A,buffer,slot9 bytes=2580544 allocated=2588672 offset256=0 storage=0,3
+c,3-meterc,A,constants,"render 0..18=true,false,true,true,false,false,false,false,false,false,0,false,false,0,0,false,0,None,0 extra=false",1
+c,3-meterc,A,grid,start=0 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,3-meterc,A,grid,start=3 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,3-meterc,A,grid,start=6 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,3-meterc,A,grid,start=9 width=1920 rows=1080 spp=3 lanes=2073600 packed=false tg=8x8 params=688,3
+c,3-meterc,A,pso,render width=32 max=1024 threadgroup_bytes=0,1
