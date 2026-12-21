@@ -3452,7 +3452,9 @@ inline bool possible_pair_uv(TriV tv,float2 uv) {
 // substrate ahead of the dielectric. Only the beauty ray path uses this
 // ordering helper (guide kernels have separate buffer layouts).
 inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip, thread uint &left) {
-    bool check_source = FC_SOURCE_QUERY && c.P->precise_hit && departing(skip);
+    // A walk can leave an opaque object within one origin offset of its
+    // neighbor. Only a hit on the source face needs a filtered retrace.
+    bool check_source = ((FC_SOURCE_QUERY && c.P->precise_hit) || (FC_PATH_FEATURES & 1u)) && departing(skip);
     HitG h=closest_hit(A,c,o,d,check_source ? 0xffffffffu : skip, left);
     if (check_source && h.hit && h.tri == (skip & SURFACE_TRI_MASK))
         h=other_face(A,c,o,d,h.tri,INFINITY,false, left);
@@ -4037,7 +4039,7 @@ struct PathState {
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     float ray_spread, footprint;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
-    bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray;
+    bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray, walk_contact;
     // Only the experimental path sampler consumes these at the first real hit.
     float3 surface_n;
     float surface_rough, surface_distance, guide_distance;
@@ -4062,6 +4064,7 @@ inline void path_init(thread PathState &st, constant Params &P, float3 o, float3
     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
+    st.walk_contact = false;
     st.rtype = RV_CAMERA;
     st.camera_ray = true; st.glossy_ray=false; st.diffuse_ray=false; st.terminate_next = false; st.aov_open = true;
     st.surface_distance=65000.f; st.guide_distance=65000.f;
@@ -5127,6 +5130,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     float3 o = st.o, d = st.d;
     {
         uint incoming_skip = st.skip_tri;
+        bool from_walk = st.walk_contact;
+        st.walk_contact = false;
         uint left = QUERY_LIMIT;
         HitG h = beauty_hit(accel, c, o, d, incoming_skip, left);
         if (!left) { record_limit(limits, 0u); return false; }
@@ -5593,6 +5598,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        bool walk_exit = false;
         // Split the diffuse lobe after computing surface Fresnel and the
         // denoising guides. A walk exits at a new surface with its own NEE,
         // shadow test and indirect continuation. Coat/specular stay at entry.
@@ -5623,6 +5629,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     entry = to_world(sample_cos_hemisphere(u.y,u.z),t,b,-ng);
                 }
                 if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s,limits)) return false;
+                walk_exit = true;
                 tri = c.tris[h.tri];
                 // As in Cycles the exiting segment is reversed before
                 // shading. Its original direction is now the incoming Wi.
@@ -5824,6 +5831,18 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
             st.skip_tri = departure_id(P, h.tri);
+            // A transmitted path can cross a gap twice, first at the walk
+            // exit and again after reflecting from the adjacent surface.
+            // Keep its true origin while the previous point is within the
+            // normal displacement of this offset. Preserve the edge guard
+            // and both special glass cases above.
+            if ((FC_PATH_FEATURES & 1u) && (walk_exit || from_walk) && h.tri < SURFACE_TRI_MASK &&
+                min(1.f - h.u - h.v, min(h.u,h.v)) > 2.e-7f &&
+                (walk_exit || abs(dot(ng,d))*h.t <= abs(dot(ng,st.o-p)))) {
+                st.o = p;
+                st.skip_tri = h.tri | SOURCE_ALPHA_BIT;
+                st.walk_contact = true;
+            }
         }
         st.d = wo;
     }
