@@ -173,7 +173,7 @@ diff --git a/bench/unified/test_studio.py b/bench/unified/test_studio.py
 diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neoblender-render/src/metal_pt/volume_camera.rs
 --- a/crates/neoblender-render/src/metal_pt/volume_camera.rs
 +++ b/crates/neoblender-render/src/metal_pt/volume_camera.rs
-@@ -273,3 +273,56 @@
+@@ -273,3 +273,59 @@
          }
      });
  }
@@ -193,6 +193,7 @@ diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neo
 +            // 48 squared / (3212 / 99) down to a four-lane group gives 68.
 +            (2, [68, 4, 4, 4]),
 +            (3, [48; 4]),
++            (4, [4; 4]),
 +        ] {
 +            for intensity in [0.03125, 1., 16.] {
 +                let camera = Camera::new(g, w, h, 144, 0.17 / 6.).unwrap();
@@ -201,12 +202,14 @@ diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neo
 +                for sample in 0..LANES {
 +                    for i in 0..n {
 +                        let varied = match pattern {
-+                            0 => false,
++                            0 | 4 => false,
 +                            1 => i % 9 == 8,
 +                            2 => i % 9 < 8 && i / 9 < 8,
 +                            _ => true,
 +                        };
-+                        let v = intensity * if varied {
++                        let v = intensity * if pattern == 4 {
++                            0.
++                        } else if varied {
 +                            if sample == 0 { 16. } else { 0. }
 +                        } else {
 +                            1.
@@ -218,7 +221,7 @@ diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neo
 +                let cb = g.queue.commandBuffer().unwrap();
 +                let enc = cb.computeCommandEncoder().unwrap();
 +                let p = Params { width: w, height: h, sample_count: LANES, ..Default::default() };
-+                camera.encode(&enc, &p, h, &src, &active, None);
++                camera.encode(&enc, &p, h as usize, &src, &active, None);
 +                enc.endEncoding();
 +                cb.commit();
 +                cb.waitUntilCompleted();
