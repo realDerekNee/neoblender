@@ -1970,8 +1970,8 @@ impl Gpu {
                 (&self.packed_lib, "#define NB_PACKED_LOBES 1\n")
             };
             slot.get_or_init(|| {
-                let defines = format!("{}#define NB_STILL_EXTRAS 1\n{packed}", self.shader_defines);
-                compile_still_library(&self.dev, &defines, self.safe_math)
+                let src = format!("{}#define NB_STILL_EXTRAS 1\n{packed}{SRC}", self.shader_defines);
+                compile_still_library(&self.dev, &src, self.safe_math)
             }).as_ref().map_err(Clone::clone)?
         } else {
             &self.lib
@@ -2310,17 +2310,36 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
+fn generic_still_source(defines: &str) -> String {
+    const RANGES: &[(usize, usize)] = include!(concat!(env!("OUT_DIR"), "/still_ranges.rs"));
+    let mut src = String::with_capacity(defines.len() + SRC.len());
+    src.push_str(defines);
+    for &(start, end) in RANGES {
+        src.push_str(&SRC[start..end]);
+    }
+    src
+}
+
+#[test]
+fn generic_runtime_and_offline_metal_receive_the_same_source() {
+    let body = include_str!(concat!(env!("OUT_DIR"), "/metal_pt.metal"));
+    let flags = "#define NB_REF 0\n";
+    assert_eq!(generic_still_source(flags).strip_prefix(flags), Some(body));
+    for name in ["NB_STILL_EXTRAS", "NB_PACKED_LOBES", "FC_WF_DIRECTIONAL", "FC_WF_EMITTERS", "FC_WF_LOBE_LIMIT"] {
+        assert!(SRC.contains(name) && !body.contains(name), "{name}");
+    }
+}
+
 fn compile_still_library(
     dev: &ProtocolObject<dyn MTLDevice>,
-    defines: &str,
+    src: &str,
     safe_math: bool,
 ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
     let opts = MTLCompileOptions::new();
     opts.setMathMode(if safe_math { MTLMathMode::Safe } else { MTLMathMode::Fast });
-    let src = format!("{defines}{SRC}");
     let start = std::time::Instant::now();
     let lib = dev
-        .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+        .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
         .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
         eprintln!("hb: metal library {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
@@ -2388,7 +2407,7 @@ fn init() -> Result<Gpu, String> {
     let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
         lib
     } else {
-        compile_still_library(&dev, &shader_defines, safe_math)?
+        compile_still_library(&dev, &generic_still_source(&shader_defines), safe_math)?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
