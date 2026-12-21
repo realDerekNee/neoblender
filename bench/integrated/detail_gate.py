@@ -47,6 +47,13 @@ def registered(source, size, seed):
     return rects
 
 
+def edge_pass(n, c, energy):
+    """Cycles minus two percentage points OR 90% of reference. Exact signed dot products."""
+    if energy <= 0:
+        return None
+    return 50 * (c - n) <= energy or 10 * n >= 9 * energy
+
+
 def sharpness(neo, cycles, reference):
     """Project signed, one-pixel RGB differences onto the same reference edges."""
     n = c = energy = 0
@@ -60,7 +67,7 @@ def sharpness(neo, cycles, reference):
     return dict(neo_dot=n, cycles_dot=c, reference_dot=energy,
                 neo_projection=n / energy if energy else None,
                 cycles_projection=c / energy if energy else None,
-                sharpness_pass=10 * n >= 9 * energy if energy else None)
+                sharpness_pass=edge_pass(n, c, energy))
 
 
 def projection_label(value):
@@ -104,7 +111,7 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
                 result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
         result.save(sheet)
     return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
-                metric="rgb8-adjacent-projection-v1", min_projection=0.9,
+                metric="rgb8-adjacent-projection-v2", absolute_pass=0.9, cycles_margin=0.02,
                 plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
 
 

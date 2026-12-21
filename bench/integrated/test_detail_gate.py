@@ -82,7 +82,10 @@ class Details(unittest.TestCase):
                 image.paste((100, 50, 200), (x, y, x + 128, y1))
             image.save(ref)
             image.save(neo)
-            Image.new("RGB", image.size, "white").save(cy)
+            calibration = Image.new("RGB", image.size, (170, 200, 90))
+            for _, (x, y, _, y1) in boxes:
+                calibration.paste((255, 245, 255), (x, y, x + 128, y1))
+            calibration.save(cy)
             self.assertTrue(gate.compare(*self.args, neo, cy, ref)["passed"])
             image.paste((0, 0, 0), boxes[-1][1])
             image.save(neo)

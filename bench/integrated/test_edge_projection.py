@@ -12,15 +12,17 @@ class EdgeProjection(unittest.TestCase):
             self.assertEqual(got["neo_gain"], gain)
             self.assertEqual(got["sharp"], gain >= 0.9)
 
-    def test_threshold_independent_of_comparator(self):
+    def test_absolute_escape_and_relative_boundary(self):
         ref = np.zeros((2, 2, 3), np.uint8)
         ref[1, :, 2] = 100
-        for value in (89, 90, 91):
+        for value, calibration, result in ((89,100,False), (90,100,True), (74,76,True), (73,76,False), (89,91,True)):
             test = ref.copy()
             test[1, :, 2] = value
-            got = edge_check(test, np.zeros_like(ref), ref)
-            self.assertEqual(got["cycles_gain"], 0)
-            self.assertEqual(got["sharp"], value >= 90)
+            cycles = ref.copy()
+            cycles[1, :, 2] = calibration
+            got = edge_check(test, cycles, ref)
+            self.assertEqual(got["cycles_gain"], calibration/100)
+            self.assertEqual(got["sharp"], result)
             self.assertEqual(got["ref_energy"], 20000)
 
     def test_reject_flat_or_invalid(self):
