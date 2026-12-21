@@ -86,6 +86,8 @@ struct Sum {
     color: [f64; 3],
     before: [f64; 3],
     survival: [f64; 3],
+    uncapped_red: f64,
+    clipped: u64,
 }
 
 type Key = (usize, &'static str, Route, i32, &'static str);
@@ -123,11 +125,14 @@ pub(super) fn record(
     color: [f32; 3],
     before: [f32; 3],
     survival: [f32; 3],
+    uncapped_red: f32,
 ) {
     if let Some(table) = LEDGER.get() {
         let mut table = table.lock().unwrap();
         let sum = table.entry((branch as usize, event, route, light, medium)).or_default();
         sum.n += 1;
+        sum.uncapped_red += f64::from(uncapped_red);
+        sum.clipped += u64::from(uncapped_red > color[0]);
         for i in 0..3 {
             sum.color[i] += f64::from(color[i]);
             sum.before[i] += f64::from(before[i]);
@@ -142,7 +147,7 @@ fn finish(stem: &str, count: usize, data: &[u8]) {
     let mut output = std::io::BufWriter::new(std::fs::File::create(format!("{stem}.events.csv")).unwrap());
     writeln!(
         output,
-        "branch,event,bounce,volumes,transmissions,alpha,wet_scatter,gap_start,light,zone,n,R,G,B,before_R,survival_R"
+        "branch,event,bounce,volumes,transmissions,alpha,wet_scatter,gap_start,light,zone,n,R,G,B,before_R,survival_R,uncapped_R,clipped"
     )
     .unwrap();
     let mut totals = [[0.; 3]; 3];
@@ -153,7 +158,7 @@ fn finish(stem: &str, count: usize, data: &[u8]) {
         }
         writeln!(
             output,
-            "{branch},{event},{},{},{},{},{},{},{light},{zone},{},{red},{green},{blue},{},{}",
+            "{branch},{event},{},{},{},{},{},{},{light},{zone},{},{red},{green},{blue},{},{},{},{}",
             r.bounce,
             r.volume,
             r.transmission,
@@ -162,7 +167,9 @@ fn finish(stem: &str, count: usize, data: &[u8]) {
             r.crossed as u8,
             sum.n,
             sum.before[0] / count as f64,
-            sum.survival[0] / count as f64
+            sum.survival[0] / count as f64,
+            sum.uncapped_red / count as f64,
+            sum.clipped
         )
         .unwrap();
     }

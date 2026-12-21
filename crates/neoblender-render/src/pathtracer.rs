@@ -3765,7 +3765,7 @@ fn trace_path<const SPLIT: bool>(
                             }
                         }
                         volume_branch::record(split.branch, "lamp", route, li as i32,
-                            volume_branch::zone(ctx, o), cap(c_lt), cap(before), cap(unbounded));
+                            volume_branch::zone(ctx, o), cap(c_lt), cap(before), cap(unbounded), unbounded[0]);
                     }
                     add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c_lt, bounce as i32 - 1);
                     if aov_open {
@@ -3808,7 +3808,7 @@ fn trace_path<const SPLIT: bool>(
                                     #[cfg(test)]
                                     if record {
                                         let e = ctx.transport.clamp(c, bounce as i32);
-                                        volume_branch::record(split.branch, "in_scatter", route, -1, volume_branch::zone(ctx, pv), e, e, e);
+                                        volume_branch::record(split.branch, "in_scatter", route, select_light(&ctx.lights, pv, u_light[0]).unwrap().0 as i32, volume_branch::zone(ctx, pv), e, e, e, c[0]);
                                     }
                                     add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c, bounce as i32);
                                 }
@@ -3897,7 +3897,7 @@ fn trace_path<const SPLIT: bool>(
             #[cfg(test)]
             if record {
                 let e = ctx.transport.clamp(scale(mul(tp, le), w), bounce as i32 - 1);
-                volume_branch::record(split.branch, "world", route, -1, volume_branch::zone(ctx, o), e, e, e);
+                volume_branch::record(split.branch, "world", route, -1, volume_branch::zone(ctx, o), e, e, e, scale(mul(tp, le), w)[0]);
             }
             add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
@@ -4062,7 +4062,7 @@ fn trace_path<const SPLIT: bool>(
             #[cfg(test)]
             if record {
                 let e = ctx.transport.clamp(mul(tp, mul(ctx.raster_ambient, scale(surf.base, (1. - surf.metallic) * (1. - mi.m.transmission)))), bounce as i32 - 1);
-                volume_branch::record(split.branch, "ambient", route, -1, volume_branch::zone(ctx, p), e, e, e);
+                volume_branch::record(split.branch, "ambient", route, -1, volume_branch::zone(ctx, p), e, e, e, e[0]);
             }
             add_path_contribution::<SPLIT>(ctx.transport,
                 &mut out,
@@ -4101,7 +4101,7 @@ fn trace_path<const SPLIT: bool>(
             #[cfg(test)]
             if record {
                 let e = ctx.transport.clamp(scale(mul(tp, cl.emission), w), bounce as i32 - 1);
-                volume_branch::record(split.branch, "mesh", route, -1, volume_branch::zone(ctx, p), e, e, e);
+                volume_branch::record(split.branch, "mesh", route, -1, volume_branch::zone(ctx, p), e, e, e, scale(mul(tp, cl.emission), w)[0]);
             }
             add_path_contribution::<SPLIT>(ctx.transport,
                 &mut out,
@@ -4212,7 +4212,7 @@ fn trace_path<const SPLIT: bool>(
                             #[cfg(test)]
                             if record {
                                 let e = ctx.transport.clamp(c, bounce as i32);
-                                volume_branch::record(branch, "surface", route, -1, volume_branch::zone(ctx, p), e, e, e);
+                                volume_branch::record(branch, "surface", route, select_light(&ctx.lights, p, u_light[0]).unwrap().0 as i32, volume_branch::zone(ctx, p), e, e, e, c[0]);
                             }
                             add_path_contribution::<SPLIT>(ctx.transport, &mut out, branch, split, c, bounce as i32);
                         }

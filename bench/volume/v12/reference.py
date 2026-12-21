@@ -126,7 +126,7 @@ if plan.get("inspect"):
 # Counterfactuals affect a disposable copy in memory only. Never alter the
 # renderer profile or save a .blend. Keep extinction fixed for absorption.
 control = plan.get("control", "normal")
-assert control in ("normal", "absorber", "opaque-alpha", "mute-key", "no-outer")
+assert control in ("normal", "absorber", "opaque-alpha", "muted", "no-outer", "scatter-off", "unlimited")
 if control == "absorber":
     tree = bpy.data.materials["Fog medium"].node_tree
     scatter = next(n for n in tree.nodes if n.type == "VOLUME_SCATTER")
@@ -154,10 +154,12 @@ if control == "opaque-alpha":
 if control == "no-outer":
     mat = bpy.data.materials["Fog medium.001"]
     next(n for n in mat.node_tree.nodes if n.type == "VOLUME_SCATTER").inputs["Density"].default_value = 0.0
-if control == "mute-key":
-    ob = bpy.data.objects["p108"]
-    assert abs(ob.data.energy - 70) < 0.001
-    ob.data.energy = 0.0
+if control == "scatter-off":
+    lights = [o for o in sc.objects if o.type == "LIGHT"]
+    assert len(lights) == 9 and all(o.visible_volume_scatter for o in lights)
+    for o in lights:
+        o.visible_volume_scatter = False
+    print("MASK", control, [o.name for o in lights], flush=True)
 prefs = bpy.context.preferences.addons["cycles"].preferences
 prefs.compute_device_type = "METAL"
 prefs.get_devices()
@@ -167,9 +169,24 @@ assert any(dev.use for dev in prefs.devices)
 if hasattr(prefs, "metalrt"):
     prefs.metalrt = "ON"
 for frame, x, y, w, h, spp, seed, target in plan["jobs"]:
+    if control == "unlimited":
+        sc.cycles.sample_clamp_indirect = expected["sample_clamp_indirect"]
     sc.frame_set(frame)
+    if control == "muted":
+        ob = bpy.data.objects["p108"]
+        print("BEFORE_MUTE", ob.data.energy, bool(ob.data.animation_data), flush=True)
+        ob.data.animation_data_clear()
+        ob.data.energy = 0.0
+        bpy.context.view_layer.update()
+
+        def key_power():
+            return ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.energy
+
+        assert key_power() == 0
     assert read_cycles(sc) == expected
     c = sc.cycles
+    if control == "unlimited":
+        c.sample_clamp_indirect = 0.0
     c.device = "GPU"
     c.use_adaptive_sampling = False
     c.use_denoising = False
@@ -203,6 +220,11 @@ for frame, x, y, w, h, spp, seed, target in plan["jobs"]:
     path = Path(target).with_suffix(".exr")
     r.filepath = str(path)
     assert "FINISHED" in bpy.ops.render.render(write_still=True)
+    if control == "muted":
+        assert key_power() == 0
+        print("MUTED", ob.name, key_power(), flush=True)
+    if control == "unlimited":
+        assert c.sample_clamp_indirect == 0.0
     inp = oiio.ImageInput.open(str(path))
     chunks, names = [], []
     while inp.seek_subimage(len(chunks), 0):

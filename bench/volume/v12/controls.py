@@ -23,7 +23,7 @@ def variant(name):
     elif name == "no-outer":
         assert src.count("fog=0.024,") == 1
         src = src.replace("fog=0.024,", "fog=0,")
-    elif name == "mute-key":
+    elif name == "muted":
         src, n = re.subn(r'(light_area\("p108".*?,energy=)70,', r"\g<1>0,", src)
         assert n == 1
     else:
