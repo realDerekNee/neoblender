@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Studio-only R22 runner. plan, verify and summary never start an engine."""
+"""Studio-only R23 runner. plan, verify and summary never render."""
 import argparse
 import fcntl
 import hashlib
@@ -18,6 +18,7 @@ import time
 from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARGET, check, checksum,
                   data, digest, read, samples, sequence, write, clean_env)
 import audit
+import still_build
 from engine import Frame
 from leases import LOCK, Queue, StopDevice
 from quality import measure, result, measurement_hash
@@ -54,7 +55,8 @@ def check_assets(assets):
 
 def build_info():
     bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
-    check(data(ROOT/"target/r22-build.json")==dict(binary=bins,revision=source_tree()),"different build")
+    check(data(ROOT/"target/r23-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
+          "different build, toolchain or Apple Silicon host")
     return bins
 
 
@@ -256,7 +258,7 @@ def main():
         return
     revision=source_tree()
     if opt.action=="stamp":
-        write(ROOT/"target/r22-build.json",dict(revision=revision,
+        write(ROOT/"target/r23-build.json",dict(revision=revision,metal=still_build.inspect(),
               binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
         return
     assets=check_assets(opt.assets)

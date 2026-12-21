@@ -2405,6 +2405,10 @@ fn generic_runtime_and_offline_metal_receive_the_same_source() {
     assert!(!body.contains("WF_BUMP_VISIBILITY") && !body.contains("set_bump_reference"));
 }
 
+fn still_metallib_enabled() -> bool {
+    neoblender_ir::envvar::var("STILL_METALLIB").as_deref() != Ok("0")
+}
+
 fn packed_still_flags(setting: Option<&str>) -> &'static str {
     match setting {
         None | Some("1") => "#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n",
@@ -2496,6 +2500,11 @@ fn init() -> Result<Gpu, String> {
         src
     };
     let prebuilt = || {
+        // Force both the legacy and exact-preamble loaders off for the
+        // untimed source witness, preserving the shader and math mode.
+        if !still_metallib_enabled() {
+            return None;
+        }
         #[cfg(feature = "still-metallib")]
         if let Some(lib) = offline::load(&dev, &shader_defines, safe_math, None) {
             return Some(lib);

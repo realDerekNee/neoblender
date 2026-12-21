@@ -16,6 +16,7 @@ import leases
 import plan
 import quality
 import run
+import still_build
 
 
 class Studio(unittest.TestCase):
@@ -24,6 +25,25 @@ class Studio(unittest.TestCase):
         self.addCleanup(self.root.cleanup)
         self.tmp=Path(self.root.name)
         self.suite=plan.sequence()
+
+    def test_native_metallib_build_identity(self):
+        def profile(chip):
+            host = {"platform_UUID":"test-host", "chip_type":chip}
+            return json.dumps({"SPHardwareDataType":[host]})
+        def fingerprint(chip, sdk="27.0"):
+            with patch("still_build.platform.machine",return_value="arm64"), \
+                 patch("still_build.subprocess.check_output",side_effect=[profile(chip), "metal 4", sdk]):
+                return still_build.host_key()
+        key = fingerprint("Apple M5 Max")
+        self.assertEqual(len(key),64)
+        self.assertNotEqual(key,fingerprint("Apple M4 Pro"))
+        self.assertNotEqual(key,fingerprint("Apple M5 Max","27.1"))
+        receipt=still_build.validate(key+":80:79:78",key)
+        self.assertEqual(receipt["bytes"],dict(base=80,packed=79,simple=78))
+        for invalid in ("unverified", "f"*64+":80:79:78", key+":80:79:0",
+                        key+":80:79", key+":80:79:MTLB"):
+            with self.assertRaises(ValueError):
+                still_build.validate(invalid,key)
 
     def test_override_by_either_name_denied(self):
         with patch.dict(os.environ,{"NB_STILL_EXACT_GUIDES":"1","HB_STILL_EXACT_GUIDES":"1",

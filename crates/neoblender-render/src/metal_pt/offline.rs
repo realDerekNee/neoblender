@@ -29,7 +29,17 @@ pub(super) fn load(
     extra: Option<&str>,
 ) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
     let (label, bytes) = variant(extra)?;
-    if !eligible(defines, safe_math) || bytes.is_empty() {
+    if !still_metallib_enabled() || !eligible(defines, safe_math) || bytes.is_empty() {
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            let cause = if !still_metallib_enabled() {
+                "forced"
+            } else if !eligible(defines, safe_math) {
+                "settings"
+            } else {
+                "unavailable"
+            };
+            eprintln!("nb: source still {label} cause={cause}");
+        }
         return None;
     }
     let start = std::time::Instant::now();
@@ -82,6 +92,8 @@ mod tests {
         assert_eq!(variant(None).unwrap().0, "base");
         assert_eq!(variant(Some(LOBES)).unwrap().0, "packed");
         assert_eq!(variant(Some(DIFFUSE)).unwrap().0, "simple");
+        assert_eq!(variant(Some(packed_still_flags(None))).unwrap().0, "simple");
+        assert_eq!(variant(Some(packed_still_flags(Some("0")))).unwrap().0, "packed");
         assert!(variant(Some("")).is_none());
         assert!(variant(Some("#define NB_STILL_SIMPLE_DIFFUSE 1\n")).is_none());
         for bytes in [BASE, PACKED, SIMPLE] {

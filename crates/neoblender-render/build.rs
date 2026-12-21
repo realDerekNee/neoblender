@@ -128,11 +128,30 @@ fn generic_still_source() -> PathBuf {
 fn main() {
     // `nb_cuda_built`: the CUDA / OptiX backend was compiled for real (feature `cuda` plus toolkit found).
     println!("cargo::rustc-check-cfg=cfg(nb_cuda_built)");
+    for key in ["NB_STILL_BUILD_KEY", "DEVELOPER_DIR", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
     println!("cargo:rerun-if-changed=src/metal_pt.metal");
     println!("cargo:rerun-if-changed=src/metal_post.metal");
     let plain = generic_still_source();
     #[cfg(feature = "still-metallib")]
     still_libraries(&plain);
+    // General-purpose builds retain their runtime source fallback. A Studio
+    // score build must instead produce fresh, real libraries on this host.
+    if let Ok(key) = env::var("NB_STILL_BUILD_KEY") {
+        assert!(cfg!(feature = "still-metallib"), "missing still-metallib feature");
+        assert_eq!(env::var("HOST").unwrap(), env::var("TARGET").unwrap(), "native Metal build required");
+        assert_eq!(env::var("TARGET").unwrap(), "aarch64-apple-darwin");
+        assert!(key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()), "bad build key");
+        let sizes: Vec<_> = ["base", "packed", "simple"].iter().map(|variant| {
+            let name = format!("still_{variant}.metallib");
+            let bytes = std::fs::read(plain.with_file_name(&name)).expect("read local Metal library");
+            assert!(bytes.len() > 4 && bytes.starts_with(b"MTLB"),
+                    "{name} not built locally. Check the active Xcode Metal Toolchain");
+            bytes.len().to_string()
+        }).collect();
+        println!("cargo:rustc-env=NEOBLENDER_STILL_LOCAL={key}:{}", sizes.join(":"));
+    }
     compile_metallib(plain.to_str().expect("Metal source path"), "metal_pt", true);
     compile_metallib("src/metal_post.metal", "metal_post", false);
     #[cfg(feature = "cuda")]
