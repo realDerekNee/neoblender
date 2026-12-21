@@ -18,6 +18,7 @@ from surface_maps import (
     constant_color,
     displaced_points,
     generated_sheet,
+    metal_frame,
     native,
     plane_coords,
     quadratic_emitter,
@@ -30,6 +31,34 @@ from surface_maps import (
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_generated_tangent_uses_texspace_and_normal_matrix(self):
+        # Mirrored, non-uniform instance. The two directions should differ.
+        world = np.array([[0, 3, 0, 5], [2, 0, 0, -1], [0, 0, 4, 9], [0, 0, 0, 1]], "d")
+        center = np.array([2., -3., 1.])
+        size = np.array([3., 1., 2.])
+        rows = np.array(metal_frame(world, center, size, 0.7, 0.25))
+        np.testing.assert_allclose(rows[3], [0.7, 0, 1, 0], atol=1e-12)
+        for point in ([1., 3., 2.], [-2., 1., 3.], center):
+            x, y, _ = (point - center) / (2 * size)
+            expected = np.linalg.solve(world[:3, :3].T, [-y, x, 0])
+            np.testing.assert_allclose(rows[:3] @ world @ [*point, 1], expected, atol=1e-12)
+        self.assertIsNone(metal_frame(world, center, [0., 1., 2.], 0.7, 0.25))
+
+    def test_generated_tangents_share_maps_across_instances(self):
+        state = dict(roughness_tile=5, facing_table=[[1, 0, 0, 1]])
+        table = {"m": state}
+        a = metal_frame(np.eye(4), [0]*3, [1]*3, 0.7, 0.25)
+        b = metal_frame(np.eye(4), [1]*3, [1]*3, 0.7, 0.25)
+        blocks = [["m", 4], ["m", 6], ["m", 8]]
+        assign_frames(blocks, table, {"m": {}}, {0: a, 1: b, 2: b}, field="metal_frame")
+        self.assertEqual(len(table), 2)
+        self.assertEqual(blocks[1][0], blocks[2][0])
+        self.assertEqual(table["m"]["metal_frame"], a)
+        clone = table[blocks[1][0]]
+        self.assertEqual(clone["metal_frame"], b)
+        self.assertEqual(clone["roughness_tile"], 5)
+        self.assertIs(state["facing_table"], clone["facing_table"])
+
     def test_quadratic_emitter_is_not_an_area_mean(self):
         p = ([-1, -1, 0], [1, 1, 0])
         z = quadratic_emitter(p, [2, 2, 1], [0, 0, 0], 5)

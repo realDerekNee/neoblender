@@ -335,7 +335,11 @@ fn main() {
     let mut fields = std::collections::BTreeMap::new();
     let mut hard_normal_boundaries = std::collections::BTreeSet::new();
     let mut noise = std::collections::BTreeMap::new();
+    let mut metal_frames = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(frame) = mat.get("metal_frame") {
+            metal_frames.insert(name.clone(), serde_json::from_value(frame.clone()).unwrap());
+        }
         if mat["use_bump_map_correction"] == false {
             hard_normal_boundaries.insert(name.clone());
         }
@@ -613,6 +617,8 @@ fn main() {
                 .with_two_scale_maps(&two_scales)
                 .unwrap()
                 .with_noise_bumps(&noise)
+                .unwrap()
+                .with_generated_metals(&metal_frames)
                 .unwrap()
                 .with_sheen_slopes(&slopes)
                 .unwrap()

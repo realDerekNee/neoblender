@@ -211,24 +211,44 @@ def noise_bump(bsdf):
     ]
 
 
-def assign_frames(blocks, table, audit, frames):
+def metal_frame(matrix, center, size, strength, turns):
+    """Map a world point to the generated spherical tangent before projection.
+
+    Generated coordinates are object-local. Their azimuthal vector transforms
+    like a normal, including on mirrored and non-uniformly scaled instances.
+    Projection and rotation need the interpolated normal at the surface hit.
+    """
+    inv = np.linalg.inv(np.asarray(matrix, dtype=np.float64))
+    scale = 2 * np.asarray(size, dtype=np.float64)[:2]
+    if not np.all(np.isfinite(scale)) or np.any(scale <= 0):
+        return None
+    xy = inv[:2].copy()
+    xy[:, 3] -= np.asarray(center)[:2]
+    xy /= scale[:, None]
+    rows = np.outer(inv[1, :3], xy[0]) - np.outer(inv[0, :3], xy[1])
+    angle = float(turns) * (2 * np.pi)
+    return rows.tolist() + [[float(strength), float(np.cos(angle)), float(np.sin(angle)), 0.0]]
+
+
+def assign_frames(blocks, table, audit, frames, field="box_frame"):
     """Share image tiles, not transforms, between instances of one material."""
     variants = {}
     for index, frame in frames.items():
         key = blocks[index][0]
         record = table[key]
-        if "box_frame" in record and record["box_frame"] != frame:
+        if field in record and record[field] != frame:
             ident = (key, tuple(map(tuple, frame)))
             if ident not in variants:
-                name = f"{key} [BOX instance {index}]"
+                label = "BOX" if field == "box_frame" else "tangent"
+                name = f"{key} [{label} instance {index}]"
                 if name in table:
                     raise ValueError(f"collision with material {name}")
                 variants[ident] = name
-                table[name] = dict(record, box_frame=frame)
+                table[name] = {**record, field: frame}
                 audit[name] = dict(audit[key])
             blocks[index][0] = variants[ident]
         else:
-            record["box_frame"] = frame
+            record[field] = frame
 
 
 def srgb(linear):

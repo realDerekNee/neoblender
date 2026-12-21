@@ -680,6 +680,10 @@ struct TextureBuffers {
 // The low byte of TexMatG.ids1.w is independent of both and the high level-map index.
 const MATERIAL_TINTED_GLOSS: u32 = 1 << 29;
 const MATERIAL_NOISE_BUMP: u32 = 1 << 30;
+// Bit 31 tags auxiliary directional data. A zero pscale means the original
+// constant-material lookup curve in pa. Positive pscale is a one-based
+// tangent frame offset and leaves pa available to the Facing ramp.
+const MATERIAL_DIRECTION_DATA: u32 = 1 << 31;
 const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
 // Use texture flags: all upper material bits are allocated, including tinted gloss at 29.
 const TEXTURE_HARD_BOUNDARY: u32 = 1 << 4;
@@ -2348,7 +2352,7 @@ fn init() -> Result<Gpu, String> {
         queue,
         lib,
         // Three prepared-only shader features. Allocate lazy slots off the stack.
-        psos: (0..(1024 * 8)).map(|_| OnceLock::new()).collect(),
+        psos: (0..(1024 * 16)).map(|_| OnceLock::new()).collect(),
         uniform_psos: std::array::from_fn(|_| OnceLock::new()),
         node_lib: OnceLock::new(),
         node_psos: OnceLock::new(),
@@ -2994,7 +2998,7 @@ fn direction_records(mats: &[MatG], conductors: bool) -> Option<Vec<MatG>> {
         {
             let data = out.get_or_insert_with(|| mats.to_vec());
             data[i].pa = (data.len()-i) as f32;
-            data[i].flags = 1 << 31;
+            data[i].flags = MATERIAL_DIRECTION_DATA;
             let sample = |k: usize| {
                 let x = (k.min(CURVE_LEN - 1) as f32) / (CURVE_LEN - 1) as f32;
                 let [a, b, c] = crate::pathtracer::conductor::gain(r * r, x * x, [m.base[0], m.base[1], m.base[2]]);
@@ -3025,7 +3029,7 @@ fn direction_records(mats: &[MatG], conductors: bool) -> Option<Vec<MatG>> {
         }
         let data = out.get_or_insert_with(|| mats.to_vec());
         let offset = data.len() - i;
-        data[i].flags = 1 << 31;
+        data[i].flags = MATERIAL_DIRECTION_DATA;
         data[i].pa = offset as f32;
         let sample = |u: f32| {
             let x = (u / (CURVE_LEN - 1) as f32).min(1.);
@@ -3111,6 +3115,15 @@ fn cached_conductor_uses_the_same_knots_and_direction_on_both_legs() {
         flags: 0,
     };
     assert!(direction_records(&[m], false).is_none());
+    let generated = MatG {
+        flags: MATERIAL_DIRECTION_DATA,
+        pscale: 1.,
+        ..m
+    };
+    assert!(direction_records(&[generated], true).is_none());
+    let table = direction_records(&[generated, m], true).unwrap();
+    assert_eq!((table[0].pscale, table[0].pa), (1., 0.));
+    assert_eq!((table[1].pscale, table[1].pa), (0., 1.));
     for r in [0.011, 0.26, 0.71, 1.] {
         m.base[3] = r;
         let src = [
@@ -3559,6 +3572,7 @@ pub(crate) struct StillBuffers {
     pub(crate) box_frames: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) two_scales: Vec<(usize, Vec<[f32; 4]>)>,
     pub(crate) noise_bumps: Vec<(usize, [[f32; 4]; 5])>,
+    pub(crate) metal_frames: Vec<(usize, [[f32; 4]; 4])>,
     pub(crate) fresnel: Vec<(usize, [f32; 2])>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
@@ -3702,11 +3716,12 @@ fn render_attempt(
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
     let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
     // Only the prepared still interface can supply curves, random walks
-    // or object-space F1 fields. Exact flags are part of the pipeline key.
+    // or object-space fields. Exact flags are part of the pipeline key.
     let path_features = still.as_ref().map_or(0, |b| {
         u32::from(!b.scatter.is_empty())
             | (u32::from(b.curves.is_some()) << 1)
             | (u32::from(!b.voronoi.is_empty()) << 2)
+            | (u32::from(!b.metal_frames.is_empty()) << 3)
     });
     let scattering = still
         .as_ref()
@@ -3928,6 +3943,17 @@ fn render_attempt(
             m.flags |= MATERIAL_NOISE_BUMP;
             m.pscale = objinv.len() as f32;
             objinv.extend(rows);
+        }
+        for &(index, frame) in &state.metal_frames {
+            let m = &mut mats[index];
+            if m.flags & !(2 | 8192 | 262144 | 1048576) != 0 || m.proc_ != 0
+                || m.pscale != 0. || objinv.len() >= 1 << 24
+            {
+                return Err("incompatible Generated tangent".into());
+            }
+            m.flags |= MATERIAL_DIRECTION_DATA;
+            m.pscale = (objinv.len() + 1) as f32;
+            objinv.extend(frame);
         }
         // Append variable-length color records after the three-row transform table.
         if let Some(curves) = state.curves.as_ref().filter(|_| !state.strand_colors.is_empty()) {

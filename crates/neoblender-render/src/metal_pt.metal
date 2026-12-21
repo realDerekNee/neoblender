@@ -10,6 +10,7 @@ using namespace raytracing;
 // MatG visibility is [24..28]. Alpha gloss belongs to TexMatG, below its level-map index.
 #define MATERIAL_TINTED_GLOSS (1u << 29)
 #define MATERIAL_NOISE_BUMP (1u << 30)
+#define MATERIAL_DIRECTION_DATA (1u << 31)
 #define TEXTURE_ALPHA_GLOSS (1u << 3)
 #define TEXTURE_HARD_BOUNDARY (1u << 4)
 #define TEXTURE_TANGENT_DATA (1u << 5)
@@ -104,7 +105,7 @@ constant bool FC_TABLE [[function_constant(15)]];
 constant uint FC_ANIM_LIGHTS [[function_constant(16)]];
 constant bool FC_MESH_VOLUME [[function_constant(11)]];
 constant bool FC_RECT_PROJECTED [[function_constant(12)]];
-// Bit 0: random walk, 1: native fibers, 2: object-space Voronoi fields.
+// Bit 0: random walk, 1: fibers, 2: Voronoi fields, 3: Generated metal tangents.
 // Remove the unused loops and their live traversal state from fused kernels.
 constant uint FC_PATH_FEATURES [[function_constant(13)]];
 // Opt-in fixed-shutter specialization: plain materials and solid sky, no
@@ -915,15 +916,18 @@ inline float fresnel_dielectric_fss(float eta) {
     if (eta < 1.0f) return 0.997118f + eta * (0.1014f - eta * (0.965241f + eta * 0.130607f));
     return (eta - 1.0f) / (4.08567f + 1.00071f * eta);
 }
-inline float3 sample_vndf(float3 wi, float alpha, float u1, float u2) {
-    float3 v = float3(alpha * wi.x, alpha * wi.y, wi.z);
+inline float3 sample_vndf(float3 wi, float2 axes, float u1, float u2) {
+    float3 v = float3(axes * wi.xy, wi.z);
     v /= max(length(v), 1e-12f);
     float phi = TAU_F * u1;
     float z = (1.0f - u2) * (1.0f + v.z) - v.z;
     float st = sqrt(max(1.0f - z * z, 0.0f));
     float3 h = float3(st * cos(phi) + v.x, st * sin(phi) + v.y, z + v.z);
-    float3 m = float3(alpha * h.x, alpha * h.y, max(h.z, 1e-7f));
+    float3 m = float3(axes * h.xy, max(h.z, 1e-7f));
     return m / length(m);
+}
+inline float3 sample_vndf(float3 wi, float alpha, float u1, float u2) {
+    return sample_vndf(wi,float2(alpha),u1,u2);
 }
 inline void lerp_idx(float x, thread uint &i0, thread uint &i1, thread float &t) {
     float xx = clamp(x, 0.0f, 1.0f) * float(TAB_RES - 1);
@@ -1048,7 +1052,21 @@ inline uint label_ray(uint label) {
 // Filter Glossy broadens the sampled distribution after material setup.
 // Its artificial width must not feed the directional energy tables or
 // the exit attenuation of an overlying layer. Retain both widths.
-struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; };
+// For an elliptical conductor, alpha is the first width. Its unit tangent
+// times the second width fits in the old tail padding. A zero vector is round.
+struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; packed_float3 tangent_y; };
+inline float4 generated_metal(device const float4 *frame, float3 p, float3 n) {
+    float4 q=float4(p,1.f);
+    float3 d=float3(dot(frame[0],q),dot(frame[1],q),dot(frame[2],q));
+    float3 t=d-n*dot(n,d);
+    if (dot(t,t)<1.e-20f) return float4(0);
+    float4 r=frame[3];
+    return float4(t*r.y+cross(n,t)*r.z,sqrt(1.f-.9f*r.x));
+}
+inline float ggx_lambda_xy(float3 w, float3 t, float3 b, float z, float2 axes) {
+    float2 v=float2(dot(w,t),dot(w,b))*axes;
+    return .5f*(sqrt(1.f+dot(v,v)/(z*z))-1.f);
+}
 struct Closure {
 #if !NB_REF
     bool directional;
@@ -1219,13 +1237,13 @@ inline float4 cached_coat(device const MatG *records, float mu) {
 #endif
 
 inline Closure build_closure(bool directional, uint caustics, device const MatG &m, device const float *tab, float3 base, float rough_in, float coat_roughness, float surface_ior, float3 n, float3 ng,
-                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f) {
+                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f, float4 metal_basis=float4(0)) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
 #if NB_CURVES
     c.curve = nullptr;
     float4 entry_row=0.f;
-    uint offset = (m.flags == 0x80000000u) ? uint(m.pa) : 0u;
+    uint offset = (m.flags == MATERIAL_DIRECTION_DATA && m.pscale == 0.f) ? uint(m.pa) : 0u;
     if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f &&
         (m.p1.x == 0.f || (metal == 1.f && all(base == m.base.xyz))))
         c.curve = (&m) + offset;
@@ -1324,6 +1342,19 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         float s = pow(1.0f - mu, 5.0f);
         float3 alb = mix(cb, float3(1.0f), s);
         Lobe l; l.kind = K_METAL; l.n = sn; l.alpha = max(alpha0, blur); l.eta = 1.0f; l.tint = cb;
+        l.tangent_y = packed_float3(0.f);
+        if ((FC_PATH_FEATURES & 8u) && directional && metal_basis.w > 0.f && alpha0 > 0.f) {
+            float3 t = metal_basis.xyz-sn*dot(sn,metal_basis.xyz);
+            if (dot(t,t)>1.e-20f) {
+                // Cycles clamps each axis before computing multi-scatter
+                // energy, then applies the path's glossy blur to both.
+                float2 xy = saturate(float2(alpha0/metal_basis.w,alpha0*metal_basis.w));
+                em = energy_multiplier(tab,sqrt(xy.x*xy.y),mu,fss);
+                xy = max(xy,blur);
+                l.alpha = xy.x;
+                if (xy.x!=xy.y) l.tangent_y = packed_float3(normalize(t)*ggx_alpha(xy.y));
+            }
+        }
         if (m.flags & 32u) {
             l.eta = -1.f;
             alb = cb;
@@ -1572,6 +1603,17 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
             float pdf = cni > alpha ? .25f*d*z/max(chi,1.e-12f)
                 : .25f*ggx_d_at(n,h,a2)/(cni*(1.f+ggx_lambda(cni,a2)));
             return float4(l.weight*f*g,pdf);
+        }
+        if ((FC_PATH_FEATURES & 8u) && l.kind == K_METAL && l.eta == 1.f && !is_zero(float3(l.tangent_y))) {
+            float3 ty = float3(l.tangent_y);
+            float2 axes = float2(alpha,length(ty));
+            float3 t = ty/axes.y, b = cross(n,t);
+            float3 q = float3(dot(h,t)/axes.x,dot(h,b)/axes.y,dot(h,n));
+            float den = dot(q,q);
+            float d = INV_PI_F / (axes.x*axes.y*den*den);
+            float li = ggx_lambda_xy(wi,t,b,cni,axes), lo = ggx_lambda_xy(wo,t,b,cno,axes);
+            float common = d*.25f/cni;
+            return float4(l.weight*f*(common/(1.f+li+lo)),common/(1.f+li));
         }
         float d = ggx_d_at(n, h, a2);
         float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
@@ -2100,11 +2142,18 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
 #if NB_RECIPROCAL
         u.y = (u.y - prob) / (1.f - prob);
 #endif
+        float alpha = ggx_alpha(l.alpha);
+        float2 axes = float2(alpha);
+        if ((FC_PATH_FEATURES & 8u) && l.kind == K_METAL && l.eta == 1.f && !is_zero(float3(l.tangent_y))) {
+            float3 ty = float3(l.tangent_y);
+            axes.y = length(ty);
+            t = ty/axes.y;
+            b = cross(l.n,t);
+        }
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
-        float alpha = ggx_alpha(l.alpha);
         float3 hl = (l.kind == K_METAL && l.eta == -2.f && wil.z > alpha)
-            ? beckmann_normal(alpha,u.y,u.z) : sample_vndf(wil,alpha,u.y,u.z);
+            ? beckmann_normal(alpha,u.y,u.z) : sample_vndf(wil,axes,u.y,u.z);
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
         if (chi <= 0.0f) return false;
@@ -5465,7 +5514,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (pair_mix>0.f && c.objinv[uint(m.pa)].w>0.f)
             pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
-        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
+        float4 metal_basis = float4(0);
+        if ((FC_PATH_FEATURES & 8u) && (m.flags & MATERIAL_DIRECTION_DATA) && m.pscale > 0.f)
+            metal_basis = generated_metal(c.objinv+uint(m.pscale)-1u,p,n);
+        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection,false,float4(0),.5f,metal_basis);
         // Height fields carry their own reference. Cone-filtered maps
         // represent a distribution, not a single resolved tangent normal.
         if (FC_HAS_TEXTURE && use_directional(cl) && !fiber && !(m.flags & (64u|524288u)) &&

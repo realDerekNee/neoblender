@@ -613,6 +613,29 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Three affine rows map the hit to the unprojected Generated tangent.
+    /// The fourth stores anisotropy and the cosine/sine of the socket rotation.
+    pub fn with_generated_metals(
+        mut self,
+        frames: &std::collections::BTreeMap<String, [[f32; 4]; 4]>,
+    ) -> Result<Self, String> {
+        self.buffers.metal_frames.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&frame) = frames.get(&mi.m.name) {
+                let [strength, c, s, reserved] = frame[3];
+                if mi.has_proc || mi.m.metallic != 1. || mi.m.transmission != 0.
+                    || frame.iter().flatten().any(|v| !v.is_finite())
+                    || strength <= 0. || strength > 1. || reserved != 0.
+                    || (c * c + s * s - 1.).abs() > 1e-5
+                {
+                    return Err(format!("invalid Generated tangent for {}", mi.m.name));
+                }
+                self.buffers.metal_frames.push((index, frame));
+            }
+        }
+        Ok(self)
+    }
+
     /// Object-space transform, normalized 3-D fBM and Bump settings.
     pub fn with_noise_bumps(
         mut self,

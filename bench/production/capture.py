@@ -17,7 +17,7 @@ sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
 from surface_maps import (
     assign_frames, box_frame, box_tangent_uv, constant_color, displaced_points, displacement_graph, generated_sheet,
-    split_sheets,
+    metal_frame, split_sheets,
 )
 from config import out, r, sc
 from materials import (
@@ -38,6 +38,7 @@ materials = Materials()
 blocks, lights, profiles, notes = [], [], [], []
 interfaces = set()
 box_frames = {}
+metal_frames = {}
 result = dict(
     width=r.resolution_x,
     height=r.resolution_y,
@@ -376,6 +377,15 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         result["corner_overlay"] = True
         start = len(blocks)
         emit(f, mat, corners3, matrix, pane, variant, o.visible_shadow)
+        if mat and mat.name_full in materials.generated_metals and len(blocks) == start + 1:
+            # The evaluated object's original texture space is shared by all
+            # the material slots. Do not derive extents per face or per slot.
+            tex = o.original.data if o.type == "MESH" else mesh
+            frame = metal_frame(
+                matrix, tex.texspace_location, tex.texspace_size, *materials.generated_metals[mat.name_full]
+            )
+            if frame is not None:
+                metal_frames[start] = frame
         if mat and mat.name_full in materials.emitter_planes:
             captured = materials.emitter_planes[mat.name_full][1]
             if plane is None or not np.array_equal(captured, plane):
@@ -560,6 +570,7 @@ if "error" in result or not result["triangles"]:
 before_tiles = time.perf_counter()
 atlas_side = materials.bake(source_scene=sc)
 assign_frames(blocks, materials.table, materials.audit, box_frames)
+assign_frames(blocks, materials.table, materials.audit, metal_frames, field="metal_frame")
 after_tiles = time.perf_counter()
 (out / "dependencies.json").write_text(json.dumps(dependencies))
 result["tiles"] = len(materials.tiles)

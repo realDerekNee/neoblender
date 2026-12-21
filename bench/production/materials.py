@@ -470,6 +470,7 @@ class Materials:
         self.instance_tiles = {}
         self.audit = {}
         self.planes = {}
+        self.generated_metals = {}
         self.emitter_planes = {}
         self.generated_planes = {}
         self.hair_grid = set()
@@ -746,6 +747,25 @@ class Materials:
                 ior=value(n, "IOR", 1.5),
                 alpha=value(n, "Alpha", 1),
             )
+            # A disconnected Tangent on Principled uses Generated, not UV.
+            # Only lower the constant, opaque conductor here. A linked direction
+            # or a mixture with dielectric lobes needs a different frame.
+            anisotropy = n.inputs.get("Anisotropic") or n.inputs.get("Anisotropic IOR Level")
+            rotation = n.inputs.get("Anisotropic Rotation")
+            if anisotropy and (anisotropy.is_linked or anisotropy.default_value > 0):
+                if (
+                    rec["metallic"] == 1.0
+                    and rec["transmission"] == 0.0
+                    and rec["alpha"] == 1.0
+                    and not n.inputs["Alpha"].is_linked
+                    and not n.inputs["Transmission Weight"].is_linked
+                    and rotation is not None
+                    and not any(s.is_linked for s in (anisotropy, rotation, n.inputs["Metallic"], n.inputs["Tangent"]))
+                    and not n.inputs["Normal"].is_linked
+                ):
+                    self.generated_metals[key] = (float(anisotropy.default_value), float(rotation.default_value))
+                else:
+                    issues.append("linked or mixed anisotropy omitted")
             cell = voronoi_bump(n)
             if cell:
                 rec["voronoi"] = cell
