@@ -3,6 +3,7 @@ from common16 import *
 import numpy as np,subprocess as sp
 label,_,key,*names=sys.argv[1:]
 assert key in ('volume','water')
+if key=='volume' and 'coverage' in names:raise ValueError('R16 640 fused 492..493 hung. Do not dispatch coverage.')
 start(label)
 before=l.o
 l.o=r/label

@@ -78,13 +78,15 @@ def project(label):
         else:
             c=st.median(z['cy_ms'][1:])
             assert qualified(a['neo'],a['cycles'])==a['passes']
+        trace=read(f/'trace/result.json')['result']
+        extra=dict(trace=st.median(trace['trace_ms'][1:]),denoise=st.median(trace['denoise_ms'][1:])) if engine=='production' else dict(trace=st.median(trace['ms'][1:]),denoise=None)
         record(label,name,engine,z['seed'],12,12,z['ms'][1:],st.median(z['ms'][1:]),c,
-               a['neo'],a['cycles'],frame,ref['ref'])
+               a['neo'],a['cycles'],frame,ref['ref'],extra)
 def collect():
     for label in good.values():
         if label in ('phone','speaker','perfumeGuide'):products(label)
-        elif label in ('water','volume','volumeStable'):element(label,'water' if label=='water' else 'volume')
-        elif label in ('monster','classroom','junk','springNative'):project(label)
+        elif label in ('water','volume','volumeStable','volumeLater'):element(label,'water' if label=='water' else 'volume')
+        elif label in ('monster','monsterAll','classroom','junk','springNative'):project(label)
     table(evidence,r/'still-seeds.csv')
     totals=[]
     for label in dict.fromkeys(x['scene'] for x in evidence):

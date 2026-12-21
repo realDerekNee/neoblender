@@ -20,7 +20,7 @@ def movie(d,stage):
     return dict(owner=m['owner'],stage=stage,tree=tree,frames=181,spp=64,ms=details['ms'],
                 keys=details['temporal_keys'],interiors=details['temporal_interiors'],sha=m['movie_sha256'])
 def controls():
-    d=r/'reel/base/film'
+    d=r/'reel/base'/('control' if '--series' in sys.argv else 'film')
     saved=l.from_file(d.parent/'v13','film')
     assert saved['sha256']==sha(d.parent/'v13/film.blend')
     ctrl=[]
@@ -53,7 +53,7 @@ def controls():
             assert sha(e['path'])==e['ref_sha']
             refs[i]=e
     brief=[{k:c[k] for k in ('owner','first','stop','seconds','render','movie_sha')} for c in ctrl]
-    if brief:table(brief,r/'reel-cycles.csv')
+    if brief:table(brief,r/('reel-cycles.csv' if '--series' in sys.argv else 'reel-first-partial.csv'))
     if refs:table([{k:e[k] for k in ('owner','frame','spp','ref_sha')} for i,e in sorted(refs.items())],r/'reel-refs.csv')
     return ctrl,refs,dict(control_frames=idx,cy_s=sum(x['seconds'] for x in ctrl),reference_frames=len(refs),linear=False,certified=False)
 def metrics(stage,ctrl,refs):
@@ -78,6 +78,16 @@ def metrics(stage,ctrl,refs):
 if __name__=='__main__':
     ctrl,refs,summary=controls()
     summary['movie']=movie(r/'reel/base/film','base')
-    if '--rgb' in sys.argv:summary.update(metrics('base',ctrl,refs))
+    if '--rgb' in sys.argv:
+        assert '--series' in sys.argv
+        summary.update(metrics('base',ctrl,refs))
+    if '--series' in sys.argv:
+        stages=[]
+        for stage in trees:
+            folder=r/'reel'/stage/'film'
+            file=folder/'temporal.json'
+            if not file.is_file() or read(file)['owner'] not in good:continue
+            stages.append(movie(folder,stage))
+        table(stages,r/'reel-variants.csv')
     print(summary)
     write(summary,r/('reel-results.json' if '--rgb' in sys.argv else 'reel-progress.json'))

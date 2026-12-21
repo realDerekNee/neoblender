@@ -1,0 +1,2 @@
+PASS idle pool increase/decrease attribution, CPU, clock, messages, page-ins, socket, worker loss, running, blocked, unknown, races
+PASS independent follow-up snapshot, exact application thread count, CPU, unstable pool, worker loss

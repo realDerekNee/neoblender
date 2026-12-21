@@ -2,6 +2,7 @@ from common16 import *
 import numpy as np
 label,_,key,*names=sys.argv[1:]
 plan={'perfume_glass':(512,320,.003),'phone_dark':(256,144,.017),'speaker_light':(32,80,.03)}
+if key=='perfume_glass':raise ValueError('R16 320 compact ideal guide hung. Quarantined.')
 l.cycap,cap,s=plan[key]
 start(label)
 l.name=key

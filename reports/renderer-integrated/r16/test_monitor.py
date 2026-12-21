@@ -22,3 +22,15 @@ assert m.screen([('1','ffmpeg')],running=True)
 m.previous={'555':(a,p)}
 assert m.screen([],running=True)
 print('PASS idle pool increase/decrease attribution, CPU, clock, messages, page-ins, socket, worker loss, running, blocked, unknown, races')
+c=(602,60949,29796,222399,44,14826859958,1174484406807041,4)
+d=(602,60951,29798,222410,46,14827189791,1174484697391666,4)
+s=(5,0,0,0)
+e=d[:6]+(d[6]+25000000,4)
+assert g.consistent((c,p),(d,s)) and not g.idle((c,p),(d,s))
+with patch.object(g,'probe',return_value=(e,s)):
+    assert g.confirm_pool('12',(c,p),(d,s))==(e,s)
+    assert not g.confirm_pool('12',(c,p),(d,q))
+for last in (None,(e,p),(e,(5,1,0,0)),(d[:5]+(d[5]+700000,e[6],4),s),(d[:4]+(47,)+e[5:],s)):
+    with patch.object(g,'probe',return_value=last):
+        assert not g.confirm_pool('12',(c,p),(d,s))
+print('PASS independent follow-up snapshot, exact application thread count, CPU, unstable pool, worker loss')

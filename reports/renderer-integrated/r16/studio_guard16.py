@@ -12,14 +12,27 @@ def probe(pid):
     last=pool(pid)
     if not data or not first or first!=last or any(last[1:]) or last[0]>data[4]:return None
     return data,last
-def idle(before,after):
+def consistent(before,after):
     if not before or not after:return False
     a,p=before
     b,q=after
-    if any(p[1:]+q[1:]) or abs(p[0]-q[0])>1:return False
+    if any(p[1:]+q[1:]) or not 0<=p[0]<a[4] or not 0<=q[0]<b[4]:return False
     # Stable non-workqueue thread count, exact change in total attributed
     # to a sleeping OS pool. Original CPU/socket/page-in/event limits apply.
     return still_idle(a[:4]+(a[4]-p[0],)+a[5:],b[:4]+(b[4]-q[0],)+b[5:])
+def idle(before,after):
+    return consistent(before,after) and abs(before[1][0]-after[1][0])<=1
+
+def confirm_pool(pid,before,current):
+    # A whole sleeping workqueue group may be reclaimed or allocated at once.
+    # Require an independent third snapshot for a multi-thread transition.
+    if not consistent(before,current):return None
+    if idle(before,current):return current
+    time.sleep(.025)
+    last=probe(pid)
+    if not last or last[1]!=current[1]:return None
+    if not idle(current,last) or not consistent(before,last):return None
+    return last
 class Monitor:
     def __init__(self):self.previous={}
     def screen(self,busy,running=False):
@@ -32,9 +45,11 @@ class Monitor:
                 time.sleep(.65)
                 self.previous[pid],current=current,probe(pid)
             prev=self.previous.get(pid)
-            if not idle(prev,current):
+            verified=confirm_pool(pid,prev,current)
+            if not verified:
                 print('unverified Blender activity',pid,prev,current,file=sys.stderr,flush=True)
                 other.append((pid,name));continue
+            current=verified
             if prev[1]!=current[1]:
                 print('idle OS pool transition',pid,prev,current,file=sys.stderr,flush=True)
             elif not running:
