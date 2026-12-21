@@ -1,0 +1,124 @@
+"""Re-evaluate reported totals from wall receipts, linear errors and integer RGB8 products.
+
+Run with Python 3.10+ from any path. Recomputing pixels additionally requires
+the local captures, atlas.py, detail.py and evidence.py. No GPU calls here.
+"""
+import ast
+import csv
+import json
+import math
+import statistics
+from pathlib import Path
+from collections import defaultdict
+from hashlib import sha256
+
+ROOT = Path(__file__).resolve().parent
+BOXES = json.loads((ROOT / "regions.json").read_text())["boxes"]
+
+
+def read(name):
+    with (ROOT / name).open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def value(row, column):
+    n = float(row[column])
+    assert math.isfinite(n), (row["run"], column)
+    return n
+
+
+def same(row, key, expected):
+    assert row[key] == str(expected), (row["run"], key, row[key], expected)
+
+
+def serialise(data):
+    return sha256(data.read_bytes()).hexdigest()
+
+
+def gates(path, all_draws):
+    name = path.name.removesuffix("-gates.csv")
+    rows = read(path)
+    pairs = read(name + "-regions.csv")
+    controls = {r["box"]: r for r in pairs if r["arm"] == "Cycles"}
+    assert controls.keys() == BOXES.keys()
+    cy, = [r for r in rows if r["arm"] == "Cycles"]
+    scored = defaultdict(list)
+    for r in pairs:
+        assert r["ticket"] == cy["ticket"]
+        ref = controls[r["box"]]
+        n, c, d = int(r["grad_num"]), int(ref["grad_num"]), int(r["grad_den"])
+        assert d > 0 and d == int(ref["grad_den"])
+        assert value(r, "grad") == n / d and value(r, "cycles_grad") == c / d
+        absolute = n * 10 >= 9 * d
+        gradient = absolute or 50 * (c - n) <= d
+        assert value(r, "cycles_error") == value(ref, "error")
+        error = value(r, "error") <= value(ref, "error")
+        same(r, "absolute90", absolute)
+        same(r, "gradient_ok", gradient)
+        same(r, "rmse_ok", error)
+        same(r, "both", gradient and error)
+        scored[r["run"]].append(r)
+    assert len(pairs) == len(rows) * len(BOXES)
+    for r in rows:
+        checks = scored[r["run"]]
+        assert len(checks) == len(BOXES) and {b["box"] for b in checks} == BOXES.keys()
+        for key, label in [("local_both", "both"), ("local_err", "rmse_ok"), ("local_grad", "gradient_ok")]:
+            same(r, key, sum(b[label] == "True" for b in checks))
+        whole = value(r, "noise") <= value(cy, "noise") and all(
+            abs(value(z, "bias")) <= 2 and abs(value(z, "worst")) <= 3 for z in (r, cy))
+        detail = whole and int(r["local_both"]) == len(BOXES) and all(
+            value(r, col) <= value(cy, col) for col in ("outside", "p99"))
+        same(r, "whole_pass", whole)
+        same(r, "detail_pass", detail)
+        if name != "r4":
+            key = r["ticket"], r["run"], r["linear"], r["display"], r["first"], r["last"]
+            assert key in all_draws, (name, key)
+    return len(pairs), len(rows)
+
+
+def validate():
+    draws = set()
+    total = 0
+    leases = set()
+    for path in sorted(ROOT.glob("*-wall.csv")):
+        rows = read(path)
+        ticket, = {r["ticket"] for r in rows}
+        leases.add(ticket)
+        assert len({r["ref"] for r in rows}) == 1
+        for r in rows:
+            times = list(map(float, r["times"].split()))
+            assert len(times) in (1, 4) and all(math.isfinite(t) and t > 0 for t in times)
+            assert value(r, "first") == times[0] and value(r, "saved") == times[-1]
+            assert all(len(r[f]) == 64 for f in ("ref", "log", "request", "binary", "linear", "png"))
+            if len(times) == 1:
+                assert not r["hot"] and len(r["inventory"]) == 64
+                assert (int(r["files_before"]) == 0) == (r["cache"] == "empty")
+            else:
+                assert value(r, "hot") == statistics.median(times[1:])
+            if r["arm"] != "Cycles":
+                assert "NB_STILL_EXACT_GUIDES=0" in r["flags"].split()
+                assert "NB_STILL_EMITTER_COVERAGE=1" not in r["flags"].split()
+            c, = [q for q in rows if q["arm"] == "Cycles" and all(
+                q.get(k) == r.get(k) for k in ("order", "cache"))]
+            assert r["cy_first"] == c["first"] and r["cy_result"] == c["linear"]
+            assert r["cy_hot"] == c["hot"] and r["cy_saved"] == c["saved"]
+            draws.add((ticket, r["run"], r["linear"], r["png"], r["first"], r["saved"]))
+            total += 1
+    pairs, count = zip(*(gates(p, draws) for p in sorted(ROOT.glob("*-gates.csv"))))
+    crops = 0
+    for f in ROOT.glob("*-audit.csv"):
+        for r in read(f):
+            assert (ROOT / r["chart"]).is_file() and r["byte_exact"] == "True"
+            x, y, a, b = ast.literal_eval(r["original"])
+            assert [x, y, a, b] == BOXES[r["box"]]
+            u, v, w, h = ast.literal_eval(r["placed"])
+            assert (a-x, b-y) == (w-u, h-v)
+            crops += 1
+    for p in read("R22-check.csv"):
+        assert serialise(ROOT / p["patch"]) == p["patch_sha"]
+    print("tickets", len(leases), "timed outputs", total, "score rows incl. controls", sum(count),
+          "box comparisons incl. controls", sum(pairs), "native crops", crops)
+
+
+if __name__ == "__main__":
+    validate()

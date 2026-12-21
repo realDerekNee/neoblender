@@ -24,7 +24,21 @@ def draw(f):
   assert b['SEED']==a['seed'] and a['denoiser']=='oidn-quality-metal'
   assert o.count('oidn[metal]: execute ')==len(h)+1
   assert not re.search('exact (guide|aux) reuse=true|Metal retry|CPU fallback',o)
-  assert (a['spp'],a['adaptive'])==((80,.03)if a['scene']=='speaker_light'else(144,.017))
+  if b.get('NB_UNIFORM_CAMERA'):
+   assert b['NB_ADAPTIVE']==0 and b['NB_STILL_EMITTER_COVERAGE']==0
+   profile=a.get('study')
+   cap,goal={None:(48,.17),'strict48':(48,.03),'strict80':(80,.03)}[profile]
+   assert (a['spp'],a['adaptive'])==(cap,0) and b['NB_INSTANCED_NOISE']==goal
+   if profile: assert f.parts[0].startswith(('study','sensitivity'))
+   assert len(a['uniform'])==len(h)+1
+   assert a['uniform']==[json.loads(v[15:]) for v in o.splitlines() if v.startswith('CAMERA_RECEIPT ')]
+   for frame in a['uniform']:
+    assert (frame['cap'],frame['pilot'])==(cap,4) and abs(frame['target']-goal)<1e-6
+    hist=frame['histogram']
+    assert len(hist)==cap+1 and sum(hist)==1280*720 and all(isinstance(value,int)and value>=0 and (not value or i>0 and i%4==0) for i,value in enumerate(hist))
+   assert abs(a['avg_spp']-sum(i*k for i,k in enumerate(hist))/(1280*720))<1e-8
+  else:
+   assert (a['spp'],a['adaptive'])==((80,.03)if a['scene']=='speaker_light'else(144,.017))
   version=Path(q['args'][0]).parent.name
  else:
   assert a['timer']=='render_call'and a['device']=='METAL'and a['denoise_gpu']
@@ -37,7 +51,9 @@ def draw(f):
   first_trace=a.get('first_trace_ms',''),first_dn=a.get('first_denoise_ms',''),trace=a['trace_ms']if neo and h else '',dn=a['denoise_ms']if neo and h else '',
   avg_spp=a.get('avg_spp',''),embedded=' '.join('/'.join(e)for e in libs),source_ms=' '.join(source),noise=a['noise_pct'],bias=a['bias_pct'],worst=a['worst_pct'],
   ref=a['ref'],linear=a['output'],png=sha(next(f.glob('*.png'))),binary=q['sha'],request=sha(f/'request.json'),log=sha(f/'log'),
-  flags=' '.join(str(k)+'='+str(v)for k,v in q['flags'].items()if k.startswith('NB_STILL_')))
+  flags=' '.join(str(k)+'='+str(v)for k,v in q['flags'].items()if k.startswith('NB_STILL_') or k in ('NB_UNIFORM_CAMERA','NB_INSTANCED_NOISE','NB_ADAPTIVE')))
+ if neo and b.get('NB_UNIFORM_CAMERA'):
+  entry['flags']+=' UNIFORM_CAP='+str(a['spp'])+' STUDY='+str(a.get('study')or'no')
  return entry
 def audit(d,batch,code,out):
  base=d/batch/code

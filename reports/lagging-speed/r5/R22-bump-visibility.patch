@@ -1,0 +1,87 @@
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -144,6 +144,8 @@
+ // Procedural base, roughness and bump do not change the lobe kinds.
+ // The other packed pipeline has its own material contract.
+ constant bool WF_PLAIN_OPAQUE = WF_LOBE_LIMIT != 0u && !FC_HAS_TRANSMISSION;
++constant bool FC_WF_BUMP_VISIBILITY [[function_constant(22)]];
++constant bool WF_BUMP_VISIBILITY = is_function_constant_defined(FC_WF_BUMP_VISIBILITY) ? FC_WF_BUMP_VISIBILITY : false;
+ #endif
+
+ // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
+@@ -1073,6 +1075,15 @@
+ // Its artificial width must not feed the directional energy tables or
+ // the exit attenuation of an overlying layer. Retain both widths.
+ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; };
++#ifdef NB_PACKED_LOBES
++inline void set_bump_reference(thread Lobe &l, float3 reference_n) {
++    if (l.kind == K_DIFFUSE) {
++        // Use the same diffuse masking model as an explicit bump map.
++        l.eta = 0.f;
++        l.tint = reference_n;
++    }
++}
++#endif
+ struct Closure {
+ #if !NB_REF
+     bool directional;
+@@ -9173,9 +9184,16 @@
+
+             float3 base = m.base.xyz;
+             float rough = m.base.w;
++#ifdef NB_PACKED_LOBES
++            float3 reference_n = float3(0);
++#endif
+             if (!SIMPLE_SURFACES && m.proc != 0u) {
+                 float3 co = xform_point(c, tri.obj, p);
+                 if ((m.flags & 1u) != 0u && min_ray_pdf >= 1.0f) {
++#ifdef NB_PACKED_LOBES
++                    if (WF_PLAIN_OPAQUE && WF_BUMP_VISIBILITY)
++                        reference_n = backfacing ? -n : n;
++#endif
+                     float4 hg = eval_height_grad(m, co);
+                     graph_from_fac(m, hg.x, base, rough);
+                     float strength = m.p2.z, distance = m.p2.w;
+@@ -9196,6 +9214,15 @@
+             Aov aov; aov.weighted=false;
+             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+             Closure cl = build_closure(P.transport.directional != 0, diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, m.p2.x, m.p1.y, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false, n, n);
++#ifdef NB_PACKED_LOBES
++            // Diffuse is last if present. Keep the packed slots statically
++            // addressed and leave glossy tint, sample weights and AOVs alone.
++            if (WF_PLAIN_OPAQUE && WF_BUMP_VISIBILITY && !is_zero(reference_n)) {
++                if (cl.n == 1u) set_bump_reference(cl.lobes[0], reference_n);
++                if (WF_LOBE_LIMIT >= 2u && cl.n == 2u) set_bump_reference(cl.lobes[1], reference_n);
++                if (WF_LOBE_LIMIT >= 3u && cl.n == 3u) set_bump_reference(cl.lobes[2], reference_n);
++            }
++#endif
+
+             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
+                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -2004,6 +2004,14 @@
+                 fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
+                 if shade.lobe_limit != 0 {
+                     fc.setConstantValue_type_atIndex(NonNull::from(&shade.lobe_limit).cast(), MTLDataType::UInt, 21);
++                    // Like the packed shader library, the selection lives for the
++                    // process lifetime. Never change semantics under a cached PSO.
++                    static BUMP: OnceLock<bool> = OnceLock::new();
++                    if !has_transmission && *BUMP.get_or_init(|| {
++                        neoblender_ir::envvar::var("STILL_BUMP_VISIBILITY").as_deref() == Ok("1")
++                    }) {
++                        fc.setConstantValue_type_atIndex(NonNull::from(&true).cast(), MTLDataType::Bool, 22);
++                    }
+                 }
+             }
+         }
+@@ -2396,6 +2404,7 @@
+     for name in ["NB_STILL_EXTRAS", "NB_PACKED_LOBES", "FC_WF_DIRECTIONAL", "FC_WF_EMITTERS", "FC_WF_LOBE_LIMIT"] {
+         assert!(SRC.contains(name) && !body.contains(name), "{name}");
+     }
++    assert!(!body.contains("WF_BUMP_VISIBILITY") && !body.contains("set_bump_reference"));
+ }
+
+ fn compile_still_library(

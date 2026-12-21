@@ -1,0 +1,240 @@
+diff --git a/crates/neoblender-render/Cargo.toml b/crates/neoblender-render/Cargo.toml
+--- a/crates/neoblender-render/Cargo.toml
++++ b/crates/neoblender-render/Cargo.toml
+@@ -32,6 +32,8 @@
+ [features]
+ # Opt-in, same-frame evidence for the standalone benchmark, never on by default.
+ bench-linear = []
++# Bundle the default still libraries on macOS. Unavailable tools fall back to runtime compilation.
++still-metallib = ["dep:dispatch2"]
+ huge-scenes = ["dep:serde", "dep:libc", "dep:block2", "dep:dispatch2"]
+ # NVIDIA backend: OptiX (RT cores) + CUDA path tracer and OptiX denoiser (`src/cuda_pt.rs`, `src/cuda/`).
+ # Building it for real needs the CUDA toolkit (CUDA_PATH) and the OptiX headers (OPTIX_ROOT); without them the
+diff --git a/crates/neoblender-render/build.rs b/crates/neoblender-render/build.rs
+--- a/crates/neoblender-render/build.rs
++++ b/crates/neoblender-render/build.rs
+@@ -15,7 +15,13 @@
+     }
+
+     let air_path = out_dir.join(format!("{name}.air"));
+-    let mut args = vec!["-sdk", "macosx", "metal", "-c", "-O2"];
++    let embedded = name.starts_with("still_");
++    // Xcode can retain the placeholder metal driver after its toolchain is installed.
++    let mut args = Vec::new();
++    if embedded {
++        args.push("--no-cache");
++    }
++    args.extend(["-sdk", "macosx", "metal", "-c", "-O2"]);
+     if fast_math {
+         args.push("-ffast-math");
+     } else {
+@@ -31,6 +37,7 @@
+
+     let link_ok = compile_ok
+         && Command::new("xcrun")
++            .args(embedded.then_some("--no-cache"))
+             .args(["-sdk", "macosx", "metallib"])
+             .arg(&air_path)
+             .arg("-o")
+@@ -41,7 +48,32 @@
+
+     if !link_ok {
+         // Fallback to runtime Metal source compilation when Metal CLI tools are unavailable.
+-        let _ = std::fs::write(&lib_path, []);
++        std::fs::write(&lib_path, []).expect("invalidate unavailable metallib");
++        if embedded {
++            println!("cargo:warning={name} unavailable, using the runtime Metal compiler");
++        }
++    }
++}
++
++#[cfg(feature = "still-metallib")]
++fn still_libraries(plain: &std::path::Path) {
++    const FLAGS: &str = include_str!("src/metal_pt/still.defines");
++    println!("cargo:rerun-if-changed=src/metal_pt/still.defines");
++    for (name, extra, src) in [
++        ("still_base", "", plain),
++        ("still_packed", "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n", std::path::Path::new("src/metal_pt.metal")),
++        ("still_simple", "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n", std::path::Path::new("src/metal_pt.metal")),
++    ] {
++        let path = plain.with_file_name(format!("{name}.metal"));
++        let body = std::fs::read_to_string(src).expect("read still shader");
++        if name == "still_simple" && !body.contains("#ifdef NB_STILL_SIMPLE_DIFFUSE") {
++            // Some builds compile the short diffuse path into the packed shader.
++            std::fs::write(&path, []).expect("clear unused source");
++            std::fs::write(path.with_extension("metallib"), []).expect("clear unused library");
++            continue;
++        }
++        std::fs::write(&path, format!("{FLAGS}{extra}{body}")).expect("write still shader");
++        compile_metallib(path.to_str().expect("Metal source path"), name, true);
+     }
+ }
+
+@@ -99,6 +131,8 @@
+     println!("cargo:rerun-if-changed=src/metal_pt.metal");
+     println!("cargo:rerun-if-changed=src/metal_post.metal");
+     let plain = generic_still_source();
++    #[cfg(feature = "still-metallib")]
++    still_libraries(&plain);
+     compile_metallib(plain.to_str().expect("Metal source path"), "metal_pt", true);
+     compile_metallib("src/metal_post.metal", "metal_post", false);
+     #[cfg(feature = "cuda")]
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -11,6 +11,8 @@
+
+ mod beam;
+ mod stable;
++#[cfg(feature = "still-metallib")]
++mod offline;
+ pub(crate) mod transport;
+ mod volume_camera;
+
+@@ -2019,6 +2021,10 @@
+                 (&self.packed_lib, flags)
+             };
+             slot.get_or_init(|| {
++                #[cfg(feature = "still-metallib")]
++                if let Some(lib) = offline::load(&self.dev, &self.shader_defines, self.safe_math, Some(packed)) {
++                    return Ok(lib);
++                }
+                 let src = format!("{}#define NB_STILL_EXTRAS 1\n{packed}{SRC}", self.shader_defines);
+                 compile_still_library(&self.dev, &src, self.safe_math)
+             }).as_ref().map_err(Clone::clone)?
+@@ -2466,7 +2472,14 @@
+         }
+         src
+     };
+-    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
++    let prebuilt = || {
++        #[cfg(feature = "still-metallib")]
++        if let Some(lib) = offline::load(&dev, &shader_defines, safe_math, None) {
++            return Some(lib);
++        }
++        load_precompiled_library(&dev)
++    };
++    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(prebuilt).flatten() {
+         lib
+     } else {
+         compile_still_library(&dev, &generic_still_source(&shader_defines), safe_math)?
+diff --git a/crates/neoblender-render/src/metal_pt/offline.rs b/crates/neoblender-render/src/metal_pt/offline.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/neoblender-render/src/metal_pt/offline.rs
+@@ -0,0 +1,91 @@
++//! Only substitute an embedded library for its exact source specialization.
++//! Scene data, resources and function constants keep their usual lifetimes.
++use super::*;
++
++const FLAGS: &str = include_str!("still.defines");
++const BASE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/still_base.metallib"));
++const PACKED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/still_packed.metallib"));
++const SIMPLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/still_simple.metallib"));
++const LOBES: &str = "#define NB_PACKED_LOBES 1\n";
++const DIFFUSE: &str = "#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n";
++
++fn variant(extra: Option<&str>) -> Option<(&'static str, &'static [u8])> {
++    match extra {
++        None => Some(("base", BASE)),
++        Some(LOBES) => Some(("packed", PACKED)),
++        Some(DIFFUSE) => Some(("simple", SIMPLE)),
++        _ => None,
++    }
++}
++
++fn eligible(defines: &str, safe_math: bool) -> bool {
++    !safe_math && defines == FLAGS
++}
++
++pub(super) fn load(
++    dev: &ProtocolObject<dyn MTLDevice>,
++    defines: &str,
++    safe_math: bool,
++    extra: Option<&str>,
++) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
++    let (label, bytes) = variant(extra)?;
++    if !eligible(defines, safe_math) || bytes.is_empty() {
++        return None;
++    }
++    let start = std::time::Instant::now();
++    let data = dispatch2::DispatchData::from_static_bytes(bytes);
++    let lib = dev.newLibraryWithData_error(&data);
++    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
++        let ms = start.elapsed().as_secs_f64() * 1e3;
++        eprintln!(
++            "nb: embedded still {label} bytes={} ok={} ms={ms:.3}",
++            bytes.len(),
++            lib.is_ok()
++        );
++    }
++    lib.ok()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn still_libraries_require_an_exact_match() {
++        assert!(eligible(FLAGS, false));
++        assert!(!eligible(FLAGS, true));
++        for line in FLAGS.lines() {
++            assert!(!eligible(&FLAGS.replace(line, ""), false));
++        }
++        assert!(!eligible(&format!("#define NB_PATH_LOG 1\n{FLAGS}"), false));
++        assert!(!eligible(
++            &FLAGS.replace("NB_SCENE_GLOSSY 4u", "NB_SCENE_GLOSSY 7u"),
++            false
++        ));
++    }
++
++    #[test]
++    fn offline_sources_match_both_runtime_paths() {
++        let base = include_str!(concat!(env!("OUT_DIR"), "/still_base.metal"));
++        let packed = include_str!(concat!(env!("OUT_DIR"), "/still_packed.metal"));
++        assert_eq!(base, generic_still_source(FLAGS));
++        assert_eq!(
++            packed,
++            format!("{FLAGS}#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n{SRC}")
++        );
++        let simple = include_str!(concat!(env!("OUT_DIR"), "/still_simple.metal"));
++        if SRC.contains("#ifdef NB_STILL_SIMPLE_DIFFUSE") {
++            assert_eq!(simple, format!("{FLAGS}#define NB_STILL_EXTRAS 1\n{DIFFUSE}{SRC}"));
++        } else {
++            assert!(simple.is_empty() && SIMPLE.is_empty());
++        }
++        assert_eq!(variant(None).unwrap().0, "base");
++        assert_eq!(variant(Some(LOBES)).unwrap().0, "packed");
++        assert_eq!(variant(Some(DIFFUSE)).unwrap().0, "simple");
++        assert!(variant(Some("")).is_none());
++        assert!(variant(Some("#define NB_STILL_SIMPLE_DIFFUSE 1\n")).is_none());
++        for bytes in [BASE, PACKED, SIMPLE] {
++            assert!(bytes.is_empty() || bytes.starts_with(b"MTLB"));
++        }
++    }
++}
+diff --git a/crates/neoblender-render/src/metal_pt/still.defines b/crates/neoblender-render/src/metal_pt/still.defines
+new file mode 100644
+--- /dev/null
++++ b/crates/neoblender-render/src/metal_pt/still.defines
+@@ -0,0 +1,19 @@
++#define NB_SCENE_GLOSSY 4u
++#define NB_SCENE_DIFFUSE 4u
++#define NB_SCENE_TRANS 12u
++#define NB_SCENE_TRANSPARENT 8u
++#define NB_SCENE_CLAMP 3.000000000e1f
++#define NB_SCENE_FILTER 1.000000000e0f
++#define NB_REF 0
++#define NB_UNCLAMPED 0
++#define NB_RECIPROCAL 1
++#define NB_BLUR 1
++#define NB_LAYER_MEAN 0
++#define NB_FIXED_REF 0
++#define NB_MATERIALS 0
++#define NB_CURVES 0
++#define NB_INLINE_OPAQUE 0
++#define NB_GLASS_WALK 0
++#define NB_GLOSSY_LIMIT 4u
++#define NB_FLIGHT_PILOT 16u
++#define NB_MESH_FLIGHT_PILOT 64u
