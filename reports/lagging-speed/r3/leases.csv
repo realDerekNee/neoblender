@@ -1,0 +1,26 @@
+ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcome,scored
+25075-0,ab fresh h bare plain+e 3,2026-12-21T20:52:46.595+08:00,2026-12-21T20:54:20.681+08:00,94.16,[],[],[],accepted,True
+25104-0,ab fresh c bare plain+e 2,2026-12-21T20:55:41.078+08:00,2026-12-21T20:58:22.395+08:00,161.39,[],[],[],accepted,True
+25261-0,device counter-info,2026-12-21T20:59:26.475+08:00,2026-12-21T20:59:27.991+08:00,1.69,[],[],[],rejected,False
+26592-0,build metera meterb,2026-12-21T20:59:28.080+08:00,2026-12-21T20:59:42.815+08:00,14.82,[],[],[],rejected,False
+28365-0,device info,2026-12-21T21:00:07.935+08:00,2026-12-21T21:00:09.327+08:00,1.47,[],[],[],accepted,False
+28388-0,build metera meterb,2026-12-21T21:00:09.410+08:00,2026-12-21T21:01:02.275+08:00,52.94,[],[],[],accepted,False
+28780-0,diag stamp h timestamp metera meterb meterb metera,2026-12-21T21:01:46.685+08:00,2026-12-21T21:01:49.042+08:00,2.44,[],[],[],rejected,False
+28793-0,diag stamp c timestamp metera meterb meterb metera,2026-12-21T21:01:49.129+08:00,2026-12-21T21:01:51.699+08:00,2.65,[],[],[],rejected,False
+28925-0,diag signals w film meterb+limit meterb+limit meterb+limit,2026-12-21T21:01:51.785+08:00,2026-12-21T21:02:04.815+08:00,13.11,[],[],[],accepted,False
+28937-0,diag signals p film meterb+limit meterb+limit meterb+limit,2026-12-21T21:02:04.929+08:00,2026-12-21T21:02:11.317+08:00,6.5,[],[],[],accepted,False
+29112-0,counter instruments h A B,2026-12-21T21:02:11.405+08:00,2026-12-21T21:03:02.126+08:00,50.8,[],[],[],rejected,False
+29317-0,build metera meterb,2026-12-21T21:03:02.216+08:00,2026-12-21T21:03:54.786+08:00,52.65,[],[],[],accepted,False
+29332-0,build trial1,2026-12-21T21:03:54.874+08:00,2026-12-21T21:04:29.681+08:00,34.89,[],[],[],accepted,False
+29913-0,diag counts h timestamp metera meterb meterb metera,2026-12-21T21:06:22.243+08:00,2026-12-21T21:06:39.567+08:00,17.41,[],[],[],accepted,False
+29926-0,diag counts c timestamp metera meterb meterb metera,2026-12-21T21:06:39.655+08:00,2026-12-21T21:07:48.304+08:00,68.73,[],[],[],accepted,False
+30227-0,"ab pilot h plain+e trial1+e+sparse 2 {""C"":""trial1+e+reuse"",""D"":""trial1+e+reuse+sparse""}",2026-12-21T21:09:24.736+08:00,2026-12-21T21:11:08.672+08:00,104.02,[],[],[],accepted,True
+30241-0,"ab pilot c plain+e trial1+e+fused+debug 2 {""C"":""trial1+e+reuse""}",2026-12-21T21:11:08.765+08:00,2026-12-21T21:15:00.140+08:00,231.46,[],[],[],accepted,True
+30879-0,build meterl,2026-12-21T21:17:46.493+08:00,2026-12-21T21:18:22.136+08:00,35.73,[],[],[],accepted,False
+30892-0,diag light w film meterl+limit meterl+limit meterl+limit,2026-12-21T21:18:22.227+08:00,2026-12-21T21:18:37.600+08:00,15.46,[],[],[],accepted,False
+33188-0,checks r3a,2026-12-21T21:21:54.735+08:00,2026-12-21T21:23:25.683+08:00,91.03,[],[],[],accepted,False
+34117-0,build trial2,2026-12-21T21:23:34.206+08:00,2026-12-21T21:24:00.982+08:00,26.86,[],[],[],accepted,False
+34410-0,screen focus p trial2+reflect640+edge trial2+edge trial2+reflect1024+edge trial2+both640+edge,2026-12-21T21:24:01.074+08:00,2026-12-21T21:24:17.396+08:00,16.41,[],[],[],accepted,False
+34424-0,screen focus w trial2+through512 trial2+through1024 trial2+through2048 trial2+through4096,2026-12-21T21:24:17.516+08:00,2026-12-21T21:25:01.132+08:00,43.73,[],[],[],accepted,False
+37092-0,"ab full h bare r3a+e+reuse 3 {""C"":""r3a+e+reuse+sparse""}",2026-12-21T21:30:57.843+08:00,2026-12-21T21:32:44.603+08:00,106.85,[],[],[],accepted,True
+37110-0,ab full c bare r3a+e+reuse 2,2026-12-21T21:32:44.704+08:00,2026-12-21T21:35:41.627+08:00,177.02,[],[],[],accepted,True
