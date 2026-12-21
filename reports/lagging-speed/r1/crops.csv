@@ -1,0 +1,6 @@
+tag,batch,arm,full
+standard,high,base,no
+one,one,spec,no
+high,high,fine,yes
+trim,trim,quarter,no
+loose,trim,loose,no

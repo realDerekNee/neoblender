@@ -1,0 +1,3 @@
+run,scene,wall_ms,trace_ms,denoise_ms,other_in_wall_ms,actual_spp,bvh,mats+env,lights+tables,metal init,upload,gpu AS build,gpu kernel,gpu render,readback,haze+sun
+base-365,perfume_glass,2746.744667,2322.8475409999996,396.164833,39.61104100000057,86.65916666666666,1.48,0.02,0.03,0.0,0.37,0.0,2292.05,2318.11,2.35,0.0
+base-365,speaker_light,2414.9590000000003,1860.506542,493.401792,19.19954100000001,71.69229166666668,2.09,0.02,0.09,0.0,0.53,0.0,1827.15,1855.01,5.68,0.0
