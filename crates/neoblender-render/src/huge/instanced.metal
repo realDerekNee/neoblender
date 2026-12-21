@@ -859,6 +859,9 @@ struct CameraFeatures { packed_float3 albedo, normal; };
 // path.ao.w is private scratch, not a public AO channel or filter weight.
 // Only those paths need to identify coherent first-surface illumination.
 #define NB_TRACK_PRIMARY (NB_CAMERA_GUIDES && NB_FOOTPRINT && NB_WAVE && NB_SCATTERING)
+// Non-extended adaptive films can reuse emit.w for the guide coverage
+// of each ray. Reconstruction restores the public weight to batch.spp.
+#define NB_GUIDE_COVERAGE (NB_TRACK_PRIMARY && NB_ADAPTIVE && !NB_CAMERA_PASSES)
 static_assert(sizeof(CameraFeatures)==24,"camera guide stride");
 #endif
 #if NB_FOOTPRINT
@@ -999,8 +1002,17 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
         sum.rgb*=factor;
 #if NB_CAMERA_GUIDES
-        albedo*=factor;
-        normal*=factor;
+#if NB_GUIDE_COVERAGE
+        // A null crossing contributes the front opacity, then surviving
+        // camera paths contribute the layers behind it. Their realized
+        // weight need not equal the number of paths. Keep misses in the
+        // denominator so silhouettes retain fractional coverage.
+        float guide_factor=sum.emit.w>0.f?float(batch.spp)/sum.emit.w:factor;
+#else
+        float guide_factor=factor;
+#endif
+        albedo*=guide_factor;
+        normal*=guide_factor;
 #endif
         sum.emit.xyz*=factor;
         sum.ao.xyz*=factor;
@@ -1467,6 +1479,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #if NB_TRACK_PRIMARY
     float primary=stage?film[guideIndex].ao.w:0.f;
+#if NB_GUIDE_COVERAGE
+    float coverage=stage?film[guideIndex].emit.w:0.f;
+#endif
 #endif
     float4 regs[NB_PROJECT_REGS];
     for(uint step=first;step<96u;++step){
@@ -1515,6 +1530,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // Write once before the first queue hop. Later stages recover
         // this lane by absolute address, independently of queue order.
         if(!stage)film[guideIndex].ao.w=primary;
+#if NB_GUIDE_COVERAGE
+        if(!stage)film[guideIndex].emit.w=coverage;
+#endif
 #endif
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
@@ -1548,6 +1566,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #if NB_CAMERA_PASSES
             if(camera)sum.skyMist.xyz+=background;
+#elif NB_GUIDE_COVERAGE
+            if(camera)coverage+=saturate(avg3(tp));
 #endif
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
             else L+=clipped(background,hitLimit);
@@ -1671,6 +1691,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             current.albedo=packed_float3(float3(current.albedo)+saturate(tp*alb));
             current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
             features[guideIndex]=current;
+#if NB_GUIDE_COVERAGE
+            coverage+=saturate(avg3(tp*opacity));
+#endif
 #endif
 #if NB_FILM_AO
             if(any(opacity>0.f)){
@@ -1700,7 +1723,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         L+=clipped(tp*cl.emission,hitLimit);
         if(mesh.flags&1u){
             float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
-            if(random_f(seed)<prob){
+            // Advance the regular stream even when replacing the camera
+            // draw. Each null layer gets its own progressive dimension.
+            float decision=random_f(seed);
+#if NB_ADAPTIVE && NB_SCATTERING
+            if(camera){
+                Sampler pass=stream;
+                pass.pixel_seed^=0x168cb1c5u;
+                pass.group=info.transparent;
+                decision=next1(pass);
+            }
+#endif
+            if(decision<prob){
                 if(++info.transparent>uint(cam[7].x))break;
                 tp*=tr.xyz/prob;
                 medium=across;glow=acrossGlow;
@@ -1926,7 +1960,16 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         bool directMedium=cam[7].y==0.f;
         if(info.depth.x<=3u && (directMedium || (info.depth.x>=2u && cam[8].y==0.f))){
             float chance=directMedium?clamp(maxc(tp)/rouletteScale,.125f,1.f):clamp(2.f*maxc(tp),.25f,1.f);
+#if NB_ADAPTIVE
+            // Separate from the later roulette at the next hit, and
+            // independent of the light, direction and camera sequences.
+            Sampler early=stream;
+            early.pixel_seed^=0xd7318a5bu;
+            early.group=info.depth.x;
+            if(next1(early)>=chance)break;
+#else
             if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
+#endif
             tp/=chance;
             if(directMedium)rouletteScale/=chance;
         }
@@ -1943,6 +1986,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     sum.ao+=float4(ao,1);
 #if NB_TRACK_PRIMARY
     sum.ao.w=info.depth.x==0u?avg3(L):primary;
+#if NB_GUIDE_COVERAGE
+    sum.emit.w=coverage;
+#endif
 #endif
 #if NB_DEFER
     sum.ao.w=float(queued);
