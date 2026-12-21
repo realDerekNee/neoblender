@@ -1,0 +1,24 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "3",
+    "--python-exit-code",
+    "2",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r20/linear_display20.py",
+    "--",
+    "[{\"blend\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend\", \"controls\": {\"backend\": \"GPU\", \"rt\": \"ON\", \"devices\": [\"Apple M4 Pro (GPU - 20 cores)\"], \"optimization\": \"FULL\", \"res\": [1080, 1080], \"max_bounces\": 18, \"diffuse_bounces\": 6, \"glossy_bounces\": 6, \"transmission_bounces\": 18, \"transparent_max_bounces\": 12, \"volume_bounces\": 0, \"blur_glossy\": 1.0, \"sample_clamp_direct\": 0.0, \"sample_clamp_indirect\": 10.0, \"pixel_filter_type\": \"BLACKMAN_HARRIS\", \"filter_width\": 1.5, \"use_denoising\": false, \"use_adaptive_sampling\": false, \"use_light_tree\": false, \"caustics_reflective\": true, \"caustics_refractive\": true, \"sampling_pattern\": \"TABULATED_SOBOL\", \"scene\": \"Scene\", \"camera\": \"Camera\", \"frame\": 1, \"view\": \"Filmic\", \"look\": \"High Contrast\", \"exposure\": 0.30000001192092896, \"gamma\": 1.149999976158142, \"compositor\": false, \"layers\": [[\"View Layer\", true, 0]]}, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/monsterC-cyn39oxm/mean.png\", \"check\": true, \"sources\": [[\"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/huge/monster/ref/256-233.rgb\", \"a58c5dfb6b3489fbf9760c64a0cc667857cf139d5b6e5124053d82d0e2209b25\"], [\"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/huge/monster/ref/256-9941.rgb\", \"dc44b10e71cd2ad988c4fa3a6728ed0dd3b22ef6958737bf64080687e77798e4\"]], \"version\": \"02f0899d78e3\"}]"
+  ],
+  "owner": "37680",
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

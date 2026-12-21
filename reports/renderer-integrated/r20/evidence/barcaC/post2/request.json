@@ -1,0 +1,36 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/integrated/compat/compositor_entry.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/src/bench/huge/composite.py",
+    "--",
+    "{\"scene\": \"pavillon_barcelone_v1.2\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend\", \"height\": 1080, \"profile\": \"scene\", \"live\": true, \"live_shared\": true, \"denoise\": true, \"guides\": true, \"use_denoising\": false, \"seed\": 7927, \"width\": 1920, \"spp\": 12, \"count\": 3, \"layer_sources\": {\"RenderLayer\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/barcaC-xcbsrpc0/tmpc5gkc7mj/layer0\"}, \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/barcaC-xcbsrpc0/tmpc5gkc7mj/layer0\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/barcaC-xcbsrpc0/post2\", \"compositor\": \"project\"}"
+  ],
+  "owner": "42083",
+  "head": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "R17_OWN_INSTANCED": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/bin/candidate/instanced",
+    "R17_LAYER_LIMITS": "{\"RenderLayer\": [12]}",
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

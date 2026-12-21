@@ -41,3 +41,5 @@ density,local-candidate,38defea7d6bb5fdc3e2ce5815c0615308cecb7ee
 serial,local-progress,956ddc5eb8a7fb43bee5e31c306c8c3dbd6f47f3
 sensor,local-candidate,4009fec74991ba0f2fcf0fb6d1e4c1d9e2af9ccf
 visibleSerial,local-sensor,46c907e0a185751060ec97c88418d0429bb7b591
+rawA,local-candidate,b9316c2611e85fe0fa4db98883552cab9e402488
+rawD,local-density,12dcc1764723fbf9d75a7aa97700901b62670a11

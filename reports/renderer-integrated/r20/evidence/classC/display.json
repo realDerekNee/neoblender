@@ -1,0 +1,11 @@
+{
+  "linear_sha256": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+  "png_sha256": "3ebdb55a3e68c3ebff8a2434b1772fe6c6622251d84dec7e51280f669376e125",
+  "view": "Standard",
+  "sha": "e2220c4e9abbe4eebd3a97013fa37f7c26333c4407387bdebc304ee74ee07b0f",
+  "version": "02f0899d78e3",
+  "owner": "38818",
+  "scene": "classroom",
+  "control_max": 0,
+  "control_mae": 0.0
+}

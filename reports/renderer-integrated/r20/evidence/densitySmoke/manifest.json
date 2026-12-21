@@ -1,0 +1,83 @@
+{
+  "label": "densitySmoke",
+  "task": "synth20",
+  "owner": "34982",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "fbd7559c7e038628e05fdc6a10beaa896daad58cf909a52daf86cfeb31be2d3d"
+    ],
+    [
+      "build/request.json",
+      872,
+      "ed9fae500222bf03e43cf2b3d2a02264db2ba8c2160cbb4289c85436f30c49e3"
+    ],
+    [
+      "build/run.log",
+      3216,
+      "6064a6ececc9de3d401c4c9c29a88ba9b58d6cb79018073946c70c7c72f57579"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5356,
+      "b5ab3186d25bcec179a42841aa4bc3d833dacf906dd0b5282e9f3d5842b4f775"
+    ],
+    [
+      "global-candidate/request.json",
+      733,
+      "1276ec4ddf0ebd769f7d2a7481f9e3eeac35457c6edcb572ec1432f34dfb732f"
+    ],
+    [
+      "global-candidate/run.log",
+      3068,
+      "14891b1e8caa96fabb1670b3a67abb6d52ef6153d00acf458f0893f5a51ba8f6"
+    ],
+    [
+      "global-capture/request.json",
+      1413,
+      "3e27cb7dd36747b295a901a421eb146c2155dc693ac081c7e3e497d055195ce4"
+    ],
+    [
+      "global-capture/run.log",
+      1718,
+      "270d6f51f66fc72ea7de6df1800da04901d253f9ce7768ea8dc95afdb023a724"
+    ],
+    [
+      "global-density/request.json",
+      731,
+      "3e8b1cbe3054949194ef916163f1bbc56ec5fc8c45f8ba3fe2ff9fe75e39eb6a"
+    ],
+    [
+      "global-density/run.log",
+      3128,
+      "fa6c4c2788d985f25a56c9d74d938f106057304974bc7a87c5ebaec7e1444c27"
+    ],
+    [
+      "global-density.json",
+      4513,
+      "fb3fb46d3e819e5d22b8f854cc16178008446a68b701de5945189fa281d36637"
+    ],
+    [
+      "global-test.json",
+      9895,
+      "c721c826880a0f39677fa377ab1830735715925686d56580b0df2255091a6505"
+    ],
+    [
+      "idle.json",
+      2690,
+      "e60e5a262252568619c9a19ccf86475d32c156acfe9a24c1733a79123324b690"
+    ]
+  ]
+}

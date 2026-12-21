@@ -9,6 +9,7 @@ assert (w/'current').read_text().strip()==stages[stage]
 assert stage in ('candidate','density','serial','progress','prior','sce6d29c','hard3fab6d','hard2872fd')
 assert key not in ('scanlands','racing-car') or stage in ('serial','progress')
 assert key!='spring' or stage=='serial'
+if key in ('scanlands','spring'):assert globals().get('verified_native')==256
 tree=w/'src'
 sys.path.insert(0,str(tree/'bench/integrated'))
 sys.modules.pop('release_policy',None)
@@ -74,7 +75,7 @@ def cached_reference(control):
         q=l.read(loc/'ref/result.json')['result']
         assert all(q[k]==control[k] for k in ('transport','version','configured','project_device'))
         return q,folder,stamp['owner']
-    if key=='scanlands' and not os.getenv('R20_VERIFIED_TILE'):raise RuntimeError('preflight separate reference first')
+    if key=='scanlands':raise RuntimeError('preflight separate reference first')
     folder=r.parent/'r14/final2/final'
     old=folder/'huge'/key
     if not (old/'ref/result.json').exists():return
@@ -95,7 +96,9 @@ def pixels(path,sha):
 def display_linear(ref,folder):
     from PIL import Image
     source=src
-    ctl=l.read(folder/'result.json')['result']
+    stamp=folder/'receipt.json'
+    original=(r/'evidence'/l.read(stamp)['label']/'ref') if stamp.is_file() else folder
+    ctl=l.read(original/'result.json')['result']
     assert ctl['transport']==st
     dest=out/'mean.png'
     cfg=dict(blend=str(source),controls=ctl['transport'],out=str(dest),check=True,sources=[[str(folder/f'256-{i}.rgb'),sha] for i,sha in zip([233,9941],ref['hashes'])],version=ref['version'])
@@ -103,7 +106,7 @@ def display_linear(ref,folder):
     receipt,=[json.loads(x[8:]) for x in p.stdout.splitlines() if x.startswith('DISPLAY ')]
     assert receipt['linear_sha256']==ref['target'] and receipt['png_sha256']==l.digest(dest)
     def rgb(f):return np.asarray(Image.open(f).convert('RGB'),dtype=np.int16)
-    delta=np.abs(rgb(folder/'256-233.png')-rgb(out/'mean.check.png'))
+    delta=np.abs(rgb(original/'256-233.png')-rgb(out/'mean.check.png'))
     receipt.update(sha=l.digest(r/'linear_display20.py'),version=ref['version'],owner=l.owner,scene=key,control_max=int(delta.max()),control_mae=float(delta.mean()))
     l.write(receipt,out/'display.json')
     l.log('mean conversion',key,receipt['control_max'],receipt['control_mae'])

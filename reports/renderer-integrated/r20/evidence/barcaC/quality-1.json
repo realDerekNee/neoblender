@@ -1,0 +1,65 @@
+{
+  "source": {
+    "source": "barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend",
+    "sha256": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+    "size": 8485449
+  },
+  "scene": "barcelona-pavilion",
+  "owner": "42083",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "binary": "bdd9b22763e42f684d7451fc83e0f112333a262ed8efca1e08039e30aa0c294c",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1418950.\nPages active:                                 977148.\nPages inactive:                              1379411.\nPages speculative:                             34741.\nPages throttled:                                   0.\nPages wired down:                             248857.\nPages purgeable:                               19596.\n\"Translation faults\":                    25167356256.\nPages copy-on-write:                      1620611118.\nPages zero filled:                       27210464706.\nPages reactivated:                          35326186.\nPages purged:                               10534612.\nFile-backed pages:                           1377400.\nAnonymous pages:                             1013900.\nPages stored in compressor:                   180094.\nPages occupied by compressor:                  88558.\nDecompressions:                             15497015.\nCompressions:                              250889654.\nPageins:                                   122369019.\nPageouts:                                       2092.\nSwapins:                                       49937.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate",
+  "order": 1,
+  "cy_raw": "e4e7f98539bfcdae95a48eacc2e03b662defa91d6903f5d6ba288f4fb05db214",
+  "neo_raw": "a2199dad6519ff679efa738ebd0cfe1df92007cbeeeede4af9635da95a4ef854",
+  "reference": "374386bf7f2961c423d6de049502bcdc890117b78307caf3f61667d12bf29632",
+  "seed": 17431,
+  "cap": 12,
+  "budgets": {
+    "RenderLayer": 12
+  },
+  "neo": {
+    "noise_pct": 7.541716255936187,
+    "nrmse_pct": 7.546978861998286,
+    "bias_pct": 0.2987754800025651,
+    "rgb_pct": [
+      0.2746616519417129,
+      0.678947124338348,
+      -0.16746588472321713
+    ],
+    "worst_pct": 0.678947124338348,
+    "negative": 0,
+    "psnr": 33.5380516904784
+  },
+  "cycles": {
+    "noise_pct": 9.515059274931927,
+    "nrmse_pct": 9.522110349985782,
+    "bias_pct": 0.41875211127091394,
+    "rgb_pct": [
+      0.7550229439096774,
+      0.2653708347483396,
+      0.04510998953190627
+    ],
+    "worst_pct": 0.7550229439096774,
+    "negative": 0,
+    "psnr": 31.518850159882703
+  },
+  "ms": [
+    3487.437207950279,
+    3250.6676660850644,
+    3244.86920889467
+  ],
+  "cy_ms": [
+    3895.208542002365,
+    3238.7339170090854,
+    3240.2543330099434
+  ],
+  "warm": 3247.768437489867,
+  "cy_warm": 3239.4941250095144,
+  "quality": true
+}

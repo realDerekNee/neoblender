@@ -1,0 +1,83 @@
+{
+  "label": "serialSmoke",
+  "task": "synth20",
+  "owner": "34742",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "d2233115efe00ff5061f22be886b0d2b92bcda5077bd552261a3312a5779e4d3"
+    ],
+    [
+      "build/request.json",
+      870,
+      "eb9f37861f2167c1af070d21ea05a26b6f6e71b7395ff828996e5788d377a0b5"
+    ],
+    [
+      "build/run.log",
+      3205,
+      "e9aa05f947164454ba2c73b7276d32a0c07a3b678c893c020cf8d4d008d60855"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5356,
+      "f92ce20f9c70a5ba0fc7e47e0fc94fdc049dc747108973ce2deed6ac4467d742"
+    ],
+    [
+      "global-candidate/request.json",
+      732,
+      "8dbcb78aca073aaca7f44a63b10068c0471724e1cec602e53e59acbbc33f5ddd"
+    ],
+    [
+      "global-candidate/run.log",
+      2483,
+      "1caa20eee75f0fc3d9c9c0faf704d4ebb0a7fdf09eac05d4309950655ba2cbf3"
+    ],
+    [
+      "global-capture/request.json",
+      1411,
+      "5a9f3ac55b6af05edfd75b5e478c779378ca10f739638f8fd1b097c1889ce90e"
+    ],
+    [
+      "global-capture/run.log",
+      1723,
+      "93a52b7e3a4897af9679aad89c3370c0ae3bdfe0b42243367b27759ab830cb1e"
+    ],
+    [
+      "global-serial/request.json",
+      783,
+      "49a70f4a887df7004683c544966fb935d2eded1216107aab5d590ffd1de824be"
+    ],
+    [
+      "global-serial/run.log",
+      5412,
+      "0fff0b8930f2259abfd52f1250ce10767c360405ec45ae38075755c7b1478425"
+    ],
+    [
+      "global-serial.json",
+      4255,
+      "cc48f4e88aa5fe8f9375b867b80c8a22f6d877e61c3f65552880f70d6471eae5"
+    ],
+    [
+      "global-test.json",
+      8154,
+      "7c82b5de168c0aefe7ed6108e83caf78306da5047230073af378483ac0c267a3"
+    ],
+    [
+      "idle.json",
+      2692,
+      "f1a1049f482eddbab1465f5aa5b2e501115d28eae50bce467af6208dfcef67f4"
+    ]
+  ]
+}

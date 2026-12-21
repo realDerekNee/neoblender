@@ -11,11 +11,11 @@ def install_limit(c):
     prev=c.tile_size
     auto=getattr(c,'use_auto_tile',None)
     if auto is not None:c.use_auto_tile=True
-    c.tile_size=384
-    assert c.tile_size==384 and getattr(c,'use_auto_tile',True)
+    c.tile_size=256
+    assert c.tile_size==256 and getattr(c,'use_auto_tile',True)
     print('R20_NATIVE_LIMIT',json.dumps({'original':prev,'auto':auto,'tile':c.tile_size}),flush=True)
 def record(c,phase):
-    assert c.tile_size==384 and getattr(c,'use_auto_tile',True)
+    assert c.tile_size==256 and getattr(c,'use_auto_tile',True)
     assert c.device=='GPU'
     print('R20_NATIVE_TILE',json.dumps([phase,c.tile_size,c.samples,c.seed]),flush=True)
 # The Blender settings are attached once after project load and rechecked at every sample sweep.

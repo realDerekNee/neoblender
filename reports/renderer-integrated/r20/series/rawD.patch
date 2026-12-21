@@ -1,0 +1,28 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index fa420bb1..4b9837a5 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1938,6 +1938,23 @@ fn render_inner<'scope>(
+                 if !rgb.iter().flatten().all(|v| v.is_finite()) {
+                     return Err("non-finite reconstructed film pass".into());
+                 }
++                #[cfg(feature = "bench-linear")]
++                if i + 1 == runs && offset == 0 && with_guides {
++                    if let Some(dst) = std::env::var_os("NB_CAMERA_CHECK") {
++                        let dir = std::path::Path::new(&dst);
++                        for (name, values) in [("prior", &color), ("sent", &rgb)] {
++                            if values.len() != (w * h) as usize || !values.iter().flatten().all(|n| n.is_finite()) {
++                                return Err("invalid diagnostic film".to_string());
++                            }
++                            let bytes = unsafe {
++                                std::slice::from_raw_parts(values.as_ptr().cast::<u8>(), std::mem::size_of_val(values.as_slice()))
++                            };
++                            File::create_new(dir.join(format!("{name}.f32")))
++                                .and_then(|mut file| file.write_all(bytes))
++                                .map_err(|err| format!("{name}: {err}"))?;
++                        }
++                    }
++                }
+                 // Each unlinked mapping is exactly one RGB frame. Its consumer
+                 // cannot resume until FILM and finishes reading before the next FRAME.
+                 unsafe {

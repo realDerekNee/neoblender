@@ -1,0 +1,15 @@
+{
+  "label": "loneC",
+  "scene": "lone-monk",
+  "ref": "8a3eb9240fb91da63567507f574bab171698643509141f1f812c73d8f3f8cd33",
+  "source": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "41043",
+  "local_pass": 9,
+  "expected": 16,
+  "count": 16,
+  "complete": true,
+  "gate": false,
+  "png": "eccf4e8163a3c4cc1c9cbad58e75396de8badf18340ea46b0379e388c8e8fc51",
+  "data": "4dcaedff0673cf9875adaf799fbb2589ce25bc3e7c9be3bf9248952cbadd842d"
+}

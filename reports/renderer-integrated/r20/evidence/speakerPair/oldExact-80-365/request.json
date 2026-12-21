@@ -1,0 +1,39 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/bin/oldExact/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+    "1280",
+    "720",
+    "80",
+    "4",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/speakerPair-ptcdipca/oldExact-80-365"
+  ],
+  "owner": "36291",
+  "head": "9da229c230da647afe5a57e45dbe56c12aba79a0",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": 5,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_ADAPTIVE": 0.03,
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE_MIN": 1,
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "f799d3910cb1ecb95caac110eda02b7baf15508a5a133ecdc80c24b8f255f00c"
+}

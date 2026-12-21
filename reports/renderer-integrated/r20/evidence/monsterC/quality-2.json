@@ -1,0 +1,69 @@
+{
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend",
+    "sha256": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "size": 78093208
+  },
+  "scene": "monster",
+  "owner": "37680",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "binary": "bdd9b22763e42f684d7451fc83e0f112333a262ed8efca1e08039e30aa0c294c",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1392954.\nPages active:                                 983474.\nPages inactive:                              1398822.\nPages speculative:                             34318.\nPages throttled:                                   0.\nPages wired down:                             249473.\nPages purgeable:                               19513.\n\"Translation faults\":                    25148644993.\nPages copy-on-write:                      1620032679.\nPages zero filled:                       27185884765.\nPages reactivated:                          35322800.\nPages purged:                               10532027.\nFile-backed pages:                           1397325.\nAnonymous pages:                             1019289.\nPages stored in compressor:                   180257.\nPages occupied by compressor:                  88624.\nDecompressions:                             15496521.\nCompressions:                              250889654.\nPageins:                                   122194108.\nPageouts:                                       2092.\nSwapins:                                       49937.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate",
+  "arm_order": [
+    "density",
+    "candidate"
+  ],
+  "order": 2,
+  "cy_raw": "437b0b8a8530f3b483c4795384dca5bc61a402cc774d0cb1c96e2408b744ad87",
+  "neo_raw": "0aa00425429a42e07894004034a3b70463e21fe1f15e603e22e66cee21f0facb",
+  "reference": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+  "seed": 7927,
+  "cap": 12,
+  "budgets": {
+    "View Layer": 12
+  },
+  "neo": {
+    "noise_pct": 54.94987785322893,
+    "nrmse_pct": 56.04500365932912,
+    "bias_pct": -11.100248298992206,
+    "rgb_pct": [
+      -17.81992004929609,
+      -3.898722702335078,
+      -1.095075370439917
+    ],
+    "worst_pct": 17.81992004929609,
+    "negative": 0,
+    "psnr": 22.028671748520402
+  },
+  "cycles": {
+    "noise_pct": 36.32185136649639,
+    "nrmse_pct": 36.32186589974387,
+    "bias_pct": 0.019598785173045034,
+    "rgb_pct": [
+      0.05006142031764967,
+      0.004144691515010262,
+      -0.049527382213834036
+    ],
+    "worst_pct": 0.05006142031764967,
+    "negative": 0,
+    "psnr": 25.79604677218688
+  },
+  "ms": [
+    2005.0887919496745,
+    1770.3974999021739,
+    1770.8376660011709
+  ],
+  "cy_ms": [
+    2951.8884578719735,
+    2085.5987498071045,
+    2087.7132080495358
+  ],
+  "warm": 1770.6175829516724,
+  "cy_warm": 2086.65597892832,
+  "quality": false
+}

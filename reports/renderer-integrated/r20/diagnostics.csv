@@ -1,0 +1,2 @@
+scene,label,ticket,tree,neo_ms,cycles_ms,difference_ms,n,noise_neo,noise_cycles,abs_neo,abs_cycles,rgb_neo,rgb_cycles,linear_ok,detail_ok,complete,speedup,remark
+monster,monsterC,37680,38defea7d6bb5fdc3e2ce5815c0615308cecb7ee,1765.5930834589526,2087.0406250469387,-321.44754158798605,2,54.97481264989945,36.32185136649639,11.172370160636808,0.4633575733581173,17.840513354562972,0.48194614578061307,False,,True,,diagnostic lamp density

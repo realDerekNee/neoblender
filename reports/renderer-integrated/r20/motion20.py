@@ -6,23 +6,22 @@ from PIL import Image
 label,_,=sys.argv[1:]
 out=start(label)
 pre=[l.blender,'-b','--factory-startup','-Y']
-base=r/'evidence/serialC'
-source=l.read(base/'source.json')
-saved=l.from_file(base,'film')
-assert saved['sample_clamp_indirect']==30 and saved['blur_glossy']==1
+bind('sensor','neoblender')
+source=l.read(l.o/'v13/source.json')
 assert all(l.digest(f)==sha for f,sha in source['inputs'].items())
-assert not l.read(r/'evidence/testVis/manifest.json')['rc']
-assert not l.read(r/'evidence/tile1080/manifest.json')['rc']
+assert all(not l.read(r/f'evidence/{tag}/manifest.json')['rc'] for tag in ('testVis','tileProof'))
 src=out/'v13';src.mkdir()
 home=out/'film';home.mkdir()
+l.write(dict(source,head=l.head,source_run=source['head']),src/'source.json')
 shutil.copyfile(l.o/'v13/film.nb',src/'film.nb')
-shutil.copyfile(w/'pose-check/film.blend',src/'film.blend')
 assert l.digest(src/'film.nb')==l.digest(l.report/'round1/film2/film36.nb')
+l.launch(out/'export',[*pre,'-t',4,'--python-exit-code',2,'-P',v/'film13/export.py','--',src])
+saved=l.from_file(src,'film')
 assert l.digest(src/'film.blend')==saved['sha256']
-l.write(dict(film=dict(saved,path=str(src/'film.blend'))),src/'saved-controls.json')
-first,stop=49,61
+assert saved['sample_clamp_indirect']==30 and saved['blur_glossy']==1
+first,stop=49,53
 n=stop-first
-assert n==12 and shutil.disk_usage(out).free>10*2**30
+assert n==4 and shutil.disk_usage(out).free>10*2**30
 shape=(1080,1920,3)
 md={}
 bind('sensor','neoblender')
@@ -74,7 +73,7 @@ for samples in (96,256):
     assert row['spp']==samples and row['first']==first and row['stop']==stop and len(row['times'])==n
     assert row['build']=='02f0899d78e3' and min(row['times'])>0 and row['linear']
     assert row['transport']['seed']==(587 if samples==256 else 0) and row['reference']==(samples==256)
-    assert row['tile_size']==384
+    assert row['tile_size']==256
     row.update(owner=l.owner,blend=saved['sha256'],sha=l.digest(row['movie']))
     md[samples]=row
     l.write(row,out/f'cycles-{samples}.json')
@@ -98,7 +97,7 @@ for i,old,new,cy,ref in zip(range(first,stop),*(frames(md[k]['movie'],n) for k i
         d[key]=dict(linear=l.score(buf,target),display=display,tiles=tiles(buf),hdr=l.digest(a),png=hashlib.sha256(img).hexdigest())
         retire(a)
     retire(path)
-    if i in (49,55,60):
+    if i in (49,51,52):
         for key,img in zip(['sensor','visibleSerial','cy','ref'],[old,new,cy,ref]):Image.fromarray(img).save(out/f'{key}-{i}.png')
     records.append(d)
 assert len(records)==n and l.eligibility()

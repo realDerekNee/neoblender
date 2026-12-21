@@ -31,7 +31,7 @@ for lib in ['neoblender_render','neoblender_kernel','neoblender_ir','serde_json'
     cmd.extend(['--extern',lib+'='+str(f)])
 sp.run(cmd,env=env,check=True)
 ir=Path('.integrate/rr15/film13/scene.json')
-assert sha(ir)==json.loads((r/'evidence/serialC/source.json').read_text())['inputs'][str(ir)]
+assert sha(ir)==json.loads((r.parent/'r15/v13/source.json').read_text())['inputs'][str(ir)]
 state=json.loads(sp.check_output([str(exe),str(ir)],env=env))
 assert len(state['poses'])==181 and len(state['visibility'])==2
 state.update(stage=stage,tree=tree,cli=sha(cli),libs=artifacts,ir=sha(ir),checker=sha(r/'pose20.rs'))

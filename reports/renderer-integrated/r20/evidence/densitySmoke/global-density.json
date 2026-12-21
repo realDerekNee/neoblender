@@ -1,0 +1,232 @@
+{
+  "trace": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1046160,
+      "entries": [
+        "trace_instanced",
+        "order_paths",
+        "dispatch_paths",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 334.248042,
+      "key": "00000001000003ff-47cb52c14ee8f07f9eb75c7afedb5da2",
+      "matched_preview": false,
+      "status": "empty",
+      "total_ms": 1516.890375,
+      "write_ms": 8.61462500000016
+    },
+    "attribute_wait_ms": 0.0,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bvh_ready_ms": 55.732749999999996,
+    "camera_passes": null,
+    "compact": true,
+    "continuations": [
+      [
+        189041,
+        52437,
+        11671,
+        2740,
+        183,
+        13
+      ],
+      [
+        189041,
+        52437,
+        11671,
+        2740,
+        183,
+        13
+      ],
+      [
+        189041,
+        52437,
+        11671,
+        2740,
+        183,
+        13
+      ]
+    ],
+    "cycles_directional": true,
+    "device": "Apple M4 Pro",
+    "distance_lights": 0,
+    "effective_controls": [
+      [
+        6.0,
+        4.0,
+        4.0,
+        12.0
+      ],
+      [
+        8.0,
+        0.0,
+        1.0,
+        1.5
+      ],
+      [
+        0.0,
+        10.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "environment": null,
+    "film_ao": false,
+    "flat_analytic_mass": 0.0,
+    "geometry_wait_ms": 4.1e-05,
+    "handoff_ms": [
+      2.0881250000000002,
+      1.763625,
+      1.8123340000000001
+    ],
+    "height": 405,
+    "intervals": [
+      [
+        1206426.59686625,
+        1206426.597237375
+      ],
+      [
+        1206426.59947375,
+        1206426.5998015
+      ]
+    ],
+    "lamp_defines": "#define NB_FIXED_LAMP_COUNT 1u\n#define NB_FIXED_LAMP_KIND 4u\n#define NB_FULL_SURFACE_LIGHTS 1\n",
+    "load_ms": 1565.6596249999998,
+    "lobe_slots": 2,
+    "material_queries": true,
+    "max_registers": 8,
+    "metal": 293011456,
+    "metal_rt": true,
+    "ms": [
+      112.204417,
+      75.791542,
+      76.57908300000001
+    ],
+    "pipeline_ready_ms": 1565.561042,
+    "pixel_filter": "BLACKMAN_HARRIS",
+    "prep_ms": 49.215166999999994,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ribbon": false,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 47.219875,
+    "shadow_variants": 0,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 2,
+    "spp": 12,
+    "staged": false,
+    "stages": 7,
+    "submission_ms": [
+      1.117208506911993,
+      1.311708241701126,
+      15.490750083699822,
+      23.103500017896295,
+      5.627250066027045,
+      6.671250099316239,
+      13.768999837338924,
+      3.522416576743126,
+      6.139999954029918,
+      13.960916781798005,
+      3.594124922528863,
+      0.1949584111571312,
+      0.443875091150403,
+      4.317041719332337,
+      13.60583328641951,
+      5.853125127032399,
+      6.40950002707541,
+      13.920250115916133,
+      3.762166714295745,
+      6.276541855186224,
+      14.174541691318154,
+      3.650833386927843,
+      0.210833502933383,
+      0.41729165241122246,
+      4.722833400592208,
+      13.554624980315566,
+      6.108750123530626,
+      6.275000050663948,
+      14.417666709050536,
+      3.6859167739748955,
+      6.719124969094992,
+      13.981125084683299,
+      3.613125067204237
+    ],
+    "texture_ms": 0.021625000000000002,
+    "timestamps": [],
+    "trace_ms": [
+      94.30812508799136,
+      72.60866742581129,
+      73.70629231445491
+    ],
+    "wave_bands": 5,
+    "wave_bands_per_group": [
+      5,
+      3,
+      3,
+      5,
+      3,
+      3,
+      5,
+      3,
+      3
+    ],
+    "wave_capacity_paths": 524160,
+    "wave_capacity_rows": 182,
+    "wave_rows": [
+      22,
+      44,
+      88,
+      176,
+      75,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      22,
+      44,
+      88,
+      176,
+      75,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      22,
+      44,
+      88,
+      176,
+      75,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41
+    ],
+    "wave_target_ms": 36.0,
+    "width": 720
+  },
+  "hashes": [
+    "303a63e170570a608418ddeba93a60a36ebd1fd5f6ed3c0ccbd51386580677b7",
+    "303a63e170570a608418ddeba93a60a36ebd1fd5f6ed3c0ccbd51386580677b7",
+    "303a63e170570a608418ddeba93a60a36ebd1fd5f6ed3c0ccbd51386580677b7"
+  ],
+  "tree": "38defea7d6bb5fdc3e2ce5815c0615308cecb7ee",
+  "max_diff": 0.0
+}

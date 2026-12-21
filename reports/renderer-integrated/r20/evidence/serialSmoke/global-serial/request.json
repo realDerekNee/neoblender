@@ -1,0 +1,26 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/bin/serial/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr20/tmp/serialSmoke-bostg70w/global",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "34742",
+  "head": "956ddc5eb8a7fb43bee5e31c306c8c3dbd6f47f3",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "NB_LIMIT_SERIAL": 1,
+    "NB_PROGRESS_BANDS": 1,
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "5b0ba6ffc31b409cac40e13892b6e40236291605d85336f6e15d2abd543f6f64"
+}

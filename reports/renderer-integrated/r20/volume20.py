@@ -89,13 +89,14 @@ def volume(l):
     cs=l.score(c,ref)
     retire(base/'cycles/linear.npy')
     l.write(dict(cycles=cs,ms=ms,reference=reference),base/'reference.json')
-    for name in names:
-        if l.timeleft()<56:break
-        bind(name,'gpu_bench')
+    assert names==['candidate']
+    for name,budget,goal in [('base',640,.010),('cap',896,.010),('candidate',896,.008)]:
+        if l.timeleft()<65:raise RuntimeError('no budget for complete sweep')
+        bind('candidate','gpu_bench')
         assert sp.check_output([l.binary.parent/'volume_ir',src])==ir.read_bytes()
-        n,t=neo(l,base/name,'volume',src,1920,1080,640,42,
-                dict(v,NB_WAVEFRONT=1,NB_ADAPTIVE=0.01,NB_DEBUG=1),3,settings)
-        l.write(dict(owner=l.owner,head=l.head,clean=l.eligible,seed=42,cycles=cs,cy_ms=ms,neo=l.score(n,ref),ms=t['warm_ms'],reference=reference),base/name/'quality.json')
+        n,t=neo(l,base/name,'volume',src,1920,1080,budget,42,
+                dict(v,NB_WAVEFRONT=1,NB_ADAPTIVE=goal,NB_DEBUG=1),3,settings)
+        l.write(dict(owner=l.owner,head=l.head,clean=l.eligible,seed=42,cap=budget,adaptive=goal,cycles=cs,cy_ms=ms,neo=l.score(n,ref),ms=t['warm_ms'],reference=reference),base/name/'quality.json')
         for path in (base/name/'neo-42').glob('*.f32'):retire(path)
 
 volume(l)

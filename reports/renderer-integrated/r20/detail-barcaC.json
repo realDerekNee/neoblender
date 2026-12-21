@@ -1,0 +1,15 @@
+{
+  "label": "barcaC",
+  "scene": "barcelona-pavilion",
+  "ref": "374386bf7f2961c423d6de049502bcdc890117b78307caf3f61667d12bf29632",
+  "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "42083",
+  "local_pass": 16,
+  "expected": 16,
+  "count": 16,
+  "complete": true,
+  "gate": true,
+  "png": "746eb8a095dc53c7fbc332558ccafbde644f14107026e809595aa4b66bd9f2f5",
+  "data": "2326bdf03615b196c3a2f1855f07a38efd97c516c673062067ed082739886966"
+}

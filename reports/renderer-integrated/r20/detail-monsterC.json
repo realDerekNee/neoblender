@@ -1,0 +1,15 @@
+{
+  "label": "monsterC",
+  "scene": "monster",
+  "ref": "4f9e28fea4a90161e35fcf900f782be50f84a9d813f1aad3463ac6023e915c37",
+  "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+  "tree": "a41ffdea49d96e1a5d27ce57f722dce7f99cce51",
+  "owner": "37680",
+  "local_pass": 2,
+  "expected": 8,
+  "count": 8,
+  "complete": true,
+  "gate": false,
+  "png": "98de5ee14a5f22b76e2a9fd14b6038fdf3e08c86a9c6755e1ca69f790fa3ad37",
+  "data": "2dba1be731768fe76fff0d0166862f5af98b48d0b6bd6f8b5e723fbe7ce1464a"
+}

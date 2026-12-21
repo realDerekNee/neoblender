@@ -1,0 +1,48 @@
+{
+  "label": "tileProof",
+  "task": "tileproof20",
+  "owner": "34520",
+  "rc": 0,
+  "files": [
+    [
+      "batch/2-233.png",
+      267899,
+      "63c9a2c823f12e0da86b5483a47365bdea94eef6f42fa382b6367d32532d52d7"
+    ],
+    [
+      "batch/2-9941.png",
+      267884,
+      "8471b4aa00d55987120468bcf0aede4da71e62075456b5427bca2f36d0b8ed2f"
+    ],
+    [
+      "batch/native-tiles.json",
+      505,
+      "49d9961d004aceecb55d682bf5aa9b4330084186b919ec5c621da1394b2db440"
+    ],
+    [
+      "batch/request.json",
+      1937,
+      "33296aa3122d5ecf7e06e8027c8f68de1048e5e648e31854df5e59c02140bc12"
+    ],
+    [
+      "batch/run.log",
+      4495,
+      "ff7cf0b1a0fd0812fca8789a00688596c3df82c0366873957bbb818c2b3a78a6"
+    ],
+    [
+      "buffers.csv",
+      181,
+      "91a666a8931ed41158119fdc7b02b37e71931905eb17774d7f73b7f3426e0063"
+    ],
+    [
+      "fixture.json",
+      2872,
+      "3901ea7be14c4227a12454e21beee79e7c293b714c4a0959ba4fa0c385a66206"
+    ],
+    [
+      "idle.json",
+      2692,
+      "de860d5f2fe5793e877d6714ff38543ea3ed37a644620f87d12c04c3d69b0147"
+    ]
+  ]
+}
