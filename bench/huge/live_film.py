@@ -29,6 +29,7 @@ class LiveFilm:
         env.pop("NB_DENOISED_FD", None)
         env.pop("NB_INSTANCED_GUIDES", None)
         env.pop("NB_INSTANCED_NOISY_GUIDES", None)
+        env.pop("NB_INSTANCED_NOISE", None)
         env.pop("NB_DENOISED_AO_FD", None)
         env.pop("NB_INSTANCED_AO", None)
         # Preserve legacy callers that do not declare a pass set.
@@ -40,6 +41,8 @@ class LiveFilm:
         if self.noisy_guides:
             if not self.guides:
                 raise ValueError("uniform film requires albedo and normal guides")
+            from release_policy import NOISE_TARGET
+            env["NB_INSTANCED_NOISE"] = str(NOISE_TARGET)
             env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
         if self.guides and not job.get("denoise"):
             raise ValueError("camera guides require Metal OIDN")

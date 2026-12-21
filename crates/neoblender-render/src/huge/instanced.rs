@@ -5,6 +5,7 @@ use crate::material_nodes::{Atlas, Program};
 use serde_json::{json, Value};
 use std::io::Write;
 
+mod adaptive;
 mod archive;
 mod features;
 mod footprint;
@@ -462,6 +463,7 @@ pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
             layer_offset: crate::metal_pt::shading_tables().len(),
             spp,
             profile: false,
+            adaptive: false,
             debug: "#define NB_BORDER 0\n",
         };
         let plan = generator.plan_snapshot(dir)?;
@@ -547,6 +549,7 @@ fn render_inner<'scope>(
             layer_offset,
             spp,
             profile: false,
+            adaptive: false,
             debug: "#define NB_BORDER 0\n",
         };
         let prediction = generator.predict(dir);
@@ -632,13 +635,9 @@ fn render_inner<'scope>(
     let ranged = !spec.lamp_ranges.is_empty();
     if ranged
         && (spec.lamp_ranges.len() != spec.lamps.len()
-            || spec
-                .lamp_ranges
-                .iter()
-                .any(|v| {
-                    !v.iter().all(|x| x.is_finite())
-                        || (v[1] < 0. && (v[0] < 0. || ![-1., -2., -3.].contains(&v[1])))
-                }))
+            || spec.lamp_ranges.iter().any(|v| {
+                !v.iter().all(|x| x.is_finite()) || (v[1] < 0. && (v[0] < 0. || ![-1., -2., -3.].contains(&v[1])))
+            }))
     {
         return Err("invalid light distance ranges".into());
     }
@@ -750,10 +749,15 @@ fn render_inner<'scope>(
 
     let inputs = pipeline::Inputs::from_scene(&spec, w, h);
     let (depth, radius, round) = (inputs.depth, inputs.radius, inputs.round);
+    let noise_target = adaptive::threshold()?;
+    if noise_target.is_some() && (profile || !noisy_guides) {
+        return Err("adaptive trace requires the guided camera path".into());
+    }
     let generator = pipeline::Generator {
         layer_offset,
         spp,
         profile,
+        adaptive: noise_target.is_some(),
         debug: &debug,
     };
     let plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
@@ -1168,6 +1172,25 @@ fn render_inner<'scope>(
         with_guides && clean.is_some() && ao_pass,
     )?;
     let mut denoise_ms = Vec::new();
+    let mut sample_maps = Vec::new();
+    let pilot = adaptive::pilot(group).min(spp);
+    let estimate = if let Some(goal) = noise_target {
+        if !reconstruct {
+            return Err("adaptive sampling requires finite camera footprints".into());
+        }
+        let map = d
+            .newBufferWithLength_options(adaptive::tile_count(w, h) * 4, MTLResourceOptions::StorageModeShared)
+            .ok_or("camera tile map")?;
+        let scratch = d
+            .newBufferWithLength_options(
+                if group < pilot { (w * h) as usize * 8 } else { 8 },
+                MTLResourceOptions::StorageModePrivate,
+            )
+            .ok_or("camera moments")?;
+        Some((map, scratch, pipe("estimate_instanced")?, goal))
+    } else {
+        None
+    };
     let reconstruction = if reconstruct {
         let weights = d
             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
@@ -1274,9 +1297,13 @@ fn render_inner<'scope>(
             frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
         }
         let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
+        let mut last = spp;
         let mut busy = 0.;
         let mut shadow = 0.;
         for pass in 0..if profile { 20 } else { spp / group } {
+            if !profile && pass * group >= last {
+                break;
+            }
             let mode = if pass > 15 && profile {
                 pass - 10
             } else if profile {
@@ -1357,6 +1384,9 @@ fn render_inner<'scope>(
                                 enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
                                 enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
                             }
+                            if let Some((map, ..)) = &estimate {
+                                enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+                            }
                             if let Some(g) = &camera_guides {
                                 enc.setBuffer_offset_atIndex(Some(g), 0, 24);
                             }
@@ -1435,6 +1465,32 @@ fn render_inner<'scope>(
                         (phase == usize::from(deferred), &reconstruction)
                     {
                         let params = [w, h, sample, spp, seed, nlights, 0, 0];
+                        if let Some((map, scratch, estimator, goal)) = &estimate {
+                            if sample < pilot {
+                                let enc = cb.computeCommandEncoder().ok_or("estimate")?;
+                                enc.setComputePipelineState(estimator);
+                                unsafe {
+                                    enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
+                                    enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                                    enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
+                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+                                }
+                                enc.dispatchThreadgroups_threadsPerThreadgroup(
+                                    MTLSize {
+                                        width: w.div_ceil(8) as usize,
+                                        height: h.div_ceil(8) as usize,
+                                        depth: 1,
+                                    },
+                                    MTLSize {
+                                        width: 8,
+                                        height: 8,
+                                        depth: 1,
+                                    },
+                                );
+                                enc.endEncoding();
+                            }
+                        }
                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
                         enc.setComputePipelineState(kernel);
                         unsafe {
@@ -1443,6 +1499,9 @@ fn render_inner<'scope>(
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
+                            if let Some((map, ..)) = &estimate {
+                                enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+                            }
                             if let (Some(raw), Some(out)) = (&camera_guides, &filtered_guides) {
                                 enc.setBuffer_offset_atIndex(Some(raw), 0, 17);
                                 enc.setBuffer_offset_atIndex(Some(out), 0, 18);
@@ -1510,6 +1569,18 @@ fn render_inner<'scope>(
                 busy += measured;
                 if phase == 1 {
                     shadow += measured;
+                }
+            }
+            if sample + group == pilot {
+                if let Some((map, ..)) = &estimate {
+                    // The pilot command buffer is complete. From here the GPU
+                    // only reads the tile map until this frame is handed off.
+                    let budgets = unsafe {
+                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                    };
+                    let (peak, receipt) = adaptive::summarize(w, h, spp, group, budgets)?;
+                    sample_maps.push(receipt);
+                    last = peak;
                 }
             }
             if sample == 0 && mode == 0 {
@@ -1648,6 +1719,9 @@ fn render_inner<'scope>(
         report["denoise_guides"] = json!(with_guides);
         report["noisy_guides"] = json!(noisy_guides);
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+    }
+    if let Some(goal) = noise_target {
+        report["adaptive"] = json!({"target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
