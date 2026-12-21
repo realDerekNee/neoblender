@@ -1,0 +1,64 @@
+{
+  "result": {
+    "stats": {
+      "degenerate": 0,
+      "points": 0,
+      "corners": 45256668,
+      "extra": 0,
+      "strands": 0,
+      "triangles": 15085556,
+      "expanded": 16217076,
+      "placements": 3882,
+      "mesh_records": 3808,
+      "legacy_containers": 38
+    },
+    "atlas": {
+      "hits": 0,
+      "saved": 0,
+      "written": 0,
+      "read": 0,
+      "pack": 0,
+      "write": 0,
+      "pngs": 0
+    },
+    "before_evaluation": false,
+    "restored": null,
+    "started_at": 1200709.894491833,
+    "manifest_ms": null,
+    "geometry_ms": null,
+    "layout_ms": null,
+    "published_ms": null,
+    "parts": {
+      "triangulate_ms": 12.38554366864264,
+      "write_ms": 123.94699989818037,
+      "tangents_ms": 0.0,
+      "depsgraph": 0.943883083993569,
+      "bulk_meshes": 266,
+      "bulk_instances": 272,
+      "bulk_triangles": 15085556,
+      "borrowed_bytes": 782016904,
+      "copied_bytes": 144,
+      "bulk_read_ms": 324.5549483690411,
+      "bulk_expand_ms": 123.94699989818037,
+      "program": 0.0005910382606089115,
+      "mesh_object": 0.3399850055575371,
+      "place": 0.008097962476313114,
+      "paths": 0.00020949961617588997
+    },
+    "seconds": 2.61052087508142,
+    "open_ms": 129.5540831051767,
+    "notes": [],
+    "channel_bindings": [],
+    "external": null
+  },
+  "peak": [
+    7615383880,
+    7794904520,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1537395.\nPages active:                                 898847.\nPages inactive:                              1359171.\nPages speculative:                              1381.\nPages throttled:                                   0.\nPages wired down:                             252370.\nPages purgeable:                               16031.\n\"Translation faults\":                    24940160407.\nPages copy-on-write:                      1613928404.\nPages zero filled:                       26961453425.\nPages reactivated:                          35303017.\nPages purged:                               10495476.\nFile-backed pages:                           1285841.\nAnonymous pages:                              973558.\nPages stored in compressor:                   201122.\nPages occupied by compressor:                  98501.\nDecompressions:                             15483709.\nCompressions:                              250889654.\nPageins:                                   120917354.\nPageouts:                                       2092.\nSwapins:                                       49905.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

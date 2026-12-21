@@ -1,6 +1,6 @@
 from edit19 import *
 roots={x['name']:x['tree'] for x in csv.DictReader((r/'stages.csv').open())}
-for k in ['aux','candidate','older','loose']:
+for k in (sys.argv[1:] or ['aux','candidate','older','loose','probe','checked','guideFast','density']):
     d=w/'bridges'/k
     d.mkdir(parents=True,exist_ok=True)
     names=['bench']

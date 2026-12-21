@@ -1,0 +1,5 @@
+thread 'main' (49047999) panicked at crates/neoblender-render/examples/instanced.rs:19:107:
+called `Result::unwrap()` on an `Err` value: "huge Metal command failed: Some(NSError { code: 2, localizedDescription: \"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\", domain: \"MTLCommandBufferErrorDomain\", userInfo: {\"NSLocalizedDescription\": <__NSCFString: 0x75a4cd51a0>, \"NSUnderlyingError\": <NSError: 0x75a4c44e10>}, .. })"
+    raise RuntimeError(f"instanced expected {message!r}, got {line!r}")
+RuntimeError: instanced expected 'FILM 0', got ''
+DISCARD set() Metal command buffer error

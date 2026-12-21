@@ -1,0 +1,73 @@
+{
+  "label": "cpuC",
+  "task": "physical19",
+  "owner": "77931",
+  "rc": 0,
+  "files": [
+    [
+      "candidate-physics/data.jsonl",
+      6721,
+      "8d5676e8b9f9aad41d30687f04b897f0272fcf6747266b7ef388355f91354c8d"
+    ],
+    [
+      "candidate-physics/inputs.json",
+      52969,
+      "23512565aa7b414ee7f39491aa96393009a4055a6cc1920370d4b6b29662672c"
+    ],
+    [
+      "candidate-physics/run.log",
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    [
+      "candidate-physics/settings.json",
+      29,
+      "b3d89749ccd65adbe301c20f64d333e2f094cd4c6f86f91b86b94df8309876a7"
+    ],
+    [
+      "candidate-physics-common.csv",
+      3447,
+      "02ccbc6e5a958361ff0fb46a61b94e4084d039dff32f36a0f0cf7a8c9bf58571"
+    ],
+    [
+      "candidate-physics-needle.csv",
+      480,
+      "844ec650c33f869eab04ee6c47597d961e8fcf248f1a8fd7ba3273a4f5edb557"
+    ],
+    [
+      "candidate-product/data.jsonl",
+      6721,
+      "8d5676e8b9f9aad41d30687f04b897f0272fcf6747266b7ef388355f91354c8d"
+    ],
+    [
+      "candidate-product/inputs.json",
+      52969,
+      "23512565aa7b414ee7f39491aa96393009a4055a6cc1920370d4b6b29662672c"
+    ],
+    [
+      "candidate-product/run.log",
+      0,
+      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    ],
+    [
+      "candidate-product/settings.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "candidate-product-common.csv",
+      3441,
+      "12d82bee9c6ea9ccd70312bfe93b3eaf23b88690a3a97aea1b8799b53d2a32af"
+    ],
+    [
+      "candidate-product-needle.csv",
+      480,
+      "40c673ed6070de203a0e75e9f8326e29a9b6cd09b43540d201023c9367b70185"
+    ],
+    [
+      "idle.json",
+      2689,
+      "342c899f1b81ed91acdc16f10a6cd69d7b01bf5535c2317c3c91dcc1c0d2582d"
+    ]
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "trace": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1048240,
+      "entries": [
+        "trace_instanced",
+        "order_paths",
+        "dispatch_paths",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 332.297166,
+      "key": "00000001000003ff-7c14d1b3d507aa41d59d16f693aa40fc",
+      "matched_preview": false,
+      "status": "empty",
+      "total_ms": 1536.324125,
+      "write_ms": 8.521292000000358
+    },
+    "attribute_wait_ms": 4.1e-05,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bvh_ready_ms": 61.103833,
+    "camera_passes": null,
+    "compact": true,
+    "continuations": [
+      [
+        189041,
+        52437,
+        17151,
+        2704,
+        151,
+        6
+      ],
+      [
+        189041,
+        52437,
+        17151,
+        2704,
+        151,
+        6
+      ],
+      [
+        189041,
+        52437,
+        17151,
+        2704,
+        151,
+        6
+      ]
+    ],
+    "cycles_directional": true,
+    "device": "Apple M4 Pro",
+    "distance_lights": 0,
+    "effective_controls": [
+      [
+        6.0,
+        4.0,
+        4.0,
+        12.0
+      ],
+      [
+        8.0,
+        0.0,
+        1.0,
+        1.5
+      ],
+      [
+        0.0,
+        10.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "environment": null,
+    "film_ao": false,
+    "flat_analytic_mass": 0.0,
+    "geometry_wait_ms": 0.0,
+    "handoff_ms": [
+      2.064875,
+      1.7565840000000001,
+      1.689042
+    ],
+    "height": 405,
+    "intervals": [
+      [
+        1199897.8152272918,
+        1199897.8155914168
+      ],
+      [
+        1199897.817772625,
+        1199897.8181022918
+      ]
+    ],
+    "lamp_defines": "#define NB_FIXED_LAMP_COUNT 1u\n#define NB_FIXED_LAMP_KIND 4u\n#define NB_FULL_SURFACE_LIGHTS 1\n",
+    "load_ms": 1590.4741250000002,
+    "lobe_slots": 2,
+    "material_queries": true,
+    "max_registers": 8,
+    "metal": 293011456,
+    "metal_rt": true,
+    "ms": [
+      95.955709,
+      75.625292,
+      74.528291
+    ],
+    "pipeline_ready_ms": 1590.370083,
+    "pixel_filter": "BLACKMAN_HARRIS",
+    "prep_ms": 54.566291,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ribbon": false,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 52.60375,
+    "shadow_variants": 0,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 2,
+    "spp": 12,
+    "staged": false,
+    "stages": 7,
+    "submission_ms": [
+      0.8107498288154602,
+      10.992208262905478,
+      14.323499985039234,
+      5.838583223521709,
+      5.8373750653117895,
+      13.567791786044836,
+      3.485083347186446,
+      6.370750023052096,
+      13.810291653499007,
+      3.6127083003520966,
+      6.210666848346591,
+      14.455375028774142,
+      3.53262503631413,
+      6.64812489412725,
+      14.085708418861032,
+      3.6568751093000174,
+      6.280000088736415,
+      14.47424991056323,
+      3.6732498556375504,
+      6.298916647210717,
+      14.1096250154078,
+      3.550749970600009,
+      6.2374998815357685,
+      14.367999974638224,
+      3.673083381727338,
+      6.328833289444447,
+      14.230375178158283,
+      3.6504999734461308
+    ],
+    "texture_ms": 0.020542,
+    "timestamps": [],
+    "trace_ms": [
+      78.64904147572815,
+      73.01687519066036,
+      72.44758331216872
+    ],
+    "wave_bands": 4,
+    "wave_bands_per_group": [
+      4,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3,
+      3
+    ],
+    "wave_capacity_rows": 182,
+    "wave_rows": [
+      45,
+      90,
+      180,
+      90,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41,
+      182,
+      182,
+      41
+    ],
+    "wave_target_ms": 48.0,
+    "width": 720
+  },
+  "hashes": [
+    "b15009a572ec1444560c37f6c269564998b55e7b268746af1d8db7d34a1c9dd2",
+    "b15009a572ec1444560c37f6c269564998b55e7b268746af1d8db7d34a1c9dd2",
+    "b15009a572ec1444560c37f6c269564998b55e7b268746af1d8db7d34a1c9dd2"
+  ],
+  "tree": "e2357a441336d713388282e1f8f3dd59599ebb09",
+  "max_diff": 0.0
+}

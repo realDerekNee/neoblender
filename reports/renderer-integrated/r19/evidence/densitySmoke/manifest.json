@@ -1,0 +1,83 @@
+{
+  "label": "densitySmoke",
+  "task": "synth19",
+  "owner": "78229",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "1d3686326be903a536bef838135820186ceb479169ef385a1e6e0a86e9e75be0"
+    ],
+    [
+      "build/request.json",
+      804,
+      "e92028b293ae4a8823ba6027e025588ea26ba2620ac0048ddfa3aefe6fb9aad4"
+    ],
+    [
+      "build/run.log",
+      3216,
+      "e243c3bf7df994e53aea6d64ceec2672c745593b253b951bf4b9f72c21b997d6"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5356,
+      "b5ab3186d25bcec179a42841aa4bc3d833dacf906dd0b5282e9f3d5842b4f775"
+    ],
+    [
+      "global-candidate/request.json",
+      665,
+      "b883260f729876c50d9092372018f4b6e10357e86da44f8142d37306776e7860"
+    ],
+    [
+      "global-candidate/run.log",
+      2947,
+      "389d2cdcc344eeb6443f45bce60be118ac6a278c7083079af6d2f79696ce56ff"
+    ],
+    [
+      "global-capture/request.json",
+      1345,
+      "74ee44abc5520f3a0ca8052d3eb09e651d52dedb7796f1ac29ea19794c332180"
+    ],
+    [
+      "global-capture/run.log",
+      1728,
+      "de2e49c2afbd03fa80a324f50c062885f97b8567532d23441ffa8f6c8acc5b5d"
+    ],
+    [
+      "global-density/request.json",
+      663,
+      "2f5a4ef4f2e39621bf4f93ff55c5ace7f677b5b6e2d2c50595042792cf34d8d7"
+    ],
+    [
+      "global-density/run.log",
+      2951,
+      "055787ba1469243a793325eb47fd59817456e7b31183a14890149140e24e985a"
+    ],
+    [
+      "global-density.json",
+      4260,
+      "8e759a0a2c305fe88be529640119111892732ffb00ba8a01ef804125b157e035"
+    ],
+    [
+      "global-test.json",
+      9399,
+      "b38f0084044f4c4ce4b041a2d6a3440819923b9e9324096ff75f44cfe76a99ff"
+    ],
+    [
+      "idle.json",
+      2691,
+      "b464240a7e77bc56e5ad9073b94aeb2e43e81ad7d485e54987b6d85c028434aa"
+    ]
+  ]
+}

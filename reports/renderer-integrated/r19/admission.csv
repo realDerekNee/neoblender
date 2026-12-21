@@ -1,0 +1,22 @@
+lane,sha,stage,paired_ten_checked,default_enable,decision
+explore/lagging-speed,fc8f3541,borrow,no,no,Replaces equivalent local borrowing expression
+explore/lagging-speed,90037585,-,n/a,no,Reports or probes outside bench and crates
+explore/lagging-speed,9cecf4a9,emitter,no,no,"Adds two-frame owner and buffer reuse probe, no default emitter switch"
+explore/lagging-speed,2ae36d9c,compiler,no,no,"R17, before, after and full candidate in the two product tickets"
+explore/lagging-speed,cb02d557,-,n/a,no,Reports or probes outside bench and crates
+explore/lagging-speed,7bf87cd3,-,n/a,no,Reports or probes outside bench and crates
+explore/lagging-scenes,14a9719e,scene3,no,no,"Only upstream Hosek, attenuation and shared displacement on primary path"
+explore/lagging-scenes,455863b0,policy,no,no,"32-cap adaptive plan isolated, explicit 12 does not request it"
+explore/lagging-scenes-hard,97c24b58,s79,no,no,Medium roulette clamp and HDR spike changes included upstream
+explore/lagging-scenes-hard,79e0bd36,s79,no,no,"Differentiation, pre-variance control"
+explore/lagging-scenes-hard,73b85e53,s73,no,no,"Seven-stage test passes, Scanlands second seed device recovery"
+explore/lagging-scenes-hard,2a9e9853,s2a,no,no,"Six Scanlands frames at 12 with guides, no accepted Cycles pair"
+explore/lagging-scenes-hard,9987a6d3,fusion,no,no,"Merge against 362d9d26, no cherry-pick of its second parent"
+explore/lagging-scenes-hard,26ebaff4,filter,no,no,Indirect outlier handling on camera statistics
+explore/lagging-scenes-hard,157f149c,candidate,no,no,Includes 455863b0; retain primary fixed-budget rule for comparability
+integrated,-,loose,no,no,Spring non-wave cost isolation only
+integrated,-,density,no,no,Flat lamp MIS on new shader
+integrated,-,sensor,no,no,Single-slot capture for temporal checks
+integrated,-,probe,no,no,Unmodified film diagnostic
+integrated,-,checked,no,no,Density-corrected film diagnostic
+integrated,-,guideFast,no,no,Noisy guides without adaptive sampling for isolation only

@@ -1,0 +1,22 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/bin/candidate/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/densitySmoke-p1ypbrkh/global",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "78229",
+  "head": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "0ad3c171cf78d80dc83cf7b851a4b54e01c7754014042276d413a73b5d1619d4"
+}

@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "lone-monk/lone-monk_cycles_and_exposure-node_demo.blend",
+    "sha256": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+    "size": 33452252
+  },
+  "scene": "lone-monk",
+  "owner": "82284",
+  "tree": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "binary": "0ad3c171cf78d80dc83cf7b851a4b54e01c7754014042276d413a73b5d1619d4",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1615448.\nPages active:                                 895896.\nPages inactive:                              1256312.\nPages speculative:                             31171.\nPages throttled:                                   0.\nPages wired down:                             250834.\nPages purgeable:                               11655.\n\"Translation faults\":                    24920654229.\nPages copy-on-write:                      1613316286.\nPages zero filled:                       26929106616.\nPages reactivated:                          35298976.\nPages purged:                               10491382.\nFile-backed pages:                           1211289.\nAnonymous pages:                              972090.\nPages stored in compressor:                   199394.\nPages occupied by compressor:                  98004.\nDecompressions:                             15482971.\nCompressions:                              250887537.\nPageins:                                   120438370.\nPageouts:                                       2092.\nSwapins:                                       49905.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate"
+}

@@ -1,0 +1,192 @@
+{
+  "owner": "78432",
+  "scene": "classroom",
+  "seed": 17431,
+  "cy": {
+    "noise_pct": 17.03504607941487,
+    "nrmse_pct": 17.03504611130168,
+    "bias_pct": 0.0014418034837613179,
+    "rgb_pct": [
+      -0.00022251407158375392,
+      0.0016591734222835648,
+      0.003680217194442216
+    ],
+    "worst_pct": 0.003680217194442216,
+    "negative": 0,
+    "psnr": 22.701256216610627
+  },
+  "ref": {
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "owner": "95447",
+    "version": "02f0899d78e3",
+    "cached": true,
+    "path": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/huge/classroom/ref",
+    "seed": [
+      233,
+      9941
+    ],
+    "hashes": [
+      "9beb2772e8baafb47da1d070b2ab64e4315f6cc2575c6112fc635a8804ff7a7d",
+      "90c41d9bacdd81363c5d2ae3a649bb51e69b65c79314b0b62c3d253ea0fde539"
+    ],
+    "target": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001"
+  },
+  "rows": [
+    {
+      "variant": "probe",
+      "plane": "prior",
+      "tree": "fcbc90133d54c66a8a62c8be40b024598a1cc2d3",
+      "program": "6bef7b30a691dbf509595e5d90e8d53f88b95e5826ae14cea9c7b1f783c36181",
+      "sha": "abc872d77422f1b0d1646a91a1983b9d9bb3be480fb8e3c009bfdeae8c37c05c",
+      "noise": 50.47447476395488,
+      "bias": 16.370943906473958,
+      "worst": 17.332379867467495,
+      "passes": false,
+      "delta": 0.03828065430025833,
+      "mass": null
+    },
+    {
+      "variant": "probe",
+      "plane": "sent",
+      "tree": "fcbc90133d54c66a8a62c8be40b024598a1cc2d3",
+      "program": "6bef7b30a691dbf509595e5d90e8d53f88b95e5826ae14cea9c7b1f783c36181",
+      "sha": "8a287ef2e6fb81f06e2bdd233d05822f9ed51deaa0139d352e3955d7a0a3352e",
+      "noise": 46.30976197441291,
+      "bias": 15.91009604581788,
+      "worst": 17.057629660718476,
+      "passes": false,
+      "delta": 0.0,
+      "mass": null
+    },
+    {
+      "variant": "probe",
+      "plane": "guided",
+      "tree": "fcbc90133d54c66a8a62c8be40b024598a1cc2d3",
+      "program": "6bef7b30a691dbf509595e5d90e8d53f88b95e5826ae14cea9c7b1f783c36181",
+      "sha": "89260c16f46adf9622987c1f73f2a9153c5cbb1dbd907d53802e01e9c8c5315e",
+      "noise": 46.93897825335268,
+      "bias": 15.910134270340876,
+      "worst": 17.057674220221642,
+      "passes": false,
+      "delta": 0.007979271801810336,
+      "mass": null
+    },
+    {
+      "variant": "probe",
+      "plane": "noisy",
+      "tree": "fcbc90133d54c66a8a62c8be40b024598a1cc2d3",
+      "program": "6bef7b30a691dbf509595e5d90e8d53f88b95e5826ae14cea9c7b1f783c36181",
+      "sha": "4529211ae36981078e42bd1b3f2b331e13108c7a538dd56961b23095c0fef518",
+      "noise": 47.70722075514457,
+      "bias": 15.645500706894822,
+      "worst": 16.747441526123904,
+      "passes": false,
+      "delta": 0.018093034099811122,
+      "mass": null
+    },
+    {
+      "variant": "probe",
+      "plane": "albedo",
+      "tree": "fcbc90133d54c66a8a62c8be40b024598a1cc2d3",
+      "program": "6bef7b30a691dbf509595e5d90e8d53f88b95e5826ae14cea9c7b1f783c36181",
+      "sha": "f031e5dffba3ad3416d2976fa1fcc9e744bb6fa9c2c9ae537a4ee6b869177f61",
+      "noise": 48.173673293099455,
+      "bias": 16.062555234202105,
+      "worst": 17.308878526811473,
+      "passes": false,
+      "delta": 0.02093077891286333,
+      "mass": null
+    },
+    {
+      "variant": "probe",
+      "plane": "unguided",
+      "tree": "fcbc90133d54c66a8a62c8be40b024598a1cc2d3",
+      "program": "6bef7b30a691dbf509595e5d90e8d53f88b95e5826ae14cea9c7b1f783c36181",
+      "sha": "84be3d06ec3d8d6a2502db932e9f94ea34779824bda4e66a36bd914b67195324",
+      "noise": 48.572857283006634,
+      "bias": 15.997367027987025,
+      "worst": 17.21420807976503,
+      "passes": false,
+      "delta": 0.02499932971979743,
+      "mass": null
+    },
+    {
+      "variant": "checked",
+      "plane": "prior",
+      "tree": "8f801101f3cc1ae413559dc38020e9c697f6ae78",
+      "program": "15b63ae54ed8a2021792bb1c4ad4d37fe753594ef9030b729ce14f95ccd9e7b9",
+      "sha": "4d6d6f9b8dfac00268c183cd4eb0aa48329d8dfc51a27df6deb98f896f86c14a",
+      "noise": 34.243900514217,
+      "bias": 0.8784484882569169,
+      "worst": 1.133567801993454,
+      "passes": false,
+      "delta": 0.036500775526431925,
+      "mass": 0.5
+    },
+    {
+      "variant": "checked",
+      "plane": "sent",
+      "tree": "8f801101f3cc1ae413559dc38020e9c697f6ae78",
+      "program": "15b63ae54ed8a2021792bb1c4ad4d37fe753594ef9030b729ce14f95ccd9e7b9",
+      "sha": "4477ce3a922d21394fee3cf9e79d02b7a204b9cac301db88920f792e9338fc5b",
+      "noise": 28.727174124872658,
+      "bias": 0.4314536887959116,
+      "worst": 0.90420611911283,
+      "passes": false,
+      "delta": 0.0,
+      "mass": 0.5
+    },
+    {
+      "variant": "checked",
+      "plane": "guided",
+      "tree": "8f801101f3cc1ae413559dc38020e9c697f6ae78",
+      "program": "15b63ae54ed8a2021792bb1c4ad4d37fe753594ef9030b729ce14f95ccd9e7b9",
+      "sha": "4ddc7d1226b327844b9751b0f5507f4abf91ebf493713eff6ebe2588fba122df",
+      "noise": 29.36627430473642,
+      "bias": 0.4316390926610276,
+      "worst": 0.9044038316610216,
+      "passes": false,
+      "delta": 0.007666904668839105,
+      "mass": 0.5
+    },
+    {
+      "variant": "checked",
+      "plane": "noisy",
+      "tree": "8f801101f3cc1ae413559dc38020e9c697f6ae78",
+      "program": "15b63ae54ed8a2021792bb1c4ad4d37fe753594ef9030b729ce14f95ccd9e7b9",
+      "sha": "e1c7c239e0bb1730a23755baa3a0a03ef2e4b774e6f8df7815bcabf4dbbb84fa",
+      "noise": 30.5976299305211,
+      "bias": 0.1586644565718431,
+      "worst": 0.7324914175489147,
+      "passes": false,
+      "delta": 0.017879028389966054,
+      "mass": 0.5
+    },
+    {
+      "variant": "checked",
+      "plane": "albedo",
+      "tree": "8f801101f3cc1ae413559dc38020e9c697f6ae78",
+      "program": "15b63ae54ed8a2021792bb1c4ad4d37fe753594ef9030b729ce14f95ccd9e7b9",
+      "sha": "d9a51d0eca77d00c74fb923963e5409b5d38113a4b0a445a707de5b73129d6e5",
+      "noise": 31.158646719736517,
+      "bias": 0.5752585028144018,
+      "worst": 1.1294076213029558,
+      "passes": false,
+      "delta": 0.020407497665038618,
+      "mass": 0.5
+    },
+    {
+      "variant": "checked",
+      "plane": "unguided",
+      "tree": "8f801101f3cc1ae413559dc38020e9c697f6ae78",
+      "program": "15b63ae54ed8a2021792bb1c4ad4d37fe753594ef9030b729ce14f95ccd9e7b9",
+      "sha": "8a1c1fd675c2379d67a784d5741549c48380821ee2f4badf597caca77f686ec1",
+      "noise": 31.78028700185378,
+      "bias": 0.4741963725993864,
+      "worst": 1.001680408319591,
+      "passes": false,
+      "delta": 0.0240579838710606,
+      "mass": 0.5
+    }
+  ]
+}

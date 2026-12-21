@@ -1,0 +1,63 @@
+{
+  "result": {
+    "stats": {
+      "degenerate": 0,
+      "points": 0,
+      "corners": 845217,
+      "extra": 0,
+      "strands": 0,
+      "triangles": 281739,
+      "expanded": 54966529,
+      "placements": 21129,
+      "mesh_records": 20726
+    },
+    "atlas": {
+      "hits": 0,
+      "saved": 0,
+      "written": 38118256,
+      "read": 0.002020000945776701,
+      "pack": 0.038050790783017874,
+      "write": 0.0051231239922344685,
+      "pngs": 0
+    },
+    "before_evaluation": false,
+    "restored": null,
+    "started_at": 1200416.828452333,
+    "manifest_ms": null,
+    "geometry_ms": null,
+    "layout_ms": null,
+    "published_ms": null,
+    "parts": {
+      "triangulate_ms": 1.0078281629830599,
+      "write_ms": 8.202750002965331,
+      "tangents_ms": 0.0,
+      "depsgraph": 0.4697381251025945,
+      "bulk_meshes": 96,
+      "bulk_instances": 100,
+      "bulk_triangles": 281739,
+      "borrowed_bytes": 22164352,
+      "copied_bytes": 48,
+      "bulk_read_ms": 22.290288005024195,
+      "bulk_expand_ms": 8.202750002965331,
+      "program": 0.1138876648619771,
+      "mesh_object": 0.13959283288568258,
+      "place": 0.04155268589965999,
+      "paths": 3.8958853110671043e-05
+    },
+    "seconds": 1.0380298329982907,
+    "open_ms": 79.46129189804196,
+    "notes": [],
+    "channel_bindings": [],
+    "external": null
+  },
+  "peak": [
+    7040501656,
+    7220022296,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1570061.\nPages active:                                 909047.\nPages inactive:                              1278352.\nPages speculative:                             39390.\nPages throttled:                                   0.\nPages wired down:                             252811.\nPages purgeable:                               11918.\n\"Translation faults\":                    24927813310.\nPages copy-on-write:                      1613580171.\nPages zero filled:                       26938933853.\nPages reactivated:                          35301019.\nPages purged:                               10491965.\nFile-backed pages:                           1242045.\nAnonymous pages:                              984744.\nPages stored in compressor:                   199392.\nPages occupied by compressor:                  98004.\nDecompressions:                             15483088.\nCompressions:                              250887537.\nPageins:                                   120544061.\nPageouts:                                       2092.\nSwapins:                                       49905.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

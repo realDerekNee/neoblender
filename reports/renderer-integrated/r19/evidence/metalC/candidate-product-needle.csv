@@ -1,0 +1,7 @@
+run,branch,check,value,limit,unit,passed,note
+metalC-ged5tbbs,candidate-product,nonfinite,0.0,0,channels,True,
+metalC-ged5tbbs,candidate-product,negative,0.0,0,channels,True,
+metalC-ged5tbbs,candidate-product,isolated,0.0,0,pixels,True,
+metalC-ged5tbbs,candidate-product,tinyvirtual_17431,0.029041117315897758,5,%,True,
+metalC-ged5tbbs,candidate-product,tinyvirtual_69061,-0.00790475427243642,5,%,True,
+metalC-ged5tbbs,candidate-product,tinyvirtual_91387,0.06682687417374211,5,%,True,

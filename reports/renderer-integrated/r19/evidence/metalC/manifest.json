@@ -1,0 +1,83 @@
+{
+  "label": "metalC",
+  "task": "physical19",
+  "owner": "78066",
+  "rc": 0,
+  "files": [
+    [
+      "candidate-physics/data.jsonl",
+      6791,
+      "1ea8cb8e237fac05108df93dfa5de36e6e9600de57adea10a7d0da1b6ee07fff"
+    ],
+    [
+      "candidate-physics/inputs.json",
+      52969,
+      "23512565aa7b414ee7f39491aa96393009a4055a6cc1920370d4b6b29662672c"
+    ],
+    [
+      "candidate-physics/request.json",
+      738,
+      "4d5f3501388b885dc3702b14abd55daddcf7f79fa7ba8028e0a3e088fec55225"
+    ],
+    [
+      "candidate-physics/run.log",
+      7008,
+      "5b024e31987770f3e1280f44808f97cd7c0b05a3996be8c2cadfa420e8592696"
+    ],
+    [
+      "candidate-physics/settings.json",
+      73,
+      "484f2ad07a318c985f72a24c26458d0a0cee9b67f00cdfb36cd3ac39a134498d"
+    ],
+    [
+      "candidate-physics-common.csv",
+      3541,
+      "0fc50dea8e61a4df7cf124015a8ba46495a9ed0acc536a2c6a820166e7a82512"
+    ],
+    [
+      "candidate-physics-needle.csv",
+      492,
+      "c1f778ac43bba9dfb7b83cec94a1160bb29928ec02d7f1c4e9364d9ad3c72d69"
+    ],
+    [
+      "candidate-product/data.jsonl",
+      6791,
+      "1ea8cb8e237fac05108df93dfa5de36e6e9600de57adea10a7d0da1b6ee07fff"
+    ],
+    [
+      "candidate-product/inputs.json",
+      52969,
+      "23512565aa7b414ee7f39491aa96393009a4055a6cc1920370d4b6b29662672c"
+    ],
+    [
+      "candidate-product/request.json",
+      705,
+      "3b06327587875236c7b658394ec20984d1d8e69cf1cf7416e05a89c65941ade3"
+    ],
+    [
+      "candidate-product/run.log",
+      7008,
+      "7ef9215bce60482e4e13b6c753d1028cbf2c6d77411fcd06c3abe404a5859ab0"
+    ],
+    [
+      "candidate-product/settings.json",
+      44,
+      "320855fa398c83b045fbc2bdbc38f0c5b976e1fdd136771e7b2e21f8a300de44"
+    ],
+    [
+      "candidate-product-common.csv",
+      3539,
+      "fc78be4611263bc48d7ebf150df564f8334784ac48698f7e1a7f25976b8c3cd4"
+    ],
+    [
+      "candidate-product-needle.csv",
+      492,
+      "4c3f9c30d248c1d2ebea6b9562de475328ae9aec65bb8bd7eba0035f2d32a37a"
+    ],
+    [
+      "idle.json",
+      2688,
+      "f28d551e7854a7fad268143c860326c56f4ec9b0cac71b3ad66db653caffbc8c"
+    ]
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/probe-build/ready/candidate/physics_probe",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/metalC-ged5tbbs/candidate-product/inputs.json",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/metalC-ged5tbbs/candidate-product",
+    "metal"
+  ],
+  "owner": "78066",
+  "head": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_RENDER_CORE": "1",
+    "NB_WAVEFRONT": "1",
+    "RAYON_NUM_THREADS": "4"
+  },
+  "program": "b822cf5e8b447ad86489a48842357a8c6a368a9fba53a196dc9607cc1f2a35cd"
+}

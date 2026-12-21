@@ -26,6 +26,10 @@ if (( $(date +%s)+200>=1797869160 ));then exit 74;fi
 test -d "$r/evidence"
 test -f "$r/queue.log"
 setopt noclobber
+# IOAccelerator can carry the last active interval until its next refresh.
+# Save it separately. A fresh pre-queue sample and the five lock samples must pass.
+../.nb-venv/bin/python3 "$r/idle19.py" > "$r/arrival-$label.json" || { test "$?" = 75 || exit 1; }
+sleep 4
 test "$(df -m . | tail -1|awk '{print $4}')" -gt 8192
 ../.nb-venv/bin/python3 "$r/idle19.py" > "$r/before-$label.json"
 echo "$(date +%s) REQUEST $label" >> "$r/queue.log"

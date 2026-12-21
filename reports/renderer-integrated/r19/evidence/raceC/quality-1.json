@@ -1,0 +1,66 @@
+{
+  "source": {
+    "source": "racing-car/x/splash-pokedstudio.blend",
+    "sha256": "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc",
+    "size": 58525268
+  },
+  "scene": "racing-car",
+  "owner": "84855",
+  "tree": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+  "binary": "0ad3c171cf78d80dc83cf7b851a4b54e01c7754014042276d413a73b5d1619d4",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1586577.\nPages active:                                 897625.\nPages inactive:                              1273508.\nPages speculative:                             39127.\nPages throttled:                                   0.\nPages wired down:                             252824.\nPages purgeable:                               11918.\n\"Translation faults\":                    24929139460.\nPages copy-on-write:                      1613629721.\nPages zero filled:                       26940460249.\nPages reactivated:                          35301095.\nPages purged:                               10492325.\nFile-backed pages:                           1236695.\nAnonymous pages:                              973565.\nPages stored in compressor:                   199392.\nPages occupied by compressor:                  98004.\nDecompressions:                             15483126.\nCompressions:                              250887537.\nPageins:                                   120551028.\nPageouts:                                       2092.\nSwapins:                                       49905.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate",
+  "order": 1,
+  "cy_raw": "7d5a32980796184df003652830b675d10a38c8ec7e3a03a3058eb6ed4e0f0e6c",
+  "neo_raw": "5524b63b6e65253c6edce9846e60b52049937ffa2fa2f1d472512eaa27b10e7a",
+  "reference": "8363480c903484e83df45e1af72faaf75c6b9d2e47c43461caff5f503bd57721",
+  "seed": 17431,
+  "cap": 12,
+  "budgets": {
+    "scene": 12,
+    "rim": 70
+  },
+  "neo": {
+    "noise_pct": 10.754427410268413,
+    "nrmse_pct": 10.807024798251982,
+    "bias_pct": -1.152312831513622,
+    "rgb_pct": [
+      -1.4187641595458318,
+      -0.6472037868532876,
+      -1.0592251065610228
+    ],
+    "worst_pct": 1.4187641595458318,
+    "negative": 0,
+    "psnr": 22.70042925600756
+  },
+  "cycles": {
+    "noise_pct": 15.326096090027319,
+    "nrmse_pct": 15.384235075904087,
+    "bias_pct": -1.2431347805831456,
+    "rgb_pct": [
+      -1.835699011756619,
+      -0.3726000638215037,
+      -0.4927203570231305
+    ],
+    "worst_pct": 1.835699011756619,
+    "negative": 0,
+    "psnr": 19.633034067672032
+  },
+  "ms": [
+    10253.53974988684,
+    9756.483250064775,
+    9777.011416852474
+  ],
+  "cy_ms": [
+    11727.854958968237,
+    10817.339665954933,
+    10758.861375041306
+  ],
+  "warm": 9766.747333458625,
+  "cy_warm": 10788.10052049812,
+  "quality": true
+}

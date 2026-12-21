@@ -3,7 +3,12 @@ import numpy as np,sysconfig
 label,_,first,second,depth,*names=sys.argv[1:]
 out=start(label)
 tree=w/'src'
-assert (w/'current').read_text().strip()==stages[second]
+if second=='density':
+    import subprocess as sp
+    assert first=='candidate' and (w/'current').read_text().strip()==stages[first]
+    assert not sp.check_output(['git','diff','--name-only',stages[first],stages[second],'--','bench'])
+else:
+    assert (w/'current').read_text().strip()==stages[second]
 inputs=out/'inputs'
 inputs.mkdir()
 cmd=[l.blender,'-b','--factory-startup','-Y','-t','4','--python-exit-code','1']
