@@ -1,4 +1,6 @@
 import copy
+import os
+from unittest.mock import patch
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -65,6 +67,7 @@ class PairedFrameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "uniform camera plan"):
             check_pair(self.control, self.post, 16, 7, True, True, True)
 
+    @patch.dict(os.environ, NB_INSTANCED_DETAIL="0")
     def test_uniform_requires_the_same_prefilter_mode_on_every_layer(self):
         self.post["layer_samples"]["main"] = self.post["layer_traces"]["main"]["spp"] = CAMERA_CAP
         for t in self.post["layer_traces"].values():
@@ -76,6 +79,18 @@ class PairedFrameTests(unittest.TestCase):
                      adaptive=dict(filter="inverse_cdf", detail="sample_confidence",
                      target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
         self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
+        candidate = copy.deepcopy(self.post)
+        for t in candidate["layer_traces"].values():
+            t["adaptive"]["detail"] = "measured_edges"
+        with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+            check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
+        with patch.dict(os.environ, NB_INSTANCED_DETAIL="1"):
+            self.assertEqual(check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True), (6, 7))
+            candidate["layer_traces"]["edge"]["adaptive"]["detail"] = "sample_confidence"
+            with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+                check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
+        with patch.dict(os.environ, NB_INSTANCED_DETAIL="unknown"), self.assertRaisesRegex(ValueError, "detail policy"):
+            check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True)
         for attr, value in (("shared_filter", True), ("reconstructed_guides", False)):
             bad = copy.deepcopy(self.post)
             bad["layer_traces"]["edge"][attr] = value

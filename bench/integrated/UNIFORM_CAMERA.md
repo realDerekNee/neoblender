@@ -134,8 +134,45 @@ Report both dot(N,R)/dot(R,R) and dot(C,R)/dot(R,R). Require
 Neo to retain at least the Cycles projection minus two percentage points
 or reach 90% of the reference. Use the exact integer comparisons
 `50 * (dot(C,R) - dot(N,R)) <= dot(R,R)` or `10 * dot(N,R) >= 9 * dot(R,R)`.
-The squared-error gate still applies independently to every box and seed. Do not divide by Cycles or clip negative gradients.
+The squared-error gate still applies independently to every box and seed.
+Do not divide by Cycles or clip negative gradients.
 A zero reference energy has no measurable edges. Report null for both
 projections and the sharpness test. Set `flat_exact` only when the Neo box
-matches every reference RGB value. Only that case can pass a flat box. Timed pixels, coordinates and image transforms stay
-unchanged. The unscaled sheet lists display RMSE and edge retention.
+matches every reference RGB value. Only that case can pass a flat box.
+Timed pixels, coordinates and image transforms stay unchanged. The unscaled sheet lists display RMSE and edge retention.
+
+## Measured detail candidate (R5, opt-in)
+
+Use one policy for every view layer, scene and seed. For a diagnostic
+comparison against the current uniform camera, rerun the whole pair in
+its own fresh work directory with the following command after capture.
+
+```bash
+NB_INSTANCED_DETAIL=1 python bench/integrated/paired_instance.py pair "$BLEND" "$WORK" --profile scene --uniform --seed 17431
+```
+
+Repeat with seed 7927. Omit the variable or set it to 0 to measure
+the prior camera. The trace must say `adaptive.detail=measured_edges` on
+every layer when enabled and `sample_confidence` otherwise. Both policies
+use the same adaptive target, caps, project filter and high quality Metal
+OIDN with noisy guides. Compare actual timed frames with the same reference.
+Keep any crops used in diagnosis separate from full-frame acceptance.
+
+The opt-in policy gives each tile a second, local relative-error check.
+With target t, mean pilot intensity M across the film, mean tile intensity
+L and unpooled tile variance V in square-root light, also request
+`V / (t² max(L, M t⁴, 1e-20))` samples before group rounding and capping.
+This reduces early exits for dim textured surfaces near bright sources.
+Zero pilot variance adds no work. The normal guide uses forward-positive
+camera Z, as in the Cycles denoising data pass.
+
+For Combined, estimate the high frequency component of both the guided
+output and its measured residual by subtracting a 5 by 5 mean in square-root
+light. Limit positive outliers before computing the residual statistics.
+Use an 11 by 11 neighborhood to regress residual detail on guided detail.
+A non-positive correlation or a flat estimate gives no correction. Bound
+the slope and per-pixel change, use a common correction across RGB, then
+apply the original sample-confidence blend. The entire operation is within
+the frame and denoising clocks. No previously rendered frame, external image
+or display-space processing enters this estimator. AO and Noisy Image
+remain separate planes.

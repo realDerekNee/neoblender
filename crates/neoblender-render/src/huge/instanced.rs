@@ -689,6 +689,16 @@ fn render_inner<'scope>(
         return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
     }
     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
+    let detail = match std::env::var("NB_INSTANCED_DETAIL").as_deref() {
+        Ok("1") => true,
+        Ok("0") | Err(std::env::VarError::NotPresent) => false,
+        _ => return Err("invalid camera detail policy".into()),
+    };
+    let debug = if detail {
+        format!("{debug}#define NB_MEASURED_EDGES 1\n")
+    } else {
+        debug
+    };
     let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
         u8::from(spec.environment.is_some()),
@@ -827,6 +837,9 @@ fn render_inner<'scope>(
     let inputs = pipeline::Inputs::from_scene(&spec, w, h);
     let (depth, radius, round) = (inputs.depth, inputs.radius, inputs.round);
     let noise_target = adaptive::threshold()?;
+    if detail && noise_target.is_none() {
+        return Err("measured edges require the uniform adaptive camera".into());
+    }
     if noise_target.is_some() && (profile || !noisy_guides) {
         return Err("adaptive trace requires the guided camera path".into());
     }
@@ -1837,6 +1850,9 @@ fn render_inner<'scope>(
                     let budgets = unsafe {
                         std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
                     };
+                    if detail {
+                        adaptive::restore(w as usize, &color, &mut rgb);
+                    }
                     adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
                 }
                 // Each unlinked mapping is exactly one RGB frame. Its consumer
@@ -1888,7 +1904,7 @@ fn render_inner<'scope>(
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
     }
     if let Some(goal) = noise_target {
-        report["adaptive"] = json!({"detail":"sample_confidence", "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+        report["adaptive"] = json!({"detail":if detail {"measured_edges"} else {"sample_confidence"}, "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);

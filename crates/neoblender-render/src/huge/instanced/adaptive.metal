@@ -101,6 +101,16 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
             v=total/float(num);
         }
         float wanted=min(v/denominator,float(batch.spp));
+#ifdef NB_MEASURED_EDGES
+        // Give a dim, noisy tile a local relative error floor even when
+        // isolated specular paths dominate the frame average. Do not pool
+        // its neighbours here or charge black tiles for their variance.
+        uint area=min(8u,batch.w-8u*(i%columns))*min(8u,batch.h-8u*(i/columns));
+        float local=stats[i].y/float(area);
+        float floor_energy=max(mean*target*target*target*target,1.e-20f);
+        float relative=stats[i].x/(max(local,floor_energy)*target*target);
+        wanted=min(float(batch.spp),max(wanted,relative));
+#endif
         uint groups=uint(ceil(wanted/float(NB_GROUP)));
         budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
     }
