@@ -565,51 +565,10 @@ pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget:
     Ok(remaining.min(if rows < 8 { rows } else { rows / 8 * 8 }))
 }
 
-/// One completed command at a time. A short tail must never be used to
-/// size a full strip, and a severe stall disables increases for this frame.
-pub(super) struct TileBudget {
-    ceiling: usize,
-    fast: u8,
-    adaptive: bool,
-}
-
-impl TileBudget {
-    pub(super) fn new(ceiling: usize, adaptive: bool) -> Self {
-        Self {
-            ceiling,
-            fast: 0,
-            adaptive,
-        }
-    }
-
-    pub(super) fn after(&mut self, current: usize, row: usize, paths: usize, ms: f64) -> usize {
-        if ms > 6. {
-            self.fast = 0;
-            self.adaptive &= ms < 10.;
-            return (current / 2).max(32_768).max(row).min(current);
-        }
-        if !self.adaptive
-            || current == self.ceiling
-            || paths * 4 < current * 3
-            || !(0.0..=2.5).contains(&ms)
-            || ms == 0.
-        {
-            self.fast = 0;
-            return current;
-        }
-        self.fast += 1;
-        if self.fast < 4 {
-            return current;
-        }
-        self.fast = 0;
-        (current + current / 4).min(self.ceiling)
-    }
-}
-
 #[test]
 fn tile_budget_only_raises_with_sustained_headroom() {
     for enabled in [false, true] {
-        let mut b = TileBudget::new(131072, enabled);
+        let mut b = crate::metal_budget::Budget::guarded(131072, enabled);
         let mut cur = b.after(131072, 1280, 122880, 7.1);
         assert_eq!(cur, 65536);
         for n in 0..24 {

@@ -2739,7 +2739,9 @@ fn guide_pass(
             .unwrap_or(1),
         None => samples.min(4).next_power_of_two().min(4),
     };
-    let bounded = neoblender_ir::envvar::var("GUIDE_BOUNDED").as_deref() == Ok("1");
+    // Branching guide walks use a private scratch grid and retire it
+    // before reuse. Retain the short direct layout for opaque films.
+    let bounded = has_transmission || has_transparent || neoblender_ir::envvar::var("GUIDE_BOUNDED").as_deref() == Ok("1");
     let limit = guide_limit(bounded, samples, lanes);
     let scratch = if bounded && lanes != 0 {
         Some(guide_scratch(g, limit as usize)?)
@@ -5643,7 +5645,15 @@ fn render_attempt(
         let thin = neoblender_ir::envvar::var("STILL_THIN").as_deref() == Ok("1");
         crate::metal_still::SpecularBudget::new(a, spp, &from, &kind, thin)
     });
-    let compact = (core || track_emitters || sparse || specular_budget.is_some())
+    // Keep the original convergence test and film groups. A mostly
+    // inactive, ordinary opaque film can launch only the surviving
+    // indices, avoiding both dead work and a misleading dense rate.
+    let pack_opaque = !core && use_wf && adaptive.is_some() && !raster && !nodes
+        && !has_transmission && !has_transparent && !has_volume && params.mesh_entry < 0
+        && !crate::pathtracer::physics_reference() && params.guide_mode == 0 && params.flight_guide == 0
+        && progress.stride == 0 && progress.start == 0 && !attempt.recovering() && npx == film_npx
+        && !profile_passes && !track_emitters && !sparse;
+    let compact = (core || pack_opaque || track_emitters || sparse || specular_budget.is_some())
         && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
         // In a bounded medium, the wavefront path queue also has two shadow
         // slots per path. Never compact the fused or unbounded volume path.
@@ -5753,6 +5763,9 @@ fn render_attempt(
     // before reusing the queues and control words, including the dense
     // prefix. Don't change the film's accumulation group to do so.
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off || track_emitters);
+    // The next grid depends on the completed interval, including for
+    // ordinary non-core films. No speculative backlog on the desktop.
+    passes.isolate();
     // A fresh compact pilot is mandatory. Never reroute a resumed film,
     // animation or diagnostic through a different intersection pipeline.
     let walk = glass_walk() != 0
@@ -6314,18 +6327,22 @@ fn render_attempt(
         let path_cap = if track_emitters { path_cap.min(crate::metal_still::EMITTER_PATHS) } else { path_cap };
         // A short, already-serial opaque pass can run the error check
         // behind its final resolve. Keep emitter checks separate.
-        let join = serial_tiles && !track_emitters
+        let serial_join = serial_tiles && !track_emitters
             && ((flat_end > 0 && !has_transmission) || walk)
             && !profile_passes
             && diagnostic.is_none()
             && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
-        let overlap = join && neoblender_ir::envvar::var("CORE_OVERLAP").as_deref() == Ok("1");
+        // On ordinary opaque films the last strip and its short
+        // convergence check can retire together on one fence.
+        let join = serial_join || (!serial_tiles && !profile_passes && diagnostic.is_none()
+            && !has_transmission && !has_transparent && !has_volume && adaptive_gpu.is_some());
+        let overlap = serial_join && neoblender_ir::envvar::var("CORE_OVERLAP").as_deref() == Ok("1");
         let split_gap = overlap && neoblender_ir::envvar::var("CORE_DEADLINE").as_deref() == Ok("1");
         if overlap {
             passes.overlap_encoding(split_gap);
         }
         let clock = serial_tiles && dbg && neoblender_ir::envvar::var("CORE_CLOCK").as_deref() == Ok("1");
-        let bound = (join
+        let bound = (serial_join
             && !sort
             && !source_query
             && inline == 0
@@ -6409,18 +6426,19 @@ fn render_attempt(
             crate::metal_still::TRACE_STOP_MS
         };
         let mut glass_refill = (0usize, 0usize, 0f64);
-        let mut budget = path_cap;
-        let mut tile_policy = crate::metal_still::TileBudget::new(
-            path_cap,
-            !guarded_glass
-                && core
-                && serial_tiles
-                && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
-        );
+        let mut scheduler = if serial_tiles {
+            let grow = !guarded_glass && core
+                && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1");
+            crate::metal_budget::Budget::guarded(path_cap, grow)
+        } else {
+            crate::metal_budget::Budget::wave(has_transmission || has_volume || has_transparent)
+        };
+        let mut budget = scheduler.paths(1);
         let mut floor = budget;
         let mut increases = 0_u32;
         let mut next_row = 0;
         let mut pass_cap = 0;
+        let mut was_packed = false;
         let mut tile_count = 0usize;
         let mut max_paths = 0usize;
         let mut max_ms = 0f64;
@@ -6429,7 +6447,11 @@ fn render_attempt(
             // Keep the original film's reduction order and never cross a
             // convergence check, even if two passes now fit in one dispatch.
             // Spatial coherence matters more than compaction for a nearly full frame.
-            let packed = compact && live <= npx * 3 / 4;
+            let packed = compact && live <= if pack_opaque { npx / 3 } else { npx * 3 / 4 };
+            if packed && !was_packed && !serial_tiles {
+                scheduler.restrict(1 << 19);
+            }
+            was_packed = packed;
             let lanes = if packed { live } else { npx };
             let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
@@ -6440,7 +6462,9 @@ fn render_attempt(
             if next_row == 0 {
                 pass_cap = budget.min(need_paths);
             }
-            let samples = if track_emitters || specular_budget.is_some_and(|b| s0 < b.first) {
+            let samples = if pack_opaque {
+                batch
+            } else if track_emitters || specular_budget.is_some_and(|b| s0 < b.first) {
                 // Do not combine additional groups at the sparse transition.
                 // The same physical pixels get the same ordered samples.
                 film_batch
@@ -6510,9 +6534,14 @@ fn render_attempt(
             // Convergence and checkpoints can only observe a complete pass.
             let depth = params.sample_count as usize;
             if guarded_glass {
-                budget = crate::metal_still::glass_tile_cap(budget, s0);
+                scheduler.restrict(crate::metal_still::glass_tile_cap(budget, s0));
             }
-            let rows = if (join || track_emitters) && packed {
+            // Strip the expanded queue, never the convergence or reduction group.
+            budget = scheduler.paths(w as usize * depth);
+            if serial_tiles && budget > path_cap {
+                return Err("one row exceeds the serial path limit".to_owned());
+            }
+            let rows = if packed {
                 crate::metal_still::compact_rows(w as usize, lanes - next_row * w as usize, depth, budget)?
             } else {
                 crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?
@@ -6540,7 +6569,7 @@ fn render_attempt(
                     cb.setLabel(Some(&NSString::from_str(&format!(
                         "emitter spp {s0}..{pass_end} live {live} lanes {lanes} rows {first_row}+{rows} groups {groups}"
                     ))));
-                } else if core {
+                } else if core || dbg {
                     cb.setLabel(Some(&NSString::from_str(&format!(
                         "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows}",
                         params.sample_start
@@ -6999,7 +7028,7 @@ fn render_attempt(
                 adaptive_gpu.as_ref().unwrap().encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
                 joined += 1;
             }
-            let timed = serial_tiles.then(|| cb.clone());
+            let command = cb.clone();
             if let Some(t) = begin_encoding {
                 encode_ms += t.elapsed().as_secs_f64() * 1000.;
             }
@@ -7021,7 +7050,7 @@ fn render_attempt(
             if profile_passes {
                 pass_labels.push(0usize);
             }
-            if let Some(command) = timed {
+            {
                 // Serial mode has already drained this command. Metal
                 // cannot cancel submitted work. Stop on a duration breach
                 // and reduce the following dispatches after a slower tile.
@@ -7049,17 +7078,16 @@ fn render_attempt(
                     glass_refill.1 = glass_refill.1.max(paths);
                     glass_refill.2 = glass_refill.2.max(elapsed);
                 }
-                if !elapsed.is_finite() || elapsed < 0. || elapsed > stop_ms {
+                if serial_tiles && (!elapsed.is_finite() || elapsed <= 0. || elapsed > stop_ms) {
                     return Err(format!(
                         "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
                     ));
                 }
                 let updated = if guarded_glass && elapsed > 4. {
-                    // Keep room for the deepest legal packed row on the
-                    // next pass, without growing a budget after a stall.
-                    (budget / 2).max(w as usize * 8).min(budget)
+                    scheduler.restrict((budget / 2).max(w as usize * 8));
+                    scheduler.paths(1)
                 } else {
-                    tile_policy.after(budget, w as usize * depth, paths, elapsed)
+                    scheduler.after(budget, w as usize * depth, paths, elapsed)
                 };
                 floor = floor.min(updated);
                 increases += u32::from(updated > budget);
@@ -7180,6 +7208,7 @@ fn render_attempt(
             max_b
         };
         let mut bounds = (0usize, 0usize, 0f64);
+        let mut scheduler = crate::metal_budget::Budget::fused();
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
             eprintln!(
@@ -7226,11 +7255,14 @@ fn render_attempt(
             } else {
                 attempt.band_rows(w, dispatch_rows, params.sample_count, budget)
             };
-            for first in (0..dispatch_rows).step_by(band as usize) {
-                let rows = band.min(dispatch_rows - first);
+            let stride = w as usize * params.sample_count as usize;
+            let mut first = 0;
+            while first < dispatch_rows {
+                let capacity = scheduler.paths(stride) / stride;
+                let rows = band.min(dispatch_rows - first).min(capacity as u32);
                 params.sample_group = first;
                 let cb = trace_command()?;
-                if core {
+                if core || dbg {
                     cb.setLabel(Some(&NSString::from_str(&format!(
                         "fused spp {}..{s0} rows {first}..{}",
                         params.sample_start,
@@ -7308,12 +7340,14 @@ fn render_attempt(
                     },
                 );
                 enc.endEncoding();
-                let timed = texture_bands.then(|| cb.clone());
+                let command = cb.clone();
                 cb.commit();
                 passes.submitted(cb)?;
-                if let Some(command) = timed {
-                    let elapsed = 1000. * (command.GPUEndTime() - command.GPUStartTime());
-                    let paths = w as usize * rows as usize * params.sample_count as usize;
+                let elapsed = 1000. * (command.GPUEndTime() - command.GPUStartTime());
+                let paths = stride * rows as usize;
+                scheduler.observe(paths, elapsed);
+                first += rows;
+                if texture_bands {
                     if !elapsed.is_finite() || elapsed <= 0. || elapsed > crate::metal_still::GLASS_STOP_MS {
                         return Err(format!(
                             "texture command out of budget {elapsed:.4} ms for {paths} paths"
