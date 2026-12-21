@@ -10,3 +10,5 @@
 - 工作区默认跳过的 53 项都找到了显式通过的独立记录，见[逐项测试到日志的映射](supplements.csv)和[汇总](checks.json)。最后一批由 [37951](batch-supplement.log) 在 54 秒内完成。没有用单项通过冲掉未过滤测试的失败。
 - 小窗偏差可在[融合路径](window-fusion.log)复现，仍为 36.8 dB。[场景路径](window-scene.log)和[严格路径](window-strict.log)分别通过。不能据此断言所有 Metal 路径与 CPU 一致。动画第三次换槽故障也仍未解决。
 - [12 组 Python 测试](python-final.log)共 318 项通过。相机裁切、可编辑布尔、CLI 往返和 WASM 专项通过。另有[采集控制测试](delivery-tests.log)、[预设策略](policy-tests.log)和[音箱分块异常测试](references/speaker_light/reducer-test.log)。
+
+[采集器离线测试](delivery-tests.log)覆盖禁用旧档、留出隔离、种子控制、按灯光输入分流和采集时间窗。首帧候选的三项测试及真实场景候选两次 86 项结果单列在[候选分析](CANDIDATES.md)和[冲突记录](CONFLICTS.md)，没有计入主工作区的通过数。

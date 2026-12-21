@@ -1,0 +1,13 @@
+{
+  "owner": "55080",
+  "exclusive": true,
+  "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+  "input": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/classroom.blend",
+    "sha256": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "size": 32045332
+  },
+  "reference": "a19a82d482b952b1391770f6d232586faa115b199a948165ce8076f5fc1c7160",
+  "diagnostic_only": true,
+  "patch": "76a305d3a87d1e455ab196dcfd1eb6aea66832396014c95d3d06aef56269704b"
+}

@@ -33,3 +33,17 @@ instanced 使用 bench/huge/bridge 的材料解析器，首帧补丁仅改 bench
 [四组实测](candidates/bistro/ab-monster/pair-4.json) · [解码像素和回执复核](candidates/bistro/ab-monster/verified-ab.json)。首组只有图集中的 3 张贴图和相应输出变化，34,489 个像素不同。换序后两次 B 的浮点输出一致。A 的两次输入文件、程序和种子相同，但第二次噪声升至 11.250725%，偏差从 −0.211% 到 −0.741%，变化集中在图下部。未出现明确设备错误、CPU 回退或重试。原版自身波动大于首组差异，不能据此断言候选稳定改善 Monster。
 
 归档说明：两个候选的采集签名对应本机原文件。Git 归档统一日志行尾，并在候选 classroom14.py 的末尾去掉一个空行。核对该份本机签名时需在归档文本末尾补一个换行。定稿采集与计时程序的签名不做这种转换。
+
+### Classroom 的种子复核
+
+本机[独占票 55080](candidates/bistro/ab-classroom/ticket.log)加载后确实找到一条 cycles.seed 动画曲线。仅本进程静音该曲线。[渲染前逐次记录](candidates/bistro/ab-classroom/seed-check.json)三次均为 32 样本、17431、帧 1，[渲染后的原始设置校验](candidates/bistro/ab-classroom/cycles/run.log)全部通过。未改变采样数、几何动画、光泽过滤和反弹控制。先前首帧线报错只记录了设置不同，不能仅凭其日志反推唯一原因。
+
+候选第一组 A 与 B 的浮点 RGB 逐位相同，线性噪声均为 6.582041%。换序至 B3 时监测到 5 个外部 ffmpeg 进程，立即退锁。整票作废，不重排，不能使用前半张票的耗时。[只读像素结果](candidates/bistro/ab-classroom/untimed.json) · [作废证据](candidates/bistro/ab-classroom/B3/trace/run.log)
+
+### 首帧线回执交叉检查
+
+冻结前读到的[首帧线 08:15 记录](candidates/bistro/port-0815.txt)含四景十组。按集成线的[线性噪声公式逐组复算](candidates/bistro/external-recomputed.json)，Monster 首组从 11.165520% 到 11.165468%，该线热帧增加 0.11%。手机种子 2027 从 4.169232% 到 4.169487%，两边走相同的产品程序，不能把微小波动归因于本补丁。香水两组、音箱三组无变化，不能抵扣香水 200% 目检。该线的 Classroom 和 Spring 在产生有效配对前均已退出。这些外部记录用于检查一致性，不计入本机独立回归和定稿计时。
+
+### 准入决定
+
+**本轮保留首帧纠偏为独立候选。** 0.51% 的额外热帧成本在这类纠偏的允许范围内。未满足的是本机全十项逐项不退的证据要求。Monster 有本机完整对照，Classroom 仅有图像诊断，另八项未形成集成线自己的合格前后对照，首帧线的原始图可以复核，不能替代本机全套。冻结版中的 production 仍可能漏读非单位胶片曝光，直接颜色转粗糙度或金属度仍有读错通道的风险。实例材质入口需单独核查。四项留出不用于作此决定。

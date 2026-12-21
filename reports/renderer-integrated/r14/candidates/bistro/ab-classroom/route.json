@@ -1,0 +1,13 @@
+{
+  "backend": "production",
+  "features": {
+    "light_inputs": [
+      "LIGHT_FALLOFF"
+    ],
+    "world_input": false,
+    "compositor": false,
+    "camera": "renderCam",
+    "frame": 1
+  },
+  "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4"
+}

@@ -1,0 +1,21 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "--disable-depsgraph-on-file-load",
+    "-t",
+    "3",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/classroom.blend",
+    "--python-exit-code",
+    "2",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/candidates/bistro/inspect14.py"
+  ],
+  "owner": "55080",
+  "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+  "exclusive_preflight": true,
+  "flags": {},
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

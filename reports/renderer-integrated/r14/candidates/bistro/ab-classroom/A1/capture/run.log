@@ -1,0 +1,67 @@
+verified idle Studio worker 72020 (602, 59147, 29010, 216474, 44, 11222269416, 1150227165075500, 4)
+2026-12-20T16:09:38 lock 55080 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T16:09:45 end 55080 0
+MEMORY_BYTES 1624525320 4978347656
+
+00:00.233  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/classroom.blend"
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.001'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.002'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.003'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.004'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.005'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.006'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.007'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.008'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.009'
+00:00.242  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.242  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.010'
+00:00.244  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/lamps/lamps.blend', '//assets/lamps/lamps.blend', parent '<direct>'
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+00:00.246  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/chairs/chairs.blend', '//assets/chairs/chairs.blend', parent '<direct>'
+00:00.247  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/coatStand/coatStand.blend', '//assets/coatStand/coatStand.blend', parent '<direct>'
+00:00.248  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/desks/desks.blend', '//assets/desks/desks.blend', parent '<direct>'
+00:00.250  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/dustBin/dustBin.blend', '//assets/dustBin/dustBin.blend', parent '<direct>'
+00:00.251  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/radiator/radiator.blend', '//assets/radiator/radiator.blend', parent '<direct>'
+00:00.252  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/suitcase/suitcase.blend', '//assets/suitcase/suitcase.blend', parent '<direct>'
+00:00.253  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/wallClock/wallClock.blend', '//assets/wallClock/wallClock.blend', parent '<direct>'
+00:00.255  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/wastes/wastes.blend', '//assets/wastes/wastes.blend', parent '<direct>'
+00:00.256  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/books/books.blend', '//assets/books/books.blend', parent '<direct>'
+00:00.257  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/officeSupplies/officeSupplies.blend', '//assets/officeSupplies/officeSupplies.blend', parent '<direct>'
+00:00.261  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+00:00.636  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/world.hdr'
+00:01.171  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:01.263  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:01.844  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:02.077  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:02.199  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:02.347  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:02.507  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:02.652  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:02.882  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:03.009  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:03.154  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:03.310  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:04.509  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:05.007  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:05.175  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:05.329  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/surface-inputs.exr'
+00:05.542  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles0.tga'
+00:05.738  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles1.tga'
+00:05.920  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles2.tga'
+00:06.117  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles3.tga'
+00:06.313  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles4.tga'
+00:06.439  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles5.tga'
+00:06.550  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-ywq2o24v/tiles6.tga'
+MESH_EXPORT_SECONDS 0.38866029120981693
+RESULT {"atlas_side": 4, "startup_ms": 640.192, "world_ms": 333.71183299459517, "geometry_ms": 436.94987520575523, "material_ms": 5477.500541834161, "triangles": 1252122, "curves": 0, "lights": 10, "materials": 96, "tiles": 103, "seconds": 6.249246541177854, "launch_ns": 1797811778739534000}
+
+Blender quit

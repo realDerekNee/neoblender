@@ -1,0 +1,21 @@
+{
+  "result": {
+    "atlas_side": 4,
+    "startup_ms": 622.117,
+    "world_ms": 324.0046249702573,
+    "geometry_ms": 421.3826251216233,
+    "material_ms": 5312.942625023425,
+    "triangles": 1252122,
+    "curves": 0,
+    "lights": 10,
+    "materials": 96,
+    "tiles": 103,
+    "seconds": 6.059447292005643,
+    "launch_ns": 1797811817315805000
+  },
+  "peak": [
+    1664977440,
+    1843842720
+  ],
+  "wall": 7.649709625169635
+}
