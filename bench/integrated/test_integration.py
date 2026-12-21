@@ -25,6 +25,21 @@ class Integration(unittest.TestCase):
         emission = metal.index("st.tp * cl.emission * w", end)
         self.assertLess(emission, metal.index("if (rr && !survive_surface", emission))
 
+    def test_packed_opaque_lobes_require_the_material_proof(self):
+        # The packed library is also used for transmission. Neither an
+        # ordinary generic shader nor its transmission sibling can use
+        # the opaque assumptions merely because a slot count is small.
+        self.assertIn("constant bool WF_PLAIN_OPAQUE = WF_LOBE_LIMIT != 0u && !FC_HAS_TRANSMISSION;", metal)
+        proof = host.split("fn opaque_lobe_limit(", 1)[1].split("#[test]", 1)[0]
+        for reject in ("flags & !1 != 0", "proc_id > 6", "transmission != 0.", "return 0;"):
+            self.assertIn(reject, proof)
+        gate = host.split("let lobe_limit = if can_specialize", 1)[1].split("let mut shade", 1)[0]
+        self.assertIn("else if can_specialize && !has_transmission", gate)
+        self.assertIn('var("STILL_OPAQUE_LOBES").as_deref() == Ok("1")', gate)
+        self.assertEqual(gate.count("opaque_lobe_limit("), 1)
+        for kind in ("K_FIBER", "K_TRANSLUCENT", "K_SHEEN", "K_CONE"):
+            self.assertRegex(metal, rf"!WF_PLAIN_OPAQUE && l\.kind\s*==\s*{kind}\b")
+
     def test_curve_and_fog_features_have_independent_storage(self):
         self.assertNotIn("m.flags |= 1 << 27", host)
         self.assertNotIn("m.flags & (1u << 27)", metal)
