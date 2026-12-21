@@ -10,7 +10,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 SCOPE = ["Cargo.toml","Cargo.lock","README.md","SKILL.md","THIRD_PARTY_NOTICES.md","crates","profiles",
-         "examples","grammar","interop/three/bake_blend.py","neoblender_bridge","blender_bridge",
+         "examples/03_robot_arm_ik.nb","examples/05_bpy_compat.py","grammar","interop/three/bake_blend.py","neoblender_bridge",
          "bench/integrated","bench/unified","bench/huge","bench/first_frame","bench/core","bench/scenes"]
 
 
