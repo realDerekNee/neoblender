@@ -463,24 +463,32 @@ inline bool reference_lamp(bool shadow, bool spatial, uint mask){
     return !spatial && restricted_lamp(mask);
 }
 #if NB_WORLD
-// Rows run north to south. Wrap only longitude. Evaluate the interpolated
-// radiance and the piecewise constant proposal at the very same direction.
-inline float4 world_lookup(thread const SceneBuffers &b,float3 d){
+// Rows run north to south. Alpha holds the probability of a tent in
+// (longitude, colatitude) space. Interpolating all four channels together
+// gives the marginal density even where up to four tent draws overlap.
+inline float4 world_bilinear(thread const SceneBuffers &b,float2 uv,float sinTheta){
     float4 meta=b.cam[11];
     uint w=uint(meta.y),h=uint(meta.z);
     device const float *px=b.tables+uint(meta.x);
-    float u=fract(.5f-atan2(d.y,d.x)/TAU_F)*float(w);
-    float v=atan2(length(d.xy),d.z)*(float(h)/PI_F);
-    uint cell=min(uint(v),h-1u)*w+min(uint(u),w-1u);
-    float2 st=float2(u,v)-.5f;
+    float2 st=uv-.5f;
     int2 ij=int2(floor(st));
     uint x=uint(ij.x+int(w))%w,x1=(x+1u)%w;
     uint y=uint(max(0,ij.y))*w,y1=uint(min(int(h)-1,ij.y+1))*w;
     float2 f=fract(st);
     device const packed_float4 *rgb=reinterpret_cast<device const packed_float4 *>(px);
-    float3 a=mix(float4(rgb[y+x]).xyz,float4(rgb[y+x1]).xyz,f.x);
-    float3 c=mix(float4(rgb[y1+x]).xyz,float4(rgb[y1+x1]).xyz,f.x);
-    return float4(mix(a,c,f.y),px[4u*cell+3u]);
+    float4 a=mix(float4(rgb[y+x]),float4(rgb[y+x1]),f.x);
+    float4 c=mix(float4(rgb[y1+x]),float4(rgb[y1+x1]),f.x);
+    float4 sky=mix(a,c,f.y);
+    sky.w/=max(sinTheta,1.e-12f);
+    return sky;
+}
+
+inline float4 world_lookup(thread const SceneBuffers &b,float3 d){
+    float4 meta=b.cam[11];
+    float sine=length(d.xy);
+    float u=fract(.5f-atan2(d.y,d.x)/TAU_F)*meta.y;
+    float v=atan2(sine,d.z)*(meta.z/PI_F);
+    return world_bilinear(b,float2(u,v),sine);
 }
 
 inline uint world_quantile(device const float *cdf,uint n,float u,thread float &f){
@@ -502,21 +510,27 @@ inline uint world_quantile(device const float *cdf,uint n,float u,thread float &
     return lo;
 }
 
-inline float3 world_direction(thread const SceneBuffers &b,float3 u){
+inline float world_tent(float u){
+    float v=2.f*u-1.f;
+    return copysign(1.f-sqrt(max(0.f,1.f-abs(v))),v);
+}
+inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &direction){
     float4 meta=b.cam[11];
     uint w=uint(meta.y),h=uint(meta.z);
     device const float *rows=b.tables+uint(meta.x)+4u*w*h;
     float fy,fx;
     uint j=world_quantile(rows,h,u.x,fy);
     uint i=world_quantile(rows+2u*(h+j*w),w,u.y,fx);
-    float phi=(.5f-(float(i)+fx)/float(w))*TAU_F;
-    // Uniform in solid angle within each selected texel, including poles.
-    bool south=j>=h-j;
-    float row=float(south?h-j-1u:j),delta=.5f*PI_F/float(h);
-    float a=sin(row*delta),c=sin((row+1.f)*delta);
-    float q=mix(a*a,c*c,south?1.f-fy:fy);
-    float r=2.f*sqrt(max(0.f,q*(1.f-q)));
-    return float3(r*cos(phi),r*sin(phi),(1.f-2.f*q)*(south?-1.f:1.f));
+    // Reuse the independent conditional residuals as tent quantiles.
+    // Reflect only latitude at a pole to match clamped image rows.
+    float2 uv=float2(i,j)+.5f+float2(world_tent(fx),world_tent(fy));
+    uv.x=fract(uv.x/meta.y)*meta.y;
+    uv.y=min(abs(uv.y),2.f*meta.z-uv.y);
+    float phi=(.5f-uv.x/meta.y)*TAU_F;
+    float theta=min(uv.y,meta.z-uv.y)*(PI_F/meta.z);
+    float r=sin(theta),z=cos(theta);
+    direction=float3(r*cos(phi),r*sin(phi),uv.y>.5f*meta.z?-z:z);
+    return world_bilinear(b,uv,r);
 }
 #endif
 
@@ -534,8 +548,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     float f=total*u.x;
 #if NB_WORLD
     if(world>0.f && (f<world || count==0u)){
-        v.dir=world_direction(b,float3(f/world,u.yz));
-        float4 sky=world_lookup(b,v.dir);
+        float4 sky=sample_world(b,float2(f/world,u.y),v.dir);
         v.misPdf=sky.w*(world/total);
         v.le=sky.xyz/max(1.e-20f,v.misPdf);
         v.dist=INFINITY;v.shadow=true;v.mask=14u;
