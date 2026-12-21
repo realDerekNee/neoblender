@@ -1,0 +1,41 @@
+{
+  "freeze": "556902f7f6995a235da414600b6c153308e971a6",
+  "production_candidate": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+  "tables": {
+    "r30-tests.csv": {
+      "source": "round30/tests.csv",
+      "original_sha256": "5afc4a3a8b7e62476cd275bc6308d3d61e102c1db557f59c95bd4674846087ed",
+      "table_sha256": "a72bce0136bc5ecc89173c484b43a8a2ec3155ac5025d0740c3ce03e6c0e04b7"
+    },
+    "r30-revision-map.csv": {
+      "source": "round30/revision-map.csv",
+      "original_sha256": "deed2e0bd3bd58fc3783987e3349ae1650dd0a39873ce8f9f0f31f29f99cad7e",
+      "table_sha256": "77e6a81eab51cc71354d0fcd614011f80bd932e5330aaa912c9cfb130032e324"
+    },
+    "r11-steps.csv": {
+      "source": "5603fd1edb9e/steps.csv",
+      "original_sha256": "c845fdda22096e9bf478edf30c63e8f5d493ffffb0a67846674a80d8cfd071f4",
+      "table_sha256": "c845fdda22096e9bf478edf30c63e8f5d493ffffb0a67846674a80d8cfd071f4"
+    },
+    "r11-glass.csv": {
+      "source": "5603fd1edb9e/glass.csv",
+      "original_sha256": "85246a3b6e6bbdb81a9be7150ed4d5d112de15e09ea1a909c8a18f0f01f8d7f8",
+      "table_sha256": "85246a3b6e6bbdb81a9be7150ed4d5d112de15e09ea1a909c8a18f0f01f8d7f8"
+    },
+    "r11-glass-seeds.csv": {
+      "source": "5603fd1edb9e/glass-seeds.csv",
+      "original_sha256": "c3fc944e74327bea2ff64bbe822f090fb0d22f0bb170342cbbe66465b80b5748",
+      "table_sha256": "c3fc944e74327bea2ff64bbe822f090fb0d22f0bb170342cbbe66465b80b5748"
+    },
+    "r11-boundary.csv": {
+      "source": "5603fd1edb9e/boundary.csv",
+      "original_sha256": "e66f33e59fc901692c4c89010608957baf02a8f09db67e2ece7e22c62e0a40a5",
+      "table_sha256": "e66f33e59fc901692c4c89010608957baf02a8f09db67e2ece7e22c62e0a40a5"
+    },
+    "r11-cycles.csv": {
+      "source": "5603fd1edb9e/cycles.csv",
+      "original_sha256": "27d0e549840a7241dd700b3de771dd755eb5515f305944ed5ee5e1ada5c6a947",
+      "table_sha256": "27d0e549840a7241dd700b3de771dd755eb5515f305944ed5ee5e1ada5c6a947"
+    }
+  }
+}

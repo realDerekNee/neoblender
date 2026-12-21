@@ -1,0 +1,120 @@
+{
+  "film": {
+    "before": 0.009055419727795642,
+    "after": 0.04527709862735636,
+    "reference": 0.05180930431727555,
+    "before_pct": -82.52163419848091,
+    "after_pct": -12.608171014836522,
+    "absolute_gap_reduction_pct": 84.72137502208042
+  },
+  "rgba": {
+    "main/lit": {
+      "pixels": 228060,
+      "before": 0.04442332768215144,
+      "after": 0.0504701253473744,
+      "reference": 0.05180930431727555,
+      "before_pct": -14.256081475043647,
+      "after_pct": -2.5848233006568355,
+      "absolute_gap_reduction_pct": 81.86862704746905
+    },
+    "main/wall": {
+      "pixels": 31530,
+      "before": 0.06382383766529127,
+      "after": 0.06740351820219999,
+      "reference": 0.06001422804663503,
+      "before_pct": 6.347844074068432,
+      "after_pct": 12.312563863727433,
+      "absolute_gap_reduction_pct": -93.9644975531999
+    },
+    "main/street": {
+      "pixels": 32175,
+      "before": 0.040770097552061686,
+      "after": 0.047354706804367055,
+      "reference": 0.047008286597564154,
+      "before_pct": -13.270402937480629,
+      "after_pct": 0.7369343404676432,
+      "absolute_gap_reduction_pct": 94.44678248324874
+    },
+    "main/right_patio": {
+      "pixels": 4225,
+      "before": 0.07271605092828484,
+      "after": 0.10662467958792657,
+      "reference": 0.1071919566804735,
+      "before_pct": -32.16277304738194,
+      "after_pct": -0.5292160998963014,
+      "absolute_gap_reduction_pct": 98.3545694299535
+    },
+    "direct/lit": {
+      "pixels": 228060,
+      "before": 0.03853214418102882,
+      "after": 0.04375138993335585,
+      "reference": 0.04338222461749297,
+      "before_pct": -11.179879499559952,
+      "after_pct": 0.8509598553736231,
+      "absolute_gap_reduction_pct": 92.38847023881496
+    },
+    "direct/wall": {
+      "pixels": 31530,
+      "before": 0.05537464133011459,
+      "after": 0.058041184005314966,
+      "reference": 0.04505257023478099,
+      "before_pct": 22.911170309579497,
+      "after_pct": 28.82990626915809,
+      "absolute_gap_reduction_pct": -25.83340737118025
+    },
+    "direct/street": {
+      "pixels": 32175,
+      "before": 0.03643505879733329,
+      "after": 0.04249101523987046,
+      "reference": 0.041755195559716254,
+      "before_pct": -12.741256964715596,
+      "after_pct": 1.762223048630851,
+      "absolute_gap_reduction_pct": 86.16915855703269
+    },
+    "direct/right_patio": {
+      "pixels": 4225,
+      "before": 0.06657839507778825,
+      "after": 0.09729443020549329,
+      "reference": 0.09751676648209118,
+      "before_pct": -31.726207215848078,
+      "after_pct": -0.22799799933760356,
+      "absolute_gap_reduction_pct": 99.2813575294821
+    },
+    "direct-lamp/lit": {
+      "pixels": 228060,
+      "before": 0.020181847988994372,
+      "after": 0.02381973922196841,
+      "reference": 0.024053176541063787,
+      "before_pct": -16.094874394075354,
+      "after_pct": -0.9705051584220192,
+      "absolute_gap_reduction_pct": 93.97009796622416
+    },
+    "direct-lamp/wall": {
+      "pixels": 31530,
+      "before": 0.02161855787714592,
+      "after": 0.022301639699043443,
+      "reference": 0.018688480460187423,
+      "before_pct": 15.678521446409288,
+      "after_pct": 19.33361701906815,
+      "absolute_gap_reduction_pct": -23.312756787381517
+    },
+    "direct-lamp/street": {
+      "pixels": 32175,
+      "before": 0.017830280752263786,
+      "after": 0.020822106391319102,
+      "reference": 0.02022989264415666,
+      "before_pct": -11.861713426274633,
+      "after_pct": 2.9274191295992846,
+      "absolute_gap_reduction_pct": 75.32043622707306
+    },
+    "direct-lamp/right_patio": {
+      "pixels": 4225,
+      "before": 0.03479249387235568,
+      "after": 0.06231295242255876,
+      "reference": 0.06032335957711814,
+      "before_pct": -42.32334850668169,
+      "after_pct": 3.2982129300956675,
+      "absolute_gap_reduction_pct": 92.20710778691111
+    }
+  }
+}

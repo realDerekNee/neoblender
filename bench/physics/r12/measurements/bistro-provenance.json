@@ -1,0 +1,23 @@
+{
+  "source": "first-frame/r11",
+  "guide": [
+    "DIAGNOSIS.md",
+    "LIGHTS.md",
+    "PORT.md"
+  ],
+  "fields": {
+    "energy.csv": {
+      "bytes": 11134,
+      "text_sha256": "2f05043e9593fb4cbf6413ac1bb05673f2e4992dadef7f7070d63874ee5bead4",
+      "rows": 78,
+      "kept": 3
+    },
+    "color-to-value.csv": {
+      "bytes": 33726,
+      "text_sha256": "04ad92bb2d2c37e7fcc12fbf7837591594d65e46739046636682cb4ea3ad474d",
+      "rows": 216,
+      "kept": 36
+    }
+  },
+  "source_note": "Numbers from first-frame controlled A/B tables. No Studio Bistro full scene render."
+}
