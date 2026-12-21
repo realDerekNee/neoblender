@@ -1,0 +1,5016 @@
+[
+ {
+  "ms": [
+   1177.2496669999998,
+   794.899292,
+   822.185917,
+   833.1006669999999
+  ],
+  "trace": [
+   479.645125,
+   392.597958,
+   469.49037500000003,
+   483.913541
+  ],
+  "denoise": [
+   681.475958,
+   382.027834,
+   329.97558300000003,
+   329.800375
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "98ef0e496c071caa8812f05a19406a4ad95b461a5ae349a4d57c614f21bb139f",
+   "bb49770f5a08d40ca20d7c50366b037203ed56ec4d52c7a3b74941d9d08da8d2"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 2027,
+  "slot": 0,
+  "tag": "v4",
+  "commands": 281,
+  "ticket": "36551",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 2027
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1110.847917,
+   787.397083,
+   1009.190875,
+   860.4845829999999
+  ],
+  "trace": [
+   455.787125,
+   384.938917,
+   542.993875,
+   513.289583
+  ],
+  "denoise": [
+   639.770416,
+   384.142417,
+   448.223333,
+   325.58654199999995
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+   "2e70da33521da9ed5a1605cf5cf46c39729d134c1397aed3a014c1f9e8b68dde"
+  ],
+  "linear": {
+   "different": 54451,
+   "max": 0.056761741638183594,
+   "rmse": 0.0005188314826227725
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 2027,
+  "slot": 1,
+  "tag": "old",
+  "commands": 301,
+  "ticket": "36551",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 2027
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1009.895333,
+   853.611667,
+   845.281792,
+   870.677583
+  ],
+  "trace": [
+   405.13424999999995,
+   519.9495,
+   494.929917,
+   520.981417
+  ],
+  "denoise": [
+   589.2368749999999,
+   318.561083,
+   335.69825,
+   334.953125
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "4b0ae4836026207d9b17b10ea45463d0c02841b907d03928e58cdd73e58f5b8f",
+   "6e18e6769890c509f0f996d78a20930d6854d02ff40d09a912f506e36e774f5a"
+  ],
+  "linear": {
+   "different": 61182,
+   "max": 0.05586957931518555,
+   "rmse": 0.0005155773833394051
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 2027,
+  "slot": 2,
+  "tag": "v4",
+  "commands": 281,
+  "ticket": "36551",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 2027
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1127.089917,
+   748.051417,
+   882.2564590000001,
+   866.9225419999999
+  ],
+  "trace": [
+   440.377,
+   388.81225,
+   538.465416,
+   529.7278749999999
+  ],
+  "denoise": [
+   671.4254579999999,
+   340.580875,
+   329.48170799999997,
+   322.907542
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+   "2e70da33521da9ed5a1605cf5cf46c39729d134c1397aed3a014c1f9e8b68dde"
+  ],
+  "linear": {
+   "different": 54451,
+   "max": 0.056761741638183594,
+   "rmse": 0.0005188314826227725
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 2027,
+  "slot": 3,
+  "tag": "old",
+  "commands": 301,
+  "ticket": "36551",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 2027
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ],
+   [
+    177165,
+    16
+   ],
+   [
+    174593,
+    32
+   ],
+   [
+    172170,
+    48
+   ],
+   [
+    167977,
+    64
+   ],
+   [
+    161821,
+    80
+   ],
+   [
+    153882,
+    96
+   ],
+   [
+    144951,
+    112
+   ],
+   [
+    136089,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   2897.5807919999997,
+   858.976042,
+   929.7198330000001,
+   985.97725
+  ],
+  "trace": [
+   2232.962833,
+   440.70108400000004,
+   543.506125,
+   506.9595
+  ],
+  "denoise": [
+   648.386125,
+   397.727792,
+   371.88300000000004,
+   464.72108299999996
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "1064f9e5b80c4cf76b5d6672838735f35f901c1d147dfd45f6376e1717137835",
+   "ac9b0aff5893db3333bc2e0c06767ac7e7fc9787b3d0dba20ca14f0e8143062f"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 365,
+  "slot": 0,
+  "tag": "old",
+  "commands": 301,
+  "ticket": "36551",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 365
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   2457.311792,
+   452.975042,
+   880.7775,
+   834.426875
+  ],
+  "trace": [
+   1826.000458,
+   280.138833,
+   553.563875,
+   471.239083
+  ],
+  "denoise": [
+   615.3321659999999,
+   155.89012499999998,
+   305.260541,
+   340.642208
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "e69b7cf6a1a6dd0591159cab0c55e9085d1fe8836b6d23a52a124c0d027c8ae0",
+   "d21e223453a48f9f5f85c8e0d856a8770e8acf0aeb60a208778019a32565ad58"
+  ],
+  "linear": {
+   "different": 47262,
+   "max": 0.05455303192138672,
+   "rmse": 0.0005042016855441034
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 365,
+  "slot": 1,
+  "tag": "v4",
+  "commands": 281,
+  "ticket": "36551",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 365
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1177.4872919999998,
+   866.333625,
+   1055.016208,
+   849.157041
+  ],
+  "trace": [
+   521.114333,
+   423.257,
+   621.2363330000001,
+   493.61525
+  ],
+  "denoise": [
+   641.161875,
+   428.53058300000004,
+   414.666625,
+   341.228042
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "1fecf0f06c77b98c33d74397a41171dad04357ebda444ed2525f9024f4be084e",
+   "175a8d7105bfe36a5570d62ff15c179a69ad58bbd1269cdd24b0385da3d9ca2a"
+  ],
+  "linear": {
+   "different": 57137,
+   "max": 0.03054213523864746,
+   "rmse": 0.00033769398578442633
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 365,
+  "slot": 2,
+  "tag": "old",
+  "commands": 301,
+  "ticket": "36551",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 365
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1059.9067499999999,
+   860.688958,
+   832.7040420000001,
+   918.14875
+  ],
+  "trace": [
+   439.737041,
+   510.360417,
+   473.86137499999995,
+   461.305917
+  ],
+  "denoise": [
+   604.511708,
+   329.40375,
+   337.536959,
+   441.131834
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "a2eebcae6fa78ef42ffccabbc709668347049186a365ec4847c8d29481b4c1cb",
+   "2cd6ffba8c3a2db00113a58819891f03766e4acfe87f8a53d27992a165c983c7"
+  ],
+  "linear": {
+   "different": 81319,
+   "max": 0.05455303192138672,
+   "rmse": 0.0005136581603437662
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 365,
+  "slot": 3,
+  "tag": "v4",
+  "commands": 281,
+  "ticket": "36551",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 365
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ],
+   [
+    176801,
+    16
+   ],
+   [
+    174497,
+    32
+   ],
+   [
+    172014,
+    48
+   ],
+   [
+    167657,
+    64
+   ],
+   [
+    161304,
+    80
+   ],
+   [
+    153667,
+    96
+   ],
+   [
+    145037,
+    112
+   ],
+   [
+    136346,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1148.591041,
+   757.9076670000001,
+   969.83075,
+   870.152166
+  ],
+  "trace": [
+   454.3065,
+   373.81125,
+   617.154458,
+   552.375167
+  ],
+  "denoise": [
+   679.0815839999999,
+   367.21854199999996,
+   334.867667,
+   303.343458
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "aa9da8c152aff7ea326d820803123b1361a243d30e4b63b160bf963c813d1cf4",
+   "a608f583598577e4e9f1d268a387441184b2c1b012af63fa80ace3e049a30c92"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 7919,
+  "slot": 0,
+  "tag": "old",
+  "commands": 301,
+  "ticket": "36551",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 7919
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1045.045459,
+   765.389833,
+   855.2158330000001,
+   839.912916
+  ],
+  "trace": [
+   405.227916,
+   391.192,
+   549.47875,
+   525.6369589999999
+  ],
+  "denoise": [
+   623.56425,
+   359.491459,
+   290.899542,
+   299.586167
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+   "e31eed6704246a9174ab270b19c5c2266629114d8a9067358d8a7214d68ea6d3"
+  ],
+  "linear": {
+   "different": 61260,
+   "max": 0.030298233032226562,
+   "rmse": 0.00033109018113464117
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 7919,
+  "slot": 1,
+  "tag": "v4",
+  "commands": 281,
+  "ticket": "36551",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 7919
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1189.224792,
+   732.371958,
+   865.1404160000001,
+   947.449833
+  ],
+  "trace": [
+   465.39225,
+   351.033084,
+   534.2012080000001,
+   541.3522079999999
+  ],
+  "denoise": [
+   708.628084,
+   366.90795799999995,
+   316.436916,
+   385.330125
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+   "e31eed6704246a9174ab270b19c5c2266629114d8a9067358d8a7214d68ea6d3"
+  ],
+  "linear": {
+   "different": 61260,
+   "max": 0.030298233032226562,
+   "rmse": 0.00033109018113464117
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 7919,
+  "slot": 2,
+  "tag": "old",
+  "commands": 301,
+  "ticket": "36551",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 7919
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1089.5044579999999,
+   704.92075,
+   889.547583,
+   834.264042
+  ],
+  "trace": [
+   403.76174999999995,
+   342.583333,
+   561.66975,
+   524.9185
+  ],
+  "denoise": [
+   670.177125,
+   340.756667,
+   304.685833,
+   294.58075
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+   "e31eed6704246a9174ab270b19c5c2266629114d8a9067358d8a7214d68ea6d3"
+  ],
+  "linear": {
+   "different": 61260,
+   "max": 0.030298233032226562,
+   "rmse": 0.00033109018113464117
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "phone",
+  "seed": 7919,
+  "slot": 3,
+  "tag": "v4",
+  "commands": 281,
+  "ticket": "36551",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.017,
+   "SEED": 7919
+  },
+  "input_sha256": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "entry": "gpu_bench",
+  "spp": 144,
+  "active": [
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ],
+   [
+    177121,
+    16
+   ],
+   [
+    174496,
+    32
+   ],
+   [
+    172033,
+    48
+   ],
+   [
+    167991,
+    64
+   ],
+   [
+    161684,
+    80
+   ],
+   [
+    153869,
+    96
+   ],
+   [
+    145098,
+    112
+   ],
+   [
+    136290,
+    128
+   ]
+  ],
+  "verified_groups": 144
+ },
+ {
+  "ms": [
+   1856.4846670000002,
+   1455.090958,
+   1539.5457079999999,
+   1519.7919579999998
+  ],
+  "trace": [
+   1197.45225,
+   1102.7462500000001,
+   1203.94425,
+   1196.249708
+  ],
+  "denoise": [
+   641.98275,
+   336.187167,
+   324.72200000000004,
+   312.60316700000004
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "7331c38167d7715814f91ae866b6242729b46f558478a800e4937bf912a3da69",
+   "2b37e44cecdd3336fc9b4e45d5610d28a0df9c03eb9c12895f9cc61e9c992eb9"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 2027,
+  "slot": 0,
+  "tag": "v4",
+  "commands": 299,
+  "ticket": "38652",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 2027
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2814.639583,
+   1323.579042,
+   1602.524916,
+   1550.318333
+  ],
+  "trace": [
+   2124.900375,
+   1021.9417500000001,
+   1300.562375,
+   1189.279625
+  ],
+  "denoise": [
+   677.849666,
+   284.90337500000004,
+   287.00829100000004,
+   350.140625
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "7331c38167d7715814f91ae866b6242729b46f558478a800e4937bf912a3da69",
+   "2b37e44cecdd3336fc9b4e45d5610d28a0df9c03eb9c12895f9cc61e9c992eb9"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 2027,
+  "slot": 1,
+  "tag": "old",
+  "commands": 221,
+  "ticket": "38652",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 2027
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2807.278291,
+   1442.194167,
+   1570.349875,
+   1627.4222499999998
+  ],
+  "trace": [
+   2125.224542,
+   1052.452583,
+   1262.3118749999999,
+   1312.126125
+  ],
+  "denoise": [
+   669.904209,
+   373.999666,
+   297.235209,
+   299.19174999999996
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "7331c38167d7715814f91ae866b6242729b46f558478a800e4937bf912a3da69",
+   "2b37e44cecdd3336fc9b4e45d5610d28a0df9c03eb9c12895f9cc61e9c992eb9"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 2027,
+  "slot": 2,
+  "tag": "v4",
+  "commands": 289,
+  "ticket": "38652",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 2027
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2926.110541,
+   1451.6016670000001,
+   1550.5267090000002,
+   1583.510125
+  ],
+  "trace": [
+   2107.51475,
+   1101.118792,
+   1240.9392500000001,
+   1271.03475
+  ],
+  "denoise": [
+   806.9019579999999,
+   339.200708,
+   298.696458,
+   295.530416
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "7331c38167d7715814f91ae866b6242729b46f558478a800e4937bf912a3da69",
+   "2b37e44cecdd3336fc9b4e45d5610d28a0df9c03eb9c12895f9cc61e9c992eb9"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 2027,
+  "slot": 3,
+  "tag": "old",
+  "commands": 221,
+  "ticket": "38652",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 2027
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ],
+   [
+    913237,
+    16
+   ],
+   [
+    861352,
+    32
+   ],
+   [
+    770011,
+    48
+   ],
+   [
+    664710,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2775.524875,
+   1528.827166,
+   1589.1094589999998,
+   1514.13475
+  ],
+  "trace": [
+   2140.506042,
+   1177.1942920000001,
+   1201.1295,
+   1144.3832499999999
+  ],
+  "denoise": [
+   623.069125,
+   340.81075,
+   373.612417,
+   352.422458
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "6265b737ccd8728fbd0e1c1c92246341d2c7fdfaa31ae3cc921d6ff882095d03",
+   "876ca6444383f73ac4875e57220c506b38225af240e6cb61bfc6f258bd03a75c"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 365,
+  "slot": 0,
+  "tag": "old",
+  "commands": 221,
+  "ticket": "38652",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 365
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2740.450875,
+   1535.123208,
+   1736.786875,
+   1522.845583
+  ],
+  "trace": [
+   2108.274375,
+   1199.43225,
+   1387.595292,
+   1183.2113749999999
+  ],
+  "denoise": [
+   618.7419170000001,
+   324.74095800000003,
+   329.557209,
+   328.771042
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "6265b737ccd8728fbd0e1c1c92246341d2c7fdfaa31ae3cc921d6ff882095d03",
+   "876ca6444383f73ac4875e57220c506b38225af240e6cb61bfc6f258bd03a75c"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 365,
+  "slot": 1,
+  "tag": "v4",
+  "commands": 289,
+  "ticket": "38652",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 365
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2811.4792500000003,
+   1408.7994589999998,
+   1691.678083,
+   1524.926333
+  ],
+  "trace": [
+   2123.0085,
+   1079.845041,
+   1368.825083,
+   1188.032166
+  ],
+  "denoise": [
+   676.867458,
+   318.100708,
+   304.1115,
+   320.521416
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "6265b737ccd8728fbd0e1c1c92246341d2c7fdfaa31ae3cc921d6ff882095d03",
+   "876ca6444383f73ac4875e57220c506b38225af240e6cb61bfc6f258bd03a75c"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 365,
+  "slot": 2,
+  "tag": "old",
+  "commands": 221,
+  "ticket": "38652",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 365
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2863.2305,
+   1379.9651669999998,
+   1531.339375,
+   1505.11075
+  ],
+  "trace": [
+   2148.941292,
+   1007.5114590000001,
+   1217.407958,
+   1176.907041
+  ],
+  "denoise": [
+   700.466166,
+   356.102125,
+   303.072375,
+   317.4055
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "6265b737ccd8728fbd0e1c1c92246341d2c7fdfaa31ae3cc921d6ff882095d03",
+   "876ca6444383f73ac4875e57220c506b38225af240e6cb61bfc6f258bd03a75c"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 365,
+  "slot": 3,
+  "tag": "v4",
+  "commands": 277,
+  "ticket": "38652",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 365
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ],
+   [
+    913362,
+    16
+   ],
+   [
+    860289,
+    32
+   ],
+   [
+    769497,
+    48
+   ],
+   [
+    664728,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   1697.2915,
+   1275.746834,
+   1549.469875,
+   1531.2156670000002
+  ],
+  "trace": [
+   1105.777584,
+   977.708,
+   1175.182417,
+   1194.283333
+  ],
+  "denoise": [
+   579.119917,
+   281.838667,
+   358.973875,
+   322.382458
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "d9bb9807fbbda00504b89198c6b56208a3d353eee4cdaa3d9b3e9cc085f77693",
+   "e2eb14c7abcff688db5a4ac3602330730f31a7d4537606d68f725c0fcdc98eb7"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 7919,
+  "slot": 0,
+  "tag": "old",
+  "commands": 221,
+  "ticket": "38652",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 7919
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2879.02475,
+   1396.5327089999998,
+   1577.9522909999998,
+   1552.642834
+  ],
+  "trace": [
+   2133.480833,
+   1089.5805,
+   1249.104042,
+   1229.244
+  ],
+  "denoise": [
+   733.3910420000001,
+   295.98929200000003,
+   318.02808300000004,
+   312.51075000000003
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "d9bb9807fbbda00504b89198c6b56208a3d353eee4cdaa3d9b3e9cc085f77693",
+   "e2eb14c7abcff688db5a4ac3602330730f31a7d4537606d68f725c0fcdc98eb7"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 7919,
+  "slot": 1,
+  "tag": "v4",
+  "commands": 284,
+  "ticket": "38652",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 7919
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2803.912416,
+   1318.97625,
+   1564.9777080000001,
+   1513.7648339999998
+  ],
+  "trace": [
+   2139.5284580000002,
+   1019.0990840000001,
+   1266.755416,
+   1191.110541
+  ],
+  "denoise": [
+   652.363625,
+   289.01075,
+   281.528958,
+   307.736833
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "d9bb9807fbbda00504b89198c6b56208a3d353eee4cdaa3d9b3e9cc085f77693",
+   "e2eb14c7abcff688db5a4ac3602330730f31a7d4537606d68f725c0fcdc98eb7"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 7919,
+  "slot": 2,
+  "tag": "old",
+  "commands": 221,
+  "ticket": "38652",
+  "exe": "4667a93c0096cd152de9b7b714a1a65826f718a91a31d5da8f44b9acc71733ae",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 7919
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   2915.657584,
+   1329.936709,
+   1636.974209,
+   1510.7653750000002
+  ],
+  "trace": [
+   2140.136125,
+   1036.464584,
+   1291.699458,
+   1193.2635839999998
+  ],
+  "denoise": [
+   763.739792,
+   282.15470799999997,
+   328.290583,
+   299.510875
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "d9bb9807fbbda00504b89198c6b56208a3d353eee4cdaa3d9b3e9cc085f77693",
+   "e2eb14c7abcff688db5a4ac3602330730f31a7d4537606d68f725c0fcdc98eb7"
+  ],
+  "linear": {
+   "different": 0,
+   "max": 0.0,
+   "rmse": 0.0
+  },
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "speaker",
+  "seed": 7919,
+  "slot": 3,
+  "tag": "v4",
+  "commands": 280,
+  "ticket": "38652",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.03,
+   "SEED": 7919
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 80,
+  "active": [
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ],
+   [
+    913259,
+    16
+   ],
+   [
+    860766,
+    32
+   ],
+   [
+    769580,
+    48
+   ],
+   [
+    663668,
+    64
+   ]
+  ],
+  "verified_groups": 80
+ },
+ {
+  "ms": [
+   3869.8385000000003,
+   1860.8799999999999,
+   2038.903333
+  ],
+  "trace": [
+   1943.483917,
+   1095.542375,
+   1351.399375
+  ],
+  "denoise": [
+   1014.0025420000001,
+   742.466458,
+   659.5466250000001
+  ],
+  "device": "metal",
+  "sha": [
+   "b9ecfea9d4d9f2e83d82721b103f3fb1982b21bea7a37ec9b07a382794c8c37e",
+   "c8caacdbc8941b6651347f1ae717f77ab660e69d9c6fb4148bed0cc0c5b6588d"
+  ],
+  "size": [
+   1920,
+   1080
+  ],
+  "scene": "classroom",
+  "seed": 17431,
+  "slot": 0,
+  "tag": "v4",
+  "commands": 335,
+  "ticket": "39138",
+  "exe": "98e6d583d4add867ad5d9776acc9eeac6ab258509f5575dafe249fd46c50e6f5",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_MATERIAL_NODES": 1,
+   "NB_PACK_IMAGES": 1,
+   "NB_LARGE_ATLAS": 1,
+   "NB_CLAMP_INDIRECT": 1,
+   "NB_ADAPTIVE": 0,
+   "NB_FILTER_GLOSSY": 1,
+   "NB_BENCH_MEASURE_LAUNCH": 1
+  },
+  "input_sha256": "2af9160d1fde13f8d333bb20c1496dba766f440b7f78c9602b2855a8697f3fad",
+  "entry": "production",
+  "spp": 12,
+  "verified_groups": 12
+ },
+ {
+  "ms": [
+   4762.58925,
+   1103.795584,
+   1523.371459
+  ],
+  "trace": [
+   2028.323292,
+   876.492667,
+   962.416584
+  ],
+  "denoise": [
+   610.284083,
+   210.585625,
+   548.9105410000001
+  ],
+  "device": "metal",
+  "sha": [
+   "9b3d26822401f30b9e6ddd9cb8b52ee8292dda53f10bfb4828c3e038ba9377a6",
+   "6e6fcb873ffcdb77f54f2d07b38d2f1e05683f5e5b22af6cedb755322ab85842"
+  ],
+  "size": [
+   1080,
+   1080
+  ],
+  "scene": "monster",
+  "seed": 17431,
+  "slot": 0,
+  "tag": "v4",
+  "commands": 275,
+  "ticket": "39138",
+  "exe": "98e6d583d4add867ad5d9776acc9eeac6ab258509f5575dafe249fd46c50e6f5",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_MATERIAL_NODES": 1,
+   "NB_PACK_IMAGES": 1,
+   "NB_LARGE_ATLAS": 1,
+   "NB_CLAMP_INDIRECT": 1,
+   "NB_ADAPTIVE": 0,
+   "NB_FILTER_GLOSSY": 1,
+   "NB_BENCH_MEASURE_LAUNCH": 1
+  },
+  "input_sha256": "4dfe797240429dd3cae461ae266db05fe02b57e99213f77bfc036b78c462c160",
+  "entry": "production",
+  "spp": 12,
+  "verified_groups": 36
+ },
+ {
+  "ms": [
+   643.971416,
+   36.393625
+  ],
+  "sha": [
+   "73496725fb5462340b57e38de367b21df83fd84fd0941bdca7349dbac5ad64f9",
+   "d2b5c492cbce6240cfdc5f6f678ef9527c8e5ea11565ff697715ec8aaeb52a93"
+  ],
+  "size": [
+   256,
+   144
+  ],
+  "scene": "small",
+  "seed": 17431,
+  "slot": 0,
+  "tag": "old",
+  "commands": 28,
+  "ticket": "36998",
+  "exe": "58c52f5a6b1eca20d021835a7bcaf79e399d8d59b7f969dfec6a1d5392be333f",
+  "arm": "old",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_MATERIAL_NODES": 1,
+   "NB_PACK_IMAGES": 1,
+   "NB_LARGE_ATLAS": 1,
+   "NB_CLAMP_INDIRECT": 1,
+   "NB_LIVE_FILM": "1",
+   "NB_INSTANCED_GUIDES": "1",
+   "NB_INSTANCED_AO": "0",
+   "INTEGRATED_FOOTPRINT": "1"
+  },
+  "input_sha256": "ac5da69baaeb7db57d738b0368b80f62df5c49f4b721e2c0f50905cdcf55dec5",
+  "entry": "instanced",
+  "denoiser": "metal_oidn",
+  "film_ao": false,
+  "noisy_guides": false,
+  "denoise_guides": true,
+  "spp": 12,
+  "sample_group": 4,
+  "device": "Apple M4 Max",
+  "material_queries": false,
+  "scattering": false,
+  "denoise_ao": false,
+  "effective_controls": [
+   [
+    3.0,
+    4.0,
+    4.0,
+    12.0
+   ],
+   [
+    12.0,
+    0.0,
+    1.0,
+    1.5
+   ],
+   [
+    0.0,
+    10.0,
+    1.0,
+    1.0
+   ]
+  ],
+  "query": true,
+  "ribbon": false,
+  "camera_passes": null,
+  "stages": 1,
+  "wave_bands": 1,
+  "denoise_ms": [
+   598.9723329999999,
+   13.488625
+  ],
+  "trace_ms": [
+   22.5066666607745,
+   20.0129582954105
+  ],
+  "trace_film_ms": [
+   44.758958,
+   22.741208
+  ],
+  "verified_groups": 12
+ },
+ {
+  "ms": [
+   609.5102499999999,
+   60.242625
+  ],
+  "sha": [
+   "73496725fb5462340b57e38de367b21df83fd84fd0941bdca7349dbac5ad64f9",
+   "d2b5c492cbce6240cfdc5f6f678ef9527c8e5ea11565ff697715ec8aaeb52a93"
+  ],
+  "size": [
+   256,
+   144
+  ],
+  "scene": "small",
+  "seed": 17431,
+  "slot": 1,
+  "tag": "v4",
+  "commands": 181,
+  "ticket": "36998",
+  "exe": "01f8b1aacefcabedaa5647652400c26b5cb8cb7da7ad7f84733ced2699d176f7",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_MATERIAL_NODES": 1,
+   "NB_PACK_IMAGES": 1,
+   "NB_LARGE_ATLAS": 1,
+   "NB_CLAMP_INDIRECT": 1,
+   "NB_LIVE_FILM": "1",
+   "NB_INSTANCED_GUIDES": "1",
+   "NB_INSTANCED_AO": "0",
+   "INTEGRATED_FOOTPRINT": "1"
+  },
+  "input_sha256": "ac5da69baaeb7db57d738b0368b80f62df5c49f4b721e2c0f50905cdcf55dec5",
+  "entry": "instanced",
+  "denoiser": "metal_oidn",
+  "film_ao": false,
+  "noisy_guides": false,
+  "denoise_guides": true,
+  "spp": 12,
+  "sample_group": 4,
+  "device": "Apple M4 Max",
+  "material_queries": false,
+  "scattering": false,
+  "denoise_ao": false,
+  "effective_controls": [
+   [
+    3.0,
+    4.0,
+    4.0,
+    12.0
+   ],
+   [
+    12.0,
+    0.0,
+    1.0,
+    1.5
+   ],
+   [
+    0.0,
+    10.0,
+    1.0,
+    1.0
+   ]
+  ],
+  "query": true,
+  "ribbon": false,
+  "camera_passes": null,
+  "stages": 1,
+  "wave_bands": 1,
+  "denoise_ms": [
+   534.654167,
+   10.916708
+  ],
+  "trace_ms": [
+   30.81387502606958,
+   28.054708294803277
+  ],
+  "trace_film_ms": [
+   74.621709,
+   49.160125
+  ],
+  "verified_groups": 12
+ },
+ {
+  "ms": [
+   689.3043329999999,
+   64.274958
+  ],
+  "sha": [
+   "73496725fb5462340b57e38de367b21df83fd84fd0941bdca7349dbac5ad64f9",
+   "d2b5c492cbce6240cfdc5f6f678ef9527c8e5ea11565ff697715ec8aaeb52a93"
+  ],
+  "size": [
+   256,
+   144
+  ],
+  "scene": "small",
+  "seed": 17431,
+  "slot": 0,
+  "tag": "v6",
+  "commands": 182,
+  "ticket": "53040",
+  "exe": "aeaf8a4226a6039eaa07269262928ae5e9e4b994fd51e3f2c9f24123f52a35f0",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": "1",
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_MATERIAL_NODES": 1,
+   "NB_PACK_IMAGES": 1,
+   "NB_LARGE_ATLAS": 1,
+   "NB_CLAMP_INDIRECT": 1,
+   "NB_LIVE_FILM": "1",
+   "NB_INSTANCED_GUIDES": "1",
+   "NB_INSTANCED_AO": "0",
+   "INTEGRATED_FOOTPRINT": "1"
+  },
+  "input_sha256": "ac5da69baaeb7db57d738b0368b80f62df5c49f4b721e2c0f50905cdcf55dec5",
+  "entry": "instanced",
+  "denoiser": "metal_oidn",
+  "film_ao": false,
+  "noisy_guides": false,
+  "denoise_guides": true,
+  "spp": 12,
+  "sample_group": 4,
+  "device": "Apple M4 Max",
+  "material_queries": false,
+  "scattering": false,
+  "denoise_ao": false,
+  "effective_controls": [
+   [
+    3.0,
+    4.0,
+    4.0,
+    12.0
+   ],
+   [
+    12.0,
+    0.0,
+    1.0,
+    1.5
+   ],
+   [
+    0.0,
+    10.0,
+    1.0,
+    1.0
+   ]
+  ],
+  "query": true,
+  "ribbon": false,
+  "camera_passes": null,
+  "stages": 1,
+  "wave_bands": 1,
+  "denoise_ms": [
+   607.25,
+   10.999666999999999
+  ],
+  "trace_ms": [
+   39.82745829853229,
+   31.784541613887995
+  ],
+  "trace_film_ms": [
+   81.806,
+   53.109583
+  ],
+  "verified_groups": 12
+ },
+ {
+  "ms": [
+   671.096375,
+   67.951542
+  ],
+  "sha": [
+   "73496725fb5462340b57e38de367b21df83fd84fd0941bdca7349dbac5ad64f9",
+   "d2b5c492cbce6240cfdc5f6f678ef9527c8e5ea11565ff697715ec8aaeb52a93"
+  ],
+  "size": [
+   256,
+   144
+  ],
+  "scene": "small",
+  "seed": 17431,
+  "slot": 0,
+  "tag": "v7",
+  "commands": 182,
+  "ticket": "59564",
+  "exe": "3099cdce6385db6862279cab0625dde00f020bc5d2eee5841d2c77c88c3f232d",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": "1",
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_MATERIAL_NODES": 1,
+   "NB_PACK_IMAGES": 1,
+   "NB_LARGE_ATLAS": 1,
+   "NB_CLAMP_INDIRECT": 1,
+   "NB_LIVE_FILM": "1",
+   "NB_INSTANCED_GUIDES": "1",
+   "NB_INSTANCED_AO": "0",
+   "INTEGRATED_FOOTPRINT": "1"
+  },
+  "input_sha256": "ac5da69baaeb7db57d738b0368b80f62df5c49f4b721e2c0f50905cdcf55dec5",
+  "entry": "instanced",
+  "denoiser": "metal_oidn",
+  "film_ao": false,
+  "noisy_guides": false,
+  "denoise_guides": true,
+  "depth_alpha_threshold": null,
+  "spp": 12,
+  "sample_group": 4,
+  "device": "Apple M4 Max",
+  "material_queries": false,
+  "scattering": false,
+  "denoise_ao": false,
+  "effective_controls": [
+   [
+    3.0,
+    4.0,
+    4.0,
+    12.0
+   ],
+   [
+    12.0,
+    0.0,
+    1.0,
+    1.5
+   ],
+   [
+    0.0,
+    10.0,
+    1.0,
+    1.0
+   ]
+  ],
+  "query": true,
+  "ribbon": false,
+  "camera_passes": null,
+  "stages": 1,
+  "wave_bands": 1,
+  "denoise_ms": [
+   592.854042,
+   10.937333
+  ],
+  "trace_ms": [
+   34.31379175162874,
+   33.146666624816135
+  ],
+  "trace_film_ms": [
+   77.97883399999999,
+   56.848417
+  ],
+  "verified_groups": 12
+ },
+ {
+  "ms": [
+   4792.237208,
+   2641.776417,
+   2894.998291
+  ],
+  "trace": [
+   4118.127792,
+   2374.1899160000003,
+   2598.22475
+  ],
+  "denoise": [
+   657.7089579999999,
+   252.331125,
+   272.178084
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "785a7e4e7fe1b9533d0b3ed63add5cd281774d8340a7becd2dbef5173d66fe2f",
+   "97dd2cf0a8013989f4d97eebe71e8e44756b84f0f1812c3f5798820931c726a4"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "perfume",
+  "seed": 365,
+  "slot": 0,
+  "tag": "v4",
+  "commands": 1474,
+  "ticket": "49602",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 1,
+   "NB_ADAPTIVE": 0.003,
+   "SEED": 365
+  },
+  "input_sha256": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+  "entry": "gpu_bench",
+  "spp": 320,
+  "active": [
+   [
+    301815,
+    16
+   ],
+   [
+    276453,
+    32
+   ],
+   [
+    258556,
+    48
+   ],
+   [
+    245365,
+    64
+   ],
+   [
+    234829,
+    80
+   ],
+   [
+    226416,
+    96
+   ],
+   [
+    219183,
+    112
+   ],
+   [
+    213103,
+    128
+   ],
+   [
+    207766,
+    144
+   ],
+   [
+    203141,
+    160
+   ],
+   [
+    199338,
+    176
+   ],
+   [
+    195598,
+    192
+   ],
+   [
+    191918,
+    208
+   ],
+   [
+    188874,
+    224
+   ],
+   [
+    186032,
+    240
+   ],
+   [
+    183631,
+    256
+   ],
+   [
+    181546,
+    272
+   ],
+   [
+    179174,
+    288
+   ],
+   [
+    177230,
+    304
+   ],
+   [
+    301815,
+    16
+   ],
+   [
+    276453,
+    32
+   ],
+   [
+    258556,
+    48
+   ],
+   [
+    245365,
+    64
+   ],
+   [
+    234829,
+    80
+   ],
+   [
+    226416,
+    96
+   ],
+   [
+    219183,
+    112
+   ],
+   [
+    213103,
+    128
+   ],
+   [
+    207766,
+    144
+   ],
+   [
+    203141,
+    160
+   ],
+   [
+    199338,
+    176
+   ],
+   [
+    195598,
+    192
+   ],
+   [
+    191918,
+    208
+   ],
+   [
+    188874,
+    224
+   ],
+   [
+    186032,
+    240
+   ],
+   [
+    183631,
+    256
+   ],
+   [
+    181546,
+    272
+   ],
+   [
+    179174,
+    288
+   ],
+   [
+    177230,
+    304
+   ],
+   [
+    301815,
+    16
+   ],
+   [
+    276453,
+    32
+   ],
+   [
+    258556,
+    48
+   ],
+   [
+    245365,
+    64
+   ],
+   [
+    234829,
+    80
+   ],
+   [
+    226416,
+    96
+   ],
+   [
+    219183,
+    112
+   ],
+   [
+    213103,
+    128
+   ],
+   [
+    207766,
+    144
+   ],
+   [
+    203141,
+    160
+   ],
+   [
+    199338,
+    176
+   ],
+   [
+    195598,
+    192
+   ],
+   [
+    191918,
+    208
+   ],
+   [
+    188874,
+    224
+   ],
+   [
+    186032,
+    240
+   ],
+   [
+    183631,
+    256
+   ],
+   [
+    181546,
+    272
+   ],
+   [
+    179174,
+    288
+   ],
+   [
+    177230,
+    304
+   ]
+  ],
+  "verified_groups": 240
+ },
+ {
+  "ms": [
+   8846.640166000001,
+   6238.965417,
+   5798.412666
+  ],
+  "trace": [
+   8159.248833,
+   6041.882833,
+   5455.331541
+  ],
+  "denoise": [
+   674.3689579999999,
+   180.783084,
+   265.885625
+  ],
+  "device": "metal",
+  "denoiser": "oidn-quality-metal",
+  "sha": [
+   "6826ed3bfadfebe7d939fe3bf732b22f90a8f3a1ce1ad2c5a365961e1602c7fa",
+   "c48b5b291a0b0a88c90e5f353889f3eb6b0a073103dae950725916782319e3d4"
+  ],
+  "size": [
+   1280,
+   720
+  ],
+  "scene": "s48",
+  "seed": 365,
+  "slot": 0,
+  "tag": "v4",
+  "commands": 3469,
+  "ticket": "52575",
+  "exe": "0364d26b1e63da9e68059cc695f21df2b1db5e26ac474dbf08024f8ec992cfac",
+  "arm": "new",
+  "env": {
+   "NB_RENDER_CORE": 0,
+   "NB_CORE_TRACE": 0,
+   "NB_DENOISER": "quality",
+   "NB_OIDN_DEVICE": "metal",
+   "NB_PHYSICS_REFERENCE": 0,
+   "NB_DEBUG": 1,
+   "RAYON_NUM_THREADS": 5,
+   "NB_OIDN_PREFILTER": "accurate",
+   "NB_STILL_EXACT_GUIDES": 0,
+   "HB_STILL_EXACT_GUIDES": 0,
+   "NB_OIDN_DEBUG": 1,
+   "NB_BENCH_STOP_ON_RESET": 1,
+   "NB_DEVICE": "gpu",
+   "BENCH_REQUIRE_GPU": 1,
+   "BENCH_DEVICE": "gpu",
+   "DENOISE": 1,
+   "NB_BENCH_LINEAR": 1,
+   "NB_WAVEFRONT": 1,
+   "NB_CORE_DIFFUSE": 0,
+   "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+   "NB_ADAPTIVE_MIN": 32,
+   "NB_ADAPTIVE": 0.12,
+   "SEED": 365,
+   "NB_STILL_EMITTER_COVERAGE": 1
+  },
+  "input_sha256": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "entry": "gpu_bench",
+  "spp": 192,
+  "active": [
+   [
+    4394,
+    48
+   ],
+   [
+    3072,
+    64
+   ],
+   [
+    2889,
+    80
+   ],
+   [
+    2832,
+    96
+   ],
+   [
+    2823,
+    112
+   ],
+   [
+    2820,
+    128
+   ],
+   [
+    2820,
+    144
+   ],
+   [
+    2820,
+    160
+   ],
+   [
+    2820,
+    176
+   ],
+   [
+    4394,
+    48
+   ],
+   [
+    3072,
+    64
+   ],
+   [
+    2889,
+    80
+   ],
+   [
+    2832,
+    96
+   ],
+   [
+    2823,
+    112
+   ],
+   [
+    2820,
+    128
+   ],
+   [
+    2820,
+    144
+   ],
+   [
+    2820,
+    160
+   ],
+   [
+    2820,
+    176
+   ],
+   [
+    4394,
+    48
+   ],
+   [
+    3072,
+    64
+   ],
+   [
+    2889,
+    80
+   ],
+   [
+    2832,
+    96
+   ],
+   [
+    2823,
+    112
+   ],
+   [
+    2820,
+    128
+   ],
+   [
+    2820,
+    144
+   ],
+   [
+    2820,
+    160
+   ],
+   [
+    2820,
+    176
+   ]
+  ],
+  "verified_groups": 144
+ }
+]

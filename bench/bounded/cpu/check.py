@@ -18,6 +18,9 @@ def main():
     count = 0
     keys = ['stages', 'steps', 'last_step', 'depth', 'transparent', 'shadow', 'queries',
             'rays', 'nodes', 'max_nodes', 'max_instances', 'stack', 'repeats', 'self', 'main', 'ao']
+    with gzip.open(ROOT/'scan-cpu.csv.gz', 'rb') as stream:
+        if hashlib.sha256(stream.read()).hexdigest() != info['guarded_sha256']:
+            raise ValueError('changed replay file')
     with gzip.open(ROOT/'scan-cpu.csv.gz', 'rt') as stream:
         reader = csv.DictReader(stream)
         for i, row in enumerate(reader):
@@ -52,7 +55,8 @@ def main():
         if offsets[-1] > count or offsets[-1] != totals['stages'] - count - sum(bins[1-j].values()):
             raise ValueError('queue overflow')
         print(f'stage {j+1} continuations {offsets[-1]}')
-    print('paths', count, 'intersections', totals['rays'])
+    print('paths', count, 'intersections', totals['rays'], 'AO', totals['ao'],
+          'explicit queries', totals['queries'], 'near-zero', totals['self'])
     for k in keys:
         print(k, *peaks[k])
 

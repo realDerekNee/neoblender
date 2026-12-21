@@ -1,0 +1,7 @@
+MacBook, blocks4/c/A00, trace commands only
+nb: commands n=4 p50=252.0992 p99=252.0992 max=279.3029 span=279.3029 ms
+hb: gpu kernel   1002.75 ms (4 command buffers, 3 spp each)
+nb: commands n=4 p50=466.7798 p99=466.7798 max=478.1878 span=478.1878 ms
+hb: gpu kernel   1673.02 ms (4 command buffers, 3 spp each)
+nb: commands n=4 p50=249.3986 p99=249.3986 max=279.5645 span=279.5645 ms
+hb: gpu kernel    998.47 ms (4 command buffers, 3 spp each)

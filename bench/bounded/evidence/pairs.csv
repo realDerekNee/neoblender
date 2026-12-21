@@ -1,0 +1,9 @@
+scene,ticket,seed,order,control,warm_per_arm,control_ms,new_ms,change_pct,no_slowdown
+phone,36551,2027,new/old/new/old,old,6,863.703562,839.191229,-2.838,True
+phone,36551,365,old/new/old/new,old,6,898.026729,847.557916,-5.62,True
+phone,36551,7919,old/new/old/new,old,6,867.646291,837.088479,-3.5219,True
+speaker,38652,2027,new/old/new/old,old,6,1550.422521,1529.668833,-1.3386,True
+speaker,38652,365,old/new/old/new,old,6,1526.87675,1527.092479,0.0141,False
+speaker,38652,7919,old/new/old/new,old,6,1522.490251,1531.704105,0.6052,False
+phone,pooled,all,,old,18,866.628084,837.169895,-3.3992,True
+speaker,pooled,all,,old,18,1530.021417,1527.092479,-0.1914,True
