@@ -74,7 +74,7 @@ from export_cache import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "first_frame"))
 from bulk_mesh import Batch
-from render_tangent import mikk_on_render_triangles, submit
+from render_tangent import mikk_on_render_triangles, spherical_tangents, submit
 from strand_cache import StrandWriter, checked_paths, checked_roots, copy_paths
 
 base = Path(req["base"]) if req.get("base") else None
@@ -448,7 +448,8 @@ def mesh_object(o, mesh):
             # The original record may also be used with a different material override.
             record = (p, *record[1:])
     ids = []
-    for mat, loops in groups:
+    sphere_tangents = None
+    for group_index, (mat, loops) in enumerate(groups):
         m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
         rest = from_rest(getattr(o, "original", None), mesh, graph)
@@ -484,6 +485,14 @@ def mesh_object(o, mesh):
             values[:, :3] = v[cn[idx], None]
         elif attr:
             values = channel(mesh, "attr", attr, cn, idx)
+        elif "MikkTSpace" in graph["needs"] and not graph["uv_name"] and not uv:
+            # The default tangent still exists on a mesh without a UV map.
+            # Cycles uses spherical coordinates solely for MikkTSpace. Keep
+            # texture coordinates unchanged and share the frame across slots.
+            if sphere_tangents is None:
+                sphere_tangents = spherical_tangents(p, cn, normals, groups)
+            values = sphere_tangents[group_index]
+            m["node_instance"][10][3] = 1.0
         elif "MikkTSpace" in graph["needs"] and uv:
             index = len(materials) - 1
             m["node_attr"] = index
