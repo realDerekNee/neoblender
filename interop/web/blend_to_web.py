@@ -2403,7 +2403,8 @@ if w is not None and w.use_nodes:
             world["strength"] = float(n.inputs["Strength"].default_value)
             if n.inputs["Color"].links:
                 world["linked"] = True
-        if n.bl_idname == "ShaderNodeTexEnvironment" and n.image:
+        # (the Barcelona Pavilion's evening is a photo in a plain Image Texture)
+        if n.bl_idname in ("ShaderNodeTexEnvironment", "ShaderNodeTexImage") and n.image:
             world["hdri"] = n.image
         if n.bl_idname == "ShaderNodeMapping":
             try:
