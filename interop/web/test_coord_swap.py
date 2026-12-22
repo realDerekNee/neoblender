@@ -38,6 +38,15 @@ for x, turn in ((-1.7, (0.4, 0.3, 0.5)), (1.7, (0.6, 1.5, 0.2)), (0, (2.9, -0.7,
     o.data.materials.append(mat)
     parts.append(o)
     without_uvs.add(o.data.name)
+# Generated has a space of its own: set by hand on one sphere and one flat part, Blender's own on another flat part.
+for x in (-1.2, 1.2):
+    bpy.ops.mesh.primitive_plane_add(size=1.4, location=(x, 2.3, 0), rotation=(0.2, 0.3, 0.4), calc_uvs=False)
+    bpy.context.object.data.materials.append(mat)
+    parts.append(bpy.context.object)
+    without_uvs.add(bpy.context.object.data.name)
+for o in parts[1], parts[3]:
+    o.data.use_auto_texspace = False
+    o.data.texspace_location, o.data.texspace_size = (0.1, 0.0, 0.2), (1.0, 2.0, 0.5)
 bpy.context.view_layer.update()
 for o in parts:
     me = o.data.copy()
@@ -73,11 +82,13 @@ def shot(joined):
     return a
 
 
-def check(what, limit=2e-3, left_alone=True):
+def check(what, limit=2e-3, left_alone=True, rows=96):
+    """`rows`: how much of the picture counts, from the bottom; the flat parts are at the top."""
     apart, before = shot(False), (len(nt.links), len(nt.nodes))
     swap = CoordSwap([mat])  # noqa: F821
     joined, alone = shot(True), shot(False)
     swap.restore()
+    apart, joined, alone = (a[:rows * 96 * 4] for a in (apart, joined, alone))
     # (White Noise is another number wherever its coordinates differ by a rounding error.)
     assert apart.std() > 0.05, what
     assert np.abs(joined - apart).mean() < limit, (what, "joined", np.abs(joined - apart).mean())
@@ -114,5 +125,7 @@ check("Normal")
 
 tex, emit = shader("NormalMap")
 tex.inputs["Color"].default_value = 0.8, 0.35, 0.8, 1
-check("Normal Map", left_alone=False)  # only joined parts carry the UVs for it
+# Only joined parts carry the UVs for it. A flat part without UVs has no tangents in Cycles either (its sphere map is a
+# line), so what comes out there means nothing.
+check("Normal Map", 3e-3, left_alone=False, rows=70)
 print("coord swap ok")

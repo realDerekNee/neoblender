@@ -964,9 +964,11 @@ def part_coords(me, part=None):
     co = np.empty(n * 3, dtype=np.float32)
     me.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3)
-    lo, hi = co.min(axis=0), co.max(axis=0)
+    # Generated spans the mesh's texture space, not always its bounds: it can be set by hand (Monster Under the Bed's
+    # wall: 1 m, on a wall 7 m wide), and a flat mesh has one unit of it across.
+    loc, size = np.array(me.texspace_location), np.array(me.texspace_size)
     axes = np.array(part.matrix_world.to_3x3() if part else np.eye(3), dtype=np.float64)
-    values = {"nb_obj": co, "nb_gen": (co - lo) / np.maximum(hi - lo, 1e-6)}
+    values = {"nb_obj": co, "nb_gen": (co - loc) / (2 * size) + 0.5}
     if own_normals:
         values |= {name: np.broadcast_to(axes[:, k], (n, 3)) for k, name in enumerate(box_projection.AXES)}
     for name, v in values.items():
