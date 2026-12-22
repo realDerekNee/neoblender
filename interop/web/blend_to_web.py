@@ -1763,6 +1763,9 @@ kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_apply=Tr
           export_normals=True, export_materials="EXPORT", export_cameras=False, export_lights=False,
           export_yup=True, export_animations=bool(ANIM and animated), export_image_format="WEBP",
           export_image_quality=88,
+          # Materials are factors, images or baked maps by now; pack.py would keep the colours, and viewers multiply
+          # by them.
+          export_vertex_color="NONE", export_all_vertex_colors=False,
           # Pages: each object carries its atlas page (`nb_page`) for the viewer's lightmap.
           export_extras=len(pages) > 1)
 if ANIM and animated:
