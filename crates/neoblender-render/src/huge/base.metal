@@ -862,9 +862,6 @@ struct Closure {
 #ifdef NB_INSTANCED
     // Diffusion replaces the surface closures, but the outgoing ray still
     // crosses the dielectric interface. Retain its roughness and relative IOR.
-    // A single dielectric sitting on a diffuse substrate. This cover must
-    // see the same angular loss at an ordinary hit and a projected exit.
-    bool diffuse_cover = false;
     float3 bssrdf_exit = float3(0);
 #endif
 #endif
@@ -1554,23 +1551,9 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     }
 #endif
     if (l.kind == K_GLASS && !(c.caustics & (trans ? 2u : 1u))) return float4(0);
-    if (c.directional) {
-#ifdef NB_INSTANCED
-        if (c.diffuse_cover) {
-            if (l.kind == K_DIFFUSE) r.xyz *= exit_layer(c, l.kind, wo);
-            if (l.kind == K_SPEC && !trans && l.alpha > 1.e-4f && dot(l.n, wo) > 0.f) {
-                // Multiple reflection replaces the incident gain here. It
-                // contributes to the value, never to the proposal PDF.
-                float2 loss = max(1.f - tab_e(c.tab, l.alpha, max(0.f, dot(l.n, wi))), float2(0));
-                float mu = dot(l.n, wo);
-                float missing = max(0.f, 1.f - tab_e(c.tab, l.alpha, mu).x);
-                float energy = loss.x * missing * mu * INV_PI_F / max(loss.y, 1.e-8f);
-                r.xyz += l.weight * multi_tint(float3(fresnel_dielectric_fss(l.eta)), loss.y) * energy;
-            }
-        }
-#endif
-        return r;
-    }
+    // Directional closures already include the incident-angle GGX
+    // compensation and the attenuation of the layers below it.
+    if (c.directional) return r;
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = cosine_mixture(l.kind, loss.x);
     r.w *= 1.f - p;
