@@ -22,6 +22,7 @@ for animated objects. Run with --disable-autoexec: scripts embedded in a downloa
 import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bake_checks import Passes, emitting_ids  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
@@ -730,7 +731,7 @@ def set_targets(img, objs):
     return added
 
 
-def bake(kind, img, objs, samples, pass_filter=None, normal_space="TANGENT"):
+def bake(kind, img, objs, samples, pass_filter=None, normal_space="TANGENT", margin=MARGIN):
     sc.cycles.samples = samples
     sc.cycles.use_denoising = False
     set_targets(img, objs)
@@ -738,7 +739,7 @@ def bake(kind, img, objs, samples, pass_filter=None, normal_space="TANGENT"):
     for o in objs:
         o.select_set(True)
     vl.objects.active = objs[0]
-    kw = dict(type=kind, margin=MARGIN, margin_type="EXTEND", use_clear=True, target="IMAGE_TEXTURES",
+    kw = dict(type=kind, margin=margin, margin_type="EXTEND", use_clear=True, target="IMAGE_TEXTURES",
               uv_layer="nb_atlas")
     if pass_filter is not None:
         kw["pass_filter"] = pass_filter
@@ -1162,26 +1163,41 @@ def bake_lightmap(proxy, tag, with_color):
     if BAKE_DEVICE:
         sc.cycles.device = BAKE_DEVICE
     unkey("cycles.seed")  # Classroom keys it: all 11 passes had the same noise, and the average kept it
-    acc, covered = {"irr": None, "full": None}, None
-    jobs = [("irr", {"DIRECT", "INDIRECT"})] + ([("full", {"COLOR", "DIRECT", "INDIRECT"})] if with_color else [])
+    jobs = {"irr": {"DIRECT", "INDIRECT"}}
+    if with_color:
+        jobs["full"] = {"COLOR", "DIRECT", "INDIRECT"}
+    sums, covered = {k: Passes() for k in jobs}, np.zeros((ATLAS, ATLAS), dtype=bool)
+
+    def one(key, i, attempts):
+        for attempt in attempts:
+            sc.cycles.seed = LM_SEED + i
+            # a fresh image every pass: re-baking into the same one sometimes reads back cleared
+            img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
+            bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), jobs[key])
+            part = pixels(img)
+            covered[part[..., 3] > 0] = True
+            part = part[..., :3].copy()
+            bpy.data.images.remove(img)
+            if part.max() > 0:
+                break
+            # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
+            device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
+            note(f"empty lightmap pass, baking it again on the {device}")
+            sc.cycles.device = device
+        sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
+        return part
+
     for i in range(passes):
-        sc.cycles.seed = LM_SEED + i
-        for key, flt in jobs:
-            for attempt in range(3):
-                # a fresh image every pass: re-baking into the same one sometimes reads back cleared
-                img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
-                bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), flt)
-                part = pixels(img)
-                covered, part = part[..., 3] > 0, part[..., :3].copy()
-                bpy.data.images.remove(img)
-                if part.max() > 0:
-                    break
-                # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
-                device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
-                note(f"empty lightmap pass, baking it again on the {device}")
-                sc.cycles.device = device
-            sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
-            acc[key] = part if acc[key] is None else acc[key] + part
+        for key in jobs:
+            again = sums[key].add(i, one(key, i, range(3)))
+            while again:
+                j, was = again.pop()
+                note(f"lightmap pass {j} ({key}) lacks part of its light, baking it again")
+                if sums[key].add(j, one(key, j, range(3, 6)), was=was):
+                    note(f"lightmap pass {j} ({key}) lost light twice, baking it on the CPU")
+                    sc.cycles.device = "CPU"
+                    sums[key].add(j, one(key, j, range(6, 9)), trust=True)
+    acc = {k: sums[k].finish() if k in sums else None for k in ("irr", "full")}
     normals = None
     if LM_DENOISE:
         img = new_image(f"nb_guide{tag}", True)
@@ -1236,7 +1252,8 @@ def bake_maps(proxy, proxy_mats, with_mask):
             clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
             sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
             try:
-                bake("EMIT", img, [proxy], 1)
+                # No margin: past an island's edge Blender averages the numbers around it into one of nobody's.
+                bake("EMIT", img, [proxy], 1, margin=0)
             finally:
                 sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
                 sw.restore()
@@ -1456,11 +1473,9 @@ def baked_page_materials(k, maps, objs):
     emits = set()
     if has_emission:
         save_png(np.clip(emi / emax, 0, 1), os.path.join(OUT, f_emi), srgb_encode=True)
-        lit = maps["ids"][emi.max(axis=2) / emax > 0.5 / 255 / 12.92]
-        lit = np.unique(lit[lit > 0])
-        ids = np.rint(lit).astype(int)
-        emits = {maps["id_names"][i - 1] for i in ids if i <= len(maps["id_names"])}
-        if not emits or np.abs(lit - ids).max() > 1e-3 or ids.max() > len(maps["id_names"]):
+        ids = emitting_ids(maps["ids"], emi.max(axis=2) / emax > 0.5 / 255 / 12.92)
+        emits = {maps["id_names"][i - 1] for i in ids or () if i <= len(maps["id_names"])}
+        if not emits or max(ids) > len(maps["id_names"]):
             note(f"page {k}: can't tell which materials emit, all of them get the emission map")
             emits = set(maps["id_names"])
     has_alpha = bool(alpha_mats)
