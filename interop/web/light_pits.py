@@ -6,13 +6,17 @@ blanket of Monster Under the Bed had a row of black dots along one fold, on the 
 the light beside them.
 
 Only specks: where something stands on a floor the floor under it is black too, and the dark edge around it is a shadow
-that belongs there. And not for a lightmap of direct light alone, whose shadows are black by right.
+that belongs there. In a scene of two thousand small parts (Cozy Kitchen) that ground is a strip a few texels wide, so
+what counts is how much black there is around a texel, not whether it fills a square: with squares a tenth of that
+lightmap was filled, contact shadows and all, and the counter came out in blotches. And not for a lightmap of direct
+light alone, whose shadows are black by right.
 """
 import numpy as np
 
 DARK = 2e-3  # no light: this much of the lit texels' median
 SIDE = 6  # texels each way that count as a texel's surroundings
-SOLID = 4  # black squares of this many texels each way, and what they cover, are hidden ground, not specks
+FEW = 40  # more black texels than this among the 289 around one (NEAR each way): hidden ground, not a speck
+NEAR = 8
 DIM = 0.4  # around a speck: what has less than this much of its surroundings' light was half in the dark itself
 
 
@@ -32,8 +36,8 @@ def pits(light, covered):
     black = covered & (level <= DARK * float(np.median(level[lit])))
     if not black.any():
         return black
-    solid = around(black, SOLID) > (2 * SOLID + 1) ** 2 - 0.5
-    speck = black & ~(around(solid, SOLID + 2) > 0.5)
+    ground = black & (around(black, NEAR) > FEW + 0.5)
+    speck = black & ~(around(ground, 2) > 0.5)
     rim = covered & (around(speck, 1) > 0.5)
     near = covered & ~black & (around(speck, 4) > 0.5)
     good = covered & ~black & ~rim
