@@ -1924,9 +1924,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         seed=hash_u32(pixel^hash_u32(sid+1u));
         float4 cameraSample=next4(stream,net);
         float2 jitter=cameraSample.xy;
-#if defined(NB_CAMERA_DEPTH) && NB_ADAPTIVE
-        // In the adaptive film sample zero owns the single-sample Z pass.
-        // Use Cycles' centre filter draw, retaining the sampled lens position.
+#if NB_ADAPTIVE
+        // Cycles integrate_camera_sample centres the first filter draw even
+        // without a Z pass. Keep the lens sample and the rest of the stream.
         if(!sid)jitter=float2(.5f);
 #endif
 #if NB_FOOTPRINT && !NB_ADAPTIVE
