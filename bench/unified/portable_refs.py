@@ -15,6 +15,7 @@ from reference_cache import Entry, IMAGES
 import host_checks
 import raw_pair
 import references
+from reuse_r27 import R27
 
 MOVABLE=("machine","os","chip")
 PHONE="phone_dark"
@@ -235,6 +236,27 @@ def validate_gate(proof,registration):
 def phone_gate(options,plan,revision,registration,generate):
     ctx,imported,local,generated=phone_inputs(options,plan,revision,registration)
     path=local.reference_cache/"phone-check.json"
+    # Timing is new. A previously verified reference need not be rendered again.
+    # The original timing role, host, OS, queue, device, Blender path and OIDN
+    # must all match. Recompute all three PSNR checks and verify every old ticket.
+    old_reg=dict(registration,revision=R27)
+    old_path=options.reference_cache/".phone-check"/checksum([R27,old_reg])/"phone-check.json"
+    if revision!=R27 and old_path.exists():
+        check(generate or path.is_file(),"run phone-check before scoring")
+        _,_,_,old_entry=phone_inputs(options,plan,R27,old_reg)
+        old=compare_phone(ctx,imported,old_entry,R27,old_reg)
+        validate_gate(old,old_reg)
+        check(data(old_path)==old,"R27 Phone witness changed")
+        proof=dict(old,revision=revision,registration=checksum(registration),
+                   verified_from=dict(revision=R27,registration=checksum(old_reg),sha256=digest(old_path)))
+        validate_gate(proof,registration)
+        if path.exists():
+            check(data(path)==proof,"Phone witnesses or comparison changed")
+        else:
+            path.parent.mkdir(parents=True,exist_ok=True)
+            write(path,proof)
+        print("Phone rechecked from R27",proof["comparison"],path,flush=True)
+        return proof
     if generate and not path.exists():
         # Validate the imported pair *before* spending a single GPU ticket.
         imported.load(ctx,data(imported.folder/"reference.json")["boxes"])

@@ -1,0 +1,14 @@
+{
+  "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+  "binary": {
+    "neoblender": "456fa51e3b92d831b4c47d9879ccc9450b393f1c7cab464df3de45dfa3a443a4",
+    "libnbmesh.dylib": "b5402e5e8a8769a8ed774c76be06df0236d90b466fe933cc2e0a6bb7f06a69a3",
+    "libnbplanes.dylib": "32b323c62c41f7e9ebb7279ceffbf5c50c609eb9888b5f2438814baa42fb7dd8",
+    "examples/physics_audit": "db6089615bc140e13d5e4d09d68cb8047169dae589d56de804191433caf6a919",
+    "examples/production": "c1ea216a968cf41f73ba67dd4c4466f4d92075f7fc2d608e3cf24bfb6b2d4860",
+    "examples/gpu_bench": "77de40c67f7dcc48f6c1eb4dda877f1a6fae23b92a10b9d606e90d17345f918d",
+    "examples/volume_ir": "fa84c4210b6fa2525be2be43bfaacf27958ebcece20050039633869bb599c7e8",
+    "examples/volume_frames": "39c6852d59f1f9ffeef668d511c452951dd514847964e15985b738ec112fab3d",
+    "examples/instanced": "c0ee1b4da7f4c8f5f04ac4b50f8888eff20230badca3c6a196c22a038325f5ec"
+  }
+}

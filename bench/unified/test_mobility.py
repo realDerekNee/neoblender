@@ -268,6 +268,34 @@ class TransferTests(unittest.TestCase):
         with self.assertRaises((ValueError,OSError)):
             refs.require_phone(*args)
 
+    def test_r27_phone_is_reverified_without_generating_or_editing_the_old_proof(self):
+        self.entry()
+        refs.import_entries(self.opts,self.plan,MAC)
+        self.reg["revision"]=refs.R27
+        args=(self.opts,self.plan,refs.R27,self.reg)
+        with patch.object(references,"generate",side_effect=self.fake_generation):
+            old=refs.phone_check(*args)
+        _,_,first,generated=refs.phone_inputs(*args)
+        witness=first.reference_cache/"phone-check.json"
+        before=plan.digest(witness)
+        new=(self.opts,self.plan,REV,dict(self.reg,revision=REV))
+        with patch.object(references,"generate",side_effect=AssertionError("unexpected GPU")):
+            with self.assertRaisesRegex(ValueError,"phone-check"):
+                refs.require_phone(*new)
+            proof=refs.phone_check(*new)
+            self.assertEqual(proof,refs.require_phone(*new))
+            self.assertEqual(proof["verified_from"]["sha256"],before)
+            self.assertEqual(plan.digest(witness),before)
+            for k in ("imported","local","comparison","devices"):
+                self.assertEqual(proof[k],old[k])
+            plan.write(witness,dict(old,revision=REV))
+            with self.assertRaisesRegex(ValueError,"witness changed"):
+                refs.require_phone(*new)
+            plan.write(witness,old)
+            (generated.path/"pair.npz").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError,"changed R26"):
+                refs.phone_check(*new)
+
     def test_exact_40_db_persists_refusal(self):
         self.entry()
         refs.import_entries(self.opts,self.plan,MAC)

@@ -29,6 +29,7 @@ import oidn_commands
 import cycles_policy
 import references
 import recovery
+import reuse_r27
 import reference_cache
 from engine import Frame, flags
 from leases import Queue, StopDevice, WorkerInterrupted, budget
@@ -65,7 +66,7 @@ def check_assets(assets):
 
 
 def build_info():
-    bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
+    bins=reuse_r27.verify_files(ROOT/"target/release",PAYLOAD)
     check(data(ROOT/"target/r27-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
           "different build, toolchain or Apple Silicon host")
     return bins
@@ -515,8 +516,8 @@ def main():
         return
     revision=source_tree()
     if opt.action=="stamp":
-        write(ROOT/"target/r27-build.json",dict(revision=revision,metal=still_build.inspect(),
-              binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
+        pinned=reuse_r27.verify_files(ROOT/"target/release",PAYLOAD)
+        write(ROOT/"target/r27-build.json",dict(revision=revision,metal=still_build.inspect(),binary=pinned))
         return
     assets=check_assets(opt.assets)
     if opt.action in ("register","references","import-references","phone-check"):
