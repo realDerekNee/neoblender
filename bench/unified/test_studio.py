@@ -212,17 +212,16 @@ class Studio(unittest.TestCase):
             with self.assertRaises(ValueError):
                 run.select_stage(opt,self.suite,dict(revision="x",freeze=freeze))
 
-    def test_stop_after_two(self):
+    def test_stop_on_first_device_error(self):
         q=leases.Queue(self.tmp)
         q.lock=self.tmp/".gpu-bench.lock"
         (self.tmp/".gpu-queue").mkdir()
         with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=["GPU Hang"]):
-            for n,exc in [(1,ValueError),(2,leases.StopDevice)]:
-                with self.assertRaises(exc):
-                    with q.take(f"case{n}") as t:
-                        t.meta["commands"].append(dict(tag="fake"))
+            with self.assertRaises(leases.StopDevice):
+                with q.take("case1") as t:
+                    t.meta["commands"].append(dict(tag="fake"))
         self.assertFalse(q.lock.exists())
-        self.assertEqual(q.streak,2)
+        self.assertEqual(q.streak,1)
 
     def test_partial_report_has_no_aggregate(self):
         run.publish(self.tmp,self.suite,dict(revision="mock"))

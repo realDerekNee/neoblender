@@ -172,12 +172,15 @@ class Ticket:
         self.path = directory
         self.notebook = None
         self.memory = None
+        self.allowance = LIMIT
         self.meta = dict(ticket=label, pid=os.getpid(), limit_s=LIMIT, queued=time.time(), commands=[], valid=False,
                          device=False, competitors=[])
 
     def call(self, tag, args, env):
         independent(env)
         if time.monotonic() >= self.stop:
+            if self.allowance < LIMIT:
+                raise ReferenceLimit()
             self.meta["watchdog"]=tag
             raise TimeoutError(f"{LIMIT}s GPU lease budget before {tag}")
         log = self.path / (tag + ".log")
@@ -194,6 +197,8 @@ class Ticket:
                 while proc.poll() is None:
                     remaining = self.stop-time.monotonic()
                     if remaining <= 0:
+                        if self.allowance < LIMIT:
+                            raise ReferenceLimit()
                         self.meta.update(device=True,watchdog=tag)
                         raise TimeoutError(f"{LIMIT}s GPU lease budget during {tag}")
                     try:
@@ -222,9 +227,21 @@ class Ticket:
         if FAIL.search(logtext):
             self.meta["device"] = True
             raise RuntimeError("GPU error, retry or fallback in "+log.name)
+        if proc.returncode in (-signal.SIGHUP, -signal.SIGINT, -signal.SIGTERM, -signal.SIGKILL):
+            self.meta["interrupted"] = True
+            raise WorkerInterrupted(f"{tag} terminated by signal {-proc.returncode}")
         check(proc.returncode == 0, "worker failed "+log.name)
         check(not self.meta["competitors"], "external render, encode or compilation in lease")
         return logtext
+
+
+class WorkerInterrupted(RuntimeError):
+    """Only an externally terminated command may trigger a new attempt."""
+
+
+class ReferenceLimit(RuntimeError):
+    def __init__(self):
+        super().__init__("参考未收敛，无分")
 
 
 class StopDevice(RuntimeError):
@@ -238,6 +255,8 @@ class Queue:
         self.dir.mkdir(exist_ok=True)
         self.streak = 0
         self.registration = registration
+        self.reference_budget = None
+        self.track_interruption = False
         self.lock = Path(registration["queue_root"])/".gpu-bench.lock" if registration else LOCK
 
     def check_space(self):
@@ -247,10 +266,16 @@ class Queue:
     @contextmanager
     def take(self, name):
         self.check_space()
+        allowance = LIMIT
+        if self.reference_budget is not None:
+            allowance = min(LIMIT, self.reference_budget.remaining())
+            if allowance <= 6:
+                raise ReferenceLimit()
         path = self.dir / name
         path.mkdir()
         t = Ticket(path, name)
         rec = t.meta
+        t.allowance = allowance
         if self.registration:
             rec["registration"]=checksum(self.registration)
             if memory_checks.PAIR.fullmatch(name):
@@ -263,8 +288,12 @@ class Queue:
                 self.check_space()
                 rec["take"] = time.time()
                 begin = time.monotonic()
-                t.stop = begin + LIMIT - 6
+                t.stop = begin + allowance - 6
                 try:
+                    if self.track_interruption or self.reference_budget is not None:
+                        # Before starting any worker, persist a reservation for SIGKILL recovery.
+                        write(path/"claimed.json", dict(ticket=name, take=rec["take"],
+                              reserved=allowance, registration=rec.get("registration")))
                     rec["competitors"] = competitors()
                     check(not rec["competitors"],"busy before first command")
                     if t.notebook:
@@ -280,6 +309,8 @@ class Queue:
                             host_checks.poll(rec,"after",t.notebook)
                     rec["competitors"] += competitors()
                     check(rec["commands"] and not rec["competitors"],"empty or contested ticket")
+                    if allowance < LIMIT and time.monotonic()-begin >= allowance:
+                        raise ReferenceLimit()
                     check(time.monotonic()-begin < LIMIT,"lease overrun")
                     rec["valid"] = True
                 finally:
@@ -287,12 +318,14 @@ class Queue:
                     rec["end"] = time.time()
         except BaseException as e:
             rec.update(valid=False,error=str(e))
+            if isinstance(e, (KeyboardInterrupt, WorkerInterrupted)):
+                rec["interrupted"] = True
             raise
         finally:
             if "end" in rec:
                 try:
                     rec["observed_command_ms"] = observed_peak(path)
-                    if t.memory and rec["memory"].get("reason"):
+                    if not rec["valid"] or (t.memory and rec["memory"].get("reason")):
                         rec["device"] |= any(FAIL.search(p.read_text(errors="replace")) is not None
                                              for p in path.glob("*.log"))
                     rec["events"] = device_messages(rec["take"],rec["end"])
@@ -315,6 +348,6 @@ class Queue:
             rec["files"] = {p.name:digest(p) for p in path.iterdir()
                             if p.is_file() and p.suffix in (".json",".log")}
             write(path / "lease.json", rec)
-            if self.streak >= 2 or "diagnostic_error" in rec:
+            if rec["device"] or "diagnostic_error" in rec:
                 raise StopDevice(f"Stop all GPU work, see {path}/lease.json")
         check(rec["valid"], "unusable GPU ticket "+name)

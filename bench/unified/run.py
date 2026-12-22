@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Registered-host R27 runner. plan, verify and summary never render."""
+"""Registered-host R27b runner. plan, verify and summary never render."""
 import argparse
 from copy import copy
 import fcntl
@@ -11,6 +11,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -27,9 +28,10 @@ import still_build
 import oidn_commands
 import cycles_policy
 import references
+import recovery
 import reference_cache
 from engine import Frame, flags
-from leases import Queue, StopDevice, budget
+from leases import Queue, StopDevice, WorkerInterrupted, budget
 from quality import measure, result, measurement_hash
 
 EXE=Path("/Applications/Blender.app/Contents/MacOS/Blender")
@@ -175,6 +177,9 @@ def card(output,plan,identity):
             if job["frames"]>1:
                 answer.update(quality_scope=FILM_NOTE,planned_quality_frames=list(quality_frames(job)),
                               planned_timed_frames=job["frames"],temporal_step=10,external_release=False)
+            progress=output/"holdout-progress"/(job["id"]+".json")
+            if progress.is_file():
+                answer["reference_progress"]=data(progress)
             records.append(dict(group=kind,scene=job["id"],timed_cap=job["cycles"],budget=limits,**answer))
     return records
 
@@ -212,13 +217,13 @@ def publish(output,plan,run):
     phone_db="—" if not psnr else ("∞" if not psnr["sse"] else f'{psnr["db"]:.6f} dB')
     if mode=="supplement":
         header="内存补测，独立计时 · "+header
-    lines=["# "+header+" · "+run["revision"],"",
+    lines=["# R27b · "+header+" · "+run["revision"],"",
            "Blender 5.3.0 "+VERSION+"。计时全程绑定同一台登记机器。跨机仅导入参考，Phone 双路参考与跨机整图须分别超过 40 dB。","",
            "Phone 跨机整图 PSNR 为 "+phone_db+"。来源机器和原键见每个导入帧的 v2.json。","",
            "笔记本计时票须接交流电，关闭低电量模式，全程检查降频。每票供电与温度原始记录随 lease.json 保存。","",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
-           "R27 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
+           "R27b 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
            "六秒片"+FILM_NOTE+"。F000 至 F180 每隔 10 帧验一帧。时序误差比较相邻抽样帧，间隔 10 帧。"
            "计时包含全部 181 帧。短片及含短片的汇总仅供内部使用，补齐其余 162 帧画质后再对外发布。","",
            "表中未认证的计时仅供诊断。设备复核列出 Neo 渲染阶段的最长命令，OIDN 单独列出。两者均包含源码复跑，均须低于 100 ms。","",
@@ -280,6 +285,13 @@ def publish(output,plan,run):
         if key in ("internal10","development14"):
             note+="，短片"+FILM_NOTE
         lines.append(note+"。")
+    for row in rows:
+        if "reference_progress" in row:
+            p=row["reference_progress"]
+            last=p.get("last") or {}
+            db=last.get("full",{}).get("db")
+            lines.append(f'{row["scene"]} 参考持锁 {p.get("reference_held_s",0):.1f} / 5400 秒，'
+                         f'已完成每路 {last.get("per_arm",0)} 样本，双路 PSNR {db if db is not None else "—"} dB。')
     (output/"SCORES.md").write_text("\n".join(lines)+"\n")
     print(json.dumps(doc["groups"]),flush=True)
 
@@ -316,11 +328,14 @@ def run_job(job,assets,output,queue,run,exe):
         queue.check_space()
         out=base/f"{f:03}"
         out.mkdir()
-        with tempfile.TemporaryDirectory(dir=output/".scratch") as tmp:
+        with tempfile.TemporaryDirectory(dir=output/".scratch",prefix=job["id"]+"-") as tmp:
             ctx=Frame(job,f,out,Path(tmp),queue,exe,assets)
             cache=run.get("reference_cache") if "size_bytes" not in job else None
             if f in sampled:
-                ctx.reference(boxes,run["host"],Path(cache) if cache else None)
+                if "size_bytes" in job:
+                    recovery.holdout_reference(ctx,output,run,sha)
+                else:
+                    ctx.reference(boxes,run["host"],Path(cache) if cache else None)
                 boxes=ctx.boxes
                 if not f:
                     anchor=ctx.identity
@@ -400,38 +415,36 @@ def execute(options,plan,revision,assets,binaries):
         jobs=ready_jobs(options,plan,machine,checksum(run))
     queue=Queue(out,minimum=options.ticket_free_gib*GIB,registration=registration)
     queue.local_devices=phone["devices"]
+    queue.track_interruption=True
     queue.check_space()
     (out/".scratch").mkdir(exist_ok=True)
-    if not (out/"physical.json").exists():
-        check(not list((out/"tickets").glob("audit-*")), "incomplete Metal probes, no automatic retry")
-        try:
-            audit.run(ROOT/"target/release/examples/physics_audit",out,checksum(run),queue)
-        except Exception as e:
-            write(out/"STOP.json",dict(reason=str(e),at=time.time()))
-            publish(out,plan,run)
-            raise
-    if (out/"pending").is_dir():
-        publish(out,plan,run)
-    for job in jobs:
-        base=out/job["id"]
-        if base.exists():
-            check((base/"done.json").exists() or (base/"failure.json").exists(),
-                  "partial prior job, no automatic retry")
-            continue
-        pending_path(out,job).unlink(missing_ok=True)
-        base.mkdir()
-        try:
-            inputs=options.holdouts if "size_bytes" in job else assets_dir
-            run_job(job,inputs,out,queue,run,options.blender)
-        except Exception as exc:
-            write(base/"failure.json",dict(error=str(exc) or type(exc).__name__,type=type(exc).__name__,
-                                           run=checksum(run),job=checksum(job)))
-            print(job["id"],"unscored",exc,flush=True)
-            if isinstance(exc,StopDevice):
-                write(out/"STOP.json",dict(reason=str(exc),at=time.time()))
+    try:
+        if not (out/"physical.json").exists():
+            if list((out/"tickets").glob("audit-*")):
+                recovery.archive(out,"audit",checksum(run))
+            try:
+                audit.run(ROOT/"target/release/examples/physics_audit",out,checksum(run),queue)
+            except (WorkerInterrupted,KeyboardInterrupt) as exc:
+                recovery.archive(out,"audit",checksum(run),cause=str(exc))
                 raise
-        finally:
+            except Exception as exc:
+                recovery.stop(out,exc)
+                publish(out,plan,run)
+                raise
+        if (out/"pending").is_dir():
             publish(out,plan,run)
+        for job in jobs:
+            inputs=options.holdouts if "size_bytes" in job else assets_dir
+            try:
+                recovery.run_scene(job,inputs,options,queue,run,run_job)
+            except StopDevice as exc:
+                recovery.stop(out,exc)
+                raise
+            finally:
+                publish(out,plan,run)
+    except StopDevice as exc:
+        recovery.stop(out,exc)
+        raise
 
 
 def arguments(argv=None):
@@ -532,4 +545,8 @@ def main():
 
 
 if __name__=="__main__":
+    # Give the foreground worker a chance to terminate its own child group and
+    # release its own FIFO entry. A hard kill is recovered on the next launch.
+    for sig in (signal.SIGTERM,signal.SIGHUP):
+        signal.signal(sig,signal.default_int_handler)
     main()

@@ -75,7 +75,10 @@ def unpack(path,shape):
 
 class Entry:
     def __init__(self,root,ctx,studio):
-        self.keys=fingerprint(ctx,studio)
+        self._locate(root,ctx,fingerprint(ctx,studio))
+
+    def _locate(self,root,ctx,keys):
+        self.keys=keys
         self.key=checksum(self.keys)
         self.path=root/ctx.job["id"]/("5.3.0-"+VERSION)/f"{ctx.frame:03}"/self.key
         self.folder=self.path/ctx.job["id"]/f"{ctx.frame:03}"

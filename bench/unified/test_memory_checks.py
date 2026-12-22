@@ -102,7 +102,7 @@ class MemoryTests(unittest.TestCase):
 
     def test_competing_device_fault_never_requeued(self):
         with patch("leases.device_messages",return_value=["GPU Hang"]):
-            with self.assertRaisesRegex(ValueError,"unproven memory"):
+            with self.assertRaises(leases.StopDevice):
                 self.issue([(1,8),(1,10)])
         self.assertEqual(len(self.calls),1)
         self.assertFalse((self.root/"rejected-memory").exists())
