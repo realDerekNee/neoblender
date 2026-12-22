@@ -1,0 +1,104 @@
+{
+  "report": {
+    "bindings": {
+      "chart.png": [
+        0,
+        65536,
+        true
+      ],
+      "tilt.png": [
+        1,
+        65536,
+        true
+      ]
+    },
+    "materials": [
+      {
+        "name": "Tangent plane",
+        "modes": {
+          "0": 65,
+          "1": 1
+        },
+        "normal": 5,
+        "bump": 20,
+        "tangents": 6,
+        "signs": [
+          1.0
+        ]
+      },
+      {
+        "name": "Tangent no UV sphere",
+        "modes": {
+          "0": 65,
+          "1": 1
+        },
+        "normal": 5,
+        "bump": 20,
+        "tangents": 22560,
+        "signs": [
+          -1.0,
+          1.0
+        ]
+      }
+    ],
+    "packed_inputs": [
+      {
+        "name": "chart.png",
+        "png": "8a53b75fd7360b1b13173721b81d3ab837cbc17f26dc09a11dfb31d7575ca9a8",
+        "packed": "85e541eac0c8e8eddbd8e5440d4677d4e618bfdfdfde5d698c8e14e6304a53a9",
+        "byte_equal_after_row_order": true,
+        "green": [
+          47,
+          54,
+          76,
+          95,
+          176,
+          180,
+          212,
+          222,
+          249
+        ]
+      },
+      {
+        "name": "tilt.png",
+        "png": "9980ff82407e285e4b47df6ed4793538a5f31baf8432750857aeb216cb5ce145",
+        "packed": "8f156a5bb24de4402895f65716e31f0a24d4449f2a9571208f216517608e4d65",
+        "byte_equal_after_row_order": true,
+        "green": [
+          63,
+          128,
+          192
+        ]
+      }
+    ],
+    "geometry": {
+      "degenerate": 0,
+      "points": 0,
+      "corners": 22566,
+      "extra": 0,
+      "strands": 0,
+      "triangles": 7522,
+      "expanded": 7522,
+      "placements": 2,
+      "mesh_records": 2
+    }
+  },
+  "independent_exports": [
+    {
+      "node0.rgba": "85e541eac0c8e8eddbd8e5440d4677d4e618bfdfdfde5d698c8e14e6304a53a9",
+      "node1.rgba": "8f156a5bb24de4402895f65716e31f0a24d4449f2a9571208f216517608e4d65",
+      "attr0.rgba": "7c3750c6222400d6ac75899c3e8cb51d6340185b8b93538610d8857d279b86cb",
+      "attr1.rgba": "d66251415602a521951e479916e78e9561ac71998731bf24775828f909579f1c",
+      "corners.bin": "16633763c8745101947b17d101f3f5cffbcbf769c5db8f98a96e9c507377aa8a",
+      "points.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "node0.rgba": "85e541eac0c8e8eddbd8e5440d4677d4e618bfdfdfde5d698c8e14e6304a53a9",
+      "node1.rgba": "8f156a5bb24de4402895f65716e31f0a24d4449f2a9571208f216517608e4d65",
+      "attr0.rgba": "7c3750c6222400d6ac75899c3e8cb51d6340185b8b93538610d8857d279b86cb",
+      "attr1.rgba": "d66251415602a521951e479916e78e9561ac71998731bf24775828f909579f1c",
+      "corners.bin": "16633763c8745101947b17d101f3f5cffbcbf769c5db8f98a96e9c507377aa8a",
+      "points.bin": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ]
+}

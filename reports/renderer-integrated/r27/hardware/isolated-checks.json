@@ -1,0 +1,116 @@
+{
+  "without_generated": {
+    "tree": "b9192b442798121c589482dff7211e4dd08c82a9",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "8766e30adbae30a8d65af5082acd144f611b3828a5039f6ff8f82009bb75119c"
+  },
+  "without_transparent": {
+    "tree": "fcebfee466a9a9c0328fbe6328e78000ae66c598",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "512eabfc7a39c3b6a33791615f5c7da5dcf454299c14d50e199f96b696625b23"
+  },
+  "previous_upload": {
+    "tree": "b2b4e154fce592ff71ab748c5f87671dd78afadd",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "6484844224ecb154298db1e3f2dd313520f33e227979da1471c2bf0de4c36ba2"
+  },
+  "software_default": {
+    "tree": "eb51d9de8393f182e632eb0477e3120a0a86537c",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "dd7fa580ad6b3f361b00756b60b5cff51cbe5d6bccab2dc158b5afce8fc9b651"
+  },
+  "both_switches": {
+    "tree": "8adefd6da1e8276e1861f1e6022da19b67cd600b",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "dd2d00d8880e9bc59f735b6d70beecd9cab9bdf53381f1c6fa400c03f59e6c9a"
+  },
+  "current": {
+    "tree": "0cc1268daa0f6350cc45abf47f284cbfef0d0d90",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "84a12702d20edd1ca832ce7f0d62f8cc6a6c30baaaeed9a6ff8eb7fe30109f03"
+  }
+}

@@ -1,0 +1,72 @@
+[
+  {
+    "name": "editable",
+    "sha256": "52709b2678aba2ecb4e61f4cd35eb8f91204896f836230391a07b2d8a0a41f42",
+    "passed": 4
+  },
+  {
+    "name": "expect",
+    "sha256": "0794082ae700d52376b6c6f208f349de14fef8105c7c17cc4718e28056d9a29d",
+    "passed": 17
+  },
+  {
+    "name": "fog",
+    "sha256": "bd669507e6d166dbd525c45685b289e82c3665642218718f6ec079c6637f6c42",
+    "passed": 7
+  },
+  {
+    "name": "lighting",
+    "sha256": "c5b21bc5647de8d75f1ce58e463093d2f62dbf139d6f47f424a6e9bde6e617c6",
+    "passed": 9
+  },
+  {
+    "name": "material_image",
+    "sha256": "ccccb98125dc9456582e746724d80a42a86c97c4bb8e612291722e6ebfa5ec5e",
+    "passed": 3
+  },
+  {
+    "name": "ordinary_lint",
+    "sha256": "6ab3d8b2c5c59061e6be2d1b8e0a1b093336d93987f36ede0becfa521216b222",
+    "passed": 3
+  },
+  {
+    "name": "pivots",
+    "sha256": "f51c1f0a039c34f9f8800ea6a37e93b0ef7160e883fd3b0e3812e58ed7909da9",
+    "passed": 2
+  },
+  {
+    "name": "placement",
+    "sha256": "02b9bea88c42a2d43d3917b3bd8bedf7c05bc340d17761c7c7aaefd86331c789",
+    "passed": 6
+  },
+  {
+    "name": "resources",
+    "sha256": "c02050338a4039853519765e258e9e91be77c5153c5a2627e2fdf7a9c25ca908",
+    "passed": 7
+  },
+  {
+    "name": "shot_balance",
+    "sha256": "b1f383bc99173e1cf1fabb7212034eed241b504cb2639cb90580f295c74b3423",
+    "passed": 3
+  },
+  {
+    "name": "sun_sky",
+    "sha256": "a5fe73bc134f6118ce49dfad6465abfc34a9bd782dc05b92cf3d4e74c9e5117d",
+    "passed": 8
+  },
+  {
+    "name": "neoblender_export",
+    "sha256": "c36872a946304205abef7d3eb52de7eb35ec16fdaa32549d663cd57aa7da080f",
+    "passed": 22
+  },
+  {
+    "name": "neoblender_kernel",
+    "sha256": "63055146b6382da7362b90b980e26e249c30e7df2619cb69111aac9df1508fe0",
+    "passed": 66
+  },
+  {
+    "name": "neoblender_render",
+    "sha256": "4b18204f9de4c15631076262d5456431bcf919808009c1e203eeee263bf43fb6",
+    "passed": 54
+  }
+]

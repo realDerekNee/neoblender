@@ -1,0 +1,50 @@
+{
+  "test": "Synthetic stand-in buffers only, extracted Objective-C observer to Python aggregate; no Metal device",
+  "numbers": {
+    "timed": {
+      "ticket": "fixture-000-pair37",
+      "pid": 7093,
+      "call": 3,
+      "command": 1,
+      "ms": 141.551
+    },
+    "source": null,
+    "count": 4,
+    "calls": 3,
+    "over": [
+      {
+        "ticket": "fixture-000-pair37",
+        "pid": 7093,
+        "call": 2,
+        "command": 1,
+        "ms": 100.0
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "pid": 7093,
+        "call": 3,
+        "command": 1,
+        "ms": 141.551
+      }
+    ],
+    "gaps": []
+  },
+  "invalid_cases": [
+    {
+      "ticket": "fixture-000-pair37",
+      "reason": "incomplete OIDN command receipt"
+    },
+    {
+      "ticket": "fixture-000-pair37",
+      "reason": "invalid OIDN GPU timestamps"
+    },
+    {
+      "ticket": "fixture-000-pair37",
+      "reason": "incomplete OIDN call coverage"
+    },
+    {
+      "ticket": "fixture-000-pair37",
+      "reason": "gap in OIDN call sequence"
+    }
+  ]
+}

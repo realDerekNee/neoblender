@@ -1,0 +1,855 @@
+{
+  "kit": {
+    "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+    "kit_id": "9dc4cbac69e82aace3f9b9b3e48cedeaa897b9c85fa73f584d5c6506b57ed96d",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 727,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 97,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_total_by_scene": {
+      "phone_dark": 1024,
+      "perfume_glass": 16384,
+      "speaker_light": 512,
+      "classroom": 512,
+      "monster": 512,
+      "spring": 512,
+      "junk-shop": 512,
+      "lone-monk": 512,
+      "barcelona-pavilion": 512,
+      "racing-car": 512,
+      "scanlands": 512,
+      "volume": 4096,
+      "water": 32768,
+      "film": 512,
+      "gaku": 512,
+      "red-autumn-forest": 512,
+      "white-lands": 512,
+      "overgrown": 512
+    },
+    "release_tree": "cf0f807924d18f41d06f62fd5ce3be1234cd54d55de6565705f9a27f34fb2517",
+    "v1_key_matches": 19,
+    "quality_film_frames": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100,
+      110,
+      120,
+      130,
+      140,
+      150,
+      160,
+      170,
+      180
+    ],
+    "timed_film_frames": 181,
+    "development_refs": 32,
+    "changed": [
+      "bench/huge/bridge/node_graph.py",
+      "bench/huge/generated_coords.py",
+      "bench/huge/instanced.py",
+      "bench/huge/render_tangent.py",
+      "bench/huge/test_generated_coords.py",
+      "bench/huge/test_render_tangent.py",
+      "bench/unified/README.md",
+      "bench/unified/START.md",
+      "bench/unified/audit.py",
+      "bench/unified/build.sh",
+      "bench/unified/engine.py",
+      "bench/unified/host_checks.py",
+      "bench/unified/leases.py",
+      "bench/unified/memory_checks.py",
+      "bench/unified/package.py",
+      "bench/unified/portable_refs.py",
+      "bench/unified/quality.py",
+      "bench/unified/raw_cache.py",
+      "bench/unified/reference_cache.py",
+      "bench/unified/references.py",
+      "bench/unified/run.py",
+      "bench/unified/smoke_fixture.py",
+      "bench/unified/test_capture.py",
+      "bench/unified/test_memory_checks.py",
+      "bench/unified/test_mobility.py",
+      "bench/unified/test_r26.py",
+      "bench/unified/test_resume.py",
+      "bench/unified/test_studio.py",
+      "bench/unified/test_texture_smoke.py",
+      "bench/unified/texture_smoke.py",
+      "crates/neoblender-render/src/huge/base.metal",
+      "crates/neoblender-render/src/huge/instanced.metal",
+      "crates/neoblender-render/src/huge/instanced.rs",
+      "crates/neoblender-render/src/huge/instanced/path_features_test.rs",
+      "crates/neoblender-render/src/huge/instanced/range_test.rs",
+      "crates/neoblender-render/src/huge/instanced/registers.rs",
+      "crates/neoblender-render/src/lazy_table.rs",
+      "crates/neoblender-render/src/lib.rs",
+      "crates/neoblender-render/src/material_nodes.metal",
+      "crates/neoblender-render/src/material_nodes.rs",
+      "crates/neoblender-render/src/microfacet.rs",
+      "crates/neoblender-render/src/pathtracer/coat.rs",
+      "crates/neoblender-render/src/pathtracer/conductor.rs"
+    ],
+    "baseline": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "bench_unified_tree": "8dbe0e38620b14d1098787782628f2db7d449e98"
+  },
+  "repo": "explore/renderer-integrated",
+  "gpu_on_mini": false,
+  "first_macbook_ticket": "bench/unified/texture_smoke.py, new export once, 8 spp, seed 607, one frame per mode, left ON, right OFF. Actual GPU results pending.",
+  "preflight": {
+    "steps": 11,
+    "parsed_commands": 24,
+    "shells": [
+      "/bin/sh",
+      "/bin/zsh"
+    ],
+    "calls": [
+      [
+        1,
+        "verify",
+        null,
+        null
+      ],
+      [
+        1,
+        "register",
+        "timing",
+        null
+      ],
+      [
+        2,
+        "verify",
+        null,
+        null
+      ],
+      [
+        3,
+        "import-references",
+        null,
+        [
+          "phone_dark",
+          "perfume_glass",
+          "speaker_light",
+          "classroom",
+          "monster",
+          "spring",
+          "junk-shop",
+          "barcelona-pavilion",
+          "racing-car",
+          "scanlands",
+          "volume",
+          "water"
+        ]
+      ],
+      [
+        5,
+        "phone-check",
+        null,
+        null
+      ],
+      [
+        6,
+        "suite",
+        null,
+        null
+      ],
+      [
+        6,
+        "summary",
+        null,
+        null
+      ],
+      [
+        7,
+        "holdout",
+        null,
+        null
+      ],
+      [
+        7,
+        "summary",
+        null,
+        null
+      ],
+      [
+        8,
+        "import-references",
+        null,
+        [
+          "film"
+        ]
+      ],
+      [
+        8,
+        "suite",
+        null,
+        null
+      ],
+      [
+        8,
+        "summary",
+        null,
+        null
+      ],
+      [
+        8,
+        "import-references",
+        null,
+        [
+          "lone-monk"
+        ]
+      ],
+      [
+        8,
+        "suite",
+        null,
+        null
+      ],
+      [
+        8,
+        "summary",
+        null,
+        null
+      ],
+      [
+        9,
+        "register",
+        "references",
+        null
+      ],
+      [
+        9,
+        "references",
+        null,
+        [
+          "film"
+        ]
+      ],
+      [
+        9,
+        "references",
+        null,
+        [
+          "lone-monk"
+        ]
+      ],
+      [
+        10,
+        "verify",
+        null,
+        null
+      ],
+      [
+        10,
+        "register",
+        "timing",
+        null
+      ],
+      [
+        10,
+        "import-references",
+        null,
+        [
+          "phone_dark",
+          "perfume_glass",
+          "speaker_light",
+          "classroom",
+          "monster",
+          "spring",
+          "junk-shop",
+          "barcelona-pavilion",
+          "racing-car",
+          "scanlands",
+          "volume",
+          "water"
+        ]
+      ],
+      [
+        11,
+        "phone-check",
+        null,
+        null
+      ],
+      [
+        11,
+        "supplement",
+        null,
+        null
+      ],
+      [
+        11,
+        "summary",
+        null,
+        null
+      ]
+    ],
+    "development": 14,
+    "import_batches": [
+      12,
+      1,
+      1
+    ],
+    "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+    "scope": "Shell syntax and real argument parsing only. No command in the runbook was dispatched."
+  },
+  "format_delta": {
+    "base": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "candidate": "0cc1268daa0f6350cc45abf47f284cbfef0d0d90",
+    "command": "cargo fmt --check",
+    "baseline_raw": {
+      "exit": 1,
+      "files": 25,
+      "hunks": 221,
+      "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+    },
+    "candidate_raw": {
+      "exit": 1,
+      "files": 25,
+      "hunks": 220,
+      "edit_digest": "d7bad0aaa4721141388a570639d8b89632b5d3111e5355a7c1d3292e07b132df"
+    },
+    "new_hunks": 0,
+    "resolved_hunks": {
+      "crates/neoblender-render/src/huge/instanced.rs": 1
+    },
+    "baseline_formatting_applied_in_temporary_copy_only": true,
+    "candidate_after_baseline_format_exit": 0
+  },
+  "source": {
+    "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+    "base": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "new_nested_initializers": [],
+    "parallel_sites": [
+      ".into_par_iter()",
+      "get_or_build(&TABLE, || {",
+      "(0..64u32).into_par_iter().map(|i| i * i).collect()",
+      ".into_par_iter()",
+      ".map(|_| get_or_build(&TABLE, || (0..4096u64).into_par_iter().map(|i| i * 3).collect()).as_ptr() as usize)",
+      "crate::lazy_table::get_or_build(&DATA, || {",
+      "crate::lazy_table::get_or_build(&DATA, || {",
+      "crate::lazy_table::get_or_build(&DATA, || (0..RES).into_par_iter().map(solve).collect())"
+    ],
+    "sites_checked": [
+      "conductor::data",
+      "coat::data",
+      "microfacet::reflection_tables",
+      "microfacet::tables"
+    ],
+    "cold_start_threads": [
+      4,
+      1,
+      2,
+      4,
+      8
+    ],
+    "cold_start_tests": 18,
+    "table_f32": 95504,
+    "linear_f32_images": 70,
+    "identical": true,
+    "hardware_images_default": true,
+    "green_formula": "cross(sn, t.xyz) * t.w * v.y",
+    "generated_bounds": true,
+    "fresh_export": "on every active layer including cache hit",
+    "timing_and_gates_unchanged": true,
+    "sampling_and_reference_generator_unchanged": true,
+    "unchanged_functions": {
+      "leases.py": [
+        "competitors",
+        "device_messages",
+        "observed_peak"
+      ],
+      "quality.py": [
+        "crop_results",
+        "temporal",
+        "measure",
+        "qualifies",
+        "timed_evidence",
+        "reference_evidence",
+        "measurement_hash",
+        "inspect_ticket"
+      ],
+      "reference_cache.py": [
+        "fingerprint",
+        "prepare",
+        "pack",
+        "unpack"
+      ],
+      "references.py": [
+        "selected",
+        "entries",
+        "missing_entries"
+      ],
+      "raw_cache.py": [
+        "fingerprints",
+        "raw_ticket",
+        "raw_receipt"
+      ]
+    }
+  },
+  "cargo_tests_built": 29,
+  "rust_host": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 560,
+      "passed": 132,
+      "not_run": 428,
+      "binary_sha256": "44ee664ee7d9274609ceea59fea8ad62e63b54c0c233b1659c3b5703671b728a"
+    }
+  ],
+  "cold_tests": 18,
+  "threads": [
+    4,
+    1,
+    2,
+    4,
+    8
+  ],
+  "extra_distinct_rust_tests": 16,
+  "rust_host_distinct_total": 396,
+  "not_run_other_rust": 358,
+  "metal_compiler": "No standalone Metal Toolchain on this mini. Rebuild and verify on MacBook.",
+  "replay": "70 paired CPU linear images and 95504 f32 table values identical pre/post 9f22c40b. Not a hardware vs software texture comparison.",
+  "observer_linked": {
+    "gpu_bench": "a94c59a4928b4bb6a36629fc2a7b9a2c61fa76b26e96732fac74835c235b1bed",
+    "instanced": "2bbc76bc4574c170031dc387131b5835565644c5495790539b742de7905f5245"
+  },
+  "observer_test": {
+    "test": "Synthetic stand-in buffers only, extracted Objective-C observer to Python aggregate; no Metal device",
+    "numbers": {
+      "timed": {
+        "ticket": "fixture-000-pair37",
+        "pid": 7093,
+        "call": 3,
+        "command": 1,
+        "ms": 141.551
+      },
+      "source": null,
+      "count": 4,
+      "calls": 3,
+      "over": [
+        {
+          "ticket": "fixture-000-pair37",
+          "pid": 7093,
+          "call": 2,
+          "command": 1,
+          "ms": 100.0
+        },
+        {
+          "ticket": "fixture-000-pair37",
+          "pid": 7093,
+          "call": 3,
+          "command": 1,
+          "ms": 141.551
+        }
+      ],
+      "gaps": []
+    },
+    "invalid_cases": [
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "incomplete OIDN command receipt"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "invalid OIDN GPU timestamps"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "incomplete OIDN call coverage"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "gap in OIDN call sequence"
+      }
+    ]
+  },
+  "shader_math_on_cpu": [
+    "rectangle 256/256, max omega error 1.4365917e-07, max inverse error 1.1708425e-07",
+    "range 3 profiles x 4 receiver positions passed",
+    "guides 7/7 vectors passed",
+    "R27 lamp weights, 12 adaptive/depth draws, weighted normal, diffuse and deferred colours passed",
+    "independent lamp clamping 3/3 vectors passed",
+    "coplanar mask 8/8 points including degenerate, edge and uncovered regions passed"
+  ],
+  "mixed_light_host": {
+    "cases": 65536,
+    "max_balance_error": 1.41269993e-07,
+    "max_budget_error": 1.11644695e-07,
+    "max_relative_split_error": 1.00555769e-07
+  },
+  "python_tests": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "60eca39193a4976b432ebb97bdd4fa7d294c0f5c93a8a4a377f70b8763233647",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "9a1f6cf6639a2273433bace70ee33e8238a76463d83a46f1960f97c50074fd0c",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "307e9b6a5143d86b74f6d09877fcabd9682cf3f135eb7df05c0388c514456d15",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 133,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "c07a9c53526ad014e0923ea639585d1051b417240fb0101a1de760bf70c0d6f0",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 118,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "4c3bcba1e33305852f341d263addb497d23bab0441db51cbab731b7cae5c34f6",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "3d12368f7a5de9de1810dcf56b0047197ad19763134d791484e4bdfcf6822a76",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "fd8e2ffb796c3df2938014a9000a36fbd329e7a4c118cf35e0466a4c63fd576a",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 96,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "55ec7c710c240b9d6ea3e4a6bcb3d5ab589e477bee38982a912db075d9da27ba",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "fb3dd374b05c06d2ff53d896c1c11c070382345bb23b2929165367c3d29d740e",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "89e4401bc212bc595e3dda9db5afd6334ee4501192c5dd0b60cfa83a7c9eeec3",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "2500b050ad74dbae183903e8c35644250f30273e4ff8be793eb30d4e29cf6a11",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "4f662eede1dd898d5bcfa9e72e7325df458582c5379c0cd7b213aeab33e02790",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "f05bf8cbc216b2f43c169873aa7ae6e1fb44caa327b362198e22233bfc1995af",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "9ae60365555799877853deed8aa970f305154e4748446546bf8ef1820d4bedc1",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "e67863ba63ef68c797125bc23f2362318e9152421f4eda017d0686ac724525c3",
+      "failures": []
+    }
+  ],
+  "python_total": 607,
+  "extracted_unified_retest": 96,
+  "export_probes": [
+    "27/27 distribution + bump flags through surface, compatibility and fallback compilers",
+    "6/6 linked world sampling flags",
+    "8/8 instanced cache hits recapture both enabled layers from the original path, including override",
+    "COMPAT_WARNING multi-closure displacement uses local bump differentials",
+    "18/18 explicit normal and displacement combinations on Surface + Compatible, 9/9 Extended fallback controls"
+  ],
+  "wave_probes": "389 host scheduling, FIFO retirement, timing validity, peak, guard and count checks passed",
+  "offline_audit": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "f59e8c8656990b709e838aacd356a060d4a7dae4916a46059929302e20aba9ea",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "d357778f65b96141c2118341b07908768f7021c7a4d5178ae920f520fd59c56a"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "2b4901dd8fa39a2c6e5d26be0af0c51b2095324365580c93e19ebdcc455aad3e"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "fa1e07ce441faf63120bdd706adbc9d9d0710d035fc3d8dcdfd98fd9aaedb7b5"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "53a6b6c1dc08ab710ee86f7e544618618d9a231f0efc1f9de9a5e41cef58fa22"
+      }
+    }
+  },
+  "cpu_csv_match_R26_except_run_id": true,
+  "plan_equal_to_baseline": true,
+  "simulation": "Synthetic only: 32 unique keys, 13 stills, 19 sampled film frames, 188 raw calls, 32/32 warm hits, 0 extra renders, 32/32 imported, 0 imported leases charged",
+  "simulation_disk": "8x8 synthetic fixtures 2/1 GiB flags only. Standard timing run 20/10 GiB.",
+  "raw_cache": "19 legacy metadata keys, all 32 v2 fingerprint matches. One published Phone reference checked offline on a read-only copy. No sealed project opened.",
+  "evidence": {
+    "ports.json": "d22286cef66b4097bd99c9ccc208cc840fd9372e826dd733216f34712313f76b",
+    "observer-test.json": "9e16683fb8a8ba21a3b1172fd853b460c5317135f3f654358f72af0973bb633a",
+    "isolated-checks.json": "a2f2be0cd609e612bea931b813cc0d27c9ea6f34ad00d5b0e6cd3b8219375333",
+    "cache-keys.json": "9bb943dd6e79cc08b815ec6431763b0eca25f68e4dd1be2ea6d209290d8a5456",
+    "cache-refresh.json": "5228d326ec8e4b8cb832feb36bfd9c5e8643d9f64bdbd084af9e5eada05273b7",
+    "texture-export.json": "51b5a131061d77476f059d07fae5e7810a789c5f521b9f2993da28902b42e8a3",
+    "table-bits.json": "630549fae1e778c78b78b1d7dfdccecdae4fbcefa0b99039c768cd0d9ec66268",
+    "reflection-pool.json": "6d4d3fa69cc30cbb0e833fa1ebea1f99b039526f1fb39c91af781c263da06a6e",
+    "start-validation.json": "7efc2ccfbf6843904b3a89c840ef602588a04c3472d33338fef70bba6440ae72",
+    "metal-queue.json": "83752753b2b787aa895d817891e50099c455bc5a8a545ec66d6f4dc2540d2652"
+  },
+  "extra_rust": [
+    {
+      "name": "editable",
+      "sha256": "52709b2678aba2ecb4e61f4cd35eb8f91204896f836230391a07b2d8a0a41f42",
+      "passed": 4
+    },
+    {
+      "name": "expect",
+      "sha256": "0794082ae700d52376b6c6f208f349de14fef8105c7c17cc4718e28056d9a29d",
+      "passed": 17
+    },
+    {
+      "name": "fog",
+      "sha256": "bd669507e6d166dbd525c45685b289e82c3665642218718f6ec079c6637f6c42",
+      "passed": 7
+    },
+    {
+      "name": "lighting",
+      "sha256": "c5b21bc5647de8d75f1ce58e463093d2f62dbf139d6f47f424a6e9bde6e617c6",
+      "passed": 9
+    },
+    {
+      "name": "material_image",
+      "sha256": "ccccb98125dc9456582e746724d80a42a86c97c4bb8e612291722e6ebfa5ec5e",
+      "passed": 3
+    },
+    {
+      "name": "ordinary_lint",
+      "sha256": "6ab3d8b2c5c59061e6be2d1b8e0a1b093336d93987f36ede0becfa521216b222",
+      "passed": 3
+    },
+    {
+      "name": "pivots",
+      "sha256": "f51c1f0a039c34f9f8800ea6a37e93b0ef7160e883fd3b0e3812e58ed7909da9",
+      "passed": 2
+    },
+    {
+      "name": "placement",
+      "sha256": "02b9bea88c42a2d43d3917b3bd8bedf7c05bc340d17761c7c7aaefd86331c789",
+      "passed": 6
+    },
+    {
+      "name": "resources",
+      "sha256": "c02050338a4039853519765e258e9e91be77c5153c5a2627e2fdf7a9c25ca908",
+      "passed": 7
+    },
+    {
+      "name": "shot_balance",
+      "sha256": "b1f383bc99173e1cf1fabb7212034eed241b504cb2639cb90580f295c74b3423",
+      "passed": 3
+    },
+    {
+      "name": "sun_sky",
+      "sha256": "a5fe73bc134f6118ce49dfad6465abfc34a9bd782dc05b92cf3d4e74c9e5117d",
+      "passed": 8
+    },
+    {
+      "name": "neoblender_export",
+      "sha256": "c36872a946304205abef7d3eb52de7eb35ec16fdaa32549d663cd57aa7da080f",
+      "passed": 22
+    },
+    {
+      "name": "neoblender_kernel",
+      "sha256": "63055146b6382da7362b90b980e26e249c30e7df2619cb69111aac9df1508fe0",
+      "passed": 66
+    },
+    {
+      "name": "neoblender_render",
+      "sha256": "4b18204f9de4c15631076262d5456431bcf919808009c1e203eeee263bf43fb6",
+      "passed": 54
+    }
+  ],
+  "mini_profile": {
+    "revision": "a313fa81f993a2f5e285e1fa90368c8854bc5126",
+    "model": "Mac mini",
+    "chip": "Apple M4 Pro",
+    "memory": 68719476736,
+    "os": "27.0.1",
+    "blender": "02f0899d78e3",
+    "worker_sha": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da",
+    "oidn_sha": "6c32b46becd2b60fd982ceb9637da804743bfba199d8830109276b762c028240",
+    "allowed_differences": [
+      "machine",
+      "os",
+      "chip"
+    ],
+    "compared": 32,
+    "raw_rendered": false,
+    "fifo_client_exists": true
+  },
+  "pressure": {
+    "mode": "Offline macOS CPU footprint probe. Two processes on the second arm. No actual rendering.",
+    "workers": {
+      "cycles": {
+        "pid": 868,
+        "peak": 25985528,
+        "combined": 69765064,
+        "by_pid": {
+          "868": 25985528
+        },
+        "samples": 12,
+        "limits": [
+          25769803776,
+          28991029248
+        ]
+      },
+      "post": {
+        "pid": 872,
+        "peak": 41648608,
+        "combined": 100207064,
+        "by_pid": {
+          "872": 14778920,
+          "873": 41648608
+        },
+        "samples": 18,
+        "limits": [
+          25769803776,
+          28991029248
+        ]
+      }
+    },
+    "samples": 31,
+    "non_normal": null,
+    "compiler_samples": 2,
+    "compiler_peak": 43779536,
+    "before": {
+      "at": 1797940072.3058062,
+      "pressure": 1,
+      "swapouts": 568471
+    },
+    "after": {
+      "at": 1797940073.230504,
+      "pressure": 1,
+      "swapouts": 568471
+    }
+  },
+  "phone_transfer": {
+    "scope": "Offline, read-only copy of published Studio Phone, replayed with altered metadata in an isolated fixture. No MacBook render or cross-check.",
+    "source_key": "940ec4817f501c21a412d9819adad334d02107eef90c68d3dbbd9912747ee151",
+    "source_manifest": "7b5d18885ec4072b116e22834c423e1b674b07ddc01e67fa42562da7f50420d2",
+    "source_files_verified": 15,
+    "same_before_after": true,
+    "integrity": {
+      "sse": 3493629,
+      "values": 2764800,
+      "db": 47.11467297736337,
+      "above_floor": true
+    },
+    "revision": "a92b32ccb15ae835976311768221b888cbec2a41",
+    "readable": true
+  },
+  "transfer_simulation": "Synthetic cross-host, immutable source and device rebind: 32 unique keys, 13 stills, 19 sampled film frames, 188 raw calls, 32/32 warm hits, 0 extra renders, 32/32 imported (12+19+1), 0 imported leases charged",
+  "queue": {
+    "host": "Mac mini",
+    "pid": 28041,
+    "waiter": 28042,
+    "queued": "2026-12-22T10:54:08Z",
+    "position_at_19m36s": 11,
+    "cancelled": "2026-12-22T11:14:08Z",
+    "time_limit_s": 1200,
+    "acquired": false,
+    "renders": 0,
+    "gpu_evidence": false,
+    "action": "Only the verified acquire child was terminated. MacBook must run texture_smoke.py first."
+  }
+}

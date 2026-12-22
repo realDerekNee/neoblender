@@ -1,0 +1,71 @@
+{
+  "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+  "base": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+  "new_nested_initializers": [],
+  "parallel_sites": [
+    ".into_par_iter()",
+    "get_or_build(&TABLE, || {",
+    "(0..64u32).into_par_iter().map(|i| i * i).collect()",
+    ".into_par_iter()",
+    ".map(|_| get_or_build(&TABLE, || (0..4096u64).into_par_iter().map(|i| i * 3).collect()).as_ptr() as usize)",
+    "crate::lazy_table::get_or_build(&DATA, || {",
+    "crate::lazy_table::get_or_build(&DATA, || {",
+    "crate::lazy_table::get_or_build(&DATA, || (0..RES).into_par_iter().map(solve).collect())"
+  ],
+  "sites_checked": [
+    "conductor::data",
+    "coat::data",
+    "microfacet::reflection_tables",
+    "microfacet::tables"
+  ],
+  "cold_start_threads": [
+    4,
+    1,
+    2,
+    4,
+    8
+  ],
+  "cold_start_tests": 18,
+  "table_f32": 95504,
+  "linear_f32_images": 70,
+  "identical": true,
+  "hardware_images_default": true,
+  "green_formula": "cross(sn, t.xyz) * t.w * v.y",
+  "generated_bounds": true,
+  "fresh_export": "on every active layer including cache hit",
+  "timing_and_gates_unchanged": true,
+  "sampling_and_reference_generator_unchanged": true,
+  "unchanged_functions": {
+    "leases.py": [
+      "competitors",
+      "device_messages",
+      "observed_peak"
+    ],
+    "quality.py": [
+      "crop_results",
+      "temporal",
+      "measure",
+      "qualifies",
+      "timed_evidence",
+      "reference_evidence",
+      "measurement_hash",
+      "inspect_ticket"
+    ],
+    "reference_cache.py": [
+      "fingerprint",
+      "prepare",
+      "pack",
+      "unpack"
+    ],
+    "references.py": [
+      "selected",
+      "entries",
+      "missing_entries"
+    ],
+    "raw_cache.py": [
+      "fingerprints",
+      "raw_ticket",
+      "raw_receipt"
+    ]
+  }
+}

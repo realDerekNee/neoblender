@@ -1,0 +1,62 @@
+{
+  "base": "3374813da5e28cfdab3d79c75fb2466e4afc2bc2",
+  "tip": "0cc1268daa0f6350cc45abf47f284cbfef0d0d90",
+  "sources": {
+    "e0d048602302bfc6c759616770dd9e0d58f2f734": {
+      "integrated": "1335a7681a0162c3c2e80924268087f3353d65e9",
+      "paths": [
+        "crates/neoblender-render/src/huge/instanced.rs",
+        "crates/neoblender-render/src/material_nodes.metal",
+        "crates/neoblender-render/src/material_nodes.rs"
+      ]
+    },
+    "29b2ee4a4bf188db7f98f26e7ec9355fc5a20164": {
+      "integrated": "1daf656f3a0ec3fc066b7f779dd048991b6e11d4",
+      "paths": [
+        "crates/neoblender-render/src/huge/instanced.rs",
+        "crates/neoblender-render/src/material_nodes.metal",
+        "crates/neoblender-render/src/material_nodes.rs"
+      ]
+    },
+    "8670e93ab25997bb7dbea9ed1df991e22850d235": {
+      "integrated": "9b9c7153e3abd2c0e2501a697247aa76d61fe953",
+      "paths": [
+        "bench/huge/generated_coords.py",
+        "bench/huge/instanced.py",
+        "bench/huge/test_generated_coords.py"
+      ]
+    },
+    "2cc6fd14998eae7f9f1feadd3c532d9bcddc3ecf": {
+      "integrated": "0cc1268daa0f6350cc45abf47f284cbfef0d0d90",
+      "paths": [
+        "crates/neoblender-render/src/huge/instanced.metal",
+        "crates/neoblender-render/src/huge/instanced.rs"
+      ]
+    },
+    "9f22c40bbb4c225204b32de7f7a4db393ee0510d": {
+      "integrated": "05a01bc924443fe34bfbfad68975ee3b84445c39",
+      "paths": [
+        "crates/neoblender-render/src/lazy_table.rs",
+        "crates/neoblender-render/src/lib.rs",
+        "crates/neoblender-render/src/microfacet.rs",
+        "crates/neoblender-render/src/pathtracer/coat.rs",
+        "crates/neoblender-render/src/pathtracer/conductor.rs"
+      ]
+    }
+  },
+  "rollback": {
+    "without_generated": "b9192b442798121c589482dff7211e4dd08c82a9",
+    "without_transparent": "fcebfee466a9a9c0328fbe6328e78000ae66c598",
+    "previous_upload": "b2b4e154fce592ff71ab748c5f87671dd78afadd",
+    "software_default": "eb51d9de8393f182e632eb0477e3120a0a86537c",
+    "both_switches": "8adefd6da1e8276e1861f1e6022da19b67cd600b",
+    "current": "0cc1268daa0f6350cc45abf47f284cbfef0d0d90"
+  },
+  "reverse_order_same_tree": "e57f9a287922df3240651a4ac9ee33c5187477dd",
+  "default": "NB_INSTANCED_TEXTURES unset => on. The two software-default trees are diagnostic index-only builds. Neither is packaged.",
+  "excluded": [
+    "72b1ccfc",
+    "Spring a2",
+    "tail overlap"
+  ]
+}

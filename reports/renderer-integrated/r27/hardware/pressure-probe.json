@@ -1,0 +1,46 @@
+{
+  "mode": "Offline macOS CPU footprint probe. Two processes on the second arm. No actual rendering.",
+  "workers": {
+    "cycles": {
+      "pid": 868,
+      "peak": 25985528,
+      "combined": 69765064,
+      "by_pid": {
+        "868": 25985528
+      },
+      "samples": 12,
+      "limits": [
+        25769803776,
+        28991029248
+      ]
+    },
+    "post": {
+      "pid": 872,
+      "peak": 41648608,
+      "combined": 100207064,
+      "by_pid": {
+        "872": 14778920,
+        "873": 41648608
+      },
+      "samples": 18,
+      "limits": [
+        25769803776,
+        28991029248
+      ]
+    }
+  },
+  "samples": 31,
+  "non_normal": null,
+  "compiler_samples": 2,
+  "compiler_peak": 43779536,
+  "before": {
+    "at": 1797940072.3058062,
+    "pressure": 1,
+    "swapouts": 568471
+  },
+  "after": {
+    "at": 1797940073.230504,
+    "pressure": 1,
+    "swapouts": 568471
+  }
+}

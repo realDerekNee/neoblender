@@ -1,0 +1,15 @@
+{
+  "scope": "Offline, read-only copy of published Studio Phone, replayed with altered metadata in an isolated fixture. No MacBook render or cross-check.",
+  "source_key": "940ec4817f501c21a412d9819adad334d02107eef90c68d3dbbd9912747ee151",
+  "source_manifest": "7b5d18885ec4072b116e22834c423e1b674b07ddc01e67fa42562da7f50420d2",
+  "source_files_verified": 15,
+  "same_before_after": true,
+  "integrity": {
+    "sse": 3493629,
+    "values": 2764800,
+    "db": 47.11467297736337,
+    "above_floor": true
+  },
+  "revision": "a92b32ccb15ae835976311768221b888cbec2a41",
+  "readable": true
+}

@@ -1,0 +1,132 @@
+[
+  {
+    "threads": 4,
+    "cases": [
+      "lazy_table::tests::a_builder_that_needs_its_own_table_returns",
+      "lazy_table::tests::concurrent_first_uses_agree",
+      "metal_pt::cached_coat_intervals_match_direct_lookup_including_both_endpoints",
+      "metal_pt::cached_conductor_uses_the_same_knots_and_direction_on_both_legs",
+      "microfacet::tests::anisotropic_ggx_is_normalised_and_reduces_to_isotropic",
+      "microfacet::tests::dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection",
+      "microfacet::tests::ggx_smooth_peak_and_sub_float_angle_remain_finite",
+      "microfacet::tests::tables_behave",
+      "pathtracer::physics_reference_tests::physics_additive_multiscatter_includes_two_encounters",
+      "pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough",
+      "pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface",
+      "pathtracer::physics_reference_tests::physics_conductor_spectral_balance",
+      "pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass",
+      "pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density",
+      "pathtracer::physics_reference_tests::physics_furnace_sample_measure",
+      "pathtracer::physics_reference_tests::physics_reflection_sweep",
+      "pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power",
+      "pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power"
+    ],
+    "tables": {
+      "ggx_tables_v2.f32": "cb845866e9865aef89b6914fc1b9ffd9f3293e58a73998f0e645ed5678e10bf7"
+    }
+  },
+  {
+    "threads": 1,
+    "cases": [
+      "lazy_table::tests::a_builder_that_needs_its_own_table_returns",
+      "lazy_table::tests::concurrent_first_uses_agree",
+      "metal_pt::cached_coat_intervals_match_direct_lookup_including_both_endpoints",
+      "metal_pt::cached_conductor_uses_the_same_knots_and_direction_on_both_legs",
+      "microfacet::tests::anisotropic_ggx_is_normalised_and_reduces_to_isotropic",
+      "microfacet::tests::dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection",
+      "microfacet::tests::ggx_smooth_peak_and_sub_float_angle_remain_finite",
+      "microfacet::tests::tables_behave",
+      "pathtracer::physics_reference_tests::physics_additive_multiscatter_includes_two_encounters",
+      "pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough",
+      "pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface",
+      "pathtracer::physics_reference_tests::physics_conductor_spectral_balance",
+      "pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass",
+      "pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density",
+      "pathtracer::physics_reference_tests::physics_furnace_sample_measure",
+      "pathtracer::physics_reference_tests::physics_reflection_sweep",
+      "pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power",
+      "pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power"
+    ],
+    "tables": {
+      "ggx_tables_v2.f32": "cb845866e9865aef89b6914fc1b9ffd9f3293e58a73998f0e645ed5678e10bf7"
+    }
+  },
+  {
+    "threads": 2,
+    "cases": [
+      "lazy_table::tests::a_builder_that_needs_its_own_table_returns",
+      "lazy_table::tests::concurrent_first_uses_agree",
+      "metal_pt::cached_coat_intervals_match_direct_lookup_including_both_endpoints",
+      "metal_pt::cached_conductor_uses_the_same_knots_and_direction_on_both_legs",
+      "microfacet::tests::anisotropic_ggx_is_normalised_and_reduces_to_isotropic",
+      "microfacet::tests::dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection",
+      "microfacet::tests::ggx_smooth_peak_and_sub_float_angle_remain_finite",
+      "microfacet::tests::tables_behave",
+      "pathtracer::physics_reference_tests::physics_additive_multiscatter_includes_two_encounters",
+      "pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough",
+      "pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface",
+      "pathtracer::physics_reference_tests::physics_conductor_spectral_balance",
+      "pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass",
+      "pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density",
+      "pathtracer::physics_reference_tests::physics_furnace_sample_measure",
+      "pathtracer::physics_reference_tests::physics_reflection_sweep",
+      "pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power",
+      "pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power"
+    ],
+    "tables": {
+      "ggx_tables_v2.f32": "cb845866e9865aef89b6914fc1b9ffd9f3293e58a73998f0e645ed5678e10bf7"
+    }
+  },
+  {
+    "threads": 4,
+    "cases": [
+      "lazy_table::tests::a_builder_that_needs_its_own_table_returns",
+      "lazy_table::tests::concurrent_first_uses_agree",
+      "metal_pt::cached_coat_intervals_match_direct_lookup_including_both_endpoints",
+      "metal_pt::cached_conductor_uses_the_same_knots_and_direction_on_both_legs",
+      "microfacet::tests::anisotropic_ggx_is_normalised_and_reduces_to_isotropic",
+      "microfacet::tests::dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection",
+      "microfacet::tests::ggx_smooth_peak_and_sub_float_angle_remain_finite",
+      "microfacet::tests::tables_behave",
+      "pathtracer::physics_reference_tests::physics_additive_multiscatter_includes_two_encounters",
+      "pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough",
+      "pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface",
+      "pathtracer::physics_reference_tests::physics_conductor_spectral_balance",
+      "pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass",
+      "pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density",
+      "pathtracer::physics_reference_tests::physics_furnace_sample_measure",
+      "pathtracer::physics_reference_tests::physics_reflection_sweep",
+      "pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power",
+      "pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power"
+    ],
+    "tables": {
+      "ggx_tables_v2.f32": "cb845866e9865aef89b6914fc1b9ffd9f3293e58a73998f0e645ed5678e10bf7"
+    }
+  },
+  {
+    "threads": 8,
+    "cases": [
+      "lazy_table::tests::a_builder_that_needs_its_own_table_returns",
+      "lazy_table::tests::concurrent_first_uses_agree",
+      "metal_pt::cached_coat_intervals_match_direct_lookup_including_both_endpoints",
+      "metal_pt::cached_conductor_uses_the_same_knots_and_direction_on_both_legs",
+      "microfacet::tests::anisotropic_ggx_is_normalised_and_reduces_to_isotropic",
+      "microfacet::tests::dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection",
+      "microfacet::tests::ggx_smooth_peak_and_sub_float_angle_remain_finite",
+      "microfacet::tests::tables_behave",
+      "pathtracer::physics_reference_tests::physics_additive_multiscatter_includes_two_encounters",
+      "pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough",
+      "pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface",
+      "pathtracer::physics_reference_tests::physics_conductor_spectral_balance",
+      "pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass",
+      "pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density",
+      "pathtracer::physics_reference_tests::physics_furnace_sample_measure",
+      "pathtracer::physics_reference_tests::physics_reflection_sweep",
+      "pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power",
+      "pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power"
+    ],
+    "tables": {
+      "ggx_tables_v2.f32": "cb845866e9865aef89b6914fc1b9ffd9f3293e58a73998f0e645ed5678e10bf7"
+    }
+  }
+]
