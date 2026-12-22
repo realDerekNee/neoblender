@@ -184,10 +184,27 @@ meshes = [o for o in meshes if o.data.polygons]
 # up through the reflection probe instead.
 cards = [o for o in meshes if not o.visible_camera]
 meshes = [o for o in meshes if o.visible_camera]
-# Drop what does not render, so nothing hidden ends up in the file.
-for o in list(sc.objects):
-    if o.type in GEOM | {"CURVES", "POINTCLOUD", "VOLUME", "GPENCIL", "GREASEPENCIL"} and o not in meshes and o not in cards:
-        bpy.data.objects.remove(o, do_unlink=True)
+# Drop what does not render, so nothing hidden ends up in the file. What hangs on a dropped object stays where it
+# is: Classroom's window blinds are children of planes without faces, and without them all eight fell in one place
+# near the room's origin, leaving the windows bare and the sun in the room.
+doomed = {o for o in sc.objects
+          if o.type in GEOM | {"CURVES", "POINTCLOUD", "VOLUME", "GPENCIL", "GREASEPENCIL"}
+          and o not in meshes and o not in cards}
+if ANIM:
+    # Its motion may be what moves them: a dropped object with children left stays (it has nothing to show).
+    def carries(o):
+        return any(c not in doomed or carries(c) for c in o.children)
+
+    doomed = {o for o in doomed if not carries(o)}
+vl.update()
+orphans = [(c, c.matrix_world.copy()) for o in doomed for c in o.children if c not in doomed]
+for c, m in orphans:
+    c.parent = None
+    c.matrix_world = m
+if orphans:
+    note(f"{len(orphans)} objects keep their place without a parent that doesn't render")
+for o in doomed:
+    bpy.data.objects.remove(o, do_unlink=True)
 note(f"{len(meshes)} mesh objects, {sum(len(o.data.polygons) for o in meshes)} faces")
 
 
@@ -1452,7 +1469,10 @@ except Exception as e:  # noqa: BLE001
 
 if portals:
     try:
+        _shown = {o for o in cards if not o.hide_render}
         _msg = apply_portals(sc, portals, meshes)
+        # A card whose sky went into the world must not light the room a second time as an area light.
+        cards = [o for o in cards if o not in _shown or not o.hide_render]
     except Exception as e:
         _msg = f"sky portal left as baked: {e}"
     if _msg:
