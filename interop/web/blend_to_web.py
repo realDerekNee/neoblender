@@ -96,6 +96,9 @@ FRAME = sc.frame_current
 
 # ------------------------------------------------------------------ Cycles on the GPU
 sc.render.engine = "CYCLES"
+# The probe and the sky are light: the film's compositing (the Barcelona Pavilion's contrast turned its sky into
+# patches of pure colour), its video strips and its render border are not for them.
+sc.render.use_compositing = sc.render.use_sequencer = sc.render.use_border = False
 try:
     prefs = bpy.context.preferences.addons["cycles"].preferences
     for kind in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
