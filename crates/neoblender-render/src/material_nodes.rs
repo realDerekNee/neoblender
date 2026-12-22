@@ -276,15 +276,14 @@ impl Program {
         }
         let instance: [Row; 11] = serde_json::from_value(desc["node_instance"].clone()).map_err(|e| e.to_string())?;
         let mut rows = instance.to_vec();
-        if !instanced {
-            // An unused inverse-transpose padding component. Older snapshots
-            // inherit Blender's enabled default without shifting any offsets.
-            rows[8][3] = match graph.get("bump_map_correction") {
-                None | Some(Value::Bool(true)) => 0.,
-                Some(Value::Bool(false)) => -1.,
-                _ => return Err("invalid bump map correction switch".into()),
-            };
-        }
+        // Use inverse-transpose padding. Instanced programs reserve 8.w for
+        // their opcode mask. Older snapshots inherit Blender's enabled default.
+        let correction_row = if instanced { 9 } else { 8 };
+        rows[correction_row][3] = match graph.get("bump_map_correction") {
+            None | Some(Value::Bool(true)) => 0.,
+            Some(Value::Bool(false)) => -1.,
+            _ => return Err("invalid bump map correction switch".into()),
+        };
         rows.push([ops.len() as f32, leaves.len() as f32, 0., 0.]);
         let mut images = Vec::new();
         for (i, op) in ops.iter().enumerate() {
@@ -552,10 +551,18 @@ mod tests {
             "ops":[["constant",0,[],[[1,1,1,1]]]],"leaves":[[1,0,vec![0;28]]]}});
         let load = |d: &Value| Program::read(Path::new("."), d, &mut Atlas::default());
         assert_eq!(load(&d).unwrap().rows[8][3], 0.);
+        let instanced = |d: &Value| Program::read_instanced(Path::new("."), d, &mut Atlas::default());
+        d["channels"] = json!([]);
+        assert_eq!(instanced(&d).unwrap().rows[9][3], 0.);
         d["node_graph"]["bump_map_correction"] = json!(false);
         assert_eq!(load(&d).unwrap().rows[8][3], -1.);
+        d["node_instance"][8][3] = json!(7);
+        let p = instanced(&d).unwrap();
+        assert_eq!(p.rows[8][3], 7.);
+        assert_eq!(p.rows[9][3], -1.);
         d["node_graph"]["bump_map_correction"] = json!(0);
         assert!(load(&d).is_err());
+        assert!(instanced(&d).is_err());
     }
 
     #[test]
