@@ -1,0 +1,116 @@
+{
+  "with_probe_no_dfbb0540": {
+    "tree": "5863b09197cadc570ff015a67d24a2c708be0c64",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "cea313d5f4ac45c3c94f6aa9347c8600f6776b079563b71bdb14ce9e3da05d65"
+  },
+  "with_probe_no_a5114b2f": {
+    "tree": "862762098dc41158f9af19a74462a6414cef2c85",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "2f9fc267f2300c41d7fb7cfce51bc776893278c1fce2e6a0ac725c1c92502c06"
+  },
+  "with_probe_no_fc87d11c": {
+    "tree": "bc1a4a2673fcf4a849df34a7fabadcdc30e731a4",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "63a958e4d71e3ce409b4b76a8038c3db1783cfba204b7c162a017774aed21a31"
+  },
+  "with_probe_no_8761adc9": {
+    "tree": "3f6f8054e5f23e14f1194d411f012b55223e8c5c",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "949c0a1ff3ab377251d3e4668f555ee7529b8e0d5ada73b3d058e25adc5f1303"
+  },
+  "with_probe_no_0823fe1a": {
+    "tree": "e0d75492cb0a8a942944a161529d22bb1644673a",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "7d34e5e53edff44b0b878455342ba5388c798931bcce51415d998d93858f01c4"
+  },
+  "combined": {
+    "tree": "242ac57d1c6d61e8f41c10d7d74da1ad3055593a",
+    "check": true,
+    "command": [
+      "cargo",
+      "check",
+      "--release",
+      "--offline",
+      "--locked",
+      "-j4",
+      "-p",
+      "neoblender-render",
+      "--tests",
+      "--lib",
+      "--features",
+      "huge-scenes,bench-linear,still-metallib,bench-oidn-commands"
+    ],
+    "log_sha256": "0cf9b61c543a3a528685b264d8c1d1ff59261a8a6135586e51ab78edbfe8b3fc"
+  }
+}
