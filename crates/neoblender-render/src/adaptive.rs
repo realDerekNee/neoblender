@@ -40,6 +40,12 @@ impl Adaptive {
     /// count (`0` = automatic: `ceil(16 / threshold^0.3)`, at least 4: 0.1 → 32, 0.01 → 64, 0.001 → 128).
     /// `None` when adaptive sampling cannot stop any pixel before `spp`.
     pub(crate) fn new(spp: u32, noise_threshold: f32, min_samples: u32) -> Option<Self> {
+        let (_, a) = Self::resolve(spp, noise_threshold, min_samples);
+        (a.first_check() < spp).then_some(a)
+    }
+
+    /// Also return the effective UI target, even for a cap reached before the first check.
+    pub(crate) fn resolve(spp: u32, noise_threshold: f32, min_samples: u32) -> (f32, Self) {
         let ui = if noise_threshold > 0.0 {
             noise_threshold
         } else {
@@ -55,7 +61,7 @@ impl Adaptive {
             min_samples,
             step: STEP,
         };
-        (a.first_check() < spp).then_some(a)
+        (ui, a)
     }
 
     /// Default for a still render: on (Blender's default threshold and automatic minimum) when the image is
@@ -83,7 +89,7 @@ impl Adaptive {
     /// Number of samples taken when the first convergence check runs (Cycles: after the 0-based sample index
     /// `(min_samples + 1) | (step - 1)`).
     pub(crate) fn first_check(&self) -> u32 {
-        ((self.min_samples + 1) | (self.step - 1)) + 1
+        (self.min_samples.saturating_add(1) | (self.step - 1)).saturating_add(1)
     }
 
     /// Sample count at which to stop next, after `done` samples (a convergence check point, or `spp`).

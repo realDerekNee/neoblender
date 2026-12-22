@@ -569,7 +569,7 @@ fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) ->
 /// This is optional and separate from the first-render timer. No image or
 /// acceleration structure can be created through this entry point.
 pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
-    if !(1..=4096).contains(&spp) || std::env::var_os("NB_INSTANCED_PROFILE").is_some() {
+    if !(1..=8192).contains(&spp) || std::env::var_os("NB_INSTANCED_PROFILE").is_some() {
         return Err("invalid precompile request".into());
     }
     autoreleasepool(|_| {
@@ -599,7 +599,7 @@ pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
 }
 
 pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
-    if !(1..=4096).contains(&spp)
+    if !(1..=8192).contains(&spp)
         || !(1..=25).contains(&runs)
         || (runs > 8 && std::env::var_os("NB_FILM_FD").is_none())
         || tag.is_empty()
@@ -748,11 +748,6 @@ fn render_inner<'scope>(
         Ok("1") => true,
         Ok("0") | Err(std::env::VarError::NotPresent) => false,
         _ => return Err("invalid camera detail policy".into()),
-    };
-    let debug = if detail {
-        format!("{debug}#define NB_MEASURED_EDGES 1\n")
-    } else {
-        debug
     };
     let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
@@ -1109,7 +1104,7 @@ fn render_inner<'scope>(
         .flatten()
         .copied()
         .collect();
-    // Independent inverse-CDF camera samples allow each tile to stop
+    // Independent inverse-CDF camera samples allow each pixel to stop
     // without tracing a halo or correlating the inputs to the denoiser.
     let filter = if noise_target.is_some() {
         buf_with(d, &spec.pixel_filter.inverse())
@@ -1182,7 +1177,8 @@ fn render_inner<'scope>(
     // The adaptive inverse-CDF path has independent footprints instead.
     let scattered_guides = with_guides && reconstruct && wave && shadows.scattering;
     let shared_scatter = scattered_guides && noise_target.is_none();
-    let primary_match = scattered_guides && noise_target.is_some() && !extended_film;
+    let post_filter = !optical_tree && (noise_target.is_none() || detail);
+    let primary_match = post_filter && scattered_guides && noise_target.is_some() && !extended_film;
     let mut peak = d.currentAllocatedSize();
     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
     let prep = start.elapsed().as_secs_f64() * 1e3;
@@ -1440,27 +1436,17 @@ fn render_inner<'scope>(
         None
     };
     let mut sample_maps = Vec::new();
-    let pilot = adaptive::pilot(group).min(spp);
-    let estimate = if let Some(goal) = noise_target {
+    let sampling = noise_target.map(|goal| crate::camera_sampling::Sampling::request(spp, goal)).transpose()?;
+    let estimate = if let Some(plan) = sampling {
         if !reconstruct {
             return Err("adaptive sampling requires finite camera footprints".into());
         }
-        let map = d
-            .newBufferWithLength_options(adaptive::tile_count(w, h) * 16, MTLResourceOptions::StorageModeShared)
-            .ok_or("camera tile map")?;
-        let scratch = d
-            .newBufferWithLength_options(
-                (adaptive::tile_count(w, h) + if group < pilot { (w * h) as usize } else { 0 }) * 8,
-                MTLResourceOptions::StorageModePrivate,
-            )
-            .ok_or("camera moments")?;
-        Some((
-            map,
-            scratch,
-            pipe("estimate_instanced")?,
-            pipe("allocate_instanced")?,
-            goal,
-        ))
+        let pixels = (w * h) as usize;
+        let map = d.newBufferWithLength_options(pixels * 4, MTLResourceOptions::StorageModeShared)
+            .ok_or("camera sample counts")?;
+        let half = d.newBufferWithLength_options(pixels * 16, MTLResourceOptions::StorageModePrivate)
+            .ok_or("camera class A")?;
+        Some((map, half, pipe("filter_camera")?, plan))
     } else {
         None
     };
@@ -1575,7 +1561,7 @@ fn render_inner<'scope>(
             }
         }
         let begin = Instant::now();
-        // The dense pilot must not inherit a sparse tail's units. The
+        // The first group starts dense, even after a sparse frame. The
         // visibility grid has its own ray cost and is also addressable.
         // More than 8 MiB of 64-byte instance records can also make a
         // camera wave expensive, even without material queries or fog.
@@ -1617,13 +1603,14 @@ fn render_inner<'scope>(
             frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
         }
         let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
-        let mut sample_end = spp;
-        let mut tail = (spp, 0u32);
+        let mut active_widths = Vec::new();
         let mut busy = 0.;
         let mut shadow = 0.;
         for pass in 0..if profile { 20 } else { spp / group } {
-            if !profile && pass * group >= sample_end {
-                break;
+            // When the whole frame converges, skip empty groups but still
+            // visit the final reconstruction to normalize every plane.
+            if !active_widths.is_empty() && active_widths.iter().all(|&v| v == 0) && (pass + 1) * group < spp {
+                continue;
             }
             let mode = if pass > 15 && profile {
                 pass - 10
@@ -1636,22 +1623,9 @@ fn render_inner<'scope>(
             // Complete all camera rows before resolving any deferred shadows.
             // A wave owns its bounded queues through the last bounce.
             let mut counts_by_depth = vec![0u32; stages - 1];
-            // Match needs_camera exactly. Do not consult the map until
-            // the pilot fence, including on subsequent resident frames.
-            let slots = if sample == tail.0 { tail.1 } else { 0 };
-            // The packed tail is a dense rectangle of jobs in scratch
-            // storage. Only unpacked groups use the sensor's occupancy.
-            let dispatch_rows = (if slots == 0 { h } else { slots.div_ceil(w / 8) * 8 }) * bands_per_row;
-            camera.start_group(dispatch_rows, slots != 0);
-            let widths = if sparse && slots == 0 && sample >= pilot {
-                let map = &estimate.as_ref().ok_or("missing sample map")?.0;
-                let budgets = unsafe {
-                    std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
-                };
-                bands::active_widths(w, budgets, sample)
-            } else {
-                Vec::new()
-            };
+            let dispatch_rows = h * bands_per_row;
+            camera.start_group(dispatch_rows, false);
+            let widths = if sparse { active_widths.as_slice() } else { &[] };
             let mut next_row = 0;
             let mut next_shadow = if deferred { 0 } else { h };
             let mut bands = 0u32;
@@ -1668,7 +1642,7 @@ fn render_inner<'scope>(
                     let count = wanted.min(rows);
                     (count, w * count)
                 } else {
-                    bands::fit(&widths, first_row, wanted, rows * w)
+                    bands::fit(widths, first_row, wanted, rows * w)
                 };
                 if height == 0 {
                     return Err("wave queue cannot fit one row".into());
@@ -1703,7 +1677,7 @@ fn render_inner<'scope>(
                             spp,
                             seed,
                             nlights,
-                            mode.max(slots),
+                            mode,
                             (stage as u32).max(segment),
                             first_row,
                         ];
@@ -1872,62 +1846,7 @@ fn render_inner<'scope>(
                     // Neighbouring filter footprints can straddle a band edge.
                     // Reconstruct exactly once from the complete sample group.
                     if let (true, Some((weights, accumulated, kernel))) = (last, &reconstruction) {
-                        let params = [w, h, sample, spp, seed, nlights, slots, 0, 0];
-                        if let Some((map, scratch, estimator, allocate, goal)) = &estimate {
-                            if sample < pilot {
-                                let enc = cb.computeCommandEncoder().ok_or("estimate")?;
-                                enc.setComputePipelineState(estimator);
-                                unsafe {
-                                    enc.setBytes_length_atIndex(
-                                        NonNull::from(&params).cast(),
-                                        std::mem::size_of_val(&params),
-                                        1,
-                                    );
-                                    enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
-                                    enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
-                                }
-                                enc.dispatchThreadgroups_threadsPerThreadgroup(
-                                    MTLSize {
-                                        width: w.div_ceil(8) as usize,
-                                        height: h.div_ceil(8) as usize,
-                                        depth: 1,
-                                    },
-                                    MTLSize {
-                                        width: 8,
-                                        height: 8,
-                                        depth: 1,
-                                    },
-                                );
-                                enc.endEncoding();
-                            }
-                            if sample + group == pilot {
-                                let enc = cb.computeCommandEncoder().ok_or("allocate samples")?;
-                                enc.setComputePipelineState(allocate);
-                                unsafe {
-                                    enc.setBytes_length_atIndex(
-                                        NonNull::from(&params).cast(),
-                                        std::mem::size_of_val(&params),
-                                        1,
-                                    );
-                                    enc.setBytes_length_atIndex(NonNull::from(goal).cast(), 4, 2);
-                                    enc.setBuffer_offset_atIndex(Some(scratch), 0, 14);
-                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
-                                }
-                                enc.dispatchThreadgroups_threadsPerThreadgroup(
-                                    MTLSize {
-                                        width: 1,
-                                        height: 1,
-                                        depth: 1,
-                                    },
-                                    MTLSize {
-                                        width: 256,
-                                        height: 1,
-                                        depth: 1,
-                                    },
-                                );
-                                enc.endEncoding();
-                            }
-                        }
+                        let params = [w, h, sample, spp, seed, nlights, 0, 0, 0];
                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
                         enc.setComputePipelineState(kernel);
                         unsafe {
@@ -1940,7 +1859,10 @@ fn render_inner<'scope>(
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
                             enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
-                            if let Some((map, ..)) = &estimate {
+                            if let Some((map, half, _, plan)) = &estimate {
+                                let config = if plan.check(sample + group) { plan.params() } else { [0.; 2] };
+                                enc.setBytes_length_atIndex(NonNull::from(&config).cast(), 8, 3);
+                                enc.setBuffer_offset_atIndex(Some(half), 0, 14);
                                 enc.setBuffer_offset_atIndex(Some(map), 0, 25);
                             }
                             if let (Some(raw), Some(out)) = (&camera_guides, &filtered_guides) {
@@ -1963,6 +1885,18 @@ fn render_inner<'scope>(
                                 depth: 1,
                             },
                         );
+                        if let Some((map, half, filter, plan)) = &estimate {
+                            if plan.check(sample + group) {
+                                enc.setComputePipelineState(filter);
+                                unsafe {
+                                    enc.setBuffer_offset_atIndex(Some(half), 0, 14);
+                                    enc.setBuffer_offset_atIndex(Some(map), 0, 25);
+                                }
+                                enc.dispatchThreads_threadsPerThreadgroup(
+                                    MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                                    MTLSize { width: 16, height: 8, depth: 1 });
+                            }
+                        }
                         enc.endEncoding();
                     }
                     if let (true, Some(pipeline)) = (last, &fold) {
@@ -2061,32 +1995,24 @@ fn render_inner<'scope>(
                     }
                 }
             }
-            if sample + group == pilot {
-                if let Some((map, ..)) = &estimate {
-                    // The pilot command buffer is complete and the next one
-                    // has not started. Fill the lookup area after the budgets.
-                    // Both remain immutable on the GPU for the rest of the frame.
-                    let n = adaptive::tile_count(w, h);
-                    let storage =
-                        unsafe { std::slice::from_raw_parts_mut(map.contents().as_ptr().cast::<u32>(), 4 * n) };
-                    let (peak, mut receipt) = adaptive::summarize(w, h, spp, group, &storage[..n])?;
-                    if !deferred {
-                        tail = adaptive::pack_tail(w, h, group, peak, storage);
-                    }
-                    receipt["packed_slots"] = json!(tail.1);
-                    sample_end = if tail.1 > 0 {
-                        receipt["packed_from"] = json!(tail.0);
-                        tail.0 + group
-                    } else {
-                        peak
-                    };
-                    sample_maps.push(receipt);
-                }
-            }
             if wave && !split && !profile {
                 bands_per_group.push(bands);
                 if sparse {
-                    widths_per_group.push(widths);
+                    widths_per_group.push(widths.to_vec());
+                }
+            }
+            if let Some((map, _, _, plan)) = &estimate {
+                let end = sample + group;
+                if plan.check(end) || end == spp {
+                    // The full-group fence covers reconstruction and both filter axes.
+                    let counts = unsafe {
+                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), (w * h) as usize)
+                    };
+                    if end == spp {
+                        sample_maps.push(plan.summary(counts.iter().copied())?);
+                    } else {
+                        active_widths = bands::active_widths(w, counts);
+                    }
                 }
             }
             if wave && sample == 0 {
@@ -2196,7 +2122,7 @@ fn render_inner<'scope>(
                         &mut rgb,
                         stats.ok_or("missing optical film statistics")?,
                     )?;
-                } else if offset == 0 && (estimate.is_none() || detail) {
+                } else if offset == 0 && post_filter {
                     if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
                         if primary_match {
@@ -2292,18 +2218,20 @@ fn render_inner<'scope>(
         }
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
         if with_guides {
-            report["filter_isolated"] = json!(path_stats.is_some() && !optical_tree);
+            report["filter_isolated"] = json!(path_stats.is_some() && post_filter);
             if optical_tree {
                 report["optical_reconstruction"] = json!("full");
             }
-            report["variance_filter"] = json!(path_stats.is_some() && !primary_match && !optical_tree);
+            report["variance_filter"] = json!(path_stats.is_some() && post_filter && !primary_match);
             report["scattered_filter"] = json!(shared_scatter);
             report["primary_match"] = json!(primary_match);
             report["guide_contrast"] = json!(primary_match);
         }
     }
-    if let Some(goal) = noise_target {
-        report["adaptive"] = json!({"detail":if detail {"measured_edges"} else {"oidn"}, "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+    if let Some(plan) = sampling {
+        report["adaptive"] = json!({"detail":if detail {"measured_edges"} else {"oidn"},
+            "filter":"inverse_cdf","estimator":"cycles_half","target":plan.target,
+            "pilot":plan.first,"tile":1,"frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
