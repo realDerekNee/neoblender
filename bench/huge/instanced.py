@@ -63,7 +63,7 @@ if req.get("pillow"):
 from atlas_surface import Surface
 from light_range import emission_profile, lamp_flags, light_strength
 from mesh_displacement import displace_mesh, needs_displacement
-from generated_coords import bind_generated, from_rest, request_rest_positions
+from generated_coords import bind_generated, from_rest, request_rest_positions, texture_bounds
 from export_cache import (
     AtlasWriter,
     link_snapshot,
@@ -439,6 +439,7 @@ def mesh_object(o, mesh):
     # Axis reductions on a strided view avoid the general 3-way ufunc loop.
     lo = np.array([row.min() for row in p.T])
     hi = np.array([row.max() for row in p.T])
+    lo, hi = texture_bounds(mesh, lo, hi)
     groups = [(material_override or o.material_slots[slot].material, loops) for slot, loops in slots]
     original_points = p
     p, moved = displace_mesh(p, cn, groups, lambda: data(mesh.vertices, "normal", 3))
