@@ -58,6 +58,8 @@ const OIDN_DEVICE_TYPE_METAL: i32 = 5;
 type Handle = *mut c_void;
 
 type DeviceCall = unsafe extern "C" fn(Handle);
+type BufferStorage = unsafe extern "C" fn(Handle) -> i32;
+type BufferData = unsafe extern "C" fn(Handle) -> *mut c_void;
 
 #[allow(non_snake_case)]
 struct Api {
@@ -80,6 +82,7 @@ struct Api {
     oidnExecuteFilter: DeviceCall,
     // Optional pair. Do not queue any filter without a device fence.
     queued_filters: Option<(DeviceCall, DeviceCall)>,
+    host_buffers: Option<(BufferStorage, BufferData)>,
     oidnReleaseFilter: unsafe extern "C" fn(Handle),
 }
 
@@ -187,6 +190,16 @@ fn load_api() -> Option<Api> {
             },
             oidnCommitFilter: sym!(oidnCommitFilter),
             oidnExecuteFilter: sym!(oidnExecuteFilter),
+            host_buffers: {
+                let storage = unsafe { dlsym(h, c"oidnGetBufferStorage".as_ptr()) };
+                let data = unsafe { dlsym(h, c"oidnGetBufferData".as_ptr()) };
+                (!storage.is_null() && !data.is_null()).then(|| unsafe {
+                    (
+                        std::mem::transmute::<*mut c_void, BufferStorage>(storage),
+                        std::mem::transmute::<*mut c_void, BufferData>(data),
+                    )
+                })
+            },
             queued_filters: {
                 let optional = |name: &CStr| {
                     // SAFETY: the two optional OIDN functions both have
@@ -804,6 +817,21 @@ unsafe fn run(
     execute_plan(d, edit, key, color, albedo, normal, retain)
 }
 
+/// SAFETY: buffer must be a live OIDN buffer from the given device.
+/// The caller keeps the plan locked while accessing the returned address.
+unsafe fn metal_host_ptr(
+    access: Option<(BufferStorage, BufferData)>,
+    kind: &str,
+    buffer: Handle,
+) -> Option<std::ptr::NonNull<u8>> {
+    const OIDN_STORAGE_HOST: i32 = 1;
+    let (storage, data) = access?;
+    if kind != "metal" || storage(buffer) != OIDN_STORAGE_HOST {
+        return None;
+    }
+    std::ptr::NonNull::new(data(buffer).cast::<u8>())
+}
+
 unsafe fn execute_plan(
     d: &mut Device,
     edit: bool,
@@ -843,9 +871,19 @@ unsafe fn execute_plan(
         }
     }
     let t = std::time::Instant::now();
+    // OIDN's Metal read/write calls blit through temporary MTLBuffers.
+    // Only HOST storage guarantees a CPU pointer. Device addresses and
+    // managed buffers must go through the ordinary OIDN transfer API.
+    let host_ptr = |buffer| metal_host_ptr(api.host_buffers, d.kind, buffer);
     let write = |b: Handle, v: &[[f32; 3]]| {
         let (p, len) = as_bytes(v);
-        (api.oidnWriteBuffer)(b, 0, len, p);
+        if let Some(dst) = host_ptr(b) {
+            // The locked plan owns disjoint, full-frame buffers. All previous
+            // work is fenced before the plan can be used again.
+            std::ptr::copy_nonoverlapping(p.cast::<u8>(), dst.as_ptr(), len);
+        } else {
+            (api.oidnWriteBuffer)(b, 0, len, p);
+        }
     };
     write(plan.color, color);
     let reuse = inputs.is_some_and(|(a, n)| plan.guides.as_ref().is_some_and(|g| g.matches(a, n)));
@@ -904,7 +942,12 @@ unsafe fn execute_plan(
             (api.oidnExecuteFilter)(f);
         }
     }
-    (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
+    if let Some(src) = host_ptr(plan.output) {
+        // Both execution paths above have completed the output before this copy.
+        std::ptr::copy_nonoverlapping(src.as_ptr(), out.as_mut_ptr().cast::<u8>(), n * 12);
+    } else {
+        (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
+    }
     if dbg {
         eprintln!("oidn[{}]: execute {:.1}ms", d.kind, t.elapsed().as_secs_f64() * 1000.0);
     }
@@ -915,6 +958,30 @@ unsafe fn execute_plan(
         return None;
     }
     Some(out)
+}
+
+#[test]
+fn host_access_requires_metal_and_an_explicit_host_buffer() {
+    unsafe extern "C" fn host(_: Handle) -> i32 {
+        1
+    }
+    unsafe extern "C" fn device(_: Handle) -> i32 {
+        2
+    }
+    unsafe extern "C" fn data(p: Handle) -> Handle {
+        p
+    }
+    let mut byte = 0u8;
+    let ptr = std::ptr::NonNull::from(&mut byte);
+    let handle = ptr.as_ptr().cast();
+    // Only the stubs above see this address.
+    unsafe {
+        assert_eq!(metal_host_ptr(Some((host, data)), "metal", handle), Some(ptr));
+        assert!(metal_host_ptr(Some((device, data)), "metal", handle).is_none());
+        assert!(metal_host_ptr(Some((host, data)), "cpu", handle).is_none());
+        assert!(metal_host_ptr(Some((host, data)), "metal", std::ptr::null_mut()).is_none());
+        assert!(metal_host_ptr(None, "metal", handle).is_none());
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
