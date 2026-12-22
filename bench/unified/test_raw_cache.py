@@ -78,6 +78,7 @@ class RawCache(unittest.TestCase):
 
     def test_cached_project_never_imports_a_display_or_clock(self):
         ctx,path,_=self.fixture(True,True)
+        self.assertIsNone(raw_cache.restore(ctx,self.studio,self.cache,require_separate=True))
         parts,hashes,acc=raw_cache.restore(ctx,self.studio,self.cache)
         self.assertEqual(parts,plan.samples(ctx.job))
         self.assertEqual(len(hashes),2)
@@ -121,10 +122,11 @@ class RawCache(unittest.TestCase):
                             sample_range=list(opts["range"]),rgb_sha256=plan.digest(opts["dest"]),ms=[2])
             src,_,dest=opts["images"][0]
             self.assertTrue(np.all(np.fromfile(src,dtype="<f4")==.25))
-            Image.new("RGB",(ctx.w,ctx.h),color="white").save(dest)
-            return dict(view=ctx.view,count=1)
+            for src,_,dest in opts["images"]:
+                Image.new("RGB",(ctx.w,ctx.h),color="white").save(dest)
+            return dict(view=ctx.view,count=3)
         ctx.bg=bg
-        with patch.object(raw_cache,"restore",side_effect=lambda c,s:raw_cache.read_entry(c,key,path)),\
+        with patch.object(raw_cache,"restore",side_effect=lambda c,s,**kw:raw_cache.read_entry(c,key,path)),\
              patch.object(leases,"competitors",return_value=[]),patch.object(leases,"device_messages",return_value=[]):
             ctx.reference([["test",0,0,5,4]],self.studio)
         self.assertEqual(calls,["cycles","display"])

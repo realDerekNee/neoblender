@@ -13,6 +13,7 @@ from paired_instance import warm
 import still_parity
 import cycles_policy
 import raw_cache
+import raw_pair
 
 
 def crop_results(boxes, neo, cy, ref, panel=None, zoom=1):
@@ -89,6 +90,10 @@ def measure(ctx,seed,previous):
 
 
 def qualifies(row,motion):
+    if row.get("reference_ok") is not True or not 0<row.get("max_command_ms",0)<100:
+        return False
+    if row.get("source_verdict","instance") not in ("instance","exact","noise-bounded","source-only"):
+        return False
     if not row.get("fresh") or not passes(row["neo"],row["cycles"]) or not row.get("crops"):
         return False
     for box in row["crops"]:
@@ -120,7 +125,7 @@ def inspect_ticket(out, name, pair=False):
               and cmd["flags"].get("HB_STILL_EXACT_GUIDES")=="0","bad command, clock or reuse")
 
 
-def timed_evidence(out, name, job, row, identity):
+def timed_evidence(out, name, job, row, identity, sigma_sha=None):
     folder=out/"tickets"/name
     lease=data(folder/"lease.json")
     check("cycles.json" in lease["files"],"missing Cycles timing receipt")
@@ -134,7 +139,7 @@ def timed_evidence(out, name, job, row, identity):
               "wrong native Cycles settings")
         check(cy["transport"]==identity,"timed native controls differ from reference")
         measured=cy
-        still_parity.verify(out,name,row,inspect_ticket)
+        still_parity.verify(out,name,row,inspect_ticket,sigma_sha)
     else:
         from paired_instance import check_pair
         from release_policy import camera_plan
@@ -151,6 +156,8 @@ def timed_evidence(out, name, job, row, identity):
         cap,guides=camera_plan(cy["transport"])
         check_pair(cy,post,cap,row["seed"],True,guides,True)
         traces=post["layer_traces"].values() if cy["transport"]["compositor"] else [post["trace"]]
+        check(row["max_command_ms"]==still_parity.metal_max([tr["metal_commands"] for tr in traces]),
+              "changed instance Metal latency")
         still_parity.oidn((folder/"post.log").read_text(errors="replace"),
                           sum(3*(1+int(x.get("denoise_ao",False))) for x in traces))
         check(post["rows"][-1]["sha"]==row["sha256"][0] and
@@ -172,6 +179,7 @@ def result(job,out,identity):
     frames=job["frames"]
     rows=[]
     boxes=None
+    references=[]
     for frame in range(frames):
         here=folder/f"{frame:03}"
         ref=data(here/"reference.json")
@@ -183,18 +191,27 @@ def result(job,out,identity):
         labels=[stem+f"-ref{i:02}" for i in range(len(ref["samples"]))]
         check(ref["tickets"]==labels+[stem+"-view"],"wrong reference ticket set")
         inspect_ticket(out,stem+"-view")
+        view=out/"tickets"/(stem+"-view")
+        check("linear.json" in data(view/"lease.json")["files"],"unbound reference witnesses")
+        evidence=data(view/"linear.json")
+        check(evidence["mean"]==ref["sha256"] and len(set(evidence["sha256"]))==2 and
+              evidence["seeds"]==list(dict.fromkeys(p[0] for p in ref["samples"])) and
+              evidence["block"]==raw_pair.BLOCK and len(evidence["sigma"])==64,"wrong witness binding")
+        check(ref["psnr"]==raw_pair.crosscheck(here,ref["boxes"]),"wrong independent reference PSNR")
+        references.append(ref["psnr"]["full"])
         cached=[]
         if (here/"cache.json").exists():
             cache=data(here/"cache.json")
             cached=cache["ranges"]
             check("size_bytes" not in job and cache["origin"]["revision"]==raw_cache.ORIGIN
-                  and cached and cached==ref["samples"][:len(cached)]
-                  and (len(cached)<len(labels) or cache["linear"]==ref["sha256"]),
+                  and len(cached)==1 and cached==ref["samples"][:1] and cache["linear"]==evidence["sha256"][0],
                   "mixed cached reference")
         films=[raw_cache.raw_ticket(out,label,entry,ref["transport"],job["backend"]=="instance",i<len(cached))
                for i,(label,entry) in enumerate(zip(labels,ref["samples"]))]
         check(len(set(films))==len(labels) and sorted(films)==ref["inputs"] and
               (not cached or cache["inputs"]==films[:len(cached)]),"wrong reference hashes")
+        if len(films)==2:
+            check(films==evidence["sha256"],"wrong independent linear samples")
         if boxes is None:
             boxes=ref["boxes"]
         check(boxes and boxes==ref["boxes"],"changed preregistered crops")
@@ -205,7 +222,8 @@ def result(job,out,identity):
                   row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
                   "unbound pair")
             inspect_ticket(out,key,True)
-            timed_evidence(out,key,job,row,ref["transport"])
+            check(row["reference_ok"] is references[-1]["above_floor"],"wrong raw reference gate")
+            timed_evidence(out,key,job,row,ref["transport"],evidence["sigma"])
             check(row["linear"]==passes(row["neo"],row["cycles"]),"linear gate changed")
             inspect_ticket(out,key+"-display")
             for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:
@@ -220,8 +238,12 @@ def result(job,out,identity):
                 linear=sum(r["linear"] for r in rows),
                 boxes=sum(len(r["crops"]) for r in rows),
                 joint=sum(c["passed"] for r in rows for c in r["crops"]))
+    outrow.update(ref_spp=job["ref"],ref_min_db=min((x["db"] for x in references if x["db"] is not None),default=None),
+                  ref_failed=sum(not x["above_floor"] for x in references),max_command_ms=max(r["max_command_ms"] for r in rows))
     if job["backend"]=="native":
-        outrow["verified_metallib_pairs"]=sum(r["source_match"] is True for r in rows)
+        verdicts=[r["source_verdict"] for r in rows]
+        outrow["source_verdicts"]={s:verdicts.count(s) for s in sorted(set(verdicts))}
+        outrow["verified_metallib_pairs"]=sum(v in ("exact","noise-bounded") for v in verdicts)
         outrow["source_only_pairs"]=sum(r["source_match"] is None for r in rows)
     for side in ("neo","cycles"):
         outrow[side+"_first"]=median(r[side+"_frames"][0] for r in rows if r["frame"]==0)
@@ -234,9 +256,22 @@ def result(job,out,identity):
         visual=doc.get("key")==outrow["review_key"] and all(doc.get(k) is True for k in
                                                             ("interior","right_rim","reflection"))
     quality=all(r["passed"] for r in rows) and visual
-    outrow.update(quality=quality,visual=visual,ratio=None,
-                  reason="ok" if quality else "pending visual review" if all(r["passed"] for r in rows)
-                  else "linear, detail or motion failed")
+    reasons=[]
+    if outrow["ref_failed"]:
+        reasons.append("raw PSNR <= 40 dB")
+    if outrow["max_command_ms"]>=100:
+        reasons.append("Metal command >= 100 ms")
+    reasons.extend(v for v in ("histogram-mismatch","out-of-noise") if v in outrow.get("source_verdicts",{}))
+    if not all(r["linear"] for r in rows):
+        reasons.append("linear")
+    if outrow["joint"]!=outrow["boxes"]:
+        reasons.append("detail")
+    if any(not r.get("temporal",{}).get("passed",True) for r in rows):
+        reasons.append("motion")
+    if not visual:
+        reasons.append("pending visual review")
+    check(bool(reasons)!=quality,"inconsistent rejection evidence")
+    outrow.update(quality=quality,visual=visual,ratio=None,reason=", ".join(reasons) or "ok")
     if quality:
         outrow["ratio"]=outrow["cycles_hot"]/outrow["neo_hot"]
     return outrow

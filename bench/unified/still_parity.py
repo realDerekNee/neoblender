@@ -1,4 +1,7 @@
 """The source witness never lends a clock to the actual Cycles/Neo ticket."""
+import hashlib
+import json
+import math
 import re
 
 from plan import check, data, read
@@ -58,20 +61,88 @@ def route(log, witness):
     return dict(loaded=loaded, source=settings, runtime=runtime)
 
 
-def compare(native, source):
+def metal_max(records):
+    check(records,"no per-command Metal receipt")
+    for r in records:
+        check(r.get("valid") is True and type(r["count"]) is int and r["count"]>0 and
+              type(r["max_ms"]) in (int,float) and math.isfinite(r["max_ms"]) and r["max_ms"]>0,
+              "missing or invalid physical Metal timestamp")
+    return max(r["max_ms"] for r in records)
+
+
+def native_max(log):
+    receipt=[json.loads(line.split(" ",1)[1]) for line in log.splitlines()
+             if line.startswith("NB_METAL_COMMANDS ")]
+    check(len(receipt)==3,"missing command spans for first and both warm frames")
+    return metal_max(receipt)
+
+
+def stable(doc):
+    frames=doc["camera"]
+    return len(frames)==3 and frames[0]==frames[1]==frames[2]
+
+
+def pixel_proof(left, right, primary, replay, shape, sigma):
+    """Only called for a hash mismatch. No changed pixel may hide in a global average."""
+    from PIL import Image
+    import numpy as np
+    from paired_instance import read as read_linear
+    from raw_pair import BLOCK
+    from plan import digest
+    h,w,channels=shape
+    check(channels==3 and sigma.shape==((h+BLOCK-1)//BLOCK,(w+BLOCK-1)//BLOCK,3)
+          and np.isfinite(sigma).all() and np.all(sigma>=0),"invalid reference noise")
+    a,b=(read_linear(f,shape,r["linear"]) for f,r in ((left,primary),(right,replay)))
+    delta=np.abs(a-b)
+    # Tile statistics come only from the independent raw reference seeds.
+    tolerance=sigma.repeat(BLOCK,axis=0).repeat(BLOCK,axis=1)[:h,:w]
+    above=delta>tolerance
+    png=[]
+    for f,r in ((left,primary),(right,replay)):
+        p=f.with_suffix(".png")
+        check(digest(p)==r["png"],"source PNG digest mismatch")
+        with Image.open(p) as im:
+            check(im.size==(w,h) and im.format=="PNG" and im.mode in ("RGB","RGBA"),"bad original PNG")
+            png.append(np.asarray(im,dtype=np.int16))
+    a,b=png
+    check(a.shape==b.shape and np.array_equal(a[:,:,3:],b[:,:,3:]),"different PNG channels or opacity")
+    diff=np.abs(a[:,:,:3]-b[:,:,:3])
+    return dict(pixels=h*w,primary=[primary["linear"],primary["png"]],
+                source=[replay["linear"],replay["png"]],
+                sigma=hashlib.sha256(sigma.astype("<f8").tobytes()).hexdigest(),
+                linear_changed=int(np.any(delta!=0,axis=2).sum()),
+                linear_over=int(np.any(above,axis=2).sum()),linear_max=float(delta.max()),
+                linear_excess=float(np.maximum(delta-tolerance,0).max()),
+                png_changed=int(np.any(diff!=0,axis=2).sum()),png_max=int(diff.max()))
+
+
+def verdict(native, source, proof=None, sigma_sha=None):
     route_a, route_b = native["route"], source["route"]
     check(route_a["loaded"] and not route_b["loaded"] and
           route_b["runtime"] == route_a["runtime"] + len(route_a["loaded"]),
           "source replay did not replace the same libraries")
     check(route_b["source"] == route_a["loaded"][1:], "mismatched source variants")
-    check(native["camera"] == source["camera"] and native["hot"]["seed"] == source["hot"]["seed"]
-          and native["result"]["frame"] == source["result"]["frame"],
-          "camera or seed mismatch in source replay")
-    for kind in ("linear", "png"):
-        check(native[kind] == source[kind], "source replay differs in "+kind)
+    check(native["hot"]["seed"] == source["hot"]["seed"]
+          and native["result"]["frame"] == source["result"]["frame"],"seed or frame mismatch in source replay")
+    if not stable(native) or native["camera"]!=source["camera"]:
+        return "histogram-mismatch"
+    if all(native[k]==source[k] for k in ("linear","png")):
+        check(proof is None, "unexpected evidence for exact replay")
+        return "exact"
+    check(proof and sigma_sha and proof["sigma"]==sigma_sha and
+          proof["primary"]==[native["linear"],native["png"]] and
+          proof["source"]==[source["linear"],source["png"]] and
+          proof["pixels"]==native["result"]["w"]*native["result"]["h"] and
+          0<=proof["linear_over"]<=proof["linear_changed"]<=proof["pixels"] and
+          0<=proof["png_changed"]<=proof["pixels"] and
+          0<=proof["linear_excess"]<=proof["linear_max"]<math.inf and 0<=proof["png_max"]<=255,
+          "missing or unrelated pixel evidence")
+    if proof["linear_over"] or proof["linear_excess"] or proof["png_max"]>1:
+        return "out-of-noise"
+    return "noise-bounded"
 
 
-def verify(out, ticket, row, inspect):
+def verify(out, ticket, row, inspect, sigma_sha):
     def evidence(label, witness):
         folder = out / "tickets" / label
         lease = data(folder / "lease.json")
@@ -92,6 +163,9 @@ def verify(out, ticket, row, inspect):
         check(doc["route"] == route(log,witness)
               and doc["hot"]["seed"] == row["seed"] and doc["frame_index"] == row["frame"] and env.get("SEED")==str(row["seed"]),
               "native receipt is not from this seed and frame")
+        check(doc["max_command_ms"]==native_max(log),"changed Metal latency")
+        check(doc["camera"]==[json.loads(line.split(" ",1)[1]) for line in log.splitlines()
+                              if line.startswith("CAMERA_RECEIPT ")],"changed native histograms")
         return doc, cmd
 
     native, primary = evidence(ticket, False)
@@ -105,7 +179,14 @@ def verify(out, ticket, row, inspect):
             return cmd["argv"][:-1], {k:v for k,v in cmd["flags"].items() if k!="NB_STILL_METALLIB"}
         check(inputs(primary)==inputs(replay) and primary["end"] <= replay["start"],
               "changed input, flags or run order")
-        compare(native, source)
-        check(row["source_match"] is True, "missing byte equality proof")
+        witness=out/"tickets"/(ticket+"-source")
+        files=data(witness/"lease.json")["files"]
+        proof=data(witness/"pixels.json") if "pixels.json" in files else None
+        status=verdict(native,source,proof,sigma_sha)
+        maximum=max(native["max_command_ms"],source["max_command_ms"])
     else:
-        check(row["source_match"] is None, "a source-only frame cannot claim a library hit")
+        status="source-only" if stable(native) else "histogram-mismatch"
+        maximum=native["max_command_ms"]
+    check(row.get("source_verdict")==status and row["max_command_ms"]==maximum and
+          row["source_match"] is (None if status=="source-only" else status=="exact"),
+          "invalid replay verdict or Metal latency")

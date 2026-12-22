@@ -1,6 +1,6 @@
-# NeoBlender R23 · Mac Studio 回归
+# NeoBlender R24 · Mac Studio 回归
 
-**R23 第二阶段必须新建运行目录。禁止混用 R22 的 Cycles 计时、评分和相机回执。**
+**本次只跑 A，在 Studio 新建目录。禁止混入 R22 或 R23 的计时、评分、参考均值和相机回执。**
 
 旧版实例入口的固定 32 样本原色便于与此前各轮直接比较。将原色和降噪成片对比，会让锐度判断偏向 Cycles、噪声判断偏向 Neo，也会漏掉 Cycles 自适应节约的时间。本轮两端均交付降噪成片，计时包含各自的降噪。独立参考仍用原色。
 
@@ -8,8 +8,8 @@
 
 ## 文件和环境
 
-- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R23-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R23-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
-- 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留 60 GiB 磁盘空间。沿用 Studio 的磁盘检查，开始采集前至少 30 GiB，每次取票前和获锁后至少 15 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
+- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R24-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R24-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
+- 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留 60 GiB 磁盘空间。首次采集至少 20 GiB，逐帧、取票前和获锁后至少 10 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
 - 使用现有 `/Users/derek/Documents/.gpu-queue` 和 `/Users/derek/Documents/.gpu-bench.lock`。不手工删锁、清票或停止桌面应用。采集器自己排队，不要再用外层锁包一遍。`plan`、`verify`、`summary` 均不渲染。`verify` 用主机查询命令读取构建标识，无需创建 Metal 设备。
 - 正式计时只允许在 Studio 上运行。源码包没有预设一台机器的编译产物。所有原生工程由包内脚本编译，实例输入重新导出各可见层，保留 Depth 和发光采样信息。
 
@@ -21,9 +21,9 @@
 set -eu
 DROP=/Users/derek/Documents/.neoblender-context
 cd "$DROP"
-shasum -a 256 -c R23-SHA256SUMS
-LAB=$(mktemp -d "$DROP/.R23.XXXXXXXX")
-unzip -q R23-Studio.zip -d "$LAB"
+shasum -a 256 -c R24-SHA256SUMS
+LAB=$(mktemp -d "$DROP/.R24.XXXXXXXX")
+unzip -q R24-Studio.zip -d "$LAB"
 cd "$LAB"/NeoBlender-*
 unzip -q "$DROP/R22-inputs.zip"
 python3.12 -m venv .venv
@@ -35,7 +35,7 @@ python3 -B bench/unified/run.py plan
 pwd
 ```
 
-在已配好依赖的环境中可跳过虚拟环境和安装步骤。Mac mini 复核使用 Python 3.12.11、NumPy 2.5.5、Pillow 13.0.0、SciPy 1.18.1、Rust 1.96.0。首次构建会编译两套接口和物理探针，执行主机测试和 CPU 物理检查。`target/r23-build.json` 绑定源码、产物、构建机、芯片、系统、SDK 及编译器。构建时在本机生成 base、packed、simple 三套库，缺任一项即停止。运行机或工具链发生变化时须本机重建，`inputs` 下每个文件由 `bench/unified/assets.json` 校验。
+在已配好依赖的环境中可跳过虚拟环境和安装步骤。Mac mini 复核使用 Python 3.12.11、NumPy 2.5.5、Pillow 13.0.0、SciPy 1.18.1、Rust 1.96.0。首次构建会编译两套接口和物理探针，执行主机测试和 CPU 物理检查。`target/r24-build.json` 绑定源码、产物、构建机、芯片、系统、SDK 及编译器。构建时在本机生成 base、packed、simple 三套库，缺任一项即停止。运行机或工具链发生变化时须本机重建，`inputs` 下每个文件由 `bench/unified/assets.json` 校验。
 
 ## 启动
 
@@ -50,9 +50,11 @@ python3 -B bench/unified/run.py suite --output "$PWD/results-dev"
 python3 -B bench/unified/run.py summary --output "$PWD/results-dev"
 ```
 
+默认磁盘设置相当于 `--start-free-gib 20 --ticket-free-gib 10`。两个参数单位为 GiB，须为正整数，起跑阈值不低于每票阈值。如需调整，在首次启动 `suite` 时传入并沿用同一组值。`run.json` 会记录这两个阈值，无需修改脚本和 `KIT.json`。
+
 **B　冻结验收**
 
-先在外部批准并记录冻结的完整 40 位提交号，设置环境变量 `R23_FREEZE`。从第一张票就要声明，程序拒绝与 `KIT.json` 不符的版本。先让十四个调优场景逐项完成或留下实际失败票，再用同一目录和冻结号进入留出阶段。四个留出工程需在获准冻结后按原始目录备齐。`HOLDOUT_ROOT` 指向包含下列子目录的目录，包里没有这些工程的副本。
+先在外部批准并记录冻结的完整 40 位提交号，设置环境变量 `R24_FREEZE`。从第一张票就要声明，程序拒绝与 `KIT.json` 不符的版本。先让十四个调优场景逐项完成或留下实际失败票，再用同一目录和冻结号进入留出阶段。四个留出工程需在获准冻结后按原始目录备齐。`HOLDOUT_ROOT` 指向包含下列子目录的目录，包里没有这些工程的副本。
 
 |顺序|工程|相对路径|字节|
 |---:|---|---|---:|
@@ -62,11 +64,11 @@ python3 -B bench/unified/run.py summary --output "$PWD/results-dev"
 |4|Overgrown|`overgrown/blender-5.3-splash.blend`|336974572|
 
 ```sh
-test -n "$R23_FREEZE"
+test -n "$R24_FREEZE"
 OUT="$PWD/results-frozen"
-python3 -B bench/unified/run.py suite --freeze "$R23_FREEZE" --output "$OUT"
+python3 -B bench/unified/run.py suite --freeze "$R24_FREEZE" --output "$OUT"
 test -d "$HOLDOUT_ROOT"
-python3 -B bench/unified/run.py holdout --freeze "$R23_FREEZE" --output "$OUT" --holdouts "$HOLDOUT_ROOT"
+python3 -B bench/unified/run.py holdout --freeze "$R24_FREEZE" --output "$OUT" --holdouts "$HOLDOUT_ROOT"
 python3 -B bench/unified/run.py summary --output "$OUT"
 ```
 
@@ -93,16 +95,29 @@ python3 -B bench/unified/run.py summary --output "$OUT"
 
 ## 原色参考和缓存
 
-- 每景每帧独立两次 256 样本，关闭自适应和降噪。使用完整线性 RGB 等权平均，双方共用。第一颗种子通常为 233，水景为 117，六秒片为 587，第二颗统一为 9941。参考和计时种子分离。某些原生项目的计时上限高于 512，解释误差时须考虑参考本身的噪声。
-- 自动只读 `/Users/derek/Documents/.neoblender-context/cycles-references-v1`。逐项核对原始输入、脚本、Blender 和 OIDN 文件摘要、种子、区间、传输控制、原色票及均值。没有兼容缓存时重新渲染原色。命中后校验失败就拒收，禁止用旧时钟、旧对比图或旧分数补齐。
-- Studio 的八个实例开发项目可复用完整两张的均值。六秒片能复用每帧第一颗种子，须补 9941 后再平均。其余五个原生场景旧参考样本总数不同，全部重做。每次都重新生成显示图和登记框，重新测量双方。命中的帧保存 `cache.json`。留出阶段不用旧缓存。
-- 只从 `bench/unified/run.py` 启动，勿套用 R22 的外部采集包装器。R23 包内已处理全幅渲染边框，并包含真实位移导出依赖。
+参考总数取 `max(512, 4 × Cycles 样本上限)`，两颗独立种子各占一半，关闭降噪和自适应。每颗种子按有效样本数在浮点线性 RGB 中加权，整颗完成后两图等权平均。两端使用同一张均值图。首颗种子通常为 233，水为 117，六秒片为 587。第二颗统一为 9941，与计时种子不重叠。
 
-## 预编译与源码逐字节复核
+|原始参考|每颗样本|合计|原色票数|
+|---|---:|---:|---:|
+|水和焦散|16,384|32,768|32|
+|香水|8,192|16,384|16|
+|体积|2,048|4,096|4|
+|手机|512|1,024|2|
+|实例工程、音箱、六秒片每帧|256|512|2|
 
-每个命中预编译库的原生计时帧，在同票的 Cycles 和 Neo 都完成后，另取 `-source` 票执行 `NB_STILL_METALLIB=0`。只改变加载方式和输出目录，复用同一程序、相机规则、种子和帧号，预滤复用保持关闭。核对三次采样直方图和实际编译日志，逐字节比较双方最后一张热帧的线性 `.f32` 与原生 PNG。记录双方 SHA-256，首帧和热帧成绩只取原计时票。
+- 原生长参考按每票最多 1024 样本切段，固定整颗种子的 `samples`，用 `sample_offset` 和 `sample_subset_length` 遍历不重叠的连续区间，段间释放队列。计时帧严禁切段。每张票核对种子、区间、启用的 Metal 设备、原工程控制、完整性和输出摘要。
+- 在采集配对前，Blender 先按原工程相同的视图变换分别显影两张原色及其线性均值。`reference.json` 的 `psnr` 记录两张独立参考相互的整图和分框显示域 PSNR。取 RGB8 峰值 255，以各通道平方差之和除以通道值总数为 MSE。沿用 R11 独立参考整图严格高于 40 dB 的要求。分框结果单列，尤其复查水景 ref-4。两张不同的原色在量化后完全相同时 SSE 为 0，dB 记为 null，表中显示 ∞。参考不足仍保留配对诊断，不给倍数。
+- 只读 `/Users/derek/Documents/.neoblender-context/cycles-references-v1`，核验输入、脚本、Blender、OIDN、种子、区间和原色摘要。六秒片可复用每帧原色 587，补采 9941。八个实例工程保留原来的两颗 256 样本配置。旧缓存仅存合并均值，无法证明两图一致性，故重新采集两颗。留出不读取缓存。
+- 用 `bench/unified/run.py` 直接启动。原始大缓冲随各帧私有临时目录回收。保留每颗原色显影、均值显影、逐票证据和逐框分数。
 
-`SCORES.json` 的 `verified_metallib_pairs` 记录已核验的命中次数，`source_only_pairs` 单列源工程控制与预编译宏不匹配的情况。加载失败、错用库、缺少复核记录或任一字节不同都会使该场景无分。实例后端不使用原生静帧库。
+## 原生复核与提交时长
+
+- 原生波前的表面和介质阴影同属一条路径时，队列中首项独占写回，固定先表面后介质，去掉颜色浮点原子累加。随机序列、采样预算和降噪保持 R23 设置。
+- R23 手机上同一路径重复也可变，且投影雾使用独立的积分及收集。仅修正累加顺序无法保证硬件求交和辅助图在不同编译路径逐位一致。全面替换追踪器会改变受测对象。本轮选择严格核对直方图并用独立参考噪声限制逐像素差异。
+- 每个命中预编译库的原生计时帧另取 `-source` 票，设置 `NB_STILL_METALLIB=0`，只改加载方式及输出目录。复跑不提供对比时钟。两票共六次相机回执必须一致，任一像素预算档的计数不同记 `histogram-mismatch`，即使图像相同也拒收。原生仅走源码时同一票内也检查三次回执。
+- 最后一张实际热帧的线性文件和原生 PNG 均逐字节相同记 `exact`。有差异时，用独立原色 A、B 计算每个固定 8×8 区域每通道的均值图噪声 `σ = sqrt(mean((A−B)²))/2`，边界用实际面积。两颗独立等样本估计的差除以 2 与其均值有相同方差。每个线性像素每个通道的绝对差须 ≤ 所在块的 σ，零噪声处必须相同。原生 PNG 还须每通道相差 ≤1 级且透明度相同。无任何越界才记 `noise-bounded`，有一处越界即 `out-of-noise`。禁止用 Neo 自身的帧差设阈值。`pixels.json` 保存输入摘要、差异最大值、超限数和噪声数组摘要，绑定到独立参考和源码票。缺证据不给分。
+- `SCORES.json` 单列 `source_verdicts`。`source-only` 表示原工程控制与库宏不匹配，保存实际编译证据。嵌入库加载失败或意外回退仍拒收。
+- **每条可计量的 Neo Metal 命令必须小于 100 ms。** 原生统计加速结构、追踪、投影和辅助图，实例统计各层的建树、更新、追踪和成片。用每个物理命令缓冲区的 GPU 结束时间减开始时间，保留重叠，包含源码复跑。时间戳缺失或无效拒收，达到 100 ms 的场景仅留诊断。该检查覆盖 Neo 直接提交的命令。Cycles、OIDN 内部私有命令不提供逐条时间戳，完整降噪耗时照常计入墙钟。
 
 ## 输出和签核
 

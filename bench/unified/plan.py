@@ -69,7 +69,7 @@ def sequence():
     check(len(plan["development"]) == 14 and len(plan["holdout"]) == 4, "wrong suite size")
     check(len(set(x["id"] for x in rows)) == len(rows), "duplicate scene")
     for r in rows:
-        check(r["frames"] in (1, 181) and type(r["cycles"]) is int and r["cycles"] > 0 and r["ref"] == 512,
+        check(r["frames"] in (1, 181) and type(r["cycles"]) is int and r["cycles"] > 0 and r["ref"] == max(512, 4*r["cycles"]),
               "invalid reference or controls")
         check(not set(r).intersection(("neo_spp", "noise", "cap", "min_spp", "roi_flags", "candidate", "threshold", "denoise")),
               "per-scene camera override")
@@ -84,7 +84,13 @@ def samples(job):
     # Each tuple is (seed, full count, first sample, count in this ticket).
     first = job.get("reference_seed", 233)
     check(first in (233, 117, 587), "invalid independent reference seed")
-    return [(seed, 256, 0, 256) for seed in (first, 9941)]
+    n = max(256, 2 * job["cycles"])
+    check(job["ref"] == 2*n, "reference below four times Cycles cap or below 512")
+    # Each seed is one complete Sobol sequence. Split only raw native
+    # renders into disjoint sample intervals, releasing the FIFO in between.
+    chunk = min(n, 1024) if job["backend"] == "native" else n
+    return [(seed, n, i, min(chunk, n-i))
+            for seed in (first, 9941) for i in range(0, n, chunk)]
 
 
 def complete(parts, job):

@@ -1,7 +1,7 @@
-"""R23 paired Cycles contract. Pure Python so Blender and the offline verifier use the same checks."""
+"""R24 paired Cycles contract. Pure Python so Blender and the offline verifier use the same checks."""
 from math import isclose
 
-POLICY = "r23-adaptive-oidn-accurate-v1"
+POLICY = "r24-adaptive-oidn-accurate-ref4-v1"
 DEFAULT_THRESHOLD = 0.01  # 5.3.0 02f0899d78e3. Also checked against RNA at run time.
 DENOISING = dict(denoiser="OPENIMAGEDENOISE", denoising_quality="HIGH",
                  denoising_input_passes="RGB_ALBEDO_NORMAL",
@@ -25,10 +25,11 @@ def assert_threshold(value):
 
 
 def validate(doc, reference):
-    check(type(reference) is bool and doc.get("protocol") == POLICY, "missing R23 Cycles receipt")
+    check(type(reference) is bool and doc.get("protocol") == POLICY, "missing R24 Cycles receipt")
     check(doc.get("reference") is reference and doc.get("use_denoising") is (not reference)
-          and doc.get("use_adaptive_sampling") is (not reference) and doc.get("use_sample_subset") is False,
-          "R23 requires raw references and adaptive denoised timings")
+          and doc.get("use_adaptive_sampling") is (not reference) and type(doc.get("use_sample_subset")) is bool
+          and (reference or not doc["use_sample_subset"]),
+          "R24 requires raw references and adaptive denoised timings")
     if reference:
         check(doc.get("layers") == [] and doc.get("adaptive_threshold") is None,
               "unexpected reference processing")
@@ -40,10 +41,15 @@ def validate(doc, reference):
     return doc
 
 
-def configure(sc, reference):
+def configure(sc, reference, subset=None):
     """Called before the clock. Assert RNA defaults, then read settings back after every render."""
     c = sc.cycles
-    c.use_sample_subset = False
+    c.use_sample_subset = subset is not None
+    if subset is not None:
+        offset, count = subset
+        check(reference and 0 <= offset and 0 < count < c.samples and offset+count <= c.samples,
+              "only disjoint raw reference intervals may be split")
+        c.sample_offset, c.sample_subset_length = offset, count
     c.use_adaptive_sampling = not reference
     c.use_denoising = not reference
     if not reference:

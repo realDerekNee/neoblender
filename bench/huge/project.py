@@ -288,7 +288,7 @@ def render():
     paired = job.get("cycles_protocol") is not None
     if paired:
         if job["cycles_protocol"] != cycles_policy.POLICY or job["backend"] != "cycles":
-            raise ValueError("invalid R23 sampling protocol")
+            raise ValueError("invalid unified sampling protocol")
         if not cycles_policy.full_region(r):
             raise ValueError("partial Cycles film")
         sampling = cycles_policy.configure(sc, job["reference"])

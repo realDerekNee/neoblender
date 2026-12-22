@@ -7,14 +7,14 @@ import sysconfig
 
 import numpy as np
 
-from plan import (HERE, ROOT, INTEGRATED, HUGE, VERSION, check, clean_env, complete,
-                  data, digest, regions, samples, write, camera_plan)
+from plan import (HERE, ROOT, INTEGRATED, HUGE, VERSION, check, clean_env,
+                  data, digest, write, camera_plan)
 from paired_instance import check_pair, read, warm
 from scene_profile import flag, require_effective
 import volume_camera
 import still_parity
 import cycles_policy
-import raw_cache
+import raw_pair
 from release_policy import select_backend
 
 STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
@@ -149,39 +149,7 @@ class Frame:
         check(result["view"]==self.view and result["count"]==len(files),"incomplete display conversion")
 
     def reference(self, registered=None, studio=None):
-        from PIL import Image
-        parts,hashes,accum=raw_cache.restore(self,studio) or ([],set(),None)
-        for index,entry in enumerate(samples(self.job)):
-            if index<len(parts):
-                continue
-            tag=self.label+f"-ref{index:02}"
-            with self.queue.take(tag) as t:
-                _,r,path=self.cycles(t,entry,True)
-            self.reference_tickets.append(tag)
-            check(r["rgb_sha256"] not in hashes,"reference samples repeated")
-            hashes.add(r["rgb_sha256"])
-            image=read(path,self.shape,r["rgb_sha256"])
-            path.unlink()
-            if accum is None:
-                accum=np.zeros_like(image)
-            accum+=image*entry[3]
-            parts.append(entry)
-        complete(parts,self.job)
-        self.ref=accum/self.job["ref"]
-        check(np.isfinite(self.ref).all(),"nonfinite reference")
-        path=self.temp/"mean.rgb"
-        self.ref.astype("<f4").tofile(path)
-        tag=self.label+"-view"
-        with self.queue.take(tag) as t:
-            self.display(t,"display",[("reference",path)])
-        self.reference_tickets.append(tag)
-        with Image.open(self.out/"reference.png") as img:
-            check(img.mode=="RGB" and img.size==(self.w,self.h),"mismatched display target")
-            self.boxes=regions(self.job,np.asarray(img)) if registered is None else registered
-        self.refhash=digest(path)
-        write(self.out/"reference.json",dict(samples=parts,transport=self.identity,
-              tickets=self.reference_tickets,sha256=self.refhash,boxes=self.boxes,
-              display=digest(self.out/"reference.png"),inputs=sorted(hashes)))
+        raw_pair.acquire(self,registered,studio)
         if self.instance:
             self.capture()
 
@@ -219,7 +187,8 @@ class Frame:
               "isolated diagnostic in the unified run")
         means={k:[fr["mean"] for fr in tr["adaptive"]["frames"]] for k,tr in traces.items()}
         timings=[r["ms"] for r in post["rows"]]
-        return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means
+        latency=still_parity.metal_max([tr["metal_commands"] for tr in traces.values()])
+        return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means,latency
 
     def native(self,t,seed,witness=False):
         # Never accept a stale film from another seed or from the other compiler.
@@ -247,7 +216,7 @@ class Frame:
             check(result["frame"]==self.frame,"timeline mismatch")
         times=[result["first_ms"],*hot["ms"]]
         path=dest/f"{self.source.stem}_{cap}spp.f32"
-        doc=dict(result=result,hot=hot,camera=rows,frame_index=self.frame,sampling=profile,
+        doc=dict(result=result,hot=hot,max_command_ms=still_parity.native_max(log),camera=rows,frame_index=self.frame,sampling=profile,
                  linear=digest(path),png=digest(path.with_suffix(".png")),
                  route=still_parity.route(log,witness))
         write(t.path/"native.json",doc)
@@ -259,17 +228,25 @@ class Frame:
             control,cr,cp=self.cycles(t,(seed,self.job["cycles"],0,self.job["cycles"]),False)
             native=None
             if self.instance:
-                npth,sha,times,means=self.instanced(t,seed,control)
+                npth,sha,times,means,latency=self.instanced(t,seed,control)
             else:
                 npth,sha,times,means,native=self.native(t,seed)
+        if native:
+            latency=native["max_command_ms"]
+            status="source-only" if still_parity.stable(native) else "histogram-mismatch"
         if native and native["route"]["loaded"]:
             # The witness has its own lease and output directory. Never time it against Cycles.
             with self.queue.take(label+"-source") as t:
                 other,_,_,_,confirmation=self.native(t,seed,witness=True)
-            still_parity.compare(native,confirmation)
-            for ext in (".f32",".png"):
-                check(filecmp.cmp(npth.with_suffix(ext),other.with_suffix(ext),shallow=False),
-                      "source and embedded films differ in "+ext)
+                latency=max(latency,confirmation["max_command_ms"])
+                proof=None
+                if still_parity.stable(native) and native["camera"]==confirmation["camera"]:
+                    same=all(filecmp.cmp(npth.with_suffix(ext),other.with_suffix(ext),shallow=False)
+                             for ext in (".f32",".png"))
+                    if not same:
+                        proof=still_parity.pixel_proof(npth,other,native,confirmation,self.shape,self.sigma)
+                        write(t.path/"pixels.json",proof)
+                status=still_parity.verdict(native,confirmation,proof,proof["sigma"] if proof else None)
         # Read only the last complete timed films. Do all visual conversion on a separate lease.
         neo=read(npth,self.shape,sha)
         cy=read(cp,self.shape,cr["rgb_sha256"])
@@ -277,8 +254,10 @@ class Frame:
         with self.queue.take(label+"-display") as t:
             self.display(t,"display",paths)
         meta=dict(ticket=label,seed=seed,frame=self.frame,sha256=[sha,cr["rgb_sha256"],self.refhash],
-                  samples=means,cycles_sampling=control["sampling"],neo_frames=times,cycles_frames=cr["ms"],
+                  samples=means,max_command_ms=latency,reference_ok=self.psnr["full"]["above_floor"],
+                  cycles_sampling=control["sampling"],neo_frames=times,cycles_frames=cr["ms"],
                   neo_ms=warm(times),cycles_ms=warm(cr["ms"]),fresh=True)
         if native:
-            meta.update(still_route=native["route"],source_match=True if native["route"]["loaded"] else None)
+            meta.update(still_route=native["route"],source_verdict=status,
+                        source_match=None if status=="source-only" else status=="exact")
         return neo,cy,meta

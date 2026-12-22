@@ -56,7 +56,8 @@ def raw_receipt(row, entry, identity, instance, legacy):
     if legacy:
         check("sampling" not in row,"unexpected legacy sampling record")
     else:
-        cycles_policy.validate(row.get("sampling",{}),True)
+        sampling=cycles_policy.validate(row.get("sampling",{}),True)
+        check(sampling["use_sample_subset"] is (entry[3]!=entry[1]),"reference subset receipt mismatch")
     if instance:
         check(row["version"]==VERSION and row["blender"]=="5.3.0" and row["persistent"]
               and {k:row[k] for k in ("version","configured","project_device","transport")}==identity
@@ -83,7 +84,7 @@ def raw_ticket(root, name, *args):
     return raw_receipt(data(path/"cycles.json"),*args)
 
 
-def restore(ctx, studio, root=DEFAULT):
+def restore(ctx, studio, root=DEFAULT, *, require_separate=False):
     if not studio or "size_bytes" in ctx.job or not root.is_dir():
         return None
     parent=root/ctx.job["id"]/("5.3.0-"+VERSION)/f"{ctx.frame:03}"
@@ -91,6 +92,10 @@ def restore(ctx, studio, root=DEFAULT):
         return None
     for keys in fingerprints(ctx,studio):
         path=parent/checksum(keys)
+        # v1 contains only a weighted mean. A two-seed mean is not
+        # sufficient to reconstruct two independent PSNR witnesses.
+        if require_separate and len(keys["ranges"]) != 1:
+            continue
         if path.exists():
             return read_entry(ctx,keys,path)
     return None

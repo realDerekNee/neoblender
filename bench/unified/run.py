@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Studio-only R23 runner. plan, verify and summary never render."""
+"""Studio-only R24 runner. plan, verify and summary never render."""
 import argparse
 import fcntl
 import hashlib
@@ -57,7 +57,7 @@ def check_assets(assets):
 
 def build_info():
     bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
-    check(data(ROOT/"target/r23-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
+    check(data(ROOT/"target/r24-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
           "different build, toolchain or Apple Silicon host")
     return bins
 
@@ -124,7 +124,8 @@ def publish(output,plan,run):
     lines=["# Mac Studio · "+run["revision"],"",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
-           "R23 使用 Cycles 默认自适应和 Accurate 双辅助图降噪，全程计时。禁止混用 R22 计时。参考为两张独立 256 样本原色均值。","",
+           "R24 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考总样本为 Cycles 上限的四倍，至少 512。两图显示域 PSNR 须高于 40 dB。","",
+           "表中未认证的计时仅供诊断。最长命令为 Neo 可计量的物理 Metal 命令，包含源码复跑，须低于 100 ms。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for row in rows:
@@ -137,6 +138,18 @@ def publish(output,plan,run):
         lines.append("|"+"|".join([row["scene"],ms("cycles_first"),ms("neo_first"),ms("cycles_hot"),
                                   ms("neo_hot"),fraction("linear","pairs"),fraction("joint","boxes"),
                                   ratio,reason])+"|")
+    lines.extend(["","## 独立参考与设备复核","",
+                  "|场景|参考每颗样本|最低 PSNR dB|最长命令 ms|原生复核结果|",
+                  "|---|---:|---:|---:|---|"])
+    for row in rows:
+        db=row.get("ref_min_db")
+        ref=str(row["ref_spp"]//2) if "ref_spp" in row else "—"
+        psnr=("∞" if db is None else f"{db:.3f}") if "ref_min_db" in row else "—"
+        peak=f'{row["max_command_ms"]:.6f}' if "max_command_ms" in row else "—"
+        replay="、".join(f"{key} {n}" for key,n in row.get("source_verdicts",{}).items())
+        lines.append("|"+"|".join([row["scene"],ref,psnr,peak,replay or "—"])+"|")
+    lines.extend(["","逐窗 PSNR 见各帧 reference.json，原生逐像素复核见对应源码票的 pixels.json。"
+                  "完全相同记 exact，在独立参考噪声内记 noise-bounded。",""])
     for key,g in doc["groups"].items():
         note=f"\n{key} 通过 {g['qualified']}/{g['size']}，同质不慢于 Cycles 共 {g['at_least_parity']} 项"
         if "geomean" in g:
@@ -197,7 +210,8 @@ def execute(options,plan,revision,assets,binaries):
     # Bind it to the same policy as its sanitized child environment.
     os.environ["NB_INSTANCED_DETAIL"]="0"
     machine=studio_info(options.blender)
-    binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
+    binding=dict(disk_gib=dict(start=options.start_free_gib,ticket=options.ticket_free_gib),
+                 revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
                  studio=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(base=CAMERA_CAP,target=NOISE_TARGET,
                                                         ceiling=MAX_CAMERA_CAP,policy="relative_budget_v1"))
     if (out/"run.json").exists():
@@ -205,12 +219,13 @@ def execute(options,plan,revision,assets,binaries):
         check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")
     else:
         check(not any(x.name!=".owner" for x in out.iterdir()),"output directory not empty")
-        check(shutil.disk_usage(out).free>=30*GIB,"Studio requires 30 GiB free before the first ticket")
+        check(shutil.disk_usage(out).free>=options.start_free_gib*GIB,
+              f"Studio requires {options.start_free_gib} GiB free before the first ticket")
         run=dict(binding,started=time.time())
         write(out/"run.json",run)
     check(not (out/"STOP.json").exists(),"device stop recorded, inspect tickets")
     jobs,assets_dir=select_stage(options,plan,run)
-    queue=Queue(out,minimum=15*GIB)
+    queue=Queue(out,minimum=options.ticket_free_gib*GIB)
     queue.check_space()
     (out/".scratch").mkdir(exist_ok=True)
     if not (out/"physical.json").exists():
@@ -240,7 +255,7 @@ def execute(options,plan,revision,assets,binaries):
             publish(out,plan,run)
 
 
-def main():
+def arguments(argv=None):
     parser=argparse.ArgumentParser()
     parser.add_argument("action",choices=["plan","verify","suite","holdout","summary","stamp"])
     parser.add_argument("--assets",type=Path,default=ROOT/"inputs")
@@ -248,7 +263,16 @@ def main():
     parser.add_argument("--blender",type=Path,default=EXE)
     parser.add_argument("--freeze",help="Full predeclared code commit, required from the first ticket for holdout eligibility")
     parser.add_argument("--holdouts",type=Path)
-    opt=parser.parse_args()
+    parser.add_argument("--start-free-gib", type=int, default=20, help="initial free space in GiB (20)")
+    parser.add_argument("--ticket-free-gib", type=int, default=10, help="per-ticket free space in GiB (10)")
+    opt=parser.parse_args(argv)
+    if not (1 <= opt.ticket_free_gib <= opt.start_free_gib):
+        parser.error("require 1 <= --ticket-free-gib <= --start-free-gib")
+    return opt
+
+
+def main():
+    opt=arguments()
     for key in ("assets","output","blender","holdouts"):
         if getattr(opt,key) is not None:
             setattr(opt,key,getattr(opt,key).resolve())
@@ -256,7 +280,7 @@ def main():
     if opt.action=="plan":
         for k,rows in plan.items():
             for j in rows:
-                print(k,j["id"],j["frames"],len(j["seeds"]),len(samples(j)))
+                print(k,j["id"],j["frames"],len(j["seeds"]),len(samples(j)), "cap", j["cycles"], "raw 2 x", j["ref"]//2)
         return
     if opt.action=="summary":
         os.environ["NB_INSTANCED_DETAIL"]="0"
@@ -267,7 +291,7 @@ def main():
         return
     revision=source_tree()
     if opt.action=="stamp":
-        write(ROOT/"target/r23-build.json",dict(revision=revision,metal=still_build.inspect(),
+        write(ROOT/"target/r24-build.json",dict(revision=revision,metal=still_build.inspect(),
               binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
         return
     assets=check_assets(opt.assets)

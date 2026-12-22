@@ -14,7 +14,7 @@
         7919
       ],
       "frames": 1,
-      "ref": 512,
+      "ref": 1024,
       "cycles": 256,
       "backend": "native",
       "volume": false,
@@ -35,7 +35,7 @@
         607
       ],
       "frames": 1,
-      "ref": 512,
+      "ref": 16384,
       "cycles": 4096,
       "backend": "native",
       "volume": false,
@@ -206,7 +206,7 @@
         7927
       ],
       "frames": 1,
-      "ref": 512,
+      "ref": 4096,
       "cycles": 1024,
       "backend": "native",
       "volume": true,
@@ -230,7 +230,7 @@
         7919
       ],
       "frames": 1,
-      "ref": 512,
+      "ref": 32768,
       "cycles": 8192,
       "backend": "native",
       "volume": false,

@@ -87,10 +87,11 @@ def native(job, sc):
     is_ref = job["reference"]
     seed,n,offset,count = job["range"]
     c.samples,c.seed,c.use_animated_seed,c.time_limit = n,seed,False,0
-    require(job["cycles_protocol"] == cycles_policy.POLICY and offset==0 and count==n and
-            (n,job["runs"])==((256,1) if is_ref else (job["cycles"],3)),
+    require(job["cycles_protocol"] == cycles_policy.POLICY and
+            (n,job["runs"])==((max(256,2*job["cycles"]),1) if is_ref else (job["cycles"],3))
+            and offset>=0 and 0<count and offset+count<=n and (is_ref or count==n),
             "partial or invalid Cycles job")
-    sampling = cycles_policy.configure(sc, is_ref)
+    sampling = cycles_policy.configure(sc, is_ref, (offset,count) if count!=n else None)
     fmt = r.image_settings
     fmt.file_format,fmt.color_mode,fmt.color_depth,fmt.exr_codec = "OPEN_EXR","RGB","32","NONE"
 

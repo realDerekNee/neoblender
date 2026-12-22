@@ -106,8 +106,13 @@ class Studio(unittest.TestCase):
             with self.assertRaises(ValueError):
                 plan.complete(samples[1:],job)
             # No project read, including for never-opened holdouts.
-            self.assertEqual([q[1:] for q in samples],[(256,0,256)]*2)
-            self.assertNotEqual(samples[0][0],samples[1][0])
+            seeds=set(s[0] for s in samples)
+            self.assertEqual(len(seeds),2)
+            n=max(256,2*job["cycles"])
+            for seed in seeds:
+                entries=[p for p in samples if p[0]==seed]
+                self.assertEqual([x for _,s,i,k in entries for x in range(i,i+k)], list(range(n)))
+                self.assertTrue(all(s==n and k<=1024 for _,s,i,k in entries))
             cfg=engine.config(job,self.tmp,0,self.tmp)
             self.assertEqual(cfg["scene"],"integrated")
             if job["backend"]=="native":
@@ -230,6 +235,7 @@ class Studio(unittest.TestCase):
             hist[4]=hist[8]=320*90
             receipt=dict(min=4,max=8,mean=6,histogram=hist)
             trace.update(denoiser="metal_oidn",denoise_ms=[5,2,2],denoise_guides=True,noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
+                         metal_commands=dict(count=7,valid=True,max_ms=99.9),
                          sample_group=2,shared_filter=False,reconstructed_guides=True,
                          adaptive=dict(filter="inverse_cdf",detail="sample_confidence",
                                        target=plan.NOISE_TARGET/6,tile=8,pilot=4,frames=[receipt]*3))
@@ -247,7 +253,8 @@ class Studio(unittest.TestCase):
             self.assertEqual(script.name,"composite.py" if hook else "plain_output.py")
             return post
         ctx.bg=bg
-        _,sha,times,means=ctx.instanced(None,7,control)
+        _,sha,times,means,latency=ctx.instanced(None,7,control)
+        self.assertEqual(latency,99.9)
         self.assertEqual((sha,times,sorted(means)),("abc",[30,8,4],["edge","main"]))
         control["transport"]["compositor"]=False
         control["transport"]["layers"]=[["main",True,0]]
@@ -286,20 +293,39 @@ class Studio(unittest.TestCase):
                 still_parity.route(log,False)
         with self.assertRaises(ValueError):
             still_parity.route(base,True)
-        a=dict(route=still_parity.route(base,False),hot=dict(seed=37),camera=[4,8,4],
+        a=dict(route=still_parity.route(base,False),hot=dict(seed=37),camera=[4,4,4],
                result=dict(frame=7),linear="a"*64,png="b"*64)
         b=dict(a,route=still_parity.route(runtime,True))
-        still_parity.compare(a,b)
-        for change in (dict(linear="1"*64),dict(png="2"*64),dict(camera=[4,4,4]),
+        self.assertEqual(still_parity.verdict(a,b),"exact")
+        self.assertEqual(still_parity.verdict(a,dict(b,camera=[4,4,8])),"histogram-mismatch")
+        for change in (dict(linear="1"*64),dict(png="2"*64),
                        dict(result=dict(frame=8)),dict(hot=dict(seed=85)),
                        dict(route=still_parity.route(runtime*2,True))):
             with self.assertRaises(ValueError):
-                still_parity.compare(a,{**b,**change})
+                still_parity.verdict(a,{**b,**change})
 
     def test_synthetic_native_pair_and_replay(self):
+        self.synthetic_replay("exact")
+
+    def test_synthetic_noise_bounded(self):
+        self.synthetic_replay("noise-bounded")
+
+    def test_synthetic_lone_outlier(self):
+        self.synthetic_replay("out-of-noise")
+
+    def test_synthetic_changed_budget(self):
+        self.synthetic_replay("histogram-mismatch")
+
+    def test_synthetic_cmd_budget(self):
+        self.synthetic_replay("command")
+
+    def test_synthetic_unclean_reference(self):
+        self.synthetic_replay("reference")
+
+    def synthetic_replay(self,case):
         src=self.tmp/"test.nb"
         src.write_text("offline fixture")
-        job=dict(id="volume",size=[32,24],seeds=[37,85],ref=512,cycles=1024,frames=1,backend="native",
+        job=dict(id="volume",size=[32,24],seeds=[37,85],ref=4096,cycles=1024,frames=1,backend="native",
                  source=src.name,volume=True,ir="test.json")
         base=self.tmp/"volume"
         base.mkdir()
@@ -316,6 +342,8 @@ class Studio(unittest.TestCase):
             if tag=="native":
                 self.assertEqual(args[3:7],[32,24,144,3])
                 self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"1")
+                if env["NB_STILL_METALLIB"]=="0":
+                    f[0,0,0]+={"noise-bounded":.0001,"out-of-noise":.0022}.get(case,0)
                 f.astype("<f4").tofile(Path(args[-1])/"test_144spp.f32")
                 receipt=dict(target=.17/6,cap=144,pilot=4,histogram=[0]*4+[768]+[0]*140)
                 replay=env["NB_STILL_METALLIB"]=="0"
@@ -324,21 +352,31 @@ class Studio(unittest.TestCase):
                          device="metal",denoise=True,denoiser="oidn-quality-metal")
                 receipt_log=("hb: metal library 18.00 ms\nnb: source still simple cause=forced\nhb: metal library 42.00 ms\n"
                              if replay else "nb: embedded still base bytes=80 ok=true ms=1\nnb: embedded still simple bytes=78 ok=true ms=0.9\n")
+                if replay and case=="histogram-mismatch":
+                    receipt["histogram"][4]=704
+                    receipt["histogram"][8]=64
                 if env["SEED"]=="85":
                     self.assertFalse(replay)
                     receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
                 hot=dict(seed=int(env["SEED"]),cap=144,ms=[502,998] if replay else [4,6])
                 log=((still_parity.NATIVE_NORMAL+"\n"+still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
+                     ('NB_METAL_COMMANDS {"count":5,"max_ms":30.1,"valid":true}\n')*3+
                      "BENCH_HOT "+json.dumps(hot)+"\n"+json.dumps(row))
+                if replay and case=="command":
+                    log=log.replace("30.1,","100.0,")
                 (t.path/"native.log").write_text(log)
                 return log
             cfg=json.loads(args[-1])
             if cfg["task"]=="cycles":
                 first=cfg["range"][0]==233
-                delta=((-1 if first else 1)*.002 if cfg["reference"] else np.indices((24,32))[0][:,:,None]%2*.002)
+                delta=((-1 if first else 1)*(.001 if cfg["range"][2] else .003) if cfg["reference"] else np.indices((24,32))[0][:,:,None]%2*.002)
+                if case=="reference" and cfg["reference"]:
+                    delta*=20
                 (f+delta).astype("<f4").tofile(cfg["dest"])
-                sampling=cycles_policy.configure(dummy_scene(),cfg["reference"])
+                sc=dummy_scene()
+                _,sc.cycles.samples,offset,count=cfg["range"]
+                sampling=cycles_policy.configure(sc,cfg["reference"],(offset,count) if count!=sc.cycles.samples else None)
                 row=dict(sample_range=cfg["range"],sampling=sampling,denoised=sampling["use_denoising"],
                          adaptive=sampling["use_adaptive_sampling"],threshold=sampling["adaptive_threshold"],
                          transport=dict(saved=cfg["saved"],res=[32,24],view={},backend="GPU",rt="ON",
@@ -356,7 +394,19 @@ class Studio(unittest.TestCase):
              patch.object(leases.Ticket,"call",fake):
             run.run_job(job,self.tmp,self.tmp,q,runid,Path("fake"))
         value=quality.result(job,self.tmp,plan.checksum(runid))
+        if case in ("histogram-mismatch","out-of-noise","command","reference"):
+            self.assertIsNone(value["ratio"])
+            self.assertIn({"command":"Metal command","reference":"PSNR"}.get(case,case),value["reason"])
+            return
+        self.assertEqual(value["source_verdicts"],{case:1,"source-only":1})
         self.assertEqual(value["ratio"],2)
+        if case=="noise-bounded":
+            probe=self.tmp/"tickets/volume-000-pair37-source/pixels.json"
+            self.assertEqual(plan.data(probe)["linear_changed"],1)
+            probe.write_text("{}")
+            with self.assertRaisesRegex(ValueError,"changed ticket evidence"):
+                quality.result(job,self.tmp,plan.checksum(runid))
+            return
         self.assertEqual((value["neo_first"],value["neo_hot"]),(11,5))
         self.assertEqual((value["verified_metallib_pairs"],value["source_only_pairs"]),(1,1))
         timed=plan.data(self.tmp/"volume/000/seed-37.json")
