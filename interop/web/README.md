@@ -49,6 +49,7 @@ npm/scripts/build-wasm.sh            # -> npm/pkg/neoblender_wasm.js + _bg.wasm
 | Lightmap coordinates | The lightmap bakes on a proxy that joins the page's objects, which turned materials' Object and Generated coordinates into the proxy's: the Monster's softboxes, whose strength follows an object-space gradient, gave off almost nothing and the room baked at a quarter of Cycles' light. Like the material bakes, the lightmap bake now reads per-part coordinates, for the proxy and every mesh around it. |
 | Sharper light | Islands keep 2 texels around them (`--margin`): 8 left 98% of Cozy Kitchen's page to the gaps between its 35,515 islands. The empty texels take the colours around them, so the denoiser and smaller mip levels don't mix black in. |
 | Light noise | The baked light goes through OIDN with the surface normals as its guide; without them it left the noise of whole patches in. Keyframes on the scene's random seed are dropped, or every bake pass has the same noise (Classroom: 11 passes counted as one). |
+| Damaged passes | `bake_checks.py`: when another process's crash resets the GPU, Metal drops this one's command buffers, and a light pass can come back with part of its light missing. Passes are compared with the median of the first three; one that lacks more than 1% is baked again with the same seed, then on the CPU. The bake that tells which materials emit has no margin (averaged material numbers past the islands' edges made it mark all of them). Tests: `python3 interop/web/test_bake_checks.py` (needs numpy). |
 
 ## Measuring
 
