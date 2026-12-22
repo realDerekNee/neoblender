@@ -1792,6 +1792,12 @@ fn render_inner<'scope>(
                 }
                 Some(stage)
             });
+            // Survivors spread over the bands of a group, or meet in its tail.
+            let (alive, shared) = if sample == 0 { &dense_group } else { &previous_group };
+            let alive = if continuations.is_some() && !profile { alive.as_slice() } else { &[] };
+            // A band only keeps paths past the held bounce when the tail is full.
+            let band_end = hold.unwrap_or_else(|| bands::last_stage(alive, *shared, stages));
+            let tail_end = bands::last_stage(alive, 1, stages).max(hold.unwrap_or(0));
             loop {
                 let more = next_row < dispatch_rows || next_shadow < h;
                 if !more && inflight.is_none() {
@@ -1844,8 +1850,8 @@ fn render_inner<'scope>(
                         *cb = queue.commandBuffer().ok_or("timestamp")?;
                         Ok(())
                     };
-                    let own = 0..if phase == 0 { stages } else { 1 };
-                    let tail = hold.filter(|_| last).map_or(0..0, |s| s..stages);
+                    let own = 0..if phase == 0 { band_end + 1 } else { 1 };
+                    let tail = hold.filter(|_| last).map_or(0..0, |s| s..tail_end + 1);
                     let mut band = None;
                     for (stage, flush) in own.map(|s| (s, false)).chain(tail.map(|s| (s, true))) {
                         // The tail and the film have a command of their own.
@@ -1866,7 +1872,13 @@ fn render_inner<'scope>(
                             nlights,
                             mode.max(slots),
                             (stage as u32).max(segment),
-                            first_row,
+                            // Later stages find their pixel in the queue. For
+                            // them this word means the path must finish here.
+                            if stage == 0 || !wave {
+                                first_row
+                            } else {
+                                u32::from(stage == if flush { tail_end } else { band_end })
+                            },
                         ];
                         if stage > 0 {
                             let (active, queues, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();

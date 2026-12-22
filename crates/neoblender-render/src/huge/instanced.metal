@@ -1964,7 +1964,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #if NB_WAVE && !NB_OPTICAL_TREE
         // Shade coherent camera hits immediately. Regroup indirect paths.
-        if(!terminal && stage<NB_QUEUE_DEPTH && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+        // After the camera stage the row word asks for paths to finish here.
+        if(!terminal && stage<NB_QUEUE_DEPTH && !(stage && batch.firstRow) && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
 #if NB_SCATTERING
         // Group identical instruction sequences even across placements
         // with distinct constants, textures and buffer offsets. Each

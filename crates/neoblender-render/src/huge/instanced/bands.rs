@@ -48,6 +48,20 @@ pub(super) fn tail_stage(alive: &[u32], bands: u32, capacity: usize) -> Option<u
         .map(|i| i + 1)
 }
 
+/// Few enough paths to occupy the GPU at once. Another queue hop cannot
+/// fill it any better, it only waits for one more slowest SIMD group.
+const CROWD: usize = 32 << 10;
+
+/// Bounce from which paths run to completion in a single dispatch, given the
+/// survivors of the previous group and how many dispatches share them.
+/// Before the first measurement every bounce keeps its own queue.
+pub(super) fn last_stage(alive: &[u32], dispatches: u32, stages: usize) -> usize {
+    alive
+        .iter()
+        .position(|n| *n as usize <= CROWD * dispatches.max(1) as usize)
+        .map_or(stages - 1, |i| (i + 1).min(stages - 1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +76,16 @@ mod tests {
         assert_eq!(tail_stage(&[1719, 880], 6, 256), None);
         assert_eq!(tail_stage(&[0, 0], 6, 256), Some(1));
         assert_eq!(tail_stage(&[], 6, 256), None);
+    }
+
+    #[test]
+    fn paths_finish_in_place_once_they_no_longer_fill_the_gpu() {
+        let alive = [1_719_600, 880_300, 298_600, 124_200, 53_600, 24_900, 6_800];
+        assert_eq!(last_stage(&alive, 1, 13), 6);
+        assert_eq!(last_stage(&alive, 7, 13), 4);
+        assert_eq!(last_stage(&alive[..3], 1, 4), 3);
+        assert_eq!(last_stage(&[], 7, 13), 12);
+        assert_eq!(last_stage(&[0], 1, 1), 0);
     }
 
     #[test]
