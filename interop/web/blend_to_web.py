@@ -857,6 +857,11 @@ class CoordSwap:
     """The bake proxy joins many objects into one, so Object and Generated texture coordinates are read from
     per-vertex attributes that keep each part's own values (procedural patterns stay where they were)."""
 
+    # With nothing plugged in, these read Generated (each checked against a Cycles render). White Noise doesn't.
+    # Blender hides their socket's value for that very reason: `hide_value` says nothing against them.
+    READS_GENERATED = {"ShaderNodeTex" + k for k in
+                       ("Brick", "Checker", "Gabor", "Gradient", "Magic", "Noise", "Voronoi", "Wave")}
+
     def __init__(self, mats_):
         self.saved = []
         for m in mats_:
@@ -882,10 +887,9 @@ class CoordSwap:
                             nt.links.new(attr(name), t)
                         if targets:
                             self.saved.append((nt, o, targets))
-                elif (n.bl_idname.startswith("ShaderNodeTex") and n.bl_idname not in
-                      ("ShaderNodeTexImage", "ShaderNodeTexEnvironment", "ShaderNodeTexCoord")):
-                    v = n.inputs.get("Vector")
-                    if v is not None and not v.links and not v.hide_value:
+                elif n.bl_idname in self.READS_GENERATED:
+                    v = n.inputs["Vector"]
+                    if not v.links:
                         nt.links.new(attr("nb_gen"), v)
                         self.saved.append((nt, None, [v]))
             self.saved.append((nt, "nodes", list(attrs.values())))
