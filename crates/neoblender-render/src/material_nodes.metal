@@ -1126,7 +1126,13 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
 #ifdef NB_INSTANCED
     // Like Hair Info's Is Strand, a zero corner stride identifies curves.
     // Cycles skips bump shadowing there, even with the material flag set.
-    if (q.channelStride != 0u) cl.smooth_ref = float4(q.n, g[9].w < 0.f ? -1.f : 1.f);
+    if (q.channelStride != 0u) {
+        float3 reference = q.n;
+#if NB_BUMP_FOOTPRINT
+        if (leaf[0].z > 0.f) reference = reg[uint(leaf[0].z)].xyz;
+#endif
+        cl.smooth_ref = float4(reference, g[9].w < 0.f ? -1.f : 1.f);
+    }
 #elif defined(NB_PREPARED_GRAPH)
     cl.smooth_ref = float4(q.n, g[8].w < 0.f ? -1.f : 1.f);
 #endif
