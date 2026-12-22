@@ -325,19 +325,18 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
 }
 inline ProjectMesh shape(thread const SceneBuffers &b,ProjectHit h){return b.mesh[uint(b.places[h.instance_id].mesh)];}
 inline float4 transparency(device const float4 *g,device const float4 *leaf,thread const float4 *values){
-    float3 trans=0; float other=0;
+    float3 trans=0;
     for(uint j=0;j<uint(g[11].y);j++,leaf+=8){
         uint type=uint(leaf[0].x);
         float weight=values[uint(leaf[1].x)].x;
         if(type==6u)trans+=weight*max(values[uint(leaf[1].y)].xyz,0.f);
-        // An emission closure contributes on arrival. It never competes
-        // with a transparent BSDF for the next path direction.
-        else if(type!=7u){
-            float alpha=type==0u?saturate(values[uint(leaf[2].w)].x):1.f;
-            other+=weight*alpha;trans+=weight*(1.f-alpha);
+        else if(type==0u){
+            float alpha=saturate(values[uint(leaf[2].w)].x);
+            trans+=weight*(1.f-alpha);
         }
     }
-    return float4(max(trans,0.f),other);
+    trans=max(trans,0.f);
+    return float4(trans,avg3(trans));
 }
 // SHADOW_GRAPH
 #if NB_QUERY && NB_DEFER && defined(NB_MASKED_LIGHT_PDF) && defined(NB_RAY_SHADOWS)
@@ -2323,7 +2322,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
         L+=clipped(tp*cl.emission,hitLimit);
         if(mesh.flags&1u){
-            float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
+            // Compete with the BSDFs actually built at this hit. Graph
+            // mix factors overcount dark lobes and include discarded ones.
+            float prob=tr.w/max(1.e-10f,tr.w+cl.sw_sum);
             // Advance the regular stream even when replacing the camera
             // draw. Each null layer gets its own progressive dimension.
             float decision=random_f(seed);
