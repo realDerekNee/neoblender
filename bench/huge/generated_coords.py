@@ -20,6 +20,15 @@ def request_rest_positions(objects):
             obj.add_rest_position_attribute = True
 
 
+def texture_bounds(mesh, lo, hi):
+    """Explicit texture space can extend far outside the geometry bounds."""
+    if getattr(mesh, "use_auto_texspace", True):
+        return lo, hi
+    center = np.asarray(mesh.texspace_location, np.float32)
+    radius = np.asarray(mesh.texspace_size, np.float32)
+    return center - radius, center + radius
+
+
 def from_rest(original, mesh, graph):
     if not original or "Generated" not in graph["needs"] or not getattr(original, "add_rest_position_attribute", False):
         return None

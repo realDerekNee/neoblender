@@ -3,10 +3,23 @@ import unittest
 
 import numpy as np
 
-from generated_coords import bind_generated, from_rest, request_rest_positions
+from generated_coords import bind_generated, from_rest, request_rest_positions, texture_bounds
 
 
 class GeneratedCoords(unittest.TestCase):
+    def test_manual_texture_space_overrides_bounds_on_undeformed_meshes(self):
+        mesh = Stub(use_auto_texspace=False, texspace_location=(1, -2, 0), texspace_size=(2, 4, 1))
+        bounds = (np.zeros(3), np.ones(3))
+        lo, hi = texture_bounds(mesh, *bounds)
+        np.testing.assert_array_equal(lo, [-1, -6, -1])
+        np.testing.assert_array_equal(hi, [3, 2, 1])
+        self.assertEqual(lo.dtype, np.float32)
+        mesh.use_auto_texspace = True
+        for source in (mesh, Stub()):
+            lo, hi = texture_bounds(source, *bounds)
+            self.assertIs(lo, bounds[0])
+            self.assertIs(hi, bounds[1])
+
     def test_normalize_rest_with_original_texture_space(self):
         source = Stub(texspace_location=(3, 6, 9), texspace_size=(2, 0, 3))
         obj = Stub(data=source, add_rest_position_attribute=True)
