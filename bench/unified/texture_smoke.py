@@ -1,4 +1,4 @@
-"""R27 diagnostic only. A single Studio FIFO lease, one frame with each filter."""
+"""R27 diagnostic only. A single registered FIFO lease, one frame with each filter."""
 import argparse
 import json
 from pathlib import Path
@@ -141,10 +141,12 @@ def main():
     check(__debug__, "run without -O")
     check(run.source_tree()==opt.freeze, "wrong frozen sources")
     bins = run.build_info()
-    host = run.studio_info(opt.blender)
+    opt.blender = opt.blender.resolve()
+    host = run.machine_info(opt.blender)
+    reg = run.host_checks.require(run.REGISTRATION,opt.freeze,host,opt.blender,"timing")
     out = opt.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    queue = Queue(out, minimum=10*run.GIB)
+    queue = Queue(out, minimum=10*run.GIB, registration=reg)
     queue.check_space()
     with tempfile.TemporaryDirectory(dir=out) as scratch:
         scene = export(opt.blender, Path(scratch), out)
@@ -157,7 +159,7 @@ def main():
         proof = compare(images, out)
     write(out/"smoke.json", dict(revision=opt.freeze, renderer=bins["examples/instanced"],
                                  host=host, rows=rows, crops=proof, scored=False))
-    report = ["# R27 硬件纹理冒烟", "", opt.freeze, "",
+    report = ["# R27 硬件纹理冒烟", "", run.host_checks.heading(host), "", opt.freeze, "",
               "原像素裁片左侧开，右侧关。平面下方灰带左亮右暗，球面检查接缝、切线和纹理。",
               "每条路径各一帧，固定 8 样本和种子 607。仅作诊断，未参与计分。", ""]
     for name in ("on", "off"):

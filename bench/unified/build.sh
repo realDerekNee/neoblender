@@ -1,5 +1,5 @@
 #!/bin/sh
-# Run only inside an extracted source kit. No Blender, scripts from projects, Metal device or tests are dispatched.
+# Run only inside an extracted source kit. Blender --version and offline checks only.
 set -eu
 cd "$(dirname "$0")/../.."
 test "$(uname -s)" = Darwin
@@ -25,4 +25,4 @@ sh bench/huge/build_planes.sh
 python3 -B -m unittest discover -s bench/unified -p 'test_*.py'
 python3 -B bench/unified/audit.py "target/.host/probe-$$"
 python3 -B bench/unified/run.py stamp
-python3 -B bench/unified/run.py verify
+python3 -B bench/unified/run.py verify "$@"

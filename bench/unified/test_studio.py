@@ -206,7 +206,7 @@ class Studio(unittest.TestCase):
     def test_no_device_no_holdout(self):
         with patch("run.subprocess.check_output",return_value='{"SPHardwareDataType":[{"machine_name":"Mac mini"}]}'):
             with self.assertRaises(ValueError):
-                run.studio_info(run.EXE)
+                run.machine_info(run.EXE)
         opt=type("Options",(),dict(freeze="x",output=self.tmp,action="holdout",holdouts=self.tmp))
         for freeze in (None,"x"):
             with self.assertRaises(ValueError):
@@ -481,7 +481,7 @@ class Studio(unittest.TestCase):
                     Image.fromarray((arr*100+.5).astype(np.uint8)).save(target)
                 row=dict(view=view,count=len(cfg["images"]))
             return "UNIFIED_BLENDER_02f0899d78e3\nRESULT "+json.dumps(row)
-        runid={"revision":"offline"}
+        runid={"revision":"offline","host":{}}
         with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=[]),\
              patch("run.shutil.disk_usage",return_value=SimpleNamespace(free=25*run.GIB)), \
              patch.object(leases.Ticket,"call",fake):

@@ -246,6 +246,14 @@ def result(job,out,identity):
     check(binding["run"]==identity and binding["job"]==checksum(job),"mixed build or input")
     if (folder/"done.json").exists():
         check(data(folder/"done.json")["measurements"]==measurement_hash(folder),"changed score evidence")
+    registration=None
+    if (out/"run.json").is_file():
+        run=data(out/"run.json")
+        check(checksum(run)==identity,"changed registered timing run")
+        registration=run["registration"]
+        check(registration["host"]==run["host"] and registration["role"]=="timing"
+              and run["phone_check"]["registration"]==checksum(registration),
+              "mixed registration and Phone witness")
     frames=job["frames"]
     sampled=quality_frames(job)
     rows=[]
@@ -264,6 +272,10 @@ def result(job,out,identity):
         else:
             ref,evidence=reference_evidence(job,frame,out)
             transport=ref["transport"]
+            if (here/"v2.json").is_file() and data(here/"v2.json").get("imported"):
+                from portable_refs import timing_identity
+                check(registration,"unregistered cross-host reference")
+                transport=timing_identity(transport,run["phone_check"]["devices"])
             sigma=evidence["sigma"]
             if frame==0:
                 anchor=transport
@@ -281,6 +293,12 @@ def result(job,out,identity):
                   and row["fresh"] is True and row["timing_only"] is timed_only
                   and len(row["sha256"])==(2 if timed_only else 3),"unbound pair")
             inspect_ticket(out,key,True)
+            if registration:
+                from host_checks import check_ticket
+                from memory_checks import validate as verify_memory
+                rec=data(out/"tickets"/key/"lease.json")
+                check_ticket(rec,registration)
+                verify_memory(rec)
             timed_evidence(out,key,job,row,transport,sigma)
             for side in ("neo","cycles"):
                 check(warm(row[side+"_frames"])==row[side+"_ms"],"clock mismatch")

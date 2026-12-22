@@ -283,8 +283,9 @@ class Progressive(unittest.TestCase):
             plan.write(target/job["id"]/"done.json",{})
         def probes(*args):
             plan.write(target/"physical.json",{})
-        with patch.object(run,"run_job",side_effect=job_runner),patch.object(run,"publish"), \
-             patch.object(run,"studio_info",return_value=self.machine),patch.object(run.audit,"run",side_effect=probes), \
+        with patch.object(run,"timing_preflight",return_value=({},{"devices":["test"]})), \
+             patch.object(run,"run_job",side_effect=job_runner),patch.object(run,"publish"), \
+             patch.object(run,"machine_info",return_value=self.machine),patch.object(run.audit,"run",side_effect=probes), \
              patch.object(references,"missing_entries",return_value=[]),patch.dict("os.environ",{}), \
              patch("shutil.disk_usage",return_value=NS(free=42*run.GIB)):
             run.execute(options,suite,"fixture",{}, {})

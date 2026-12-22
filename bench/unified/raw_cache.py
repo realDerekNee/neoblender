@@ -85,6 +85,10 @@ def raw_ticket(root, name, *args):
 
 
 def restore(ctx, studio, root=DEFAULT, *, require_separate=False):
+    # Registered generators must produce every arm locally. Importing legacy
+    # first blocks behind the Phone cross-check would invalidate independence.
+    if getattr(getattr(ctx,"queue",None),"registration",None):
+        return None
     if not studio or "size_bytes" in ctx.job or not root.is_dir():
         return None
     parent=root/ctx.job["id"]/("5.3.0-"+VERSION)/f"{ctx.frame:03}"

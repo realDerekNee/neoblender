@@ -1,5 +1,5 @@
-"""The Studio production queue. Importing this file has no hardware side effects."""
-from contextlib import contextmanager
+"""R27 registered queues. Importing this file has no hardware side effects."""
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 import fcntl
 import json
@@ -14,13 +14,15 @@ import sys
 import tempfile
 import time
 
+import host_checks
+import memory_checks
 import oidn_commands
-from plan import HUGE, ROOT, check, data, digest, independent, write
+from plan import HUGE, ROOT, checksum, check, data, digest, independent, write
 
 sys.path.append(str(HUGE))
 from studio_queue import turn
 
-LOCK = Path("/Users/derek/Documents/.gpu-bench.lock")
+LOCK = Path.home() / "Documents/.gpu-bench.lock"
 LIMIT = 570
 FAIL = re.compile(r"kIOGPU|InnocentVictim|ImpactingInteractivity|GPU Hang|GPU error/recovery|"
                   r"MTLCommandBufferError|Metal (?:command buffer error|retry)|GPU benchmark failed|"
@@ -30,7 +32,7 @@ FAIL = re.compile(r"kIOGPU|InnocentVictim|ImpactingInteractivity|GPU Hang|GPU er
 @contextmanager
 def lease(lock):
     queue = lock.parent / ".gpu-queue"
-    check(queue.is_dir() and lock.name == ".gpu-bench.lock", "Studio queue missing")
+    check(queue.is_dir() and lock.name == ".gpu-bench.lock", "GPU queue missing")
     with turn(lock) as first, tempfile.NamedTemporaryFile(dir=queue, prefix=".unified-") as f:
         f.write(f"{os.getpid()}\n".encode())
         f.flush()
@@ -50,6 +52,24 @@ def lease(lock):
                         check(lock.exists() and os.path.samefile(f.name, lock), "lost GPU lease")
                         lock.unlink()
             time.sleep(.25)
+
+
+@contextmanager
+def registered_lease(lock, registration):
+    if registration is None or registration["fifo"]=="shared-pid":
+        with lease(lock):
+            yield
+        return
+    # Use the mini's installed client, never create or repair a parallel lock.
+    import importlib.util
+    check(registration["fifo"]=="mini","unknown queue type")
+    spec=importlib.util.spec_from_file_location("unified_gpu_lock",registration["client"])
+    client=importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(client)
+    check(Path(client.LOCK).resolve()==lock and Path(client.QDIR).resolve()==lock.parent/".gpu-queue",
+          "GPU queue environment differs from registered FIFO")
+    with client.gpu_lock():
+        yield
 
 
 def competitors(child=None):
@@ -109,6 +129,7 @@ def observed_peak(folder):
 def budget(output,scene):
     """Diagnostic inventory including refusals and timeouts. Exclude imported reference tickets."""
     held=[]
+    memory={"cycles":0,"neo":0,"combined":0}
     oidn=[]
     commands=[]
     issues=[]
@@ -122,6 +143,10 @@ def budget(output,scene):
         if "limit_s" not in rec:
             continue
         label=path.parent.name
+        for role,worker in rec.get("memory",{}).get("workers",{}).items():
+            side="cycles" if role=="cycles" else "neo"
+            memory[side]=max(memory[side],worker["peak"])
+            memory["combined"]=max(memory["combined"],worker["combined"])
         if observed := oidn_commands.collect(path.parent, rec):
             oidn.append(observed)
         seconds=rec.get("held")
@@ -138,13 +163,15 @@ def budget(output,scene):
                 issues.append(dict(ticket=label,reason="Metal command >= 100 ms",ms=peak))
     seconds,lease_name=max(held,default=(None,None))
     ms,command_name=max(commands,default=(None,None))
-    return dict(held_s=seconds,lease_ticket=lease_name,metal_ms=ms,metal_ticket=command_name,
+    return dict(memory=memory,held_s=seconds,lease_ticket=lease_name,metal_ms=ms,metal_ticket=command_name,
                 leases=len(held),oidn=oidn_commands.summarize(oidn,issues),violations=issues)
 
 
 class Ticket:
     def __init__(self, directory, label):
         self.path = directory
+        self.notebook = None
+        self.memory = None
         self.meta = dict(ticket=label, pid=os.getpid(), limit_s=LIMIT, queued=time.time(), commands=[], valid=False,
                          device=False, competitors=[])
 
@@ -152,7 +179,7 @@ class Ticket:
         independent(env)
         if time.monotonic() >= self.stop:
             self.meta["watchdog"]=tag
-            raise TimeoutError(f"{LIMIT}s Studio lease budget before {tag}")
+            raise TimeoutError(f"{LIMIT}s GPU lease budget before {tag}")
         log = self.path / (tag + ".log")
         cmd = list(map(str, args))
         row = {"argv": cmd, "log":log.name, "start":time.time(),
@@ -162,15 +189,22 @@ class Ticket:
             proc = sp.Popen(cmd, stdout=f, stderr=sp.STDOUT, start_new_session=True, cwd=ROOT, env=env)
             row["pid"] = proc.pid
             try:
+                if self.memory:
+                    self.memory.attach(tag,proc.pid)
                 while proc.poll() is None:
                     remaining = self.stop-time.monotonic()
                     if remaining <= 0:
                         self.meta.update(device=True,watchdog=tag)
-                        raise TimeoutError(f"{LIMIT}s Studio lease budget during {tag}")
+                        raise TimeoutError(f"{LIMIT}s GPU lease budget during {tag}")
                     try:
-                        proc.wait(timeout=min(.75,remaining))
+                        if self.memory:
+                            self.memory.wait(proc,min(.75,remaining))
+                        else:
+                            proc.wait(timeout=min(.75,remaining))
                     except sp.TimeoutExpired:
                         self.meta["competitors"] += competitors(proc.pid)
+                        if self.notebook and time.time()-self.meta["power"][-1]["at"]>=8:
+                            host_checks.poll(self.meta,"during",self.notebook)
             finally:
                 if proc.poll() is None:
                     try:
@@ -181,6 +215,8 @@ class Ticket:
                         proc.wait()
                     except ProcessLookupError:
                         proc.wait()
+                if self.memory:
+                    self.memory.active=None
                 row.update(end=time.time(), rc=proc.returncode)
         logtext = log.read_text(errors="replace")
         if FAIL.search(logtext):
@@ -196,16 +232,17 @@ class StopDevice(RuntimeError):
 
 
 class Queue:
-    def __init__(self, output, minimum=0):
+    def __init__(self, output, minimum=0, registration=None):
         self.minimum=minimum
         self.dir = output / "tickets"
         self.dir.mkdir(exist_ok=True)
         self.streak = 0
-        self.lock = LOCK
+        self.registration = registration
+        self.lock = Path(registration["queue_root"])/".gpu-bench.lock" if registration else LOCK
 
     def check_space(self):
         if self.minimum:
-            check(shutil.disk_usage(self.dir).free>=self.minimum,"insufficient scratch space before Studio ticket")
+            check(shutil.disk_usage(self.dir).free>=self.minimum,"insufficient scratch space before GPU ticket")
 
     @contextmanager
     def take(self, name):
@@ -214,9 +251,15 @@ class Queue:
         path.mkdir()
         t = Ticket(path, name)
         rec = t.meta
+        if self.registration:
+            rec["registration"]=checksum(self.registration)
+            if memory_checks.PAIR.fullmatch(name):
+                t.memory=memory_checks.Monitor(rec)
+            if host_checks.laptop(self.registration["host"]):
+                t.notebook=self.registration["host"]
         print("FIFO",name,flush=True)
         try:
-            with lease(self.lock):
+            with registered_lease(self.lock,self.registration):
                 self.check_space()
                 rec["take"] = time.time()
                 begin = time.monotonic()
@@ -224,7 +267,17 @@ class Queue:
                 try:
                     rec["competitors"] = competitors()
                     check(not rec["competitors"],"busy before first command")
-                    yield t
+                    if t.notebook:
+                        host_checks.poll(rec,"before",t.notebook)
+                    try:
+                        with t.memory.watch() if t.memory else nullcontext():
+                            yield t
+                    except memory_checks.Discard:
+                        rec["competitors"] += competitors()
+                        raise
+                    finally:
+                        if t.notebook:
+                            host_checks.poll(rec,"after",t.notebook)
                     rec["competitors"] += competitors()
                     check(rec["commands"] and not rec["competitors"],"empty or contested ticket")
                     check(time.monotonic()-begin < LIMIT,"lease overrun")
@@ -239,10 +292,20 @@ class Queue:
             if "end" in rec:
                 try:
                     rec["observed_command_ms"] = observed_peak(path)
+                    if t.memory and rec["memory"].get("reason"):
+                        rec["device"] |= any(FAIL.search(p.read_text(errors="replace")) is not None
+                                             for p in path.glob("*.log"))
                     rec["events"] = device_messages(rec["take"],rec["end"])
                     rec["device"] |= bool(rec["events"])
                 except Exception as e:
                     rec.update(valid=False,diagnostic_error=str(e))
+                if rec["valid"] and self.registration:
+                    try:
+                        host_checks.check_ticket(rec,self.registration)
+                        if t.memory:
+                            memory_checks.validate(rec)
+                    except Exception as e:
+                        rec.update(valid=False,diagnostic_error=str(e))
                 if rec["device"]:
                     rec["valid"] = False
                     self.streak += 1
@@ -254,4 +317,4 @@ class Queue:
             write(path / "lease.json", rec)
             if self.streak >= 2 or "diagnostic_error" in rec:
                 raise StopDevice(f"Stop all GPU work, see {path}/lease.json")
-        check(rec["valid"], "unusable Studio ticket "+name)
+        check(rec["valid"], "unusable GPU ticket "+name)

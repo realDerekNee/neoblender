@@ -36,8 +36,9 @@ class Resume(unittest.TestCase):
         for mocker in (
             patch.dict(os.environ, {}),
             patch.object(run, "run_job", side_effect=measured),
-            patch.object(run, "studio_info", return_value={"machine": "one"}),
+            patch.object(run, "machine_info", return_value={"machine": "one"}),
             patch.object(run, "Queue"),
+            patch.object(run, "timing_preflight", return_value=({}, {"devices":["test"]})),
             patch.object(run.audit, "run", side_effect=probes),
             patch.object(run, "result", return_value=dict(quality=False, ratio=None, reason="measured")),
             patch.object(references, "missing_entries", side_effect=lambda opt,jobs,m: self.missing.get(jobs[0]["id"], [])),
@@ -120,7 +121,7 @@ class Resume(unittest.TestCase):
                 stage()
         self.args.freeze = self.rev
         self.args.action = "suite"
-        with patch.object(run, "studio_info", return_value={"machine": "other"}):
+        with patch.object(run, "machine_info", return_value={"machine": "other"}):
             with self.assertRaisesRegex(ValueError, "mixed hosts"):
                 self.execute()
         plan.write(self.root/"STOP.json", {})

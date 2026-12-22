@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Studio-only R27 runner. plan, verify and summary never render."""
+"""Registered-host R27 runner. plan, verify and summary never render."""
 import argparse
+from copy import copy
 import fcntl
 import hashlib
 import json
@@ -19,13 +20,16 @@ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, check, checksum,
                   data, digest, read, samples, sequence, write, clean_env,
                   quality_frames, film_transport, FILM_SAMPLES, FILM_NOTE)
 import audit
+import host_checks
+import memory_checks
+import portable_refs
 import still_build
 import oidn_commands
 import cycles_policy
 import references
 import reference_cache
-from engine import Frame
-from leases import LOCK, Queue, StopDevice, budget
+from engine import Frame, flags
+from leases import Queue, StopDevice, budget
 from quality import measure, result, measurement_hash
 
 EXE=Path("/Applications/Blender.app/Contents/MacOS/Blender")
@@ -65,23 +69,35 @@ def build_info():
     return bins
 
 
-def studio_info(exe):
+def machine_info(exe):
     check(sys.platform=="darwin" and platform.machine()=="arm64","native macOS ARM required")
     def call(*args):
         return subprocess.check_output(args,text=True,env=clean_env(),timeout=30)
     info,=json.loads(call("/usr/sbin/system_profiler","SPHardwareDataType","-json"))["SPHardwareDataType"]
-    check(info["machine_name"]=="Mac Studio","release locked to Mac Studio")
-    check(int(call("/usr/sbin/sysctl","-n","hw.memsize"))>=64*GIB,"need 64 GiB")
+    uid=info.get("platform_UUID") or info.get("serial_number")
+    check(uid and info.get("machine_name") and info.get("chip_type"),"missing Apple Silicon identity")
+    memory=int(call("/usr/sbin/sysctl","-n","hw.memsize"))
+    check(memory>=32*GIB,"need 32 GiB")
+    cpus=int(call("/usr/sbin/sysctl","-n","hw.logicalcpu"))
+    check(cpus>0,"unknown CPU count")
     sdk=call(str(exe),"--version")
     check(re.search(r"^Blender 5\.3\.0(?:\s|$)",sdk) and re.search(r"build hash:\s*"+VERSION+r"\b",sdk),
           "Blender must be 5.3.0 "+VERSION)
-    uid=info.get("platform_UUID") or info.get("serial_number")
-    check(uid and (LOCK.parent/".gpu-queue").is_dir(),"missing Studio identity or queue")
     oidn=exe.resolve().parents[1]/"Resources/lib/libOpenImageDenoise.dylib"
     check(oidn.is_file(),"missing bundled OIDN")
     os.environ["UNIFIED_OIDN_FILE"]=str(oidn)
-    return dict(model=info["machine_name"],chip=info["chip_type"],machine=checksum(uid),
+    return dict(memory_bytes=memory,cpus=cpus,os_build=call("/usr/sbin/sysctl","-n","kern.osversion").strip(),
+                model=info["machine_name"],chip=info["chip_type"],machine=checksum(uid),
                 os=platform.mac_ver()[0],version=VERSION,blender=digest(exe),oidn=digest(oidn))
+
+
+REGISTRATION=ROOT/"target/r27-host.json"
+
+
+def timing_preflight(options,plan,revision,machine):
+    reg=host_checks.require(REGISTRATION,revision,machine,options.blender,"timing")
+    proof=portable_refs.require_phone(options,plan,revision,reg)
+    return reg,proof
 
 
 def pending_path(output,job):
@@ -173,7 +189,10 @@ def publish(output,plan,run):
     dev=rows[:14]
     internal=[r for r in dev if r["scene"] not in ("racing-car","lone-monk","barcelona-pavilion","scanlands")]
     check(len(internal)==10,"incomplete internal list")
-    doc=dict(revision=run["revision"],cycles_protocol=cycles_policy.POLICY,scenes=rows,physical=physical,all_won=all((r["ratio"] or 0)>=1 for r in rows),
+    host=run.get("host",{})
+    mode=run.get("mode","primary")
+    rejected=memory_checks.export_list(output,plan,run)
+    doc=dict(mode=mode,memory_skips=sorted(rejected),revision=run["revision"],host=host,phone_check=run.get("phone_check"),cycles_protocol=cycles_policy.POLICY,scenes=rows,physical=physical,all_won=all((r["ratio"] or 0)>=1 for r in rows),
              film_scope=FILM_NOTE,groups={})
     for name,group in [("internal10",internal),("development14",dev),("sealed4",rows[14:])]:
         ok=[r for r in group if r["ratio"] is not None]
@@ -183,8 +202,20 @@ def publish(output,plan,run):
             metrics.update(geomean=math.exp(sum(math.log(x["ratio"]) for x in group)/len(group)),
                            worst=worst["scene"],minimum=worst["ratio"])
         doc["groups"][name]=metrics
+    if mode=="supplement":
+        doc["scenes"]=[row for row in rows if row["scene"] in run["supplement_jobs"]]
+        rows=doc["scenes"]
+        doc.update(groups={},all_won=False,supplement_of=run["supplement_of"])
     write(output/"SCORES.json",doc)
-    lines=["# Mac Studio · "+run["revision"],"",
+    header=host_checks.heading(host) if "memory_bytes" in host else "unregistered"
+    psnr=run.get("phone_check",{}).get("comparison",{})
+    phone_db="—" if not psnr else ("∞" if not psnr["sse"] else f'{psnr["db"]:.6f} dB')
+    if mode=="supplement":
+        header="内存补测，独立计时 · "+header
+    lines=["# "+header+" · "+run["revision"],"",
+           "Blender 5.3.0 "+VERSION+"。计时全程绑定同一台登记机器。跨机仅导入参考，Phone 双路参考与跨机整图须分别超过 40 dB。","",
+           "Phone 跨机整图 PSNR 为 "+phone_db+"。来源机器和原键见每个导入帧的 v2.json。","",
+           "笔记本计时票须接交流电，关闭低电量模式，全程检查降频。每票供电与温度原始记录随 lease.json 保存。","",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
            "R27 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
@@ -229,6 +260,16 @@ def publish(output,plan,run):
         issues=[v["ticket"]+" "+v["reason"]+" "+v.get("worker","") for v in info.get("violations",[])]
         lines.append("|"+"|".join([row["scene"],str(row["timed_cap"]),fmt("held_s"),fmt("metal_ms"),
                                    "、".join(issues) or "—"])+"|")
+    lines.extend(["","## 计时票内存","",
+                  "表中为单进程峰值和含 Metal 编译服务的合计峰值，单位 GiB。逐票起止压力等级、Swapouts 和进程明细见 lease.json。内存废票另存，连续或累计两张均跳过。","",
+                  "|场景|Cycles|Neo|合计峰值|内存废票|","|---|---:|---:|---:|---:|"])
+    for row in rows:
+        mem=row["budget"].get("memory",{})
+        values=[f"{mem[key]/GIB:.3f}" if mem.get(key) else "—" for key in ("cycles","neo","combined")]
+        attempts=memory_checks.rejections(output,row["scene"],checksum(run))
+        lines.append("|"+"|".join([row["scene"],*values,str(len(attempts))])+"|")
+    if mode=="supplement":
+        lines.extend(["","本表仅列 Mac mini 独立补测，不合并 MacBook 计时，不计算跨机总分。"])
     oidn_commands.append_report(lines,rows)
     lines.extend(["","逐窗 PSNR 见各帧 reference.json，原生逐像素复核见对应源码票的 pixels.json。"
                   "完全相同记 exact，在独立参考噪声内记 noise-bounded。",""])
@@ -241,6 +282,22 @@ def publish(output,plan,run):
         lines.append(note+"。")
     (output/"SCORES.md").write_text("\n".join(lines)+"\n")
     print(json.dumps(doc["groups"]),flush=True)
+
+
+def measure_pair(ctx,seed,previous,output,run):
+    """A memory rejection requeues the whole pair in a fresh scratch directory."""
+    while True:
+        try:
+            return measure(ctx,seed,previous)
+        except memory_checks.Discard:
+            tag=ctx.label+f"-pair{seed}"
+            memory_checks.record_failure(output,ctx.job["id"],tag,checksum(run),run["registration"])
+            # Preserve the raw reference, active layer exports and all camera controls.
+            # Neither of the discarded workers' output paths can be read on retry.
+            ctx=copy(ctx)
+            ctx.temp=Path(tempfile.mkdtemp(dir=ctx.temp,prefix="retry-"))
+            ctx.cfg=dict(ctx.cfg,scratch=str(ctx.temp))
+            ctx.env=flags(ctx.temp)
 
 
 def run_job(job,assets,output,queue,run,exe):
@@ -263,14 +320,14 @@ def run_job(job,assets,output,queue,run,exe):
             ctx=Frame(job,f,out,Path(tmp),queue,exe,assets)
             cache=run.get("reference_cache") if "size_bytes" not in job else None
             if f in sampled:
-                ctx.reference(boxes,run.get("studio"),Path(cache) if cache else None)
+                ctx.reference(boxes,run["host"],Path(cache) if cache else None)
                 boxes=ctx.boxes
                 if not f:
                     anchor=ctx.identity
             else:
                 ctx.bind_transport(film_transport(anchor,f))
             for seed in job["seeds"]:
-                previous[seed]=measure(ctx,seed,previous.get(seed))
+                previous[seed]=measure_pair(ctx,seed,previous.get(seed),output,run)
     check(digest(source)==sha,"scene changed while running")
     result(job,output,checksum(run))
     write(base/"done.json",dict(completed=time.time(),measurements=measurement_hash(base)))
@@ -304,30 +361,45 @@ def select_stage(options,plan,run):
 def execute(options,plan,revision,assets,binaries):
     out=options.output
     check(options.freeze is None or options.freeze==revision,"freeze id mismatch")
-    check(options.action=="suite" or (out/"run.json").is_file(),"missing development run")
+    check(options.action in ("suite","supplement") or (out/"run.json").is_file(),"missing development run")
     # The upstream instance receipt checker reads this option in the parent.
     # Bind it to the same policy as its sanitized child environment.
     os.environ["NB_INSTANCED_DETAIL"]="0"
-    machine=studio_info(options.blender)
-    binding=dict(film_quality_frames=list(FILM_SAMPLES),
+    machine=machine_info(options.blender)
+    registration,phone=timing_preflight(options,plan,revision,machine)
+    binding=dict(registration=registration,phone_check=phone,film_quality_frames=list(FILM_SAMPLES),
                  disk_gib=dict(start=options.start_free_gib,ticket=options.ticket_free_gib),
                  reference_cache=str(options.reference_cache),revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
-                 studio=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(
+                 host=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(
                      policy="cycles_half_v1", cap="timed", step=16))
+    supplement=options.action=="supplement"
+    binding["mode"]="supplement" if supplement else "primary"
+    if supplement:
+        todo=memory_checks.supplement(options.memory_list,plan,revision,machine)
+        binding.update(supplement_of=digest(options.memory_list),supplement_jobs=[j["id"] for j in todo])
+        if any("size_bytes" in j for j in todo):
+            check(options.holdouts is not None,"--holdouts required for a sealed supplement")
     if (out/"run.json").exists():
         run=data(out/"run.json")
         check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")
     else:
         check(not any(x.name!=".owner" for x in out.iterdir()),"output directory not empty")
         check(shutil.disk_usage(out).free>=options.start_free_gib*GIB,
-              f"Studio requires {options.start_free_gib} GiB free before the first ticket")
+              f"Run requires {options.start_free_gib} GiB free before the first ticket")
         run=dict(binding,started=time.time())
         write(out/"run.json",run)
     check(not (out/"STOP.json").exists(),"device stop recorded, inspect tickets")
-    jobs,assets_dir=select_stage(options,plan,run)
+    if supplement:
+        dev=[j for j in todo if "size_bytes" not in j]
+        jobs=ready_jobs(options,{"development":dev},machine,checksum(run))
+        jobs.extend(j for j in todo if "size_bytes" in j)
+        assets_dir=options.assets
+    else:
+        jobs,assets_dir=select_stage(options,plan,run)
     if options.action=="suite":
         jobs=ready_jobs(options,plan,machine,checksum(run))
-    queue=Queue(out,minimum=options.ticket_free_gib*GIB)
+    queue=Queue(out,minimum=options.ticket_free_gib*GIB,registration=registration)
+    queue.local_devices=phone["devices"]
     queue.check_space()
     (out/".scratch").mkdir(exist_ok=True)
     if not (out/"physical.json").exists():
@@ -349,7 +421,8 @@ def execute(options,plan,revision,assets,binaries):
         pending_path(out,job).unlink(missing_ok=True)
         base.mkdir()
         try:
-            run_job(job,assets_dir,out,queue,run,options.blender)
+            inputs=options.holdouts if "size_bytes" in job else assets_dir
+            run_job(job,inputs,out,queue,run,options.blender)
         except Exception as exc:
             write(base/"failure.json",dict(error=str(exc) or type(exc).__name__,type=type(exc).__name__,
                                            run=checksum(run),job=checksum(job)))
@@ -363,7 +436,7 @@ def execute(options,plan,revision,assets,binaries):
 
 def arguments(argv=None):
     parser=argparse.ArgumentParser()
-    parser.add_argument("action",choices=["plan","verify","suite","holdout","summary","stamp","references"])
+    parser.add_argument("action",choices=["plan","verify","suite","holdout","supplement","summary","stamp","register","references","import-references","phone-check"])
     parser.add_argument("--assets",type=Path,default=ROOT/"inputs")
     parser.add_argument("--output",type=Path,default=ROOT/"results")
     parser.add_argument("--blender",type=Path,default=EXE)
@@ -372,14 +445,33 @@ def arguments(argv=None):
     parser.add_argument("--start-free-gib", type=int, default=20, help="initial free space in GiB (20)")
     parser.add_argument("--ticket-free-gib", type=int, default=10, help="per-ticket free space in GiB (10)")
     parser.add_argument("--reference-cache",type=Path,default=reference_cache.DEFAULT)
+    parser.add_argument("--role",choices=("timing","references"),help="role of this registered kit")
+    parser.add_argument("--queue-root",type=Path,help="directory containing the existing shared .gpu-queue")
+    parser.add_argument("--from-cache",type=Path,help="read-only v2 source cache")
+    parser.add_argument("--memory-list",type=Path,help="MacBook MEMORY-ONLY.json for a separate mini run")
+    parser.add_argument("--source-keys",type=Path,help="pinned source keys for the original 32 references")
     parser.add_argument("--stills-only",action="store_true",help="publish or time the 13 stills independently")
-    parser.add_argument("--only",nargs="+",help="optional development IDs for reference generation")
+    parser.add_argument("--only",nargs="+",help="optional development IDs for generation/import")
     parser.add_argument("--max-rounds",type=int,help="explicit pause after this many balanced rounds, no score on pause")
     opt=parser.parse_args(argv)
     if opt.stills_only and (opt.only or opt.action not in ("references","suite")):
         parser.error("--stills-only applies to references or suite, without --only")
-    if (opt.only or opt.max_rounds is not None) and opt.action!="references":
-        parser.error("--only and --max-rounds apply to references only")
+    if opt.only and opt.action not in ("references","import-references"):
+        parser.error("--only is for reference generation/import")
+    if opt.max_rounds is not None and opt.action!="references":
+        parser.error("--max-rounds applies to references only")
+    if (opt.action=="supplement") != (opt.memory_list is not None):
+        parser.error("supplement requires --memory-list, which cannot be used in a primary run")
+    if opt.action=="register":
+        if not (opt.role and opt.queue_root):
+            parser.error("register requires --role and --queue-root")
+    elif opt.role or opt.queue_root:
+        parser.error("only register can set the role and shared FIFO")
+    if opt.action=="import-references":
+        if not opt.from_cache:
+            parser.error("import-references requires --from-cache")
+    elif opt.from_cache or opt.source_keys:
+        parser.error("use import-references to read a foreign cache")
     if opt.max_rounds is not None and opt.max_rounds<1:
         parser.error("--max-rounds must be positive")
     if not (1 <= opt.ticket_free_gib <= opt.start_free_gib):
@@ -389,7 +481,7 @@ def arguments(argv=None):
 
 def main():
     opt=arguments()
-    for key in ("assets","output","blender","holdouts","reference_cache"):
+    for key in ("assets","output","blender","holdouts","reference_cache","from_cache","source_keys","queue_root","memory_list"):
         if getattr(opt,key) is not None:
             setattr(opt,key,getattr(opt,key).resolve())
     plan=sequence()
@@ -403,6 +495,9 @@ def main():
         run=data(opt.output/"run.json")
         check(run.get("cycles_protocol")==cycles_policy.POLICY and run["suite"]==checksum(plan)
               and run["revision"]==source_tree(),"mixed scorecard")
+        portable_refs.validate_gate(run["phone_check"],run["registration"])
+        check(run["registration"]["host"]==run["host"] and run["registration"]["revision"]==run["revision"],
+              "scorecard registration mismatch")
         publish(opt.output,plan,run)
         return
     revision=source_tree()
@@ -411,12 +506,25 @@ def main():
               binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
         return
     assets=check_assets(opt.assets)
-    if opt.action=="references":
-        return references.generate(opt,plan,revision,studio_info(opt.blender))
+    if opt.action in ("register","references","import-references","phone-check"):
+        check(opt.freeze==revision,"use the full current freeze for reference operations")
+        machine=machine_info(opt.blender)
+        if opt.action=="register":
+            host_checks.register(REGISTRATION,revision,machine,opt.blender,opt.queue_root,opt.role)
+            print("REGISTERED",opt.role,host_checks.heading(machine),REGISTRATION)
+            return
+        role="references" if opt.action=="references" else "timing"
+        opt.registration=host_checks.require(REGISTRATION,revision,machine,opt.blender,role)
+        if opt.action=="references":
+            return references.generate(opt,plan,revision,machine)
+        if opt.action=="import-references":
+            return portable_refs.import_entries(opt,plan,machine)
+        return portable_refs.phone_check(opt,plan,revision,opt.registration)
     binaries=build_info()
     if opt.action=="verify":
-        print("Verified sources, 14 development inputs and binaries",revision)
+        print("Verified sources, 14 development inputs and binaries",revision,host_checks.heading(machine_info(opt.blender)))
         return
+    check(opt.freeze==revision,"use the same full freeze from the first ticket")
     opt.output.mkdir(parents=True,exist_ok=True)
     with (opt.output/".owner").open("a") as owner:
         fcntl.flock(owner,fcntl.LOCK_EX|fcntl.LOCK_NB)

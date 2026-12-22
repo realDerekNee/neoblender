@@ -1,4 +1,4 @@
-"""Immutable Studio reference entries. No Neo films, timings or hot-frame caches."""
+"""Immutable Cycles reference entries. No Neo films, timings or hot-frame caches."""
 from contextlib import contextmanager
 import fcntl
 import inspect
@@ -15,7 +15,7 @@ import raw_cache
 import raw_pair
 import release_policy
 
-DEFAULT = Path("/Users/derek/Documents/.neoblender-context/cycles-references-v2")
+DEFAULT = ROOT / "target/references-v2"
 IMAGES = ("reference.png","reference-0.png","reference-1.png")
 SCHEMA = "paired-linear-v2"
 
@@ -191,7 +191,12 @@ class Entry:
         from quality import reference_evidence
         check(self.manifest.is_file() and not self.manifest.is_symlink(),"missing R26 reference "+ctx.label)
         meta=data(self.manifest)
-        check(meta["keys"]==self.keys,"reference key mismatch")
+        check(checksum(meta["keys"])==self.key and meta["keys"]==self.keys,"reference key mismatch")
+        if "imported" in meta:
+            from portable_refs import validate_import
+            validate_import(self,meta)
+        else:
+            check(not (self.path/"source-manifest.json").exists(),"missing import provenance")
         doc,proof=reference_evidence(ctx.job,ctx.frame,self.path)
         paths=[self.path/"pair.npz",self.folder/"reference.json",*(self.folder/f for f in IMAGES)]
         if (self.folder/"cache.json").is_file():
@@ -200,7 +205,11 @@ class Entry:
         for p in paths:
             check(not p.is_symlink() and p.resolve().is_relative_to(self.path.resolve())
                   and digest(p)==meta["files"][str(p.relative_to(self.path))],"changed R26 cache file "+p.name)
-        ctx.bind_transport(doc["transport"])
+        identity=doc["transport"]
+        if materialize and "imported" in meta:
+            from portable_refs import timing_identity
+            identity=timing_identity(identity,ctx.queue.local_devices)
+        ctx.bind_transport(identity)
         _,_,linear=raw_pair.combine(ctx,list(unpack(self.path/"pair.npz",ctx.shape)),doc["samples"])
         check(linear==proof and ctx.refhash==doc["sha256"],"cached linear evidence mismatch")
         with Image.open(self.folder/"reference.png") as img:
@@ -221,6 +230,7 @@ class Entry:
                     shutil.copy2(self.folder/fname,ctx.out/fname)
             write(ctx.out/"reference.json",dict(doc,boxes=ctx.boxes,psnr=ctx.psnr))
             write(ctx.out/"v2.json",dict(key=self.key,manifest=digest(self.manifest),revision=meta["revision"],
+                                          imported=meta.get("imported"),
                                           frame=ctx.frame,linear=ctx.refhash,tickets=ctx.reference_tickets))
         return doc
 

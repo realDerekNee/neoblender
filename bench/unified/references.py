@@ -1,4 +1,4 @@
-"""A-only Studio reference generator. No Neo build, scored frames or holdout access."""
+"""Reference-only reference generator. No Neo build, scored frames or holdout access."""
 from pathlib import Path
 import fcntl
 import shutil
@@ -77,16 +77,18 @@ def generate(options,plan,revision,machine):
         fcntl.flock(owner,fcntl.LOCK_EX|fcntl.LOCK_NB)
         check(not (root/"STOP.json").exists(),"device stop recorded, inspect tickets")
         check(shutil.disk_usage(root).free>=options.start_free_gib*GIB,"insufficient reference disk space")
-        queue=Queue(root,minimum=options.ticket_free_gib*GIB)
+        registration=getattr(options,"registration",None)
+        queue=Queue(root,minimum=options.ticket_free_gib*GIB,registration=registration)
         progress=dict(revision=revision,studio=checksum(machine),started=time.time(),
-                      requested=[j["id"] for j in jobs],frames=[])
+                      registration=registration,requested=[j["id"] for j in jobs],frames=[])
         journal=root/f"generation-{time.time_ns()}.json"
         write(journal,progress)
         for job in jobs:
             if job["frames"]>1:
                 if not all(x["ready"] for x in progress["frames"]):
                     break
-                progress["stills_ready"]=publish_stills(options,stills,machine,revision)
+                if not (registration and registration["role"]=="references" and options.only):
+                    progress["stills_ready"]=publish_stills(options,stills,machine,revision)
                 write(journal,progress)
             boxes=None
             for frame in quality_frames(job):
