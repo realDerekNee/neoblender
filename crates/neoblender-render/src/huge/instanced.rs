@@ -511,8 +511,11 @@ impl Shadows {
 const WALK_SEGMENTS: u32 = 48;
 const WALK_BATCH: u32 = 8;
 const WALK_GOAL_MS: f64 = 12.;
-// Separate status words for two commands in flight, kept 256 bytes apart.
+// Status for two commands in flight, kept 256 bytes apart. Each segment of
+// a command reports its yields in its own word, `WALK_SLOT` apart.
 const WALK_WORD: usize = 256;
+const WALK_SLOT: usize = 4;
+const _: () = assert!(WALK_BATCH as usize * WALK_SLOT <= WALK_WORD);
 
 fn wave_stages(wave: bool, scattering: bool, depth: usize) -> usize {
     if wave {
@@ -1493,7 +1496,7 @@ fn render_inner<'scope>(
         let capacity = crate::metal_budget::SERIAL_PATHS.max((w * group) as usize);
         let slots = d.newBufferWithLength_options(capacity * 384, MTLResourceOptions::StorageModePrivate)
             .ok_or("walk checkpoints")?;
-        // One status word per walk command in flight, WALK_WORD apart.
+        // One status block per walk command in flight, WALK_WORD apart.
         let pending = d.newBufferWithLength_options(2 * WALK_WORD, MTLResourceOptions::StorageModeShared)
             .ok_or("walk status")?;
         Some((slots, pending))
@@ -1724,13 +1727,8 @@ fn render_inner<'scope>(
                     let launches = (0..if phase == 0 { stages } else { 1 })
                         .flat_map(|stage| segments.clone().map(move |segment| (stage, segment)));
                     for (stage, segment) in launches {
-                        if let Some((_, pending)) = walk {
-                            // Each segment reports only its own yields, so the
-                            // word holds the last segment's result at completion.
-                            let blit = cb.blitCommandEncoder().ok_or("walk status")?;
-                            blit.fillBuffer_range_value(pending, objc2_foundation::NSRange::new(word * WALK_WORD, 4), 0);
-                            blit.endEncoding();
-                        }
+                        // The host cleared every segment's word before encoding.
+                        let status = word * WALK_WORD + (segment - segments.start) as usize * WALK_SLOT;
                         // Replay and adaptive mode are mutually exclusive.
                         // Band origins are independent of the packed job count.
                         let params = [
@@ -1821,7 +1819,7 @@ fn render_inner<'scope>(
                             }
                             if let Some((state, pending)) = walk {
                                 enc.setBuffer_offset_atIndex(Some(state), 0, 26);
-                                enc.setBuffer_offset_atIndex(Some(pending), word * WALK_WORD, 27);
+                                enc.setBuffer_offset_atIndex(Some(pending), status, 27);
                             }
                             if let Some((ticket, _)) = &resolve {
                                 enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
@@ -2039,9 +2037,10 @@ fn render_inner<'scope>(
                 });
                 let mut measured = 0.;
                 if let (Some((_, pending)), false) = (walk, split || profile) {
-                    // SAFETY: read only after the command that wrote this word completed.
-                    let status = |word: usize| unsafe {
-                        pending.contents().as_ptr().cast::<u8>().add(word * WALK_WORD).cast::<u32>().read_volatile()
+                    // SAFETY: the last command that used `word` has completed, and the
+                    // next one is encoded only after this call.
+                    let block = |word: usize| unsafe {
+                        pending.contents().as_ptr().cast::<u8>().add(word * WALK_WORD).cast::<u32>()
                     };
                     // (command, first segment, segments, status word)
                     let mut queued: std::collections::VecDeque<(Obj<dyn MTLCommandBuffer>, u32, u32, usize)> =
@@ -2064,6 +2063,9 @@ fn render_inner<'scope>(
                             }
                             .min(WALK_SEGMENTS - next);
                             let word = issued % 2;
+                            // Clear from the host, as the serial loop does: the
+                            // command that last used this word has been retired.
+                            unsafe { block(word).write_bytes(0, count as usize) };
                             let (committed, _) = submit(next..next + count, word, true)?;
                             queued.push_back((committed.ok_or("walk command")?, next, count, word));
                             issued += 1;
@@ -2088,7 +2090,8 @@ fn render_inner<'scope>(
                             worst = worst.max(ms / f64::from(n));
                             // A queued command after the last yield finds no walk
                             // state and returns at once. It is still retired here.
-                            if status(word) == 0 {
+                            // Only the last segment's yields say whether paths remain.
+                            if unsafe { block(word).add(n as usize - 1).read_volatile() } == 0 {
                                 done = true;
                             } else if next >= WALK_SEGMENTS && queued.is_empty() {
                                 return Err("deferred walk exceeded 96 steps".into());
