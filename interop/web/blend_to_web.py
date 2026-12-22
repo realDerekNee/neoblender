@@ -67,7 +67,9 @@ PROBE_W = int(arg("--probe-width", "1024"))
 SKY_W = int(arg("--sky-width", "4096"))
 DENSITY_NEAR = float(arg("--density-near", "5"))
 DENSITY_FLOOR = float(arg("--density-floor", "0.06"))
-MARGIN = int(arg("--margin", "8"))
+# Texels baked past each island's edge. Every island pays for it on all sides: at 8, a scene of small parts kept
+# its atlas for the gaps (Cozy Kitchen: 35,515 islands on 2% of the page). What is left between is filled in.
+MARGIN = int(arg("--margin", "2"))
 # Several atlas pages (material maps and lightmap each), objects split between them by surface area, for scenes
 # too big for one: each page gets the full --atlas resolution.
 PAGES = max(1, int(arg("--pages", "1")))
@@ -664,7 +666,7 @@ if needs_atlas:
 def new_image(name, float_buffer, color=(0, 0, 0, 1)):
     if name in bpy.data.images:
         bpy.data.images.remove(bpy.data.images[name])
-    img = bpy.data.images.new(name, ATLAS, ATLAS, alpha=False, float_buffer=float_buffer)
+    img = bpy.data.images.new(name, ATLAS, ATLAS, alpha=True, float_buffer=float_buffer)
     img.generated_color = color
     if not float_buffer:
         img.colorspace_settings.name = "Non-Color"
@@ -715,6 +717,24 @@ def pixels(img):
     a = a.reshape(img.size[1], img.size[0], 4)[::-1]  # rows top to bottom
     note(f"  {img.name}: mean {a[..., :3].mean():.4g} max {a[..., :3].max():.4g}")
     return a
+
+
+def fill_gaps(arr, covered):
+    """The texels no island covers take the colours around them (averages of ever larger squares), so neither the
+    denoiser nor a smaller mip level mixes black into the islands' edges."""
+    levels, a, w = [], arr * covered[..., None], covered.astype(np.float32)
+    while True:
+        levels.append((a, w))
+        h, v = w.shape
+        if h < 2 or v < 2 or h % 2 or v % 2:
+            break
+        n = w.reshape(h // 2, 2, v // 2, 2).sum(axis=(1, 3))
+        a = (a * w[..., None]).reshape(h // 2, 2, v // 2, 2, -1).sum(axis=(1, 3)) / np.maximum(n, 1)[..., None]
+        w = (n > 0).astype(np.float32)
+    out = levels[-1][0]
+    for a, w in reversed(levels[:-1]):
+        out = np.where(w[..., None] > 0, a, out.repeat(2, axis=0).repeat(2, axis=1))
+    return out.astype(np.float32)
 
 
 def save_png(arr, path, srgb_encode=False):
@@ -1047,7 +1067,7 @@ def bake_lightmap(proxy, tag, with_color):
     passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
     if BAKE_DEVICE:
         sc.cycles.device = BAKE_DEVICE
-    acc = {"irr": None, "full": None}
+    acc, covered = {"irr": None, "full": None}, None
     jobs = [("irr", {"DIRECT", "INDIRECT"})] + ([("full", {"COLOR", "DIRECT", "INDIRECT"})] if with_color else [])
     for i in range(passes):
         sc.cycles.seed = LM_SEED + i
@@ -1056,7 +1076,8 @@ def bake_lightmap(proxy, tag, with_color):
                 # a fresh image every pass: re-baking into the same one sometimes reads back cleared
                 img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
                 bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), flt)
-                part = pixels(img)[..., :3].copy()
+                part = pixels(img)
+                covered, part = part[..., 3] > 0, part[..., :3].copy()
                 bpy.data.images.remove(img)
                 if part.max() > 0:
                     break
@@ -1066,7 +1087,7 @@ def bake_lightmap(proxy, tag, with_color):
                 sc.cycles.device = device
             sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
             acc[key] = part if acc[key] is None else acc[key] + part
-    return acc["irr"] / passes, (acc["full"] / passes if with_color else None)
+    return tuple(None if acc[k] is None else fill_gaps(acc[k] / passes, covered) for k in ("irr", "full"))
 
 
 def bake_maps(proxy, proxy_mats, with_mask):
@@ -1292,10 +1313,12 @@ def baked_page_materials(k, maps, objs):
     rough = maps["rough"]
     metal = maps["metal"]
     alpha = maps["alpha"]
+    covered = maps["base"][..., 3] > 0
+    base = fill_gaps(base, covered)
     save_png(np.clip(base, 0, 1), os.path.join(OUT, f_base), srgb_encode=True)
     orm = np.stack([np.ones_like(rough), np.clip(rough, 0, 1), np.clip(metal, 0, 1)], axis=2)
-    save_png(orm, os.path.join(OUT, f_orm))
-    save_png(np.clip(maps["normal"][..., :3], 0, 1), os.path.join(OUT, f_nrm))
+    save_png(fill_gaps(orm, covered), os.path.join(OUT, f_orm))
+    save_png(np.clip(fill_gaps(maps["normal"][..., :3], covered), 0, 1), os.path.join(OUT, f_nrm))
     emi = maps["emission"][..., :3]
     # The bake weights emission by coverage; blending multiplies by alpha again, so undo it once here.
     emi = emi / np.maximum(alpha, 0.05)[..., None]
