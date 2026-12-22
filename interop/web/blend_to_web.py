@@ -68,7 +68,9 @@ PROBE_W = int(arg("--probe-width", "1024"))
 SKY_W = int(arg("--sky-width", "4096"))
 DENSITY_NEAR = float(arg("--density-near", "5"))
 DENSITY_FLOOR = float(arg("--density-floor", "0.06"))
-MARGIN = int(arg("--margin", "8"))
+# Texels baked past each island's edge. Every island pays for it on all sides: at 8, a scene of small parts kept
+# its atlas for the gaps (Cozy Kitchen: 35,515 islands on 2% of the page). What is left between is filled in.
+MARGIN = int(arg("--margin", "2"))
 # Several atlas pages (material maps and lightmap each), objects split between them by surface area, for scenes
 # too big for one: each page gets the full --atlas resolution.
 PAGES = max(1, int(arg("--pages", "1")))
@@ -702,7 +704,7 @@ if needs_atlas:
 def new_image(name, float_buffer, color=(0, 0, 0, 1)):
     if name in bpy.data.images:
         bpy.data.images.remove(bpy.data.images[name])
-    img = bpy.data.images.new(name, ATLAS, ATLAS, alpha=False, float_buffer=float_buffer)
+    img = bpy.data.images.new(name, ATLAS, ATLAS, alpha=True, float_buffer=float_buffer)
     img.generated_color = color
     if not float_buffer:
         img.colorspace_settings.name = "Non-Color"
@@ -728,7 +730,7 @@ def set_targets(img, objs):
     return added
 
 
-def bake(kind, img, objs, samples, pass_filter=None):
+def bake(kind, img, objs, samples, pass_filter=None, normal_space="TANGENT"):
     sc.cycles.samples = samples
     sc.cycles.use_denoising = False
     set_targets(img, objs)
@@ -741,10 +743,20 @@ def bake(kind, img, objs, samples, pass_filter=None):
     if pass_filter is not None:
         kw["pass_filter"] = pass_filter
     if kind == "NORMAL":
-        kw.update(normal_space="TANGENT")
+        kw.update(normal_space=normal_space)
     t = time.time()
     bpy.ops.object.bake(**kw)
     note(f"baked {kind} {sorted(pass_filter or [])} {samples} spp in {time.time() - t:.1f}s")
+
+
+def unkey(path):
+    """Drop the keyframes and driver of a scene setting: Blender puts their value back over ours at every update."""
+    sc.driver_remove(path)
+    action = sc.animation_data and sc.animation_data.action
+    for bag in [b for l in action.layers for s in l.strips for b in s.channelbags] if action else []:
+        for fc in [f for f in bag.fcurves if f.data_path == path]:
+            bag.fcurves.remove(fc)
+            note(f"{path} was animated: keyframes dropped")
 
 
 def pixels(img):
@@ -753,6 +765,24 @@ def pixels(img):
     a = a.reshape(img.size[1], img.size[0], 4)[::-1]  # rows top to bottom
     note(f"  {img.name}: mean {a[..., :3].mean():.4g} max {a[..., :3].max():.4g}")
     return a
+
+
+def fill_gaps(arr, covered):
+    """The texels no island covers take the colours around them (averages of ever larger squares), so neither the
+    denoiser nor a smaller mip level mixes black into the islands' edges."""
+    levels, a, w = [], arr * covered[..., None], covered.astype(np.float32)
+    while True:
+        levels.append((a, w))
+        h, v = w.shape
+        if h < 2 or v < 2 or h % 2 or v % 2:
+            break
+        n = w.reshape(h // 2, 2, v // 2, 2).sum(axis=(1, 3))
+        a = (a * w[..., None]).reshape(h // 2, 2, v // 2, 2, -1).sum(axis=(1, 3)) / np.maximum(n, 1)[..., None]
+        w = (n > 0).astype(np.float32)
+    out = levels[-1][0]
+    for a, w in reversed(levels[:-1]):
+        out = np.where(w[..., None] > 0, a, out.repeat(2, axis=0).repeat(2, axis=1))
+    return out.astype(np.float32)
 
 
 def save_png(arr, path, srgb_encode=False):
@@ -1109,7 +1139,8 @@ def bake_lightmap(proxy, tag, with_color):
     passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
     if BAKE_DEVICE:
         sc.cycles.device = BAKE_DEVICE
-    acc = {"irr": None, "full": None}
+    unkey("cycles.seed")  # Classroom keys it: all 11 passes had the same noise, and the average kept it
+    acc, covered = {"irr": None, "full": None}, None
     jobs = [("irr", {"DIRECT", "INDIRECT"})] + ([("full", {"COLOR", "DIRECT", "INDIRECT"})] if with_color else [])
     for i in range(passes):
         sc.cycles.seed = LM_SEED + i
@@ -1118,7 +1149,8 @@ def bake_lightmap(proxy, tag, with_color):
                 # a fresh image every pass: re-baking into the same one sometimes reads back cleared
                 img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
                 bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), flt)
-                part = pixels(img)[..., :3].copy()
+                part = pixels(img)
+                covered, part = part[..., 3] > 0, part[..., :3].copy()
                 bpy.data.images.remove(img)
                 if part.max() > 0:
                     break
@@ -1128,7 +1160,15 @@ def bake_lightmap(proxy, tag, with_color):
                 sc.cycles.device = device
             sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
             acc[key] = part if acc[key] is None else acc[key] + part
-    return acc["irr"] / passes, (acc["full"] / passes if with_color else None)
+    normals = None
+    if LM_DENOISE:
+        img = new_image(f"nb_guide{tag}", True)
+        bake("NORMAL", img, [proxy], 1, normal_space="OBJECT")
+        n = pixels(img)
+        normals = np.where(covered[..., None], n[..., :3] * 2 - 1, 0).astype(np.float32)
+        bpy.data.images.remove(img)
+    irr, full = (None if acc[k] is None else fill_gaps(acc[k] / passes, covered) for k in ("irr", "full"))
+    return irr, full, normals
 
 
 def bake_maps(proxy, proxy_mats, with_mask):
@@ -1180,15 +1220,19 @@ def bake_maps(proxy, proxy_mats, with_mask):
     return maps
 
 
-def denoise(arr, tag):
-    """OIDN on a float RGB atlas through a throwaway compositor scene; the array back, or as it was on failure."""
+def denoise(arr, tag, normals):
+    """OIDN on a float RGB atlas through a throwaway compositor scene; the array back, or as it was on failure.
+    The surface normals tell it where each island ends: without them it took the noise of whole patches (Cozy
+    Kitchen's counter and wall ends) for texture and left it in."""
     h, w = arr.shape[:2]
     work = sc
     try:
-        img = bpy.data.images.new(f"nb_dn_{tag}", w, h, alpha=True, float_buffer=True)
-        a = np.ones((h, w, 4), dtype=np.float32)
-        a[..., :3] = arr
-        img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
+        imgs = {}
+        for socket, x in (("Image", arr), ("Normal", normals), ("Albedo", np.full_like(arr, 0.8))):
+            imgs[socket] = bpy.data.images.new(f"nb_dn_{tag}_{socket}", w, h, alpha=True, float_buffer=True)
+            a = np.ones((h, w, 4), dtype=np.float32)
+            a[..., :3] = x
+            imgs[socket].pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
         tmp = bpy.data.scenes.new(f"nb_dn_{tag}")
         tmp.render.resolution_x, tmp.render.resolution_y, tmp.render.resolution_percentage = w, h, 100
         tmp.render.image_settings.file_format = "OPEN_EXR"
@@ -1196,8 +1240,6 @@ def denoise(arr, tag):
         tmp.view_settings.view_transform = "Standard"
         tree = bpy.data.node_groups.new(f"nb_dn_{tag}", "CompositorNodeTree")
         tmp.compositing_node_group = tree
-        n_img = tree.nodes.new("CompositorNodeImage")
-        n_img.image = img
         n_dn = tree.nodes.new("CompositorNodeDenoise")
         for k in ("use_hdr", "hdr"):
             if hasattr(n_dn, k):
@@ -1206,7 +1248,12 @@ def denoise(arr, tag):
             n_dn.inputs["HDR"].default_value = True
         tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
         n_out = tree.nodes.new("NodeGroupOutput")
-        tree.links.new(n_img.outputs["Image"], n_dn.inputs["Image"])
+        for socket, img in imgs.items():
+            n_img = tree.nodes.new("CompositorNodeImage")
+            n_img.image = img
+            tree.links.new(n_img.outputs["Image"], n_dn.inputs[socket])
+        if "Prefilter" in n_dn.inputs:
+            n_dn.inputs["Prefilter"].default_value = "None"  # the guides have no noise of their own
         tree.links.new(n_dn.outputs["Image"], n_out.inputs[0])
         tmp.render.use_compositing = True
         path = os.path.join(OUT, f"_dn_{tag}.exr")
@@ -1217,7 +1264,7 @@ def denoise(arr, tag):
         b = np.empty(w * h * 4, dtype=np.float32)
         res.pixels.foreach_get(b)
         out = b.reshape(h, w, 4)[::-1][..., :3].copy()
-        for x in (res, img):
+        for x in (res, *imgs.values()):
             bpy.data.images.remove(x)
         bpy.data.scenes.remove(tmp)
         bpy.data.node_groups.remove(tree)
@@ -1277,15 +1324,15 @@ for k, objs in enumerate(pages):
     undo_attrs = coord_attrs(around)
     coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     try:
-        page_lm[k], page_full[k] = bake_lightmap(proxy, f"_{k}", page_sss[k])
+        page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
     finally:
         coords.restore()
         undo_attrs()
         proxy_done()
     if LM_DENOISE:
-        page_lm[k] = denoise(page_lm[k], f"irr{k}")
+        page_lm[k] = denoise(page_lm[k], f"irr{k}", normals)
         if page_full[k] is not None:
-            page_full[k] = denoise(page_full[k], f"full{k}")
+            page_full[k] = denoise(page_full[k], f"full{k}", normals)
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
@@ -1354,10 +1401,12 @@ def baked_page_materials(k, maps, objs):
     rough = maps["rough"]
     metal = maps["metal"]
     alpha = maps["alpha"]
+    covered = maps["base"][..., 3] > 0
+    base = fill_gaps(base, covered)
     save_png(np.clip(base, 0, 1), os.path.join(OUT, f_base), srgb_encode=True)
     orm = np.stack([np.ones_like(rough), np.clip(rough, 0, 1), np.clip(metal, 0, 1)], axis=2)
-    save_png(orm, os.path.join(OUT, f_orm))
-    save_png(np.clip(maps["normal"][..., :3], 0, 1), os.path.join(OUT, f_nrm))
+    save_png(fill_gaps(orm, covered), os.path.join(OUT, f_orm))
+    save_png(np.clip(fill_gaps(maps["normal"][..., :3], covered), 0, 1), os.path.join(OUT, f_nrm))
     emi = maps["emission"][..., :3]
     # The bake weights emission by coverage; blending multiplies by alpha again, so undo it once here.
     emi = emi / np.maximum(alpha, 0.05)[..., None]
