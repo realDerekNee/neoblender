@@ -1814,7 +1814,10 @@ for o in sc.objects:
     elif L.type == "AREA":
         sx = L.size * mw.to_scale()[0]
         sy = (L.size_y if L.shape in {"RECTANGLE", "ELLIPSE"} else L.size) * mw.to_scale()[1]
-        kind = {"type": "area", "position": pos, "target": tgt, "size": [sx, sy]}
+        # `up`, the way size[1] runs: without it a rectangle turned about its own axis stood upright in the browser
+        # (Monster Under the Bed: a corner of one touched the footboard and burnt it out).
+        up = (mw.to_3x3() @ Vector((0, 1, 0))).normalized()
+        kind = {"type": "area", "position": pos, "target": tgt, "up": list(up), "size": [sx, sy]}
     elif L.type == "SPOT":
         kind = {"type": "spot", "position": pos, "target": tgt, "spot_deg": math.degrees(L.spot_size),
                 "blend": L.spot_blend}
@@ -1877,7 +1880,8 @@ for o in cards:
     colour = [c / radiance for c in em]
     lights.append({"id": o.name, "reflection_only": True, "color": colour,
                    "energy": float(radiance * math.pi * sx * sy),
-                   "kind": {"type": "area", "position": list(center), "target": list(center + n), "size": [sx, sy]}})
+                   "kind": {"type": "area", "position": list(center), "target": list(center + n),
+                            "up": list(ax_v.normalized()), "size": [sx, sy]}})
 
 
 def cam_record(cam):
