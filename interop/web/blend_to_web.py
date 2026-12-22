@@ -22,6 +22,7 @@ for animated objects. Run with --disable-autoexec: scripts embedded in a downloa
 import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import box_projection  # noqa: E402
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
@@ -551,6 +552,9 @@ def world_area(o):
     return float(a.sum()) * (sx * sy + sy * sz + sx * sz) / 3.0
 
 
+without_uvs = set()  # meshes that came without a UV map
+
+
 def pack_atlas(objs):
     """One atlas page: every island at the same texel density, packed into 0..1 of nb_atlas."""
     bpy.ops.object.select_all(action="DESELECT")
@@ -674,6 +678,7 @@ if needs_atlas:
         me = o.data
         if not me.uv_layers:
             me.uv_layers.new(name="UVMap")
+            without_uvs.add(me.name)
         # keep the UV map the textures read (active render) as TEXCOORD_0, drop the rest
         render_uv = next((u for u in me.uv_layers if u.active_render), me.uv_layers[0])
         for u in list(me.uv_layers):
@@ -853,9 +858,24 @@ class EmitSwap:
                 nt.nodes.remove(n)
 
 
+def sphere_map(co):
+    """Where Cycles puts a mesh without UVs for the tangents of its normal maps (map_to_sphere)."""
+    x, y, z = np.asarray(co, dtype=np.float64).T
+    r = np.sqrt(x * x + y * y + z * z)
+    u = np.where((x == 0) & (y == 0), 0.0, 0.5 - np.arctan2(x, y) / (2 * np.pi))
+    v = 1.0 - np.arccos(np.clip(z / np.maximum(r, 1e-30), -1, 1)) / np.pi
+    return np.stack([u, v], 1) * (r > 0)[:, None]
+
+
 class CoordSwap:
-    """The bake proxy joins many objects into one, so Object and Generated texture coordinates are read from
-    per-vertex attributes that keep each part's own values (procedural patterns stay where they were)."""
+    """The bake proxy joins many objects into one, so Object and Generated texture coordinates and the normal in the
+    object's own space are read from per-vertex attributes that keep each part's own values (procedural patterns and
+    Box-projected pictures stay where they were)."""
+
+    # With nothing plugged in, these read Generated (each checked against a Cycles render). White Noise doesn't.
+    # Blender hides their socket's value for that very reason: `hide_value` says nothing against them.
+    READS_GENERATED = {"ShaderNodeTex" + k for k in
+                       ("Brick", "Checker", "Gabor", "Gradient", "Magic", "Noise", "Voronoi", "Wave")}
 
     def __init__(self, mats_):
         self.saved = []
@@ -873,6 +893,15 @@ class CoordSwap:
                     attrs[name] = a
                 return attrs[name].outputs["Vector"]
 
+            own, made = [], []
+
+            def normal():
+                if not own:
+                    n, nodes = box_projection.own_normal(nt, attr)
+                    own.append(n)
+                    made.extend(nodes)
+                return own[0]
+
             for n in list(nt.nodes):
                 if n.bl_idname == "ShaderNodeTexCoord" and n.object is None:
                     for out_name, name in (("Object", "nb_obj"), ("Generated", "nb_gen")):
@@ -882,19 +911,38 @@ class CoordSwap:
                             nt.links.new(attr(name), t)
                         if targets:
                             self.saved.append((nt, o, targets))
-                elif (n.bl_idname.startswith("ShaderNodeTex") and n.bl_idname not in
-                      ("ShaderNodeTexImage", "ShaderNodeTexEnvironment", "ShaderNodeTexCoord")):
-                    v = n.inputs.get("Vector")
-                    if v is not None and not v.links and not v.hide_value:
+                elif n.bl_idname in self.READS_GENERATED:
+                    v = n.inputs["Vector"]
+                    if not v.links:
                         nt.links.new(attr("nb_gen"), v)
                         self.saved.append((nt, None, [v]))
-            self.saved.append((nt, "nodes", list(attrs.values())))
+                elif n.bl_idname == "ShaderNodeNormalMap" and n.space == "TANGENT" and not n.uv_map and own_tangents:
+                    n.uv_map = "nb_tangent"
+                    self.saved.append((nt, "uv_map", [n]))
+            # Last: their copies read what the coordinates above were just plugged into.
+            for n in list(nt.nodes):
+                if n.bl_idname == "ShaderNodeTexCoord" and n.object is None and n.outputs["Normal"].links:
+                    new = {"Normal": normal()}
+                elif n.bl_idname == "ShaderNodeTexImage" and n.projection == "BOX" and n.image:
+                    new, nodes = box_projection.flat(nt, n, normal())
+                    made += nodes
+                else:
+                    continue
+                for name, source in new.items():
+                    o = n.outputs[name]
+                    targets = [l.to_socket for l in o.links]
+                    for t in targets:
+                        nt.links.new(source, t)
+                    self.saved.append((nt, o, targets))
+            self.saved.append((nt, "nodes", made + list(attrs.values())))
 
     def restore(self):
         for nt, o, targets in reversed(self.saved):
             if o == "nodes":
                 for a in targets:
                     nt.nodes.remove(a)
+            elif o == "uv_map":
+                targets[0].uv_map = ""
             elif o is None:
                 for t in targets:
                     for l in list(t.links):
@@ -902,6 +950,41 @@ class CoordSwap:
             else:
                 for t in targets:
                     nt.links.new(o, t)
+
+
+used_nodes = [n for m in mats.values() if m.node_tree for n in m.node_tree.nodes]
+own_normals = any((n.bl_idname == "ShaderNodeTexImage" and n.projection == "BOX") or
+                  (n.bl_idname == "ShaderNodeTexCoord" and n.outputs["Normal"].links) for n in used_nodes)
+own_tangents = bool(without_uvs) and any(n.bl_idname == "ShaderNodeNormalMap" and not n.uv_map for n in used_nodes)
+
+
+def part_coords(me, part=None):
+    """What CoordSwap reads, on mesh `me`: a copy of `part`'s about to be joined, or (None) of an object left alone."""
+    n = len(me.vertices)
+    co = np.empty(n * 3, dtype=np.float32)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    # Generated spans the mesh's texture space, not always its bounds: it can be set by hand (Monster Under the Bed's
+    # wall: 1 m, on a wall 7 m wide), and a flat mesh has one unit of it across.
+    loc, size = np.array(me.texspace_location), np.array(me.texspace_size)
+    axes = np.array(part.matrix_world.to_3x3() if part else np.eye(3), dtype=np.float64)
+    values = {"nb_obj": co, "nb_gen": (co - loc) / (2 * size) + 0.5}
+    if own_normals:
+        values |= {name: np.broadcast_to(axes[:, k], (n, 3)) for k, name in enumerate(box_projection.AXES)}
+    for name, v in values.items():
+        if name in me.attributes:
+            me.attributes.remove(me.attributes[name])
+        a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
+        a.data.foreach_set("vector", np.ascontiguousarray(v, dtype=np.float32).ravel())
+    if part and own_tangents:
+        if part.data.name in without_uvs:
+            at = np.empty(len(me.loops), dtype=np.int32)
+            me.loops.foreach_get("vertex_index", at)
+            uv = sphere_map(co)[at].astype(np.float32).ravel()
+        else:
+            uv = np.empty(len(me.loops) * 2, dtype=np.float32)
+            next(u for u in me.uv_layers if u.active_render).uv.foreach_get("vector", uv)
+        me.uv_layers.new(name="nb_tangent", do_init=False).uv.foreach_set("vector", uv)
 
 
 def unmirror(me, world):
@@ -931,17 +1014,7 @@ def bake_proxy(objs):
     dups = []
     for o in objs:
         me = o.data.copy()
-        n = len(me.vertices)
-        co = np.empty(n * 3, dtype=np.float32)
-        me.vertices.foreach_get("co", co)
-        co = co.reshape(-1, 3)
-        lo, hi = co.min(axis=0), co.max(axis=0)
-        gen = (co - lo) / np.maximum(hi - lo, 1e-6)
-        for name, arr in (("nb_obj", co), ("nb_gen", gen)):
-            if name in me.attributes:
-                me.attributes.remove(me.attributes[name])
-            a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
-            a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
+        part_coords(me, o)
         d = bpy.data.objects.new("nb_proxy_part", me)
         sc.collection.objects.link(d)
         if o.matrix_world.to_3x3().determinant() < 0:
@@ -1334,25 +1407,18 @@ def denoise(arr, tag, normals):
 
 
 def coord_attrs(objs):
-    """nb_obj / nb_gen on the objects' own meshes, as the bake proxy carries them: with CoordSwap on, everything
+    """part_coords on the objects' own meshes, as the bake proxy carries them: with CoordSwap on, everything
     that lights or shades a lightmap bake reads its own Object and Generated coordinates. Returns the undo."""
     added = []
     for me in {o.data for o in objs if o.type == "MESH"}:
-        n = len(me.vertices)
-        if not n or "nb_obj" in me.attributes:
+        if not len(me.vertices) or "nb_obj" in me.attributes:
             continue
-        co = np.empty(n * 3, dtype=np.float32)
-        me.vertices.foreach_get("co", co)
-        co = co.reshape(-1, 3)
-        lo, hi = co.min(axis=0), co.max(axis=0)
-        for name, arr in (("nb_obj", co), ("nb_gen", (co - lo) / np.maximum(hi - lo, 1e-6))):
-            a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
-            a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
+        part_coords(me)
         added.append(me)
 
     def undo():
         for me in added:
-            for name in ("nb_obj", "nb_gen"):
+            for name in ("nb_obj", "nb_gen", *box_projection.AXES):
                 if name in me.attributes:
                     me.attributes.remove(me.attributes[name])
 
