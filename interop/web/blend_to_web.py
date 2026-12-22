@@ -19,7 +19,7 @@ What it writes into --out:
 Static scenes: everything is baked at --frame. --anim keeps object animation (glTF) and skips lightmaps
 for animated objects. Run with --disable-autoexec: scripts embedded in a downloaded .blend never run.
 """
-import bpy, json, math, os, sys, time, zlib
+import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
@@ -27,6 +27,7 @@ from mathutils import Matrix  # noqa: E402
 from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, sky_light, trees  # noqa: E402
 from legacy import modernize  # noqa: E402
 from node_groups import open_groups  # noqa: E402
+import object_random  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
@@ -158,6 +159,7 @@ def renders(o):
 
 
 GEOM = {"MESH", "CURVE", "FONT", "SURFACE", "META"}
+instance_random = {}  # an instance's Object Info > Random, by the session_uid of the object made of it
 bpy.ops.object.select_all(action="DESELECT")
 for o in list(sc.objects):
     if o.type == "EMPTY" and o.instance_type in {"COLLECTION"} and renders(o):
@@ -169,6 +171,7 @@ for o in list(sc.objects):
 if bpy.context.selected_objects:
     vl.objects.active = bpy.context.selected_objects[0]
     before = set(sc.objects)
+    instances = object_random.of_instances(bpy.context.evaluated_depsgraph_get())
     try:
         bpy.ops.object.duplicates_make_real(use_base_parent=True, use_hierarchy=True)
         note(f"instances made real ({len(bpy.context.selected_objects)} objects)")
@@ -180,6 +183,8 @@ if bpy.context.selected_objects:
             bpy.data.objects.remove(c, do_unlink=True)
         if twice:
             note(f"{len(twice)} curves with nodes came out twice: one copy kept")
+        vl.update()
+        instance_random = object_random.made_real(set(sc.objects) - before, instances)
     except Exception as e:
         note(f"duplicates_make_real: {e}")
 
@@ -1023,9 +1028,11 @@ def part_attrs(me, o):
     me.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3)
     lo, hi = co.min(axis=0), co.max(axis=0)
-    # Blender's own Random isn't in the Python API: any number that stays with the object will do.
+    rnd = instance_random.get(o.session_uid)
+    if rnd is None:
+        rnd = object_random.by_name(o.name)
     values = (co, (co - lo) / np.maximum(hi - lo, 1e-6), tuple(o.color)[:3], tuple(o.matrix_world.translation),
-              (zlib.crc32(o.name.encode()) / 2**32,) * 3, (float(o.name in turned),) * 3, unseen(o))
+              (rnd,) * 3, (float(o.name in turned),) * 3, unseen(o))
     for name, v in zip(PART_ATTRS, values):
         if name in me.attributes:
             me.attributes.remove(me.attributes[name])
