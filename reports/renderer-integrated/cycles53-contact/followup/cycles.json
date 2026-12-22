@@ -1,0 +1,490 @@
+[
+  {
+    "seed": 3391,
+    "raw": "5084e64283b2df1b8d62b38be6ca7ebb52b9b2f7b9b5dbf72d238d2e63ca312d",
+    "image": "b49d5b5196443adaea430163d8a7e889221f0b402ab45700b1bb98fe55b5e9df",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 4483,
+    "raw": "a1fbddc5ffb92e8b7a50646f71338d57fe2039028f91736af77d733530a539e4",
+    "image": "782724a53fa03d798ff50ca43afef88ee50917158548b2ef733cee0d17e5cf7c",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 5653,
+    "raw": "f7d57db8aa880fefcbbee2ac9fa575c511118bb0c85ff62135b9dc76e157bebd",
+    "image": "06df75aa75b470479ef300cf963988f4f5d769db691618a0c79ce1a7e3661b8d",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 6571,
+    "raw": "bf7fa097d32d4147d6c3ce0430b5036440cf59c6c99b31c71710cc8cd0b0bab1",
+    "image": "a854bfae077df6ab09c746e97be527b84099ee3630aa7bc30757b94ef3d7e750",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 9103,
+    "raw": "acd26b5180e014b3c42b3cb4bf979a14b6e8028870ebd730ce735a9c765cd14e",
+    "image": "0e93858871f1706b07caa7883e96a3218394e128c3590c1e270b606c71d87d05",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 11311,
+    "raw": "dfc8882edfbc0ad34faf26efc20d469e9dc299935257b26205bece144400150d",
+    "image": "33bcb26d17cbaf893b75c56a1b7e00fa85892baef9a0959ac64f81881af166fa",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 13669,
+    "raw": "72f383016d14d0658acea9387dfb6b4fdd500349488db23360e1e78add891e9f",
+    "image": "a513c7085295f043157914cf1c50909f0383d1501fde0d5bf72def90d5798309",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  },
+  {
+    "seed": 19373,
+    "raw": "1076be2b36bd5c31ae92b05879fafe17d3d72f70dd1da079d494fdf138dd8c22",
+    "image": "df06e5e8cd8ba10ece3de64e523b10e51d32c4321a93d4cb8a51333f9639c2e1",
+    "transport": {
+      "saved": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
+        "caustics_reflective": true,
+        "caustics_refractive": true
+      },
+      "view": {
+        "frame": 0,
+        "camera": "shot",
+        "view": "AgX",
+        "look": "None",
+        "exposure": 0.0,
+        "gamma": 1.0
+      },
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "rt": "ON",
+      "backend": "GPU",
+      "persistent": true,
+      "res": [
+        1280,
+        720
+      ]
+    },
+    "sampling": {
+      "protocol": "r26-cycles-half-oidn-accurate-progressive-v2",
+      "reference": false,
+      "use_denoising": true,
+      "use_adaptive_sampling": true,
+      "use_sample_subset": false,
+      "adaptive_threshold": 0.009999999776482582,
+      "layers": [
+        [
+          "ViewLayer",
+          true
+        ]
+      ],
+      "denoiser": "OPENIMAGEDENOISE",
+      "denoising_quality": "HIGH",
+      "denoising_input_passes": "RGB_ALBEDO_NORMAL",
+      "denoising_prefilter": "ACCURATE",
+      "denoising_use_gpu": true,
+      "adaptive_min_samples": 0,
+      "film_exposure": 1.0
+    }
+  }
+]
