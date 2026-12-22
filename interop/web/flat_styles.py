@@ -62,18 +62,64 @@ def for_eevee(mat):
     geo, clear, mix = (nt.nodes.new(k) for k in ("ShaderNodeNewGeometry", "ShaderNodeBsdfTransparent",
                                                  "ShaderNodeMixShader"))
     clear.name = CULL
-    back = geo.outputs["Backfacing"]
-    if not mat.use_backface_culling_shadow:  # such a face still casts its shadow
-        ray, less = nt.nodes.new("ShaderNodeLightPath"), nt.nodes.new("ShaderNodeMath")
-        less.operation, less.use_clamp = "SUBTRACT", True
-        nt.links.new(back, less.inputs[0])
-        nt.links.new(ray.outputs["Is Shadow Ray"], less.inputs[1])
-        back = less.outputs[0]
-    nt.links.new(back, mix.inputs[0])
+
+    def less(a, b):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation, n.use_clamp = "SUBTRACT", True
+        nt.links.new(a, n.inputs[0])
+        nt.links.new(b, n.inputs[1])
+        return n.outputs[0]
+
+    shadow, back = nt.nodes.new("ShaderNodeLightPath").outputs["Is Shadow Ray"], geo.outputs["Backfacing"]
+    gone = less(back, shadow)  # without a switch of their own for shadows, such faces still cast them
+    if mat.use_backface_culling_shadow:
+        # A shadow ray runs from the surface to the lamp: the side it meets is the one the lamp doesn't see.
+        either = nt.nodes.new("ShaderNodeMath")
+        nt.links.new(gone, either.inputs[0])
+        nt.links.new(less(shadow, back), either.inputs[1])
+        gone = either.outputs[0]
+    nt.links.new(gone, mix.inputs[0])
     nt.links.new(old, mix.inputs[1])
     nt.links.new(clear.outputs[0], mix.inputs[2])
     nt.links.new(mix.outputs[0], out.inputs["Surface"])
     return True
+
+
+def sky_light(scene, folder):
+    """EEVEE's light from the world on a white surface, as a function of the normal: smooth, and blocked by nothing. In
+    Cycles branches shade each other, and Red Autumn's leaves fell to the darkest steps of their ramps."""
+    import os
+
+    import bpy
+    import numpy as np
+
+    if scene.world is None:
+        return None
+    s, cam = bpy.data.scenes.new("nb_sky"), bpy.data.cameras.new("nb_sky")
+    o = bpy.data.objects.new("nb_sky", cam)
+    s.collection.objects.link(o)
+    s.world, s.camera, s.render.engine = scene.world, o, "CYCLES"
+    s.cycles.samples, s.cycles.use_denoising, s.render.film_transparent = 64, False, False
+    cam.type, cam.panorama_type = "PANO", "EQUIRECTANGULAR"
+    o.rotation_euler = (np.pi / 2, 0, -np.pi / 2)  # u = 0.5 looks along +X, Z up
+    r = s.render
+    r.resolution_x, r.resolution_y, r.resolution_percentage = 64, 32, 100
+    r.image_settings.file_format, r.filepath = "OPEN_EXR", os.path.join(folder, "_sky.exr")
+    bpy.ops.render.render(write_still=True, scene=s.name)
+    img = bpy.data.images.load(r.filepath)
+    px = np.empty(64 * 32 * 4, dtype=np.float32)
+    img.pixels.foreach_get(px)
+    os.remove(r.filepath)
+    bpy.data.images.remove(img)
+    bpy.data.scenes.remove(s)
+    bpy.data.objects.remove(o)
+    px = px.reshape(32, 64, 4)[..., :3].astype(np.float64)
+    up, turn = (np.arange(32) + 0.5) / 32 * np.pi - np.pi / 2, np.pi - (np.arange(64) + 0.5) / 64 * 2 * np.pi
+    up, turn = np.meshgrid(up, turn, indexing="ij")
+    ways = np.stack([np.cos(up) * np.cos(turn), np.cos(up) * np.sin(turn), np.sin(up)], axis=-1)
+    share = np.cos(up)[..., None] / np.cos(up).sum()
+    mean, lean = (px * share).sum((0, 1)), np.einsum("yxd,yxc->dc", ways * share, px)
+    return lambda normals: np.maximum(mean + 2 * (normals @ lean), 0).astype(np.float32)
 
 
 def _measured(node):

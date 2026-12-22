@@ -24,10 +24,11 @@ import bpy, json, math, os, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from mathutils import Matrix  # noqa: E402
-from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, trees  # noqa: E402
+from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, sky_light, trees  # noqa: E402
 from legacy import modernize  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
+from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
 
 import numpy as np
@@ -935,6 +936,9 @@ class CoordSwap:
                             nt.links.new(attr(name, kind), t)
                         if targets:
                             self.saved.append((nt, o, targets))
+                elif n.bl_idname == "ShaderNodeVertexColor" and not n.layer_name:
+                    n.layer_name = "nb_vcol"
+                    self.saved.append((nt, "layer", [n]))
                 elif (n.bl_idname.startswith("ShaderNodeTex") and n.bl_idname not in
                       ("ShaderNodeTexImage", "ShaderNodeTexEnvironment", "ShaderNodeTexCoord")):
                     v = n.inputs.get("Vector")
@@ -948,6 +952,8 @@ class CoordSwap:
             if o == "nodes":
                 for a in targets:
                     nt.nodes.remove(a)
+            elif o == "layer":
+                targets[0].layer_name = ""
             elif o is None:
                 for t in targets:
                     for l in list(t.links):
@@ -979,8 +985,10 @@ def unmirror(me, world, sign=1):
         me.normals_split_custom_set(normals[corners].tolist())
 
 
-PART_ATTRS = ("nb_obj", "nb_gen", "nb_color", "nb_place", "nb_random", "nb_back")
+PART_ATTRS = ("nb_obj", "nb_gen", "nb_color", "nb_place", "nb_random", "nb_back", "nb_unseen")
 page_images = {}  # baked page image -> its size in the file
+unnamed_colors = any(n.bl_idname == "ShaderNodeVertexColor" and not n.layer_name
+                     for m in mats.values() for nt in trees(m) for n in nt.nodes)
 turned = set()  # the objects turned over to face the film camera (faces_away)
 
 
@@ -1017,12 +1025,26 @@ def part_attrs(me, o):
     lo, hi = co.min(axis=0), co.max(axis=0)
     # Blender's own Random isn't in the Python API: any number that stays with the object will do.
     values = (co, (co - lo) / np.maximum(hi - lo, 1e-6), tuple(o.color)[:3], tuple(o.matrix_world.translation),
-              (zlib.crc32(o.name.encode()) / 2**32,) * 3, (float(o.name in turned),) * 3)
+              (zlib.crc32(o.name.encode()) / 2**32,) * 3, (float(o.name in turned),) * 3, unseen(o))
     for name, v in zip(PART_ATTRS, values):
         if name in me.attributes:
             me.attributes.remove(me.attributes[name])
         a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
         a.data.foreach_set("vector", np.broadcast_to(np.asarray(v, dtype=np.float32), (n, 3)).ravel())
+    # A Color Attribute node without a name reads the active one, which has another name on another part.
+    if "nb_vcol" in me.attributes:
+        me.attributes.remove(me.attributes["nb_vcol"])
+    k = me.color_attributes.render_color_index
+    if unnamed_colors and 0 <= k < len(me.color_attributes):
+        src = me.color_attributes[k]
+        c = np.empty(len(src.data) * 4, dtype=np.float32)
+        src.data.foreach_get("color", c)
+        c = c.reshape(-1, 4)
+        if src.domain == "POINT":
+            lv = np.empty(len(me.loops), dtype=np.int32)
+            me.loops.foreach_get("vertex_index", lv)
+            c = c[lv]
+        me.color_attributes.new("nb_vcol", "FLOAT_COLOR", "CORNER").data.foreach_set("color", c.ravel())
 
 
 def bake_proxy(objs):
@@ -1463,7 +1485,7 @@ def coord_attrs(objs):
 
     def undo():
         for me in added:
-            for name in PART_ATTRS:
+            for name in (*PART_ATTRS, "nb_vcol"):
                 if name in me.attributes:
                     me.attributes.remove(me.attributes[name])
 
@@ -1471,6 +1493,9 @@ def coord_attrs(objs):
 
 
 lm_set, bake_set = set(lm_objs), set(bake_objs)
+hiding = [o.name for o in lm_objs if any(unseen(o))]
+if hiding:
+    note(f"{len(hiding)} parts that shadows or bounced light don't see stay so: " + ", ".join(hiding[:6]))
 page_lm, page_full, page_maps = [None] * len(pages), [None] * len(pages), [{} for _ in pages]
 page_flat = [None] * len(pages)  # the light Shader to RGB reads
 page_sss = [bool(sss_mats & {s.material.name for o in objs for s in o.material_slots if s.material}) for objs in pages]
@@ -1487,21 +1512,39 @@ for k, objs in enumerate(pages):
     around = [o for o in sc.objects if o.type == "MESH" and o is not proxy and not o.hide_render]
     undo_attrs = coord_attrs(around)
     looks = [mats[n] for n in sorted(graded)]
+    # Parts some rays don't see (a sky that casts no shadow) stay so in the proxy (rays.py).
+    partly = sorted({sl.material.name for o in objs if any(unseen(o)) for sl in o.material_slots
+                     if sl.material and sl.material.name in mats})
     if graded & {sl.material.name for sl in proxy.material_slots if sl.material}:
         # What Shader to RGB sees: the lamps and the sky on a white surface, no bounces (as in EEVEE).
         white = Unlit(looks, 1.0)
         coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
+        through = Unseen([mats[n] for n in partly], "nb_unseen")
+        sky, world = sky_light(sc, OUT) if LM_DENOISE else None, sc.world
+        if sky:
+            sc.world = None
         try:
             x, _, normals = bake_lightmap(proxy, f"_{k}_flat", False, ("DIRECT",), min(LM_SAMPLES, 48))
             page_flat[k] = denoise(x, f"flat{k}", normals) if LM_DENOISE else x
+            if sky:
+                page_flat[k] = page_flat[k] + sky(normals)
         finally:
+            sc.world = world
+            through.restore()
             coords.restore()
             white.restore()
+    if {sl.material.name for sl in proxy.material_slots if sl.material} <= graded:
+        page_lm[k] = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)  # all their light is in their colours
+        undo_attrs()
+        proxy_done()
+        continue
     dark = Unlit(looks, 0.0)
     coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
+    through = Unseen([mats[n] for n in partly], "nb_unseen")
     try:
         page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
     finally:
+        through.restore()
         coords.restore()
         dark.restore()
         undo_attrs()
