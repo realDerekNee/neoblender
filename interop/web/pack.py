@@ -1,7 +1,9 @@
 """Pack a blend_to_web.py output folder for serving: meshopt-compressed glTF (gltfpack), WebP lightmaps
 (cwebp), and the loading stages a viewer walks through.
 
-    python3 interop/web/pack.py <blend_to_web --out folder> <dest folder> [--gltfpack path]
+    python3 interop/web/pack.py <blend_to_web --out folder> <dest folder> [--gltfpack path] [--fine-light]
+
+--fine-light: the lightmap nearly lossless, for dark interiors.
 
 scene.json gains `stages`: the first is what the viewer needs before it lets anyone touch the scene (the
 preview when there is one), the last is the full scene. Each lists its files and byte total.
@@ -13,6 +15,7 @@ from glb_grid import regrid_file  # noqa: E402
 
 src, dest = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 gltfpack = sys.argv[sys.argv.index("--gltfpack") + 1] if "--gltfpack" in sys.argv else "gltfpack"
+NEAR_LOSSLESS = "--fine-light" in sys.argv
 os.makedirs(dest, exist_ok=True)
 info = json.load(open(os.path.join(src, "scene.json")))
 
@@ -39,7 +42,11 @@ def pack_glb(name_in, name_out):
 
 
 def webp(name_in, name_out, width=None):
-    args = ["cwebp", "-quiet", "-q", "86", "-m", "6", "-sharp_yuv"]
+    # Light in a dark room has few steps to its colours, and lossy WebP keeps one for every four texels: Italian
+    # Flat's walls showed squares of pink and green. Nearly lossless takes ten times the bytes (3.4 MB for 4096 px),
+    # the first view's small copy stays lossy.
+    fine = NEAR_LOSSLESS and not width
+    args = ["cwebp", "-quiet", "-m", "6", *(("-near_lossless", "40") if fine else ("-q", "86", "-sharp_yuv"))]
     if width:
         args += ["-resize", str(width), "0"]
     subprocess.run(args + [os.path.join(src, name_in), "-o", os.path.join(dest, name_out)], check=True)

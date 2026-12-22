@@ -160,11 +160,11 @@ if ANIM and sc.frame_end > sc.frame_start:
 
 # What things are scattered on is often not drawn itself (Object > Instancing > Show Instancer > Render off).
 # Blender leaves it out only while it scatters; made real, it would lie there as a plain white plate.
-unseen = set()
+not_drawn = set()
 
 
 def renders(o):
-    if (o.hide_render and o.name not in ever_shown) or o.name not in vl.objects or o.name in unseen:
+    if (o.hide_render and o.name not in ever_shown) or o.name not in vl.objects or o.name in not_drawn:
         return False
     return not any(c.name in HIDDEN_COLLECTIONS for c in o.users_collection)
 
@@ -186,7 +186,7 @@ if bpy.context.selected_objects:
     try:
         bpy.ops.object.duplicates_make_real(use_base_parent=True, use_hierarchy=True)
         note(f"instances made real ({len(bpy.context.selected_objects)} objects)")
-        unseen |= plates
+        not_drawn |= plates
         if plates:
             note(f"not drawn, only scattered on: {', '.join(sorted(plates))}")
         # The mesh a curve's or a text's nodes make counts as an instance of it: it came out here and once more below.
