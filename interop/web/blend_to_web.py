@@ -1168,22 +1168,46 @@ def bake_lightmap(proxy, tag, with_color):
         jobs["full"] = {"COLOR", "DIRECT", "INDIRECT"}
     sums, covered = {k: Passes() for k in jobs}, np.zeros((ATLAS, ATLAS), dtype=bool)
 
+    spp = max(1, LM_SAMPLES // passes)
+
+    def shot(key, i, name, seed, samples):
+        sc.cycles.seed = LM_SEED + seed
+        # a fresh image every time: re-baking into the same one sometimes reads back cleared
+        img = new_image(f"nb_{key}{tag}_{i}_{name}", True)
+        bake("DIFFUSE", img, [proxy], samples, jobs[key])
+        part = pixels(img)
+        covered[part[..., 3] > 0] = True
+        part = part[..., :3].copy()
+        bpy.data.images.remove(img)
+        return part
+
+    def in_quarters(key, i, attempt):
+        """A pass in four short bakes on the GPU, each tried three times. None when one stays empty."""
+        total = 0
+        for q in range(4):
+            for again in range(3):
+                part = shot(key, i, f"{attempt}{'abcd'[q]}{again}", i + passes * (q + 1), math.ceil(spp / 4))
+                if part.max() > 0:
+                    break
+            else:
+                return None
+            total = total + part / 4
+        return total
+
     def one(key, i, attempts):
         for attempt in attempts:
-            sc.cycles.seed = LM_SEED + i
-            # a fresh image every pass: re-baking into the same one sometimes reads back cleared
-            img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
-            bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), jobs[key])
-            part = pixels(img)
-            covered[part[..., 3] > 0] = True
-            part = part[..., :3].copy()
-            bpy.data.images.remove(img)
+            part = shot(key, i, attempt, i, spp)
             if part.max() > 0:
                 break
-            # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
-            device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
-            note(f"empty lightmap pass, baking it again on the {device}")
-            sc.cycles.device = device
+            # A discarded Metal command buffer comes back black. Shorter bakes get through on a busy GPU; the CPU always
+            # does, at twenty times the time.
+            if sc.cycles.device == "GPU":
+                note("empty lightmap pass, baking it again in quarters")
+                part = in_quarters(key, i, attempt)
+                if part is not None:
+                    break
+            note("empty lightmap pass, baking it again on the CPU")
+            sc.cycles.device = "CPU"
         sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
         return part
 
