@@ -1,0 +1,164 @@
+[
+  {
+    "source": "7c449c2ffaac85051d1f668bb77d4a16dbde5c3f",
+    "integrated": "4d48d88c3b23aee91af0a440e216033f6142090a",
+    "paths": [
+      "bench/huge/bridge/node_graph.py",
+      "bench/integrated/compat/compat_surface.py",
+      "crates/neoblender-render/src/huge/base.metal",
+      "crates/neoblender-render/src/huge/instanced.rs",
+      "crates/neoblender-render/src/huge/instanced/beckmann_test.rs",
+      "crates/neoblender-render/src/huge/instanced/features.rs",
+      "crates/neoblender-render/src/material_nodes.metal",
+      "crates/neoblender-render/src/material_nodes.rs"
+    ],
+    "single_pick": {
+      "tree": "4ef2b4c22bafb196f74ee99e217ed9ccd3d8d224",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "ff9252f2214d1dea21b7ed9b1bf18fed590f3c04",
+      "clean": true
+    }
+  },
+  {
+    "source": "e3e82ac8b3fbe33864657e7c3428fab43f5ddd16",
+    "integrated": "f789ef39758d46c13c3c5fbf4d99caf466e7b8ed",
+    "paths": [
+      "crates/neoblender-render/src/huge/instanced.metal"
+    ],
+    "single_pick": {
+      "tree": "afa40635e5141fa587a1b4d17e8887c189d5a28e",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "7a49fe49c9ef20cdecd02a1267f2e4d250cf246f",
+      "clean": true
+    }
+  },
+  {
+    "source": "b36b75c11ec205e685a22102265e7bf6a9dedc79",
+    "integrated": "f3f3f78306ae32486e3e5b61c95da3dd7c78da82",
+    "paths": [
+      "crates/neoblender-render/src/huge/base.metal"
+    ],
+    "single_pick": {
+      "tree": "09757b69d2994820fa00a171ad03606a7d7ac88d",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "fac04e13c41ed87c9bb404d75c02139da7b37a19",
+      "clean": true
+    }
+  },
+  {
+    "source": "755a3c06b687f606255bdd36ff0cfa66c6e0d132",
+    "integrated": "e1618e2fba6fa23fb3f31cb6824fd310f5085163",
+    "paths": [
+      "bench/huge/bridge/node_graph.py",
+      "crates/neoblender-render/src/material_nodes.metal",
+      "crates/neoblender-render/src/material_nodes.rs"
+    ],
+    "single_pick": {
+      "tree": "66ce9bb49ef0a8256b5557467ffe38e8d3ed6941",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "6597e6f4c46e350a20efec9a23c1e86cfcb1e29b",
+      "clean": true
+    }
+  },
+  {
+    "source": "d4c04d6b2b1c6bb8424d61a7c9a4793d71f8564b",
+    "integrated": "7c81684e96600724578f75a164898f77619f1ecb",
+    "paths": [
+      "bench/huge/instanced.py",
+      "crates/neoblender-render/src/huge/instanced.rs",
+      "crates/neoblender-render/src/huge/instanced/world.rs"
+    ],
+    "single_pick": {
+      "tree": "9d776658ba0d0b5a61a2ff1e7d0ca07cdcef5cfb",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "b505d9af3d9f5eaaaf995856befc78fbf0691811",
+      "clean": true
+    }
+  },
+  {
+    "source": "25b3e550d9ce7e159047daafc04db17764370949",
+    "integrated": "8394dbfbe81612674de3d239464bc7ec8b6073c4",
+    "paths": [],
+    "already_in": "dfbb0540",
+    "single_pick": {
+      "tree": "537981caec99d74e26a3483002839ab68e0d67c0",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "61e3ab965559c458ab91621d37c849f10cf85995",
+      "clean": true
+    }
+  },
+  {
+    "source": "463cc543e6f2f274b4dad5c199f8592855577610",
+    "integrated": "00b6c1e2b0b8b77102de10e8e3bfc001d354b12e",
+    "paths": [
+      "crates/neoblender-render/src/huge/instanced.metal"
+    ],
+    "single_pick": {
+      "tree": "dfdfa5b063f0ba74d3806075b483b3cb9fb1cac1",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "45c5da3c4426dfd616a82e1c44913d7ecd88f254",
+      "clean": true
+    }
+  },
+  {
+    "source": "110d6dfea3354c9ea45e53236188e146bca0de60",
+    "integrated": "14f5ea9fc562ff32038bbdf5b2e43389138f1cd6",
+    "paths": [
+      "crates/neoblender-render/src/huge/instanced.metal"
+    ],
+    "single_pick": {
+      "tree": "1aa928cb035434b9b0134f15ca4f1f2d991ebfd1",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "65a21bb2e32088f8413fe6a8fdf05f1bdbf55325",
+      "clean": true
+    }
+  },
+  {
+    "source": "271c9e585465195b4979a455d57f8443478fa920",
+    "integrated": "392bc100f8f0bf7ae919f87f9bb2c18f52dfb6f8",
+    "paths": [
+      "crates/neoblender-render/src/metal_budget.rs"
+    ],
+    "original": "f294664f3fd4dcee2cbda22d51afb2d6cce83fc7",
+    "single_pick": {
+      "tree": "e913b3fa5fc346244407f2bb6663a28bfe91d304",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "f59533a260264323a1f7459a26ceb858e703fd97",
+      "clean": true
+    }
+  },
+  {
+    "source": "e94094792f9df97a1709de9d5c0f7520ad451ad2",
+    "integrated": "57f5b4b54ea7540a07f17032da05cd8acf24943a",
+    "paths": [
+      "crates/neoblender-render/src/huge/instanced.rs"
+    ],
+    "original": "2ada3083998816978ce5a46dead1e1d6e90cb358",
+    "single_pick": {
+      "tree": "0fe35c69432291e7b9dcc2e62af933b609c2e7bc",
+      "clean": true
+    },
+    "single_revert": {
+      "tree": "8e81b329761096bab107e2d1c68a3169753c126d",
+      "clean": true
+    }
+  }
+]

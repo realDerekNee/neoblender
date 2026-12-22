@@ -1,0 +1,397 @@
+{
+  "kit": {
+    "revision": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "kit_id": "7bdfffd63f7b16fdad903424d9b5a26d8f5b7c2291c3b06b7391d3b5e8b58998",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 715,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 87,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_total_by_scene": {
+      "phone_dark": 1024,
+      "perfume_glass": 16384,
+      "speaker_light": 512,
+      "classroom": 512,
+      "monster": 512,
+      "spring": 512,
+      "junk-shop": 512,
+      "lone-monk": 512,
+      "barcelona-pavilion": 512,
+      "racing-car": 512,
+      "scanlands": 512,
+      "volume": 4096,
+      "water": 32768,
+      "film": 512,
+      "gaku": 512,
+      "red-autumn-forest": 512,
+      "white-lands": 512,
+      "overgrown": 512
+    },
+    "release_tree": "02d641872c5e4a327d08818774a8c6020d07f9a4d167ab2a75ba70ddf924bf57",
+    "v1_key_matches": 19,
+    "quality_film_frames": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100,
+      110,
+      120,
+      130,
+      140,
+      150,
+      160,
+      170,
+      180
+    ],
+    "timed_film_frames": 181,
+    "development_refs": 32,
+    "changed": [
+      "bench/huge/bridge/node_graph.py",
+      "bench/huge/instanced.py",
+      "bench/integrated/compat/compat_surface.py",
+      "bench/unified/README.md",
+      "crates/neoblender-render/src/huge/base.metal",
+      "crates/neoblender-render/src/huge/instanced.metal",
+      "crates/neoblender-render/src/huge/instanced.rs",
+      "crates/neoblender-render/src/huge/instanced/beckmann_test.rs",
+      "crates/neoblender-render/src/huge/instanced/features.rs",
+      "crates/neoblender-render/src/huge/instanced/world.rs",
+      "crates/neoblender-render/src/material_nodes.metal",
+      "crates/neoblender-render/src/material_nodes.rs",
+      "crates/neoblender-render/src/metal_budget.rs"
+    ],
+    "baseline": "242ac57d1c6d61e8f41c10d7d74da1ad3055593a",
+    "bench_unified_tree": "9f383a3b1e4f28eafb377258265deb6636f85747"
+  },
+  "measured_gpu": false,
+  "transferred_to_studio": false,
+  "includes_throughput_round_two": true,
+  "unchanged_from_a92b32cc": {
+    "neoblender_bridge": "d53d577ff644bbb59f2f8fd98196808b9a665ef0",
+    "profiles": "7c8371089cb0df77b5845602899a441f7ff7581d",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/huge/project.py": "abf4494ee65997625c1e3e690568a7e25930586c",
+    "bench/integrated/raw_passes.py": "627e3dcd03fdba5f0b25c619005d4c318edbc4b6",
+    "bench/integrated/cycles_policy.py": "c0e111e658007d2122324d9c0260f1c6a2ffe41d",
+    "bench/integrated/release_policy.py": "0b0dc57a0b0faff3dcd74190075d5ce6a519218d",
+    "bench/unified/engine.py": "efc6d2e47c6cd51cbd0ba870f0913204cf82c1cd",
+    "bench/unified/quality.py": "e323b125816889cc5b10199c6075d2afaf2f1ddf",
+    "bench/unified/plan.py": "2fca06583f28c8e01df1d594f8cdc4d08d94d3b1",
+    "bench/unified/still_parity.py": "ceffd9f82957d22f0b7484ead981b60ac616b25f",
+    "bench/unified/raw_cache.py": "4fd68cf6701b9d7d5458b0d22351d33ed7f254cf",
+    "bench/unified/reference_cache.py": "ef504f93263a43feb14419b0bb2bedb9d8947e29",
+    "bench/unified/references.py": "d0a57817e7bcaac1ce61900b6f3d32555c3b7d11",
+    "bench/unified/raw_pair.py": "8b9267a3fd176a0d1e9273b7e9067eb984321d1d",
+    "bench/unified/blender_job.py": "00f9c2af9813b19af09b99d4f38b883ccce8b2d9",
+    "bench/unified/suite.json": "946d1e5e1396a21734c1bb66ddb51d4bcc2e6469",
+    "bench/unified/assets.json": "6a1dbb5df11f5914747ee3a790d57fca6c3389c5",
+    "bench/unified/controls.json": "b19aff20667824fd2d3f1bd8981026a32a13553b"
+  },
+  "export_and_shader_files_matching_110d6dfe": [
+    "bench/huge/bridge/node_graph.py",
+    "bench/huge/instanced.py",
+    "bench/integrated/compat/compat_surface.py",
+    "crates/neoblender-render/src/huge/base.metal",
+    "crates/neoblender-render/src/huge/instanced.metal",
+    "crates/neoblender-render/src/huge/instanced/beckmann_test.rs",
+    "crates/neoblender-render/src/huge/instanced/features.rs",
+    "crates/neoblender-render/src/huge/instanced/world.rs",
+    "crates/neoblender-render/src/material_nodes.metal",
+    "crates/neoblender-render/src/material_nodes.rs"
+  ],
+  "unchanged_all_runner_code_from_242ac57d": true,
+  "single_pick_checks": 10,
+  "single_revert_checks": 10,
+  "combined_checks": 1,
+  "cargo_tests_built": 29,
+  "rust_host": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 556,
+      "passed": 128,
+      "not_run": 428,
+      "binary_sha256": "2bbc71808491f6eb173f3cea1583cade4765a5d57901236431d3067f46cf6ce1"
+    }
+  ],
+  "format_check": {
+    "base": "c9fbaf71583e18ebb459377192ed02fb9054dd83",
+    "candidate": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "command": "cargo fmt --check",
+    "baseline_raw": {
+      "exit": 1,
+      "files": 25,
+      "hunks": 227,
+      "edit_digest": "4251e4938617dd5eaf90a4d0dcf804e086e5aada76af5685d7920cc645a41940"
+    },
+    "candidate_raw": {
+      "exit": 1,
+      "files": 25,
+      "hunks": 221,
+      "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+    },
+    "new_hunks": 0,
+    "resolved_hunks": {
+      "crates/neoblender-render/src/huge/instanced.rs": 6
+    },
+    "baseline_formatting_applied_in_temporary_copy_only": true,
+    "candidate_after_baseline_format_exit": 0
+  },
+  "metal_compiler": "Metal Toolchain unavailable on build host. Still shaders were not precompiled. No device tests.",
+  "observer_linked": {
+    "gpu_bench": "c648a327987267c73980dffbeb6bfaa9261000c5358bc0ddc138af1d486fcdc6",
+    "instanced": "2ba1c8c795fc97eb2653ae56b68b8677fde0f5ec4f49f973182dc710969b8f27"
+  },
+  "observer_test": {
+    "test": "Synthetic stand-in buffers only, extracted Objective-C observer to Python aggregate; no Metal device",
+    "numbers": {
+      "timed": {
+        "ticket": "fixture-000-pair37",
+        "pid": 22453,
+        "call": 3,
+        "command": 1,
+        "ms": 141.551
+      },
+      "source": null,
+      "count": 4,
+      "calls": 3,
+      "over": [
+        {
+          "ticket": "fixture-000-pair37",
+          "pid": 22453,
+          "call": 2,
+          "command": 1,
+          "ms": 100.0
+        },
+        {
+          "ticket": "fixture-000-pair37",
+          "pid": 22453,
+          "call": 3,
+          "command": 1,
+          "ms": 141.551
+        }
+      ],
+      "gaps": []
+    },
+    "invalid_cases": [
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "incomplete OIDN command receipt"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "invalid OIDN GPU timestamps"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "incomplete OIDN call coverage"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "gap in OIDN call sequence"
+      }
+    ]
+  },
+  "shader_math_on_cpu": [
+    "rectangle 256/256, max omega error 1.4365917e-07, max inverse error 1.1708425e-07",
+    "range 3 profiles x 4 receiver positions passed",
+    "guides 7/7 vectors passed",
+    "independent lamp clamping 3/3 vectors passed",
+    "coplanar mask 8/8 points including degenerate, edge and uncovered regions passed"
+  ],
+  "python_tests": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "59eaeb13f670da8a1855097ddf43e7389193b1fcf6d548893acd954afbc0a925",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "3f0e6378dc747bb6fda21cb4745399f81e4bd05c9812cf9ef0499d473b24ae28",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "80a071bcc59fe969fa47a015df5eb9892e171c5ec9e28a5f5240bdac8447afe7",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 130,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "676435b1e8c9402f1cdb33b9c8049d6488b66387e60c4bcd7e401427f6c93f41",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 118,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "94f7b3bd7b58455e2b1c0c01bf8bb20212d3dc8b92a5dadaf2d665b4104f7504",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "9f2fb2f2a0a8f73c177abffba4baa85f1123cc708b681f225a128de0b2409254",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "d6e54ac26355e9a5bcdd074a0d3103afb416fb23dc3ed230168bee2dbfc8169a",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 63,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "697a4571b608f0ee4d59ce0f3f6634eac28154a751afb070b2a51814a8c3b234",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "4e12fe49df90b7d539f9e9bb97a1026f2189454c2375c4ac1119b386b60324fe",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "51da6132b3b45fa38e806c203e2f002ac2535b8040db85991e360f5ba4654aa3",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "0126c52b5e0baf17077537de771b236827d7cc1e532e76458f67528d79b09c4b",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "44579bca10e203bda4909cb532957f407843245f5ef968c5465eb9cbefd09893",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "2315e1ea8a41e0ecb5b1a1c63acdb2e1942bee738be92760c89b87adaf51eeac",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "ea2e65be503ff6fb69fb773c4c88acb82aefdf9da47b9440fac7c179d1259b0f",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "adc6c72bf61a8075ae20b96ac152815c99a70bbdf54fa951b4b4b879a9c7adcb",
+      "failures": []
+    }
+  ],
+  "python_total": 571,
+  "extracted_unified_retest": 63,
+  "export_probes": [
+    "27/27 distribution + bump flags through surface, compatibility and fallback compilers",
+    "6/6 linked world sampling flags",
+    "8/8 instanced cache hits recapture both enabled layers from the original path, including override"
+  ],
+  "wave_probes": "389 host scheduling, FIFO retirement, timing validity, peak, guard and count checks passed",
+  "offline_audit": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "1a73852ddcff790c391370779d0fea65c7878e2636ed27f4b84e4b4435336eb2",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "8532908910e4945b7bf19dff9e75bbdc99411e09374679ffb98d7c9f38015451"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "43b8a64c0c2f51350607af936d561d7aeb3c09e23c2e06d3f04dc4a57e82b48b"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "5be2f5ac5e6b993cfabb3980897899d064100e963d00e7fb0872b048c3382dea"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "8bebc905cfe05e4b23524eaed52187615c661826cfc321227d2d8894f67c9f41"
+      }
+    }
+  },
+  "cpu_audit_csv_equal_to_baseline": true,
+  "plan_equal_to_baseline": true,
+  "simulation": "Synthetic only: 32 unique keys, 13 stills, 19 sampled film frames, 188 raw calls, 32/32 warm hits, 0 extra renders, 32/32 imported, 0 imported leases charged",
+  "raw_cache": "19 legacy metadata keys, 32/32 v2 Studio journal keys matched with actual host metadata. No Studio buffers read."
+}

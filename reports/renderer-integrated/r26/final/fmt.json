@@ -1,0 +1,23 @@
+{
+  "base": "c9fbaf71583e18ebb459377192ed02fb9054dd83",
+  "candidate": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+  "command": "cargo fmt --check",
+  "baseline_raw": {
+    "exit": 1,
+    "files": 25,
+    "hunks": 227,
+    "edit_digest": "4251e4938617dd5eaf90a4d0dcf804e086e5aada76af5685d7920cc645a41940"
+  },
+  "candidate_raw": {
+    "exit": 1,
+    "files": 25,
+    "hunks": 221,
+    "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+  },
+  "new_hunks": 0,
+  "resolved_hunks": {
+    "crates/neoblender-render/src/huge/instanced.rs": 6
+  },
+  "baseline_formatting_applied_in_temporary_copy_only": true,
+  "candidate_after_baseline_format_exit": 0
+}
