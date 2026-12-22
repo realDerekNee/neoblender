@@ -1,0 +1,265 @@
+{
+  "kit": {
+    "revision": "293ccaa8f8f46aa61d84f6cd7b6125eefa99b4fa",
+    "kit_id": "8c73288a28bed545ba73f160cd8f44ba076ef4f49df89a36321cd9dfda5b90a7",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 707,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 85,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_total_by_scene": {
+      "phone_dark": 1024,
+      "perfume_glass": 16384,
+      "speaker_light": 512,
+      "classroom": 512,
+      "monster": 512,
+      "spring": 512,
+      "junk-shop": 512,
+      "lone-monk": 512,
+      "barcelona-pavilion": 512,
+      "racing-car": 512,
+      "scanlands": 512,
+      "volume": 4096,
+      "water": 32768,
+      "film": 512,
+      "gaku": 512,
+      "red-autumn-forest": 512,
+      "white-lands": 512,
+      "overgrown": 512
+    },
+    "release_tree": "6b1f2ba76fa84a2e1f9ce7fc8704cf44fb7e43b1d9229d218ca99e5427c1bd2e"
+  },
+  "changes": [
+    {
+      "sha": "ec9dc97f748f1244fe4e58d6dfc39631ca924e60",
+      "title": "R26 Isolate compositor masks and films per seed with the Studio Spring reproducer [skip ci]"
+    },
+    {
+      "sha": "5e29508d8c57ba299e8c82df3ff20d8e9dc7bb31",
+      "title": "R26 Keep Noisy Image connected to the unfiltered Combined film on raw reference renders [skip ci]"
+    },
+    {
+      "sha": "293ccaa8f8f46aa61d84f6cd7b6125eefa99b4fa",
+      "title": "R26 Accumulate independent Cycles blocks and persist verified per-frame references across builds [skip ci]"
+    }
+  ],
+  "base": "72be3ae224b3ff92df87a5f403c986d98bb345ac",
+  "renderer_and_scenes_unchanged": true,
+  "other_candidate_merges": false,
+  "executed_studio": false,
+  "rendered": false,
+  "spring": {
+    "before": "FileExistsError for static-0.exr",
+    "studio_patch_engine": "7c50dbcd34468eb5cc0b7d8a6463e53d03ab6a7377c76d408b07545ff993edce",
+    "after": "passed",
+    "case": "test_layered_and_plain_arms_use_uniform_receipts"
+  },
+  "blender": {
+    "version": "5.3.0",
+    "build": "02f0899d78e3",
+    "mode": "offline, metadata only",
+    "count": 8,
+    "affected": [
+      "lone-monk"
+    ],
+    "controls_matched": true,
+    "evidence": "a89e57767b9a632d1b558d0d55f88b7b3e4400b8e18247b6bc517da09a403659",
+    "kit_metadata_identical": true
+  },
+  "python": {
+    "count": 562,
+    "suites": [
+      {
+        "package": "bench/caustics",
+        "count": 42,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "33b7756813521a66572643731216cfd59b001868eeebd4bb9afd0951453227d6",
+        "failures": []
+      },
+      {
+        "package": "bench/core",
+        "count": 57,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "5feaeb326ff3da55aba5f464690ec434f98e92277babddf94a13fba57312c992",
+        "failures": []
+      },
+      {
+        "package": "bench/eval/tests",
+        "count": 6,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "75bc35f99b1928718ffa2c05e1f5f4ade7fe3f371be55a446d089bde591a17ca",
+        "failures": []
+      },
+      {
+        "package": "bench/huge",
+        "count": 130,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "676435b1e8c9402f1cdb33b9c8049d6488b66387e60c4bcd7e401427f6c93f41",
+        "failures": []
+      },
+      {
+        "package": "bench/integrated",
+        "count": 118,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "91e0a39b7ee34574b4a170dfd639cc076ea4334cc351f050ae7aafcb342c37dd",
+        "failures": []
+      },
+      {
+        "package": "bench/integrated/compat",
+        "count": 6,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "eaf925eea502be737cb03f9db97e185719c56bddcbf8d73a4492364e4c90b5d5",
+        "failures": []
+      },
+      {
+        "package": "bench/production",
+        "count": 83,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "ad27a77ba6df9bede2ea7ee4a83a9cad18f3ac5f27e1cafc35dc38ffacedb09d",
+        "failures": []
+      },
+      {
+        "package": "bench/unified",
+        "count": 54,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "dd0c53e7f43e2c010f426a2f1c38a281120f038e90b98de5462024f329278b94",
+        "failures": []
+      },
+      {
+        "package": "bench/video_denoise",
+        "count": 39,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "ce546ad08f869f4de7cbcd414390843d4d2510236d861362d01615fed7759198",
+        "failures": []
+      },
+      {
+        "package": "bench/volume/v5",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "7b9b1f1b593bef7c54fd0888765945e981cc29fc329cc27001fb66ca2ac537eb",
+        "failures": []
+      },
+      {
+        "package": "bench/volume/v9",
+        "count": 5,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "cf2a8af4684409109d89014038c32d6190758a030984fb29c11356852ff0cd09",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round3",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "0085f0728d4f252aa5a5cd230305a1e217efd7783f66e248a37ae54e9c64b014",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round10",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "1e6d4b11e76e52032ca8c355e5eae2b8a246faedf5be6fdea3eb855db4a35f1b",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round12",
+        "count": 5,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "4f25653a0536f4897100943cb969610ee33e155663adf082efead0c04242eb90",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round13",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+        "failures": []
+      },
+      {
+        "package": "bench/volume/sampling_test.py",
+        "count": 1,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "feb1f13666043cfc497aab5983fbda06658ff9a77b1810f25a9195b3f9f2aef0",
+        "failures": []
+      }
+    ],
+    "kit_repeat": 54
+  },
+  "rust": {
+    "offline": 135,
+    "not_run": 444,
+    "compiled": 29,
+    "suites": [
+      {
+        "module": "neoblender_dsl",
+        "total": 19,
+        "passed": 19,
+        "not_run": 0,
+        "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+      },
+      {
+        "module": "neoblender_ir",
+        "total": 18,
+        "passed": 18,
+        "not_run": 0,
+        "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+      },
+      {
+        "module": "neoblender_render",
+        "total": 542,
+        "passed": 98,
+        "not_run": 444,
+        "binary_sha256": "5ec7db7c3a980aae60131244325565337cffa2c753654f8574bf82d7abd5574d"
+      }
+    ]
+  },
+  "cpu": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "575ca28f832c3346ea0b545025965a2cc47b4db550d7e006c92e4078621eecb8",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "8532908910e4945b7bf19dff9e75bbdc99411e09374679ffb98d7c9f38015451"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "43b8a64c0c2f51350607af936d561d7aeb3c09e23c2e06d3f04dc4a57e82b48b"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "5be2f5ac5e6b993cfabb3980897899d064100e963d00e7fb0872b048c3382dea"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "8bebc905cfe05e4b23524eaed52187615c661826cfc321227d2d8894f67c9f41"
+      }
+    }
+  },
+  "simulation": "Synthetic only: 194 unique keys, 13 stills, 181 film frames, 836 raw calls, 194/194 warm hits, 0 extra renders, 194/194 imported, 0 imported leases charged",
+  "raw_receipt_digest": "14fe778f0b022b99057e21c19df263b6cfc7efe42fd44d082fb1d32b7df397cb"
+}

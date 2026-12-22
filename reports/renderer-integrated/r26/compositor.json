@@ -1,0 +1,426 @@
+{
+  "classroom": {
+    "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "_mainScene",
+        "renderCam",
+        1,
+        "Standard",
+        0.0,
+        1.0,
+        [
+          [
+            "interior",
+            true,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "_mainScene",
+        "renderCam",
+        1,
+        "Standard",
+        0.0,
+        1.0,
+        [
+          [
+            "interior",
+            true,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  "monster": {
+    "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera",
+        1,
+        "Filmic",
+        0.30000001192092896,
+        1.0,
+        [
+          [
+            "View Layer",
+            true,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera",
+        1,
+        "Filmic",
+        0.30000001192092896,
+        1.0,
+        [
+          [
+            "View Layer",
+            true,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  "spring": {
+    "source": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera",
+        5,
+        "Filmic",
+        0.0,
+        1.0,
+        [
+          [
+            "View Layer",
+            true,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera",
+        5,
+        "Filmic",
+        0.0,
+        1.0,
+        [
+          [
+            "View Layer",
+            true,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  "junk-shop": {
+    "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Extended",
+        "SplashScreen Camera",
+        1,
+        "Filmic",
+        0.0,
+        1.0,
+        [
+          [
+            "Completo",
+            true,
+            0
+          ],
+          [
+            "Viewport",
+            false,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Extended",
+        "SplashScreen Camera",
+        1,
+        "Filmic",
+        0.0,
+        1.0,
+        [
+          [
+            "Completo",
+            true,
+            0
+          ],
+          [
+            "Viewport",
+            false,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  "lone-monk": {
+    "source": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+    "timed": {
+      "consumers": [
+        [
+          "Render Layers",
+          "View Layer",
+          "Mix",
+          "B_Color"
+        ]
+      ],
+      "pre": [
+        {
+          "enabled": true,
+          "destination": [
+            "Mix",
+            "B_Color"
+          ],
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mode": "MIX",
+          "factor": 0.30000001192092896
+        }
+      ],
+      "effective": [
+        "Noisy Image"
+      ],
+      "controls": [
+        "daylight",
+        "cam.001",
+        4,
+        "Filmic",
+        -2.0,
+        1.0,
+        [
+          [
+            "View Layer",
+            true,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [
+        [
+          "Render Layers",
+          "View Layer",
+          "Mix",
+          "B_Color"
+        ]
+      ],
+      "pre": [
+        {
+          "enabled": false,
+          "destination": [
+            "Mix",
+            "B_Color"
+          ],
+          "default": [
+            1.0,
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mode": "MIX",
+          "factor": 0.30000001192092896
+        }
+      ],
+      "effective": [
+        "Image"
+      ],
+      "controls": [
+        "daylight",
+        "cam.001",
+        4,
+        "Filmic",
+        -2.0,
+        1.0,
+        [
+          [
+            "View Layer",
+            true,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  "barcelona-pavilion": {
+    "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "2- time: sunset",
+        "Camera",
+        1,
+        "Standard",
+        0.0,
+        1.0,
+        [
+          [
+            "RenderLayer",
+            true,
+            0
+          ],
+          [
+            "RenderLayer.001",
+            false,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "2- time: sunset",
+        "Camera",
+        1,
+        "Standard",
+        0.0,
+        1.0,
+        [
+          [
+            "RenderLayer",
+            true,
+            0
+          ],
+          [
+            "RenderLayer.001",
+            false,
+            0
+          ]
+        ]
+      ]
+    }
+  },
+  "racing-car": {
+    "source": "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera.002",
+        7,
+        "Standard",
+        0.0,
+        1.0,
+        [
+          [
+            "scene",
+            true,
+            0
+          ],
+          [
+            "rim",
+            true,
+            70
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera.002",
+        7,
+        "Standard",
+        0.0,
+        1.0,
+        [
+          [
+            "scene",
+            true,
+            0
+          ],
+          [
+            "rim",
+            true,
+            70
+          ]
+        ]
+      ]
+    }
+  },
+  "scanlands": {
+    "source": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
+    "timed": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera",
+        0,
+        "Filmic",
+        0.4000000059604645,
+        1.0,
+        [
+          [
+            "ViewLayer",
+            true,
+            0
+          ]
+        ]
+      ]
+    },
+    "raw": {
+      "consumers": [],
+      "pre": [],
+      "effective": [],
+      "controls": [
+        "Scene",
+        "Camera",
+        0,
+        "Filmic",
+        0.4000000059604645,
+        1.0,
+        [
+          [
+            "ViewLayer",
+            true,
+            0
+          ]
+        ]
+      ]
+    }
+  }
+}

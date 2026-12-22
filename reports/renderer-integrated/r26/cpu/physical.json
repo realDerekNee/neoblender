@@ -1,0 +1,29 @@
+{
+  "run": "offline-diagnostic",
+  "device": "cpu",
+  "probe": "575ca28f832c3346ea0b545025965a2cc47b4db550d7e006c92e4078621eecb8",
+  "product": {
+    "common": {
+      "total": 45,
+      "passed": 45,
+      "sha256": "8532908910e4945b7bf19dff9e75bbdc99411e09374679ffb98d7c9f38015451"
+    },
+    "needle": {
+      "total": 6,
+      "passed": 6,
+      "sha256": "43b8a64c0c2f51350607af936d561d7aeb3c09e23c2e06d3f04dc4a57e82b48b"
+    }
+  },
+  "physics": {
+    "common": {
+      "total": 45,
+      "passed": 45,
+      "sha256": "5be2f5ac5e6b993cfabb3980897899d064100e963d00e7fb0872b048c3382dea"
+    },
+    "needle": {
+      "total": 6,
+      "passed": 6,
+      "sha256": "8bebc905cfe05e4b23524eaed52187615c661826cfc321227d2d8894f67c9f41"
+    }
+  }
+}
