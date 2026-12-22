@@ -1,0 +1,286 @@
+{
+  "kit": {
+    "revision": "bb9edc39ddd1226de3e3a2abb271d29ac8b69fc4",
+    "kit_id": "6ded8ca29659582f43fc902c6eb8a061b6b584073a540a89438d5d3f61d42d0a",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 710,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 85,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_total_by_scene": {
+      "phone_dark": 1024,
+      "perfume_glass": 16384,
+      "speaker_light": 512,
+      "classroom": 512,
+      "monster": 512,
+      "spring": 512,
+      "junk-shop": 512,
+      "lone-monk": 512,
+      "barcelona-pavilion": 512,
+      "racing-car": 512,
+      "scanlands": 512,
+      "volume": 4096,
+      "water": 32768,
+      "film": 512,
+      "gaku": 512,
+      "red-autumn-forest": 512,
+      "white-lands": 512,
+      "overgrown": 512
+    },
+    "release_tree": "d4893646c04ce126116b5d6774e8c1c4c9b9e1fe60786ce3250d33caf9303bf3",
+    "v1_key_matches": 19,
+    "quality_film_frames": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100,
+      110,
+      120,
+      130,
+      140,
+      150,
+      160,
+      170,
+      180
+    ],
+    "timed_film_frames": 181,
+    "development_refs": 32,
+    "changed": [
+      "crates/neoblender-render/src/contact_pair.rs",
+      "crates/neoblender-render/src/huge/base.metal",
+      "crates/neoblender-render/src/huge/instanced.metal",
+      "crates/neoblender-render/src/huge/instanced.rs",
+      "crates/neoblender-render/src/huge/instanced/path_features_test.rs",
+      "crates/neoblender-render/src/huge/instanced/pipeline.rs",
+      "crates/neoblender-render/src/huge/instanced/range_test.rs",
+      "crates/neoblender-render/src/huge/instanced/rectangle_test.rs",
+      "crates/neoblender-render/src/metal_pt.metal",
+      "crates/neoblender-render/src/metal_pt.rs"
+    ],
+    "baseline": "a92b32ccb15ae835976311768221b888cbec2a41",
+    "bench_unified_tree": "ee2464bf236097e55c274ef0b4290a42a302cd9d"
+  },
+  "measured_gpu": false,
+  "transferred_to_studio": false,
+  "includes_throughput_round_two": false,
+  "same_as_baseline": {
+    "bench": "14d26ca2c010c894334691e0cfaeca0d06adeb4c",
+    "bench/unified": "ee2464bf236097e55c274ef0b4290a42a302cd9d",
+    "profiles": "7c8371089cb0df77b5845602899a441f7ff7581d",
+    "neoblender_bridge": "d53d577ff644bbb59f2f8fd98196808b9a665ef0",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057"
+  },
+  "same_as_source_993a1414": {
+    "crates/neoblender-render/src/huge/base.metal": "657e2aa9b7f72e62a1538e7547df1c6620fd9d61",
+    "crates/neoblender-render/src/huge/instanced.metal": "62f092c35a0c382de347a4bec88a7b362da28c8a"
+  },
+  "single_pick_checks": 7,
+  "single_revert_checks": 7,
+  "combined_checks": 1,
+  "cargo_tests_built": 29,
+  "rust_host": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 549,
+      "passed": 111,
+      "not_run": 438,
+      "binary_sha256": "efd434057298c467af29232c16f37a52de96f0ec254d8ec670ad64485633af91"
+    }
+  ],
+  "metal_compiler": "Metal Toolchain unavailable on build host. Still shaders were not precompiled. No device tests.",
+  "shader_math_on_cpu": [
+    "rectangle 256/256, max omega error 1.4365917e-07, max inverse error 1.1708425e-07",
+    "range 3 profiles x 4 receiver positions passed",
+    "guides 7/7 vectors passed"
+  ],
+  "python_tests": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "3789569486d557b036a05020cd2c75fd50a2d1a56b6bdd960b5484c28f3cbeb7",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "2b439ca16f4b63b8b3d962e0d55b2af986bb308af0eb1586f05712176d3e3442",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "e139735f230ab568d2785194ea4a6a8dc0e8b154a53b617824b8d00d61b2c406",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 130,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7d2eb91bb4d13e7fa21909aed5c22f972eaa011bd1a69358165276f1358df70d",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 118,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "f2f951a82859a7de59e25497b6fcb625c4e971bacea76aec9233074c68ecea79",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "dba4ff294795be67e523507646c2fcc02e6c315528eee5b82c351c653cf434a8",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "fd54703fcffa59f17ac96e87b4fe4d44a4f64303d4feb4ed78179a9125e5e485",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 58,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "84fc2ae4545301202b6fa7b988febac42e8b7ffee29b1d0e2a3bff5425efc564",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "45d94d901ce2a44c86e502e7acd5afe2dd6d9aac8b37b9cb881e85a745aac53c",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "ab3030b6e6d38a480763550b888ad81633a83175db65e907508a6e5c9d7741ca",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "0717a1bbc83099016490d50603f33fcedccf9e3800516aea40540df9189e1820",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "0085f0728d4f252aa5a5cd230305a1e217efd7783f66e248a37ae54e9c64b014",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "1c534587770c740cda41eb597dbbe0440ea1aabbe48bf9840b4c39d3ad7c9ad5",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "1b8e33f5d0c9e2dda688598b6490034d90e0d305d154931609bfefde5aebdc0c",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "8f998783706351e9a6604e24347b0ddfb69898406fef758800ff5cecbc017cf8",
+      "failures": []
+    }
+  ],
+  "python_total": 566,
+  "extracted_unified_retest": 58,
+  "offline_audit": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "44943a4c55c0efb203461e9f639848d5280996056adba1b2365a8fdd56e46ce9",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "8532908910e4945b7bf19dff9e75bbdc99411e09374679ffb98d7c9f38015451"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "43b8a64c0c2f51350607af936d561d7aeb3c09e23c2e06d3f04dc4a57e82b48b"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "5be2f5ac5e6b993cfabb3980897899d064100e963d00e7fb0872b048c3382dea"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "8bebc905cfe05e4b23524eaed52187615c661826cfc321227d2d8894f67c9f41"
+      }
+    }
+  },
+  "cpu_audit_csv_equal_to_baseline": true,
+  "plan_equal_to_baseline": true,
+  "simulation": "Synthetic only: 32 unique keys, 13 stills, 19 sampled film frames, 188 raw calls, 32/32 warm hits, 0 extra renders, 32/32 imported, 0 imported leases charged",
+  "raw_cache": "19 matching metadata keys. No real reference buffers imported."
+}
