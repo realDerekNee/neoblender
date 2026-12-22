@@ -320,18 +320,34 @@ fn triangle_light_areas(corners: &[u8], basis: [[f32; 3]; 3]) -> impl Iterator<I
     })
 }
 
-// The direct sampler can reproduce a single emission surface using the
-// sampled point alone. Mixtures, ray queries, displaced coordinates and
-// media keep the hit estimator. The full area still enters Cycles MIS.
+// The light draw knows the surface point and incoming direction, but
+// not the path history. One transparent closure may gate the emission.
+// Scattering mixtures, ray queries and media keep the hit estimator.
 fn emitter_program(material: &Value) -> bool {
     let g = &material["node_graph"];
+    let Some(leaves) = g["leaves"].as_array() else {
+        return false;
+    };
+    let transparent = material["node_transparent"] == true;
+    match leaves.as_slice() {
+        [e] if e[0] == 7 && !transparent => {}
+        [a, b] if transparent && ((a[0] == 6 && b[0] == 7) || (a[0] == 7 && b[0] == 6)) => {}
+        _ => return false,
+    }
     material.get("medium_index").is_none()
-        && g["leaves"].as_array().is_some_and(|ls| ls.len() == 1 && ls[0][0] == 7)
-        && g["ops"].as_array().is_some_and(|ops| ops.iter().all(|op| match op[0].as_str() {
-            Some("coord") => matches!(op[1].as_u64(), Some(0..=3)), // Generated, Object, UV, Position
-            Some("constant" | "mapping" | "gradient" | "math" | "image" | "mix" | "ramp") => true,
-            _ => false,
-        }))
+        && g["ops"].as_array().is_some_and(|ops| {
+            ops.iter().all(|op| match op[0].as_str() {
+                // Generated, Object, UV, Position, Backfacing and Reflection.
+                Some("coord") => match op[1].as_u64() {
+                    Some(0..=3) => true,
+                    Some(7 | 9) => transparent,
+                    _ => false,
+                },
+                Some("constant" | "mapping" | "gradient" | "math" | "image" | "mix" | "ramp") => true,
+                Some("weight" | "hosek_sky" | "curves" | "hue_sat") => transparent,
+                _ => false,
+            })
+        })
 }
 
 #[derive(Default)]
@@ -1046,6 +1062,21 @@ fn render_inner<'scope>(
             out.copy_from_slice(&value.to_le_bytes());
         }
     }
+    let mut add_emitter = |index: u32, asset: Shape, basis, mask| -> Result<()> {
+        let size = asset.count.checked_mul(3).ok_or("invalid emitter span")?;
+        let points = region(&mut corners, asset.base, size, 32)?;
+        let draw = emitters.accepts(mask) && can_draw[asset.mat];
+        let mut area = 0.;
+        for (tri, size) in triangle_light_areas(points, basis).enumerate() {
+            area += size;
+            if draw {
+                emitters.push(index, tri as u32, size);
+            }
+        }
+        emitter_area += area;
+        Ok(())
+    };
+    let mut transparent_emitters = Vec::new();
     for item in data.chunks_exact(64) {
         let f = |i: usize| f32::from_le_bytes(item[i * 4..i * 4 + 4].try_into().unwrap());
         let v = |i| [f(i), f(i + 1), f(i + 2)];
@@ -1057,20 +1088,21 @@ fn render_inner<'scope>(
         if non_tree_clamp && inst.mask & 46 != 0 {
             let asset = &spec.assets[f(12) as usize];
             if asset.stride == 0 && mesh_emission(&spec.materials[asset.mat]) {
-                let size = asset.count.checked_mul(3).ok_or("invalid emitter span")?;
-                let points = region(&mut corners, asset.base, size, 32)?;
-                let draw = draw_mesh && emitters.accepts(inst.mask) && can_draw[asset.mat];
-                let mut area = 0.;
-                for (tri, size) in triangle_light_areas(points, [v(0), v(3), v(6)]).enumerate() {
-                    area += size;
-                    if draw {
-                        emitters.push(descriptors.len() as u32, tri as u32, size);
-                    }
+                let index = descriptors.len() as u32;
+                let basis = [v(0), v(3), v(6)];
+                // Append large transparent emitters after the original table.
+                // Otherwise a large prefix can swallow small triangles in f32.
+                if can_draw[asset.mat] && spec.materials[asset.mat]["node_transparent"] == true {
+                    transparent_emitters.push((index, *asset, basis, inst.mask));
+                } else {
+                    add_emitter(index, *asset, basis, inst.mask)?;
                 }
-                emitter_area += area;
             }
         }
         descriptors.push(inst);
+    }
+    for (index, asset, basis, mask) in transparent_emitters {
+        add_emitter(index, asset, basis, mask)?;
     }
     if profile {
         let mut uses = vec![0; spec.assets.len()];
@@ -2373,6 +2405,23 @@ mod tests {
         assert!(!emitter_program(&m));
         m["node_graph"]["ops"] = json!([["constant"]]);
         m["node_graph"]["leaves"] = json!([[6], [7]]);
+        assert!(!emitter_program(&m));
+        m["node_transparent"] = json!(true);
+        m["node_graph"]["ops"] = json!([
+            ["coord", 7],
+            ["coord", 9],
+            ["weight"],
+            ["hosek_sky"],
+            ["curves"],
+            ["hue_sat"]
+        ]);
+        assert!(emitter_program(&m));
+        m["node_graph"]["leaves"] = json!([[7], [6]]);
+        assert!(emitter_program(&m));
+        m["node_graph"]["leaves"] = json!([[7], [6], [7]]);
+        assert!(!emitter_program(&m));
+        m["node_graph"]["leaves"] = json!([[7], [6]]);
+        m["node_graph"]["ops"][1] = json!(["path", 1]);
         assert!(!emitter_program(&m));
     }
 

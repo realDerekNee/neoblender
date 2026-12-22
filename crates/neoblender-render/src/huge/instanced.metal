@@ -698,7 +698,7 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
 
 struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;
 #ifdef NB_CLAMP_LAMPS
-    float clampWeight;
+    float clampWeight,mixedPdf;
 #endif
 };
 #ifdef NB_CLAMP_LAMPS
@@ -756,6 +756,9 @@ inline bool draw_emitter(thread const SceneBuffers &b,device const float *cdf,fl
     if(!(mesh.flags&(q.back?2048u:1024u)))return false;
     float4 regs[NB_PROJECT_REGS];
     device const float4 *leaf=node_eval(b.programs+mesh.program,q,regs);
+    // Host validation allows just one emission leaf, optionally gated by
+    // a transparent leaf. node_eval has already evaluated both weights.
+    if(leaf[0].x==6.f)leaf+=8;
     // Same weight, opacity, color and strength slots as node_surface.
     float weight=regs[uint(leaf[1].x)].x*saturate(regs[uint(leaf[2].w)].x);
     if(!(weight>0.f))return false;
@@ -763,6 +766,7 @@ inline bool draw_emitter(thread const SceneBuffers &b,device const float *cdf,fl
     v.le=max(regs[uint(leaf[1].y)].xyz,0.f)*(strength/pdf);
     v.shadow=true;
     v.mask=14u;
+    if(mesh.flags&1u)v.mixedPdf=pdf;
     v.misPdf=ref;
     v.clampWeight=ref/pdf;
     return true;
@@ -942,6 +946,27 @@ inline float pair_balance(float pdf,float other){
     float t=other/max(1.e-20f,pdf);
     return 1.f/(1.f+t*t);
 }
+#if NB_EMISSION_DRAW
+// Only split the reference light term. A uniform-area draw may have
+// much less density than the reference solid-angle draw. Limit its
+// share to the balance weight for the actual proposal. The reciprocal
+// BSDF hit carries the rest after clamping in the reference measure.
+inline float light_share(float areaPdf,float bsdfPdf,float referenceWeight){
+    float balance=areaPdf/(areaPdf+bsdfPdf);
+    return min(1.f,balance/max(1.e-20f,referenceWeight));
+}
+#endif
+inline float direct_weight(thread SampledLamp &lamp,float bsdfPdf){
+    float weight=pair_balance(lamp.misPdf,bsdfPdf);
+#if NB_EMISSION_DRAW
+    if(lamp.mixedPdf>0.f){
+        float share=light_share(lamp.mixedPdf,bsdfPdf,weight);
+        lamp.clampWeight*=share;
+        weight*=share;
+    }
+#endif
+    return weight;
+}
 // Zero signals a delta event. Straight, refracted and mirror rays have
 // probability mass, never a finite solid-angle PDF competing with NEE.
 inline float lamp_hit_pdf(uint label,float pdf){
@@ -1120,8 +1145,7 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
     return true;
 }
 #ifdef NB_CLAMP_LAMPS
-// A mesh with its own direct sample has just the BSDF term here.
-// Other emitters keep both clamped terms in the BSDF measure.
+// The hit carries any portion of the light term not sampled directly.
 inline float3 mesh_hit(thread const SceneBuffers &b, ProjectHit h, ProjectMesh mesh,
                        float3 prior, float3 p, float3 value, float pdf, float limit, bool back){
     float density=b.cam[13].z;
@@ -1146,8 +1170,16 @@ inline float3 mesh_hit(thread const SceneBuffers &b, ProjectHit h, ProjectMesh m
     float light=triangle_pdf(density,x,y,origin,n2,cosine,d2);
     if(!(light>0.f) || !isfinite(light))return clipped(value,limit);
     float w=pair_balance(pdf,light);
-    if(sampled)return clipped(value*w,limit);
-    return clipped(value*w,limit)+clipped(value*(1.f-w),limit*(light/pdf));
+    float3 hit=clipped(value*w,limit);
+    float remaining=1.f;
+#if NB_EMISSION_DRAW
+    if(sampled){
+        if(!(mesh.flags&1u))return hit;
+        float areaPdf=density*d2*sqrt(d2*n2)/cosine;
+        remaining-=light_share(areaPdf,pdf,pair_balance(light,pdf));
+    }
+#endif
+    return hit+remaining*clipped(value*(1.f-w),limit*(light/pdf));
 }
 #endif
 // The per-project inverse CDF uses a normalized UI width of 1.5.
@@ -2436,7 +2468,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 lamp.total=light.total;
                 if(maxc(light.le)>0.f){
                     float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
-                    float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+                    float3 direct=tp*eval.xyz*light.le*direct_weight(light,eval.w*(1.f-prob));
                     if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window,medium,info.transparent),direct_limit(limit,light));
                 }
             }
@@ -2529,7 +2561,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;
-            float w=pair_balance(lamp.misPdf,eval.w);
+            float w=direct_weight(lamp,eval.w);
 #if NB_DEFER
             float2 weights=float2(1.f,0.f);
 #if NB_PAIR_VISIBILITY
