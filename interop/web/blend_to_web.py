@@ -93,6 +93,10 @@ def note(msg):
 
 
 sc = bpy.context.scene
+# The bakes and the export read the view layer the file was left on, renders the ones switched on: the Barcelona Pavilion
+# opens on a layer that is off and paints everything matte white, and every colour baked black.
+if not bpy.context.view_layer.use and any(v.use for v in sc.view_layers):
+    bpy.context.window.view_layer = next(v for v in sc.view_layers if v.use)
 vl = bpy.context.view_layer
 if FRAME is not None:
     sc.frame_set(int(FRAME))
@@ -980,8 +984,12 @@ turned = set()  # the objects turned over to face the film camera (faces_away)
 
 
 def faces_away(o, eye):
-    """An open sheet the film sees from behind. Light is baked on the side a face's normal points to: DOGWALK's patches
-    of snow, single sheets with their normals down, came out black."""
+    """An open sheet the film sees from behind, of a material that looks different there (it reads Backfacing). Light is
+    baked on the side a face's normal points to: DOGWALK's patches of snow, single sheets with their normals down, came
+    out black."""
+    if not any(n.bl_idname == "ShaderNodeNewGeometry" and n.outputs["Backfacing"].links
+               for sl in o.material_slots if sl.material for nt in trees(sl.material) for n in nt.nodes):
+        return False
     me, m = o.data, np.array(o.matrix_world, dtype=np.float64)
     if not len(me.polygons) or np.linalg.det(m[:3, :3]) <= 1e-12:
         return False
