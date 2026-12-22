@@ -31,6 +31,8 @@ solid, rest, _ = drawn_as(page, np.array(wall + leaf))
 assert solid.tolist() == [True, True, False, False] and rest == "MASK"
 solid, rest, _ = drawn_as(page, np.array(wall + leaf), [0, 0, 1, 1])  # two faces of two triangles
 assert solid.tolist() == [True, False] and rest == "MASK"
+solid = drawn_as(page, np.array(leaf + wall), [1, 1, 2, 2], 5)[0]  # faces of other materials around them
+assert solid.tolist() == [True, False, True, True, True]
 solid, rest, mean = drawn_as(page, np.array(fade))
 assert not solid.any() and rest == "BLEND" and 0.45 < mean < 0.55
 glass = np.full((n, n), 0.3, np.float32)

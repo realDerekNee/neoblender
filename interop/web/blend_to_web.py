@@ -2092,7 +2092,8 @@ def baked_page_materials(k, maps, objs):
             count += len(me.polygons)
         if not count or not sum(map(len, uvs)):
             return None
-        whole, how, mean = drawn_as(alpha, np.concatenate(uvs), np.concatenate(faces))
+        up = alpha[::-1]  # rows from v = 0
+        whole, how, mean = drawn_as(up, np.concatenate(uvs), np.concatenate(faces), count)
         return {o: whole[c:c + len(slot)] & np.isin(slot, slots) for o, slot, slots, c in own}, how, mean
 
     for name in names:

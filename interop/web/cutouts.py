@@ -28,13 +28,13 @@ def alpha_range(alpha, uv):
     return lo, hi
 
 
-def drawn_as(alpha, uv, faces=None):
+def drawn_as(alpha, uv, faces=None, count=None):
     """Per face, whether it is solid, and how the rest of the material is to be drawn: "MASK" for cut-outs, whose
     opacity goes from nothing to all within a texel or two, "BLEND" for what is really half there, None when all is
-    solid. `faces` says which face each triangle is of. Also the mean opacity of what isn't solid."""
+    solid. `faces` says which of `count` faces each triangle is of. Also the mean opacity of what isn't solid."""
     faces = np.arange(len(uv)) if faces is None else np.asarray(faces)
     lo, hi = alpha_range(alpha, uv)
-    least = np.ones(faces.max(initial=-1) + 1)
+    least = np.ones(faces.max(initial=-1) + 1 if count is None else count)
     np.minimum.at(least, faces, lo)
     solid = least >= SOLID
     rest = np.flatnonzero(~solid[faces])
