@@ -102,7 +102,8 @@ def _feed(nt, src, dst, kind):
 
 def _specular_only(node):
     """A Glossy/Anisotropic layer that adds a highlight rather than a metal: white or grey colour, or a texture
-    (old files feed specular maps there). Saturated colours (gold, copper) stay metals."""
+    (old files feed specular maps there). Saturated colours (gold, copper) stay metals. So does a material that is
+    nothing but such layers (see modernize)."""
     c = node.inputs.get("Color")
     if c is None or c.links:
         return True
@@ -254,5 +255,10 @@ def modernize(mat):
         for n in b.made:
             b.nt.nodes.remove(n)
         return False
+    if p.name in b.spec:
+        # Nothing under the highlight layers: the Glossy is the whole material (chrome, brass, a mirror).
+        for link in list(p.inputs["Metallic"].links):
+            b.nt.links.remove(link)
+        p.inputs["Metallic"].default_value = 1.0
     b.nt.links.new(p.outputs["BSDF"], out.inputs["Surface"])
     return True
