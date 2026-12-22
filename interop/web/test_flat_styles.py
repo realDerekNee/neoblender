@@ -136,6 +136,33 @@ assert np.allclose(baked(), (1, 0.5, 0.25), atol=0.05), baked()
 measure.restore()
 assert shape() == before and len(nt.nodes) == count
 
+# A sheet lit through from behind, half of it glowing: Gaku's parasol.
+over.hide_render = True
+sun = next(o for o in sc.objects if o.type == "LIGHT")
+nt.nodes.clear()
+page, thin, own, half, read, glow, out = (nt.nodes.new("ShaderNode" + k) for k in (
+    "TexImage", "BsdfTranslucent", "Emission", "MixShader", "ShaderToRGB", "Emission", "OutputMaterial"))
+page.image, nt.nodes.active = bpy.data.images["page"], page
+thin.inputs["Color"].default_value = (0.5, 0.5, 0.5, 1)
+own.inputs["Color"].default_value, own.inputs["Strength"].default_value = (1, 0, 0, 1), 2
+nt.links.new(own.outputs[0], half.inputs[1])
+nt.links.new(thin.outputs[0], half.inputs[2])
+nt.links.new(half.outputs[0], read.inputs[0])
+nt.links.new(read.outputs["Color"], glow.inputs["Color"])
+nt.links.new(glow.outputs[0], out.inputs[0])
+before, count = shape(), len(nt.nodes)
+for turn, want in ((0, 0), (3.14159265, 1)):
+    sun.rotation_euler.x = turn
+    white = Unlit([paper], 1.0)
+    nt.nodes.active = page
+    assert light() == want, turn
+    white.restore()
+seen.pixels[:] = page.image.pixels[:]
+lit = Lit([paper], seen, "UVMap")
+assert np.allclose(baked(), (1.25, 0.25, 0.25), atol=0.02), baked()
+lit.restore()
+assert shape() == before and len(nt.nodes) == count
+
 # The sky's light on a white surface: an even sky gives its own colour all round, one lit from above more to what looks up.
 import tempfile  # noqa: E402
 
