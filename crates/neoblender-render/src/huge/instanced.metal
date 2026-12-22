@@ -1117,7 +1117,7 @@ inline float3 mesh_hit(thread const SceneBuffers &b, ProjectHit h, ProjectMesh m
     float density=b.cam[13].z;
     bool sampled=false;
 #if NB_EMISSION_DRAW
-    sampled=(mesh.flags&4096u) && (uint(b.places[h.instance_id].mask)&30u)==30u &&
+    sampled=(mesh.flags&4096u) && (uint(b.places[h.instance_id].mask)&14u)==14u &&
             emitter_cdf(b)[1]>0.f;
 #endif
     if(!(sampled || limit>0.f) || !(pdf>0.f && density>0.f) ||

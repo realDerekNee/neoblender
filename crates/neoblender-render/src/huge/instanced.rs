@@ -349,14 +349,11 @@ impl Emitters {
         self.disabled = true;
     }
 
-    fn accepts(&mut self, mask: u32) -> bool {
-        // A BSDF ray would stop at this emitter while a shadow ray to
-        // another emitter could pass through it. In that case retain the
-        // hit estimator for the entire distribution, including earlier
-        // entries. A missing scattering class excludes just this source.
-        if mask & 14 != 0 && mask & 16 == 0 {
-            self.disable();
-        }
+    fn accepts(&self, mask: u32) -> bool {
+        // Shadow visibility controls intersections along a shadow ray.
+        // It does not exclude a light from the direct distribution. In
+        // particular, a BSDF ray stops at the near side of a non-shadowing
+        // shell while a light draw can also see its far side.
         !self.disabled && mask & 14 == 14
     }
 
@@ -2365,9 +2362,11 @@ mod tests {
         assert_eq!((t[5].to_bits(), t[6].to_bits(), t[7]), (11, 3, 2.5));
         let mut e = Emitters::default();
         e.push(9, 1, 1.);
-        assert!(!e.accepts(47));
-        assert!(!e.accepts(63));
-        assert!(e.disabled && e.cdf.is_empty() && e.area == 0.);
+        assert!(e.accepts(47));
+        assert!(e.accepts(14));
+        assert!(!e.accepts(12));
+        assert!(e.accepts(63));
+        assert!(!e.disabled && e.cdf.len() == 1 && e.area == 1.);
         let mut e = Emitters::default();
         e.push(9, 1, 1.);
         e.push(9, 2, 1e-12);
