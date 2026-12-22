@@ -47,7 +47,7 @@ def jsonlines(text, prefix):
 
 def blender(ticket, exe, tag, script, job, env, hook=None):
     args = [exe, "-b", "--factory-startup", "-Y", "-t", "6", "--python-exit-code", "1",
-            "--python-expr", STAMP]
+            "--python-expr", STAMP, "-P", HERE/"still_output.py"]
     if hook:
         args.extend(["-P", INTEGRATED/"compat"/hook])
     args.extend(["-P",script,"--",json.dumps(job)])

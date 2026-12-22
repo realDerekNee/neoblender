@@ -57,7 +57,8 @@ class TextureSmoke(unittest.TestCase):
         f = self.path/"raw"
         ramp.tofile(f)
         left = smoke.pixels(f)
-        self.assertTrue((left[-1]==255).all())
+        self.assertTrue((left[0]==255).all())
+        self.assertTrue((left[-1]<255).all())
         right = left.copy()
         right[90:120,64:90] = 0
         smoke.compare(dict(on=left, off=right), self.path)

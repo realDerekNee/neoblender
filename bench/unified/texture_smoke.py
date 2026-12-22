@@ -104,7 +104,8 @@ def capture(ticket, scene, exe):
 def pixels(path):
     raw = np.fromfile(path, dtype="<f4").reshape(384, 640, -1, 4)
     check(raw.shape[2] in (3, 4) and np.isfinite(raw).all(), "invalid camera planes")
-    linear = raw[::-1, :, 0, :3] / 8
+    # Instanced film rows already match the diagnostic image orientation.
+    linear = raw[:, :, 0, :3] / 8
     x = np.clip(linear, 0, 1)
     rgb = np.where(x <= 0.0031308, 12.92*x, 1.055*x**(1/2.4)-0.055)
     return np.rint(rgb*255).astype(np.uint8)
