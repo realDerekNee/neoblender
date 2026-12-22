@@ -37,7 +37,7 @@ from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
 from density import claimed_twice, face_weights, grid, shorten, split_pages, uv_islands  # noqa: E402
-from facing import behind, patches, viewpoints  # noqa: E402
+from facing import behind, drawn_part, patches, viewpoints  # noqa: E402
 
 import numpy as np
 
@@ -780,13 +780,19 @@ def turn_to_viewer(objs, samples=12):
     cm = sc.camera.matrix_world
     fwd = np.array(cm.to_3x3() @ _V((0, 0, -1)))
     cam_ = np.array(cm.translation) - (fwd * 30 * diag if sc.camera.data.type == "ORTHO" else 0)
-    cam_, ring = viewpoints(cam_, fwd, orbit_centre(lo_, hi_), ORBIT_LIMIT)
+    centre = np.array(orbit_centre(lo_, hi_), dtype=float)
+    target = cam_ + fwd * max(0.02, float((centre - cam_) @ fwd))  # as viewpoints() has it
+    # clear_clip_start's limit: below it the clip hides nothing that matters.
+    near = sc.camera.data.clip_start if sc.camera.data.type == "PERSP" and sc.camera.data.clip_start >= 0.3 else 0.0
+    cam_, ring = viewpoints(cam_, fwd, centre, ORBIT_LIMIT)
     tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
     eps = 1e-5 * diag
 
     def clear(p, v):
         d = _V(v) - _V(p)
-        far = d.length
+        far = drawn_part(p, v, target, near) if near else d.length
+        if far <= 2 * eps:
+            return False
         d.normalize()
         return tree.ray_cast(_V(p) + d * eps, d, far - 2 * eps)[0] is None
 
