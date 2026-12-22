@@ -25,6 +25,14 @@ def emitting_ids(ids, lit):
     return {int(i) for i in np.unique(n[(solid | thin) & lit])}
 
 
+def material_means(values, ids):
+    """{material number: its mean value}, from a bake of `values` and one of the material numbers."""
+    n = np.rint(ids).astype(np.int64)
+    own = (np.abs(ids - n) < 1e-3) & (n > 0)
+    count, total = np.bincount(n[own]), np.bincount(n[own], values[own].astype(np.float64))
+    return {int(i): float(total[i] / count[i]) for i in np.flatnonzero(count)}
+
+
 def blocks(img):
     """A page's mean light in 32 x 32 blocks."""
     h, w = (s // 32 for s in img.shape[:2])

@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from bake_checks import Passes, emitting_ids
+from bake_checks import Passes, emitting_ids, material_means
 
 
 class EmittingIds(unittest.TestCase):
@@ -38,6 +38,18 @@ class EmittingIds(unittest.TestCase):
         ids = self.page()
         ids[62, 4:50] = 4
         self.assertEqual(emitting_ids(ids, ids == 4), {4})
+
+
+class MaterialMeans(unittest.TestCase):
+    def test_each_its_own(self):
+        ids, v = np.zeros((8, 8), np.float32), np.full((8, 8), 9.0, np.float32)
+        ids[:2], ids[4:6] = 1, 3
+        ids[3] = 1.5  # between two islands: nobody's
+        v[0], v[1], v[4:6] = 0.2, 0.4, 1.35
+        m = material_means(v, ids)
+        self.assertEqual(set(m), {1, 3})
+        self.assertAlmostEqual(m[1], 0.3, 5)
+        self.assertAlmostEqual(m[3], 1.35, 5)
 
 
 class LostWork(unittest.TestCase):

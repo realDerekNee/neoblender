@@ -22,7 +22,7 @@ for animated objects. Run with --disable-autoexec: scripts embedded in a downloa
 import bpy, bmesh, json, math, os, sys, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bake_checks import Passes, emitting_ids  # noqa: E402
+from bake_checks import Passes, emitting_ids, material_means  # noqa: E402
 from cutouts import drawn_as  # noqa: E402
 from mathutils import Matrix, Vector  # noqa: E402
 from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_back,  # noqa: E402
@@ -1160,6 +1160,9 @@ def save_png(arr, path, srgb_encode=False):
     bpy.data.images.remove(img)
 
 
+SPECULAR = "Specular IOR Level"
+
+
 class EmitSwap:
     """Temporarily route Principled inputs (or stand-ins) into an Emission shader on the output: one colour
     socket as is, or up to three scalar sockets packed into R, G, B."""
@@ -1785,14 +1788,14 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
         finally:
             sw.restore()
         maps["base"] = pixels(img)
-        sw = EmitSwap(proxy_mats, ("Roughness", "Metallic"), (const_fallback(0.5), const_fallback(0.0)))
+        sw = EmitSwap(proxy_mats, ("Roughness", "Metallic", SPECULAR), [const_fallback(v) for v in (0.5, 0.0, 0.5)])
         img = new_image("nb_rm", True)
         try:
             bake("EMIT", img, [proxy], MAT_SAMPLES)
         finally:
             sw.restore()
         rm = pixels(img)
-        maps["rough"], maps["metal"] = rm[..., 0], rm[..., 1]
+        maps["rough"], maps["metal"], spec = rm[..., 0], rm[..., 1], rm[..., 2]
         if alpha_mats:
             sw = TransparencySwap(proxy_mats)
             img = new_image("nb_transparency", True)
@@ -1822,7 +1825,8 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
         img = new_image("nb_emission", True)
         bake("EMIT", img, [proxy], MAT_SAMPLES)
         maps["emission"] = pixels(img)
-        if (maps["emission"][..., :3] > 0).any():
+        shine = [p for p in map(principled_of, proxy_mats) if p and p.inputs[SPECULAR].links]
+        if shine or (maps["emission"][..., :3] > 0).any():
             sw = IdSwap(proxy_mats)
             img = new_image("nb_ids", True)
             # The scene's own clamp would cut the numbers (Classroom clamps direct light at 5.5).
@@ -1836,6 +1840,8 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
                 sw.restore()
             maps["ids"] = pixels(img)[..., 0].copy()
             maps["id_names"] = sw.names
+            means = material_means(spec, maps["ids"]) if shine else {}
+            maps["specular"] = {n: means[i + 1] for i, n in enumerate(sw.names) if i + 1 in means}
         if with_mask:
             sw = MaskSwap(proxy_mats, sss_mats)
             img = new_image("nb_sss", True)
@@ -2269,6 +2275,9 @@ def baked_page_materials(k, maps, objs):
                        "Anisotropic Rotation"):
                 if kk in p.inputs and kk in bsdf.inputs and not p.inputs[kk].links:
                     bsdf.inputs[kk].default_value = p.inputs[kk].default_value
+            # glTF's own is 0.5. A texture for it would be one more page: its mean over the material is close enough.
+            bsdf.inputs[SPECULAR].default_value = (maps.get("specular", {}).get(name, 0.5) if p.inputs[SPECULAR].links
+                                                   else p.inputs[SPECULAR].default_value)
         replaced[name] = nm
         if drawn and how and any(f.any() for f in solid_faces[name].values()):
             solid[name] = whole = nm.copy()
