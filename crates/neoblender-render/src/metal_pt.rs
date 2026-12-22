@@ -4746,8 +4746,10 @@ fn render_attempt(
     }
     let mut as_build_cb = None;
     if !cache_hit {
-        let (mut flags, partners) = paired_flags(tris, &mats);
-        let overlays = crate::contact_pair::mark_overlays(tris, &mut flags, |m| classes[m as usize] == 0);
+        let (mut flags, mut partners) = paired_flags(tris, &mats);
+        let overlays = crate::contact_pair::mark_overlays(tris, &mut flags, &mut partners, |m| {
+            classes[m as usize] == 0
+        });
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -6970,6 +6972,7 @@ fn render_attempt(
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
                 unsafe {
+                    enc.setBuffer_offset_atIndex(Some(b_partners), 0, 29);
                     if let Some(tex) = &field {
                         enc.setTexture_atIndex(Some(tex), 0);
                     }
@@ -9612,6 +9615,7 @@ impl GpuAnimSession {
 
                     enc.setComputePipelineState(&wfs.shade);
                     unsafe {
+                        enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 29);
                         enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                         let bufs: [(&Buffer, usize); 24] = [
                             (&self.b_tris, 1),
@@ -10281,6 +10285,7 @@ impl GpuAnimSession {
 
                         enc.setComputePipelineState(&wfs.shade);
                         unsafe {
+                            enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 29);
                             enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                             let bufs: [(&Buffer, usize); 24] = [
                                 (&self.b_tris, 1),
