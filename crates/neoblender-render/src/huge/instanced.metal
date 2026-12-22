@@ -901,9 +901,10 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
         if(flags&64u)v.misPdf=INFINITY;
 #endif
 #ifdef NB_CLAMP_LAMPS
-        // Throughput already contains 1 / actual PDF. MIS and clipping
-        // use the non-tree proposal at the endpoint in both directions.
-        v.misPdf*=v.clampWeight;
+        // On an unclamped direct path with reciprocal visibility, MIS
+        // compares the actual draw PDF to the BSDF. For a clamped path
+        // retain the non-tree weights used by both clipped estimators.
+        if(b.cam[8].x>0.f || bounce!=0u || !v.shadow)v.misPdf*=v.clampWeight;
 #else
         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
 #endif
@@ -930,7 +931,7 @@ inline float lamp_hit_pdf(uint label,float pdf){
     return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
 }
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
-                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver){
+                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,uint depth=0u){
     float3 radiance=0;
 #ifdef NB_FIXED_LAMP_COUNT
     count=NB_FIXED_LAMP_COUNT;
@@ -982,6 +983,12 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
 #else
         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
+#endif
+#ifdef NB_CLAMP_LAMPS
+        // One surface bounce separates this hit from the direct draw.
+        // total includes all probability mass, including skipped lights.
+        if(b.cam[8].x==0.f && depth==1u && l.z.w>0.f)
+            other*=light_importance(l,p,receiver)*float(count)/(total*b.cam[13].y);
 #endif
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
@@ -2073,7 +2080,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver),hitLimit);
+            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver,info.depth.x),hitLimit);
         }
         if(h.type==intersection_type::none){
 #if NB_WORLD
