@@ -28,7 +28,7 @@ npm/scripts/build-wasm.sh            # -> npm/pkg/neoblender_wasm.js + _bg.wasm
 | World | `world.hdr` (small, linear) for the path tracer; HDRI worlds also get `sky.jpg`, rendered through the scene's view transform. |
 | Camera | The film camera at `--frame` opens the view; the whole camera path (with focus distance and f-stop) is sampled for "fly the film camera". Motion blur (shutter) goes to `scene.json`. |
 | Colour | `tonemap.png` (`tonemap_lut.py`): the scene's view transform, look, exposure and gamma as a 33³ table over log2 linear, so the viewer shows exactly Blender's picture. |
-| Lights | Point, spot, area and sun lights for the path tracer; lights with `visible_glossy` off are marked `glossy: false` (they light surfaces but leave no highlights). |
+| Lights | Point, spot, area and sun lights for the path tracer; lights with `visible_glossy` off are marked `glossy: false` (they light surfaces but leave no highlights). A light's node tree is folded in as Cycles applies it (`light_nodes.py`): Emission strength and colour (Blackbody, RGB), Light Falloff's strength, a constant Mix factor, and a Light Path > Ray Length fade through Math and Map Range as `falloff` (`start`/`end` metres, `curve`, the weight `from`/`to`). Anything else in the tree is noted in the log and left out. Tests: `python3 interop/web/test_light_nodes.py`. |
 | Animation | `--anim`: keyframes, drivers and constraints sampled per frame; parts keyed hidden (`hide_render`) get `[frame, visible]` switches. |
 | Stages | `--preview` writes a decimated, low-texture first stage; the viewer swaps in the full scene when it arrives. |
 
