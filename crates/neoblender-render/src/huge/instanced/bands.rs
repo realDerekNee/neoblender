@@ -32,9 +32,37 @@ pub(super) fn fit(widths: &[u32], first: u32, wanted: u32, capacity: u32) -> (u3
     (wanted, pixels)
 }
 
+/// Paths the tail of a sample group can hold: 48 MiB of continuations.
+pub(super) const TAIL_PATHS: usize = 256 << 10;
+
+/// First bounce whose survivors, over the whole previous sample group, fit
+/// the tail. Leave some room, the next group is a different sample. `alive`
+/// starts at the first indirect bounce. One band has nothing to share.
+pub(super) fn tail_stage(alive: &[u32], bands: u32, capacity: usize) -> Option<usize> {
+    if bands < 2 {
+        return None;
+    }
+    alive
+        .iter()
+        .position(|n| *n as usize <= capacity / 8 * 7)
+        .map(|i| i + 1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tail_starts_at_the_first_bounce_that_fits_with_room_to_spare() {
+        let alive = [1719, 880, 298, 124, 53, 0];
+        assert_eq!(tail_stage(&alive, 6, 256), Some(4));
+        assert_eq!(tail_stage(&alive, 6, 340), Some(4));
+        assert_eq!(tail_stage(&alive, 6, 344), Some(3));
+        assert_eq!(tail_stage(&alive, 1, 256), None);
+        assert_eq!(tail_stage(&[1719, 880], 6, 256), None);
+        assert_eq!(tail_stage(&[0, 0], 6, 256), Some(1));
+        assert_eq!(tail_stage(&[], 6, 256), None);
+    }
 
     #[test]
     fn sparse_spans_cover_partial_tiles_and_respect_both_limits() {

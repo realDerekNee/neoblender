@@ -207,7 +207,7 @@ impl Generator<'_> {
         // paths so no compiler can outlive the frame's resource guard.
         let mut entries = vec!["trace_instanced"];
         if wave {
-            entries.extend(["order_paths", "dispatch_paths"]);
+            entries.extend(["order_paths", "dispatch_paths", "reserve_tail", "append_tail"]);
             if !reconstruct && group > 1 {
                 entries.push("fold_samples");
             }

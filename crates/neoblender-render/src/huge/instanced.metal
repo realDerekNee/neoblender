@@ -1378,6 +1378,41 @@ kernel void order_paths(constant Batch &batch [[buffer(1)]],device const uint *a
     slot+=active[NB_BIN_PREFIX+(word&63u)];
     order[slot]=tid;
 }
+// Deep bounces hold a few percent of a band's paths, yet every dispatch still
+// waits for its slowest SIMD group. Hold those paths until the last band of
+// the sample group and trace them once. A band which would overflow the tail
+// keeps its paths and finishes them itself.
+kernel void reserve_tail(constant Batch &batch [[buffer(1)]],constant uint &capacity [[buffer(2)]],
+        device uint *active [[buffer(19)]],device uint *groups [[buffer(24)]],device uint *tail [[buffer(26)]]){
+    uint stage=batch.pad1,count=active[stage],first=tail[stage];
+    bool fits=count<=capacity-first;
+    if(!fits)count=0u;
+    // Words 0 and 16 belong to the camera stage, which has no queue.
+    active[0]=count;
+    active[16]=first;
+    groups[0]=max(1u,(count+31u)/32u);
+    groups[1]=1u;
+    groups[2]=1u;
+    if(!fits)return;
+    active[stage]=0u;
+    tail[stage]=first+count;
+    uint base=16u+stage*64u;
+    for(uint i=0;i<64u;++i){
+        uint held=tail[base+i];
+        tail[NB_BIN_PREFIX+i]=held;
+        tail[base+i]=held+active[base+i];
+        active[base+i]=0u;
+    }
+}
+kernel void append_tail(device const uint *active [[buffer(19)]],device const Continuation *paths [[buffer(20)]],
+        device Continuation *held [[buffer(21)]],device const uint *rank_and_bin [[buffer(22)]],
+        device uint *held_ranks [[buffer(23)]],device const uint *tail [[buffer(26)]],uint tid [[thread_position_in_grid]]){
+    if(tid>=active[0])return;
+    uint slot=active[16]+tid,word=rank_and_bin[tid];
+    held[slot]=paths[tid];
+    // Ranks stay unique within a bin across every band in the tail.
+    held_ranks[slot]=word+(tail[NB_BIN_PREFIX+(word&63u)]<<6u);
+}
 #endif
 #if NB_NODE_QUERIES || defined(NB_LEGACY_WALK)
 // Partitions from the same evaluated placement have different BLAS ids.
