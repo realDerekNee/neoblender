@@ -873,6 +873,27 @@ class CoordSwap:
                     nt.links.new(o, t)
 
 
+def unmirror(me, world):
+    """Puts a mirrored part (negative scale) in the world with its faces and shading normals the right way out.
+
+    Joining it as it is leaves its faces inside out, and its light is baked on the wrong side: Classroom's door and
+    nine of the papers on its boards, all mirrored copies, came out black in the live view."""
+    corners = normals = None
+    if me.has_custom_normals:
+        n = np.empty(len(me.corner_normals) * 3, dtype=np.float32)
+        me.corner_normals.foreach_get("vector", n)
+        normals = n.reshape(-1, 3) @ np.linalg.inv(np.array(world.to_3x3(), dtype=np.float64))
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+        corners = []  # flip_normals reverses each face's corners after its first
+        for p in me.polygons:
+            c = range(p.loop_start, p.loop_start + p.loop_total)
+            corners += [c[0], *c[:0:-1]]
+    me.transform(world)
+    me.flip_normals()
+    if normals is not None:
+        me.normals_split_custom_set(normals[corners].tolist())
+
+
 def bake_proxy(objs):
     """Join world-space copies of `objs` into one mesh: Cycles then syncs the scene once per pass instead of
     once per object (hundreds of parts took minutes per pass). Originals are hidden while it exists."""
@@ -892,7 +913,10 @@ def bake_proxy(objs):
             a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
         d = bpy.data.objects.new("nb_proxy_part", me)
         sc.collection.objects.link(d)
-        d.matrix_world = o.matrix_world.copy()
+        if o.matrix_world.to_3x3().determinant() < 0:
+            unmirror(me, o.matrix_world)
+        else:
+            d.matrix_world = o.matrix_world.copy()
         for i, sl in enumerate(o.material_slots):
             if sl.link == "OBJECT" and i < len(d.material_slots):
                 d.material_slots[i].link = "OBJECT"
