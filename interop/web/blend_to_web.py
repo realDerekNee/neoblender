@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
+from looks import head_on_tint, material_means  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
 
 import numpy as np
@@ -1155,6 +1156,46 @@ class IdSwap:
     restore = MaskSwap.restore
 
 
+def bake_ids(proxy, proxy_mats):
+    """The material number (IdSwap) of every texel, and the names in that order."""
+    sw = IdSwap(proxy_mats)
+    img = new_image("nb_ids", True)
+    # The scene's own clamp would cut the numbers (Classroom clamps direct light at 5.5).
+    clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
+    sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
+    try:
+        # No margin: past an island's edge Blender averages the numbers around it into one of nobody's.
+        bake("EMIT", img, [proxy], 1, margin=0)
+    finally:
+        sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
+        sw.restore()
+    return pixels(img)[..., 0].copy(), sw.names
+
+
+# Shine that glTF takes as one number a material. Where nodes drive it, the material gets the mean over its surface
+# seen face on (Monster Under the Bed's skin: a Fresnel on the specular level, a texture on the coat's roughness).
+LOOKS = ("Specular IOR Level", "Coat Weight", "Coat Roughness")
+
+
+def bake_looks(proxy, proxy_mats, ids, id_names):
+    """{material: {input: mean}} for the LOOKS inputs that nodes drive."""
+    driven = {}
+    for m in proxy_mats:
+        pr = principled_of(m)
+        keys = [k for k in LOOKS if pr is not None and k in pr.inputs and pr.inputs[k].links]
+        if keys:
+            driven[m.name] = keys
+    if not driven:
+        return {}
+    sw = EmitSwap(proxy_mats, LOOKS, (const_fallback(0.5), const_fallback(0.0), const_fallback(0.03)))
+    img = new_image("nb_looks", True)
+    try:
+        bake("EMIT", img, [proxy], MAT_SAMPLES)
+    finally:
+        sw.restore()
+    return material_means(pixels(img)[..., :3], ids, id_names, driven, LOOKS)
+
+
 def bake_lightmap(proxy, tag, with_color):
     """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
     # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
@@ -1245,20 +1286,14 @@ def bake_maps(proxy, proxy_mats, with_mask):
         img = new_image("nb_emission", True)
         bake("EMIT", img, [proxy], MAT_SAMPLES)
         maps["emission"] = pixels(img)
-        if (maps["emission"][..., :3] > 0).any():
-            sw = IdSwap(proxy_mats)
-            img = new_image("nb_ids", True)
-            # The scene's own clamp would cut the numbers (Classroom clamps direct light at 5.5).
-            clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
-            sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
-            try:
-                # No margin: past an island's edge Blender averages the numbers around it into one of nobody's.
-                bake("EMIT", img, [proxy], 1, margin=0)
-            finally:
-                sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
-                sw.restore()
-            maps["ids"] = pixels(img)[..., 0].copy()
-            maps["id_names"] = sw.names
+        emitting = bool((maps["emission"][..., :3] > 0).any())
+        shiny = any(pr is not None and any(k in pr.inputs and pr.inputs[k].links for k in LOOKS)
+                    for pr in map(principled_of, proxy_mats))
+        if emitting or shiny:
+            ids, id_names = bake_ids(proxy, proxy_mats)
+            maps["looks"] = bake_looks(proxy, proxy_mats, ids, id_names)
+            if emitting:
+                maps["ids"], maps["id_names"] = ids, id_names
         if with_mask:
             sw = MaskSwap(proxy_mats, sss_mats)
             img = new_image("nb_sss", True)
@@ -1536,10 +1571,23 @@ def baked_page_materials(k, maps, objs):
             nt.links.new(te.outputs["Color"], bsdf.inputs["Emission Color"])
             bsdf.inputs["Emission Strength"].default_value = emax
         if p is not None:
+            means = maps.get("looks", {}).get(name, {})
             for kk in ("IOR", "Transmission Weight", "Coat Weight", "Coat Roughness", "Anisotropic",
                        "Anisotropic Rotation"):
-                if kk in p.inputs and kk in bsdf.inputs and not p.inputs[kk].links:
-                    bsdf.inputs[kk].default_value = p.inputs[kk].default_value
+                if kk in p.inputs and kk in bsdf.inputs:
+                    if not p.inputs[kk].links:
+                        bsdf.inputs[kk].default_value = p.inputs[kk].default_value
+                    elif kk in means:
+                        bsdf.inputs[kk].default_value = means[kk]
+            level = p.inputs.get("Specular IOR Level")
+            if level is not None:
+                tint = p.inputs.get("Specular Tint")
+                tint = (1, 1, 1) if tint is None or tint.links else tuple(tint.default_value)[:3]
+                f0 = head_on_tint(means.get("Specular IOR Level", 0.5) if level.links else level.default_value, tint)
+                if f0:
+                    bsdf.inputs["Specular Tint"].default_value = (*f0, 1.0)
+                    if max(f0) < 0.001:  # a Diffuse of old mirrors nothing, not even at its edges
+                        bsdf.inputs["Specular IOR Level"].default_value = 0.0
         replaced[name] = nm
     if has_emission:
         note(f"page {k}: {len(emits & set(names))} of {len(names)} baked materials emit: "
