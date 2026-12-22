@@ -699,17 +699,34 @@ inline float direct_limit(float limit, thread const SampledLamp &lamp){
 #endif
 }
 #ifdef NB_CLAMP_LAMPS
-// Solid angle spanned by an unspread rectangular source. Map the clamp
-// to our proposal density at the actual sampled point.
-inline float rectangle_ratio(constant LampData &l, float3 d, float jac, float area){
+// Integrate z/r^3 over the rectangle. For a fixed x the marginal
+// antiderivative is asin(h*b1)-asin(h*b0), h=x/hypot(x,z).
+// Invert that difference, then the conditional CDF y/sqrt(x^2+y^2+z^2).
+// A tiny or grazing rectangle uses the area proposal on both MIS paths.
+inline float rectangle_solid_angle(constant LampData &l,float3 d,float2 xi,thread float3 &offset){
     float z=abs(dot(l.z.xyz,d)),zz=z*z;
-    if(zz<1.e-14f || abs(dot(l.x.xyz,l.y.xyz))>1.e-4f)return 1.f;
+    if(zz<1.e-14f || abs(dot(l.x.xyz,l.y.xyz))>1.e-4f)return 0.f;
     float2 x=dot(d,l.x.xyz)+float2(-.5f,.5f)*l.x.w;
     float2 y=dot(d,l.y.xyz)+float2(-.5f,.5f)*l.y.w;
     float2 a=x*rsqrt(x*x+zz),b=y*rsqrt(y*y+zz);
-    float2 angles=asin(clamp(a*b.y,-1.f,1.f))-asin(clamp(a*b.x,-1.f,1.f));
+    if(max(max(abs(a.x),abs(a.y)),max(abs(b.x),abs(b.y)))>.99999f)return 0.f;
+    float2 angles=asin(a*b.y)-asin(a*b.x);
     float omega=angles.y-angles.x;
-    return omega>1.e-4f?area*jac/omega:1.f;
+    if(!(omega>1.e-4f))return 0.f;
+    // The BSDF hit only queries the PDF. Its sentinel skips both inversions.
+    if(xi.x>=0.f){
+        float phi=angles.x+xi.x*omega;
+        float s=sin(phi*.5f),c=cos(phi*.5f);
+        float h=sin(phi)*rsqrt((b.y-b.x)*(b.y-b.x)*c*c+(b.y+b.x)*(b.y+b.x)*s*s);
+        h=clamp(h,a.x,a.y);
+        float u=clamp(z*h*rsqrt(1.f-h*h),x.x,x.y);
+        float r2=u*u+zz;
+        float2 t=y*rsqrt(y*y+r2);
+        float v=mix(t.x,t.y,xi.y);
+        v=clamp(v*sqrt(r2/(1.f-v*v)),y.x,y.y);
+        offset=l.x.xyz*(u-dot(d,l.x.xyz))+l.y.xyz*(v-dot(d,l.y.xyz));
+    }
+    return omega;
 }
 #endif
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u){
@@ -773,15 +790,23 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
                 v.misPdf=l.x.w>0.f?a/(total*PI_F*l.x.w*l.x.w*jac):INFINITY;
             }else{
                 float2 xy=kind==4u?polar(u.yz)*.5f:u.yz-.5f;
-                delta+=x*(xy.x*l.x.w)+y*(xy.y*l.y.w);
-                float inv=rsqrt(max(1.e-10f,dot(delta,delta)));
-                float jac=max(0.f,dot(-delta,l.z.xyz))*inv*inv*inv;
+                float3 offset=x*(xy.x*l.x.w)+y*(xy.y*l.y.w);
                 float area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
 #ifdef NB_CLAMP_LAMPS
-                if(kind==0u)v.clampWeight*=rectangle_ratio(l,l.center.xyz-p,jac,area);
+                float omega=kind==0u?rectangle_solid_angle(l,delta,u.yz,offset):0.f;
+                if(omega>0.f){
+                    v.le*=INV_PI_F*(omega/area);
+                    v.misPdf=a/(total*omega);
+                }else
 #endif
-                v.le*=INV_PI_F*jac;
-                v.misPdf=a/max(1.e-20f,total*jac*area);
+                {
+                    float3 toLight=delta+offset;
+                    float inv=rsqrt(max(1.e-10f,dot(toLight,toLight)));
+                    float jac=max(0.f,dot(-toLight,l.z.xyz))*inv*inv*inv;
+                    v.le*=INV_PI_F*jac;
+                    v.misPdf=a/max(1.e-20f,total*jac*area);
+                }
+                delta+=offset;
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
 #if NB_LAMP_RANGE
@@ -868,8 +893,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
 #endif
         }
 #ifdef NB_CLAMP_LAMPS
-        float ratio=kind==0u?rectangle_ratio(l,center,jac,area):1.f;
-        float other=b.cam[13].y*ratio/(float(count)*area*jac);
+        float3 unused=0;
+        float omega=kind==0u?rectangle_solid_angle(l,center,float2(-1.f),unused):0.f;
+        float other=b.cam[13].y/(float(count)*(omega>0.f?omega:area*jac));
 #else
         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
