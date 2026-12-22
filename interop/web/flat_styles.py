@@ -14,10 +14,13 @@ Red Autumn Forest's flat trees came out as brown cloth, Gaku grey.
 - `take_off_shell`: such a shell as an object of its own, so that what is in it can be seen to be an open sheet.
 - `Occlusion`: Ambient Occlusion nodes answer with what was measured without those shells, which Cycles' occlusion rays
   always hit: a centimetre off every wall, they put it all in the darkest corner (Gaku's white walls came out blue).
+  And at EEVEE's strength: it looks for what is in the way in the picture only, thin as paper, so little more than
+  creases darken. At Cycles' the leaves and the paving joints were a deep blue.
 """
 from bpy.types import NodeSocket
 
 DARK = ("ShaderNodeEmission", "ShaderNodeBsdfTransparent", "ShaderNodeHoldout")  # closures no lamp lights
+SCREEN_AO = 0.15  # EEVEE's occlusion next to Cycles', by least squares over Gaku's frame (0.91 on average, not 0.44)
 CULL = "nb_cull"  # the Transparent BSDF for_eevee adds: it is no transparency of the material's own
 
 
@@ -148,8 +151,8 @@ def reads_back(mat):
 
 def take_off_shell(o, culled):
     """Takes the faces of the `culled` materials (names) off `o` as an object of their own, when the rest looks
-    different on its back, and returns that. Gaku's parasol is a canvas in one mesh with its outline shell: the two together are
-    closed, so the canvas wasn't seen to be a sheet that the film looks at from behind."""
+    different on its back, and returns that. Gaku's parasol is a canvas in one mesh with its outline shell: the two
+    together are closed, so the canvas wasn't seen to be a sheet that the film looks at from behind."""
     import bmesh
 
     names = [sl.material.name if sl.material else "" for sl in o.material_slots]
@@ -331,11 +334,14 @@ class Occlusion:
             nt = m.node_tree
             outs = [n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
             surface = next((n for n in outs if n.is_active_output), outs[0]).inputs["Surface"]
-            glow = nt.nodes.new("ShaderNodeEmission")
+            glow, weak = nt.nodes.new("ShaderNodeEmission"), nt.nodes.new("ShaderNodeMath")
             old = surface.links[0].from_socket if surface.links else None
-            nt.links.new(occlusion_nodes(m)[0].outputs["AO"], glow.inputs["Color"])
+            weak.operation = "MULTIPLY_ADD"
+            weak.inputs[1].default_value, weak.inputs[2].default_value = SCREEN_AO, 1 - SCREEN_AO
+            nt.links.new(occlusion_nodes(m)[0].outputs["AO"], weak.inputs[0])
+            nt.links.new(weak.outputs[0], glow.inputs["Color"])
             nt.links.new(glow.outputs[0], surface)
-            self.saved.append((nt, [(old, surface)] if old else [], [glow]))
+            self.saved.append((nt, [(old, surface)] if old else [], [glow, weak]))
 
     def answer(self, image, uv):
         for m in self.mats:

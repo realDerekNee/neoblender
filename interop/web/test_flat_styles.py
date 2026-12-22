@@ -5,8 +5,8 @@ import sys
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
-                         sky_light, take_off_shell)
+from flat_styles import (CULL, SCREEN_AO, Lit, Occlusion, Unlit, explicit_emission, for_eevee,  # noqa: E402
+                         reads_shader, sky_light, take_off_shell)
 
 mat = bpy.data.materials.new("graded")
 mat.use_nodes = True
@@ -121,8 +121,11 @@ import numpy as np  # noqa: E402
 
 over.location.z = 0.01
 assert baked().max() < 0.05  # what Cycles says under the shell
-over.hide_render = True
 measure = Occlusion([paper, shell])
+measure.show()
+assert np.allclose(baked(), 1 - SCREEN_AO, atol=0.02)  # nothing gets through, at EEVEE's strength
+measure.restore()
+over.hide_render = True
 assert measure.mats == [paper]
 measure.show()
 assert (baked() > 0.95).all()
