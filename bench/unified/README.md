@@ -1,43 +1,26 @@
-# NeoBlender R26 · Studio 最终回归包
+# NeoBlender R27 · Studio 候选包
 
-**由 DK 交接并安排运行。** 本包沿用第二批 `242ac57d` 的测量器及 `explore/denoise-parity` 第二轮七笔、第三轮五笔。包内版本以 `KIT.json` 的完整 `revision` 为准。正在生成参考的作业可继续使用 `a92b32cc` 和原来的 `R26-References.zip`。正式回归另开目录，沿用同一参考缓存目录，勿重复启动生成器。通过完整性检查的参考按原键复用。
+**本包留在 Mac mini，等 DK 看完 R26 正式成绩再决定是否送测。** 以下步骤只供批准后的 Studio 回归使用。包内 `KIT.json` 的 `revision` 指向候选代码。基线为 R26 `b22db6e6`，仅叠加降噪线第五轮、导出检查和版本标记。没有追加硬件纹理或 Spring a2。
 
-## 第三批必须重新导出 Neo 实例输入
+## 使用旧参考，重导 Neo 数据
 
-先取 `explore/denoise-parity` 第四轮八笔，再取两笔吞吐移植。请在新解压目录和全新输出目录运行正式回归。只复用通过校验的 Cycles 原色参考和原工程素材。不要沿用上次 Neo 的导出快照、图层、材质图、世界表、二进制或测量结果。现有流程 `Frame.reference()` 在载入参考后仍逐层执行 `capture()`，从原始工程重导。不要覆盖正在生成的参考，也不用清缓存。
+- 在新的解压和输出目录运行。保留原始 `R22-inputs.zip` 与已校验的 `cycles-references-v2`。13 个静帧和短片的 19 个抽样帧使用 R26 原键。已有参考时跳过下方的单独生成步骤。不要带入旧构建、旧图层导出、旧票或旧计时。
+- 八个实例工程即使命中参考，也由 `Frame.capture` 针对每个启用的视图层从原工程重新导出。包括覆盖材质层。禁用增量和快照恢复，遇到已有层目录、恢复记录、差量或缺少主文件时停止该项。无需删除 R26 文件。
+- 第一笔要重建求值网格的角点和切线通道。无 UV 且请求默认切线时以物体坐标的球面投影构造 Mikk 切线，保留符号。无需向工程添加纹理 UV。第二笔要重建材质图、属性绑定及着色寄存器，使显式切线法线和位移产生的阴影校正各走各的输入。仅替换可执行文件会漏掉这两步。
+- 在各层导出回执核对 `restored` 为 `null`。检查 `corners.bin`、需要时的 `attr*.rgba`、`native.json` 和 `controls.json`。显式切线法线贴图结合自动位移时检查 `bump_reference`。无此组合的材质可以没有该字段。
 
-|来源 → 集成|复核范围|
+## 第五轮来源和复验
+
+|来源 → 集成提交|检查内容|
 |---|---|
-|`7c449c2f → 4d48d88c`|独立 Glossy 保留 Beckmann。图节点导出、兼容入口、实例分布标签与 Metal 实现必须成套使用。|
-|`e3e82ac8 → f789ef39`|按实际闭包权重选择透明路径。|
-|`b36b75c1 → f3f3f783`|零粗糙 Glossy 保留常量颜色。|
-|`755a3c06 → e1618e2f`|实例漫反射凹凸遮蔽使用平滑法线，覆盖材质也要重导并同步材质开关。|
-|`d4c04d6b → 7c81684e`|链接世界采样为 NONE 时保留颜色，禁用直接抽样和竞争密度，导出与读取端须同步。|
-|`25b3e550 → 8394dbfb`|只记录来源。第二批 `dfbb0540` 已有此处格式。|
-|`463cc543 → 00b6c1e2`|无体积透明层按渐进序列取样。|
-|`110d6dfe → 14f5ea9f`|相机直通透明层后保留远裁面。|
+|`e6de64b8 → 8a3a97f6`|无 UV 网格的默认切线。检查 Monster 床脚木板。|
+|`bb2d649f → 853e4ae3`|切线法线与自动凹凸的阴影参考。检查 Monster 白塑料面罩。|
+|`b5e09341 → 3e413437`|有直接光夹值且不用灯树时的 Beckmann 首段解析灯选择。复核灯组均值及木纹框方差。|
+|`32f7c16c → 757fc7d9`|自适应首样本居中。复核有无 Z 通道时的细边和噪声。|
+|`d929c43d → 5ece95ac`|混合闭包辅助法线保留加权长度。对比床单与玻璃边缘。|
+|`4f2dda9a → 748b128a`|首交点漫反射辅助图排除理想镜面颜色。对比玻璃框内混合石材。|
 
-在 Blender 5.3.0 `02f0899d78e3` 复核 Barcelona 玻璃与树叶噪声、Classroom 木纹框原片方差、Monster 床单锐度和白塑料亮度。Barcelona 与 Classroom 含 Beckmann，Monster 没有该输入。MacBook 5.2.3 的开发对照显示 Beckmann 单笔使木纹框方差比从 1.555 增至 1.849，Monster 白塑料仍低约 1.28%。这些是定位线索，须按本包原门槛重测。未加入首交点试验。
-
-## 实例吞吐复验
-
-|来源与集成提交|Studio 复验重点|
-|---|---|
-|`f294664f → 271c9e58 → 392bc100`|重场景波前从 16 Ki 路径起步，按实测时长增长，上限 256 Ki，目标 24 ms。重点检查 Scanlands 的命令数、最长命令、画质和反向顺序复测。|
-|`2ada3083 → e9409479 → 57f5b4b5`|允许符合条件的波前先提交下一批再等上一批。两组计数与故障状态分开，每条命令按完成时间计入 `metal_commands`，含尾批。检查普通实例及 Scanlands 的命令峰值、热帧和逐框结果。|
-
-两笔取自 `explore/instanced-throughput-parity`，可在集成分支分别回退对应提交。普通场景仍从 32 Ki 路径起步，上限 384 Ki，目标 16 ms。未取 `6be09417` 和 Spring a2 `4d8a9f8f`。延迟随机游走、分段时间戳、剖析和区间诊断保持串行。上游的旧版速度只用于安排复验，正式成绩从本包同票测量产生。
-
-## 第二批逐笔复验
-
-同一台 Studio、同一工程和种子，先比较第一批与每次只接下一笔的结果。每个构建使用新目录，计时和参考分开。五笔的来源和集成号依次为 `1f0d3255 → dfbb0540`、`5fd5d86b → a5114b2f`、`0e6797a5 → fc87d11c`、`1f200766 → 8761adc9`、`73b91e37 → 0823fe1a`。比较历史阶段时均叠同一份命令观测补丁，避免把观测方式的差异计作性能变化。不得用 MacBook 的 5.2.3 结果替代 Studio 计时。
-
-|复验对象|重点|
-|---|---|
-|Monster|同一组种子记录主角、床单和整图均值差。原片两种子差的均方除以二为方差估计，和同票 Cycles 一同列出。用交替次序、同负载核对热帧，拆看选灯、求值与阴影。|
-|Classroom|查窗户亮点和链接点光，尤其是投影关闭的发光网格是否同时进入选灯表及命中侧的 MIS。检查重叠灯被逐灯限幅。|
-|音箱|先看正式阴影框。另做小半径几何控制，重点 12 mm，列 30、48、60 mm 对照。对照工程单独标诊断，不替换正式素材。|
-|Barcelona|按默认 OIDN 内存预算查命令和局部误差。没有纳入透明辅助图试验，也没有采用 64 MB 试验预算。|
+请在 Blender 5.3.0 `02f0899d78e3` 同票复测。Classroom 的桌面灯组、木材和塑料分别看原片均值与方差，另列整框结果。Monster 检查床单投影和白塑料亮度。Barcelona 分开检查玻璃与树叶噪声。保留原来的逐种子、逐框、时间稳定性和 GPU 命令时长检查，其他场景同样完整复验。
 
 ## OIDN 命令观测
 
@@ -67,7 +50,7 @@
 
 ## 文件和环境
 
-- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R26-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R26-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
+- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R27-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R27-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
 - 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留 60 GiB 磁盘空间。首次采集至少 20 GiB，逐帧、取票前和获锁后至少 10 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
 - 使用现有 `/Users/derek/Documents/.gpu-queue` 和 `/Users/derek/Documents/.gpu-bench.lock`。不手工删锁、清票或停止桌面应用。采集器自己排队，不要再用外层锁包一遍。`plan`、`verify`、`summary` 均不渲染。`verify` 用主机查询命令读取构建标识，无需创建 Metal 设备。
 - 正式计时只允许在 Studio 上运行。源码包没有预设一台机器的编译产物。所有原生工程由包内脚本编译，实例输入重新导出各可见层，保留 Depth 和发光采样信息。
@@ -80,9 +63,9 @@
 set -eu
 DROP=/Users/derek/Documents/.neoblender-context
 cd "$DROP"
-shasum -a 256 -c R26-SHA256SUMS
-LAB=$(mktemp -d "$DROP/.R26.XXXXXXXX")
-unzip -q R26-Studio.zip -d "$LAB"
+shasum -a 256 -c R27-SHA256SUMS
+LAB=$(mktemp -d "$DROP/.R27.XXXXXXXX")
+unzip -q R27-Studio.zip -d "$LAB"
 cd "$LAB"/NeoBlender-*
 unzip -q "$DROP/R22-inputs.zip"
 python3.12 -m venv .venv
@@ -126,7 +109,7 @@ sh bench/unified/build.sh
 python3 -B bench/unified/run.py verify
 ```
 
-首次构建会编译两套接口和物理探针，执行主机测试和 CPU 物理检查。`target/r26-build.json` 绑定源码、产物、构建机、芯片、系统、SDK 及编译器。构建时在本机生成 base、packed、simple 三套库，缺任一项即停止。运行机或工具链发生变化时须本机重建，`inputs` 下每个文件由 `bench/unified/assets.json` 校验。
+首次构建会编译两套接口和物理探针，执行主机测试和 CPU 物理检查。`target/r27-build.json` 绑定源码、产物、构建机、芯片、系统、SDK 及编译器。构建时在本机生成 base、packed、simple 三套库，缺任一项即停止。运行机或工具链发生变化时须本机重建，`inputs` 下每个文件由 `bench/unified/assets.json` 校验。
 
 ## 启动正式回归
 
@@ -154,7 +137,7 @@ python3 -B bench/unified/run.py summary --output "$PWD/results-dev"
 
 **B　冻结验收**
 
-先在外部批准并记录冻结的完整 40 位提交号，设置环境变量 `R26_FREEZE`。从第一张票就要声明，程序拒绝与 `KIT.json` 不符的版本。先让十四个调优场景逐项完成或留下实际失败票，再用同一目录和冻结号进入留出阶段。四个留出工程需在获准冻结后按原始目录备齐。`HOLDOUT_ROOT` 指向包含下列子目录的目录，包里没有这些工程的副本。
+先在外部批准并记录冻结的完整 40 位提交号，设置环境变量 `R27_FREEZE`。从第一张票就要声明，程序拒绝与 `KIT.json` 不符的版本。先让十四个调优场景逐项完成或留下实际失败票，再用同一目录和冻结号进入留出阶段。四个留出工程需在获准冻结后按原始目录备齐。`HOLDOUT_ROOT` 指向包含下列子目录的目录，包里没有这些工程的副本。
 
 |顺序|工程|相对路径|字节|
 |---:|---|---|---:|
@@ -164,11 +147,11 @@ python3 -B bench/unified/run.py summary --output "$PWD/results-dev"
 |4|Overgrown|`overgrown/blender-5.3-splash.blend`|336974572|
 
 ```sh
-test -n "$R26_FREEZE"
+test -n "$R27_FREEZE"
 OUT="$PWD/results-frozen"
-python3 -B bench/unified/run.py suite --freeze "$R26_FREEZE" --output "$OUT"
+python3 -B bench/unified/run.py suite --freeze "$R27_FREEZE" --output "$OUT"
 test -d "$HOLDOUT_ROOT"
-python3 -B bench/unified/run.py holdout --freeze "$R26_FREEZE" --output "$OUT" --holdouts "$HOLDOUT_ROOT"
+python3 -B bench/unified/run.py holdout --freeze "$R27_FREEZE" --output "$OUT" --holdouts "$HOLDOUT_ROOT"
 python3 -B bench/unified/run.py summary --output "$OUT"
 ```
 

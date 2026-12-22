@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Studio-only R26 runner. plan, verify and summary never render."""
+"""Studio-only R27 runner. plan, verify and summary never render."""
 import argparse
 import fcntl
 import hashlib
@@ -60,7 +60,7 @@ def check_assets(assets):
 
 def build_info():
     bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
-    check(data(ROOT/"target/r26-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
+    check(data(ROOT/"target/r27-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
           "different build, toolchain or Apple Silicon host")
     return bins
 
@@ -107,7 +107,7 @@ def card(output,plan,identity):
                         answer["reason"]=limits["violations"][0]["reason"]
                 if answer["quality"]:
                     check(limits["metal_ms"]==answer["max_command_ms"] and limits["held_s"] is not None,
-                          "incomplete R26 budget records")
+                          "incomplete R27 budget records")
             except (OSError,KeyError,TypeError,ValueError) as e:
                 limits={}
                 answer.update(quality=False,ratio=None,reason="invalid budget evidence "+str(e))
@@ -142,7 +142,7 @@ def publish(output,plan,run):
     lines=["# Mac Studio · "+run["revision"],"",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
-           "R26 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
+           "R27 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
            "六秒片"+FILM_NOTE+"。F000 至 F180 每隔 10 帧验一帧。时序误差比较相邻抽样帧，间隔 10 帧。"
            "计时包含全部 181 帧。短片及含短片的汇总仅供内部使用，补齐其余 162 帧画质后再对外发布。","",
            "表中未认证的计时仅供诊断。设备复核列出 Neo 渲染阶段的最长命令，OIDN 单独列出。两者均包含源码复跑，均须低于 100 ms。","",
@@ -351,7 +351,7 @@ def main():
         return
     revision=source_tree()
     if opt.action=="stamp":
-        write(ROOT/"target/r26-build.json",dict(revision=revision,metal=still_build.inspect(),
+        write(ROOT/"target/r27-build.json",dict(revision=revision,metal=still_build.inspect(),
               binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
         return
     assets=check_assets(opt.assets)
