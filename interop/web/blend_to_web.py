@@ -29,6 +29,7 @@ from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eev
                          reads_shader, sky_light, take_off_shell, trees)
 from legacy import modernize  # noqa: E402
 from near_light import small_islands, smooth  # noqa: E402
+from no_zero import NoZero  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
@@ -1966,6 +1967,7 @@ for k, objs in enumerate(pages):
         proxy_done()
         continue
     dark = Unlit(looks, 0.0)
+    zeros = NoZero({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     through = Unseen([mats[n] for n in partly], "nb_unseen")
     try:
@@ -1974,6 +1976,7 @@ for k, objs in enumerate(pages):
     finally:
         through.restore()
         coords.restore()
+        zeros.restore()
         dark.restore()
         undo_attrs()
         proxy_done()
