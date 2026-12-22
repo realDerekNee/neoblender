@@ -106,11 +106,18 @@ pub(crate) struct Bands {
     rate: Budget,
     stride: usize,
     history: Vec<f32>,
+    // Paths one command may cover on rows without a measured cost yet
+    // (the first sample group of a frame, or after packing).
+    blind: usize,
 }
 
 #[cfg(any(feature = "huge-scenes", test))]
 impl Bands {
     pub(crate) fn new(height: u32, stride: u32, wave: bool, costly: bool, visibility: bool) -> Self {
+        // Wide wave bands may grow past 768 Ki paths only over rows whose
+        // cost the previous group measured. Unseen rows keep the old ceiling,
+        // so a band grown on cheap rows cannot run into heavy ones at 2 Mi.
+        let blind = if wave && !costly && !visibility { 3 << 18 } else { usize::MAX };
         let rate = if visibility {
             Budget::new(1 << 16, 1 << 20, 20.)
         } else if !wave {
@@ -121,12 +128,17 @@ impl Bands {
             // most of a wide frame was launch overhead and an idle device.
             Budget::new(1 << 14, 1 << 18, 24.)
         } else {
-            Budget::new(1 << 16, 3 << 18, 40.)
+            // A 768 Ki path ceiling held most wide scenes at 16-28 ms per
+            // command against a 40 ms goal. Let measured intervals grow a
+            // band up to the continuation queue (2 Mi paths, `wave_rows`),
+            // from the same small start on every frame.
+            Budget::new(1 << 16, 1 << 21, 40.)
         };
         Self {
             rate,
             stride: stride as usize,
             history: vec![0.; height as usize],
+            blind,
         }
     }
 
@@ -151,6 +163,7 @@ impl Bands {
             rate: Budget::new(1 << 11, 1 << 13, 9.),
             stride: width as usize,
             history: vec![0.; lanes as usize],
+            blind: usize::MAX,
         }
     }
 
@@ -171,8 +184,16 @@ impl Bands {
     pub(crate) fn next(&self, first: u32, remaining: u32) -> u32 {
         let max_rows = remaining.min((self.rate.paths(self.stride) / self.stride) as u32);
         let mut predicted = 0.;
+        let mut unseen = 0usize;
         for i in 0..max_rows {
-            predicted += f64::from(self.history[(first + i) as usize]);
+            let cost = self.history[(first + i) as usize];
+            if cost == 0. {
+                unseen += self.stride;
+                if unseen > self.blind {
+                    return i.max(1);
+                }
+            }
+            predicted += f64::from(cost);
             if predicted > self.target() * 1.1 {
                 return i.max(1);
             }
@@ -258,6 +279,19 @@ mod tests {
             f.record(0, rows, 0.5);
         }
         assert_eq!(f.next(0, 130), 32);
+    }
+
+    #[test]
+    fn wide_bands_pass_the_old_ceiling_only_over_measured_rows() {
+        let mut s = Bands::new(2048, 4096, true, false, false);
+        let mut y = 0;
+        while y < 2048 {
+            let n = s.next(y, 2048 - y);
+            assert!(n as usize * 4096 <= 3 << 18);
+            s.record(y, n, n as f64 * 0.01);
+            y += n;
+        }
+        assert!(s.next(0, 2048) as usize * 4096 > 3 << 18);
     }
 
     #[test]
