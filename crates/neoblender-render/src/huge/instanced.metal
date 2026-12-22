@@ -2328,7 +2328,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             // Advance the regular stream even when replacing the camera
             // draw. Each null layer gets its own progressive dimension.
             float decision=random_f(seed);
-#if NB_ADAPTIVE && NB_SCATTERING
+#if NB_ADAPTIVE
+            // Camera transparency is independent of volume scattering.
             if(camera){
                 Sampler pass=stream;
                 pass.pixel_seed^=0x168cb1c5u;
