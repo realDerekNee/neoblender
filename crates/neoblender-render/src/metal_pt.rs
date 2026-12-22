@@ -4747,9 +4747,8 @@ fn render_attempt(
     let mut as_build_cb = None;
     if !cache_hit {
         let (mut flags, mut partners) = paired_flags(tris, &mats);
-        let overlays = crate::contact_pair::mark_overlays(tris, &mut flags, &mut partners, |m| {
-            classes[m as usize] == 0
-        });
+        let overlays =
+            crate::contact_pair::mark_overlays(tris, &mut flags, &mut partners, |m| classes[m as usize] == 0);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
