@@ -9266,6 +9266,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float4 u_light = next4(s, sobol_t);
             float4 u_bsdf = next4(s, sobol_t);
 
+            // Offsetting across co-oriented faces can skip the other solid.
+            // Leave from the surface point with source exclusion, except on edges.
+            const bool overlay = FC_SOURCE_QUERY && P.precise_hit && tri.gn.w < 0.f && htri < SURFACE_TRI_MASK &&
+                                 min(1.f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f;
             LightSample ls;
             bool separate = projecting && camera_ray && flight_history[P.width*P.height + htri].x > 0.f;
             if (!single && !delta && !separate &&
@@ -9279,7 +9283,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
                             if (maxc(contrib) > 1e-6f) {
-                                float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                                float3 so = overlay ? p :
+                                    offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                                 float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                                 sh.so_tmax = float4(so, tmax);
                                 sh.d_pid = float4(ls.dir, as_type<float>(pid));
@@ -9367,7 +9372,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
                 next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u)) || mat_hidden(m) != 0u) ? SOURCE_ALPHA_BIT : 0u);
             } else {
-                o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+                o = overlay ? p :
+                              offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
                 next_skip = departure_id(P, htri);
             }
             d = wo;
