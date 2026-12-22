@@ -155,6 +155,69 @@ mod tests {
     }
 
     #[test]
+    fn texture_slots_preserve_tangent_offsets_and_displacement_registers() {
+        // An sRGB colour map and a data map share a mesh. The same data map
+        // is read again by automatic displacement, with a different filter.
+        let mut inputs = [0; 28];
+        inputs[1] = 2;
+        inputs[2] = 4;
+        let mut desc = json!({
+            "node_instance": vec![[0.;4];11], "node_attr": 0, "channels": [],
+            "node_graph": {
+                "version": 2, "ops": [
+                    ["constant", 0, [], [[0,0,0,0]]],
+                    ["constant", 0, [], [[1,1,1,1]]],
+                    ["image8", 65, [0], [[0,8,8,0]]],
+                    ["image8", 1, [0], [[1,8,8,0]]],
+                    ["normal", 0, [3,1], []],
+                    ["coord", 4, [], []],
+                    ["image8", 5, [0], [[1,8,8,0]]],
+                    ["bump", 2, [6,6,6,5,1,1], []]
+                ],
+                "leaves": [[0,0,inputs]], "bump_reference": 7
+            }
+        });
+        desc["node_instance"][10][3] = json!(1);
+        let mut atlas = Atlas::streaming_textures(false);
+        let mut source = Vec::new();
+        for (hw, storage) in [(false, &mut Atlas::streaming()), (true, &mut atlas)] {
+            // Planning may happen before any texture or tangent file exists.
+            let mut program = Program::layout_instanced(Path::new("."), &desc, storage, 12).unwrap();
+            compact(&mut program);
+            let instructions = &program.rows;
+            let mut cursor = 12;
+            let starts: Vec<_> = (0..8)
+                .map(|_| {
+                    let start = cursor;
+                    cursor += 4 + instructions[start][2] as usize;
+                    start
+                })
+                .collect();
+            assert_eq!(instructions[10][3], 1.);
+            assert_eq!(instructions[11][2..], [(cursor + 8) as f32, 12.]);
+            for (op, mode, slot) in [(2, 193., 1.), (3, 129., 2.), (6, 133., 2.)] {
+                let at = starts[op];
+                assert_eq!(instructions[at][1], mode);
+                assert_eq!(instructions[at][2], if hw { 2. } else { 1. });
+                if hw {
+                    assert_eq!(instructions[at + 5][0], slot);
+                }
+            }
+            let shading = instructions[starts[4]][3];
+            let reference = instructions[starts[7]][3];
+            assert_ne!(shading, reference);
+            assert_eq!(instructions[cursor + 1][2], shading);
+            assert_eq!(instructions[cursor][2], reference);
+            source.push(program.specialize_compact().unwrap());
+        }
+        assert_ne!(
+            source[0], source[1],
+            "software preview cannot match a texture-slot program"
+        );
+        assert_eq!(atlas.textures().len(), 2);
+    }
+
+    #[test]
     fn occlusion_pairing_respects_sample_domain_and_register_lifetimes() {
         let offsets = [0, 5, 10, 14, 18, 22, 26];
         let mut rows = vec![[0.; 4]; 30];
