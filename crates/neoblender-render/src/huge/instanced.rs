@@ -149,6 +149,9 @@ struct Spec {
     camera: [[f32; 4]; 10],
     #[serde(default)]
     environment: Option<[u32; 2]>,
+    /// A linked background can be visible without participating in light draws.
+    #[serde(default)]
+    environment_bsdf_only: bool,
     #[serde(default)]
     camera_passes: Option<[f32; 4]>,
     /// A connected Depth socket uses the evaluated layer's alpha cutoff.
@@ -848,7 +851,7 @@ fn render_inner<'scope>(
     } else {
         debug
     };
-    let world = world::append(dir, spec.environment, &mut shading)?;
+    let world = world::append(dir, spec.environment, spec.environment_bsdf_only, &mut shading)?;
     let c = &spec.stats;
     if spec.basis != "catmull_rom"
         || w == 0
@@ -2662,6 +2665,7 @@ mod tests {
         let m = material(0);
         let mut spec = Spec {
             environment: None,
+            environment_bsdf_only: false,
             camera_passes: None,
             depth_alpha_threshold: None,
             pixel_filter: Default::default(),
