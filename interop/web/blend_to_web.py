@@ -29,6 +29,7 @@ from legacy import modernize  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
+from density import face_weights, grid, uv_islands  # noqa: E402
 from facing import behind, patches, viewpoints  # noqa: E402
 
 import numpy as np
@@ -71,6 +72,7 @@ PREVIEW = float(arg("--preview", "0"))  # > 0: also write preview.raw.glb, decim
 PREVIEW_TEX = int(arg("--preview-tex", "512"))
 PROBE_W = int(arg("--probe-width", "1024"))
 SKY_W = int(arg("--sky-width", "4096"))
+DENSITY_VIEW = not arg("--no-density-view", flag=True)  # with --orbit-limit: texels go where a visitor sees them
 DENSITY_NEAR = float(arg("--density-near", "5"))
 DENSITY_FLOOR = float(arg("--density-floor", "0.06"))
 # Texels baked past each island's edge. Every island pays for it on all sides: at 8, a scene of small parts kept
@@ -592,6 +594,63 @@ def see_through(mat):
         for n in mat.node_tree.nodes)
 
 
+def seen_from_orbit(w=256, h=144):
+    """For each object, what each of its faces is seen at (density.py): the nearest distance a ray from the film's
+    camera or the viewer's orbit met it, its distance from the film's camera, and whether any of them sees the object.
+    Glass doesn't hide what is behind it."""
+    from mathutils import Vector as _V
+    from mathutils.bvhtree import BVHTree
+
+    clear_mat = {n: see_through(m) for n, m in mats.items()}
+    verts, tris, owner, poly, base, info = [], [], [], [], 0, {}
+    cam_, m = np.array(sc.camera.matrix_world.translation), sc.camera.matrix_world.to_3x3()
+    for k, o in enumerate(meshes):
+        me = o.data
+        nv, nf = len(me.vertices), len(me.polygons)
+        read = lambda coll, name, n, t: (lambda a: (coll.foreach_get(name, a), a)[1])(np.empty(n, t))  # noqa: E731
+        M = np.array(o.matrix_world, dtype=np.float64)
+        co = read(me.vertices, "co", nv * 3, np.float32).reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        names = [s.material.name if s.material else "" for s in o.material_slots] or [""]
+        glass = np.array([clear_mat.get(n, False) for n in names])[
+            np.minimum(read(me.polygons, "material_index", nf, np.int32), len(names) - 1)]
+        me.calc_loop_triangles()
+        nt = len(me.loop_triangles)
+        t = read(me.loop_triangles, "vertices", nt * 3, np.int32).reshape(-1, 3)
+        f = read(me.loop_triangles, "polygon_index", nt, np.int32)
+        mid = read(me.polygons, "center", nf * 3, np.float32).reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        away = np.linalg.norm(mid - cam_, axis=1)
+        info[o.name] = [np.where(glass, away, np.inf), away, bool(glass.any())]
+        solid = ~glass[f]
+        verts.append(co)
+        tris.append(t[solid] + base)
+        owner.append(np.full(int(solid.sum()), k))
+        poly.append(f[solid])
+        base += nv
+    allv, owner, poly = np.concatenate(verts), np.concatenate(owner), np.concatenate(poly)
+    lo_, hi_ = allv.min(axis=0), allv.max(axis=0)
+    fwd = np.array(m @ _V((0, 0, -1)))
+    cam_, ring = viewpoints(cam_, fwd, (lo_ + hi_) / 2, ORBIT_LIMIT)
+    aim = cam_ + fwd * max(0.02, float(((lo_ + hi_) / 2 - cam_) @ fwd))
+    tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
+    aspect = sc.render.resolution_x / sc.render.resolution_y
+    half = math.tan(sc.camera.data.angle / 2)
+    half /= max(aspect, 1.0)  # Blender's angle spans the longer side
+    start = sc.camera.data.clip_start
+    met = np.full(len(owner), np.inf)
+    for v in (cam_, *ring):
+        at = _V(v)
+        for d in grid(v, fwd if v is cam_ else aim - v, np.array(m @ _V((0, 1, 0))), half, aspect, w, h):
+            d = _V(d)
+            hit = tree.ray_cast(at + d * start, d)
+            if hit[2] is not None:
+                met[hit[2]] = min(met[hit[2]], hit[3] + start)
+    for i in np.flatnonzero(np.isfinite(met)):
+        e = info[meshes[owner[i]].name]
+        e[0][poly[i]] = min(e[0][poly[i]], met[i])
+        e[2] = True
+    return info
+
+
 def turn_to_viewer(objs, samples=12):
     """Turns round the faces a visitor sees from behind (facing.py), so their light is baked on the side in view.
 
@@ -702,6 +761,12 @@ if needs_atlas and sc.camera:
     except Exception as e:  # a scene this can't read is baked as it was modelled
         note(f"check for faces seen from behind skipped: {e}")
 
+seen_at = {}  # object name -> what its faces are seen at, when texels go by that
+if (needs_atlas and DENSITY_VIEW and LIGHTMAP and not ANIM and ORBIT_LIMIT > 0 and sc.camera
+        and sc.camera.data.type == "PERSP"):
+    seen_at = seen_from_orbit()
+    note(f"texels go where a visitor sees them: {sum(e[2] for e in seen_at.values())} of {len(seen_at)} objects")
+
 # ------------------------------------------------------------------ atlas UVs
 def world_area(o):
     me = o.data
@@ -710,6 +775,8 @@ def world_area(o):
         return 0.0
     a = np.empty(n, dtype=np.float32)
     me.polygons.foreach_get("area", a)
+    if o.name in seen_at:  # the room its islands will take, not its size
+        a = a * face_weights(np.arange(n), *seen_at[o.name]) ** 2
     sx, sy, sz = (abs(v) for v in o.matrix_world.to_scale())
     return float(a.sum()) * (sx * sy + sy * sz + sx * sz) / 3.0
 
@@ -752,7 +819,25 @@ def pack_atlas(objs):
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.select_all(action="SELECT")
-        if DENSITY_PATH and sc.camera:
+        if seen_at:
+            bpy.ops.object.mode_set(mode="OBJECT")
+            for o in objs:
+                me = o.data
+                hit, away, seen = seen_at[o.name]
+                n = len(me.loops)
+                a, lv = np.empty(n * 2, dtype=np.float32), np.empty(n, dtype=np.int32)
+                me.uv_layers["nb_atlas"].data.foreach_get("uv", a)
+                me.loops.foreach_get("vertex_index", lv)
+                starts = np.empty(len(me.polygons), dtype=np.int32)
+                me.polygons.foreach_get("loop_start", starts)
+                face = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, n]))
+                a = a.reshape(-1, 2)
+                w = face_weights(uv_islands(lv, a, face, len(starts)), hit, np.maximum(away, 1e-6), seen)
+                me.uv_layers["nb_atlas"].data.foreach_set("uv", (a * w[face][:, None]).astype(np.float32).ravel())
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.select_all(action="SELECT")
+        elif DENSITY_PATH and sc.camera:
             # Spend texels where the film camera goes: near walls stay sharp, the far range takes few.
             bpy.ops.object.mode_set(mode="OBJECT")
             for o in objs:
