@@ -72,7 +72,11 @@ class SealedEntry(reference_cache.Entry):
     def orphaned(self, ctx):
         for ticket in self.tickets.iterdir():
             interrupted_device_check(ticket)
+        before = set(self.path.glob("interrupted-*"))
         super().orphaned(ctx)
+        for dest in set(self.path.glob("interrupted-*")) - before:
+            write(dest/"interruption.json", dict(key=self.key, valid=False, reason="断点外的参考票作废",
+                  tickets=sorted(t.name for t in dest.iterdir() if t.is_dir())))
 
 
 def holdout_reference(ctx, output, run, source):

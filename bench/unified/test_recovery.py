@@ -68,6 +68,8 @@ class Sealed(unittest.TestCase):
         self.assertEqual(len(list(self.out.glob(".holdout-refs/**/interrupted-*/**/lease.json"))),1)
         record=plan.data(self.out/"holdout-progress/synthetic.json")
         self.assertEqual(record["rounds"],2)
+        orphan,=(self.out/".holdout-refs").rglob("interruption.json")
+        self.assertEqual(plan.data(orphan)["tickets"],["synthetic-000-ref03"])
         self.assertEqual(record["state"],"ready")
         self.assertGreater(record["reference_held_s"],0)
         with self.assertRaisesRegex(ValueError,"unregistered"):
@@ -185,6 +187,7 @@ class Recovery(unittest.TestCase):
         self.case.execute()
         self.assertEqual(self.calls,self.case.calls[:1])
         self.assertFalse(self.ticket.exists())
+        self.assertEqual(len(plan.data(self.out/"SCORES.json")["interrupted"]),1)
         self.assertTrue((self.out/"phone_dark/done.json").is_file())
         self.assertFalse((self.out/"phone_dark/partial.json").exists())
         group,=(self.out/"interrupted/phone_dark").iterdir()

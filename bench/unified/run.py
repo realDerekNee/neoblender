@@ -199,7 +199,8 @@ def publish(output,plan,run):
     mode=run.get("mode","primary")
     rejected=memory_checks.export_list(output,plan,run)
     doc=dict(mode=mode,memory_skips=sorted(rejected),revision=run["revision"],host=host,phone_check=run.get("phone_check"),cycles_protocol=cycles_policy.POLICY,scenes=rows,physical=physical,all_won=all((r["ratio"] or 0)>=1 for r in rows),
-             film_scope=FILM_NOTE,groups={})
+             film_scope=FILM_NOTE,groups={},
+             interrupted=[str(p.relative_to(output)) for p in sorted((output/"interrupted").glob("*/*/interruption.json"))])
     for name,group in [("internal10",internal),("development14",dev),("sealed4",rows[14:])]:
         ok=[r for r in group if r["ratio"] is not None]
         metrics=dict(qualified=len(ok),size=len(group),at_least_parity=sum(r["ratio"]>=1 for r in ok))
@@ -219,6 +220,8 @@ def publish(output,plan,run):
     if mode=="supplement":
         header="内存补测，独立计时 · "+header
     lines=["# R27b · "+header+" · "+run["revision"],"",
+           "R27 试跑全部保留。因脚本报错和机器环境不干净重新冻结，与成绩高低无关。无论结果好坏，正式成绩均以 R27b 为准。","",
+           f'中断作废并单独留档 {len(doc["interrupted"])} 次。清单见 SCORES.json 的 interrupted。',"",
            "Blender 5.3.0 "+VERSION+"。计时全程绑定同一台登记机器。跨机仅导入参考，Phone 双路参考与跨机整图须分别超过 40 dB。","",
            "Phone 跨机整图 PSNR 为 "+phone_db+"。来源机器和原键见每个导入帧的 v2.json。","",
            "笔记本计时票须接交流电，关闭低电量模式，全程检查降频。每票供电与温度原始记录随 lease.json 保存。","",
@@ -533,6 +536,11 @@ def main():
             return references.generate(opt,plan,revision,machine)
         if opt.action=="import-references":
             return portable_refs.import_entries(opt,plan,machine)
+        # This script-only release has an existing R27 witness. A changed host or a
+        # mistyped cache path must not trigger an unintended GPU regeneration.
+        prior=dict(opt.registration,revision=reuse_r27.R27)
+        proof=opt.reference_cache/".phone-check"/checksum([reuse_r27.R27,prior])/"phone-check.json"
+        check(proof.is_file(),"missing original R27 Phone check for this registration, stop without rendering")
         return portable_refs.phone_check(opt,plan,revision,opt.registration)
     binaries=build_info()
     if opt.action=="verify":

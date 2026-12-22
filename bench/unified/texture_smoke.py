@@ -1,4 +1,4 @@
-"""R27 diagnostic only. A single registered FIFO lease, one frame with each filter."""
+"""R27b diagnostic only. A single registered FIFO lease, one frame with each filter."""
 import argparse
 import json
 from pathlib import Path
@@ -160,7 +160,7 @@ def main():
         proof = compare(images, out)
     write(out/"smoke.json", dict(revision=opt.freeze, renderer=bins["examples/instanced"],
                                  host=host, rows=rows, crops=proof, scored=False))
-    report = ["# R27 硬件纹理冒烟", "", run.host_checks.heading(host), "", opt.freeze, "",
+    report = ["# R27b 硬件纹理冒烟", "", run.host_checks.heading(host), "", opt.freeze, "",
               "原像素裁片左侧开，右侧关。平面下方灰带左亮右暗，球面检查接缝、切线和纹理。",
               "每条路径各一帧，固定 8 样本和种子 607。仅作诊断，未参与计分。", ""]
     for name in ("on", "off"):
