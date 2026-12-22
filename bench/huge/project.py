@@ -12,6 +12,7 @@ root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "bench/integrated"))
 from release_policy import compositor_active, pin_timing_seed
 import cycles_policy
+import raw_passes
 job = json.loads(sys.argv[-1])
 dest = Path(job["dest"])
 
@@ -292,6 +293,7 @@ def render():
         if not cycles_policy.full_region(r):
             raise ValueError("partial Cycles film")
         sampling = cycles_policy.configure(sc, job["reference"])
+        bindings = raw_passes.bind(sc, job["reference"])
     else:
         if job.get("unified"):
             c.use_sample_subset = False
@@ -332,6 +334,8 @@ def render():
             backend=c.device,
             rt=prefs.metalrt,
             **({"use_sample_subset": c.use_sample_subset} if job.get("unified") or paired else {}),
+            **({"raw_consumers": raw_passes.receipt(bindings, job["reference"]),
+                "scene_film_exposure": c.film_exposure} if paired else {}),
             **({"adaptive_threshold": c.adaptive_threshold, "adaptive_min_samples": c.adaptive_min_samples,
                 "film_exposure": c.film_exposure} if paired and not job["reference"] else {}),
             devices=devices,
