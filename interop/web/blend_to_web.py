@@ -19,10 +19,11 @@ What it writes into --out:
 Static scenes: everything is baked at --frame. --anim keeps object animation (glTF) and skips lightmaps
 for animated objects. Run with --disable-autoexec: scripts embedded in a downloaded .blend never run.
 """
-import bpy, json, math, os, sys, time
+import bpy, json, math, os, sys, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
+from flat_styles import Lit, Unlit, explicit_emission, reads_shader, trees  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
@@ -385,6 +386,11 @@ for o in meshes:
     for s in o.material_slots:
         if s.material:
             mats[s.material.name] = s.material
+plugged = [n for n, m in mats.items() if explicit_emission(m)]
+if plugged:
+    note(f"{len(plugged)} materials plug a colour into the output: it is their light")
+# Graded through EEVEE's Shader to RGB (flat_styles.py).
+graded = {n for n, m in mats.items() if reads_shader(m)}
 MATERIALS = arg("--materials", "bake")
 
 
@@ -854,32 +860,36 @@ class EmitSwap:
 
 
 class CoordSwap:
-    """The bake proxy joins many objects into one, so Object and Generated texture coordinates are read from
-    per-vertex attributes that keep each part's own values (procedural patterns stay where they were)."""
+    """The bake proxy joins many objects into one, so Object and Generated texture coordinates and Object Info are read
+    from per-vertex attributes that keep each part's own values (procedural patterns stay where they were, a forest
+    whose trees take their hue from the object's colour keeps its hues)."""
+
+    SOCKETS = {
+        "ShaderNodeTexCoord": (("Object", "nb_obj", "Vector"), ("Generated", "nb_gen", "Vector")),
+        "ShaderNodeObjectInfo": (("Color", "nb_color", "Color"), ("Location", "nb_place", "Vector"),
+                                 ("Random", "nb_random", "Fac")),
+    }
 
     def __init__(self, mats_):
         self.saved = []
-        for m in mats_:
-            nt = m.node_tree if m and m.use_nodes else None
-            if nt is None:
-                continue
+        for nt in dict.fromkeys(t for m in mats_ for t in trees(m)):
             attrs = {}
 
-            def attr(name):
+            def attr(name, out="Vector"):
                 if name not in attrs:
                     a = nt.nodes.new("ShaderNodeAttribute")
                     a.attribute_type = "GEOMETRY"
                     a.attribute_name = name
                     attrs[name] = a
-                return attrs[name].outputs["Vector"]
+                return attrs[name].outputs[out]
 
             for n in list(nt.nodes):
-                if n.bl_idname == "ShaderNodeTexCoord" and n.object is None:
-                    for out_name, name in (("Object", "nb_obj"), ("Generated", "nb_gen")):
+                if n.bl_idname in self.SOCKETS and getattr(n, "object", None) is None:
+                    for out_name, name, kind in self.SOCKETS[n.bl_idname]:
                         o = n.outputs[out_name]
                         targets = [l.to_socket for l in o.links]
                         for t in targets:
-                            nt.links.new(attr(name), t)
+                            nt.links.new(attr(name, kind), t)
                         if targets:
                             self.saved.append((nt, o, targets))
                 elif (n.bl_idname.startswith("ShaderNodeTex") and n.bl_idname not in
@@ -925,23 +935,33 @@ def unmirror(me, world):
         me.normals_split_custom_set(normals[corners].tolist())
 
 
+PART_ATTRS = ("nb_obj", "nb_gen", "nb_color", "nb_place", "nb_random")
+
+
+def part_attrs(me, o):
+    """What CoordSwap reads, on mesh `me` of object `o`."""
+    n = len(me.vertices)
+    co = np.empty(n * 3, dtype=np.float32)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    lo, hi = co.min(axis=0), co.max(axis=0)
+    # Blender's own Random isn't in the Python API: any number that stays with the object will do.
+    values = (co, (co - lo) / np.maximum(hi - lo, 1e-6), tuple(o.color)[:3], tuple(o.matrix_world.translation),
+              (zlib.crc32(o.name.encode()) / 2**32,) * 3)
+    for name, v in zip(PART_ATTRS, values):
+        if name in me.attributes:
+            me.attributes.remove(me.attributes[name])
+        a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
+        a.data.foreach_set("vector", np.broadcast_to(np.asarray(v, dtype=np.float32), (n, 3)).ravel())
+
+
 def bake_proxy(objs):
     """Join world-space copies of `objs` into one mesh: Cycles then syncs the scene once per pass instead of
     once per object (hundreds of parts took minutes per pass). Originals are hidden while it exists."""
     dups = []
     for o in objs:
         me = o.data.copy()
-        n = len(me.vertices)
-        co = np.empty(n * 3, dtype=np.float32)
-        me.vertices.foreach_get("co", co)
-        co = co.reshape(-1, 3)
-        lo, hi = co.min(axis=0), co.max(axis=0)
-        gen = (co - lo) / np.maximum(hi - lo, 1e-6)
-        for name, arr in (("nb_obj", co), ("nb_gen", gen)):
-            if name in me.attributes:
-                me.attributes.remove(me.attributes[name])
-            a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
-            a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
+        part_attrs(me, o)
         d = bpy.data.objects.new("nb_proxy_part", me)
         sc.collection.objects.link(d)
         if o.matrix_world.to_3x3().determinant() < 0:
@@ -1155,15 +1175,15 @@ class IdSwap:
     restore = MaskSwap.restore
 
 
-def bake_lightmap(proxy, tag, with_color):
+def bake_lightmap(proxy, tag, with_color, light=("DIRECT", "INDIRECT"), samples=LM_SAMPLES):
     """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
     # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
     # black: bake in passes of about 200 million samples with different seeds and average them.
-    passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
+    passes = max(1, math.ceil(ATLAS * ATLAS * samples / 2.0e8))
     if BAKE_DEVICE:
         sc.cycles.device = BAKE_DEVICE
     unkey("cycles.seed")  # Classroom keys it: all 11 passes had the same noise, and the average kept it
-    jobs = {"irr": {"DIRECT", "INDIRECT"}}
+    jobs = {"irr": set(light)}
     if with_color:
         jobs["full"] = {"COLOR", "DIRECT", "INDIRECT"}
     sums, covered = {k: Passes() for k in jobs}, np.zeros((ATLAS, ATLAS), dtype=bool)
@@ -1173,7 +1193,7 @@ def bake_lightmap(proxy, tag, with_color):
             sc.cycles.seed = LM_SEED + i
             # a fresh image every pass: re-baking into the same one sometimes reads back cleared
             img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
-            bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), jobs[key])
+            bake("DIFFUSE", img, [proxy], max(1, samples // passes), jobs[key])
             part = pixels(img)
             covered[part[..., 3] > 0] = True
             part = part[..., :3].copy()
@@ -1209,9 +1229,16 @@ def bake_lightmap(proxy, tag, with_color):
     return irr, full, normals
 
 
-def bake_maps(proxy, proxy_mats, with_mask):
+def bake_maps(proxy, proxy_mats, with_mask, flat=None):
     """Base colour, roughness/metal, transparency, normal and emission of one page's baked materials."""
     maps = {}
+    lit = None
+    if flat is not None:
+        img = new_image("nb_flat", True)
+        a = np.ones((ATLAS, ATLAS, 4), dtype=np.float32)
+        a[..., :3] = flat
+        img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
+        lit = Lit([m for m in proxy_mats if m.name in graded], img, "nb_atlas")
     coords = CoordSwap(proxy_mats)
     try:
         sw = EmitSwap(proxy_mats, "Base Color", fallback_color)
@@ -1269,6 +1296,8 @@ def bake_maps(proxy, proxy_mats, with_mask):
             maps["sss"] = pixels(img)[..., 0] > 0.5
     finally:
         coords.restore()
+        if lit is not None:
+            lit.restore()
     return maps
 
 
@@ -1334,25 +1363,17 @@ def denoise(arr, tag, normals):
 
 
 def coord_attrs(objs):
-    """nb_obj / nb_gen on the objects' own meshes, as the bake proxy carries them: with CoordSwap on, everything
+    """PART_ATTRS on the objects' own meshes, as the bake proxy carries them: with CoordSwap on, everything
     that lights or shades a lightmap bake reads its own Object and Generated coordinates. Returns the undo."""
     added = []
-    for me in {o.data for o in objs if o.type == "MESH"}:
-        n = len(me.vertices)
-        if not n or "nb_obj" in me.attributes:
-            continue
-        co = np.empty(n * 3, dtype=np.float32)
-        me.vertices.foreach_get("co", co)
-        co = co.reshape(-1, 3)
-        lo, hi = co.min(axis=0), co.max(axis=0)
-        for name, arr in (("nb_obj", co), ("nb_gen", (co - lo) / np.maximum(hi - lo, 1e-6))):
-            a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
-            a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
-        added.append(me)
+    for me, o in {o.data: o for o in objs if o.type == "MESH"}.items():
+        if len(me.vertices) and "nb_obj" not in me.attributes:
+            part_attrs(me, o)
+            added.append(me)
 
     def undo():
         for me in added:
-            for name in ("nb_obj", "nb_gen"):
+            for name in PART_ATTRS:
                 if name in me.attributes:
                     me.attributes.remove(me.attributes[name])
 
@@ -1361,6 +1382,7 @@ def coord_attrs(objs):
 
 lm_set, bake_set = set(lm_objs), set(bake_objs)
 page_lm, page_full, page_maps = [None] * len(pages), [None] * len(pages), [{} for _ in pages]
+page_flat = [None] * len(pages)  # the light Shader to RGB reads
 page_sss = [bool(sss_mats & {s.material.name for o in objs for s in o.material_slots if s.material}) for objs in pages]
 # The lightmaps first, on the untouched materials (a diffuse bake after the emission swaps came back black on
 # some scenes, and the light should bounce off the materials Cycles renders).
@@ -1374,11 +1396,24 @@ for k, objs in enumerate(pages):
     # lightmap does too, and so does everything around the proxy that lights it.
     around = [o for o in sc.objects if o.type == "MESH" and o is not proxy and not o.hide_render]
     undo_attrs = coord_attrs(around)
+    looks = [mats[n] for n in sorted(graded)]
+    if graded & {sl.material.name for sl in proxy.material_slots if sl.material}:
+        # What Shader to RGB sees: the lamps and the sky on a white surface, no bounces (as in EEVEE).
+        white = Unlit(looks, 1.0)
+        coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
+        try:
+            x, _, normals = bake_lightmap(proxy, f"_{k}_flat", False, ("DIRECT",), min(LM_SAMPLES, 48))
+            page_flat[k] = denoise(x, f"flat{k}", normals) if LM_DENOISE else x
+        finally:
+            coords.restore()
+            white.restore()
+    dark = Unlit(looks, 0.0)
     coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     try:
         page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
     finally:
         coords.restore()
+        dark.restore()
         undo_attrs()
         proxy_done()
     if LM_DENOISE:
@@ -1395,7 +1430,8 @@ for k, objs in enumerate(pages):
         continue
     proxy, proxy_done = bake_proxy(objs)
     try:
-        page_maps[k] = bake_maps(proxy, [s.material for s in proxy.material_slots if s.material], page_sss[k])
+        page_maps[k] = bake_maps(proxy, [s.material for s in proxy.material_slots if s.material], page_sss[k],
+                                 page_flat[k])
     finally:
         proxy_done()
 
