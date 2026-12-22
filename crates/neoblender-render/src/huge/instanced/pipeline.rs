@@ -385,12 +385,18 @@ mod tests {
             assert!(matches!(generator.plan_programs(Path::new("."),hint),
                              Err(ref msg) if msg == "invalid compilation hint"));
         }
+    }
+
+    #[test]
+    fn precompile_rejects_the_first_sample_count_above_the_camera_limit() {
         // A precompile request must not use diagnostic state or launch Metal
         // unless its arguments are valid.
         for spp in [1, 4097, 8192] {
             assert!(crate::huge::instanced::CAMERA_SPP.contains(&spp));
         }
-        for spp in [0, 8193, u32::MAX] {
+        let first_unsupported = *crate::huge::instanced::CAMERA_SPP.end() + 1;
+        assert_eq!(first_unsupported, 8193);
+        for spp in [0, first_unsupported, u32::MAX] {
             assert_eq!(
                 precompile(Path::new("."), spp).unwrap_err(),
                 "invalid precompile request"
