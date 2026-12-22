@@ -1724,7 +1724,11 @@ fn render_inner<'scope>(
     let resources: Vec<NonNull<ProtocolObject<dyn MTLResource>>> = blas
         .iter()
         .map(|b| NonNull::from(ProtocolObject::from_ref(&**b)))
-        .chain(node_textures.iter().map(|t| NonNull::from(ProtocolObject::from_ref(&**t))))
+        .chain(
+            node_textures
+                .iter()
+                .map(|t| NonNull::from(ProtocolObject::from_ref(&**t))),
+        )
         .collect();
     let mut times = vec![];
     let mut gpu = vec![];
