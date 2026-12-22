@@ -30,6 +30,8 @@ from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eev
 from legacy import modernize  # noqa: E402
 from near_light import small_islands, smooth  # noqa: E402
 from no_zero import NoZero  # noqa: E402
+from clip_wall import turn_away  # noqa: E402
+from bump_loss import Unbumped, bumpy, losses  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
@@ -1921,7 +1923,55 @@ hiding = [o.name for o in lm_objs if any(unseen(o))]
 if hiding:
     note(f"{len(hiding)} parts that shadows or bounced light don't see stay so: " + ", ".join(hiding[:6]))
 page_lm, page_full, page_maps = [None] * len(pages), [None] * len(pages), [{} for _ in pages]
+page_loss = [None] * len(pages)
 page_flat = [None] * len(pages)  # the light Shader to RGB reads
+def bump_loss(proxy, tag):
+    """What the bumps of the page's materials cost them in light, per texel, or None (bump_loss.py). Measured on a
+    small bake of the scene's own light: the average over a material needs no more."""
+    looks = [sl.material for sl in proxy.material_slots if sl.material]
+    if not any(bumpy(m) for m in looks):
+        return None
+    size, light = max(256, ATLAS // 4), []
+    if BAKE_DEVICE:
+        sc.cycles.device = BAKE_DEVICE
+    for plain in (False, True):
+        swap = Unbumped(looks) if plain else None
+        img = bpy.data.images.new(f"nb_bump{tag}_{plain}", size, size, alpha=True, float_buffer=True)
+        img.colorspace_settings.name = "Non-Color"
+        try:
+            bake("DIFFUSE", img, [proxy], 64, {"DIRECT", "INDIRECT"}, margin=0)
+        finally:
+            if swap:
+                swap.restore()
+        light.append(pixels(img)[..., :3].copy())
+        bpy.data.images.remove(img)
+    if min(x.max() for x in light) <= 0:
+        note("bumps: a pass came back empty, their loss of light is not measured")
+        return None
+    clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
+    sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
+    swap = IdSwap(looks)
+    img = new_image(f"nb_bump_ids{tag}", True)
+    try:
+        bake("EMIT", img, [proxy], 1, margin=0)
+    finally:
+        swap.restore()
+        sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
+    ids = np.rint(pixels(img)[..., 0]).astype(np.int32)
+    bpy.data.images.remove(img)
+    step = ATLAS // size
+    lost = {i: v for i, v in losses(*light, ids[step // 2::step, step // 2::step]).items()
+            if swap.names[i - 1] in bake_mats}  # the others keep their own maps, whole
+    if not lost:
+        return None
+    note("bumps lose light, taken from the colour: " + ", ".join(
+        f"{swap.names[i - 1]} {v:.2f}" for i, v in sorted(lost.items(), key=lambda x: x[1])[:12]))
+    table = np.ones(max(int(ids.max()), max(lost)) + 1, dtype=np.float32)
+    for i, v in lost.items():
+        table[i] = v
+    return fill_gaps(np.repeat(table[ids][..., None], 3, axis=2), ids > 0)[..., :1]
+
+
 page_sss = [bool(sss_mats & {s.material.name for o in objs for s in o.material_slots if s.material}) for objs in pages]
 # The lightmaps first, on the untouched materials (a diffuse bake after the emission swaps came back black on
 # some scenes, and the light should bounce off the materials Cycles renders).
@@ -1973,6 +2023,7 @@ for k, objs in enumerate(pages):
     try:
         page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
         places = small_places(proxy) if LM_DENOISE else None
+        page_loss[k] = bump_loss(proxy, f"_{k}")
     finally:
         through.restore()
         coords.restore()
@@ -2017,6 +2068,11 @@ for k, maps in enumerate(page_maps):
                  "of the light: the rest went into the lightmap")
             base /= over[..., None]
             page_lm[k] = page_lm[k] * over[..., None]
+
+for k, maps in enumerate(page_maps):
+    if maps and page_loss[k] is not None and page_lm[k] is not None:
+        maps["base"][..., :3] *= page_loss[k]
+        page_lm[k] = page_lm[k] / page_loss[k]
 
 if any(x is not None for x in page_lm):
     for k in range(len(pages)):
@@ -2254,12 +2310,11 @@ for img in bpy.data.images:
 def clear_clip_start():
     """Interiors shot through a wall: the film camera stands behind it with a clip start of a metre or two, and
     Cycles never sees what is nearer. The live view and the path tracer have no such clip, so after the bakes
-    (which keep the wall's light and shadow) the faces nearer than the clip start inside the camera's view go."""
+    (which keep the wall's light and shadow) the faces nearer than the clip start inside the camera's view are only
+    there from their far side (clip_wall.py)."""
     cam = sc.camera
     if cam is None or cam.data.type != "PERSP" or cam.data.clip_start < 0.3:
         return
-    import bmesh
-
     cs = cam.data.clip_start
     inv = np.array(cam.matrix_world.inverted(), dtype=np.float64)
     rx, ry = sc.render.resolution_x * sc.render.pixel_aspect_x, sc.render.resolution_y * sc.render.pixel_aspect_y
@@ -2278,12 +2333,9 @@ def clear_clip_start():
         depth = -p[:, 2]
         if depth.min() >= cs:
             continue
-        bm = bmesh.new()
-        bm.from_mesh(me)
-        bm.verts.ensure_lookup_table()
-        doomed = []
-        for f in bm.faces:
-            idx = [v.index for v in f.verts]
+        near = []
+        for f in me.polygons:
+            idx = list(f.vertices)
             d = depth[idx]
             if d.max() >= cs or d.max() <= 0:
                 continue
@@ -2292,16 +2344,14 @@ def clear_clip_start():
             x, y = p[idx, 0] / dd, p[idx, 1] / dd
             if x.max() < -tx or x.min() > tx or y.max() < -ty or y.min() > ty:
                 continue
-            doomed.append(f)
-        if doomed:
-            gone += len(doomed)
+            near.append(f.index)
+        if near:
+            gone += len(near)
             if me.users > 1:
                 o.data = me = me.copy()
-            bmesh.ops.delete(bm, geom=doomed, context="FACES")
-            bm.to_mesh(me)
-        bm.free()
+            turn_away(me, near, m)
     if gone:
-        note(f"{gone} faces nearer than the film camera's clip start ({cs:g}) left out")
+        note(f"{gone} faces nearer than the film camera's clip start ({cs:g}) are drawn from their far side only")
 
 
 try:
