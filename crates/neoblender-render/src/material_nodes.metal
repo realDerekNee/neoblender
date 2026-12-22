@@ -356,14 +356,44 @@ inline float4 node_filtered(device const float4 *im, float2 uv, int2 size, uint 
     return mix(mix(node_texel(im, p, size, mode), node_texel(im, p + int2(1, 0), size, mode), f.x),
                mix(node_texel(im, p + int2(0, 1), size, mode), node_texel(im, p + 1, size, mode), f.x), f.y);
 }
-inline float4 node_image(device const float4 *im, float2 uv, int2 size, uint mode) {
-    float4 x = node_filtered(im, uv, size, mode);
+inline float4 node_decoded(float4 x, uint mode) {
     if ((mode & 32u) && x.w > 0.f)
         x.xyz /= x.w;
     if (mode & 64u)
         x.xyz = select(pow((x.xyz + .055f) / 1.055f, float3(2.4f)), x.xyz / 12.92f, x.xyz <= .04045f);
     return x;
 }
+inline float4 node_image(device const float4 *im, float2 uv, int2 size, uint mode) {
+    return node_decoded(node_filtered(im, uv, size, mode), mode);
+}
+#ifdef NB_INSTANCED
+// A texture handle in the table at the start of the instanced atlas.
+struct NodeImage { texture2d<float> image; };
+// The texture holds the atlas texels unchanged, so the sampler filters the
+// same stored values as node_filtered. Unassociating alpha and decoding sRGB
+// follow the filter, as Cycles does for byte images kept in sRGB.
+inline float4 node_sampled(texture2d<float> t, float2 uv, uint mode) {
+    constexpr sampler repeat_l(coord::normalized, address::repeat, filter::linear);
+    constexpr sampler extend_l(coord::normalized, address::clamp_to_edge, filter::linear);
+    constexpr sampler mirror_l(coord::normalized, address::mirrored_repeat, filter::linear);
+    constexpr sampler clip_l(coord::normalized, address::clamp_to_zero, filter::linear);
+    constexpr sampler repeat_n(coord::normalized, address::repeat, filter::nearest);
+    constexpr sampler extend_n(coord::normalized, address::clamp_to_edge, filter::nearest);
+    constexpr sampler mirror_n(coord::normalized, address::mirrored_repeat, filter::nearest);
+    constexpr sampler clip_n(coord::normalized, address::clamp_to_zero, filter::nearest);
+    uv = clamp(uv, -16384.f, 16384.f);
+    switch ((mode & 3u) | ((mode & 4u) ? 4u : 0u)) {
+    case 0u: return t.sample(repeat_l, uv, level(0));
+    case 1u: return t.sample(extend_l, uv, level(0));
+    case 2u: return t.sample(mirror_l, uv, level(0));
+    case 3u: return t.sample(clip_l, uv, level(0));
+    case 4u: return t.sample(repeat_n, uv, level(0));
+    case 5u: return t.sample(extend_n, uv, level(0));
+    case 6u: return t.sample(mirror_n, uv, level(0));
+    default: return t.sample(clip_n, uv, level(0));
+    }
+}
+#endif
 inline float3 node_box_weights(float3 normal, float blend) {
     float3 n = abs(normal);
     n /= max(n.x + n.y + n.z, 1.e-9f);
@@ -690,6 +720,24 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             device const float4 *im = g + uint(g[7].z) + 256u * uint(rows[0].x);
             int2 size = int2(rows[0].yz);
             float4 rgba = 0.f;
+#ifdef NB_INSTANCED
+            // A nonzero slot selects the hardware sampler; cubic filtering
+            // and images without a texture stay in software.
+            uint slot = len > 1u && !(mode & 256u) ? uint(rows[1].x) : 0u;
+            if (slot) {
+                texture2d<float> t = reinterpret_cast<device const NodeImage *>(g + uint(g[7].z))[slot - 1u].image;
+                if (mode & 8u) {
+                    float3 n = q.local_n, w = node_box_weights(n, rows[0].w);
+                    if (w.x > 0.f)
+                        rgba += w.x * node_decoded(node_sampled(t, float2(n.x < 0.f ? 1.f - a.y : a.y, a.z), mode), mode);
+                    if (w.y > 0.f)
+                        rgba += w.y * node_decoded(node_sampled(t, float2(n.y > 0.f ? 1.f - a.x : a.x, a.z), mode), mode);
+                    if (w.z > 0.f)
+                        rgba += w.z * node_decoded(node_sampled(t, float2(n.z > 0.f ? 1.f - a.y : a.y, a.x), mode), mode);
+                } else
+                    rgba = node_decoded(node_sampled(t, a.xy, mode), mode);
+            } else
+#endif
             if (mode & 8u) {
                 float3 n = q.local_n, w = node_box_weights(n, rows[0].w);
                 if (w.x > 0.f)
