@@ -174,12 +174,18 @@ class Frame:
         timed=dict(control["transport"],samples=control["rows"][0]["spp"])
         cap,guides=camera_plan(timed)
         active=timed["compositor"]
+        # The frame scratch is shared across seeds. Each compositor launch
+        # must build its static masks in a fresh output directory.
+        dest=self.temp
+        if active:
+            dest=self.temp/f"post-{seed}"
+            dest.mkdir()
         post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),
                      dict(live=True,live_shared=True,denoise=guides,guides=guides,uniform=True,
                           sampling_profile=timed,
                           use_denoising=timed["use_denoising"],seed=seed,width=self.w,spp=cap,
                           count=3,layer_sources=self.layers,source=next(iter(self.layers.values())),
-                          out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
+                          out=str(dest),compositor="project"),"compositor_entry.py" if active else None)
         check_pair(control,post,cap,seed,guides,guides,True)
         traces=post["layer_traces"] if active else {"Combined":post["trace"]}
         # A separate R5 glass diagnostic can report a different reconstruction.
@@ -190,7 +196,7 @@ class Frame:
         means={k:[fr["mean"] for fr in tr["adaptive"]["frames"]] for k,tr in traces.items()}
         timings=[r["ms"] for r in post["rows"]]
         latency=still_parity.metal_max([tr["metal_commands"] for tr in traces.values()])
-        return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means,latency
+        return dest/"2.rgb",post["rows"][-1]["sha"],timings,means,latency
 
     def native(self,t,seed,witness=False):
         # Never accept a stale film from another seed or from the other compiler.

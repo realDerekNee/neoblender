@@ -260,9 +260,26 @@ class Studio(unittest.TestCase):
             self.assertTrue(all(opts[x] for x in ("guides","live_shared","denoise","uniform")))
             self.assertEqual(bool(hook),control["transport"]["compositor"])
             self.assertEqual(script.name,"composite.py" if hook else "plain_output.py")
+            if hook:
+                # Mirror the exclusive static-mask path used by constant_mask.prepare.
+                dest=Path(opts["out"])
+                with (dest/"static-0.exr").open("xb") as f:
+                    f.write(str(opts["seed"]).encode())
+                (dest/"2.rgb").write_text(str(opts["seed"]))
             return post
         ctx.bg=bg
-        _,sha,times,means,latency=ctx.instanced(None,7,control)
+        first,sha,times,means,latency=ctx.instanced(None,7,control)
+        control["rows"][0]["seed"]=8
+        for trace in post["layer_traces"].values():
+            trace["seed"]=8
+        second=ctx.instanced(None,8,control)[0]
+        self.assertNotEqual(first.parent,second.parent)
+        for seed,path in [(7,first),(8,second)]:
+            self.assertEqual(path.read_text(),str(seed))
+            self.assertEqual(path.with_name("static-0.exr").read_bytes(),str(seed).encode())
+        control["rows"][0]["seed"]=7
+        for trace in post["layer_traces"].values():
+            trace["seed"]=7
         self.assertEqual(latency,99.9)
         self.assertEqual((sha,times,sorted(means)),("abc",[30,8,4],["edge","main"]))
         control["transport"]["compositor"]=False
