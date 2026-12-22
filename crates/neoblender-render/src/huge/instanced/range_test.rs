@@ -21,17 +21,23 @@ inline float maxc(float3 v){{return max(v.x,max(v.y,v.z));}}
 {}
 {}
 {}
+{}
 kernel void probe(constant LampData *l, device float4 *out, uint i [[thread_position_in_grid]]) {{
     // The centre is out of range at P1, but the near edge still emits.
     out[i]=float4(light_importance(l[i],float3(0,0,1),0u),
                   light_importance(l[i],float3(2,0,1),0u),
                   light_importance(l[i],float3(4,0,1),0u),
                   light_importance(l[i],float3(0,0,-1),0u));
+    out[i+3]=float4(draw_importance(l[i],float3(0,0,1),0u,true),
+                    draw_importance(l[i],float3(2,0,1),0u,false),
+                    draw_importance(l[i],float3(4,0,1),0u,true),
+                    draw_importance(l[i],float3(0,0,-1),0u,true));
 }}"#,
             function("inline float lamp_range("),
             function("inline float3 receiver_dir("),
             function("inline uint lamp_kind("),
-            function("inline float light_importance(")
+            function("inline float light_importance("),
+            function("inline float draw_importance(")
         );
         let d = system_default_device().unwrap();
         let lib = d
@@ -50,7 +56,7 @@ kernel void probe(constant LampData *l, device float4 *out, uint i [[thread_posi
             ]
         });
         let lamp = buf_with(&d, &lights).unwrap();
-        let out = buf_with(&d, &[[0f32; 4]; 3]).unwrap();
+        let out = buf_with(&d, &[[0f32; 4]; 6]).unwrap();
         let queue = d.newCommandQueue().unwrap();
         let cmd = queue.commandBuffer().unwrap();
         let enc = cmd.computeCommandEncoder().unwrap();
@@ -68,12 +74,19 @@ kernel void probe(constant LampData *l, device float4 *out, uint i [[thread_posi
         enc.endEncoding();
         let [start, end] = complete(&cmd).unwrap();
         eprintln!("range probe {:.3} ms", 1000. * (end - start));
-        let r = unsafe { std::slice::from_raw_parts(out.contents().as_ptr().cast::<[f32; 4]>(), 3) };
+        let r = unsafe { std::slice::from_raw_parts(out.contents().as_ptr().cast::<[f32; 4]>(), 6) };
         assert_eq!(r[0], r[2]);
         assert!((r[1][0] / r[0][0] - 0.5).abs() < 1e-5);
         assert!(r[1][1] > 0. && r[1][1] < r[0][1]);
         assert!(r[0][2] > 0. && r[1][2] == 0.);
         assert!(r.iter().all(|v| v[3] == 0.));
+        for (source, draw) in r[..3].iter().zip(&r[3..]) {
+            assert_eq!(draw[1], source[1]);
+            for i in [0, 2] {
+                assert_eq!(draw[i] == 0., source[i] == 0.);
+                assert!((draw[i].powi(2) - source[i]).abs() < 1e-6);
+            }
+        }
     });
 }
 

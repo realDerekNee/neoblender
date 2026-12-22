@@ -807,13 +807,20 @@ inline float rectangle_solid_angle(constant LampData &l,float3 d,float2 xi,threa
     return omega;
 }
 #endif
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u){
+inline float draw_importance(constant LampData &l,float3 p,uint receiver,bool temper){
+    // A cosine-weighted power estimate can give a glint less than one
+    // draw per pixel. Take its geometric mean with a uniform proposal on
+    // the same support, before normalizing the distribution.
+    float a=light_importance(l,p,receiver);
+    return temper?sqrt(max(a,0.f)):a;
+}
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u,bool temper=false){
     SampledLamp v={};
 #ifdef NB_FIXED_LAMP_COUNT
     count=NB_FIXED_LAMP_COUNT;
 #endif
     float total=0;
-    for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
+    for(uint i=0;i<count;i++) total+=draw_importance(b.lights[i],p,receiver,temper);
 #if NB_WORLD
     float world=surface?b.cam[11].w:0.f;
     total+=world;
@@ -849,7 +856,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
 #endif
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
-        float a=light_importance(l,p,receiver);
+        float a=draw_importance(l,p,receiver,temper);
         if(a<=0.f)continue;
         f-=a;
         if(f>0.f)continue;
@@ -2505,7 +2512,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #endif
             }
-            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn,info.depth.x);
+            bool temper=false;
+#if defined(NB_BECKMANN) && defined(NB_CLAMP_LAMPS)
+            // Here both MIS directions already use the project's non-tree
+            // PDF. Only change the proposal. clampWeight converts both
+            // radiance and the clip limit to the new draw probability.
+            if(camera && batch.lights>1u && cam[8].x>0.f){
+                for(uint j=0;j<cl.n;++j){
+                    auto l=cl.lobes[j];
+                    temper|=l.kind==K_METAL && l.eta==-2.f && l.alpha>0.f;
+                }
+            }
+#endif
+            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn,info.depth.x,temper);
         }
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
