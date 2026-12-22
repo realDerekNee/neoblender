@@ -84,9 +84,14 @@ def verify(out, ticket, row, inspect):
         check(env.get("NB_STILL_METALLIB") == ("0" if witness else "1")
               and all(env.get(k) == v for k,v in DEFAULTS.items()), "wrong native feature selection")
         doc = data(folder / "native.json")
-        check(doc["sampling"]=={k:row["cycles_sampling"][k] for k in
-                                ("use_adaptive_sampling","adaptive_threshold")},
+        import volume_camera
+        cap = data(out/"tickets"/ticket/"cycles.json")["sample_range"][1]
+        profile = dict(samples=cap, **{k:row["cycles_sampling"][k] for k in
+                       ("use_adaptive_sampling","adaptive_threshold","adaptive_min_samples","film_exposure")})
+        check(doc["sampling"]==profile and doc["hot"]["cap"]==cap and len(doc["camera"])==3,
               "native and Cycles camera requests differ")
+        for receipt in doc["camera"]:
+            volume_camera.verify(receipt, doc["result"]["w"], doc["result"]["h"], cap, sampling=profile)
         log = read(folder / "native.log")
         native_oidn(log)
         check(doc["route"] == route(log,witness)

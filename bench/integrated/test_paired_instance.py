@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from release_policy import CAMERA_CAP, NOISE_TARGET
+
 from paired_instance import CONTROLS, check_pair, run
 
 
@@ -69,50 +69,52 @@ class PairedFrameTests(unittest.TestCase):
 
     @patch.dict(os.environ, NB_INSTANCED_DETAIL="0")
     def test_uniform_requires_the_same_prefilter_mode_on_every_layer(self):
-        self.post["layer_samples"]["main"] = self.post["layer_traces"]["main"]["spp"] = CAMERA_CAP
+        self.control["transport"].update(use_adaptive_sampling=True, adaptive_threshold=.01)
+        self.post["layer_samples"]["main"] = self.post["layer_traces"]["main"]["spp"] = 32
         for t in self.post["layer_traces"].values():
             counts = [0] * (t["spp"] + 1)
-            counts[4] = counts[8] = 320 * 90
-            receipt = dict(min=4, max=8, mean=6, histogram=counts)
+            n = t["spp"]
+            counts[n] = 320 * 180
+            receipt = dict(min=n, max=n, mean=n, histogram=counts, cap=n, minimum=64, step=16, pilot=n, target=.01, exposure=1.)
             t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
                      sample_group=2, shared_filter=False, reconstructed_guides=True,
                      adaptive=dict(filter="inverse_cdf", detail="oidn",
-                     target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
-        self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
+                     target=.01, estimator="cycles_half", tile=1, pilot=n, frames=[receipt] * 3))
+        self.assertEqual(check_pair(self.control, self.post, 32, 7, True, True, True), (6, 7))
         candidate = copy.deepcopy(self.post)
         for t in candidate["layer_traces"].values():
             t["adaptive"]["detail"] = "measured_edges"
         with self.assertRaisesRegex(ValueError, "uniform adaptive"):
-            check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
+            check_pair(self.control, candidate, 32, 7, True, True, True)
         with patch.dict(os.environ, NB_INSTANCED_DETAIL="1"):
-            self.assertEqual(check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True), (6, 7))
+            self.assertEqual(check_pair(self.control, candidate, 32, 7, True, True, True), (6, 7))
             candidate["layer_traces"]["edge"]["adaptive"]["detail"] = "oidn"
             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
-                check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
+                check_pair(self.control, candidate, 32, 7, True, True, True)
         with patch.dict(os.environ, NB_INSTANCED_DETAIL="unknown"), self.assertRaisesRegex(ValueError, "detail policy"):
-            check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True)
+            check_pair(self.control, self.post, 32, 7, True, True, True)
         for attr, value in (("shared_filter", True), ("reconstructed_guides", False)):
             bad = copy.deepcopy(self.post)
             bad["layer_traces"]["edge"][attr] = value
             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
-                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+                check_pair(self.control, bad, 32, 7, True, True, True)
         for key in ("target", "pilot", "frames", "filter", "detail"):
             bad = copy.deepcopy(self.post)
             bad["layer_traces"]["edge"]["adaptive"].pop(key)
             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
-                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+                check_pair(self.control, bad, 32, 7, True, True, True)
         bad = copy.deepcopy(self.post)
-        bad["layer_traces"]["main"]["adaptive"]["frames"][2]["histogram"][4] -= 1
-        with self.assertRaisesRegex(ValueError, "incomplete adaptive"):
-            check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+        bad["layer_traces"]["main"]["adaptive"]["frames"][2]["histogram"][32] -= 1
+        with self.assertRaisesRegex(ValueError, "adaptive camera receipt"):
+            check_pair(self.control, bad, 32, 7, True, True, True)
         for field, wrong in (("guide_prefilter", "none"), ("guide_normal", "backward_z"), ("noisy_guides", True)):
             bad = copy.deepcopy(self.post)
             bad["layer_traces"]["edge"][field] = wrong
             with self.assertRaisesRegex(ValueError, "missing uniform"):
-                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+                check_pair(self.control, bad, 32, 7, True, True, True)
         self.post["layer_traces"]["edge"].pop("noisy_guides")
         with self.assertRaisesRegex(ValueError, "missing uniform"):
-            check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True)
+            check_pair(self.control, self.post, 32, 7, True, True, True)
 
     def test_check_plain_single_layer_and_control(self):
         self.control["transport"].update(compositor=False, layers=[["main", True, 0]])

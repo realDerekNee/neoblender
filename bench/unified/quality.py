@@ -148,7 +148,8 @@ def timed_evidence(out, name, job, row, identity):
         check(all(switches.get(k)==v for k,v in still_parity.DEFAULTS.items()),
               "wrong instance feature selection")
         post=data(folder/"post.json")
-        cap,guides=camera_plan(cy["transport"])
+        check(measured["spp"]==job["cycles"], "wrong instance timing cap")
+        cap,guides=camera_plan(dict(cy["transport"],samples=measured["spp"]))
         check_pair(cy,post,cap,row["seed"],True,guides,True)
         traces=post["layer_traces"].values() if cy["transport"]["compositor"] else [post["trace"]]
         still_parity.oidn((folder/"post.log").read_text(errors="replace"),

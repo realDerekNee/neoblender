@@ -29,10 +29,10 @@ class VolumeCamera(unittest.TestCase):
             receipt = {
                 "cap": cap,
                 "target": 0.13,
-                "pilot": 4,
-                "histogram": [0] * 4 + [64] + [0] * 12,
+                "pilot": 16, "minimum": 16, "step": 16, "estimator": "cycles_half", "exposure": 1.,
+                "histogram": [0] * 16 + [64],
             }
-            self.assertEqual(verify(receipt, 8, 8, cap), 4)
+            self.assertEqual(verify(receipt, 8, 8, cap), 16)
             for bad in (
                 {"cap": 8},
                 {"pilot": 2},

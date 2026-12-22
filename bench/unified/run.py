@@ -15,9 +15,8 @@ import sys
 import tempfile
 import time
 
-from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARGET, check, checksum,
+from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, check, checksum,
                   data, digest, read, samples, sequence, write, clean_env)
-from release_policy import MAX_CAMERA_CAP
 import audit
 import still_build
 import cycles_policy
@@ -198,8 +197,8 @@ def execute(options,plan,revision,assets,binaries):
     os.environ["NB_INSTANCED_DETAIL"]="0"
     machine=studio_info(options.blender)
     binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
-                 studio=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(base=CAMERA_CAP,target=NOISE_TARGET,
-                                                        ceiling=MAX_CAMERA_CAP,policy="relative_budget_v1"))
+                 studio=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(
+                     policy="cycles_half_v1", cap="timed", step=16))
     if (out/"run.json").exists():
         run=data(out/"run.json")
         check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")

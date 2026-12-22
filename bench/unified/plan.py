@@ -13,7 +13,7 @@ INTEGRATED = HERE.parent / "integrated"
 HUGE = HERE.parent / "huge"
 sys.path.insert(0, str(INTEGRATED))
 import detail_gate
-from release_policy import CAMERA_CAP, NOISE_TARGET, camera_plan, require_fresh_guides
+from release_policy import camera_plan, require_fresh_guides
 
 VERSION = "02f0899d78e3"
 FRESH = {"NB_STILL_EXACT_GUIDES": "0", "HB_STILL_EXACT_GUIDES": "0"}
@@ -75,8 +75,9 @@ def sequence():
               "per-scene camera override")
         check(len(set(r["seeds"])) == len(r["seeds"]) > 0 and not set(r["seeds"]) & {233, 9941, 587, 117},
               "duplicate or reference seed")
-    check(camera_plan(dict(res=[480, 480], layers=[["Combined", True, 0]])) == (CAMERA_CAP, True),
-          "missing shared guides")
+        profile = dict(res=[480,480], layers=[["Combined",True,0]], samples=r["cycles"],
+                       use_adaptive_sampling=True, adaptive_threshold=0.01)
+        check(camera_plan(profile) == (r["cycles"], True), "wrong shared cap or missing guides")
     return plan
 
 

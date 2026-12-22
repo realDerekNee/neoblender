@@ -102,29 +102,46 @@ def input_passes(tree):
     return channels
 
 
-# Relative standard error on sqrt of scene-linear intensity, measured before filtering.
+# Explicit paired requests always supply the timing cap. Keep a default
+# only for standalone uniform-camera jobs with no sampling controls.
 NOISE_TARGET = 0.17
 CAMERA_CAP = 48
-MAX_CAMERA_CAP = 144
 
 
 def camera_precision(controls):
-    """Convert the input camera request to a sqrt-radiance standard error.
-
-    On a relative film, use a three-sigma linear contrast budget. For small
-    errors, sqrt(L) has half the relative variation of L. Thus three standard
-    errors in linear light cost six in sqrt light. Keep the same pilot on
-    all films. Without a relative error request keep the fixed film plan.
-    """
+    """Return the Cycles layer-independent cap and UI threshold unchanged."""
+    from math import isfinite
     active = controls.get("use_adaptive_sampling", False)
-    if type(active) is not bool:
-        raise ValueError("invalid adaptive sampling switch")
-    if not active:
-        return CAMERA_CAP, NOISE_TARGET
-    threshold = controls.get("adaptive_threshold")
+    cap = controls.get("samples", None if active else CAMERA_CAP)
+    threshold = controls.get("adaptive_threshold") if active else NOISE_TARGET
+    minimum = controls.get("adaptive_min_samples", 0)
+    exposure = controls.get("film_exposure", 1.0)
+    if type(active) is not bool or type(cap) is not int or not 1 <= cap <= 8192:
+        raise ValueError("invalid adaptive switch or missing sample cap")
     if type(threshold) not in (float, int) or not 0 <= threshold <= 1:
-        raise ValueError("invalid relative camera error")
-    return MAX_CAMERA_CAP, min(NOISE_TARGET, max(NOISE_TARGET / 6, threshold / 2))
+        raise ValueError("invalid adaptive error")
+    if type(minimum) is not int or not 0 <= minimum <= 1 << 24:
+        raise ValueError("invalid adaptive minimum")
+    if type(exposure) not in (float, int) or not isfinite(exposure) or exposure < 0:
+        raise ValueError("invalid film exposure")
+    return cap, threshold
+
+
+def camera_env(controls, cap):
+    _, target = camera_precision(controls)
+    minimum = controls.get("adaptive_min_samples", 0) if controls.get("use_adaptive_sampling") else cap
+    return {"NB_INSTANCED_NOISE": target, "NB_CAMERA_MIN_SAMPLES": minimum,
+            "NB_CAMERA_EXPOSURE": controls.get("film_exposure", 1.0)}
+
+
+def camera_parameters(controls, cap):
+    """Independent receipt check, including layer overrides and automatic values."""
+    from math import ceil
+    env = camera_env(controls, cap)
+    target = env["NB_INSTANCED_NOISE"] or max(.001, 1 / cap)
+    minimum = max(4, env["NB_CAMERA_MIN_SAMPLES"] or ceil(16 / target**.3))
+    first = min(cap, (minimum + 17) // 16 * 16)
+    return target, minimum, first, env["NB_CAMERA_EXPOSURE"]
 
 
 def camera_plan(controls):
