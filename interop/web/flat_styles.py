@@ -14,6 +14,9 @@ Red Autumn Forest's flat trees came out as brown cloth, Gaku grey.
 - `Occlusion`: Ambient Occlusion nodes answer with what was measured without those shells, which Cycles' occlusion rays
   always hit: a centimetre off every wall, they put it all in the darkest corner (Gaku's white walls came out blue).
 """
+from bpy.types import NodeSocket
+
+DARK = ("ShaderNodeEmission", "ShaderNodeBsdfTransparent", "ShaderNodeHoldout")  # closures no lamp lights
 CULL = "nb_cull"  # the Transparent BSDF for_eevee adds: it is no transparency of the material's own
 
 
@@ -124,9 +127,16 @@ def sky_light(scene, folder):
     return lambda normals: np.maximum(mean + 2 * (normals @ lean), 0).astype(np.float32)
 
 
-def _measured(node):
-    """The BSDF a Shader to RGB node reads, else None."""
-    return node.inputs[0].links[0].from_node if node.inputs[0].links else None
+def _closures(node):
+    """The BSDFs, emissions, ... a Shader to RGB node reads, through the mixes in between."""
+    got, todo = [], [i.links[0].from_node for i in node.inputs[:1] if i.links]
+    while todo and len(got) < 64:
+        n = todo.pop()
+        if n.bl_idname in ("ShaderNodeMixShader", "ShaderNodeAddShader"):
+            todo += [i.links[0].from_node for i in n.inputs if i.type == "SHADER" and i.links]
+        else:
+            got.append(n)
+    return got
 
 
 class Unlit:
@@ -142,12 +152,12 @@ class Unlit:
                 continue
             made = []
             # The normal the material is lit with (a Normal node holds it still: an evenly lit meadow).
-            normal = None
-            for n in nt.nodes:
-                b = _measured(n) if n.bl_idname == "ShaderNodeShaderToRGB" else None
-                if b is not None and "Normal" in b.inputs and b.inputs["Normal"].links:
-                    normal = b.inputs["Normal"].links[0].from_socket
-                    break
+            read = [c for n in nt.nodes if n.bl_idname == "ShaderNodeShaderToRGB" for c in _closures(n)
+                    if c.bl_idname not in DARK]
+            normal = next((c.inputs["Normal"].links[0].from_socket for c in read
+                           if "Normal" in c.inputs and c.inputs["Normal"].links), None)
+            # Gaku's parasol reads a Translucent: the sun on its other side.
+            through = read and all(c.bl_idname == "ShaderNodeBsdfTranslucent" for c in read)
 
             def mirror(node, depth=0):
                 k = node.bl_idname if node is not None else ""
@@ -166,7 +176,7 @@ class Unlit:
                                     [i for i in mix.inputs if i.type == "SHADER"]):
                         nt.links.new(mirror(a.links[0].from_node if a.links else None, depth + 1), b)
                     return mix.outputs[0]
-                d = nt.nodes.new("ShaderNodeBsdfDiffuse")
+                d = nt.nodes.new("ShaderNodeBsdfTranslucent" if through else "ShaderNodeBsdfDiffuse")
                 made.append(d)
                 d.inputs["Color"].default_value = (value, value, value, 1)
                 if normal is not None:
@@ -186,7 +196,7 @@ class Unlit:
 
 class Lit:
     """Shader to RGB answers with `image` (the light on each texel, read through the atlas UVs) times the colour of the
-    Diffuse it reads."""
+    BSDF it reads, an emission with its own colour, and mixes of them mixed."""
 
     def __init__(self, mats, image, uv):
         self.saved, done = [], set()
@@ -196,23 +206,59 @@ class Lit:
                     continue
                 done.add(nt.as_pointer())
                 for n in [n for n in nt.nodes if n.bl_idname == "ShaderNodeShaderToRGB"]:
-                    made = [nt.nodes.new(k) for k in ("ShaderNodeUVMap", "ShaderNodeTexImage", "ShaderNodeMix")]
-                    u, tex, mul = made
+                    made = [nt.nodes.new(k) for k in ("ShaderNodeUVMap", "ShaderNodeTexImage")]
+                    u, tex = made
                     u.uv_map = uv
                     tex.image, tex.interpolation = image, "Closest"
                     nt.links.new(u.outputs[0], tex.inputs["Vector"])
-                    mul.data_type, mul.blend_type = "RGBA", "MULTIPLY"
-                    mul.inputs[0].default_value = 1.0
-                    nt.links.new(tex.outputs["Color"], mul.inputs[6])
-                    b = _measured(n)
-                    c = None if b is None else b.inputs.get("Color") or b.inputs.get("Base Color")
-                    if c is not None and c.links:
-                        nt.links.new(c.links[0].from_socket, mul.inputs[7])
-                    else:
-                        mul.inputs[7].default_value = tuple(c.default_value) if c is not None else (0.8, 0.8, 0.8, 1)
+
+                    def blend(kind, factor, a, b):
+                        """A Mix node's output; each of the three a socket or a value."""
+                        mix = nt.nodes.new("ShaderNodeMix")
+                        made.append(mix)
+                        mix.data_type, mix.blend_type = "RGBA", kind
+                        for i, x in ((0, factor), (6, a), (7, b)):
+                            if isinstance(x, NodeSocket):
+                                nt.links.new(x, mix.inputs[i])
+                            else:
+                                mix.inputs[i].default_value = x
+                        return mix.outputs[2]
+
+                    def held(i):
+                        if i.links:
+                            return i.links[0].from_socket
+                        return tuple(i.default_value) if i.type == "RGBA" else i.default_value
+
+                    def answer(node, depth=0):
+                        k = node.bl_idname if node is not None else ""
+                        if k in ("ShaderNodeMixShader", "ShaderNodeAddShader") and depth < 32:
+                            a, b = (answer(i.links[0].from_node if i.links else None, depth + 1)
+                                    for i in node.inputs if i.type == "SHADER")
+                            return blend("MIX", held(node.inputs[0]), a, b) if k == "ShaderNodeMixShader" else \
+                                blend("ADD", 1.0, a, b)
+                        if k == "ShaderNodeEmission":
+                            power = nt.nodes.new("ShaderNodeVectorMath")
+                            made.append(power)
+                            power.operation = "SCALE"
+                            for i, x in ((power.inputs[0], held(node.inputs["Color"])),
+                                         (power.inputs["Scale"], held(node.inputs["Strength"]))):
+                                if isinstance(x, NodeSocket):
+                                    nt.links.new(x, i)
+                                else:
+                                    i.default_value = x[:3] if isinstance(x, tuple) else x
+                            return power.outputs[0]
+                        if not k or k in DARK:
+                            return (0.0, 0.0, 0.0, 1.0)
+                        c = node.inputs.get("Color") or node.inputs.get("Base Color")
+                        return blend("MULTIPLY", 1.0, tex.outputs["Color"], held(c) if c else (0.8, 0.8, 0.8, 1))
+
+                    source = n.inputs[0].links[0].from_node if n.inputs[0].links else None
+                    got = answer(source)
+                    if not isinstance(got, NodeSocket):
+                        got = blend("MIX", 0.0, got, got)
                     targets = [l.to_socket for l in n.outputs["Color"].links]
                     for t in targets:
-                        nt.links.new(mul.outputs[2], t)
+                        nt.links.new(got, t)
                     self.saved.append((nt, n.outputs["Color"], targets, made))
 
     def restore(self):
