@@ -24,8 +24,10 @@ def make(out,rev):
     sums={}
     with zipfile.ZipFile(out,"x",compression=zipfile.ZIP_DEFLATED,compresslevel=6) as dest:
         with tarfile.open(fileobj=stream) as archive:
+            # Do not ship the superseded candidate runbook beside the final START.md.
+            final_guide = "bench/unified/START.md" in archive.getnames()
             for f in archive:
-                if f.isdir():
+                if f.isdir() or (final_guide and f.name == "bench/unified/README.md"):
                     continue
                 if not f.isfile() or f.name.endswith((".blend",".env",".raw",".albedo",".oidn",".f32")):
                     raise ValueError(f.name)
