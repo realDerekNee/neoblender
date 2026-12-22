@@ -1,0 +1,104 @@
+round,line,source,integrated,description,evidence
+22,lagging-speed,00d978d4,008e49de,Reserve adaptive samples for observed multi-interface transmission paths,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,949f4295,a41d6e9b,"Cover black split buffers, footprint dilation and classifier isolation on Metal",测试、测量或验收
+22,lagging-speed,5505d024,ac15feb5,Measure audited Cycles stills with a single render clock,测试、测量或验收
+22,lagging-speed,873a3506,39d418e5,Specialize the authored directional wavefront BSDF behind an opt-in,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,f318643d,b8d7085a,Retain camera-visible mesh emitters in the compact adaptive tail,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,48bd7efd,23002659,Support sparse film outputs and time resident frames through Blender completion,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,40e00cbe,70371a20,Evaluate AO and bevel queries against instanced Metal geometry,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,fef6e4ff,b68404ed,Trace directional world light and per-layer camera passes through the project compositor,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,9988d2b9,1992aa74,"Match project filters, layer sample policies and unavailable compositor passes",MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,2240cba6,57a82c15,Share live film buffers and normalize reconstruction while grouping surface paths,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,ea26c461,562a8963,Offer in-frame Metal OIDN with an independent raw pass and verify layered control metadata,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,cb298abe,a336b648,Allow verified lossless geometry packing between large view-layer captures,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,5ddf5f19,abea636a,Bind surface and interior programs to the same hit and integrate homogeneous extinction once,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,de602a6f,eff7be85,Keep the wavefront prefix scratch separate from all thirteen stage histograms,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,401fcc6a,d40f4e5a,Track generated coordinates through deformation for instanced node graphs,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,6bb779dd,85612567,Stratify environment directions with accelerated marginal and conditional solid-angle CDFs,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,6d3102ea,01159fc7,Sample weak single-lobe reflection continuations and carry the clamp scale across surface queues,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,4ddd1fa1,3bf99cd4,Accumulate camera AO by surface opacity and split emission before transparency sampling,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,51ef4738,4a45af4e,Supply camera albedo and normals to optional Metal OIDN without reusing compositor planes,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,94e80b71,ba02a1c0,Bound Metal guide work and retire each auxiliary tile before reuse,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,f4ec25d7,78b00ec5,Recognize the Metal GPU validation banner and still require API validation,测试、测量或验收
+22,lagging-speed,79a4157b,986e37c7,Specialize primary emitter coverage only for eligible Metal stills,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,b5673607,ba4638f6,Isolate bounded transmission lobes in a lazy Metal shading library,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,28c949de,68441b89,Test variance-aware recovery of glass detail after Metal OIDN,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,887ccdc2,0562d6ab,Share nearest blockers across compatible AO distances and check instanced pass equivalence,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,7049c2c5,27977107,"Require matching clocks, samples and denoise settings for every paired view layer",测试、测量或验收
+22,lagging-scenes,66709ca8,a9467797,Sample bilinear environment footprints and match their solid-angle density on BSDF misses,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,c530f27a,56c9aadf,Reject and requeue a complete benchmark ticket on competing compilers or renderers,测试、测量或验收
+22,lagging-scenes,f559df53,ccf34ac2,Apply a uniform live camera policy and denoise requested diffuse AO before composition,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,51bdc50c,df2e8bbd,Trace instanced bump differentials at the node width and specialize alpha and volume evaluation,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,0c02129a,1983e4e2,Use the saved camera and Cycles controls for paired comparisons of native product exports,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,b517a3d7,83ccc4e3,Run the uniform camera plan with noisy guides in one full quality Metal pass,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,c189b113,8ce0fa9c,Reject hand-picked camera budgets when validating a uniform timed pair,测试、测量或验收
+22,lagging-scenes,6f182930,fae111bd,Keep independent Cycles seeds on animated cameras and document uniform paired runs,测试、测量或验收
+22,lagging-speed,054c410f,177d091c,Exclude optional wavefront code and bindings from the generic Metal library,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,20bea509,baa3ef0b,Constrain opaque emitter work and validate compact queues on Metal,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,990e65b3,2b5ee80e,Reconstruct camera guides with the film and stratify direct environment samples,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,df64e10c,25e602a0,Identify texture evaluators missing from the instance compiler without default color substitution,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,362d9d26,68e94c6e,Specialize instanced light sampling for uniform lamp shapes and surface visibility,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,fc8f3541,8f77ea53,Borrow the diagnostic stage when building lazy Metal defines,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,9cecf4a9,20291893,Exercise emitter buffer reuse across two Metal frames,测试、测量或验收
+22,lagging-speed,2ae36d9c,be3fc8b8,Give both Metal compilers the unmodified generic tracer source,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,e07d71f8,27ccb71c,Reuse exact Metal still guide prefilters behind an opt-in,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,5eb53645,3a5c4710,Bound compact opaque stills to two film groups and cache adaptive pipelines,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,ab997185,6a694957,Restore supported glass edges without reintroducing missed-light holes,香水旧开发裁片 640×360 不与 1920×1080 混比
+22,lagging-scenes,e9c27808,dc18ec86,Use the view layer alpha cutoff and centered first camera sample for instanced depth,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,535ac6ec,d0df81c0,Gate uniform camera detail on signed RGB edge retention against the high-sample reference,测试、测量或验收
+22,lagging-speed,16a645e9,91e98ccb,Focus a bounded adaptive extension on uncertain glossy and transmitted paths,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,95907607,8d745457,Suppress coherent per-channel ringing on high-confidence glass paths,香水旧开发裁片 640×360 不与 1920×1080 混比
+22,lagging-speed,52e51b2a,07b7692a,Specialize ordinary opaque wavefronts with a proven three-lobe bound,音箱开发参考为 R15 5.3，不能当作 5.2 参考翻转
+22,lagging-speed,ef547c17,fff5357b,Prune impossible BSDF branches from proven opaque still pipelines,音箱开发参考为 R15 5.3，不能当作 5.2 参考翻转
+22,lagging-speed,41482172,44920d85,Verify independent fog bits in both wavefront cache layouts,测试、测量或验收
+22,lagging-speed,60e25e5a,081e0765,Skip exact-guide snapshots while still seeds change,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,c5b07611,c046f29f,Recover coherent glass residuals on the current still film,香水旧开发裁片 640×360 不与 1920×1080 混比
+22,lagging-speed,2db9423f,eb8a8b28,Exclude edit-only guide reuse from integrated still comparisons,测试、测量或验收
+22,lagging-speed,6d228541,a54d0fe0,Short-circuit opaque back-side and single diffuse evaluation behind a separate switch,等价／性能路径，配对存图无像素变化
+22,camera integration,,120fbf53,Use the shared tile allocator on native wavefront films and verify actual frame selection,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,542a634c,d3858f33,"R22 542a634c · Adopt scene-profile diffusion, lighting and camera policy alongside transparent transport",MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-scenes,680190ef,2cd8b769,R22 680190ef · Normalize the shared adaptive camera for sparse illumination,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+22,lagging-speed,474fad05,5fd6dc8d,"R22 474fad05 · Keep the speed line R5 embedded Metal libraries optional, off in the paired build",等价／性能路径，配对存图无像素变化
+22,lagging-speed,eab347bd,61552794,R22 eab347bd · Key optional embedded variants by exact preamble including the separate diffuse switch,等价／性能路径，配对存图无像素变化
+22,lagging-speed,387c0a95,edf881b6,R22 Keep 387c0a95 nested coplanar face partition opt-in,默认关。A/D 组合八框可复核，R15 原参考已是 5.3
+22,lagging-speed,4b78df0e,7e02b310,R22 Respect the 4b78df0e opaque bump visibility option without changing other branches,默认关。A/D 组合八框可复核，R15 原参考已是 5.3
+22,lagging-speed,5d73be8d,d1708a47,R22 Include optional 5d73be8d and 5fe33e61 current-frame chroma recovery,默认关。A/D 组合八框可复核，R15 原参考已是 5.3
+22,lagging-scenes,bd8a560b,90b2456c,R22 Isolate bd8a560b measured detail behind its unchanged global opt-in,MacBook 开发来源，缺同规格逐笔前后像素，不能认定反向
+23,MacBook / integration,6d228541,d8d7a08a,R23 Enable simple diffuse for proven packed stills and retain an explicit off switch,等价或交付开关，按原哈希核对
+23,MacBook / integration,474fad05,154fc8c4,R23 Build native still metallibs by default and bind Studio builds to the local chip and compiler,等价或交付开关，按原哈希核对
+23,MacBook / integration,7da8e43b,f91b3470,R23 Integrate 7da8e43b T camera allocations and receipts on the 141cb153 baseline,MacBook 诊断带入，缺可归于单笔的成对像素
+23,MacBook / integration,,959af9d3,R23 Match Cycles camera normal Z and require fresh Accurate Metal OIDN guides for every paired film,MacBook 诊断带入，缺可归于单笔的成对像素
+23,MacBook / integration,,bbd3819a,R23 Time adaptive Cycles with Accurate OIDN and apply T to the same measured camera request,MacBook 诊断带入，缺可归于单笔的成对像素
+23,MacBook / integration,,236b2d82,R23 Rotate native wavefront and specular guides once before OIDN and verify every frame,MacBook 诊断带入，缺可归于单笔的成对像素
+25,denoise-parity 1,40c8ba2b,0941a1bb,Deliver the guided OIDN result without mixing path noise back into Combined,R24→25 五景同构建 5.3 归档可做整批替代复核，不能归于单笔
+25,denoise-parity 1,840d58a5,ecc83587,Leave headroom for camera bands crossing into dense geometry,R24→25 五景同构建 5.3 归档可做整批替代复核，不能归于单笔
+25,denoise-parity 1,68619427,980c8d75,Use Cycles half-buffer checks for instanced and native camera films,R24→25 五景同构建 5.3 归档可做整批替代复核，不能归于单笔
+25,denoise-parity 1,fde586b6,642989a8,Bind both camera paths and their receipts to the timed Cycles request,R24→25 五景同构建 5.3 归档可做整批替代复核，不能归于单笔
+26,denoise-parity 2,78320df1,460ca6c2,R26 Check the first unsupported sample count above the 8192 precompile limit,仅测试
+26,denoise-parity 2,9895d63d,1555f87e,R26 Sample rectangular non-tree lights in solid angle on both MIS paths,缺成对旧像素，方差比不能换参考重算
+26,denoise-parity 2,98f16a1b,1e78de1a,R26 Sample emissive triangles alongside analytic lights with reciprocal MIS,缺成对旧像素，方差比不能换参考重算
+26,denoise-parity 2,f936b63a,38996716,R26 Match the competing PDF to the actual draw for unclamped direct lighting,缺成对旧像素，方差比不能换参考重算
+26,denoise-parity 2,80c07457,1ad052ef,R26 Account for finite area-light range when choosing a source,缺成对旧像素，方差比不能换参考重算
+26,denoise-parity 2,65c30cb7,13991a75,R26 Keep opaque coincident contacts visible to secondary rays,音箱 6 种子两版参考下均改善
+26,denoise-parity 2,993a1414,bb9edc39,R26 Carry denoising feature weights through specular and transparent surfaces,缺成对旧像素，方差比不能换参考重算
+26,denoise-parity 3,1f0d3255,dfbb0540,R26 Resolve coincident opaque departures against the actual overlap,音箱 6 种子整图和阴影 RMSE 方向反转
+26,denoise-parity 3,5fd5d86b,a5114b2f,R26 Keep non-shadowing mesh emitters in the direct distribution,原片均值可重算。缺同版逐像素帧对
+26,denoise-parity 3,0e6797a5,fc87d11c,R26 Clamp each analytic light hit before summing radiance,原片均值可重算。缺同版逐像素帧对
+26,denoise-parity 3,1f200766,8761adc9,R26 Use incident GGX attenuation once for directional Principled layers,原片均值可重算。缺同版逐像素帧对
+26,denoise-parity 3,73b91e37,0823fe1a,R26 Share the adjusted Principled IOR with the legacy random walk,Monster 整图原片均值方向反转，局部未知
+26,denoise-parity 4,7c449c2f,4d48d88c,R26 Preserve Beckmann Glossy through the instanced material pipeline,双种子统计，原片均值可重算。未使用高样本图
+26,denoise-parity 4,e3e82ac8,f789ef39,R26 Choose transparent continuations by actual closure weights,双种子统计，原片均值可重算。未使用高样本图
+26,denoise-parity 4,b36b75c1,f3f3f783,R26 Keep constant Glossy tint in the delta reflection limit,双种子统计，原片均值可重算。未使用高样本图
+26,denoise-parity 4,755a3c06,e1618e2f,R26 Carry the smooth frame into instanced diffuse bump shadowing,双种子统计，原片均值可重算。未使用高样本图
+26,denoise-parity 4,d4c04d6b,7c81684e,R26 Respect disabled background sampling for linked worlds,双种子统计，原片均值可重算。未使用高样本图
+26,denoise-parity 4,25b3e550,8394dbfb,R26 Record upstream overlay formatting already present in dfbb0540,仅格式，空移植
+26,denoise-parity 4,463cc543,00b6c1e2,R26 Use the progressive camera draw for transparent layers without volumes,双种子统计，原片均值可重算。未使用高样本图
+26,denoise-parity 4,110d6dfe,14f5ea9f,R26 Retain the camera far plane after straight transparent crossings,双种子统计，原片均值可重算。未使用高样本图
+27,denoise-parity 5,e6de64b8,8a3a97f6,R27 Generate the default Mikk tangent on instanced meshes without UVs,仅四轮末、五轮末原片均值。无逐笔像素
+27,denoise-parity 5,bb2d649f,853e4ae3,R27 Keep displacement shadowing separate from tangent-space closure normals,仅四轮末、五轮末原片均值。无逐笔像素
+27,denoise-parity 5,b5e09341,3e413437,R27 Temper the lamp proposal for directly clamped Beckmann reflections,仅四轮末、五轮末原片均值。无逐笔像素
+27,denoise-parity 5,32f7c16c,757fc7d9,R27 Centre the first adaptive camera sample independently of the depth pass,仅四轮末、五轮末原片均值。无逐笔像素
+27,denoise-parity 5,d929c43d,5ece95ac,R27 Preserve closure agreement in first-hit denoising normals,仅四轮末、五轮末原片均值。无逐笔像素
+27,denoise-parity 5,4f2dda9a,748b128a,R27 Exclude delta reflection colour from mixed first-hit diffuse guides,仅四轮末、五轮末原片均值。无逐笔像素
+27,denoise-parity 6,8670e93a,9b9c7153,R27 Respect authored mesh texture space for generated coordinates,仅双笔组合均值可核，不能拆分
+27,denoise-parity 6,2cc6fd14,0cc1268d,R27 Directly sample point-evaluable transparent mesh emitters,仅双笔组合均值可核，不能拆分
