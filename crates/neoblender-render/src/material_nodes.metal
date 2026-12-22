@@ -1417,11 +1417,6 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
         node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, saturate(NODE_F(25)), cb, 0.f, 0.f, -1.f);
 #ifdef NB_INSTANCED
         if (medium.x > 0.f && !thin && cl.n > slot) {
-#ifdef NB_LEGACY_WALK
-            // The legacy walk uses the same effective IOR as the
-            // Principled specular layer, after its level adjustment.
-            if (medium.x == 1.f) ior = eta;
-#endif
             scatter_lobe = slot;
             scatter = volume;
             profile = medium;
