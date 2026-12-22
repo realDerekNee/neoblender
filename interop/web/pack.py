@@ -19,8 +19,10 @@ def pack_glb(name_in, name_out):
     # which a separately loaded lightmap would miss); keep node names (the viewer matches animated objects
     # by name), materials and extras; animation keys as exported (-af 0: no resampling, which moved fast
     # rotations off their frames). Textures stay WebP as Blender wrote them.
+    # -kv: a plain-colour material uses no UVs in the glTF, and gltfpack dropped them with the only way to the
+    # lightmap (Cozy Kitchen: 1,179 of 2,134 parts, its walls and floor among them, had no light).
     subprocess.run([gltfpack, "-i", os.path.join(src, name_in), "-o", os.path.join(dest, name_out),
-                    "-cc", "-kn", "-km", "-ke", "-vp", "16", "-vtf", "-vn", "10", "-af", "0"], check=True,
+                    "-cc", "-kn", "-km", "-ke", "-kv", "-vp", "16", "-vtf", "-vn", "10", "-af", "0"], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
