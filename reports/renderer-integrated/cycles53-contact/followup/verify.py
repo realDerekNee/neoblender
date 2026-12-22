@@ -88,6 +88,28 @@ def tests():
     rerun = load('restored-host')
     assert {t['name'] for t in ledger if t['run'] != 'host'} == set(rerun['not_rerun'])
     assert sum(t['passed'] for t in rerun['groups']) == rerun['offline_passed'] == 473
+    kept = load('retained-host')
+    assert kept['binary'] == load('../host-tests')[-1]['binary_sha256']
+    assert kept['not_rerun'] == rerun['not_rerun']
+    assert kept['offline_passed'] == rerun['offline_passed']
+    assert [(g['group'], g['test_set'], g['passed']) for g in kept['groups']] == [
+        (g['group'], g['test_set'], g['passed']) for g in rerun['groups']]
+    assert {t['name']:t['passed'] for t in kept['supplemental']} == {
+        'neoblender_dsl':19, 'neoblender_ir':18, 'contact':2}
+
+
+def decomposition():
+    data = rows('monster-channels')
+    a, b = [r for r in data if r['channel'] == 'RGB']
+    assert a['side'] == 'before' and b['side'] == 'after'
+    for r in data:
+        assert isclose(float(r['mse']), float(r['two_seed_variance']) + float(r['cross_error']),
+                       rel_tol=1e-12, abs_tol=1e-15)
+    ratio = float(b['two_seed_variance']) / float(a['two_seed_variance'])
+    assert round((ratio - 1) * 100, 2) == 8.96
+    assert round((sqrt(ratio) - 1) * 100, 2) == 4.38
+    assert float(b['cross_error']) < float(a['cross_error'])
+
 
 
 if __name__ == '__main__':
@@ -96,4 +118,5 @@ if __name__ == '__main__':
     tests()
     speaker()
     skin()
-    print('OK: test ledger, command limits, 96 paired speaker regions, 4 raw skin windows')
+    decomposition()
+    print('OK: test ledger, retained IOR, variance decomposition, command limits, 96 paired speaker regions, 4 raw skin windows')

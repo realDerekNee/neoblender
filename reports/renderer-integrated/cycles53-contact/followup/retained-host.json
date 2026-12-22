@@ -1,0 +1,187 @@
+{
+  "kernel": "065e245ce039041d5389e52fc29569995225ac20ee468dcceb910c3bf1595f17",
+  "binary": "878436f9f0738436edcb45bb6d6d87764adb5cfbe1c7e50f9d41d8854628b4c0",
+  "offline_passed": 473,
+  "not_rerun": [
+    "bvh4::tests::core_simd_paired",
+    "haze::tests::fog_optical_depth_closed_form",
+    "haze::tests::haze_fades_far_surfaces_toward_the_horizon",
+    "haze::tests::haze_field_on_a_scene",
+    "haze::tests::sky_world_follows_the_sun_light",
+    "haze::tests::still_render_applies_haze_before_tone_mapping",
+    "haze::tests::sun_disc_is_for_camera_rays_only",
+    "huge::instanced::beckmann_test::beckmann_density_and_draw_agree",
+    "huge::instanced::path_features_test::feature_throughput_matches_mixed_glass_and_transparency",
+    "huge::instanced::range_test::range_proposal_retains_visible_edges_and_ignores_nonmonotone_profiles",
+    "huge::instanced::range_test::successive_area_hits_clamp_their_own_contributions",
+    "huge::instanced::rectangle_test::rectangular_light_inverts_solid_angle_and_agrees_with_hit_pdf",
+    "huge::tests::flat_furnace_and_point_power",
+    "huge::tests::real_instances_and_render_reset",
+    "lightmix::tests::core_furnace_energy",
+    "lightmix::tests::core_metal_bands_odd_frame",
+    "lightmix::tests::core_metal_checkpoint",
+    "lightmix::tests::core_metal_groups_conserve_and_refit",
+    "lightmix::tests::core_metal_quality_guide_reuse",
+    "lightmix::tests::core_metal_replay",
+    "lightmix::tests::core_metal_replay_adaptive_glass",
+    "lightmix::tests::core_metal_scale_invariance",
+    "lightmix::tests::core_metal_sparse_fused",
+    "lightmix::tests::strict_trace_refuses_cpu",
+    "metal_nn::tests::denoises_synthetic_image",
+    "metal_nn::tests::separate_animation_queue_waits_for_producer_event",
+    "metal_nn::tests::thin_reflections_need_direction_and_noisy_paths",
+    "metal_post::tests::gpu_matches_cpu_animation_postprocess",
+    "metal_pt::caustics::tests::core_metal_caustic_mask_density",
+    "metal_pt::core_metal_bounded_guide_drains_and_never_replays",
+    "metal_pt::core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples",
+    "metal_pt::core_metal_budget_masks",
+    "metal_pt::core_metal_cached_adaptive_pipelines_keep_masks_private",
+    "metal_pt::core_metal_caustic_mask",
+    "metal_pt::core_metal_diffuse_receivers",
+    "metal_pt::core_metal_emitter_pipelines_do_not_leak_across_stills",
+    "metal_pt::core_metal_focus_guards",
+    "metal_pt::core_metal_focus_liquid_neighbors",
+    "metal_pt::core_metal_glass_margins_require_a_span_and_dark_neighbours",
+    "metal_pt::core_metal_plane_filter",
+    "metal_pt::core_metal_plane_filter_gradients",
+    "metal_pt::core_metal_plane_proximity",
+    "metal_pt::core_metal_refinement_never_reactivates_a_stopped_pixel",
+    "metal_pt::core_metal_reflected_detail_mask",
+    "metal_pt::core_metal_specular_budget_obeys_material_noise_and_pixel_identity",
+    "metal_pt::core_metal_stable_glass_requires_uniform_guides_and_both_error_checks",
+    "metal_pt::core_metal_surround_requires_consistent_illumination",
+    "metal_pt::flight_test::concave_intervals_match_cpu",
+    "metal_pt::flight_test::guided_slab_conserves_rgb",
+    "metal_pt::flight_test::sharp_glass_does_not_enable_volume_history",
+    "metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours",
+    "metal_pt::shutter_tests::fixed_shutter_specializes_only_proven_features",
+    "metal_pt::shutter_tests::gpu_matches_cpu_shutter_bounds_retries_and_preserves_uneven_budgets",
+    "metal_pt::shutter_tests::gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete",
+    "metal_pt::shutter_tests::gpu_matches_cpu_shutter_keeps_indexed_refits_in_scene_order",
+    "metal_pt::shutter_tests::gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes",
+    "metal_pt::volume_camera::camera_mask_matches_half_buffer_error_and_separable_dilation",
+    "oidn::exact_still_metal_prefilters_match_fresh_filters_after_edits",
+    "pathtracer::infinity_test::emitter_in_fog_respects_transport_preset",
+    "pathtracer::prepared::tests::prepared_textures_survive_eviction_and_clip_only_primary_rays",
+    "pathtracer::replay_test::volume_window_series",
+    "pathtracer::volume_probe::volume_probe",
+    "tests::core_animation_audit",
+    "tests::gpu_matches_cpu",
+    "tests::gpu_matches_cpu_adaptive",
+    "tests::gpu_matches_cpu_batched_animation",
+    "tests::gpu_matches_cpu_guarded_glass_animation",
+    "tests::gpu_matches_cpu_image_maps",
+    "tests::gpu_matches_cpu_in_a_window",
+    "tests::gpu_matches_cpu_switching_slots_preserves_history",
+    "tests::opaque_calibration_requires_motion_and_stable_topology",
+    "tests::refractor_must_move_between_both_geometry_slots",
+    "tests::region_margin_makes_the_denoised_region_exact",
+    "tests::region_render_over_the_last_render",
+    "tests::region_render_with_a_look_matches_the_frame",
+    "tests::test_blueprint_svg",
+    "tests::test_filmstrip_3x3_with_motion_trails",
+    "tests::test_pathtracer_and_denoiser",
+    "tests::test_png_encoding_and_drawing",
+    "tests::test_procedural_and_environments",
+    "tests::test_studio_quad_speed_and_output",
+    "tests::test_video_mp4_and_gif",
+    "video::tests::fixed_samples_are_independent_of_display_stabilization",
+    "video::tests::lookahead_is_bounded_only_for_pathtraced_movies",
+    "video::tests::only_filters_requiring_linear_guides_leave_the_fast_animation_queue",
+    "video::tests::repeating_a_frame_requires_identical_geometry_and_camera",
+    "video::tests::still_sequence_writes_the_displayed_bytes_once"
+  ],
+  "groups": [
+    {
+      "group": "core",
+      "passed": 132,
+      "sha256": "a5fec13cad53a0afb6eb1f8e13200e4ad866ad9def77a6ef7b819733ba73ef87",
+      "test_set": "a99f2098da2e31463c14ea15f3a9b5a14bc6de9ab5532db72338c8afc686ee70"
+    },
+    {
+      "group": "directional",
+      "passed": 1,
+      "sha256": "7a3fe5f81975ad2521432dfe54627813a5656ebb37309a61d03864ed169101c8",
+      "test_set": "ac7983c57e923fffafad7c97989b877110f2a6e1c123754bf6e197d1d6fa46df"
+    },
+    {
+      "group": "forward",
+      "passed": 1,
+      "sha256": "9462ac4194b018e1af2bb7de4326cbdb1e046c69a809ebbc3dfc071f1ebd1175",
+      "test_set": "0d71e6a4d5367eb3b306b851c08049a4b841767c3d0fd60a0369c1064f964034"
+    },
+    {
+      "group": "furnace",
+      "passed": 9,
+      "sha256": "9758757e1b388cceed5e3aa3519d4b5f1bb4c5c8b43327218b604cc596a9b014",
+      "test_set": "d70c5acaf5074195ac3313184dcad75654a38902d6791333fc347c70ecc05aa2"
+    },
+    {
+      "group": "host",
+      "passed": 187,
+      "sha256": "1f7c6d7b888c68f53d246f89f897297d4f1529e9d6cc97b81cd208c95c5d21ff",
+      "test_set": "1806546a97bf4763126910f2d84587d0b2849797453ef0ca9d29e3d4ee07e774"
+    },
+    {
+      "group": "host2",
+      "passed": 137,
+      "sha256": "c77e6ed98e0442dd0c17e12248de89231434076ee30ba4b6a05786ba54749be2",
+      "test_set": "a97f835076985d2b3631a8f91bad0e8ebd2a342dfe16d4fee20c727ba54e9ba1"
+    },
+    {
+      "group": "infinite",
+      "passed": 1,
+      "sha256": "17671a7db0383a09988b139a974618341c3ec81843adc36ef7fdf85b5456cb01",
+      "test_set": "bf771c9bb0a15112b90b85af9beb1a5a38dedacbd6fce818c3ca28683fda4f4c"
+    },
+    {
+      "group": "replay",
+      "passed": 1,
+      "sha256": "ea93395159c06fbdf4b1f0ff3999beef8ca051bab78031eafa61682e61487270",
+      "test_set": "bf04177eb0c7e011ec1ac7b93eb222fc62b64bcce2e78082f344049cec2a4a03"
+    },
+    {
+      "group": "split",
+      "passed": 1,
+      "sha256": "528456ddc8b907224ea368ffa908d31f425d86f956556e09d6abab5e0c39fc38",
+      "test_set": "e3b906abbab229d9963285d78a116d08c5df4fb1695912bfa6866062369b9f9b"
+    },
+    {
+      "group": "srgb",
+      "passed": 1,
+      "sha256": "f50ca945db596fbe4f17262ad96f50380199929cde51dc291c284ebc96275e51",
+      "test_set": "fea61270ad23a8d4b27e8930f022b02eb7b133b1d9314da6c1c98dc8ee3bba22"
+    },
+    {
+      "group": "terminal",
+      "passed": 1,
+      "sha256": "3a7420db09a039a9df8892b2f3a98fc22b5c59ceea333349aa51be841440d6aa",
+      "test_set": "2b01dfa8e51c820098a5b2f62e4b65e513b3d149e4f937c3bfe7d7d11a379e30"
+    },
+    {
+      "group": "texture",
+      "passed": 1,
+      "sha256": "e8121f010b0ac301e2d0fe6ef1ae1654e13dff7acb4e0f9c5f2bdc50411da3dc",
+      "test_set": "cf518e2e4a49952186da8ebdbf6bcf3b15fdcd9b8fb5ba29b67000b4e62ea8ef"
+    }
+  ],
+  "revision": "ba3cbd03442bca51441f1f607751f0399841bb52",
+  "instanced": "1f9975b0cbe5c42b08e80c3e7b2f49a4d0de2c65d9d1ff380e3baa5e0ed9218c",
+  "supplemental": [
+    {
+      "name": "neoblender_dsl",
+      "passed": 19,
+      "log_sha256": "6e1349e76bf68131759248164577ae8762578885b4c73a0d9be8dfe76c3e41a9"
+    },
+    {
+      "name": "neoblender_ir",
+      "passed": 18,
+      "log_sha256": "cc91b1a5aa8a9f637954efa13c74ac861f6b29506f845831fe594ed3eecc23a6"
+    },
+    {
+      "name": "contact",
+      "passed": 2,
+      "log_sha256": "9e270b7cef2b344b6b7d18c385a9cb0b8750ceeb2af0da2bec02271a936fc32f"
+    }
+  ]
+}
