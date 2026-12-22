@@ -36,7 +36,7 @@ from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
-from density import claimed_twice, face_weights, grid, shorten, uv_islands  # noqa: E402
+from density import claimed_twice, face_weights, grid, shorten, split_pages, uv_islands  # noqa: E402
 from facing import behind, patches, viewpoints  # noqa: E402
 
 import numpy as np
@@ -242,6 +242,21 @@ if keep:
     bpy.ops.object.convert(target="MESH", keep_original=False)
 meshes = [o for o in sc.objects if o.type == "MESH" and renders(o)]
 meshes = [o for o in meshes if o.data.polygons]
+# A part without a material is a matte light grey in Cycles. In the file it had no light either: a wall and six posts of
+# the Barcelona Pavilion were a flat grey.
+bare = [o for o in meshes if not o.material_slots or any(sl.material is None for sl in o.material_slots)]
+if bare:
+    plain = bpy.data.materials.new("nb_plain")
+    plain.use_nodes = True
+    for name, v in (("Base Color", (0.8, 0.8, 0.8, 1)), ("Roughness", 1.0), ("Specular IOR Level", 0.0)):
+        plain.node_tree.nodes["Principled BSDF"].inputs[name].default_value = v
+    for o in bare:
+        if not o.material_slots:
+            o.data.materials.append(plain)
+        for sl in o.material_slots:
+            if sl.material is None:
+                sl.material = plain
+    note(f"{len(bare)} parts without a material get Cycles' grey: " + ", ".join(o.name for o in bare[:8]))
 # Reflection cards: invisible to the camera, seen only in reflections. They stay out of the file and show
 # up through the reflection probe instead.
 cards = [o for o in meshes if not o.visible_camera]
@@ -1027,14 +1042,12 @@ if needs_atlas:
             me.uv_layers.new(name="nb_atlas")
         me.uv_layers["nb_atlas"].active = True
         me.uv_layers[main].active_render = True
-    # Pages: largest surfaces first, each to the page with the least area so far.
     n_pages = min(PAGES, len(needs_atlas))
     pages = [[] for _ in range(n_pages)]
-    load = [0.0] * n_pages
-    for o in sorted(needs_atlas, key=world_area, reverse=True):
-        k = load.index(min(load))
-        pages[k].append(o)
-        load[k] += world_area(o)
+    asked = [world_area(o) for o in needs_atlas]
+    page = split_pages(asked, n_pages)
+    for i in np.argsort(-np.asarray(asked), kind="stable"):
+        pages[page[i]].append(needs_atlas[i])
     for k, objs in enumerate(pages):
         pack_atlas(objs)
         if n_pages > 1:
