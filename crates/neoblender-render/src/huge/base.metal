@@ -916,6 +916,14 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
+#if NB_PATH_FEATURES
+            bool glossy=(l.kind>=K_SPEC && l.kind<=K_GLASS) || l.kind==K_THIN;
+            // A delta closure has zero diffuse feature weight. Its colour
+            // belongs only to the deferred path, even on a mixed first hit.
+            bool singular=glossy && guide_alpha==0.f;
+#else
+            constexpr bool singular=false;
+#endif
             // guide_alpha is GGX alpha, i.e. perceptual roughness squared.
             // Follow only near-delta chains; rough metal surfaces must contribute
             // their albedo and normal instead of noisy reflected scenery.
@@ -924,14 +932,13 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
 #if !NB_PATH_FEATURES
                 aov.nonspec_w += l.sw;
 #endif
-            } else {
+            } else if (!singular) {
                 aov.spec_alb += albedo;
             }
             aov.nsum += l.n * l.sw;
 #if NB_PATH_FEATURES
             // Feature weights use closure albedo, not the sampling
             // probabilities modified by the integrator.
-            bool glossy=(l.kind>=K_SPEC && l.kind<=K_GLASS) || l.kind==K_THIN;
             float alpha=glossy?guide_alpha:1.f;
             if(glossy && l.axis.w>0.f)alpha=sqrt(max(0.f,alpha*l.axis.w));
             feature_lobe(aov,albedo,l.n,alpha);
