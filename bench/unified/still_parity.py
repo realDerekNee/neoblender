@@ -183,6 +183,12 @@ def verify(out, ticket, row, inspect, sigma_sha):
     check(native["linear"] == row["sha256"][0] and native["route"] == row["still_route"]
           and row["neo_frames"] == [native["result"]["first_ms"],*native["hot"]["ms"]],
           "unbound native timing or image")
+    if row.get("timing_only"):
+        check(sigma_sha is None and row["stable_camera"] is stable(native)
+              and row["max_command_ms"]==native["max_command_ms"]
+              and not (out/"tickets"/(ticket+"-source")).exists(),
+              "invalid timing-only evidence")
+        return
     if native["route"]["loaded"]:
         inspect(out, ticket+"-source")
         source, replay = evidence(ticket+"-source", True)

@@ -229,6 +229,8 @@ class Studio(unittest.TestCase):
         z=plan.data(self.tmp/"SCORES.json")
         self.assertEqual(len(z["scenes"]),18)
         self.assertFalse(z["all_won"])
+        self.assertIn("画质按 19 帧抽样验收",(self.tmp/"SCORES.md").read_text())
+        self.assertEqual(z["film_scope"],"画质按 19 帧抽样验收")
         self.assertTrue(all("geomean" not in r for r in z["groups"].values()))
 
     def test_layered_and_plain_arms_use_uniform_receipts(self):
@@ -360,12 +362,54 @@ class Studio(unittest.TestCase):
     def test_phone_request_and_replay(self):
         self.synthetic_replay("exact",256)
 
+
+    def test_film_quality_is_sampled_but_every_pair_is_timed(self):
+        self.synthetic_replay("film",96)
+
+    def verify_complete_timeline(self,job,value,report,runid):
+        sampled=list(range(0,181,10))
+        self.assertEqual((value["pairs"],value["timed_frames"],value["quality_pairs"]),(181,181,19))
+        self.assertEqual(value["quality_frames"],sampled)
+        self.assertEqual(value["passed_pairs"],19)
+        self.assertEqual(value["source_verdicts"],{"exact":19})
+        self.assertEqual(value["neo_hot"],sum(range(5,186)))
+        self.assertEqual(value["cycles_hot"],2*value["neo_hot"])
+        self.assertEqual(value["ratio"],2)
+        self.assertEqual(report["quality_scope"],"画质按 19 帧抽样验收")
+        self.assertFalse(report["external_release"])
+        plan_with_fixture=dict(self.suite,development=[job if j["id"]=="film" else j
+                                                      for j in self.suite["development"]])
+        run.publish(self.tmp,plan_with_fixture,runid)
+        printed=next(s for s in (self.tmp/"SCORES.md").read_text().splitlines() if s.startswith("|film|"))
+        self.assertIn("|19/19|",printed)
+        self.assertIn("画质按 19 帧抽样验收",printed)
+        folder=self.tmp/job["id"]
+        for i in range(181):
+            path=folder/f"{i:03}"
+            row=plan.data(path/"seed-0.json")
+            self.assertEqual(row["timing_only"],i not in sampled)
+            self.assertEqual((path/"reference.json").exists(),i in sampled)
+            self.assertEqual((path/"detail-0.png").exists(),i in sampled)
+            self.assertEqual((self.tmp/f"tickets/film-{i:03}-pair0-source").is_dir(),i in sampled)
+            if i in sampled:
+                self.assertEqual(row["temporal"]["previous_sample"],i-10 if i else None)
+                self.assertEqual(row["temporal"]["interval_frames"],10 if i else None)
+            else:
+                self.assertNotIn("passed",row)
+        # A frame missing from the 162 timing-only receipts must still fail the entire film.
+        (self.tmp/"tickets/film-001-pair0/lease.json").unlink()
+        with self.assertRaises(FileNotFoundError):
+            quality.result(job,self.tmp,plan.checksum(runid))
+
     def synthetic_replay(self,case,cap=1024):
         src=self.tmp/"test.nb"
         src.write_text("offline fixture")
         job=dict(id="volume",size=[32,24],seeds=[37,85],ref=max(512,4*cap),cycles=cap,frames=1,backend="native",
                  source=src.name,volume=True,ir="test.json")
-        base=self.tmp/"volume"
+        movie=case=="film"
+        if movie:
+            job.update(id="film",frames=181,seeds=[0],reference_seed=587,volume=False)
+        base=self.tmp/job["id"]
         base.mkdir()
         (self.tmp/".scratch").mkdir()
         q=leases.Queue(self.tmp)
@@ -389,7 +433,8 @@ class Studio(unittest.TestCase):
                 receipt=dict(target=.01,cap=cap,pilot=80,minimum=64,step=16,exposure=1.,estimator="cycles_half",histogram=[0]*80+[768]+[0]*(cap-80))
                 replay=env["NB_STILL_METALLIB"]=="0"
                 Image.fromarray((f*100).astype(np.uint8)).save(Path(args[-1])/f"test_{cap}spp.png")
-                row=dict(first_ms=999 if replay else 11,frame=1,w=32,h=24,spp=cap,
+                frame=int(env["NB_BENCH_FRAME"]) if movie else 0
+                row=dict(first_ms=999 if replay else 11,frame=frame if movie else 1,w=32,h=24,spp=cap,
                          device="metal",denoise=True,denoiser="oidn-quality-metal")
                 receipt_log=("hb: metal library 18.00 ms\nnb: source still simple cause=forced\nhb: metal library 42.00 ms\n"
                              if replay else "nb: embedded still base bytes=80 ok=true ms=1\nnb: embedded still simple bytes=78 ok=true ms=0.9\n")
@@ -399,7 +444,7 @@ class Studio(unittest.TestCase):
                 if env["SEED"]=="85":
                     self.assertFalse(replay)
                     receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
-                hot=dict(seed=int(env["SEED"]),cap=cap,ms=[502,998] if replay else [4,6])
+                hot=dict(seed=int(env["SEED"]),cap=cap,ms=[502,998] if replay else [4+frame,6+frame])
                 log=((still_parity.NATIVE_NORMAL+"\n"+still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
                      ('NB_METAL_COMMANDS {"count":5,"max_ms":30.1,"valid":true}\n')*3+
@@ -409,8 +454,10 @@ class Studio(unittest.TestCase):
                 (t.path/"native.log").write_text(log)
                 return log
             cfg=json.loads(args[-1])
+            frame=cfg["frame"]
+            view=dict(frame=frame) if movie else {}
             if cfg["task"]=="cycles":
-                first=cfg["range"][0]==233
+                first=cfg["range"][0]==job.get("reference_seed",233)
                 offset=cfg["range"][2]
                 if not cfg["reference"]:
                     self.assertEqual(cfg["range"][1:],[cap,0,cap])
@@ -423,14 +470,14 @@ class Studio(unittest.TestCase):
                 sampling=cycles_policy.configure(sc,cfg["reference"],(offset,count) if count!=sc.cycles.samples else None)
                 row=dict(sample_range=cfg["range"],sampling=sampling,denoised=sampling["use_denoising"],
                          adaptive=sampling["use_adaptive_sampling"],threshold=sampling["adaptive_threshold"],
-                         transport=dict(saved=cfg["saved"],res=[32,24],view={},backend="GPU",rt="ON",
+                         transport=dict(saved=cfg["saved"],res=[32,24],view=view,backend="GPU",rt="ON",
                                         persistent=True,devices=["test"]),
-                         ms=[15,9,11][:cfg["runs"]],rgb_sha256=plan.digest(cfg["dest"]))
+                         ms=[15,9+frame*2,11+frame*2][:cfg["runs"]],rgb_sha256=plan.digest(cfg["dest"]))
             else:
                 for data,_,target in cfg["images"]:
                     arr=np.fromfile(data,dtype="<f4").reshape(24,32,3)
                     Image.fromarray((arr*100+.5).astype(np.uint8)).save(target)
-                row=dict(view={},count=len(cfg["images"]))
+                row=dict(view=view,count=len(cfg["images"]))
             return "UNIFIED_BLENDER_02f0899d78e3\nRESULT "+json.dumps(row)
         runid={"revision":"offline"}
         with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=[]),\
@@ -450,6 +497,8 @@ class Studio(unittest.TestCase):
         self.assertEqual(report["ratio"],value["ratio"])
         self.assertEqual(report["budget"]["metal_ms"],value["max_command_ms"])
         self.assertGreater(report["budget"]["held_s"],0)
+        if movie:
+            return self.verify_complete_timeline(job,value,report,runid)
         if case=="command":
             self.assertEqual(report["budget"]["violations"],
                              [dict(ticket="volume-000-pair37-source",reason="Metal command >= 100 ms",ms=100.)])

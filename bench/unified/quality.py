@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from plan import check, checksum, data, digest, write
+from plan import check, checksum, data, digest, write, quality_frames, film_transport
 from detail_gate import sharpness, edge_pass
 from equal_noise import score, passes
 from paired_instance import warm
@@ -71,6 +71,9 @@ def temporal(triple, previous):
 
 def measure(ctx,seed,previous):
     a,b,row=ctx.pair(seed)
+    if row["timing_only"]:
+        write(ctx.out/f"seed-{seed}.json",row)
+        return previous
     row["neo"]=score(a,ctx.ref)
     row["cycles"]=score(b,ctx.ref)
     row["linear"]=passes(row["neo"],row["cycles"])
@@ -84,7 +87,11 @@ def measure(ctx,seed,previous):
     row["crops"]=crop_results(ctx.boxes,*triple,panel,ctx.job.get("zoom",1))
     row["display"]={p.name:digest(p) for p in files+[panel]}
     if ctx.job["frames"]>1:
-        row["temporal"],previous=temporal(triple,previous)
+        previous_frame,history=previous if previous is not None else (None,None)
+        row["temporal"],state=temporal(triple,history)
+        row["temporal"].update(previous_sample=previous_frame,
+                               interval_frames=ctx.frame-previous_frame if previous_frame is not None else None)
+        previous=(ctx.frame,state)
     row["passed"]=qualifies(row,ctx.job["frames"]>1)
     write(ctx.out/f"seed-{seed}.json",row)
     return previous
@@ -139,6 +146,11 @@ def timed_evidence(out, name, job, row, identity, sigma_sha=None):
         check(cy["denoised"] is True and cy["adaptive"] is True and cy["threshold"]==sampling["adaptive_threshold"],
               "wrong native Cycles settings")
         check(cy["transport"]==identity,"timed native controls differ from reference")
+        if job["frames"]>1:
+            check(identity["view"]["frame"]==row["frame"] and
+                  lease["commands"][-1]["flags"].get("NB_BENCH_FRAME")==str(row["frame"]) and
+                  data(folder/"native.json")["result"]["frame"]==row["frame"],
+                  "mixed film frame indices")
         measured=cy
         still_parity.verify(out,name,row,inspect_ticket,sigma_sha)
     else:
@@ -235,48 +247,81 @@ def result(job,out,identity):
     if (folder/"done.json").exists():
         check(data(folder/"done.json")["measurements"]==measurement_hash(folder),"changed score evidence")
     frames=job["frames"]
+    sampled=quality_frames(job)
     rows=[]
+    scored=[]
+    anchor=None
     boxes=None
     references=[]
     totals=[]
     for frame in range(frames):
         here=folder/f"{frame:03}"
-        ref,evidence=reference_evidence(job,frame,out)
-        totals.append(sum(x[3] for x in ref["samples"]))
-        references.append(ref["psnr"]["full"])
-        if boxes is None:
-            boxes=ref["boxes"]
-        check(boxes and boxes==ref["boxes"],"changed preregistered crops")
+        timed_only=frame not in sampled
+        if timed_only:
+            check(not (here/"reference.json").exists(),"unexpected unsampled reference")
+            transport=film_transport(anchor,frame)
+            sigma=None
+        else:
+            ref,evidence=reference_evidence(job,frame,out)
+            transport=ref["transport"]
+            sigma=evidence["sigma"]
+            if frame==0:
+                anchor=transport
+            if frames>1:
+                check(transport==film_transport(anchor,frame),"sampled film controls changed")
+            totals.append(sum(x[3] for x in ref["samples"]))
+            references.append(ref["psnr"]["full"])
+            if boxes is None:
+                boxes=ref["boxes"]
+            check(boxes and boxes==ref["boxes"],"changed preregistered crops")
         for seed in job["seeds"]:
             row=data(here/f"seed-{seed}.json")
             key=f"{job['id']}-{frame:03}-pair{seed}"
-            check(row["ticket"]==key and row["seed"]==seed and row["frame"]==frame and
-                  row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
-                  "unbound pair")
+            check(row["ticket"]==key and row["seed"]==seed and row["frame"]==frame
+                  and row["fresh"] is True and row["timing_only"] is timed_only
+                  and len(row["sha256"])==(2 if timed_only else 3),"unbound pair")
             inspect_ticket(out,key,True)
+            timed_evidence(out,key,job,row,transport,sigma)
+            for side in ("neo","cycles"):
+                check(warm(row[side+"_frames"])==row[side+"_ms"],"clock mismatch")
+            rows.append(row)
+            if timed_only:
+                check(not {"linear","passed","neo","cycles","temporal","reference_ok","display",
+                           "source_match","source_verdict","crops"}.intersection(row),
+                      "timing frame claims quality")
+                continue
+            check(row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
+                  "unbound quality evidence")
             check(row["reference_ok"] is references[-1]["above_floor"],"wrong raw reference gate")
-            timed_evidence(out,key,job,row,ref["transport"],evidence["sigma"])
             check(row["linear"]==passes(row["neo"],row["cycles"]),"linear gate changed")
             inspect_ticket(out,key+"-display")
             for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:
                 check(digest(here/f)==row["display"][f],"changed evidence")
             check(row["display"]["reference.png"]==ref["display"],"different reference")
-            for side in ("neo","cycles"):
-                check(warm(row[side+"_frames"])==row[side+"_ms"],"clock mismatch")
+            if frames>1:
+                timing=row["temporal"]
+                prior=sampled[sampled.index(frame)-1] if frame else None
+                check(timing["previous_sample"]==prior and
+                      timing["interval_frames"]==(frame-prior if frame else None)
+                      and timing["passed"]==all(n<=c for n,c in timing["errors"].values()),
+                      "wrong sampled temporal evidence")
             check(qualifies(row,frames>1)==row["passed"],"score mismatch")
-            rows.append(row)
-    # Median across seeds, sum of complete frames only for the ordered phone sequence.
-    outrow=dict(pairs=len(rows),passed_pairs=sum(r["passed"] for r in rows),
-                linear=sum(r["linear"] for r in rows),
-                boxes=sum(len(r["crops"]) for r in rows),
-                joint=sum(c["passed"] for r in rows for c in r["crops"]))
+            scored.append(row)
+    # Timing covers the full timeline. Quality denominators never include unchecked frames.
+    check(len(scored)==len(sampled)*len(job["seeds"]) and len(rows)==frames*len(job["seeds"]),
+          "incomplete timing or quality coverage")
+    outrow=dict(pairs=len(rows),timed_frames=frames,quality_frames=list(sampled),quality_pairs=len(scored),
+                passed_pairs=sum(r["passed"] for r in scored),
+                linear=sum(r["linear"] for r in scored),
+                boxes=sum(len(r["crops"]) for r in scored),
+                joint=sum(c["passed"] for r in scored for c in r["crops"]))
     outrow.update(ref_spp=min(totals),ref_spp_max=max(totals),ref_spp_frames=totals,ref_min_db=min((x["db"] for x in references if x["db"] is not None),default=None),
                   ref_failed=sum(not x["above_floor"] for x in references),max_command_ms=max(r["max_command_ms"] for r in rows))
     if job["backend"]=="native":
-        verdicts=[r["source_verdict"] for r in rows]
+        verdicts=[r["source_verdict"] for r in scored]
         outrow["source_verdicts"]={s:verdicts.count(s) for s in sorted(set(verdicts))}
         outrow["verified_metallib_pairs"]=sum(v in ("exact","noise-bounded") for v in verdicts)
-        outrow["source_only_pairs"]=sum(r["source_match"] is None for r in rows)
+        outrow["source_only_pairs"]=sum(r["source_match"] is None for r in scored)
     for side in ("neo","cycles"):
         outrow[side+"_first"]=median(r[side+"_frames"][0] for r in rows if r["frame"]==0)
         outrow[side+"_hot"]=sum(median(r[side+"_ms"] for r in rows if r["frame"]==f) for f in range(frames))
@@ -287,18 +332,22 @@ def result(job,out,identity):
         doc=data(review) if review.exists() else {}
         visual=doc.get("key")==outrow["review_key"] and all(doc.get(k) is True for k in
                                                             ("interior","right_rim","reflection"))
-    quality=all(r["passed"] for r in rows) and visual
+    stable=all(r["stable_camera"] for r in rows if r["timing_only"])
+    command_ok=all(0<r["max_command_ms"]<100 for r in rows)
+    quality=all(r["passed"] for r in scored) and visual and stable and command_ok
     reasons=[]
     if outrow["ref_failed"]:
         reasons.append("raw PSNR <= 40 dB")
-    if outrow["max_command_ms"]>=100:
-        reasons.append("Metal command >= 100 ms")
+    if not command_ok:
+        reasons.append("Metal command >= 100 ms" if outrow["max_command_ms"]>=100 else "missing Metal command")
+    if not stable:
+        reasons.append("unstable timing-only camera")
     reasons.extend(v for v in ("histogram-mismatch","out-of-noise") if v in outrow.get("source_verdicts",{}))
-    if not all(r["linear"] for r in rows):
+    if not all(r["linear"] for r in scored):
         reasons.append("linear")
     if outrow["joint"]!=outrow["boxes"]:
         reasons.append("detail")
-    if any(not r.get("temporal",{}).get("passed",True) for r in rows):
+    if any(not r.get("temporal",{}).get("passed",True) for r in scored):
         reasons.append("motion")
     if not visual:
         reasons.append("pending visual review")

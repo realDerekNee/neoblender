@@ -7,7 +7,7 @@ import time
 
 from engine import Frame
 from leases import Queue, StopDevice
-from plan import check, checksum, write
+from plan import check, checksum, data, digest, quality_frames, write
 from raw_pair import ReferencePending
 from reference_cache import Entry, prepare
 
@@ -21,23 +21,55 @@ def selected(plan,only):
               "references accepts unique development scene IDs only")
         jobs=[j for j in jobs if j["id"] in only]
     check(all("size_bytes" not in job for job in jobs),"sealed input")
-    return jobs
+    return sorted(jobs,key=lambda j:j["frames"])
+
+
+def entries(options,jobs,machine):
+    for job in jobs:
+        for index in quality_frames(job):
+            ctx=Frame(job,index,options.output,options.output,None,options.blender,options.assets)
+            yield ctx.label, Entry(options.reference_cache,ctx,machine)
+
+
+def missing_entries(options,jobs,machine):
+    return [label for label,e in entries(options,jobs,machine) if not e.manifest.is_file()]
 
 
 def require_entries(options,plan,machine):
-    """Fail before starting GPU work if the reference-only pass is incomplete."""
-    missing=[]
-    for job in selected(plan,None):
-        for index in range(job["frames"]):
-            ctx=Frame(job,index,options.output,options.output,None,options.blender,options.assets)
-            entry=Entry(options.reference_cache,ctx,machine)
-            if not entry.manifest.is_file():
-                missing.append(ctx.label)
-    check(not missing,f"run references first: {len(missing)} missing, {missing[:5]}")
+    """Still timing may start before the 19 independent film references are ready."""
+    jobs=selected(plan,None)
+    stills=[j for j in jobs if j["frames"]==1]
+    missing=missing_entries(options,stills,machine)
+    check(not missing,f"run references first: {len(missing)} stills missing, {missing[:5]}")
+    if options.stills_only:
+        return stills
+    film=[j for j in jobs if j["frames"]>1]
+    missing=missing_entries(options,film,machine)
+    if missing:
+        print("STILLS ONLY: film pending,",len(missing),"sampled references missing",flush=True)
+        return stills
+    return jobs
+
+
+def publish_stills(options,stills,machine,revision):
+    """Announce the complete still set before queuing even the first film block."""
+    files={}
+    for label,entry in entries(options,stills,machine):
+        check(entry.manifest.is_file() and data(entry.manifest)["keys"]==entry.keys,
+              "still reference missing or stale: "+label)
+        files[label]=dict(key=entry.key,manifest=digest(entry.manifest))
+    path=options.reference_cache/("stills-ready-"+checksum(files)+".json")
+    if not path.exists():
+        write(path,dict(stills=files,revision=revision,published=time.time()))
+    check(data(path)["stills"]==files,"changed still handoff")
+    print("STILLS READY",len(files),path,flush=True)
+    return path.name
 
 
 def generate(options,plan,revision,machine):
-    jobs=selected(plan,options.only)
+    stills=[j for j in selected(plan,None) if j["frames"]==1]
+    jobs=stills if options.stills_only else selected(plan,options.only)
+    full_stills=all(j in jobs for j in stills)
     root=options.reference_cache
     root.mkdir(parents=True,exist_ok=True)
     # Prevent independent runs from multiplying FIFO positions. No queue change.
@@ -51,8 +83,13 @@ def generate(options,plan,revision,machine):
         journal=root/f"generation-{time.time_ns()}.json"
         write(journal,progress)
         for job in jobs:
+            if job["frames"]>1:
+                if not all(x["ready"] for x in progress["frames"]):
+                    break
+                progress["stills_ready"]=publish_stills(options,stills,machine,revision)
+                write(journal,progress)
             boxes=None
-            for frame in range(job["frames"]):
+            for frame in quality_frames(job):
                 queue.check_space()
                 row=dict(scene=job["id"],frame=frame)
                 progress["frames"].append(row)
@@ -65,7 +102,8 @@ def generate(options,plan,revision,machine):
                     try:
                         doc=prepare(ctx,store,machine,revision,boxes,options.max_rounds)
                         boxes=ctx.boxes
-                        row.update(ready=True,per_arm=doc["history"][-1]["per_arm"],
+                        row.update(ready=True,legacy_first_block=(store.folder/"cache.json").is_file(),
+                                   per_arm=doc["history"][-1]["per_arm"],
                                    db=doc["psnr"]["full"]["db"],rounds=len(doc["history"]))
                     except Exception as exc:
                         row.update(ready=False,error=str(exc),kind=type(exc).__name__)
@@ -80,7 +118,10 @@ def generate(options,plan,revision,machine):
                         break
                     finally:
                         write(journal,progress)
-        progress.update(finished=time.time(),ready=all(x["ready"] for x in progress["frames"]))
+        progress.update(finished=time.time(),ready=all(x["ready"] for x in progress["frames"])
+                        and len(progress["frames"])==sum(len(quality_frames(j)) for j in jobs))
+        if full_stills and progress["ready"] and "stills_ready" not in progress:
+            progress["stills_ready"]=publish_stills(options,stills,machine,revision)
         write(journal,progress)
         check(progress["ready"],"incomplete references, see "+str(journal))
         print("VERIFIED",len(progress["frames"]),"reference entries",journal,flush=True)

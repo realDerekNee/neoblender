@@ -82,6 +82,23 @@ def sequence():
     return plan
 
 
+FILM_SAMPLES = tuple(range(0,181,10))
+FILM_NOTE = "画质按 19 帧抽样验收"
+
+
+def quality_frames(job):
+    if job["frames"] == 1:
+        return (0,)
+    check(job["frames"] == 181 and job["backend"] == "native", "unsupported quality timeline")
+    return FILM_SAMPLES
+
+
+def film_transport(first, frame):
+    """Preserve the F000 project controls even on frames without a quality reference."""
+    check(first["view"]["frame"] == 0 and 0 <= frame < 181, "wrong film anchor")
+    return dict(first, view=dict(first["view"], frame=frame))
+
+
 def samples(job):
     # Each tuple is (seed, full count, first sample, count in this ticket).
     first = job.get("reference_seed", 233)

@@ -8,7 +8,7 @@ import sysconfig
 import numpy as np
 
 from plan import (HERE, ROOT, INTEGRATED, HUGE, VERSION, check, clean_env,
-                  data, digest, write, camera_plan)
+                  data, digest, write, camera_plan, quality_frames)
 from paired_instance import check_pair, read, warm
 from scene_profile import flag, require_effective
 import volume_camera
@@ -246,6 +246,19 @@ class Frame:
         if native:
             latency=native["max_command_ms"]
             status="source-only" if still_parity.stable(native) else "histogram-mismatch"
+        timing_only=self.frame not in quality_frames(self.job)
+        meta=dict(ticket=label,seed=seed,frame=self.frame,sha256=[sha,cr["rgb_sha256"]],
+                  samples=means,cycles_sampling=control["sampling"],neo_frames=times,cycles_frames=cr["ms"],
+                  neo_ms=warm(times),cycles_ms=warm(cr["ms"]),fresh=True,timing_only=timing_only)
+        if timing_only:
+            # Both timed renders still run with the same controls. No proxy reference,
+            # unscored image comparison, or source replay on the intervening frames.
+            check(native is not None and not hasattr(self,"ref"),"wrong timing-only path")
+            for path,expected in ((npth,sha),(cp,cr["rgb_sha256"])):
+                read(path,self.shape,expected)
+            meta.update(max_command_ms=latency,still_route=native["route"],
+                        stable_camera=still_parity.stable(native))
+            return None,None,meta
         if native and native["route"]["loaded"]:
             # The witness has its own lease and output directory. Never time it against Cycles.
             with self.queue.take(label+"-source") as t:
@@ -265,10 +278,8 @@ class Frame:
         paths=[("neo-"+str(seed),npth),("cycles-"+str(seed),cp)]
         with self.queue.take(label+"-display") as t:
             self.display(t,"display",paths)
-        meta=dict(ticket=label,seed=seed,frame=self.frame,sha256=[sha,cr["rgb_sha256"],self.refhash],
-                  samples=means,max_command_ms=latency,reference_ok=self.psnr["full"]["above_floor"],
-                  cycles_sampling=control["sampling"],neo_frames=times,cycles_frames=cr["ms"],
-                  neo_ms=warm(times),cycles_ms=warm(cr["ms"]),fresh=True)
+        meta["sha256"].append(self.refhash)
+        meta.update(max_command_ms=latency,reference_ok=self.psnr["full"]["above_floor"])
         if native:
             meta.update(still_route=native["route"],source_verdict=status,
                         source_match=None if status=="source-only" else status=="exact")

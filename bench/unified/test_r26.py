@@ -221,6 +221,80 @@ class Progressive(unittest.TestCase):
                              [False,True])
             self.assertFalse((self.cache/"gaku").exists())
 
+
+    def test_stills_published_before_film_and_independent_resume(self):
+        # Use one representative still and the complete film schedule. The
+        # handoff must exist before a single film block can acquire the queue.
+        plan_a={"development":[self.jobs["film"],self.jobs["lone-monk"]],"holdout":[]}
+        calls=[]
+        def simulated(ctx,entry,machine,revision,boxes,limit):
+            if ctx.job["frames"]>1:
+                handoff,=self.cache.glob("stills-ready-*.json")
+                self.assertEqual(list(plan.data(handoff)["stills"]),["lone-monk-000"])
+            calls.append(ctx.label)
+            ctx.boxes=self.boxes
+            entry.path.mkdir(exist_ok=True,parents=True)
+            plan.write(entry.manifest,dict(keys=entry.keys))
+            return dict(history=[dict(per_arm=256)],psnr=dict(full=dict(db=42)))
+        def opts(*argv):
+            options=run.arguments(["references","--reference-cache",str(self.cache),*argv])
+            options.assets=options.output=self.root
+            return options
+        whole=opts()
+        just_stills=opts("--stills-only")
+        movie=opts("--only","film")
+        with patch.object(references,"Queue",return_value=self.queue), \
+             patch.object(references,"prepare",side_effect=simulated), \
+             patch("shutil.disk_usage",return_value=NS(free=42*run.GIB)):
+            with self.assertRaisesRegex(ValueError,"still reference missing"):
+                references.generate(movie,plan_a,"fixture",self.machine)
+            self.assertEqual(calls,[])
+            references.generate(just_stills,plan_a,"fixture",self.machine)
+            self.assertEqual(calls,["lone-monk-000"])
+            self.assertEqual(references.require_entries(whole,plan_a,self.machine),[self.jobs["lone-monk"]])
+            references.generate(movie,plan_a,"fixture",self.machine)
+            self.assertEqual(calls[1:],[f"film-{i:03}" for i in range(0,181,10)])
+            self.assertEqual(references.require_entries(whole,plan_a,self.machine),list(reversed(plan_a["development"])))
+            self.assertEqual(references.require_entries(just_stills,plan_a,self.machine),[self.jobs["lone-monk"]])
+            self.assertFalse((self.cache/"film"/("5.3.0-"+plan.VERSION)/"001").exists())
+
+    def test_incomplete_still_blocks_film(self):
+        options=run.arguments(["references","--reference-cache",str(self.cache)])
+        options.assets=options.output=self.root
+        cases={"development":[self.jobs["lone-monk"],self.jobs["film"]],"holdout":[]}
+        with patch.object(references,"Queue",return_value=self.queue), \
+             patch.object(references,"prepare",side_effect=RuntimeError("incomplete")) as prepare, \
+             patch("shutil.disk_usage",return_value=NS(free=42*run.GIB)):
+            with self.assertRaisesRegex(ValueError,"incomplete references"):
+                references.generate(options,cases,"fixture",self.machine)
+            self.assertEqual(prepare.call_count,1)
+            self.assertFalse(list(self.cache.glob("stills-ready-*.json")))
+            self.assertFalse((self.cache/"film").exists())
+
+    def test_suite_continues_same_directory_when_film_ready(self):
+        suite=plan.sequence()
+        target=self.root/"results"
+        target.mkdir()
+        options=run.arguments(["suite","--stills-only","--output",str(target),
+                               "--reference-cache",str(self.cache)])
+        measured=[]
+        def job_runner(job,*args):
+            measured.append(job["id"])
+            plan.write(target/job["id"]/"done.json",{})
+        def probes(*args):
+            plan.write(target/"physical.json",{})
+        with patch.object(run,"run_job",side_effect=job_runner),patch.object(run,"publish"), \
+             patch.object(run,"studio_info",return_value=self.machine),patch.object(run.audit,"run",side_effect=probes), \
+             patch.object(references,"missing_entries",return_value=[]),patch.dict("os.environ",{}), \
+             patch("shutil.disk_usage",return_value=NS(free=42*run.GIB)):
+            run.execute(options,suite,"fixture",{}, {})
+            self.assertEqual(len(measured),13)
+            self.assertFalse((target/"film").exists())
+            options.stills_only=False
+            run.execute(options,suite,"fixture",{}, {})
+            self.assertEqual(measured,[j["id"] for j in suite["development"]])
+            self.assertEqual(plan.data(target/"run.json")["film_quality_frames"],list(range(0,181,10)))
+
     def test_legacy_seed_can_be_extended_with_new_blocks(self):
         def initial(ctx,*args,**kw):
             entry=plan.samples(ctx.job)[0]
