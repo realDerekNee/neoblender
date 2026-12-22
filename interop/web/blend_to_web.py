@@ -25,10 +25,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
-from planar import planar_materials  # noqa: E402
-from scatter import scattered_albedo  # noqa: E402
 
 import numpy as np
+
+from planar import planar_materials  # noqa: E402
+from scatter import scattered_albedo  # noqa: E402
 
 T0 = time.time()
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
