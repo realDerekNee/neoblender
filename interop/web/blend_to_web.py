@@ -32,7 +32,7 @@ from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
-from density import claimed_twice, face_weights, grid, uv_islands  # noqa: E402
+from density import claimed_twice, face_weights, grid, shorten, uv_islands  # noqa: E402
 from facing import behind, patches, viewpoints  # noqa: E402
 
 import numpy as np
@@ -824,6 +824,7 @@ def pack_atlas(objs):
         bpy.ops.uv.select_all(action="SELECT")
         if seen_at:
             bpy.ops.object.mode_set(mode="OBJECT")
+            weighted = []
             for o in objs:
                 me = o.data
                 hit, away, seen = seen_at[o.name]
@@ -835,8 +836,24 @@ def pack_atlas(objs):
                 me.polygons.foreach_get("loop_start", starts)
                 face = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, n]))
                 a = a.reshape(-1, 2)
-                w = face_weights(uv_islands(lv, a, face, len(starts)), hit, np.maximum(away, 1e-6), seen)
-                me.uv_layers["nb_atlas"].data.foreach_set("uv", (a * w[face][:, None]).astype(np.float32).ravel())
+                label = uv_islands(lv, a, face, len(starts))
+                a = a * face_weights(label, hit, np.maximum(away, 1e-6), seen)[face][:, None]
+                lo, hi = np.full((len(starts), 2), np.inf), np.full((len(starts), 2), -np.inf)
+                np.minimum.at(lo, label[face], a)
+                np.maximum.at(hi, label[face], a)
+                own = np.unique(label)
+                nxt = np.arange(1, n + 1)
+                nxt[np.r_[starts[1:], n] - 1] = starts
+                twice = np.bincount(face, a[:, 0] * a[nxt, 1] - a[nxt, 0] * a[:, 1], len(starts))
+                weighted.append((me, a, label[face], own, (hi - lo)[own].max(axis=1),
+                                 np.bincount(label, np.abs(twice) / 2, len(starts))[own]))
+            f = shorten(np.concatenate([x[4] for x in weighted]), np.concatenate([x[5] for x in weighted]))
+            if (f < 0.99).any():
+                note(f"{int((f < 0.99).sum())} long islands made shorter (to {f.min():.2f}) so that the page fills")
+            for me, a, island, own, *_ in weighted:
+                a *= f[np.searchsorted(own, island)][:, None]
+                f = f[len(own):]
+                me.uv_layers["nb_atlas"].data.foreach_set("uv", a.astype(np.float32).ravel())
             bpy.ops.object.mode_set(mode="EDIT")
             bpy.ops.mesh.select_all(action="SELECT")
             bpy.ops.uv.select_all(action="SELECT")
@@ -1362,11 +1379,13 @@ def without(proxy, names):
 class TransparencySwap:
     """Route a mirror of the surface shader to the output: Transparent BSDF -> white emission, Principled ->
     emission of (1 - alpha), every other closure -> black, mix/add shaders kept with their factors. Baking
-    EMIT then gives the transparency the renderer sees."""
+    EMIT then gives the transparency the renderer sees.
+
+    With `colour` the same tree emits the surface's colour instead, as much of it as is not see-through."""
 
     CLOSURE_SKIP = {"ShaderNodeMixShader", "ShaderNodeAddShader"}
 
-    def __init__(self, mats_):
+    def __init__(self, mats_, colour=False):
         self.saved = []
         for m in mats_:
             r = out_surface(m)
@@ -1393,12 +1412,25 @@ class TransparencySwap:
                     e.inputs["Color"].default_value = (value, value, value, 1)
                 return e.outputs["Emission"]
 
+            def tinted(node):
+                e = nt.nodes.new("ShaderNodeEmission")
+                made.append(e)
+                for i, x in ((e.inputs["Color"], node.inputs.get("Base Color") or node.inputs.get("Color")),
+                             (e.inputs["Strength"], node.inputs.get("Alpha"))):
+                    if x is not None and x.links:
+                        nt.links.new(x.links[0].from_socket, i)
+                    else:
+                        i.default_value = x.default_value if x is not None else 1.0
+                return e.outputs["Emission"]
+
             def mirror(node, depth=0):
                 if node is None or depth > 32:
                     return emit(0.0)
                 k = node.bl_idname
+                if colour and k in REFLECTIVE:
+                    return tinted(node)
                 if k == "ShaderNodeBsdfTransparent":
-                    return emit(1.0)
+                    return emit(0.0 if colour else 1.0)
                 if k == "ShaderNodeBsdfPrincipled":
                     a = node.inputs["Alpha"]
                     if a.links:
@@ -1707,6 +1739,19 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
             finally:
                 sw.restore()
             maps["alpha"] = 1.0 - np.clip(pixels(img)[..., 0], 0, 1)
+            # A texel on the edge of a cut-out takes its colour from what is there: the see-through part's own, black,
+            # drew a grey line along DOGWALK's icy path.
+            sw = TransparencySwap([m for m in proxy_mats if m.name in alpha_mats], colour=True)
+            img = new_image("nb_tinted", True)
+            try:
+                bake("EMIT", img, [proxy], MAT_SAMPLES)
+            finally:
+                sw.restore()
+            solid, base = maps["alpha"], maps["base"]
+            edge = (solid < 0.996) & (base[..., 3] > 0)
+            seen = pixels(img)[..., :3] / np.maximum(solid, 1e-3)[..., None]
+            known = (base[..., 3] > 0) & (solid > 0.03)
+            base[..., :3][edge] = fill_gaps(np.where(edge[..., None], seen, base[..., :3]), known)[edge]
         else:
             maps["alpha"] = np.ones(maps["base"].shape[:2], dtype=np.float32)
         img = new_image("nb_normal", True, (0.5, 0.5, 1, 1))
@@ -1867,8 +1912,10 @@ for k, objs in enumerate(pages):
             through.restore()
             coords.restore()
             white.restore()
-    if {sl.material.name for sl in proxy.material_slots if sl.material} <= graded:
-        page_lm[k] = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)  # all their light is in their colours
+    if all(sl.material and (sl.material.name in graded or not any(
+            n.bl_idname in REFLECTIVE for nt in trees(sl.material) for n in nt.nodes)) for sl in proxy.material_slots):
+        note(f"page {k}: nothing reflects light, no lightmap to bake")
+        page_lm[k] = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)
         undo_attrs()
         proxy_done()
         continue

@@ -1,7 +1,7 @@
 """python3 test_density.py (numpy only)."""
 import numpy as np
 
-from density import HIDDEN, TURNED, claimed_twice, face_weights, grid, uv_islands
+from density import HIDDEN, TURNED, claimed_twice, face_weights, grid, shorten, uv_islands
 
 # two quads side by side sharing an edge in the unwrap, a third that shares the edge on the mesh but not there
 vert = [0, 1, 2, 3, 1, 4, 5, 2, 4, 6, 7, 5]
@@ -23,6 +23,12 @@ assert np.allclose(face_weights(label, np.full(7, inf), np.full(7, 2.0), False),
 d = grid((0, 0, 0), (0, 2, 0), (0, 0, 1), 0.5, 2.0, 4, 2, spread=1.0)
 assert d.shape == (8, 3) and (d[:4, 2] > 0).all() and (d[4:, 2] < 0).all()  # rows from the top
 assert (d[::4, 0] < 0).all() and np.allclose(d[0] / d[0][1], (-0.75, 1, 0.25))
+# A strip 100 long and 1 wide among a hundred squares of 1: it alone gives way, and the rest fill the page.
+f = shorten(np.r_[100, np.ones(100)], np.r_[100, np.ones(100)])
+assert np.isclose(f[1:], 1).all() and f[0] < 0.2
+scale = np.sqrt(0.5 / (100 * f[0] ** 2 + 100))
+assert np.isclose(100 * f[0] * scale, 0.9, rtol=0.01)
+assert (shorten(np.ones(9), np.ones(9)) == 1).all()
 # A square of two triangles, a small one on it and one beside it: a sixteenth of the big one is claimed twice.
 sq = np.array([[(0, 0), (1, 0), (1, 1)], [(0, 0), (1, 1), (0, 1)]], float)
 tri = np.concatenate([sq * 0.5, sq * 0.125 + 0.25, sq * 0.25 + (0.6, 0.6)])

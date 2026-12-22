@@ -63,6 +63,21 @@ def face_weights(label, hit, away, seen):
     return w[label]
 
 
+def shorten(extent, area, fill=0.5, most=0.9):
+    """What each island's size is scaled by so that a few long ones don't hold back the page: the packer makes room for
+    the longest, and the Barcelona Pavilion's terrace left 91% of the page empty. `extent`: an island's longer side,
+    `area`: its own, in the same units; the islands are to fill `fill` of the page, none longer than `most` of it."""
+    extent, area = np.asarray(extent, np.float64), np.asarray(area, np.float64)
+    f = np.ones(len(area))
+    for _ in range(50):
+        scale = np.sqrt(fill / max((area * f**2).sum(), 1e-30))
+        new = np.minimum(1, most / np.maximum(extent * scale, 1e-30))
+        if np.allclose(new, f, rtol=1e-4):
+            break
+        f = new
+    return f
+
+
 def claimed_twice(tri, owner, size=2048):
     """The share of the used texels that triangles of two owners lie on. `tri` (n, 3, 2) in 0..1."""
     tri = np.asarray(tri, np.float64) * size
