@@ -28,5 +28,8 @@ def scattered_albedo(full, irr, share):
         tint = (irr[plain] / grey[plain]).mean(axis=0)
         tint = tint / max(1e-4, float(0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2]))
     light = grey * tint
-    albedo = full / np.maximum(light, 1e-4) / np.maximum(share, MIN_SHARE)[..., None]
-    return np.clip(albedo, 0, 1), light, mask, tint
+    shown = full / np.maximum(share, MIN_SHARE)[..., None]
+    albedo = np.clip(shown / np.maximum(light, 1e-4), 0, 1)
+    # Light bluer than the scene's, or scattered in from the lit side, can show more than white would: an albedo stops
+    # at 1, so the lightmap carries the rest.
+    return albedo, np.where(mask[..., None], np.maximum(light, shown), light), mask, tint

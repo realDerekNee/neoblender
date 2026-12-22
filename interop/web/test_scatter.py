@@ -21,6 +21,15 @@ assert np.allclose(light[:2], irr[:2], atol=1e-3)
 # A page where everything scatters has nothing to read the light's colour from: the light stays grey.
 _, light, mask, tint = scattered_albedo(full[:2], irr[:2], share[:2])
 assert mask.all() and np.allclose(tint, 1) and np.allclose(light[..., 0], light[..., 2])
-# Never above white, whatever the noise.
-assert scattered_albedo(full * 9, irr, share)[0].max() <= 1
+# Never above white; what is above goes to the light, so albedo x light is still what Cycles shows: ice in blue light,
+# and the unlit side of an ear with the sun behind it.
+blue = full * np.array([1, 1, 3], dtype=np.float32)
+albedo, light, mask, _ = scattered_albedo(blue, irr, share)
+assert albedo.max() <= 1 and albedo[1, 0, 2] == 1
+assert np.allclose((albedo * light * share[..., None])[mask], blue[mask], atol=1e-4)
+assert np.allclose(light[2:], irr[2:], atol=1e-3), "only where something scatters"
+dark = irr.copy()
+dark[0] = 0
+albedo, light, mask, _ = scattered_albedo(full, dark, share)
+assert np.allclose((albedo * light)[0], full[0], atol=1e-4)
 print("scatter ok")
