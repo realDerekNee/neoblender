@@ -2293,7 +2293,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
             {
                 float3 alb=guides.diff_alb+guides.spec_alb;
-                float3 normal=dot(guides.nsum,guides.nsum)>1.e-12f?normalize(guides.nsum):n;
+                float3 normal=first_guide_normal(guides);
                 // Denoising Normal uses camera forward as +Z in Cycles, independent of detail recovery.
                 float3 local=float3(dot(normal,cam[2].xyz),dot(normal,cam[3].xyz),dot(normal,cam[1].xyz));
                 CameraFeatures current=features[guideIndex];
