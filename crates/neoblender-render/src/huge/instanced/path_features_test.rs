@@ -5,12 +5,17 @@ use super::*;
 fn feature_throughput_matches_mixed_glass_and_transparency() {
     autoreleasepool(|_| {
         let source = include_str!("../base.metal");
-        let start = source.find("struct Aov {").unwrap();
-        let end = source.find("inline void push_lobe(").unwrap();
+        let start = source.find("#define K_DIFFUSE 0u").unwrap();
+        let end = source.find("inline float3 multi_tint(").unwrap();
         let shader = format!(
             r#"#include <metal_stdlib>
 using namespace metal;
-#define NB_PATH_FEATURES 1
+#define NB_NODES 1
+#define NB_INSTANCED 1
+#define NB_CAMERA_GUIDES 1
+#define NB_ADAPTIVE 1
+#define NB_WAVE 1
+constant bool FC_FIXED_LOBES=false;
 inline float maxc(float3 v){{return max(v.x,max(v.y,v.z));}}
 inline float avg3(float3 v){{return (v.x+v.y+v.z)/3.f;}}
 {}
@@ -20,11 +25,15 @@ kernel void probe(device float4 *out [[buffer(0)]]) {{
     feature_lobe(glass,float3(.25f,.5f,.75f),float3(1,0,0),0.f);
     float3 tp=deferred_albedo(glass,0.f,f);
     out[0]=float4(tp,f);
-    feature_lobe(mixed,.25f,float3(0,1,0),1.f);
-    feature_lobe(mixed,.75f,float3(1,0,0),0.f);
+    Closure surface={{}};
+    Lobe matte={{K_DIFFUSE,1.f,1.f,.25f,float3(0,1,0)}};
+    Lobe mirror={{K_METAL,0.f,-1.f,.75f,float3(1,0,0)}};
+    push_lobe(surface,matte,.25f,1.f,true,mixed);
+    push_lobe(surface,mirror,.75f,0.f,true,mixed);
     float3 through=deferred_albedo(mixed,.125f,f);
     out[1]=float4(through,f);
-    out[2]=float4(tp*mixed.diffuse*f,mixed.normal.y);
+    // The delta lobe still contributes to the normal and deferred colour.
+    out[2]=float4(tp*(mixed.diff_alb+mixed.spec_alb)*f,mixed.normal.y);
     feature_lobe(rough,1.f,float3(0,0,1),.075f);
     float3 stop=deferred_albedo(rough,0.f,f);
     out[3]=float4(stop,f);
