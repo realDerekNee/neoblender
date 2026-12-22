@@ -116,7 +116,10 @@ impl Bands {
         } else if !wave {
             Budget::new(1 << 14, SERIAL_PATHS, 12.)
         } else if costly {
-            Budget::new(1 << 14, 1 << 15, 12.)
+            // Start small and grow only on measured GPU intervals. A fixed
+            // 32 Ki path ceiling left 5-14 ms commands on a 40-core GPU, so
+            // most of a wide frame was launch overhead and an idle device.
+            Budget::new(1 << 14, 1 << 18, 24.)
         } else {
             // A band crossing into geometry can cost several times as much
             // as the preceding sky band before feedback becomes available.
@@ -195,6 +198,24 @@ impl Bands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_costly_waves_grow_to_the_new_measured_budget() {
+        let mut costly = Bands::camera(1024, 1024, true, true, false);
+        assert_eq!(costly.target(), 24.);
+        for expected in [16, 32, 64, 128, 256, 256] {
+            assert_eq!(costly.next(0, 1024), expected);
+            costly.record(0, expected, 2.);
+        }
+        costly.record(0, 256, 48.);
+        assert!(costly.next(0, 1024) <= 128);
+
+        let ordinary = Bands::camera(1024, 1024, true, false, false);
+        assert_eq!(ordinary.target(), 16.);
+        assert_eq!(ordinary.next(0, 1024), 32);
+        assert_eq!(ordinary.rate.cap, 384 << 10);
+        assert_eq!(Bands::camera(1024, 1024, false, true, false).target(), 12.);
+    }
 
     #[test]
     fn optical_work_splits_lane_rows_without_losing_samples() {
