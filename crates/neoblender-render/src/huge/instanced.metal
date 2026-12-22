@@ -691,6 +691,74 @@ struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;
     float clampWeight;
 #endif
 };
+#ifdef NB_CLAMP_LAMPS
+#define NB_EMISSION_DRAW (NB_WAVE && !NB_SCATTERING && !NB_OPTICAL_TREE)
+// Triangle selection is by transformed area in the non-tree distribution.
+// Return the reference density in solid angle, even if the actual point
+// proposal on this triangle uses uniform area instead.
+inline float triangle_pdf(float density,float3 x,float3 y,float3 a,float n2,float cosine,float d2){
+    float longest=max(dot(x,x),max(dot(y,y),dot(y-x,y-x)));
+    if(longest*n2*n2>cosine*cosine){
+        float3 e=safe_normalize(a+x),f=safe_normalize(a+y);
+        a=safe_normalize(a);
+        float omega=2.f*atan2(abs(dot(a,cross(e,f))),1.f+dot(a,e)+dot(e,f)+dot(f,a));
+        if(omega>0.f)return density*.5f*sqrt(n2)/omega;
+    }
+    return density*d2*sqrt(d2*n2)/cosine;
+}
+#if NB_EMISSION_DRAW
+// Each entry stores the placement, the local triangle and the upper
+// bound of its interval in the transformed-area CDF.
+inline device const float *emitter_cdf(thread const SceneBuffers &b){
+    return b.tables+as_type<uint>(b.cam[13].w);
+}
+inline bool draw_emitter(thread const SceneBuffers &b,device const float *cdf,float3 p,float3 u,
+                         float density,thread SampledLamp &v){
+    uint lo=0u,hi=as_type<uint>(cdf[0]);
+    float a=u.x/density;
+    while(lo+1u<hi){
+        uint mid=(lo+hi)/2u;
+        if(a<cdf[1u+3u*mid])hi=mid;else lo=mid;
+    }
+    ProjectHit h={};
+    h.instance_id=as_type<uint>(cdf[2u+3u*lo]);
+    h.primitive_id=as_type<uint>(cdf[3u+3u*lo]);
+    h.type=intersection_type::triangle;
+    ProjectPlacement inst=b.places[h.instance_id];
+    ProjectMesh mesh=b.mesh[uint(inst.mesh)];
+    float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
+    uint i=mesh.base+3u*h.primitive_id;
+    float3 corner=b.corners[i].p;
+    float3 x=model*(float3(b.corners[i+1].p)-corner);
+    float3 y=model*(float3(b.corners[i+2].p)-corner);
+    float3 origin=model*corner+(float3(inst.offset)-p);
+    // Low-distortion, equal-area square-to-triangle map (Heitz).
+    float2 uv=u.yz-.5f*min(u.y,u.z);
+    float3 d=origin+uv.x*x+uv.y*y,n=cross(x,y);
+    float n2=dot(n,n),d2=dot(d,d),cosine=abs(dot(n,d));
+    if(!(n2>0.f && d2>0.f && cosine>0.f))return false;
+    float pdf=density*d2*sqrt(d2*n2)/cosine;
+    float ref=triangle_pdf(density,x,y,origin,n2,cosine,d2);
+    if(!(pdf>0.f && ref>0.f && isfinite(pdf) && isfinite(ref)))return false;
+    v.dist=sqrt(d2);v.dir=d/v.dist;
+    h.distance=v.dist;h.triangle_barycentric_coord=uv;
+    NodePoint q=project_point(b,h,ray(p,v.dir,0.f,INFINITY),NodeRay{},float2(0));
+    if(!(mesh.flags&(q.back?2048u:1024u)))return false;
+    float4 regs[NB_PROJECT_REGS];
+    device const float4 *leaf=node_eval(b.programs+mesh.program,q,regs);
+    // Same weight, opacity, color and strength slots as node_surface.
+    float weight=regs[uint(leaf[1].x)].x*saturate(regs[uint(leaf[2].w)].x);
+    if(!(weight>0.f))return false;
+    float strength=weight*regs[uint(leaf[7].x)].x;
+    v.le=max(regs[uint(leaf[1].y)].xyz,0.f)*(strength/pdf);
+    v.shadow=true;
+    v.mask=14u;
+    v.misPdf=ref;
+    v.clampWeight=ref/pdf;
+    return true;
+}
+#endif
+#endif
 inline float direct_limit(float limit, thread const SampledLamp &lamp){
 #ifdef NB_CLAMP_LAMPS
     return limit*lamp.clampWeight;
@@ -740,7 +808,22 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     float world=surface?b.cam[11].w:0.f;
     total+=world;
 #endif
+#if NB_EMISSION_DRAW
+    // One light draw per event. Only the area represented by the table
+    // takes mass from the lamp proposal. Carry its full normalization even
+    // when this particular draw is a mesh or misses the source.
+    device const float *cdf=emitter_cdf(b);
+    float prob=cdf[1]*b.cam[13].z;
+    total/=1.f-prob;
     v.total=total;
+    if(u.x<prob){
+        draw_emitter(b,cdf,p,u,b.cam[13].z,v);
+        return v;
+    }
+    u.x-=prob;
+#else
+    v.total=total;
+#endif
     if(total<=0.f)return v;
     float f=total*u.x;
 #if NB_WORLD
@@ -1009,12 +1092,18 @@ inline float3 clipped(float3 value,float threshold){
     return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
 }
 #ifdef NB_CLAMP_LAMPS
-// Evaluate the two clamped MIS terms for this BSDF hit, in the
-// BSDF measure. No second visibility test or shader evaluation.
+// A mesh with its own direct sample has just the BSDF term here.
+// Other emitters keep both clamped terms in the BSDF measure.
 inline float3 mesh_hit(thread const SceneBuffers &b, ProjectHit h, ProjectMesh mesh,
                        float3 prior, float3 p, float3 value, float pdf, float limit, bool back){
     float density=b.cam[13].z;
-    if(!(limit>0.f && pdf>0.f && density>0.f && (mesh.flags&(back?2048u:1024u)) && avg3(abs(value))>0.f))
+    bool sampled=false;
+#if NB_EMISSION_DRAW
+    sampled=(mesh.flags&4096u) && (uint(b.places[h.instance_id].mask)&30u)==30u &&
+            emitter_cdf(b)[1]>0.f;
+#endif
+    if(!(sampled || limit>0.f) || !(pdf>0.f && density>0.f) ||
+       !(mesh.flags&(back?2048u:1024u)) || !(avg3(abs(value))>0.f))
         return clipped(value,limit);
     ProjectPlacement inst=b.places[h.instance_id];
     float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
@@ -1025,17 +1114,11 @@ inline float3 mesh_hit(thread const SceneBuffers &b, ProjectHit h, ProjectMesh m
     float3 n=cross(x,y),d=p-prior;
     float n2=dot(n,n),d2=dot(d,d),cosine=abs(dot(n,d));
     if(!(n2>0.f && cosine>0.f && d2>0.f))return clipped(value,limit);
-    float longest=max(dot(x,x),max(dot(y,y),dot(y-x,y-x)));
-    float light=density*d2*sqrt(d2*n2)/cosine;
-    if(longest*n2*n2>cosine*cosine){
-        float3 a=model*v+(float3(inst.offset)-prior);
-        float3 e=safe_normalize(a+x),f=safe_normalize(a+y);
-        a=safe_normalize(a);
-        float omega=2.f*atan2(abs(dot(a,cross(e,f))),1.f+dot(a,e)+dot(e,f)+dot(f,a));
-        if(omega>0.f)light=density*.5f*sqrt(n2)/omega;
-    }
+    float3 origin=model*v+(float3(inst.offset)-prior);
+    float light=triangle_pdf(density,x,y,origin,n2,cosine,d2);
     if(!(light>0.f) || !isfinite(light))return clipped(value,limit);
     float w=pair_balance(pdf,light);
+    if(sampled)return clipped(value*w,limit);
     return clipped(value*w,limit)+clipped(value*(1.f-w),limit*(light/pdf));
 }
 #endif

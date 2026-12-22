@@ -294,26 +294,88 @@ fn opaque_for_shadow(m: &Value) -> bool {
 
 // Untransformed shape areas do not account for scaled instances. Sum
 // transformed edge cross products, without subtracting translated points.
-fn triangle_light_area(corners: &[u8], basis: [[f32; 3]; 3]) -> f64 {
-    let point = |bytes: &[u8]| -> [f64; 3] {
+fn triangle_light_areas(corners: &[u8], basis: [[f32; 3]; 3]) -> impl Iterator<Item = f64> + '_ {
+    let point = move |bytes: &[u8]| -> [f64; 3] {
         let x = |i: usize| f32::from_le_bytes(bytes[i..i + 4].try_into().unwrap()) as f64;
         std::array::from_fn(|k| x(0) * basis[0][k] as f64 + x(4) * basis[1][k] as f64 + x(8) * basis[2][k] as f64)
     };
-    corners
-        .chunks_exact(96)
-        .map(|tri| {
-            let a = point(tri);
-            let b = point(&tri[32..]);
-            let c = point(&tri[64..]);
-            0.5 * (0..3)
-                .map(|k| {
-                    let j = (k + 1) % 3;
-                    ((b[k] - a[k]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[k] - a[k])).powi(2)
-                })
-                .sum::<f64>()
-                .sqrt()
-        })
-        .sum()
+    corners.chunks_exact(96).map(move |tri| {
+        let a = point(tri);
+        let b = point(&tri[32..]);
+        let c = point(&tri[64..]);
+        0.5 * (0..3)
+            .map(|k| {
+                let j = (k + 1) % 3;
+                ((b[k] - a[k]) * (c[j] - a[j]) - (b[j] - a[j]) * (c[k] - a[k])).powi(2)
+            })
+            .sum::<f64>()
+            .sqrt()
+    })
+}
+
+// The direct sampler can reproduce a single emission surface using the
+// sampled point alone. Mixtures, ray queries, displaced coordinates and
+// media keep the hit estimator. The full area still enters Cycles MIS.
+fn emitter_program(material: &Value) -> bool {
+    let g = &material["node_graph"];
+    material.get("medium_index").is_none()
+        && g["leaves"].as_array().is_some_and(|ls| ls.len() == 1 && ls[0][0] == 7)
+        && g["ops"].as_array().is_some_and(|ops| ops.iter().all(|op| match op[0].as_str() {
+            Some("coord") => matches!(op[1].as_u64(), Some(0..=3)), // Generated, Object, UV, Position
+            Some("constant" | "mapping" | "gradient" | "math" | "image" | "mix" | "ramp") => true,
+            _ => false,
+        }))
+}
+
+#[derive(Default)]
+struct Emitters {
+    area: f64,
+    // Raw float words in the existing shading buffer. IDs must not be
+    // rounded through a numeric conversion at either end.
+    cdf: Vec<[f32; 3]>,
+    disabled: bool,
+}
+
+impl Emitters {
+    fn disable(&mut self) {
+        self.cdf = Vec::new();
+        self.area = 0.;
+        self.disabled = true;
+    }
+
+    fn accepts(&mut self, mask: u32) -> bool {
+        // A BSDF ray would stop at this emitter while a shadow ray to
+        // another emitter could pass through it. In that case retain the
+        // hit estimator for the entire distribution, including earlier
+        // entries. A missing scattering class excludes just this source.
+        if mask & 14 != 0 && mask & 16 == 0 {
+            self.disable();
+        }
+        !self.disabled && mask & 14 == 14
+    }
+
+    fn push(&mut self, instance: u32, triangle: u32, area: f64) {
+        if self.disabled || area <= 0. {
+            return;
+        }
+        let end = self.area + area;
+        // Never drop a triangle while discounting its reciprocal hit.
+        // Use the hit estimator for the whole table if precision runs out
+        // or expanding instances exceeds the scene corner budget.
+        if !(end as f32).is_finite() || end as f32 <= self.area as f32 || self.cdf.len() >= 60_000_000 / 3 {
+            self.disable();
+            return;
+        }
+        self.area = end;
+        self.cdf.push([f32::from_bits(instance), f32::from_bits(triangle), end as f32]);
+    }
+
+    fn append(self, tables: &mut Vec<f32>) -> f32 {
+        let offset = tables.len();
+        tables.extend([f32::from_bits(self.cdf.len() as u32), self.area as f32]);
+        tables.extend(self.cdf.into_iter().flatten());
+        f32::from_bits(offset as u32)
+    }
 }
 
 fn mesh_emission(m: &Value) -> bool {
@@ -969,6 +1031,9 @@ fn render_inner<'scope>(
     let mut channels = stream("channels.bin", c.extra, 16)?;
     let mut placements = stream("instances.bin", c.placements, 64)?;
     let mut emitter_area = 0.;
+    let mut emitters = Emitters::default();
+    let draw_mesh = non_tree_clamp && wave && !shadows.scattering && !optical_tree;
+    let can_draw: Vec<_> = spec.materials.iter().map(|m| draw_mesh && emitter_program(m)).collect();
     let mut descriptors = Vec::new();
     let data = region(&mut placements, 0, c.placements, 64)?;
     for (idx, xyz) in locations {
@@ -990,7 +1055,15 @@ fn render_inner<'scope>(
             if asset.stride == 0 && mesh_emission(&spec.materials[asset.mat]) {
                 let size = asset.count.checked_mul(3).ok_or("invalid emitter span")?;
                 let points = region(&mut corners, asset.base, size, 32)?;
-                emitter_area += triangle_light_area(points, [v(0), v(3), v(6)]);
+                let draw = draw_mesh && emitters.accepts(inst.mask) && can_draw[asset.mat];
+                let mut area = 0.;
+                for (tri, size) in triangle_light_areas(points, [v(0), v(3), v(6)]).enumerate() {
+                    area += size;
+                    if draw {
+                        emitters.push(descriptors.len() as u32, tri as u32, size);
+                    }
+                }
+                emitter_area += area;
             }
         }
         descriptors.push(inst);
@@ -1046,6 +1119,9 @@ fn render_inner<'scope>(
         let mut extra = u32::from(spec.materials[s.mat]["channels"][0][0] == "uv");
         let mut flags = flags;
         if non_tree_clamp && stride == 0 && mesh_emission(&spec.materials[s.mat]) {
+            if can_draw[s.mat] {
+                flags |= 4096;
+            }
             // Front/back bits describe the selected emission sampling
             // sides. The surface's own visible emission is unaffected.
             flags |= match spec.materials[s.mat]["emission_sampling"].as_str() {
@@ -1099,6 +1175,7 @@ fn render_inner<'scope>(
     let indices = buf_with(d, &index).ok_or("curve indices")?;
     drop(index);
     let meta_buffer = buf_with(d, &meta).ok_or("meta")?;
+    let mesh_table = if draw_mesh { emitters.append(&mut shading) } else { 0. };
     let tables = buf_with(d, &shading).ok_or("BSDF tables")?;
     let net: Vec<u32> = crate::sampler::SOBOL_BYTES
         .iter()
@@ -1145,7 +1222,7 @@ fn render_inner<'scope>(
         } else {
             (1., 0.)
         };
-        camera.push([depth_cutoff.unwrap_or_default(), lamps, inv_area, 0.]);
+        camera.push([depth_cutoff.unwrap_or_default(), lamps, inv_area, mesh_table]);
     }
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
     let output_size = (w * h) as usize * if extended_film { 64 } else { 48 };
@@ -2247,8 +2324,47 @@ mod tests {
         v[32..36].copy_from_slice(&1.0f32.to_le_bytes());
         v[68..72].copy_from_slice(&1.0f32.to_le_bytes());
         let basis = [[-2., 0., 0.], [1., 3., 0.], [0., 0., 1.]];
-        assert_eq!(triangle_light_area(&v, basis), 3.);
-        assert_eq!(triangle_light_area(&v, [[0.; 3]; 3]), 0.);
+        assert_eq!(triangle_light_areas(&v, basis).sum::<f64>(), 3.);
+        assert_eq!(triangle_light_areas(&v, [[0.; 3]; 3]).sum::<f64>(), 0.);
+    }
+
+    #[test]
+    fn direct_emitter_cdf_keeps_instance_ids_and_skips_degenerate_triangles() {
+        let mut e = Emitters::default();
+        assert!(e.accepts(30));
+        assert!(!e.accepts(22));
+        assert!(e.accepts(63));
+        e.push(7, 1, 2.);
+        e.push(7, 2, 0.);
+        e.push(11, 3, 0.5);
+        let mut tables = vec![1.; 3];
+        let pos = e.append(&mut tables).to_bits() as usize;
+        let t = &tables[pos..];
+        assert_eq!(t[0].to_bits(), 2);
+        assert_eq!(t[1], 2.5);
+        assert_eq!((t[2].to_bits(), t[3].to_bits(), t[4]), (7, 1, 2.));
+        assert_eq!((t[5].to_bits(), t[6].to_bits(), t[7]), (11, 3, 2.5));
+        let mut e = Emitters::default();
+        e.push(9, 1, 1.);
+        assert!(!e.accepts(47));
+        assert!(!e.accepts(63));
+        assert!(e.disabled && e.cdf.is_empty() && e.area == 0.);
+        let mut e = Emitters::default();
+        e.push(9, 1, 1.);
+        e.push(9, 2, 1e-12);
+        e.push(9, 3, 2.);
+        assert!(e.disabled && e.cdf.is_empty() && e.area == 0.);
+    }
+
+    #[test]
+    fn direct_emission_requires_a_point_evaluable_program() {
+        let mut m = json!({"node_graph":{"leaves":[[7]],"ops":[["constant"],["coord",1],["mapping"]]}});
+        assert!(emitter_program(&m));
+        m["node_graph"]["ops"][1][1] = json!(6);
+        assert!(!emitter_program(&m));
+        m["node_graph"]["ops"] = json!([["constant"]]);
+        m["node_graph"]["leaves"] = json!([[6], [7]]);
+        assert!(!emitter_program(&m));
     }
 
     #[test]
