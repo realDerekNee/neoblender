@@ -721,9 +721,9 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             int2 size = int2(rows[0].yz);
             float4 rgba = 0.f;
 #ifdef NB_INSTANCED
-            // A nonzero slot selects the hardware sampler; cubic filtering
-            // and images without a texture stay in software.
-            uint slot = len > 1u && !(mode & 256u) ? uint(rows[1].x) : 0u;
+            // A nonzero slot selects the hardware sampler. Cubic filtering
+            // and images without a texture read the atlas instead.
+            uint slot = len > 1u ? uint(rows[1].x) : 0u;
             if (slot) {
                 texture2d<float> t = reinterpret_cast<device const NodeImage *>(g + uint(g[7].z))[slot - 1u].image;
                 if (mode & 8u) {
