@@ -24,13 +24,16 @@ import bpy, bmesh, json, math, os, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from mathutils import Matrix  # noqa: E402
-from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
-                         sky_light, trees)
+from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_back,  # noqa: E402
+                         reads_shader, sky_light, take_off_shell, trees)
 from legacy import modernize  # noqa: E402
+from near_light import small_islands, smooth  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
+from density import claimed_twice, face_weights, grid, shorten, uv_islands  # noqa: E402
+from facing import behind, patches, viewpoints  # noqa: E402
 
 import numpy as np
 
@@ -72,6 +75,7 @@ PREVIEW = float(arg("--preview", "0"))  # > 0: also write preview.raw.glb, decim
 PREVIEW_TEX = int(arg("--preview-tex", "512"))
 PROBE_W = int(arg("--probe-width", "1024"))
 SKY_W = int(arg("--sky-width", "4096"))
+DENSITY_VIEW = not arg("--no-density-view", flag=True)  # with --orbit-limit: texels go where a visitor sees them
 DENSITY_NEAR = float(arg("--density-near", "5"))
 DENSITY_FLOOR = float(arg("--density-floor", "0.06"))
 # Texels baked past each island's edge. Every island pays for it on all sides: at 8, a scene of small parts kept
@@ -420,6 +424,11 @@ for n, m in mats.items():
     m.use_backface_culling = n in culled
 if culled:
     note(f"{len(culled)} materials show no back faces")
+    if not ANIM:
+        shells = [x for o in meshes if (x := take_off_shell(o, culled))]
+        meshes += shells
+        if shells:
+            note(f"{len(shells)} outline shells made parts of their own")
 opened = [n for n, m in mats.items() if open_groups(m)]
 if opened:
     note(f"{len(opened)} materials keep their shader in a node group: opened")
@@ -582,6 +591,190 @@ for o in meshes:
     if uses_bake or lm:
         needs_atlas.append(o)
 
+
+def see_through(mat):
+    if uses_transparency(mat):
+        return True
+    return bool(mat and mat.use_nodes and mat.node_tree) and any(
+        n.bl_idname in ("ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction")
+        or (n.bl_idname == "ShaderNodeBsdfPrincipled"
+            and (n.inputs["Transmission Weight"].links or n.inputs["Transmission Weight"].default_value > 0.01))
+        for n in mat.node_tree.nodes)
+
+
+def seen_from_orbit(w=256, h=144):
+    """For each object, what each of its faces is seen at (density.py): the nearest distance a ray from the film's
+    camera or the viewer's orbit met it, its distance from the film's camera, and whether any of them sees the object.
+    Glass doesn't hide what is behind it."""
+    from mathutils import Vector as _V
+    from mathutils.bvhtree import BVHTree
+
+    clear_mat = {n: see_through(m) for n, m in mats.items()}
+    verts, tris, owner, poly, base, info = [], [], [], [], 0, {}
+    cam_, m = np.array(sc.camera.matrix_world.translation), sc.camera.matrix_world.to_3x3()
+    for k, o in enumerate(meshes):
+        me = o.data
+        nv, nf = len(me.vertices), len(me.polygons)
+        read = lambda coll, name, n, t: (lambda a: (coll.foreach_get(name, a), a)[1])(np.empty(n, t))  # noqa: E731
+        M = np.array(o.matrix_world, dtype=np.float64)
+        co = read(me.vertices, "co", nv * 3, np.float32).reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        names = [s.material.name if s.material else "" for s in o.material_slots] or [""]
+        glass = np.array([clear_mat.get(n, False) for n in names])[
+            np.minimum(read(me.polygons, "material_index", nf, np.int32), len(names) - 1)]
+        me.calc_loop_triangles()
+        nt = len(me.loop_triangles)
+        t = read(me.loop_triangles, "vertices", nt * 3, np.int32).reshape(-1, 3)
+        f = read(me.loop_triangles, "polygon_index", nt, np.int32)
+        mid = read(me.polygons, "center", nf * 3, np.float32).reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        away = np.linalg.norm(mid - cam_, axis=1)
+        info[o.name] = [np.where(glass, away, np.inf), away, bool(glass.any())]
+        solid = ~glass[f]
+        verts.append(co)
+        tris.append(t[solid] + base)
+        owner.append(np.full(int(solid.sum()), k))
+        poly.append(f[solid])
+        base += nv
+    allv, owner, poly = np.concatenate(verts), np.concatenate(owner), np.concatenate(poly)
+    lo_, hi_ = allv.min(axis=0), allv.max(axis=0)
+    fwd = np.array(m @ _V((0, 0, -1)))
+    cam_, ring = viewpoints(cam_, fwd, (lo_ + hi_) / 2, ORBIT_LIMIT)
+    aim = cam_ + fwd * max(0.02, float(((lo_ + hi_) / 2 - cam_) @ fwd))
+    tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
+    aspect = sc.render.resolution_x / sc.render.resolution_y
+    half = math.tan(sc.camera.data.angle / 2)
+    half /= max(aspect, 1.0)  # Blender's angle spans the longer side
+    start = sc.camera.data.clip_start
+    met = np.full(len(owner), np.inf)
+    for v in (cam_, *ring):
+        at = _V(v)
+        for d in grid(v, fwd if v is cam_ else aim - v, np.array(m @ _V((0, 1, 0))), half, aspect, w, h):
+            d = _V(d)
+            hit = tree.ray_cast(at + d * start, d)
+            if hit[2] is not None:
+                met[hit[2]] = min(met[hit[2]], hit[3] + start)
+    for i in np.flatnonzero(np.isfinite(met)):
+        e = info[meshes[owner[i]].name]
+        e[0][poly[i]] = min(e[0][poly[i]], met[i])
+        e[2] = True
+    return info
+
+
+def turn_to_viewer(objs, samples=12):
+    """Turns round the faces a visitor sees from behind (facing.py), so their light is baked on the side in view.
+
+    Glass doesn't hide what is in it and isn't turned itself: its front tells rays whether they enter or leave."""
+    from mathutils import Vector as _V
+    from mathutils.bvhtree import BVHTree
+
+    clear_mat = {n: see_through(m) for n, m in mats.items()}
+    both = {n for n, m in mats.items() if m.use_nodes and m.node_tree and any(
+        x.bl_idname == "ShaderNodeNewGeometry" and x.outputs["Backfacing"].links for x in m.node_tree.nodes)}
+    rng = np.random.default_rng(1)
+    verts, tris, base = [], [], 0
+    pts, nrm, own, area, where = [], [], [], [], []
+    turnable, count = set(objs), 0
+    for o in meshes:
+        me = o.data
+        nv, nf, nl = len(me.vertices), len(me.polygons), len(me.loops)
+        read = lambda coll, name, n, t: (lambda a: (coll.foreach_get(name, a), a)[1])(np.empty(n, t))  # noqa: E731
+        M = np.array(o.matrix_world, dtype=np.float64)
+        co = read(me.vertices, "co", nv * 3, np.float32).reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        slot = read(me.polygons, "material_index", nf, np.int32)
+        names = [s.material.name if s.material else "" for s in o.material_slots] or [""]
+        glass = np.array([clear_mat.get(n, False) for n in names])[np.minimum(slot, len(names) - 1)]
+        me.calc_loop_triangles()
+        nt = len(me.loop_triangles)
+        t = read(me.loop_triangles, "vertices", nt * 3, np.int32).reshape(-1, 3)
+        t = t[~glass[read(me.loop_triangles, "polygon_index", nt, np.int32)]]
+        verts.append(co)
+        tris.append(t + base)
+        base += nv
+        if o not in turnable or glass.all():
+            continue
+        lv = read(me.loops, "vertex_index", nl, np.int32)
+        starts = read(me.polygons, "loop_start", nf, np.int32)
+        face = np.repeat(np.arange(nf), np.diff(np.r_[starts, nl]))
+        edges = read(me.edges, "vertices", len(me.edges) * 2, np.int32).reshape(-1, 2)
+        label = patches(read(me.loops, "edge_index", nl, np.int32), lv, edges[:, 0], face, nf)
+        # samples: the middles of triangles (a concave face's own middle can lie outside it)
+        ti = read(me.loop_triangles, "vertices", nt * 3, np.int32).reshape(-1, 3)
+        tf = read(me.loop_triangles, "polygon_index", nt, np.int32)
+        n = np.cross(co[ti[:, 1]] - co[ti[:, 0]], co[ti[:, 2]] - co[ti[:, 0]]) * np.sign(np.linalg.det(M[:3, :3]))
+        a = np.linalg.norm(n, axis=1) / 2
+        n /= np.maximum(2 * a, 1e-30)[:, None]
+        skip = (glass | np.array([x in both for x in names])[np.minimum(slot, len(names) - 1)])[tf] | (a <= 0)
+        # up to `samples` triangles of each patch, bigger ones likelier
+        ids = np.flatnonzero(~skip)
+        ids = ids[np.lexsort((rng.exponential(size=len(ids)) / a[ids], label[tf[ids]]))]
+        first = np.flatnonzero(np.r_[True, np.diff(label[tf[ids]]) != 0]) if len(ids) else np.zeros(0, int)
+        rank = np.arange(len(ids)) - np.repeat(first, np.diff(np.r_[first, len(ids)]))
+        size = np.bincount(label[tf], a, nf)
+        ids = ids[rank < samples]
+        pts.append(co[ti[ids]].mean(axis=1))
+        nrm.append(n[ids])
+        own.append(label[tf[ids]] + count)
+        area.append(size[label[tf[ids]]])
+        where.append((count, o, label))
+        count += nf
+    if not where:
+        return
+    allv = np.concatenate(verts)
+    lo_, hi_ = allv.min(axis=0), allv.max(axis=0)
+    diag = float(np.linalg.norm(hi_ - lo_))
+    cm = sc.camera.matrix_world
+    fwd = np.array(cm.to_3x3() @ _V((0, 0, -1)))
+    cam_ = np.array(cm.translation) - (fwd * 30 * diag if sc.camera.data.type == "ORTHO" else 0)
+    cam_, ring = viewpoints(cam_, fwd, (lo_ + hi_) / 2, ORBIT_LIMIT)
+    tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
+    eps = 1e-5 * diag
+
+    def clear(p, v):
+        d = _V(v) - _V(p)
+        far = d.length
+        d.normalize()
+        return tree.ray_cast(_V(p) + d * eps, d, far - 2 * eps)[0] is None
+
+    pts, nrm, own, area = (np.concatenate(x) for x in (pts, nrm, own, area))
+    big = area > 1e-9 * diag * diag  # specks don't matter, and there can be a great many
+    turned = behind(pts[big], nrm[big], own[big], cam_, ring, clear)
+    total, names = 0, []
+    for start, o, label in where:
+        faces = np.flatnonzero(np.isin(label + start, list(turned))) if turned else []
+        if not len(faces):
+            continue
+        if o.data.users > 1:
+            o.data = o.data.copy()
+        me = o.data
+        custom = None
+        if me.has_custom_normals:
+            custom = read(me.corner_normals, "vector", len(me.loops) * 3, np.float32).reshape(-1, 3)
+        for f in faces:
+            p = me.polygons[int(f)]
+            p.flip()  # keeps the first corner and reverses the rest, UVs and all
+            if custom is not None:
+                a, b = p.loop_start, p.loop_start + p.loop_total
+                custom[a:b] = -np.r_[custom[a:a + 1], custom[a + 1:b][::-1]]
+        if custom is not None:
+            me.normals_split_custom_set(custom.tolist())
+        me.update()
+        total += len(faces)
+        names.append(o.name)
+    if total:
+        note(f"{total} faces on {len(names)} objects turned to where they are seen from: " + ", ".join(names[:12]))
+
+
+if needs_atlas and sc.camera:
+    try:
+        turn_to_viewer([o for o in needs_atlas if o.name not in animated])
+    except Exception as e:  # a scene this can't read is baked as it was modelled
+        note(f"check for faces seen from behind skipped: {e}")
+
+seen_at = {}  # object name -> what its faces are seen at, when texels go by that
+if (needs_atlas and DENSITY_VIEW and LIGHTMAP and not ANIM and ORBIT_LIMIT > 0 and sc.camera
+        and sc.camera.data.type == "PERSP"):
+    seen_at = seen_from_orbit()
+    note(f"texels go where a visitor sees them: {sum(e[2] for e in seen_at.values())} of {len(seen_at)} objects")
+
 # ------------------------------------------------------------------ atlas UVs
 def world_area(o):
     me = o.data
@@ -590,6 +783,8 @@ def world_area(o):
         return 0.0
     a = np.empty(n, dtype=np.float32)
     me.polygons.foreach_get("area", a)
+    if o.name in seen_at:  # the room its islands will take, not its size
+        a = a * face_weights(np.arange(n), *seen_at[o.name]) ** 2
     sx, sy, sz = (abs(v) for v in o.matrix_world.to_scale())
     return float(a.sum()) * (sx * sy + sy * sz + sx * sz) / 3.0
 
@@ -632,7 +827,42 @@ def pack_atlas(objs):
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.select_all(action="SELECT")
-        if DENSITY_PATH and sc.camera:
+        if seen_at:
+            bpy.ops.object.mode_set(mode="OBJECT")
+            weighted = []
+            for o in objs:
+                me = o.data
+                hit, away, seen = seen_at[o.name]
+                n = len(me.loops)
+                a, lv = np.empty(n * 2, dtype=np.float32), np.empty(n, dtype=np.int32)
+                me.uv_layers["nb_atlas"].data.foreach_get("uv", a)
+                me.loops.foreach_get("vertex_index", lv)
+                starts = np.empty(len(me.polygons), dtype=np.int32)
+                me.polygons.foreach_get("loop_start", starts)
+                face = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, n]))
+                a = a.reshape(-1, 2)
+                label = uv_islands(lv, a, face, len(starts))
+                a = a * face_weights(label, hit, np.maximum(away, 1e-6), seen)[face][:, None]
+                lo, hi = np.full((len(starts), 2), np.inf), np.full((len(starts), 2), -np.inf)
+                np.minimum.at(lo, label[face], a)
+                np.maximum.at(hi, label[face], a)
+                own = np.unique(label)
+                nxt = np.arange(1, n + 1)
+                nxt[np.r_[starts[1:], n] - 1] = starts
+                twice = np.bincount(face, a[:, 0] * a[nxt, 1] - a[nxt, 0] * a[:, 1], len(starts))
+                weighted.append((me, a, label[face], own, (hi - lo)[own].max(axis=1),
+                                 np.bincount(label, np.abs(twice) / 2, len(starts))[own]))
+            f = shorten(np.concatenate([x[4] for x in weighted]), np.concatenate([x[5] for x in weighted]))
+            if (f < 0.99).any():
+                note(f"{int((f < 0.99).sum())} long islands made shorter (to {f.min():.2f}) so that the page fills")
+            for me, a, island, own, *_ in weighted:
+                a *= f[np.searchsorted(own, island)][:, None]
+                f = f[len(own):]
+                me.uv_layers["nb_atlas"].data.foreach_set("uv", a.astype(np.float32).ravel())
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.select_all(action="SELECT")
+        elif DENSITY_PATH and sc.camera:
             # Spend texels where the film camera goes: near walls stay sharp, the far range takes few.
             bpy.ops.object.mode_set(mode="OBJECT")
             for o in objs:
@@ -682,6 +912,19 @@ def pack_atlas(objs):
         a = np.empty(len(d) * 2, dtype=np.float32)
         d.foreach_get("uv", a)
         start.append(a)
+    corners, owner, at = [], [], 0  # every face as a fan of triangles, their corners' places in all the objects' loops
+    for k, o in enumerate(objs):
+        me = o.data
+        first, sides = np.empty(len(me.polygons), dtype=np.int32), np.empty(len(me.polygons), dtype=np.int32)
+        me.polygons.foreach_get("loop_start", first)
+        me.polygons.foreach_get("loop_total", sides)
+        for j in range(1, int(sides.max(initial=0)) - 1):
+            c = first[sides > j + 1] + at
+            corners.append(np.stack([c, c + j, c + j + 1], axis=1))
+            owner.append(np.full(len(c), k))
+        at += len(me.loops)
+    corners, owner = np.concatenate(corners), np.concatenate(owner)
+    best = None
     for i, kw in enumerate(tries):
         if i:
             for o, a in zip(objs, start):
@@ -690,8 +933,20 @@ def pack_atlas(objs):
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.select_all(action="SELECT")
         uvs, lo, hi = pack(kw)
-        if fits(lo, hi):
+        if not fits(lo, hi):
+            continue
+        # The packer sometimes lays islands on another object's (DOGWALK's bark and boulders on its icy path).
+        twice = claimed_twice(np.concatenate(uvs)[corners], owner)
+        if best is None or twice < best[0]:
+            best = twice, i, uvs, lo, hi
+        if twice < 5e-4:
             break
+        note(f"packing {i + 1}: {100 * twice:.2f}% of the used texels belong to two objects")
+    if best and best[1] != i:
+        _, i, uvs, lo, hi = best
+        kw = tries[i]
+        for o, a in zip(objs, uvs):
+            o.data.uv_layers["nb_atlas"].data.foreach_set("uv", a.ravel())
     if i:
         note(f"atlas page of {len(objs)} objects packed with {kw['margin_method'].lower()} margins "
              f"({kw['margin'] * ATLAS:.0f} px)" if kw["margin_method"] == "FRACTION" else
@@ -997,8 +1252,7 @@ def faces_away(o, eye):
     """An open sheet the film sees from behind, of a material that looks different there (it reads Backfacing). Light is
     baked on the side a face's normal points to: DOGWALK's patches of snow, single sheets with their normals down, came
     out black."""
-    if not any(n.bl_idname == "ShaderNodeNewGeometry" and n.outputs["Backfacing"].links
-               for sl in o.material_slots if sl.material for nt in trees(sl.material) for n in nt.nodes):
+    if not any(reads_back(sl.material) for sl in o.material_slots if sl.material):
         return False
     me, m = o.data, np.array(o.matrix_world, dtype=np.float64)
     if not len(me.polygons) or np.linalg.det(m[:3, :3]) <= 1e-12:
@@ -1129,11 +1383,13 @@ def without(proxy, names):
 class TransparencySwap:
     """Route a mirror of the surface shader to the output: Transparent BSDF -> white emission, Principled ->
     emission of (1 - alpha), every other closure -> black, mix/add shaders kept with their factors. Baking
-    EMIT then gives the transparency the renderer sees."""
+    EMIT then gives the transparency the renderer sees.
+
+    With `colour` the same tree emits the surface's colour instead, as much of it as is not see-through."""
 
     CLOSURE_SKIP = {"ShaderNodeMixShader", "ShaderNodeAddShader"}
 
-    def __init__(self, mats_):
+    def __init__(self, mats_, colour=False):
         self.saved = []
         for m in mats_:
             r = out_surface(m)
@@ -1160,12 +1416,25 @@ class TransparencySwap:
                     e.inputs["Color"].default_value = (value, value, value, 1)
                 return e.outputs["Emission"]
 
+            def tinted(node):
+                e = nt.nodes.new("ShaderNodeEmission")
+                made.append(e)
+                for i, x in ((e.inputs["Color"], node.inputs.get("Base Color") or node.inputs.get("Color")),
+                             (e.inputs["Strength"], node.inputs.get("Alpha"))):
+                    if x is not None and x.links:
+                        nt.links.new(x.links[0].from_socket, i)
+                    else:
+                        i.default_value = x.default_value if x is not None else 1.0
+                return e.outputs["Emission"]
+
             def mirror(node, depth=0):
                 if node is None or depth > 32:
                     return emit(0.0)
                 k = node.bl_idname
+                if colour and k in REFLECTIVE:
+                    return tinted(node)
                 if k == "ShaderNodeBsdfTransparent":
-                    return emit(1.0)
+                    return emit(0.0 if colour else 1.0)
                 if k == "ShaderNodeBsdfPrincipled":
                     a = node.inputs["Alpha"]
                     if a.links:
@@ -1313,6 +1582,64 @@ class IdSwap:
     restore = MaskSwap.restore
 
 
+def small_places(proxy):
+    """For near_light.smooth: where each texel of the proxy is, which way it faces and how large it is in the world (0 on
+    islands large enough for the denoiser). None when all are."""
+    me, n = proxy.data, len(proxy.data.loops)
+    uv, lv = np.empty(n * 2, dtype=np.float32), np.empty(n, dtype=np.int32)
+    me.uv_layers["nb_atlas"].uv.foreach_get("vector", uv)
+    me.loops.foreach_get("vertex_index", lv)
+    starts = np.empty(len(me.polygons), dtype=np.int32)
+    me.polygons.foreach_get("loop_start", starts)
+    count = np.diff(np.r_[starts, n])
+    face, uv = np.repeat(np.arange(len(starts)), count), uv.reshape(-1, 2)
+    co = np.empty(len(me.vertices) * 3, dtype=np.float32)
+    me.vertices.foreach_get("co", co)
+    m = np.array(proxy.matrix_world)
+    co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+    nxt = np.arange(1, n + 1)
+    nxt[starts + count - 1] = starts
+    cross = np.cross(co[lv], co[lv[nxt]])
+    area = np.linalg.norm([np.bincount(face, cross[:, i], len(starts)) for i in range(3)], axis=0) / 2
+    texel = small_islands(uv_islands(lv, uv, face, len(starts)), uv, face, area, ATLAS)
+    if not texel.any():
+        return None
+    me.attributes.new("nb_texel", "FLOAT", "FACE").data.foreach_set("value", texel)
+    lo = co.min(axis=0)
+    span = float((co.max(axis=0) - lo).max()) or 1.0
+    probe = bpy.data.materials.new("nb_place")
+    probe.use_nodes = True
+    nt = probe.node_tree
+    nt.nodes.clear()
+    at, big, move, glow, out = (nt.nodes.new("ShaderNode" + k) for k in (
+        "NewGeometry", "Attribute", "VectorMath", "Emission", "OutputMaterial"))
+    big.attribute_name = "nb_texel"
+    move.operation = "MULTIPLY_ADD"
+    move.inputs[1].default_value, move.inputs[2].default_value = (1 / span,) * 3, tuple(-lo / span)
+    nt.links.new(at.outputs["Position"], move.inputs[0])
+    nt.links.new(glow.outputs[0], out.inputs[0])
+    slots = [(sl, sl.material) for sl in proxy.material_slots]
+    clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
+    sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
+    try:
+        for sl, _ in slots:
+            sl.material = probe
+        got = []
+        for socket in (move.outputs[0], big.outputs["Color"]):
+            nt.links.new(socket, glow.inputs["Color"])
+            img = new_image("nb_places", True)
+            bake("EMIT", img, [proxy], 1)
+            got.append(pixels(img)[..., :3].copy())
+            bpy.data.images.remove(img)
+    finally:
+        sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
+        for sl, m in slots:
+            sl.material = m
+        bpy.data.materials.remove(probe)
+        me.attributes.remove(me.attributes["nb_texel"])
+    return got[0] * span, got[1][..., 0]
+
+
 def bake_lightmap(proxy, tag, with_color, light=("DIRECT", "INDIRECT"), samples=LM_SAMPLES):
     """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
     # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
@@ -1416,6 +1743,19 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
             finally:
                 sw.restore()
             maps["alpha"] = 1.0 - np.clip(pixels(img)[..., 0], 0, 1)
+            # A texel on the edge of a cut-out takes its colour from what is there: the see-through part's own, black,
+            # drew a grey line along DOGWALK's icy path.
+            sw = TransparencySwap([m for m in proxy_mats if m.name in alpha_mats], colour=True)
+            img = new_image("nb_tinted", True)
+            try:
+                bake("EMIT", img, [proxy], MAT_SAMPLES)
+            finally:
+                sw.restore()
+            solid, base = maps["alpha"], maps["base"]
+            edge = (solid < 0.996) & (base[..., 3] > 0)
+            seen = pixels(img)[..., :3] / np.maximum(solid, 1e-3)[..., None]
+            known = (base[..., 3] > 0) & (solid > 0.03)
+            base[..., :3][edge] = fill_gaps(np.where(edge[..., None], seen, base[..., :3]), known)[edge]
         else:
             maps["alpha"] = np.ones(maps["base"].shape[:2], dtype=np.float32)
         img = new_image("nb_normal", True, (0.5, 0.5, 1, 1))
@@ -1576,8 +1916,10 @@ for k, objs in enumerate(pages):
             through.restore()
             coords.restore()
             white.restore()
-    if {sl.material.name for sl in proxy.material_slots if sl.material} <= graded:
-        page_lm[k] = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)  # all their light is in their colours
+    if all(sl.material and (sl.material.name in graded or not any(
+            n.bl_idname in REFLECTIVE for nt in trees(sl.material) for n in nt.nodes)) for sl in proxy.material_slots):
+        note(f"page {k}: nothing reflects light, no lightmap to bake")
+        page_lm[k] = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)
         undo_attrs()
         proxy_done()
         continue
@@ -1586,6 +1928,7 @@ for k, objs in enumerate(pages):
     through = Unseen([mats[n] for n in partly], "nb_unseen")
     try:
         page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
+        places = small_places(proxy) if LM_DENOISE else None
     finally:
         through.restore()
         coords.restore()
@@ -1593,9 +1936,15 @@ for k, objs in enumerate(pages):
         undo_attrs()
         proxy_done()
     if LM_DENOISE:
-        page_lm[k] = denoise(page_lm[k], f"irr{k}", normals)
-        if page_full[k] is not None:
-            page_full[k] = denoise(page_full[k], f"full{k}", normals)
+        for name, page in (("irr", page_lm), ("full", page_full)):
+            if page[k] is None:
+                continue
+            clean = denoise(page[k], f"{name}{k}", normals)
+            if places is not None:
+                t, small = time.time(), places[1] > 0
+                clean[small] = smooth(page[k], places[0], normals, places[1])[small]
+                note(f"light on small islands smoothed: {100 * small.mean():.0f}% of the page, {time.time() - t:.0f}s")
+            page[k] = clean
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]

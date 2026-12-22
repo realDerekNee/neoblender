@@ -6,7 +6,7 @@ import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
-                         sky_light)
+                         sky_light, take_off_shell)
 
 mat = bpy.data.materials.new("graded")
 mat.use_nodes = True
@@ -183,4 +183,29 @@ for axis in "XYZ":  # the sky is 1 + the direction's part along the axis: 1 + 2/
     wt.links.new(add.outputs[0], ground.inputs["Color"])
     want = 1 + 2 / 3 * ways["XYZ".index(axis) == np.arange(3)[None].repeat(4, 0)]
     assert np.allclose(sky_light(sc, tempfile.gettempdir())(ways)[:, 0], want, atol=0.02), axis
+
+# A sheet with its outline shell in one mesh: the shell comes off when the sheet looks different on its back.
+import bmesh  # noqa: E402
+
+bpy.ops.mesh.primitive_plane_add()
+both = bpy.context.object
+names = [bpy.data.materials.new(n) for n in ("canvas", "unused", "line")]
+for m in names:
+    m.use_nodes = True
+    both.data.materials.append(m)
+shell = bmesh.new()
+shell.from_mesh(both.data)
+for f in bmesh.ops.duplicate(shell, geom=list(shell.faces))["geom"]:
+    if isinstance(f, bmesh.types.BMFace):
+        f.material_index = 2
+shell.to_mesh(both.data)
+assert len(both.data.polygons) == 2 and take_off_shell(both, {"line"}) is None
+ct = names[0].node_tree
+ct.links.new(ct.nodes.new("ShaderNodeNewGeometry").outputs["Backfacing"],
+             next(n for n in ct.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled").inputs["Roughness"])
+assert take_off_shell(both, {"other"}) is None
+line = take_off_shell(both, {"line"})
+assert [[s.material.name for s in o.material_slots] for o in (both, line)] == [["canvas"], ["line"]]
+assert [o.data.polygons[0].material_index for o in (both, line)] == [0, 0]
+assert [len(o.data.polygons) for o in (both, line)] == [1, 1] and line.users_collection == both.users_collection
 print("flat_styles ok")
