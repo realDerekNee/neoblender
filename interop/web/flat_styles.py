@@ -11,6 +11,8 @@ Red Autumn Forest's flat trees came out as brown cloth, Gaku grey.
 - `for_eevee`: the output EEVEE reads, and faces seen from behind left out where the material says so. Cycles ignores
   that switch, and drawn outlines are a black shell around each part of which only the far side shows: Gaku's walls
   came out black inside theirs.
+- `Occlusion`: Ambient Occlusion nodes answer with what was measured without those shells, which Cycles' occlusion rays
+  always hit: a centimetre off every wall, they put it all in the darkest corner (Gaku's white walls came out blue).
 """
 CULL = "nb_cull"  # the Transparent BSDF for_eevee adds: it is no transparency of the material's own
 
@@ -219,3 +221,61 @@ class Lit:
                 nt.links.new(o, t)
             for n in made:
                 nt.nodes.remove(n)
+
+
+def occlusion_nodes(mat):
+    """The material's Ambient Occlusion nodes, when one measurement answers them all."""
+    nodes = [n for n in mat.node_tree.nodes if n.bl_idname == "ShaderNodeAmbientOcclusion"] if mat.use_nodes else []
+    kinds = {(n.inside, n.only_local, n.inputs["Distance"].default_value) for n in nodes}
+    linked = any(n.inputs[k].links for n in nodes for k in ("Distance", "Normal"))
+    return nodes if len(kinds) == 1 and not linked else []
+
+
+class Occlusion:
+    """`show`: the materials glow with their nodes' occlusion, to be baked. `answer`: the nodes give what `image` holds
+    (read through the atlas UVs) instead of asking the scene."""
+
+    def __init__(self, mats):
+        self.mats, self.saved = [m for m in mats if occlusion_nodes(m)], []
+
+    def show(self):
+        for m in self.mats:
+            nt = m.node_tree
+            outs = [n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial"]
+            surface = next((n for n in outs if n.is_active_output), outs[0]).inputs["Surface"]
+            glow = nt.nodes.new("ShaderNodeEmission")
+            old = surface.links[0].from_socket if surface.links else None
+            nt.links.new(occlusion_nodes(m)[0].outputs["AO"], glow.inputs["Color"])
+            nt.links.new(glow.outputs[0], surface)
+            self.saved.append((nt, [(old, surface)] if old else [], [glow]))
+
+    def answer(self, image, uv):
+        for m in self.mats:
+            nt = m.node_tree
+            u, tex = nt.nodes.new("ShaderNodeUVMap"), nt.nodes.new("ShaderNodeTexImage")
+            u.uv_map, tex.image, tex.interpolation = uv, image, "Closest"
+            nt.links.new(u.outputs[0], tex.inputs["Vector"])
+            made, links = [u, tex], []
+            for n in occlusion_nodes(m):
+                mul = nt.nodes.new("ShaderNodeMix")
+                made.append(mul)
+                mul.data_type, mul.blend_type = "RGBA", "MULTIPLY"
+                mul.inputs[0].default_value = 1.0
+                nt.links.new(tex.outputs["Color"], mul.inputs[6])
+                if n.inputs["Color"].links:
+                    nt.links.new(n.inputs["Color"].links[0].from_socket, mul.inputs[7])
+                else:
+                    mul.inputs[7].default_value = tuple(n.inputs["Color"].default_value)
+                for o, new in (("Color", mul.outputs[2]), ("AO", tex.outputs["Color"])):
+                    for t in [l.to_socket for l in n.outputs[o].links]:
+                        nt.links.new(new, t)
+                        links.append((n.outputs[o], t))
+            self.saved.append((nt, links, made))
+
+    def restore(self):
+        for nt, links, made in reversed(self.saved):
+            for old, t in links:
+                nt.links.new(old, t)
+            for n in made:
+                nt.nodes.remove(n)
+        self.saved = []

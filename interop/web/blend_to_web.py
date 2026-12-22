@@ -19,12 +19,13 @@ What it writes into --out:
 Static scenes: everything is baked at --frame. --anim keeps object animation (glTF) and skips lightmaps
 for animated objects. Run with --disable-autoexec: scripts embedded in a downloaded .blend never run.
 """
-import bpy, json, math, os, sys, time, zlib
+import bpy, bmesh, json, math, os, sys, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from mathutils import Matrix  # noqa: E402
-from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, sky_light, trees  # noqa: E402
+from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
+                         sky_light, trees)
 from legacy import modernize  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
@@ -1100,6 +1101,31 @@ def bake_proxy(objs):
     return proxy, done
 
 
+def without(proxy, names):
+    """A copy of the proxy without the faces of the materials called `names`; the proxy itself is hidden meanwhile."""
+    me = proxy.data.copy()
+    slots = np.array([bool(s.material and s.material.name in names) for s in proxy.material_slots])
+    at = np.empty(len(me.polygons), dtype=np.int32)
+    me.polygons.foreach_get("material_index", at)
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.faces[int(i)] for i in np.flatnonzero(slots[at])], context="FACES")
+    bm.to_mesh(me)
+    bm.free()
+    bare = bpy.data.objects.new("nb_bake_bare", me)
+    sc.collection.objects.link(bare)
+    bare.matrix_world = proxy.matrix_world.copy()
+    proxy.hide_render = True
+
+    def done():
+        proxy.hide_render = False
+        bpy.data.objects.remove(bare, do_unlink=True)
+        bpy.data.meshes.remove(me)
+
+    return bare, done
+
+
 class TransparencySwap:
     """Route a mirror of the surface shader to the output: Transparent BSDF -> white emission, Principled ->
     emission of (1 - alpha), every other closure -> black, mix/add shaders kept with their factors. Baking
@@ -1333,7 +1359,8 @@ def bake_lightmap(proxy, tag, with_color, light=("DIRECT", "INDIRECT"), samples=
     normals = None
     if LM_DENOISE:
         img = new_image(f"nb_guide{tag}", True)
-        bake("NORMAL", img, [proxy], 1, normal_space="OBJECT")
+        # Fine bumps (cloth) turn from texel to texel: one sample each made a noisy guide, and the light kept its noise.
+        bake("NORMAL", img, [proxy], 32, normal_space="OBJECT")
         n = pixels(img)
         normals = np.where(covered[..., None], n[..., :3] * 2 - 1, 0).astype(np.float32)
         bpy.data.images.remove(img)
@@ -1352,7 +1379,20 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
         img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
         lit = Lit([m for m in proxy_mats if m.name in graded], img, "nb_atlas")
     coords = CoordSwap(proxy_mats, back=bool(turned))
+    shade = Occlusion(proxy_mats if culled & {m.name for m in proxy_mats} else [])
     try:
+        if shade.mats:
+            img = new_image("nb_occlusion", True)
+            shells = culled - {m.name for m in shade.mats}  # a basket seen from one side still needs its own
+            bare, bare_done = without(proxy, shells)
+            shade.show()
+            try:
+                bake("EMIT", img, [bare], MAT_SAMPLES)
+            finally:
+                shade.restore()
+                bare_done()
+            pixels(img)
+            shade.answer(img, "nb_atlas")
         sw = EmitSwap(proxy_mats, "Base Color", fallback_color)
         img = new_image("nb_base", True)
         try:
@@ -1407,6 +1447,7 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
                 sw.restore()
             maps["sss"] = pixels(img)[..., 0] > 0.5
     finally:
+        shade.restore()
         coords.restore()
         if lit is not None:
             lit.restore()
@@ -1446,7 +1487,7 @@ def denoise(arr, tag, normals):
             n_img.image = img
             tree.links.new(n_img.outputs["Image"], n_dn.inputs[socket])
         if "Prefilter" in n_dn.inputs:
-            n_dn.inputs["Prefilter"].default_value = "None"  # the guides have no noise of their own
+            n_dn.inputs["Prefilter"].default_value = "Accurate"
         tree.links.new(n_dn.outputs["Image"], n_out.inputs[0])
         tmp.render.use_compositing = True
         path = os.path.join(OUT, f"_dn_{tag}.exr")

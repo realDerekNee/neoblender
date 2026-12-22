@@ -5,7 +5,8 @@ import sys
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, sky_light  # noqa: E402
+from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
+                         sky_light)
 
 mat = bpy.data.materials.new("graded")
 mat.use_nodes = True
@@ -96,8 +97,46 @@ assert light() == 0
 over.data.materials[0] = shell
 assert light() == 0
 
-# The sky's light on a white surface: an even sky gives its own colour all round, one lit from above more to what looks up.
+# Ambient Occlusion measured once, then answered from the picture, leaves the material as it was.
+nt = paper.node_tree
+nt.nodes.clear()
+page, ao, ramp, glow, out = (nt.nodes.new("ShaderNode" + k) for k in (
+    "TexImage", "AmbientOcclusion", "ValToRGB", "Emission", "OutputMaterial"))
+page.image, nt.nodes.active = bpy.data.images["page"], page
+ao.inputs["Color"].default_value, ao.inputs["Distance"].default_value = (1, 0.5, 0.25, 1), 3
+nt.links.new(ao.outputs["AO"], ramp.inputs[0])
+nt.links.new(ao.outputs["Color"], glow.inputs["Color"])
+nt.links.new(ramp.outputs["Alpha"], glow.inputs["Strength"])
+nt.links.new(glow.outputs[0], out.inputs[0])
+before, count = shape(), len(nt.nodes)
+
+
+def baked():
+    nt.nodes.active = page
+    bpy.ops.object.bake(type="EMIT", margin=0)
+    return np.array(page.image.pixels[:]).reshape(-1, 4).mean(0)[:3]
+
+
 import numpy as np  # noqa: E402
+
+over.location.z = 0.01
+assert baked().max() < 0.05  # what Cycles says under the shell
+over.hide_render = True
+measure = Occlusion([paper, shell])
+assert measure.mats == [paper]
+measure.show()
+assert (baked() > 0.95).all()
+measure.restore()
+assert shape() == before and len(nt.nodes) == count
+seen = bpy.data.images.new("seen", 8, 8, float_buffer=True)
+seen.pixels[:] = page.image.pixels[:]
+over.hide_render = False
+measure.answer(seen, "UVMap")
+assert np.allclose(baked(), (1, 0.5, 0.25), atol=0.05), baked()
+measure.restore()
+assert shape() == before and len(nt.nodes) == count
+
+# The sky's light on a white surface: an even sky gives its own colour all round, one lit from above more to what looks up.
 import tempfile  # noqa: E402
 
 assert sky_light(sc, tempfile.gettempdir()) is None
