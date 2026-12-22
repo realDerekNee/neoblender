@@ -69,6 +69,19 @@ c = curve(glass(scaled, glow=((0.36, 0.88, 1.0), 0.5)))
 assert np.sqrt(np.mean((shape(c) - 0.5 * fresnel(COS, 1.45)) ** 2)) < 0.02 and c["emission"] == [0.18, 0.44, 0.5], c
 
 
+def outside(nodes, links):
+    g, one, m = nodes.new("ShaderNodeNewGeometry"), nodes.new("ShaderNodeMath"), nodes.new("ShaderNodeMath")
+    one.operation, m.operation, one.inputs[0].default_value = "SUBTRACT", "MULTIPLY", 1.0
+    links.new(g.outputs["Backfacing"], one.inputs[1])
+    links.new(one.outputs[0], m.inputs[0])
+    links.new(layer("Facing", 0.5)(nodes, links), m.inputs[1])
+    return m.outputs[0]
+
+
+# Times 1 - Backfacing: a crystal that reflects from its outside only.
+assert curve(glass(outside)).get("front") and "front" not in curve(glass(layer("Facing", 0.5)))
+
+
 def noise(nodes, links):
     n, m, w = nodes.new("ShaderNodeTexNoise"), nodes.new("ShaderNodeMath"), nodes.new("ShaderNodeLayerWeight")
     links.new(n.outputs[0], m.inputs[0])

@@ -8,6 +8,9 @@ After Midnight, no bubbles in Under the Ice. scene.json's `facing` gives a viewe
 
 Layer Weight's Facing is exactly that with a power and no bend, a Fresnel nearly so with a bend and no power.
 
+Many crystals multiply that by 1 - Backfacing, so that a pane reflects once and not from its inside as well: `front`
+says so, and blend_to_web.py exports such a material one-sided.
+
 Tests: blender -b --factory-startup --python-exit-code 1 -P interop/web/test_facing_glass.py
 """
 import math
@@ -36,35 +39,35 @@ def fresnel(cos, ior):
     return np.where(ior * ior - 1 + cos * cos > 0, 0.5 * a * a * (1 + b * b), 1.0)
 
 
-def value(sock):
-    """What a socket holds at each angle of COS, seen by the camera from outside."""
+def value(sock, back=0.0):
+    """What a socket holds at each angle of COS, seen by the camera from outside (`back` 1: from inside)."""
     if not sock.links:
         v = sock.default_value
         return np.full(len(COS), float(v) if isinstance(v, (int, float)) else sum(v[:3]) / 3)
     out = sock.links[0].from_socket
     n = out.node
     if n.type == "REROUTE":
-        return value(n.inputs[0])
+        return value(n.inputs[0], back)
     if n.type == "VALUE":
         return np.full(len(COS), float(n.outputs[0].default_value))
     if n.type == "NEW_GEOMETRY" and out.name == "Backfacing":
-        return np.zeros(len(COS))
+        return np.full(len(COS), back)
     if n.type == "LIGHT_PATH" and out.name.startswith("Is "):
         return np.full(len(COS), float(out.name == "Is Camera Ray"))
     if n.type == "LAYER_WEIGHT" and not n.inputs["Normal"].links:
-        blend = value(n.inputs["Blend"])
+        blend = value(n.inputs["Blend"], back)
         if out.name == "Fresnel":
             return fresnel(COS, 1 / np.maximum(1 - blend, 1e-5))
         blend = np.clip(blend, 0, 1 - 1e-5)
         return 1 - COS ** np.where(blend < 0.5, 2 * blend, 0.5 / (1 - blend))
     if n.type == "FRESNEL" and not n.inputs["Normal"].links:
-        return fresnel(COS, np.maximum(value(n.inputs["IOR"]), 1e-5))
+        return fresnel(COS, np.maximum(value(n.inputs["IOR"], back), 1e-5))
     if n.type == "CLAMP":
-        return np.clip(value(n.inputs["Value"]), value(n.inputs["Min"]), value(n.inputs["Max"]))
+        return np.clip(*(value(n.inputs[k], back) for k in ("Value", "Min", "Max")))
     if n.type == "VALTORGB":
-        return np.array([sum(n.color_ramp.evaluate(float(x))[:3]) / 3 for x in value(n.inputs[0])])
+        return np.array([sum(n.color_ramp.evaluate(float(x))[:3]) / 3 for x in value(n.inputs[0], back)])
     if n.type == "MATH" and n.operation in MATH:
-        a, b, c = (value(i) if i.enabled or i.links else np.zeros(len(COS)) for i in n.inputs[:3])
+        a, b, c = (value(i, back) if i.enabled or i.links else np.zeros(len(COS)) for i in n.inputs[:3])
         y = MATH[n.operation](a, b, c)
         return np.clip(y, 0, 1) if n.use_clamp else y
     raise Unknown(n.type)
@@ -137,10 +140,14 @@ def curve(mat):
                 continue
             opaque, glow, flip = n.inputs[0], n.inputs[1 + clear.index(False)], clear[1]
         try:
-            y = np.clip(value(opaque), 0, 1)
+            y, inside = (np.clip(value(opaque, back), 0, 1) for back in (0.0, 1.0))
         except Unknown:
             continue
-        found = fit(1 - y if flip else y)
+        if flip:
+            y, inside = 1 - y, 1 - inside
+        found = fit(y)
+        if found and inside.max() < 0.001:
+            found["front"] = True
         if found and glow is not None and emission(glow).max() > 0:
             found["emission"] = [round(float(x), 4) for x in emission(glow)]
         return found

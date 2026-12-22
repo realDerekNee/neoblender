@@ -1389,6 +1389,10 @@ for k, objs in enumerate(pages):
 # Clear head on, a mirror at a slant: the bakes look head on, so the opacity by the angle goes along in scene.json
 # (facing.py). Read before the trees below are folded.
 by_angle = {n: c for n in sorted(mats) for c in [facing_curve(mats[n])] if c}
+# What reflects from its outside only goes out one-sided, or a pane would mirror everything twice.
+one_sided = {n for n, c in by_angle.items() if c.pop("front", False)}
+for n in one_sided:
+    mats[n].use_backface_culling = True
 if by_angle:
     note(f"opacity by the angle: {', '.join(by_angle)}")
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
@@ -1507,6 +1511,7 @@ def baked_page_materials(k, maps, objs):
         p = principled_of(old)
         nm = bpy.data.materials.new(old.name + (" (baked)" if len(pages) == 1 else f" (baked {k})"))
         nm.use_nodes = True
+        nm.use_backface_culling = name in one_sided
         nt = nm.node_tree
         bsdf = nt.nodes["Principled BSDF"]
         uv = nt.nodes.new("ShaderNodeUVMap")
