@@ -387,7 +387,7 @@ mod tests {
         }
         // A precompile request must not use diagnostic state or launch Metal
         // unless its arguments are valid.
-        for spp in [0, 4097] {
+        for spp in [0, 8193] {
             assert_eq!(
                 precompile(Path::new("."), spp).unwrap_err(),
                 "invalid precompile request"
