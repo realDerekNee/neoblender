@@ -69,6 +69,21 @@ class LostWork(unittest.TestCase):
             self.assertEqual(p.add(at, self.parts[at], was=again[0][1]), [])
             np.testing.assert_allclose(p.finish(), sum(self.parts), rtol=1e-5)
 
+    def test_a_pass_a_little_darker_all_over_is_baked_again(self):
+        for at, kept in ((0, 0.91), (2, 0.97), (5, 0.91)):
+            parts = [q.copy() for q in self.parts]
+            parts[at] *= kept
+            parts[at][10, 10] = 900  # a firefly doesn't make up for it
+            p, again = self.run_passes(parts)
+            self.assertEqual([k for k, _ in again], [at])
+            self.assertEqual(p.add(at, self.parts[at], was=again[0][1]), [])
+            np.testing.assert_allclose(p.finish(), sum(self.parts), rtol=1e-5)
+
+    def test_a_pass_that_lost_samples_here_and_there(self):
+        parts = [q.copy() for q in self.parts]
+        parts[4][np.random.default_rng(5).random((512, 512)) < 0.09] = 0
+        self.assertEqual([k for k, _ in self.run_passes(parts)[1]], [4])
+
     def test_damaged_twice_and_then_trusted(self):
         parts = [q.copy() for q in self.parts]
         parts[4][380:470, 200:420] = 0

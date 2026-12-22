@@ -32,17 +32,22 @@ def blocks(img):
 
 
 def missing(got, ref):
-    """How much of the reference's light a pass lacks, counting only blocks at under half of theirs."""
+    """How much of the reference's light a pass lacks: dark patches, or a little less nearly everywhere.
+
+    Block by block, more light makes up for less, so noise cancels out; a block counts for at most twice its light, so
+    a few fireflies can't hide a loss."""
+    total = max(1e-12, float(ref.sum()))
     low = got < 0.5 * ref
-    return float((ref - got)[low].sum() / max(1e-12, ref.sum()))
+    return max(float((ref - got)[low].sum()), float((ref - np.minimum(got, 2 * ref)).sum())) / total
 
 
 class Passes:
     """The sum of a lightmap's passes: the same light every time, with other noise.
 
     Metal drops the command buffers of a process when another one's crash resets the GPU. A pass that lost them all
-    comes back black; one that lost some keeps dark patches, and nothing says so (Under the Ice: one of six passes
-    lacked 8% of its light). A pass with under 99% of the light of the first three's median is baked again."""
+    comes back black; one that lost some is darker, in patches or all over, and nothing says so (Under the Ice: one of
+    six passes lacked 8% of its light, in another run 9%). A pass with under 99% of the light of the first three's
+    median is baked again."""
 
     def __init__(self):
         self.total, self.held, self.ref = None, [], None
