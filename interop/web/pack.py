@@ -9,7 +9,7 @@ preview when there is one), the last is the full scene. Each lists its files and
 import json, os, shutil, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from glb_grid import regrid_file  # noqa: E402
+from glb_grid import fold_file, regrid_file  # noqa: E402
 
 src, dest = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
 gltfpack = sys.argv[sys.argv.index("--gltfpack") + 1] if "--gltfpack" in sys.argv else "gltfpack"
@@ -36,6 +36,7 @@ def pack_glb(name_in, name_out):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     finally:
         os.remove(grid)
+    fold_file(os.path.join(dest, name_out))
 
 
 def webp(name_in, name_out, width=None):

@@ -241,3 +241,44 @@ def regrid_file(src, dest, bits=16):
     stats = regrid(gltf, blob, bits)
     write_glb(dest, gltf, blob)
     return stats
+
+
+def fold(gltf):
+    """The node `regrid` adds under a part, and the one gltfpack adds under that, as one: OGIVE's 465 parts came out as
+    1,395 nodes instead of 930, and a phone's longest step was 41-48 ms instead of 33-38. Returns how many went."""
+    nodes, gone = gltf["nodes"], {}
+    for i, outer in enumerate(nodes):
+        if set(outer) - {"translation", "scale", "children", "extras"} or len(outer.get("children", ())) != 1:
+            continue
+        inner = nodes[outer["children"][0]]
+        if set(inner) - {"translation", "scale", "mesh"} or "mesh" not in inner:
+            continue
+        t, s = outer.get("translation", [0, 0, 0]), outer.get("scale", [1, 1, 1])
+        inner["translation"] = [a + b * c for a, b, c in zip(t, s, inner.get("translation", [0, 0, 0]))]
+        inner["scale"] = [a * b for a, b in zip(s, inner.get("scale", [1, 1, 1]))]
+        if "extras" in outer:
+            inner["extras"] = outer["extras"]
+        gone[i] = outer["children"][0]
+    targets = [c["target"] for a in gltf.get("animations", ()) for c in a["channels"] if "node" in c["target"]]
+    for t in targets:  # an animated node stays itself
+        if t["node"] in gone:
+            raise ValueError(f"node {t['node']} moves and can't be folded")
+    keep = [i for i in range(len(nodes)) if i not in gone]
+    place = {old: new for new, old in enumerate(keep)}
+    for holder in nodes:
+        if "children" in holder:
+            holder["children"] = [place[gone.get(i, i)] for i in holder["children"]]
+    for scene in gltf.get("scenes", ()):
+        scene["nodes"] = [place[gone.get(i, i)] for i in scene.get("nodes", ())]
+    for t in targets:
+        t["node"] = place[t["node"]]
+    gltf["nodes"] = [nodes[i] for i in keep]
+    return len(gone)
+
+
+def fold_file(path):
+    gltf, blob = read_glb(path)
+    n = fold(gltf)
+    if n:
+        write_glb(path, gltf, blob)
+    return n
