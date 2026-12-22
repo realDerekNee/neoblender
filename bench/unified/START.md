@@ -4,7 +4,7 @@ R27 试跑全部保留。此次重冻结源于脚本报错、中断后无法续�
 
 ## 1　新终端与续跑都先设置路径
 
-把交付文件放到 MacBook 的 `R27b-final`。保留 `R27-final`、R27 原目录和 `R27-assets`。每次只在一个终端运行一个阶段，不加第二把锁。若 R27 另一个参考端已在运行，等它正常退出，勿并发。仅在第 4 节静帧记账后核验留出文件。
+把 ZIP 和 `R27b-SHA256SUMS` 放到 MacBook 的 `.neoblender-context/R27b-final`。若只传 ZIP，先用 `export R27B_SHA256='交接消息里的64位摘要'` 设置校验值。保留 `R27-final`、R27 原目录和 `R27-assets`。每次只在一个终端运行一个阶段，不加第二把锁。若 R27 另一个参考端已在运行，等它正常退出，勿并发。仅在第 4 节静帧记账后核验留出文件。
 
 ```sh
 set -eu
@@ -23,8 +23,13 @@ REFKIT="$OLD/ref-kit/NeoBlender-f02b14e3bd99"
 CACHE="$OLD/local-v2"
 INPUTS="$BASE/R27-assets/inputs"
 HOLDOUTS="$BASE/R27-assets/holdouts"
-(cd "$DROP" && shasum -a 256 -c R27b-SHA256SUMS)
-FREEZE=$(cat "$DROP/FREEZE.txt")
+if [ -s "$DROP/R27b-SHA256SUMS" ]; then
+  (cd "$DROP" && grep '  R27b-MacBook.zip$' R27b-SHA256SUMS | shasum -a 256 -c -)
+else
+  printf '%s  %s\n' "${R27B_SHA256:?请先设置交接消息里的 R27B_SHA256}" "$DROP/R27b-MacBook.zip" | shasum -a 256 -c -
+fi
+FREEZE=$(unzip -p "$DROP/R27b-MacBook.zip" '*/KIT.json' | python3 -c 'import json,sys; print(json.load(sys.stdin)["revision"])')
+if [ -s "$DROP/FREEZE.txt" ]; then test "$FREEZE" = "$(cat "$DROP/FREEZE.txt")"; fi
 printf '%s\n' "$FREEZE" | grep -Eq '^[0-9a-f]{40}$'
 LAB="$BASE/.R27b-$FREEZE"
 KIT="$LAB/NeoBlender-$(printf '%s' "$FREEZE" | cut -c1-12)"
@@ -67,7 +72,7 @@ cat "$KIT/target/r27-host.json"
 已导入的 12 张 Studio 参考保留在原 `local-v2`，默认直接读。仅当原缓存缺条目且原只读 Studio 副本仍在时，才执行以下**可选补缺**。导入仅允许 machine、os、chip 不同，核验原键、输入、Blender、OIDN、设置、生产脚本、策略、种子、样本与票据哈希。
 
 ```sh
-r27b_book import-references --from-cache "$BASE/R27-assets/studio-refs" --source-keys "$DROP/cache-keys.json" --only phone_dark perfume_glass speaker_light classroom monster spring junk-shop barcelona-pavilion racing-car scanlands volume water
+r27b_book import-references --from-cache "$BASE/R27-assets/studio-refs" --source-keys "$PREV/cache-keys.json" --only phone_dark perfume_glass speaker_light classroom monster spring junk-shop barcelona-pavilion racing-car scanlands volume water
 ```
 
 ## 3　Phone 重验与纹理方向检查
