@@ -1723,9 +1723,11 @@ for k, objs in enumerate(pages):
     partly = sorted({sl.material.name for o in objs if any(unseen(o)) for sl in o.material_slots
                      if sl.material and sl.material.name in mats})
     if graded & {sl.material.name for sl in proxy.material_slots if sl.material}:
-        # What Shader to RGB sees: the lamps and the sky on a white surface, no bounces (as in EEVEE).
-        white = Unlit(looks, 1.0)
-        coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
+        # What Shader to RGB sees: the lamps and the sky on a white surface, no bounces (as in EEVEE), and no light
+        # from meshes that glow, such as Gaku's painted sky.
+        shown = {sl.material for o in around + [proxy] for sl in o.material_slots if sl.material}
+        white = Unlit([m for m in shown if m.use_nodes], 1.0)
+        coords = CoordSwap(shown)
         through = Unseen([mats[n] for n in partly], "nb_unseen")
         sky, world = sky_light(sc, OUT) if LM_DENOISE else None, sc.world
         if sky:
