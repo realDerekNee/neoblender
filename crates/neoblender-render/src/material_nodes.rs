@@ -403,12 +403,23 @@ impl Program {
         {
             return Err("a medium must be the only closure on a null boundary".into());
         }
+        let bump_reference = match graph.get("bump_reference") {
+            None => 0,
+            Some(id) if instanced && graph["version"] == 2 && leaves.len() == 1 => {
+                let slot = index(id, ops.len())?;
+                if ops[slot][0] != "bump" {
+                    return Err("invalid displacement normal".into());
+                }
+                slot
+            }
+            Some(_) => return Err("unsupported displacement normal".into()),
+        };
         for leaf in leaves {
             let kind = index(&leaf[0], if instanced { 16 } else { 14 })?;
             // Only v2 instanced Glossy understands distribution 2 (Beckmann).
             let glossy = instanced && graph["version"] == 2 && kind == 2;
             let mode = index(&leaf[1], if glossy { 3 } else { 2 })?;
-            rows.push([kind as f32, mode as f32, 0., 0.]);
+            rows.push([kind as f32, mode as f32, bump_reference as f32, 0.]);
             let mut inputs = [[0.; 4]; 7];
             refs(
                 &leaf[2],

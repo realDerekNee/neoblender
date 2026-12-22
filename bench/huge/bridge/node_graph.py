@@ -981,6 +981,7 @@ class Compiler:
             fixed = self.lower_fixed()
             if fixed is not None:
                 return fixed
+        bump_reference = None
         if disp and mat.displacement_method != "DISPLACEMENT":
             require(
                 disp.type == "DISPLACEMENT"
@@ -993,12 +994,20 @@ class Compiler:
             )
             args = self.leaves[0][2]
             heights = [self.input(disp.inputs["Height"], shift) for shift in range(3)]
-            normal = args[2] if args[2] != self.zero else self.coord("Normal")
-            args[2] = self.emit(
+            # Automatic displacement sets the shading normal before the
+            # surface graph runs. A tangent map builds its own frame from
+            # mesh attributes, while bump shadowing still needs that normal.
+            tangent_map = self.instanced and self.ops[args[2]][:2] == ["normal", 0]
+            normal = self.coord("Normal") if tangent_map or args[2] == self.zero else args[2]
+            bumped = self.emit(
                 "bump",
                 [*heights, normal, self.one, self.input(disp.inputs["Scale"])],
                 2 if disp.space == "OBJECT" else 0,
             )
+            if tangent_map:
+                bump_reference = bumped
+            else:
+                args[2] = bumped
         # Cycles generates ORCO on the undisplaced surface. Evaluating it
         # from the displaced hit position makes textures slide on animation.
         original_coordinates = bool(disp and mat.displacement_method != "BUMP" and "Generated" in self.needs)
@@ -1033,6 +1042,8 @@ class Compiler:
             needs=sorted(self.needs),
             limits=list(self.issues),
         )
+        if bump_reference is not None:
+            self.meta["node_graph"]["bump_reference"] = bump_reference
         if self.instanced and not getattr(getattr(mat, "cycles", None), "use_bump_map_correction", True):
             self.meta["node_graph"]["bump_map_correction"] = False
         return self.meta

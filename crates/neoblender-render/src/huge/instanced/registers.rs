@@ -24,6 +24,8 @@ pub(super) fn compact(p: &mut Program) -> usize {
     let leaves = rows[11][1] as usize;
     for j in 0..leaves {
         let start = ip + 8 * j;
+        // Leaf header z references the automatic displacement normal.
+        last[rows[start][2] as usize] = n;
         for &v in rows[start + 1..start + 8].iter().flatten() {
             last[v as usize] = n;
         }
@@ -46,6 +48,7 @@ pub(super) fn compact(p: &mut Program) -> usize {
     }
     for j in 0..leaves {
         let start = ip + 8 * j;
+        rows[start][2] = slots[rows[start][2] as usize] as f32;
         for v in rows[start + 1..start + 8].iter_mut().flatten() {
             *v = slots[*v as usize] as f32;
         }
@@ -112,6 +115,43 @@ mod tests {
         let desc = json!({"node_instance":vec![[0.;4];11],"channels":[],
             "node_graph":{"version":2,"ops":nodes,"leaves":[[0,0,a],[0,0,b]]}});
         Program::read_instanced(Path::new("."), &desc, &mut Atlas::default()).unwrap()
+    }
+
+    #[test]
+    fn displacement_reference_survives_register_reuse_without_a_socket() {
+        let mut inputs = [0; 28];
+        inputs[2] = 2;
+        inputs[3] = 6;
+        let mut desc = json!({
+            "node_instance": vec![[0.;4];11], "channels": [],
+            "node_graph": {
+                "version": 2,
+                "ops": [
+                    ["constant", 0, [], [[0,0,0,0]]],
+                    ["constant", 0, [], [[1,1,1,1]]],
+                    ["normal", 0, [0,1], []],
+                    ["coord", 4, [], []],
+                    ["bump", 2, [0,0,0,3,1,1], []],
+                    ["scalar", 0, [0], []],
+                    ["scalar", 0, [5], []]
+                ],
+                "leaves": [[0,0,inputs]], "bump_reference": 4
+            }
+        });
+        let read = |d: &serde_json::Value| Program::read_instanced(Path::new("."), d, &mut Atlas::default());
+        let mut p = read(&desc).unwrap();
+        compact(&mut p);
+        let normal = 12 + 2 * 5;
+        let bump = normal + 2 * 4;
+        let leaf = bump + 3 * 4;
+        assert_eq!(p.rows[leaf][2], p.rows[bump][3]);
+        assert_eq!(p.rows[leaf + 1][2], p.rows[normal][3]);
+        assert_ne!(p.rows[leaf][2], p.rows[leaf + 1][2]);
+        assert_ne!(p.rows[leaf][2], p.rows[leaf + 1][3]);
+        for bad in [0, 2, 7] {
+            desc["node_graph"]["bump_reference"] = json!(bad);
+            assert!(read(&desc).is_err());
+        }
     }
 
     #[test]
