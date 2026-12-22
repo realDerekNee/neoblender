@@ -20,19 +20,24 @@ info = json.load(open(os.path.join(src, "scene.json")))
 grids = {}
 
 
-def pack_glb(name_in, name_out):
+def pack_glb(name_in, name_out, uv_bits):
     # Quantized positions (16 bit) and normals, float UVs (quantized UVs move into per-texture transforms,
     # which a separately loaded lightmap would miss); keep node names (the viewer matches animated objects
     # by name), materials and extras; animation keys as exported (-af 0: no resampling, which moved fast
     # rotations off their frames). Textures stay WebP as Blender wrote them.
     # -kv: a plain-colour material uses no UVs in the glTF, and gltfpack dropped them with the only way to the
     # lightmap (Cozy Kitchen: 1,179 of 2,134 parts, its walls and floor among them, had no light).
+    # -vt: at gltfpack's 12 bits a texture coordinate lands up to a texel off on a 4096 px sheet, and what is
+    # smaller than that goes flat on it: 44% of Classroom's triangles, 42% of Monster's (16 bits: 1.3% and none).
+    # Those got one colour, no tangent for a normal map, and light from beside their island. 8% more bytes, so the
+    # preview, on screen for a second, keeps 12.
     # First, each mesh on a grid that suits its size, and no triangles without area (glb_grid.py).
     grid = os.path.join(dest, "_grid.glb")
     grids[name_out] = regrid_file(os.path.join(src, name_in), grid, 16)
     try:
         subprocess.run([gltfpack, "-i", grid, "-o", os.path.join(dest, name_out),
-                        "-cc", "-kn", "-km", "-ke", "-kv", "-vp", "16", "-vtf", "-vn", "10", "-af", "0"], check=True,
+                        "-cc", "-kn", "-km", "-ke", "-kv", "-vp", "16", "-vtf", "-vt", str(uv_bits), "-vn", "10", "-af", "0"],
+                       check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     finally:
         os.remove(grid)
@@ -45,11 +50,11 @@ def webp(name_in, name_out, width=None):
     subprocess.run(args + [os.path.join(src, name_in), "-o", os.path.join(dest, name_out)], check=True)
 
 
-pack_glb("scene.raw.glb", "scene.glb")
+pack_glb("scene.raw.glb", "scene.glb", 16)
 full = {"glb": "scene.glb"}
 preview = None
 if os.path.exists(os.path.join(src, "preview.raw.glb")):
-    pack_glb("preview.raw.glb", "preview.glb")
+    pack_glb("preview.raw.glb", "preview.glb", 12)
     preview = {"glb": "preview.glb"}
 lm = info.get("lightmap")
 if lm:
