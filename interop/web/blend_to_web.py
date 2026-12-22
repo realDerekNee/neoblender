@@ -1648,6 +1648,21 @@ def look_matrix_three(cam_obj):
     return m
 
 
+def pano_scene(objs):
+    """A scene with this one's world and render settings that holds only `objs`. Hiding the rest in place is not
+    enough: an animated hide_render is evaluated again when the render starts, and a watch that assembles itself
+    came back into its own sky."""
+    s = sc.copy()
+    s.name = "nb_pano"
+    for c in list(s.collection.children):
+        s.collection.children.unlink(c)
+    for o in list(s.collection.objects):
+        s.collection.objects.unlink(o)
+    for o in objs:
+        s.collection.objects.link(o)
+    return s
+
+
 def render_equirect(path, pos, samples, w_, h_, world_only=False, studio=False, display=False):
     cam_data = bpy.data.cameras.new("nb_pano")
     cam_data.type = "PANO"
@@ -1656,50 +1671,46 @@ def render_equirect(path, pos, samples, w_, h_, world_only=False, studio=False, 
     except Exception:
         cam_data.cycles.panorama_type = "EQUIRECTANGULAR"
     cam = bpy.data.objects.new("nb_pano", cam_data)
-    sc.collection.objects.link(cam)
     cam.location = pos
     cam.rotation_euler = (math.pi / 2, 0, -math.pi / 2)  # look along +X, Z up: u=0.5 faces +X
+    # The world alone, the studio (world, lights and reflection cards, without the product), or the whole scene.
+    if world_only:
+        rs = pano_scene([])
+    elif studio:
+        rs = pano_scene(cards + [o for o in sc.objects if o.type == "LIGHT"])
+    else:
+        rs = sc
+    rs.collection.objects.link(cam)
     prev = (sc.camera, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
             sc.render.image_settings.file_format, sc.render.filepath, sc.cycles.samples, sc.cycles.use_denoising,
-            sc.render.film_transparent)
-    hidden = []
+            sc.render.film_transparent, sc.view_settings.view_transform)
     shown = []
-    if world_only or studio:
-        for o in sc.objects:
-            if (o.type == "MESH" and o not in cards or o.type == "LIGHT" and world_only) and not o.hide_render:
-                o.hide_render = True
-                hidden.append(o)
-        if world_only:
-            for o in cards:
-                o.hide_render = True
-                hidden.append(o)
     if studio:
         for o in cards:
             o.visible_camera = True
             shown.append(o)
-    sc.camera = cam
-    sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = w_, h_, 100
-    sc.render.image_settings.file_format = "JPEG" if display else "HDR"
+    rs.camera = cam
+    rs.render.resolution_x, rs.render.resolution_y, rs.render.resolution_percentage = w_, h_, 100
+    rs.render.image_settings.file_format = "JPEG" if display else "HDR"
     if display:
-        sc.render.image_settings.quality = 84
-    sc.render.filepath = path
-    sc.cycles.samples = samples
-    sc.cycles.use_denoising = not world_only
-    sc.render.film_transparent = False
-    vt = sc.view_settings.view_transform
+        rs.render.image_settings.quality = 84
+    rs.render.filepath = path
+    rs.cycles.samples = samples
+    rs.cycles.use_denoising = not world_only
+    rs.render.film_transparent = False
     if not display:
-        sc.view_settings.view_transform = "Standard"
+        rs.view_settings.view_transform = "Standard"
     t = time.time()
-    bpy.ops.render.render(write_still=True)
+    bpy.ops.render.render(write_still=True, scene=rs.name)
     note(f"{os.path.basename(path)} {w_}x{h_} {samples} spp in {time.time() - t:.1f}s")
-    sc.view_settings.view_transform = vt
-    for o in hidden:
-        o.hide_render = False
     for o in shown:
         o.visible_camera = False
-    (sc.camera, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
-     sc.render.image_settings.file_format, sc.render.filepath, sc.cycles.samples, sc.cycles.use_denoising,
-     sc.render.film_transparent) = prev
+    if rs is sc:
+        (sc.camera, sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage,
+         sc.render.image_settings.file_format, sc.render.filepath, sc.cycles.samples, sc.cycles.use_denoising,
+         sc.render.film_transparent, sc.view_settings.view_transform) = prev
+    else:
+        bpy.data.scenes.remove(rs)
     bpy.data.objects.remove(cam, do_unlink=True)
 
 
