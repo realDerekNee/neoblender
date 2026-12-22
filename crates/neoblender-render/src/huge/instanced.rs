@@ -1,7 +1,7 @@
 //! Native two-level rendering of evaluated material programs. All images, geometry
 //! and hair come from the render dependency graph. No access to reference films.
 use super::*;
-use crate::material_nodes::{Atlas, Program};
+use crate::material_nodes::{Atlas, NodeTexture, Program};
 use serde_json::{json, Value};
 use std::io::Write;
 
@@ -1432,47 +1432,78 @@ fn render_inner<'scope>(
     copied?;
     loaded?;
     let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
-    // Copy each hardware-sampled image into its own texture, unchanged
-    // (RGBA8 bytes or RGBA32 floats), and write its handle into the table at
-    // the start of the atlas. Decoding stays in the shader after filtering.
+    // Read each hardware-sampled image straight into its own texture, texels
+    // unchanged (RGBA8 bytes or RGBA32 floats), through a bounded staging
+    // buffer. Its handle goes into the table at the start of the atlas.
+    // Decoding stays in the shader after filtering.
     let upload_start = Instant::now();
-    let atlas_base = code.len() * 16;
     let mut node_textures = Vec::with_capacity(atlas.textures().len());
     if !atlas.textures().is_empty() {
-        let cb = queue.commandBuffer().ok_or("texture command")?;
-        let blit = cb.blitCommandEncoder().ok_or("texture blit")?;
+        use rayon::prelude::*;
+        const STAGING: usize = 256 << 20;
+        let mut groups: Vec<(Vec<&NodeTexture>, usize)> = vec![];
         for t in atlas.textures() {
-            let desc = MTLTextureDescriptor::new();
-            desc.setTextureType(MTLTextureType::Type2D);
-            desc.setPixelFormat(if t.packed { MTLPixelFormat::RGBA8Unorm } else { MTLPixelFormat::RGBA32Float });
-            unsafe {
-                desc.setWidth(t.width);
-                desc.setHeight(t.height);
+            match groups.last_mut() {
+                Some((group, bytes)) if *bytes + t.bytes() <= STAGING => {
+                    group.push(t);
+                    *bytes += t.bytes();
+                }
+                _ => groups.push((vec![t], t.bytes())),
             }
-            desc.setStorageMode(MTLStorageMode::Private);
-            desc.setUsage(MTLTextureUsage::ShaderRead);
-            let texture = d.newTextureWithDescriptor(&desc).ok_or("node texture")?;
-            let row = t.width * if t.packed { 4 } else { 16 };
-            // SAFETY: the planned span lies inside the atlas and holds
-            // width * height texels of this format; the CPU writes are done.
-            unsafe {
-                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
-                    &program_buffer,
-                    atlas_base + t.first * 16,
-                    row,
-                    row * t.height,
-                    MTLSize { width: t.width, height: t.height, depth: 1 },
-                    &texture,
-                    0,
-                    0,
-                    MTLOrigin { x: 0, y: 0, z: 0 },
-                );
-            }
-            node_textures.push(texture);
         }
-        blit.endEncoding();
-        complete(&cb)?;
-        let table = unsafe { program_buffer.contents().as_ptr().cast::<u8>().add(atlas_base).cast::<u64>() };
+        let largest = groups.iter().map(|g| g.1).max().unwrap_or(0);
+        let mut staging = d
+            .newBufferWithLength_options(largest, MTLResourceOptions::StorageModeShared)
+            .ok_or("texture staging")?;
+        for (group, bytes) in groups {
+            let mut rest = region(&mut staging, 0, (bytes / 16) as u32, 16)?;
+            let mut reads = Vec::with_capacity(group.len());
+            for t in &group {
+                let (span, tail) = rest.split_at_mut(t.bytes());
+                reads.push((*t, span));
+                rest = tail;
+            }
+            reads
+                .into_par_iter()
+                .try_for_each(|(t, span)| Atlas::read_span(&t.path, span, t.packed))?;
+            let cb = queue.commandBuffer().ok_or("texture command")?;
+            let blit = cb.blitCommandEncoder().ok_or("texture blit")?;
+            let mut offset = 0;
+            for t in group {
+                let desc = MTLTextureDescriptor::new();
+                desc.setTextureType(MTLTextureType::Type2D);
+                desc.setPixelFormat(if t.packed { MTLPixelFormat::RGBA8Unorm } else { MTLPixelFormat::RGBA32Float });
+                unsafe {
+                    desc.setWidth(t.width);
+                    desc.setHeight(t.height);
+                }
+                desc.setStorageMode(MTLStorageMode::Private);
+                desc.setUsage(MTLTextureUsage::ShaderRead);
+                let texture = d.newTextureWithDescriptor(&desc).ok_or("node texture")?;
+                let row = t.width * if t.packed { 4 } else { 16 };
+                // SAFETY: this image's span starts at `offset`, holds width *
+                // height texels of this format and is no longer written.
+                unsafe {
+                    blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                        &staging,
+                        offset,
+                        row,
+                        row * t.height,
+                        MTLSize { width: t.width, height: t.height, depth: 1 },
+                        &texture,
+                        0,
+                        0,
+                        MTLOrigin { x: 0, y: 0, z: 0 },
+                    );
+                }
+                offset += t.bytes();
+                node_textures.push(texture);
+            }
+            blit.endEncoding();
+            // The staging buffer is refilled by the next group.
+            complete(&cb)?;
+        }
+        let table = unsafe { program_buffer.contents().as_ptr().cast::<u8>().add(code.len() * 16).cast::<u64>() };
         for (k, texture) in node_textures.iter().enumerate() {
             // MTLResourceID is the 64-bit handle a shader reads from a buffer.
             let id: u64 = unsafe { std::mem::transmute(texture.gpuResourceID()) };

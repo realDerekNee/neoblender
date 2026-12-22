@@ -54,20 +54,48 @@ pub(crate) const TEXTURE_TABLE_ROWS: usize = 2048;
 pub(crate) const TEXTURE_MAX_SIDE: usize = 16384;
 
 /// A node image that the instanced renderer samples through a Metal texture.
-/// `first` is its first atlas row; the texture copies those texels as is.
+/// It is read from its own file and takes no atlas rows.
 pub(crate) struct NodeTexture {
-    pub first: usize,
+    pub path: std::path::PathBuf,
     pub width: usize,
     pub height: usize,
     pub packed: bool,
+}
+
+impl NodeTexture {
+    /// Length of the image file: packed images are padded to whole rows.
+    pub(crate) fn bytes(&self) -> usize {
+        let texels = self.width * self.height;
+        (if self.packed { texels.div_ceil(4) } else { texels }) * 16
+    }
 }
 
 #[derive(Default)]
 struct Textures {
     float_filter: bool,
     images: Vec<NodeTexture>,
-    // Atlas page of each image -> 1-based table slot (0: sampled in software).
-    slots: std::collections::HashMap<usize, u32>,
+    // Image id, width, height and packing -> 1-based table slot.
+    slots: std::collections::HashMap<(usize, usize, usize, bool), u32>,
+}
+
+impl Textures {
+    /// The table slot of an image, or 0 when it must stay in the atlas.
+    fn slot(&mut self, root: &Path, id: usize, width: usize, height: usize, packed: bool) -> u32 {
+        if width.max(height) > TEXTURE_MAX_SIDE || !(packed || self.float_filter) {
+            return 0;
+        }
+        let next = self.images.len() + 1;
+        if let Some(slot) = self.slots.get(&(id, width, height, packed)) {
+            return *slot;
+        }
+        if next > 2 * TEXTURE_TABLE_ROWS {
+            return 0;
+        }
+        let path = root.join(format!("node{id}.rgba"));
+        self.images.push(NodeTexture { path, width, height, packed });
+        self.slots.insert((id, width, height, packed), next as u32);
+        next as u32
+    }
 }
 
 #[cfg(any(test, feature = "huge-scenes"))]
@@ -426,7 +454,7 @@ impl Program {
                 if w == 0 || h == 0 {
                     return Err("empty node image".into());
                 }
-                images.push((rows.len(), id, w, h, packed));
+                images.push((rows.len(), id, w, h, packed, mode & 256 != 0));
             }
             for row in list(&op[3])? {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
@@ -467,7 +495,17 @@ impl Program {
             rows.extend(inputs);
         }
 
-        for (slot, id, w, h, packed) in images {
+        for (slot, id, w, h, packed, cubic) in images {
+            // Cubic filtering reads the atlas in the shader; the rest go
+            // through the sampler and keep no copy in the atlas.
+            if let Some(t) = atlas.plan.as_mut().and_then(|p| p.textures.as_mut()).filter(|_| !cubic) {
+                let k = t.slot(root, id, w, h, packed);
+                if k != 0 {
+                    rows[slot][0] = 0.;
+                    rows[slot + 1][0] = k as f32;
+                    continue;
+                }
+            }
             let size = w * h;
             let offset = if let Some(off) = atlas.loaded.get(&(id, size, packed)) {
                 *off
@@ -497,19 +535,6 @@ impl Program {
                 off
             };
             rows[slot][0] = offset as f32;
-            if let Some(t) = atlas.plan.as_mut().and_then(|p| p.textures.as_mut()) {
-                let next = t.images.len() as u32 + 1;
-                let k = *t.slots.entry(offset).or_insert_with(|| {
-                    let fits = w <= TEXTURE_MAX_SIDE && h <= TEXTURE_MAX_SIDE && (packed || t.float_filter);
-                    if fits && (next as usize) <= 2 * TEXTURE_TABLE_ROWS {
-                        t.images.push(NodeTexture { first: offset * 256, width: w, height: h, packed });
-                        next
-                    } else {
-                        0
-                    }
-                });
-                rows[slot + 1][0] = k as f32;
-            }
         }
         if desc["node_attr"].is_u64() {
             let id = index(&desc["node_attr"], 16384)?;
@@ -789,6 +814,15 @@ mod tests {
         stream.read_into(&mut bytes).unwrap();
         assert_eq!(bytes, [255u8; 16]);
         assert!(stream.read_into(&mut bytes[..15]).is_err());
+        // The same image through a texture: a table slot instead of a page.
+        let mut sampled = Atlas::streaming_textures(false);
+        for _ in 0..2 {
+            let p = Program::read_instanced(&root, &d, &mut sampled).unwrap();
+            assert_eq!(p.rows.len(), program.rows.len() + 1);
+            assert_eq!((p.rows[17][2], p.rows[21][0], p.rows[22][0]), (2., 0., 1.));
+        }
+        assert_eq!((sampled.textures().len(), sampled.textures()[0].bytes()), (1, 16));
+        assert_eq!(sampled.stream_rows(), TEXTURE_TABLE_ROWS);
         d["node_graph"]["ops"][1][3][0][1] = json!(3);
         assert!(Program::read(&root, &d, &mut atlas).is_err());
         d["node_graph"]["ops"][1] = json!(["image", 0, [0], [[0, 1, 1, 0]]]);
