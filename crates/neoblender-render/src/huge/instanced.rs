@@ -15,6 +15,8 @@ mod moments;
 mod motion;
 mod optics;
 mod pipeline;
+#[cfg(test)]
+mod rectangle_test;
 mod registers;
 mod ribbons;
 mod shared;
