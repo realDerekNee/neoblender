@@ -8,7 +8,11 @@ Red Autumn Forest's flat trees came out as brown cloth, Gaku grey.
 - `Unlit`: while light is baked, the graded materials are plain diffuse (white to measure the light that falls on them,
   black so that they don't glow onto the others, as in EEVEE), keeping what is see-through see-through.
 - `Lit`: while colours are baked, Shader to RGB reads the light measured for its texel, times its Diffuse's colour.
+- `for_eevee`: the output EEVEE reads, and faces seen from behind left out where the material says so. Cycles ignores
+  that switch, and drawn outlines are a black shell around each part of which only the far side shows: Gaku's walls
+  came out black inside theirs.
 """
+CULL = "nb_cull"  # the Transparent BSDF for_eevee adds: it is no transparency of the material's own
 
 
 def trees(mat):
@@ -41,6 +45,35 @@ def explicit_emission(mat):
                 nt.links.new(e.outputs["Emission"], i)
                 made += 1
     return made
+
+
+def for_eevee(mat):
+    """The material as EEVEE reads it. True when its back faces are left out."""
+    nt = mat.node_tree if mat.use_nodes else None
+    out = nt.get_output_node("EEVEE") if nt else None
+    if out is None:
+        return False
+    for n in [n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial" and n != out]:
+        nt.nodes.remove(n)
+    out.target, out.is_active_output = "ALL", True
+    if not mat.use_backface_culling or not out.inputs["Surface"].links:
+        return False
+    old = out.inputs["Surface"].links[0].from_socket
+    geo, clear, mix = (nt.nodes.new(k) for k in ("ShaderNodeNewGeometry", "ShaderNodeBsdfTransparent",
+                                                 "ShaderNodeMixShader"))
+    clear.name = CULL
+    back = geo.outputs["Backfacing"]
+    if not mat.use_backface_culling_shadow:  # such a face still casts its shadow
+        ray, less = nt.nodes.new("ShaderNodeLightPath"), nt.nodes.new("ShaderNodeMath")
+        less.operation, less.use_clamp = "SUBTRACT", True
+        nt.links.new(back, less.inputs[0])
+        nt.links.new(ray.outputs["Is Shadow Ray"], less.inputs[1])
+        back = less.outputs[0]
+    nt.links.new(back, mix.inputs[0])
+    nt.links.new(old, mix.inputs[1])
+    nt.links.new(clear.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], out.inputs["Surface"])
+    return True
 
 
 def _measured(node):

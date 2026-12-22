@@ -5,7 +5,7 @@ import sys
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flat_styles import Lit, Unlit, explicit_emission, reads_shader  # noqa: E402
+from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader  # noqa: E402
 
 mat = bpy.data.materials.new("graded")
 mat.use_nodes = True
@@ -46,4 +46,17 @@ assert times.blend_type == "MULTIPLY" and times.inputs[6].links[0].from_node.bl_
 assert [round(v, 2) for v in times.inputs[7].default_value] == [0.5, 0.25, 1, 1]
 lit.restore()
 assert shape() == before and len(nt.nodes) == count
+
+# EEVEE's own output wins, and back faces go where the material says so, their shadows staying.
+cycles = new("ShaderNodeOutputMaterial")
+cycles.target, out.target = "CYCLES", "EEVEE"
+assert not for_eevee(mat) and shape() == before
+assert [n for n in nt.nodes if n.bl_idname == "ShaderNodeOutputMaterial"] == [out] and out.target == "ALL"
+mat.use_backface_culling = True
+assert for_eevee(mat)
+top = out.inputs["Surface"].links[0].from_node
+assert top.inputs[1].links[0].from_node == mix and top.inputs[2].links[0].from_node.name == CULL
+less = top.inputs[0].links[0].from_node
+assert less.operation == "SUBTRACT" and less.inputs[0].links[0].from_socket.name == "Backfacing"
+assert less.inputs[1].links[0].from_socket.name == "Is Shadow Ray"
 print("flat_styles ok")

@@ -24,7 +24,7 @@ import bpy, json, math, os, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from mathutils import Matrix  # noqa: E402
-from flat_styles import Lit, Unlit, explicit_emission, reads_shader, trees  # noqa: E402
+from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, trees  # noqa: E402
 from legacy import modernize  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
@@ -99,6 +99,7 @@ if FRAME is not None:
 FRAME = sc.frame_current
 
 # ------------------------------------------------------------------ Cycles on the GPU
+EEVEE = sc.render.engine != "CYCLES"  # what the scene was made for
 sc.render.engine = "CYCLES"
 try:
     prefs = bpy.context.preferences.addons["cycles"].preferences
@@ -393,7 +394,7 @@ def uses_transparency(mat):
     if not (mat and mat.use_nodes and mat.node_tree):
         return False
     for n in mat.node_tree.nodes:
-        if n.bl_idname == "ShaderNodeBsdfTransparent":
+        if n.bl_idname == "ShaderNodeBsdfTransparent" and n.name != CULL:
             return True
         if n.bl_idname == "ShaderNodeBsdfPrincipled":
             a = n.inputs["Alpha"]
@@ -407,6 +408,12 @@ for o in meshes:
     for s in o.material_slots:
         if s.material:
             mats[s.material.name] = s.material
+# Back faces left out: EEVEE does, Cycles never. The file says so too (glTF's doubleSided).
+culled = {n for n, m in mats.items() if EEVEE and for_eevee(m)}
+for n, m in mats.items():
+    m.use_backface_culling = n in culled
+if culled:
+    note(f"{len(culled)} materials show no back faces")
 opened = [n for n, m in mats.items() if open_groups(m)]
 if opened:
     note(f"{len(opened)} materials keep their shader in a node group: opened")
@@ -1177,7 +1184,8 @@ bake_objs = [o for o in needs_atlas if any(s.material and s.material.name in bak
 lm_objs = [o for o in needs_atlas if o.name not in animated] if LIGHTMAP else []
 if sc.camera:
     for o in lm_objs:
-        if faces_away(o, sc.camera.matrix_world.translation):
+        if faces_away(o, sc.camera.matrix_world.translation) and not any(
+                sl.material and sl.material.name in culled for sl in o.material_slots):
             unmirror(o.data, Matrix(), -1)
             turned.add(o.name)
     if turned:
@@ -1610,6 +1618,7 @@ def baked_page_materials(k, maps, objs):
         p = principled_of(old)
         nm = bpy.data.materials.new(old.name + (" (baked)" if len(pages) == 1 else f" (baked {k})"))
         nm.use_nodes = True
+        nm.use_backface_culling = name in culled
         nt = nm.node_tree
         bsdf = nt.nodes["Principled BSDF"]
         uv = nt.nodes.new("ShaderNodeUVMap")
