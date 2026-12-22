@@ -941,8 +941,13 @@ inline float pair_balance(float pdf,float other){
 inline float lamp_hit_pdf(uint label,float pdf){
     return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
 }
+inline float3 clipped(float3 value,float threshold){
+    float intensity=avg3(abs(value));
+    return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
+}
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
-                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,uint depth=0u){
+                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,uint depth=0u,
+                         float3 throughput=float3(1.f),float limit=0.f){
     float3 radiance=0;
 #ifdef NB_FIXED_LAMP_COUNT
     count=NB_FIXED_LAMP_COUNT;
@@ -1002,7 +1007,10 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             other*=light_importance(l,p,receiver)*float(count)/(total*b.cam[13].y);
 #endif
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
-        radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
+        // Each intersected lamp writes a separate film contribution.
+        // A second emitter must not consume the first one's clamp budget.
+        float3 le=l.power.xyz*(scale*INV_PI_F*weight/area);
+        radiance+=clipped(throughput*le,limit);
     }
     return radiance;
 }
@@ -1104,10 +1112,6 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
     ng=exit.back!=back?-exit.ng:exit.ng;
     tp*=weight*sum;
     return true;
-}
-inline float3 clipped(float3 value,float threshold){
-    float intensity=avg3(abs(value));
-    return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
 }
 #ifdef NB_CLAMP_LAMPS
 // A mesh with its own direct sample has just the BSDF term here.
@@ -2102,7 +2106,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver,info.depth.x),hitLimit);
+            L+=lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,
+                         previousPdf,previousSpatialMis,receiver,info.depth.x,tp,hitLimit);
         }
         if(h.type==intersection_type::none){
 #if NB_WORLD
