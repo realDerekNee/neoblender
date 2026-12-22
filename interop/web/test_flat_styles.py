@@ -5,7 +5,7 @@ import sys
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader  # noqa: E402
+from flat_styles import CULL, Lit, Unlit, explicit_emission, for_eevee, reads_shader, sky_light  # noqa: E402
 
 mat = bpy.data.materials.new("graded")
 mat.use_nodes = True
@@ -56,7 +56,65 @@ mat.use_backface_culling = True
 assert for_eevee(mat)
 top = out.inputs["Surface"].links[0].from_node
 assert top.inputs[1].links[0].from_node == mix and top.inputs[2].links[0].from_node.name == CULL
-less = top.inputs[0].links[0].from_node
-assert less.operation == "SUBTRACT" and less.inputs[0].links[0].from_socket.name == "Backfacing"
-assert less.inputs[1].links[0].from_socket.name == "Is Shadow Ray"
+
+# A culled face shades the floor below it, unless its shadow is culled too and its back is to the sun.
+sc = bpy.context.scene
+for o in list(sc.objects):
+    bpy.data.objects.remove(o)
+sc.render.engine, sc.cycles.device, sc.cycles.samples, sc.world = "CYCLES", "CPU", 4, None
+shell = bpy.data.materials.new("shell")
+shell.use_nodes = shell.use_backface_culling = True
+assert for_eevee(shell)
+bpy.ops.object.light_add(type="SUN", location=(0, 0, 5))
+bpy.context.object.data.energy = 3.14159
+bpy.ops.mesh.primitive_plane_add(size=4, rotation=(3.14159265, 0, 0))
+over = bpy.context.object
+over.data.materials.append(shell)
+bpy.ops.mesh.primitive_plane_add(size=1)
+floor, paper = bpy.context.object, bpy.data.materials.new("paper")
+paper.use_nodes = True
+page = paper.node_tree.nodes.new("ShaderNodeTexImage")
+page.image = bpy.data.images.new("page", 8, 8, float_buffer=True)
+paper.node_tree.nodes.active = page
+floor.data.materials.append(paper)
+
+
+def light():
+    bpy.ops.object.bake(type="DIFFUSE", pass_filter={"DIRECT"}, margin=0)
+    return round(sum(page.image.pixels[0::4]) / 64, 2)
+
+
+over.location.z = 1
+assert light() == 0
+see_through = bpy.data.materials.new("no shadow")
+see_through.use_nodes = see_through.use_backface_culling = see_through.use_backface_culling_shadow = True
+assert for_eevee(see_through)
+over.data.materials[0] = see_through
+assert light() == 1
+over.rotation_euler.x = 0
+assert light() == 0
+over.data.materials[0] = shell
+assert light() == 0
+
+# The sky's light on a white surface: an even sky gives its own colour all round, one lit from above more to what looks up.
+import numpy as np  # noqa: E402
+import tempfile  # noqa: E402
+
+assert sky_light(sc, tempfile.gettempdir()) is None
+sc.world = bpy.data.worlds.new("even")
+sc.world.use_nodes = True
+wt = sc.world.node_tree
+ground = next(n for n in wt.nodes if n.bl_idname == "ShaderNodeBackground")
+ground.inputs["Color"].default_value = (0.5, 0.25, 1, 1)
+ways = np.array([(0, 0, 1), (0, 0, -1), (1, 0, 0), (0, 1, 0)], dtype=np.float32)
+assert np.allclose(sky_light(sc, tempfile.gettempdir())(ways), [(0.5, 0.25, 1)] * 4, atol=0.01)
+at, sep = wt.nodes.new("ShaderNodeTexCoord"), wt.nodes.new("ShaderNodeSeparateXYZ")
+for axis in "XYZ":  # the sky is 1 + the direction's part along the axis: 1 + 2/3 of the normal's falls on a surface
+    wt.links.new(at.outputs["Generated"], sep.inputs[0])
+    add = wt.nodes.new("ShaderNodeMath")
+    add.inputs[1].default_value = 1.0
+    wt.links.new(sep.outputs[axis], add.inputs[0])
+    wt.links.new(add.outputs[0], ground.inputs["Color"])
+    want = 1 + 2 / 3 * ways["XYZ".index(axis) == np.arange(3)[None].repeat(4, 0)]
+    assert np.allclose(sky_light(sc, tempfile.gettempdir())(ways)[:, 0], want, atol=0.02), axis
 print("flat_styles ok")
