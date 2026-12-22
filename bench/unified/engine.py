@@ -167,9 +167,17 @@ class Frame:
             folder=self.temp/f"layer{i}"
             folder.mkdir()
             with self.queue.take(self.label+f"-export{i}") as t:
-                self.bg(t,"capture",HUGE/"instanced.py",
-                        dict(view_layer=name,out=str(folder),bulk_mesh=True,edits=None,seal=False,
-                             pillow=sysconfig.get_paths()["purelib"]), "instance_entry.py")
+                # Cached Cycles pixels are independent of the Neo mesh and BSDF layout.
+                # Re-evaluate the source layer even when its reference is already ready.
+                row=self.bg(t,"capture",HUGE/"instanced.py",
+                            dict(view_layer=name,out=str(folder),bulk_mesh=True,edits=None,seal=False,
+                                 base=None,incremental=False,reuse_from=None,
+                                 pillow=sysconfig.get_paths()["purelib"]), "instance_entry.py")
+            check("restored" in row and row["restored"] is None and not (folder/"delta.json").exists(),
+                  "expected a fresh Neo tangent and material capture")
+            for artifact in ("native.json","controls.json","corners.bin"):
+                path=folder/artifact
+                check(path.is_file() and not path.is_symlink(),"incomplete Neo capture "+artifact)
             self.layers[name]=str(folder)
         check(self.layers and (self.transport["compositor"] or len(self.layers)==1),"invalid layer coverage")
 
