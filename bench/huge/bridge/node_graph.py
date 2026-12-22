@@ -1033,6 +1033,8 @@ class Compiler:
             needs=sorted(self.needs),
             limits=list(self.issues),
         )
+        if self.instanced and not getattr(getattr(mat, "cycles", None), "use_bump_map_correction", True):
+            self.meta["node_graph"]["bump_map_correction"] = False
         return self.meta
 
 
