@@ -23,6 +23,7 @@ import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
+from light_pits import pits  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
@@ -1205,7 +1206,11 @@ def bake_lightmap(proxy, tag, with_color):
         n = pixels(img)
         normals = np.where(covered[..., None], n[..., :3] * 2 - 1, 0).astype(np.float32)
         bpy.data.images.remove(img)
-    irr, full = (None if acc[k] is None else fill_gaps(acc[k] / passes, covered) for k in ("irr", "full"))
+    # Black specks where two layers all but touch (light_pits.py) are filled like the gaps between islands.
+    specks = pits(acc["irr"] / passes, covered)
+    if specks.any():
+        note(f"  {int(specks.sum())} texels without light next to lit ones filled")
+    irr, full = (None if acc[k] is None else fill_gaps(acc[k] / passes, covered & ~specks) for k in ("irr", "full"))
     return irr, full, normals
 
 
