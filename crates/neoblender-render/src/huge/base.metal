@@ -870,7 +870,36 @@ struct Closure {
 #endif
 };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
-struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
+#if (defined(NB_INSTANCED) && NB_CAMERA_GUIDES && NB_ADAPTIVE && NB_WAVE && !NB_SCATTERING && !NB_OPTICAL_TREE)
+#define NB_PATH_FEATURES 1
+#else
+#define NB_PATH_FEATURES 0
+#endif
+struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w;
+#if NB_PATH_FEATURES
+    float3 diffuse, specular, normal;
+#endif
+};
+
+#if NB_PATH_FEATURES
+inline void feature_lobe(thread Aov &aov, float3 albedo, float3 normal, float alpha) {
+    float diffuse=smoothstep(0.f,.15f,alpha);
+    float weight=avg3(albedo);
+    aov.diffuse+=albedo*diffuse;
+    aov.specular+=albedo*(1.f-diffuse);
+    aov.normal+=normal*weight;
+    aov.sum_w+=weight;
+    aov.nonspec_w+=weight*diffuse;
+}
+
+// As in Cycles film_write_denoising_features_surface: transmission through
+// a transparent closure is independent of the diffuse fraction.
+inline float3 deferred_albedo(thread const Aov &guides, float3 tr, thread float &f) {
+    f=guides.sum_w>0.f?smoothstep(0.f,.5f,guides.nonspec_w/guides.sum_w):0.f;
+    float3 deferred=guides.specular*(1.f-f)+tr;
+    return maxc(abs(deferred))>1.e-4f?deferred:float3(0);
+}
+#endif
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
@@ -884,12 +913,23 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
             // their albedo and normal instead of noisy reflected scenery.
             if (l.kind == K_DIFFUSE || guide_alpha > GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
                 aov.diff_alb += albedo;
+#if !NB_PATH_FEATURES
                 aov.nonspec_w += l.sw;
+#endif
             } else {
                 aov.spec_alb += albedo;
             }
             aov.nsum += l.n * l.sw;
+#if NB_PATH_FEATURES
+            // Feature weights use closure albedo, not the sampling
+            // probabilities modified by the integrator.
+            bool glossy=(l.kind>=K_SPEC && l.kind<=K_GLASS) || l.kind==K_THIN;
+            float alpha=glossy?guide_alpha:1.f;
+            if(glossy && l.axis.w>0.f)alpha=sqrt(max(0.f,alpha*l.axis.w));
+            feature_lobe(aov,albedo,l.n,alpha);
+#else
             aov.sum_w += l.sw;
+#endif
         }
     }
 }

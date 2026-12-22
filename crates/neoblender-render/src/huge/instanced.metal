@@ -1956,10 +1956,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #if NB_CAMERA_GUIDES
     uint guideIndex=index+lane*batch.w*batch.h;
-    // Camera rays own disjoint cells. Indirect queues carry no guide data.
+    // Camera rays and their continuations own disjoint cells.
     // The reconstruction pass consumes each batch before the lanes are reused.
     if(first==0u && !batch.pad1 && (NB_FOOTPRINT || batch.sample==0u))features[guideIndex]=CameraFeatures{};
+#if NB_PATH_FEATURES
+    float3 featureTp=stage?film[guideIndex].emit.xyz:float3(1.f);
+    bool wantGuides=any(featureTp!=0.f);
+#else
     bool wantGuides=true;
+#endif
 #else
     bool wantGuides=false;
 #endif
@@ -2072,6 +2077,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!stage)film[guideIndex].emit.w=coverage;
 #endif
 #endif
+#if NB_PATH_FEATURES
+        // Radiance and camera emission travel in the continuation itself.
+        // Until resolve, its film lane can store the feature throughput.
+        // Preserve .w (coverage or depth).
+        film[guideIndex].emit.xyz=featureTp;
+#endif
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),
@@ -2106,6 +2117,13 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             if(camera)sum.skyMist.xyz+=background;
 #elif NB_GUIDE_COVERAGE
             if(camera)coverage+=saturate(avg3(tp));
+#endif
+#if NB_PATH_FEATURES
+            if(wantGuides){
+                CameraFeatures current=features[guideIndex];
+                current.albedo=packed_float3(float3(current.albedo)+featureTp*clipped(background,hitLimit));
+                features[guideIndex]=current;
+            }
 #endif
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
             else L+=clipped(background,hitLimit);
@@ -2224,19 +2242,47 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         Aov guides={};float4 scatter=0;
         float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
         uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
-        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,scatter_lobe,guides,base,rough,ior,n,scatter,profile,info);
+        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && (camera || NB_PATH_FEATURES),scatter_lobe,guides,base,rough,ior,n,scatter,profile,info);
+#if NB_PATH_FEATURES
+        // Only replace first-hit guides on paths that defer some feature
+        // weight. Keep collecting until the deferred albedo vanishes.
+        bool firstGuide=false;
+        if(wantGuides){
+            float f;
+            float3 deferred=deferred_albedo(guides,tr.xyz,f);
+            bool follow=any(deferred!=0.f);
+            firstGuide=camera && !follow && info.transparent==0u;
+            if(!firstGuide){
+                float opaqueWeight=guides.sum_w+avg3(tr.xyz);
+                float3 nsum=opaqueWeight>0.f?guides.normal*(f*avg3(featureTp)/opaqueWeight):float3(0);
+                float3 local=float3(dot(nsum,cam[2].xyz),dot(nsum,cam[3].xyz),dot(nsum,cam[1].xyz));
+                CameraFeatures current=features[guideIndex];
+                float3 alb=f*guides.diffuse+clipped(tp*cl.emission,hitLimit);
+                current.albedo=packed_float3(float3(current.albedo)+featureTp*alb);
+                current.normal=packed_float3(float3(current.normal)+local);
+                features[guideIndex]=current;
+            }
+            featureTp*=deferred;
+            wantGuides=any(featureTp!=0.f);
+        }
+#endif
         if(camera){
             emission+=tp*cl.emission;
             float3 opacity=saturate(1.f-tr.xyz);
 #if NB_CAMERA_GUIDES
-            float3 alb=guides.diff_alb+guides.spec_alb;
-            float3 normal=dot(guides.nsum,guides.nsum)>1.e-12f?normalize(guides.nsum):n;
-            // Denoising Normal uses camera forward as +Z in Cycles, independent of detail recovery.
-            float3 local=float3(dot(normal,cam[2].xyz),dot(normal,cam[3].xyz),dot(normal,cam[1].xyz));
-            CameraFeatures current=features[guideIndex];
-            current.albedo=packed_float3(float3(current.albedo)+saturate(tp*alb));
-            current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
-            features[guideIndex]=current;
+#if NB_PATH_FEATURES
+            if(firstGuide)
+#endif
+            {
+                float3 alb=guides.diff_alb+guides.spec_alb;
+                float3 normal=dot(guides.nsum,guides.nsum)>1.e-12f?normalize(guides.nsum):n;
+                // Denoising Normal uses camera forward as +Z in Cycles, independent of detail recovery.
+                float3 local=float3(dot(normal,cam[2].xyz),dot(normal,cam[3].xyz),dot(normal,cam[1].xyz));
+                CameraFeatures current=features[guideIndex];
+                current.albedo=packed_float3(float3(current.albedo)+saturate(tp*alb));
+                current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
+                features[guideIndex]=current;
+            }
 #if NB_GUIDE_COVERAGE
             coverage+=saturate(avg3(tp*opacity));
 #endif

@@ -8,6 +8,8 @@ use std::io::Write;
 mod adaptive;
 mod archive;
 mod bands;
+#[cfg(test)]
+mod path_features_test;
 mod features;
 mod footprint;
 mod guides;
