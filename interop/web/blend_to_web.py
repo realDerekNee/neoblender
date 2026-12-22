@@ -1092,13 +1092,14 @@ lm_objs = [o for o in needs_atlas if o.name not in animated] if LIGHTMAP else []
 
 
 def sss_of(m):
-    """Subsurface scattering sets the colour you see (Blender 4+ counts the scattered light as diffuse)."""
+    """Subsurface scattering sets the colour you see (Blender 4+ counts the scattered light as diffuse). So does a
+    Translucent sheet, paper round a cupcake: its light comes through from behind."""
     pr = principled_of(m)
     if pr is not None:
         w = pr.inputs.get("Subsurface Weight")
         return w is not None and (bool(w.links) or w.default_value > 0.01)
     r = out_surface(m)
-    return bool(r and r[1] and r[1].bl_idname == "ShaderNodeSubsurfaceScattering")
+    return bool(r and r[1] and r[1].bl_idname in ("ShaderNodeSubsurfaceScattering", "ShaderNodeBsdfTranslucent"))
 
 
 # Subsurface materials: the raster multiplies albedo by irradiance and the path tracer has no subsurface, so
@@ -2017,6 +2018,9 @@ info = {
     "tonemap": tonemap,
     # Wet ground and other flat, smooth materials the viewer mirrors the scene in (planar.py).
     "planar": {"materials": [] if animated else planar_materials(sc, meshes)},
+    # Flesh, wax, ice: their lightmap is the light Cycles scattered inside them, which a path tracer without
+    # subsurface can show as it is; by the names the materials have in Blender.
+    "scattering": {"materials": sorted(sss_mats)},
     "camera": camera,
     "unit_scale": sc.unit_settings.scale_length,
     "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg,focus,fstop", "keys": path},
