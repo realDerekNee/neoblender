@@ -23,6 +23,7 @@ import bpy, bmesh, json, math, os, sys, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
+from cutouts import drawn_as  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_back,  # noqa: E402
                          reads_shader, sky_light, take_off_shell, trees)
@@ -592,14 +593,16 @@ for o in meshes:
         needs_atlas.append(o)
 
 
-def see_through(mat):
-    if uses_transparency(mat):
-        return True
+def is_glass(mat):
     return bool(mat and mat.use_nodes and mat.node_tree) and any(
         n.bl_idname in ("ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction")
         or (n.bl_idname == "ShaderNodeBsdfPrincipled"
             and (n.inputs["Transmission Weight"].links or n.inputs["Transmission Weight"].default_value > 0.01))
         for n in mat.node_tree.nodes)
+
+
+def see_through(mat):
+    return uses_transparency(mat) or is_glass(mat)
 
 
 def seen_from_orbit(w=256, h=144):
@@ -1196,9 +1199,13 @@ class CoordSwap:
                     n.layer_name = "nb_vcol"
                     self.saved.append((nt, "layer", [n]))
                 elif (n.bl_idname.startswith("ShaderNodeTex") and n.bl_idname not in
-                      ("ShaderNodeTexImage", "ShaderNodeTexEnvironment", "ShaderNodeTexCoord")):
+                      ("ShaderNodeTexImage", "ShaderNodeTexEnvironment", "ShaderNodeTexCoord",
+                       "ShaderNodeTexWhiteNoise")):
+                    # With nothing plugged in they read Generated (white noise reads its own value). Their sockets hide
+                    # the value for just that reason; passed over for it, a lemon's grain came out as wide as the
+                    # whole stall is to the lemon.
                     v = n.inputs.get("Vector")
-                    if v is not None and not v.links and not v.hide_value:
+                    if v is not None and not v.links:
                         nt.links.new(attr("nb_gen"), v)
                         self.saved.append((nt, None, [v]))
             self.saved.append((nt, "nodes", list(attrs.values())))
@@ -1706,7 +1713,7 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
         img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
         lit = Lit([m for m in proxy_mats if m.name in graded], img, "nb_atlas")
     coords = CoordSwap(proxy_mats, back=bool(turned))
-    shade = Occlusion(proxy_mats if culled & {m.name for m in proxy_mats} else [])
+    shade = Occlusion(proxy_mats if EEVEE else [])
     try:
         if shade.mats:
             img = new_image("nb_occlusion", True)
@@ -2059,7 +2066,35 @@ def baked_page_materials(k, maps, objs):
         save_png(a, os.path.join(OUT, f_base), srgb_encode=True)
         i_base.reload()
     names = sorted({s.material.name for o in objs for s in o.material_slots if s.material} & bake_mats)
-    replaced = {}
+    replaced, solid, solid_faces = {}, {}, {}
+
+    def sort_alpha(name):
+        """drawn_as for one material: {object: which of its faces are solid}, how to draw the rest, its opacity."""
+        uvs, faces, own, count = [], [], [], 0
+        for o in objs:
+            slots = [i for i, s in enumerate(o.material_slots) if s.material and s.material.name == name]
+            if o not in bake_set or not slots:
+                continue
+            me = o.data
+            me.calc_loop_triangles()
+            n = len(me.loop_triangles)
+            loops, poly = np.empty(n * 3, dtype=np.int32), np.empty(n, dtype=np.int32)
+            me.loop_triangles.foreach_get("loops", loops)
+            me.loop_triangles.foreach_get("polygon_index", poly)
+            slot = np.empty(len(me.polygons), dtype=np.int32)
+            me.polygons.foreach_get("material_index", slot)
+            uv = np.empty(len(me.loops) * 2, dtype=np.float32)
+            me.uv_layers["nb_atlas"].uv.foreach_get("vector", uv)
+            mine = np.isin(slot[poly], slots)
+            uvs.append(uv.reshape(-1, 2)[loops.reshape(-1, 3)[mine]])
+            faces.append(poly[mine] + count)
+            own.append((o, slot, slots, count))
+            count += len(me.polygons)
+        if not count or not sum(map(len, uvs)):
+            return None
+        whole, how, mean = drawn_as(alpha, np.concatenate(uvs), np.concatenate(faces))
+        return {o: whole[c:c + len(slot)] & np.isin(slot, slots) for o, slot, slots, c in own}, how, mean
+
     for name in names:
         old = mats[name]
         p = principled_of(old)
@@ -2080,12 +2115,20 @@ def baked_page_materials(k, maps, objs):
 
         tb = tex(i_base)
         nt.links.new(tb.outputs["Color"], bsdf.inputs["Base Color"])
-        if name in alpha_mats:
-            nt.links.new(tb.outputs["Alpha"], bsdf.inputs["Alpha"])
-            try:
+        drawn = sort_alpha(name) if name in alpha_mats else None
+        if drawn:
+            solid_faces[name], how, mean = drawn
+            opacity = tb.outputs["Alpha"]
+            if how == "MASK":
+                cut = nt.nodes.new("ShaderNodeMath")  # the exporter reads a rounded alpha as a cut-out at 0.5
+                cut.operation = "ROUND"
+                nt.links.new(opacity, cut.inputs[0])
+                opacity = cut.outputs[0]
+            elif how == "BLEND" and mean > 0.55 and not is_glass(old):
+                nm["nb_layers"] = 1  # leaves over leaves: the viewer lets them hide what is behind
+            if how:
+                nt.links.new(opacity, bsdf.inputs["Alpha"])
                 nm.surface_render_method = "BLENDED"
-            except Exception:
-                nm.blend_method = "BLEND"
         to = tex(i_orm)
         sep = nt.nodes.new("ShaderNodeSeparateColor")
         nt.links.new(to.outputs["Color"], sep.inputs["Color"])
@@ -2106,15 +2149,36 @@ def baked_page_materials(k, maps, objs):
                 if kk in p.inputs and kk in bsdf.inputs and not p.inputs[kk].links:
                     bsdf.inputs[kk].default_value = p.inputs[kk].default_value
         replaced[name] = nm
+        if drawn and how and any(f.any() for f in solid_faces[name].values()):
+            solid[name] = whole = nm.copy()
+            whole.name = nm.name + " solid"
+            whole.pop("nb_layers", None)
+            whole.surface_render_method = "DITHERED"
+            i = whole.node_tree.nodes["Principled BSDF"].inputs["Alpha"]
+            whole.node_tree.links.remove(i.links[0])
+            i.default_value = 1.0
+    if solid_faces:
+        ways = [replaced[n].node_tree.nodes["Principled BSDF"].inputs["Alpha"].links for n in solid_faces]
+        note(f"page {k}: of {len(ways)} materials with alpha {sum(not x for x in ways)} are solid all over, "
+             f"{sum(bool(x) and x[0].from_node.type == 'MATH' for x in ways)} cut out")
     if has_emission:
         note(f"page {k}: {len(emits & set(names))} of {len(names)} baked materials emit: "
              + ", ".join(sorted(emits & set(names))[:12]))
     for o in objs:
         if o not in bake_set:
             continue
+        used = [s.material.name if s.material else None for s in o.material_slots]
         for s in o.material_slots:
             if s.material and s.material.name in replaced:
                 s.material = replaced[s.material.name]
+        for name in {n for n in used if n in solid}:
+            whole = solid_faces[name][o]
+            if whole.any():
+                slot = np.empty(len(whole), dtype=np.int32)
+                o.data.polygons.foreach_get("material_index", slot)
+                o.data.materials.append(solid[name])
+                slot[whole] = len(o.data.materials) - 1
+                o.data.polygons.foreach_set("material_index", slot)
     return len(replaced)
 
 
@@ -2526,7 +2590,7 @@ kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_apply=Tr
           # by them.
           export_vertex_color="NONE", export_all_vertex_colors=False,
           # Pages: each object carries its atlas page (`nb_page`) for the viewer's lightmap.
-          export_extras=len(pages) > 1,
+          export_extras=len(pages) > 1 or any("nb_layers" in m for m in bpy.data.materials),
           # Otherwise the exporter goes to frame 0 first: what is keyed left the place it was baked in (DOGWALK's trees).
           export_current_frame=not (ANIM and animated))
 if ANIM and animated:
