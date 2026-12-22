@@ -21,6 +21,8 @@ mod registers;
 mod ribbons;
 mod shared;
 mod world;
+#[cfg(test)]
+mod range_test;
 
 // fault[0] remains the hard error mask. Only diagnostic builds of the shader
 // can access the two nine-word records following it (see trace_interval).
