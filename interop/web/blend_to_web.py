@@ -27,6 +27,7 @@ from mathutils import Matrix  # noqa: E402
 from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
                          sky_light, trees)
 from legacy import modernize  # noqa: E402
+from near_light import small_islands, smooth  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
@@ -1520,6 +1521,64 @@ class IdSwap:
     restore = MaskSwap.restore
 
 
+def small_places(proxy):
+    """For near_light.smooth: where each texel of the proxy is, which way it faces and how large it is in the world (0 on
+    islands large enough for the denoiser). None when all are."""
+    me, n = proxy.data, len(proxy.data.loops)
+    uv, lv = np.empty(n * 2, dtype=np.float32), np.empty(n, dtype=np.int32)
+    me.uv_layers["nb_atlas"].uv.foreach_get("vector", uv)
+    me.loops.foreach_get("vertex_index", lv)
+    starts = np.empty(len(me.polygons), dtype=np.int32)
+    me.polygons.foreach_get("loop_start", starts)
+    count = np.diff(np.r_[starts, n])
+    face, uv = np.repeat(np.arange(len(starts)), count), uv.reshape(-1, 2)
+    co = np.empty(len(me.vertices) * 3, dtype=np.float32)
+    me.vertices.foreach_get("co", co)
+    m = np.array(proxy.matrix_world)
+    co = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+    nxt = np.arange(1, n + 1)
+    nxt[starts + count - 1] = starts
+    cross = np.cross(co[lv], co[lv[nxt]])
+    area = np.linalg.norm([np.bincount(face, cross[:, i], len(starts)) for i in range(3)], axis=0) / 2
+    texel = small_islands(uv_islands(lv, uv, face, len(starts)), uv, face, area, ATLAS)
+    if not texel.any():
+        return None
+    me.attributes.new("nb_texel", "FLOAT", "FACE").data.foreach_set("value", texel)
+    lo = co.min(axis=0)
+    span = float((co.max(axis=0) - lo).max()) or 1.0
+    probe = bpy.data.materials.new("nb_place")
+    probe.use_nodes = True
+    nt = probe.node_tree
+    nt.nodes.clear()
+    at, big, move, glow, out = (nt.nodes.new("ShaderNode" + k) for k in (
+        "NewGeometry", "Attribute", "VectorMath", "Emission", "OutputMaterial"))
+    big.attribute_name = "nb_texel"
+    move.operation = "MULTIPLY_ADD"
+    move.inputs[1].default_value, move.inputs[2].default_value = (1 / span,) * 3, tuple(-lo / span)
+    nt.links.new(at.outputs["Position"], move.inputs[0])
+    nt.links.new(glow.outputs[0], out.inputs[0])
+    slots = [(sl, sl.material) for sl in proxy.material_slots]
+    clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
+    sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
+    try:
+        for sl, _ in slots:
+            sl.material = probe
+        got = []
+        for socket in (move.outputs[0], big.outputs["Color"]):
+            nt.links.new(socket, glow.inputs["Color"])
+            img = new_image("nb_places", True)
+            bake("EMIT", img, [proxy], 1)
+            got.append(pixels(img)[..., :3].copy())
+            bpy.data.images.remove(img)
+    finally:
+        sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
+        for sl, m in slots:
+            sl.material = m
+        bpy.data.materials.remove(probe)
+        me.attributes.remove(me.attributes["nb_texel"])
+    return got[0] * span, got[1][..., 0]
+
+
 def bake_lightmap(proxy, tag, with_color, light=("DIRECT", "INDIRECT"), samples=LM_SAMPLES):
     """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
     # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
@@ -1793,6 +1852,7 @@ for k, objs in enumerate(pages):
     through = Unseen([mats[n] for n in partly], "nb_unseen")
     try:
         page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
+        places = small_places(proxy) if LM_DENOISE else None
     finally:
         through.restore()
         coords.restore()
@@ -1800,9 +1860,15 @@ for k, objs in enumerate(pages):
         undo_attrs()
         proxy_done()
     if LM_DENOISE:
-        page_lm[k] = denoise(page_lm[k], f"irr{k}", normals)
-        if page_full[k] is not None:
-            page_full[k] = denoise(page_full[k], f"full{k}", normals)
+        for name, page in (("irr", page_lm), ("full", page_full)):
+            if page[k] is None:
+                continue
+            clean = denoise(page[k], f"{name}{k}", normals)
+            if places is not None:
+                t, small = time.time(), places[1] > 0
+                clean[small] = smooth(page[k], places[0], normals, places[1])[small]
+                note(f"light on small islands smoothed: {100 * small.mean():.0f}% of the page, {time.time() - t:.0f}s")
+            page[k] = clean
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
