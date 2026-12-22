@@ -23,6 +23,7 @@ import bpy, json, math, os, sys, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
+from mathutils import Matrix  # noqa: E402
 from flat_styles import Lit, Unlit, explicit_emission, reads_shader, trees  # noqa: E402
 from legacy import modernize  # noqa: E402
 from node_groups import open_groups  # noqa: E402
@@ -161,9 +162,18 @@ for o in list(sc.objects):
         o.select_set(True)
 if bpy.context.selected_objects:
     vl.objects.active = bpy.context.selected_objects[0]
+    before = set(sc.objects)
     try:
         bpy.ops.object.duplicates_make_real(use_base_parent=True, use_hierarchy=True)
         note(f"instances made real ({len(bpy.context.selected_objects)} objects)")
+        # The mesh a curve's or a text's nodes make counts as an instance of it: it came out here and once more below.
+        # Two copies in one place shade each other (DOGWALK's patches of snow were black).
+        twice = [c for c in set(sc.objects) - before
+                 if c.parent in before and c.type != "MESH" and c.data is not None and c.data == c.parent.data]
+        for c in twice:
+            bpy.data.objects.remove(c, do_unlink=True)
+        if twice:
+            note(f"{len(twice)} curves with nodes came out twice: one copy kept")
     except Exception as e:
         note(f"duplicates_make_real: {e}")
 
@@ -232,6 +242,16 @@ if orphans:
 for o in doomed:
     bpy.data.objects.remove(o, do_unlink=True)
 note(f"{len(meshes)} mesh objects, {sum(len(o.data.polygons) for o in meshes)} faces")
+if not ANIM:
+    # The glTF exporter puts armatures in their rest pose, and what hangs on a bone went there with it: DOGWALK's girl
+    # lost her head and nose to a place near the origin.
+    held = [o for o in meshes if o.parent and o.parent_type == "BONE"]
+    for o in held:
+        m = o.matrix_world.copy()
+        o.parent = None
+        o.matrix_world = m
+    if held:
+        note(f"{len(held)} parts on bones stay where the pose has them")
 
 
 def camera_stops(n=120):
@@ -680,19 +700,24 @@ if needs_atlas:
             if o.data.users > 1 or o.data.name in seen:
                 o.data = o.data.copy()
             seen[o.data.name] = o
+    # UV maps that materials ask for by name (a second one for the paper's grain, say).
+    named_uvs = {getattr(n, k) for m in mats.values() for nt in trees(m) for n in nt.nodes
+                 for k in ("uv_map", "attribute_name") if getattr(n, k, "")}
     for o in needs_atlas:
         me = o.data
         if not me.uv_layers:
             me.uv_layers.new(name="UVMap")
-        # keep the UV map the textures read (active render) as TEXCOORD_0, drop the rest
-        render_uv = next((u for u in me.uv_layers if u.active_render), me.uv_layers[0])
-        for u in list(me.uv_layers):
-            if u.name != render_uv.name and u.name != "nb_atlas":
-                me.uv_layers.remove(u)
+        # keep the UV map the textures read (active render) as TEXCOORD_0, drop the rest. Those read by name stay for
+        # the bakes where every material is baked: the atlas alone goes into the file then.
+        main = next((u.name for u in me.uv_layers if u.active_render), me.uv_layers[0].name)
+        extra = named_uvs if all(kinds.get(sl.material.name) != "image" for sl in o.material_slots if sl.material) else ()
+        for name in [u.name for u in me.uv_layers]:
+            if name not in (main, "nb_atlas") and name not in extra:
+                me.uv_layers.remove(me.uv_layers[name])
         if "nb_atlas" not in me.uv_layers:
             me.uv_layers.new(name="nb_atlas")
         me.uv_layers["nb_atlas"].active = True
-        me.uv_layers[0].active_render = True
+        me.uv_layers[main].active_render = True
     # Pages: largest surfaces first, each to the page with the least area so far.
     n_pages = min(PAGES, len(needs_atlas))
     pages = [[] for _ in range(n_pages)]
@@ -873,9 +898,12 @@ class CoordSwap:
         "ShaderNodeObjectInfo": (("Color", "nb_color", "Color"), ("Location", "nb_place", "Vector"),
                                  ("Random", "nb_random", "Fac")),
     }
+    # For the material maps, once parts were turned over: their back is what the film shows.
+    BACK = {"ShaderNodeNewGeometry": (("Backfacing", "nb_back", "Fac"),)}
 
-    def __init__(self, mats_):
+    def __init__(self, mats_, back=False):
         self.saved = []
+        sockets = self.SOCKETS | (self.BACK if back else {})
         for nt in dict.fromkeys(t for m in mats_ for t in trees(m)):
             attrs = {}
 
@@ -888,8 +916,8 @@ class CoordSwap:
                 return attrs[name].outputs[out]
 
             for n in list(nt.nodes):
-                if n.bl_idname in self.SOCKETS and getattr(n, "object", None) is None:
-                    for out_name, name, kind in self.SOCKETS[n.bl_idname]:
+                if n.bl_idname in sockets and getattr(n, "object", None) is None:
+                    for out_name, name, kind in sockets[n.bl_idname]:
                         o = n.outputs[out_name]
                         targets = [l.to_socket for l in o.links]
                         for t in targets:
@@ -918,8 +946,9 @@ class CoordSwap:
                     nt.links.new(o, t)
 
 
-def unmirror(me, world):
-    """Puts a mirrored part (negative scale) in the world with its faces and shading normals the right way out.
+def unmirror(me, world, sign=1):
+    """Puts a mirrored part (negative scale) in the world with its faces and shading normals the right way out
+    (`sign` -1: the shading normals turn over too, for a part that isn't mirrored: `faces_away`).
 
     Joining it as it is leaves its faces inside out, and its light is baked on the wrong side: Classroom's door and
     nine of the papers on its boards, all mirrored copies, came out black in the live view."""
@@ -928,7 +957,7 @@ def unmirror(me, world):
         n = np.empty(len(me.corner_normals) * 3, dtype=np.float32)
         me.corner_normals.foreach_get("vector", n)
         normals = n.reshape(-1, 3) @ np.linalg.inv(np.array(world.to_3x3(), dtype=np.float64))
-        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+        normals *= sign / np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
         corners = []  # flip_normals reverses each face's corners after its first
         for p in me.polygons:
             c = range(p.loop_start, p.loop_start + p.loop_total)
@@ -939,7 +968,28 @@ def unmirror(me, world):
         me.normals_split_custom_set(normals[corners].tolist())
 
 
-PART_ATTRS = ("nb_obj", "nb_gen", "nb_color", "nb_place", "nb_random")
+PART_ATTRS = ("nb_obj", "nb_gen", "nb_color", "nb_place", "nb_random", "nb_back")
+turned = set()  # the objects turned over to face the film camera (faces_away)
+
+
+def faces_away(o, eye):
+    """An open sheet the film sees from behind. Light is baked on the side a face's normal points to: DOGWALK's patches
+    of snow, single sheets with their normals down, came out black."""
+    me, m = o.data, np.array(o.matrix_world, dtype=np.float64)
+    if not len(me.polygons) or np.linalg.det(m[:3, :3]) <= 1e-12:
+        return False
+    e = np.empty(len(me.loops), dtype=np.int32)
+    me.loops.foreach_get("edge_index", e)
+    if (np.bincount(e) != 1).all():
+        return False  # closed
+    n, c, area = (np.empty(len(me.polygons) * k, dtype=np.float32) for k in (3, 3, 1))
+    me.polygons.foreach_get("normal", n)
+    me.polygons.foreach_get("center", c)
+    me.polygons.foreach_get("area", area)
+    n = n.reshape(-1, 3) @ np.linalg.inv(m[:3, :3])
+    c = c.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+    away = ((np.array(eye) - c) * n).sum(axis=1) < 0
+    return area[away].sum() > 0.9 * area.sum()
 
 
 def part_attrs(me, o):
@@ -951,7 +1001,7 @@ def part_attrs(me, o):
     lo, hi = co.min(axis=0), co.max(axis=0)
     # Blender's own Random isn't in the Python API: any number that stays with the object will do.
     values = (co, (co - lo) / np.maximum(hi - lo, 1e-6), tuple(o.color)[:3], tuple(o.matrix_world.translation),
-              (zlib.crc32(o.name.encode()) / 2**32,) * 3)
+              (zlib.crc32(o.name.encode()) / 2**32,) * 3, (float(o.name in turned),) * 3)
     for name, v in zip(PART_ATTRS, values):
         if name in me.attributes:
             me.attributes.remove(me.attributes[name])
@@ -966,6 +1016,16 @@ def bake_proxy(objs):
     for o in objs:
         me = o.data.copy()
         part_attrs(me, o)
+        # Joining matches UV maps by name, and only the first part's stays the one textures read: parts whose map is
+        # called something else lost their pictures (Lynxsdesign: 35 materials). All read a copy with one name.
+        main = next((u.name for u in me.uv_layers if u.active_render), None)
+        if main is not None:
+            uv = np.empty(len(me.loops) * 2, dtype=np.float32)
+            me.uv_layers[main].uv.foreach_get("vector", uv)
+            if main not in named_uvs and main != "nb_atlas":
+                me.uv_layers.remove(me.uv_layers[main])
+            me.uv_layers.new(name="nb_main").uv.foreach_set("vector", uv)
+            me.uv_layers["nb_main"].active_render = True
         d = bpy.data.objects.new("nb_proxy_part", me)
         sc.collection.objects.link(d)
         if o.matrix_world.to_3x3().determinant() < 0:
@@ -986,6 +1046,8 @@ def bake_proxy(objs):
     proxy = vl.objects.active
     proxy.name = "nb_bake_proxy"
     proxy.data.uv_layers["nb_atlas"].active = True
+    if "nb_main" in proxy.data.uv_layers:
+        proxy.data.uv_layers["nb_main"].active_render = True
     hidden = [o for o in objs if not o.hide_render]
     for o in hidden:
         o.hide_render = True
@@ -1113,6 +1175,13 @@ def const_fallback(v):
 lm_info = None
 bake_objs = [o for o in needs_atlas if any(s.material and s.material.name in bake_mats for s in o.material_slots)]
 lm_objs = [o for o in needs_atlas if o.name not in animated] if LIGHTMAP else []
+if sc.camera:
+    for o in lm_objs:
+        if faces_away(o, sc.camera.matrix_world.translation):
+            unmirror(o.data, Matrix(), -1)
+            turned.add(o.name)
+    if turned:
+        note(f"{len(turned)} sheets seen from behind turned over")
 
 
 def sss_of(m):
@@ -1243,7 +1312,7 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
         a[..., :3] = flat
         img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
         lit = Lit([m for m in proxy_mats if m.name in graded], img, "nb_atlas")
-    coords = CoordSwap(proxy_mats)
+    coords = CoordSwap(proxy_mats, back=bool(turned))
     try:
         sw = EmitSwap(proxy_mats, "Base Color", fallback_color)
         img = new_image("nb_base", True)
@@ -1998,7 +2067,9 @@ kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_apply=Tr
           # by them.
           export_vertex_color="NONE", export_all_vertex_colors=False,
           # Pages: each object carries its atlas page (`nb_page`) for the viewer's lightmap.
-          export_extras=len(pages) > 1)
+          export_extras=len(pages) > 1,
+          # Otherwise the exporter goes to frame 0 first: what is keyed left the place it was baked in (DOGWALK's trees).
+          export_current_frame=not (ANIM and animated))
 if ANIM and animated:
     # SCENE mode samples everything that moves (actions, drivers, constraints) into one timeline.
     kw.update(export_animation_mode="SCENE", export_frame_range=True, export_force_sampling=True,
@@ -2025,7 +2096,8 @@ if PREVIEW > 0:
             s_ = PREVIEW_TEX / max(img.size)
             img.scale(max(1, int(img.size[0] * s_)), max(1, int(img.size[1] * s_)))
     pkw = dict(kw)
-    pkw.update(filepath=os.path.join(OUT, "preview.raw.glb"), export_animations=False)
+    pkw.update(filepath=os.path.join(OUT, "preview.raw.glb"), export_animations=False,
+               export_current_frame=True)
     for k in ("export_animation_mode", "export_frame_range", "export_force_sampling", "export_frame_step",
               "export_optimize_animation_size"):
         pkw.pop(k, None)
