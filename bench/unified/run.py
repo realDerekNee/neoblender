@@ -84,6 +84,48 @@ def studio_info(exe):
                 os=platform.mac_ver()[0],version=VERSION,blender=digest(exe),oidn=digest(oidn))
 
 
+def pending_path(output,job):
+    # A pending job must not create a measurement folder or consume a ticket.
+    return output/"pending"/(job["id"]+".json")
+
+
+def read_pending(output,job,identity):
+    path=pending_path(output,job)
+    row=data(path)
+    labels={f"{job['id']}-{index:03}" for index in quality_frames(job)}
+    missing=row.get("missing")
+    check(not path.is_symlink() and row.get("run")==identity and row.get("job")==checksum(job)
+          and row.get("reason")=="待参考" and isinstance(missing,list) and missing
+          and all(isinstance(x,str) and x in labels for x in missing) and len(set(missing))==len(missing),
+          "invalid pending reference record for "+job["id"])
+    return row
+
+
+def ready_jobs(options,plan,machine,identity):
+    # The immutable cache manifest is published last. Frame.reference still
+    # verifies the key, source and both streams before any timed work.
+    ready=[]
+    for job in references.selected(plan,None):
+        if options.stills_only and job["frames"]!=1:
+            continue
+        path=pending_path(options.output,job)
+        if path.exists():
+            read_pending(options.output,job,identity)
+        folder=options.output/job["id"]
+        if folder.exists():
+            check(not path.exists(),"ambiguous prior job "+job["id"])
+            ready.append(job)  # execute checks for complete or failed receipts
+            continue
+        missing=references.missing_entries(options,[job],machine)
+        if missing:
+            path.parent.mkdir(exist_ok=True)
+            write(path,dict(run=identity,job=checksum(job),reason="待参考",missing=missing))
+            print(job["id"],"待参考",*missing,flush=True)
+        else:
+            ready.append(job)
+    return ready
+
+
 def card(output,plan,identity):
     records=[]
     for kind in ("development","holdout"):
@@ -99,6 +141,9 @@ def card(output,plan,identity):
                     answer["reason"]="invalid evidence "+str(e)
             elif folder.exists():
                 answer["reason"]="incomplete"
+            elif pending_path(output,job).exists():
+                pending=read_pending(output,job,identity)
+                answer.update(reason=pending["reason"],missing=pending["missing"])
             try:
                 limits=budget(output,job["id"])
                 if limits["violations"]:
@@ -237,15 +282,22 @@ def select_stage(options,plan,run):
     check(options.freeze and options.freeze==run["revision"]==run["freeze"],"same predeclared freeze required")
     check(options.holdouts is not None,"--holdouts required")
     check((options.output/"physical.json").is_file(), "missing physical test receipts")
-    for job in plan["development"]:
+    stills=[job for job in plan["development"] if job["frames"]==1]
+    check(len(stills)==len({j["id"] for j in stills})==13,"expected thirteen development stills")
+    identity=checksum(run)
+    for job in stills:
         root=options.output/job["id"]
-        if (root/"failure.json").exists():
-            check(data(root/"input.json")["run"]==checksum(run) and
-                  any((options.output/"tickets").glob(job["id"]+"-*/lease.json")),
-                  "untested development project")
+        if pending_path(options.output,job).exists():
+            check(not root.exists(),"ambiguous pending still "+job["id"])
+            read_pending(options.output,job,identity)
+        elif (root/"failure.json").exists():
+            failure=data(root/"failure.json")
+            check(failure.get("run")==identity and failure.get("job")==checksum(job)
+                  and isinstance(failure.get("error"),str) and failure["error"].strip()
+                  and not (root/"done.json").exists(),"missing bound failure reason for "+job["id"])
         else:
-            check((root/"done.json").is_file(),"all fourteen must be attempted before holdouts")
-            result(job,options.output,checksum(run))
+            check((root/"done.json").is_file(),"missing still result or reason for "+job["id"])
+            result(job,options.output,identity)
     return plan["holdout"],options.holdouts
 
 
@@ -274,7 +326,7 @@ def execute(options,plan,revision,assets,binaries):
     check(not (out/"STOP.json").exists(),"device stop recorded, inspect tickets")
     jobs,assets_dir=select_stage(options,plan,run)
     if options.action=="suite":
-        jobs=references.require_entries(options,plan,machine)
+        jobs=ready_jobs(options,plan,machine,checksum(run))
     queue=Queue(out,minimum=options.ticket_free_gib*GIB)
     queue.check_space()
     (out/".scratch").mkdir(exist_ok=True)
@@ -286,17 +338,21 @@ def execute(options,plan,revision,assets,binaries):
             write(out/"STOP.json",dict(reason=str(e),at=time.time()))
             publish(out,plan,run)
             raise
+    if (out/"pending").is_dir():
+        publish(out,plan,run)
     for job in jobs:
         base=out/job["id"]
         if base.exists():
             check((base/"done.json").exists() or (base/"failure.json").exists(),
                   "partial prior job, no automatic retry")
             continue
+        pending_path(out,job).unlink(missing_ok=True)
         base.mkdir()
         try:
             run_job(job,assets_dir,out,queue,run,options.blender)
         except Exception as exc:
-            write(base/"failure.json",dict(error=str(exc),type=type(exc).__name__))
+            write(base/"failure.json",dict(error=str(exc) or type(exc).__name__,type=type(exc).__name__,
+                                           run=checksum(run),job=checksum(job)))
             print(job["id"],"unscored",exc,flush=True)
             if isinstance(exc,StopDevice):
                 write(out/"STOP.json",dict(reason=str(exc),at=time.time()))
