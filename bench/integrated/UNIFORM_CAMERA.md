@@ -28,34 +28,30 @@ Forward the returned budget as `spp` and the guide flag as both `denoise`
 and `guides`. Pass `uniform=True`, `live=True` and `live_shared=True` to
 the existing project compositor or plain film job as appropriate.
 
-The uniform policy starts with four samples, rounded up to a whole GPU
-group and capped by the layer budget. At each source pixel it estimates
-variance of the square root of mean linear RGB before reconstruction. The T allocator uses the measured camera request. With adaptive sampling
-enabled and relative threshold e, the target is `min(0.17, max(0.17/6, e/2))`.
-The initial budget is 48. Let A be the area-weighted mean demand within
-that budget. The difficult-tile limit is `48²/A` rounded down to the sample
-group and clamped to [48, 144]. A fixed request retains 48 and 0.17.
-R23 timed Cycles uses the Blender 5.3 default e = 0.01 and Accurate OIDN
-with albedo and normal. Both 256-sample references remain raw and fixed.
-The allocator takes these steps.
+Pass the timed Cycles `samples`, `use_adaptive_sampling`, `adaptive_threshold`,
+`adaptive_min_samples` and `film_exposure` in the sampling profile. Both
+camera paths use the requested cap and threshold. The raw independent
+references have no adaptive stopping or denoising. A disabled adaptive
+request runs to the cap.
 
-1. Compute the average variance per 8 by 8 tile, using unbiased sample
-   variance per pixel. Let D be the whole frame's mean pilot intensity
-   times the squared target.
-2. Estimate the fraction of the frame carrying signal. A tile with area A
-   and pilot energy E contributes min(A, E / D) pixels. Divide the sum by
-   the number of pixels. This makes the estimate continuous, including
-   partial tiles. Dividing this fraction by (1 − target) and saturating
-   at 1 yields f. Use D / sqrt(f) as the adjusted variance target, with
-   finite lower bounds on D and f. This balances the frame mean and the
-   mean over the lit area when a bright subject has a dark surround.
-3. For tiles between the pilot and cap, pool variance with adjacent tiles
-   above the stopping floor and within a factor of four of the local
-   variance. Use the unmodified pilot statistics for every neighbor. This
-   reduces coupling between a tile's noisy early measurements and its
-   stopping decision. Color and guides are never averaged across tiles.
-4. Divide the resulting variance by the adjusted target. Round up to the
-   next whole sample group and enforce both limits.
+1. Resolve a zero threshold to `max(0.001, 1 / cap)`. Resolve a zero
+   minimum to `ceil(16 / threshold^0.3)` and enforce a minimum of four.
+   Check every 16 samples when the zero-based last index is strictly
+   greater than that minimum. At 0.01 and automatic minimum the first
+   check is after 80 samples. A 32-sample request always finishes at 32.
+2. For each pixel keep the linear RGB sum I and class A sum H. A sample
+   belongs to A when the population count of its zero-based index masked
+   with `0xaaaaaaaa` is odd. Use the actual local count n even when a
+   neighbour reactivates the pixel.
+3. Let s be film exposure divided by n and L be s times the sum of I's
+   three channels. Normalize by `sqrt(L)` below 1 and L otherwise.
+   Converge when `s * sum(abs(I - 2H)) / (0.0001 + norm) < 5 * threshold`.
+   This follows the Cycles 5.x integrator and film kernels. The display
+   view exposure has no role in the decision.
+4. Expand the still-active mask one pixel horizontally and vertically.
+   A single 3 by 3 OR of immutable decisions gives the same mask.
+   Keep the sums until the end, including on pixels that skip intervals.
+   Report the actual per-pixel count histogram for every frame.
 
 Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
 the same camera policy, guide mode and version for every project and seed.
@@ -161,14 +157,6 @@ every layer when enabled and `oidn` otherwise. Both policies
 use the same adaptive target, caps, project filter and high quality Metal
 OIDN with freshly prefiltered albedo and normals. Compare actual timed frames with the same reference.
 Keep any crops used in diagnosis separate from full-frame acceptance.
-
-The opt-in policy gives each tile a second, local relative-error check.
-With target t, mean pilot intensity M across the film, mean tile intensity
-L and unpooled tile variance V in square-root light, also request
-`V / (t² max(L, M t⁴, 1e-20))` samples before group rounding and capping.
-This reduces early exits for dim textured surfaces near bright sources.
-Zero pilot variance adds no work. The normal guide uses forward-positive
-camera Z, as in the Cycles denoising data pass.
 
 For Combined, estimate the high frequency component of both the guided
 output and its measured residual by subtracting a 5 by 5 mean in square-root

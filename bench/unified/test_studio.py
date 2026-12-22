@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 def dummy_scene():
     props={k:SimpleNamespace(default=v) for k,v in {"adaptive_threshold":.01,"adaptive_min_samples":0}.items()}
-    c=SimpleNamespace(bl_rna=SimpleNamespace(properties=props),adaptive_threshold=.8,adaptive_min_samples=31)
+    c=SimpleNamespace(bl_rna=SimpleNamespace(properties=props),adaptive_threshold=.8,adaptive_min_samples=31,film_exposure=1.0)
     layer=SimpleNamespace(use=True,name="Layer",cycles=SimpleNamespace(use_denoising=False),update_render_passes=lambda:None)
     return SimpleNamespace(cycles=c,view_layers=[layer])
 
@@ -82,7 +82,7 @@ class Studio(unittest.TestCase):
         self.assertEqual(timed["layers"],[["Layer",True]])
         self.assertTrue(timed["use_denoising"] and timed["use_adaptive_sampling"])
         for key,value in (("denoiser","OPTIX"),("denoising_prefilter","FAST"),
-                          ("adaptive_threshold",0),("adaptive_min_samples",1),("layers",[["Layer",False]]),
+                          ("film_exposure",float("nan")),("adaptive_threshold",0),("adaptive_min_samples",1),("layers",[["Layer",False]]),
                           ("denoising_use_gpu",False),("denoising_input_passes","RGB_ALBEDO"),
                           ("protocol","R22"),("use_sample_subset",True)):
             with self.assertRaises(ValueError):
@@ -93,6 +93,11 @@ class Studio(unittest.TestCase):
             for record,ref in ((timed,False),(raw,True)):
                 with self.assertRaises(ValueError):
                     cycles_policy.validate({k:v for k,v in record.items() if k!=key},ref)
+        transport=dict(timed,layers=[["Layer",True,0]])
+        cycles_policy.check_project(transport,timed,False)
+        for key,value in (("adaptive_min_samples",5),("film_exposure",2),("adaptive_threshold",.2)):
+            with self.assertRaises(ValueError):
+                cycles_policy.check_project({**transport,key:value},timed,False)
         sc.cycles.bl_rna.properties["adaptive_threshold"].default=.05
         with self.assertRaises(ValueError):
             cycles_policy.configure(sc,False)
@@ -116,12 +121,12 @@ class Studio(unittest.TestCase):
             cfg=engine.config(job,self.tmp,0,self.tmp)
             self.assertEqual(cfg["scene"],"integrated")
             if job["backend"]=="native":
-                profile=engine.camera_input(dict(use_adaptive_sampling=True,adaptive_threshold=.01))
+                profile=engine.camera_input(dict(use_adaptive_sampling=True,adaptive_threshold=.01,adaptive_min_samples=0,film_exposure=1.),job["cycles"])
                 cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"],sampling=profile)
                 self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),
                                  engine.volume_camera.release_policy.camera_precision(profile))
                 self.assertTrue(profile["use_adaptive_sampling"])
-                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(144,.17/6))
+                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(job["cycles"],.01))
                 self.assertEqual(opts["NB_UNIFORM_CAMERA"],1)
                 self.assertEqual(opts["NB_ADAPTIVE"],0)
             else:
@@ -129,19 +134,19 @@ class Studio(unittest.TestCase):
                 self.assertEqual((cfg["profile"],job["cycles"]),("scene",32))
 
     def test_camera_request_replay(self):
-        cfg = dict(use_adaptive_sampling=True,adaptive_threshold=.01)
-        profile = engine.camera_input(cfg)
-        self.assertEqual(profile, engine.camera_input(dict(cfg, cycles=1, seed=5, id="new")))
+        cfg = dict(use_adaptive_sampling=True,adaptive_threshold=.01,adaptive_min_samples=0,film_exposure=1.)
+        profile = engine.camera_input(cfg,256)
+        self.assertEqual(profile, engine.camera_input(dict(cfg, cycles=1, seed=5, id="new"),256))
         for bad in (False, 0, .05, -.1, 2, "0.1", float("nan")):
             with self.assertRaises(ValueError):
-                engine.camera_input(dict(cfg, adaptive_threshold=bad))
+                engine.camera_input(dict(cfg, adaptive_threshold=bad),256)
         job = next(x for x in self.suite["development"] if x["backend"] == "native")
         saved = engine.config(job, self.tmp, 0, self.tmp)["saved"]
         cam = engine.volume_camera
         cap, opts = cam.request(7, 3, saved, sampling=profile)
-        receipt = dict(cap=cap, target=opts["NB_INSTANCED_NOISE"], pilot=4,
-                       histogram=[0] * 4 + [21] + [0] * (cap - 4))
-        self.assertEqual(cam.verify(receipt, 7, 3, cap, sampling=profile), 4)
+        receipt = dict(cap=cap, target=opts["NB_INSTANCED_NOISE"], pilot=80,minimum=64,step=16,estimator="cycles_half",exposure=1.,
+                       histogram=[0] * 80 + [21] + [0] * (cap - 80))
+        self.assertEqual(cam.verify(receipt, 7, 3, cap, sampling=profile), 80)
         with self.assertRaises(ValueError):
             cam.verify(receipt, 7, 3, cap)
         with self.assertRaises(ValueError):
@@ -229,16 +234,17 @@ class Studio(unittest.TestCase):
         fixture.setUp()
         control,post=fixture.control,fixture.post
         control["transport"].update(use_denoising=True,use_adaptive_sampling=True,adaptive_threshold=.01)
-        post["layer_samples"]["main"]=post["layer_traces"]["main"]["spp"]=144
+        post["layer_samples"]["main"]=post["layer_traces"]["main"]["spp"]=32
         for trace in post["layer_traces"].values():
             hist=[0]*(trace["spp"]+1)
-            hist[4]=hist[8]=320*90
-            receipt=dict(min=4,max=8,mean=6,histogram=hist)
+            n=trace["spp"]
+            hist[n]=320*180
+            receipt=dict(min=n,max=n,mean=n,histogram=hist,cap=n,minimum=64,step=16,pilot=n,target=.01,exposure=1.)
             trace.update(denoiser="metal_oidn",denoise_ms=[5,2,2],denoise_guides=True,noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
                          metal_commands=dict(count=7,valid=True,max_ms=99.9),
                          sample_group=2,shared_filter=False,reconstructed_guides=True,
                          adaptive=dict(filter="inverse_cdf",detail="oidn",
-                                       target=plan.NOISE_TARGET/6,tile=8,pilot=4,frames=[receipt]*3))
+                                       target=.01,estimator="cycles_half",tile=1,pilot=n,frames=[receipt]*3))
         job=next(x for x in self.suite["development"] if x["backend"]=="instance")
         ctx=engine.Frame(job,0,self.tmp,self.tmp,None,None,self.tmp)
         ctx.layers={"main":"a","edge":"b"}
@@ -246,7 +252,7 @@ class Studio(unittest.TestCase):
         ctx.w=320
         post["rows"][-1]["sha"]="abc"
         def bg(ticket,tag,script,opts,hook):
-            self.assertEqual(opts["spp"],144)
+            self.assertEqual(opts["spp"],32)
             self.assertTrue(opts["use_denoising"] and opts["sampling_profile"]["use_adaptive_sampling"])
             self.assertTrue(all(opts[x] for x in ("guides","live_shared","denoise","uniform")))
             self.assertEqual(bool(hook),control["transport"]["compositor"])
@@ -260,7 +266,7 @@ class Studio(unittest.TestCase):
         control["transport"]["layers"]=[["main",True,0]]
         ctx.layers={"main":"a"}
         post["trace"]=post["layer_traces"]["main"]
-        self.assertEqual(ctx.instanced(None,7,control)[3],{"Combined":[6,6,6]})
+        self.assertEqual(ctx.instanced(None,7,control)[3],{"Combined":[32,32,32]})
 
     def test_holdout_metadata_order_and_calibration(self):
         self.assertEqual([job["title"] for job in self.suite["holdout"]],
@@ -340,25 +346,25 @@ class Studio(unittest.TestCase):
                                            flags={k:v for k,v in env.items() if k.startswith(("NB_","HB_")) or k=="SEED"}))
             f=.3+np.indices((24,32))[1][:,:,None]/100+np.arange(3)/10
             if tag=="native":
-                self.assertEqual(args[3:7],[32,24,144,3])
+                self.assertEqual(args[3:7],[32,24,1024,3])
                 self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"1")
                 if env["NB_STILL_METALLIB"]=="0":
                     f[0,0,0]+={"noise-bounded":.0001,"out-of-noise":.0022}.get(case,0)
-                f.astype("<f4").tofile(Path(args[-1])/"test_144spp.f32")
-                receipt=dict(target=.17/6,cap=144,pilot=4,histogram=[0]*4+[768]+[0]*140)
+                f.astype("<f4").tofile(Path(args[-1])/"test_1024spp.f32")
+                receipt=dict(target=.01,cap=1024,pilot=80,minimum=64,step=16,exposure=1.,estimator="cycles_half",histogram=[0]*80+[768]+[0]*944)
                 replay=env["NB_STILL_METALLIB"]=="0"
-                Image.fromarray((f*100).astype(np.uint8)).save(Path(args[-1])/"test_144spp.png")
-                row=dict(first_ms=999 if replay else 11,frame=1,w=32,h=24,spp=144,
+                Image.fromarray((f*100).astype(np.uint8)).save(Path(args[-1])/"test_1024spp.png")
+                row=dict(first_ms=999 if replay else 11,frame=1,w=32,h=24,spp=1024,
                          device="metal",denoise=True,denoiser="oidn-quality-metal")
                 receipt_log=("hb: metal library 18.00 ms\nnb: source still simple cause=forced\nhb: metal library 42.00 ms\n"
                              if replay else "nb: embedded still base bytes=80 ok=true ms=1\nnb: embedded still simple bytes=78 ok=true ms=0.9\n")
                 if replay and case=="histogram-mismatch":
-                    receipt["histogram"][4]=704
-                    receipt["histogram"][8]=64
+                    receipt["histogram"][80]=704
+                    receipt["histogram"][96]=64
                 if env["SEED"]=="85":
                     self.assertFalse(replay)
                     receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
-                hot=dict(seed=int(env["SEED"]),cap=144,ms=[502,998] if replay else [4,6])
+                hot=dict(seed=int(env["SEED"]),cap=1024,ms=[502,998] if replay else [4,6])
                 log=((still_parity.NATIVE_NORMAL+"\n"+still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
                      ('NB_METAL_COMMANDS {"count":5,"max_ms":30.1,"valid":true}\n')*3+

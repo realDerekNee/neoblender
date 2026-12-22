@@ -17,7 +17,8 @@ import numpy as np
 import cycles_policy
 
 from equal_noise import load, passes, score
-from release_policy import camera_plan, camera_precision, layer_samples
+from release_policy import camera_plan, camera_parameters, layer_samples
+from volume_camera import verify as verify_camera
 
 ROOT = Path(__file__).resolve().parents[2]
 HUGE = ROOT / "bench/huge"
@@ -57,15 +58,22 @@ def check_sampling(trace, cap, controls=None):
         raise ValueError("invalid camera detail policy")
     detail = "measured_edges" if mode == "1" else "oidn"
     group = trace.get("sample_group")
-    if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
+    profile = dict(controls or {}, samples=cap)
+    goal, _, first, _ = camera_parameters(profile, cap)
+    if (group not in (1, 2, 4) or cap % group or receipt.get("tile") != 1
+            or receipt.get("estimator") != "cycles_half"
+            or (mode == "0" and any(trace.get(k) for k in (
+                "filter_isolated", "variance_filter", "primary_match", "guide_contrast", "optical_reconstruction")))
             or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
             or trace.get("reconstructed_guides") is not True or receipt.get("detail") != detail
-            or np.float32(receipt.get("target")) != np.float32(camera_precision(controls or {})[1])
-            or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
+            or np.float32(receipt.get("target")) != np.float32(goal)
+            or receipt.get("pilot") != first
             or len(receipt.get("frames", [])) != 3):
         raise ValueError("missing uniform adaptive sampling policy")
     pixels = trace["width"] * trace["height"]
     for frame in receipt["frames"]:
+        verify_camera(dict(frame, estimator=receipt["estimator"]), trace["width"], trace["height"], cap,
+                      sampling=profile)
         counts = frame["histogram"]
         if (len(counts) != cap + 1 or any(type(n) is not int or n < 0 for n in counts)
                 or sum(counts) != pixels):
@@ -87,10 +95,12 @@ def warm(frames):
 def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=False):
     """Validate both sides and all layer clocks before reading a scored frame."""
     controls = control["transport"]
+    cr, = control["rows"]
+    if uniform:
+        controls = dict(controls, samples=cr["spp"])
     if uniform and (spp, guides) != camera_plan(controls):
         raise ValueError("trace does not follow the uniform camera plan")
-    cr, = control["rows"]
-    if (cr["seed"], cr["spp"]) != (seed, 32) or seed in (233, 9941):
+    if (cr["seed"], cr["spp"]) != (seed, spp if uniform else 32) or seed in (233, 9941):
         raise ValueError("wrong Cycles timing seed or sample budget")
     if any(post[k] != control[k] for k in ("configured", "project_device", "version")):
         raise ValueError("changed compositor or Blender build")
@@ -133,7 +143,7 @@ def run(args):
         if phase != "pair" or args.spp is not None or args.metal_oidn or args.metal_guides:
             raise ValueError("--uniform is a complete pair policy and cannot be overridden")
         settings = json.loads((base / "reference/cycles.json").read_text())["transport"]
-        args.spp, args.metal_guides = camera_plan(dict(settings, use_adaptive_sampling=True,
+        args.spp, args.metal_guides = camera_plan(dict(settings, samples=32, use_adaptive_sampling=True,
                                                     adaptive_threshold=cycles_policy.DEFAULT_THRESHOLD))
     elif args.spp is None:
         args.spp = 12
@@ -212,7 +222,7 @@ def run(args):
         cycles_policy.check_project(controls,refrow["sampling"],True)
         if cycles_policy.static_transport(control["transport"]) != cycles_policy.static_transport(controls):
             raise ValueError("changed project transport")
-        controls = control["transport"]
+        controls = dict(control["transport"], samples=control["rows"][0]["spp"])
     elif {k:v for k,v in controls.items() if k != "use_sample_subset"} != control["transport"]:
         raise ValueError("changed Cycles controls")
     active = controls["compositor"]

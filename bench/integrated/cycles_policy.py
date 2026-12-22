@@ -1,7 +1,7 @@
-"""R24 paired Cycles contract. Pure Python so Blender and the offline verifier use the same checks."""
-from math import isclose
+"""R25 paired Cycles contract. Pure Python so Blender and the offline verifier use the same checks."""
+from math import isclose, isfinite
 
-POLICY = "r24-adaptive-oidn-accurate-ref4-v1"
+POLICY = "r25-cycles-half-oidn-accurate-ref4-v1"
 DEFAULT_THRESHOLD = 0.01  # 5.3.0 02f0899d78e3. Also checked against RNA at run time.
 DENOISING = dict(denoiser="OPENIMAGEDENOISE", denoising_quality="HIGH",
                  denoising_input_passes="RGB_ALBEDO_NORMAL",
@@ -25,16 +25,19 @@ def assert_threshold(value):
 
 
 def validate(doc, reference):
-    check(type(reference) is bool and doc.get("protocol") == POLICY, "missing R24 Cycles receipt")
+    check(type(reference) is bool and doc.get("protocol") == POLICY, "missing R25 Cycles receipt")
     check(doc.get("reference") is reference and doc.get("use_denoising") is (not reference)
           and doc.get("use_adaptive_sampling") is (not reference) and type(doc.get("use_sample_subset")) is bool
           and (reference or not doc["use_sample_subset"]),
-          "R24 requires raw references and adaptive denoised timings")
+          "R25 requires raw references and adaptive denoised timings")
     if reference:
         check(doc.get("layers") == [] and doc.get("adaptive_threshold") is None,
               "unexpected reference processing")
     else:
         assert_threshold(doc.get("adaptive_threshold"))
+        exposure = doc.get("film_exposure")
+        check(type(exposure) in (float, int) and isfinite(exposure) and exposure >= 0,
+              "missing or invalid film exposure")
         check(doc.get("adaptive_min_samples") == 0 and all(doc.get(k) == v for k,v in DENOISING.items())
               and doc.get("layers") and all(enabled is True for _,enabled in doc["layers"]),
               "missing per-layer Accurate OIDN or default adaptive minimum")
@@ -77,13 +80,14 @@ def receipt(sc, reference):
     if not reference:
         doc.update({key:getattr(c,key) for key in DENOISING})
         doc.update(adaptive_threshold=c.adaptive_threshold,adaptive_min_samples=c.adaptive_min_samples,
+                   film_exposure=c.film_exposure,
                    layers=[[layer.name,layer.cycles.use_denoising] for layer in sc.view_layers if layer.use])
     return validate(doc,reference)
 
 
 def static_transport(info):
-    """Only these three values differ between raw and timed instanced renders."""
-    return {k:v for k,v in info.items() if k not in ("use_adaptive_sampling","use_denoising","adaptive_threshold")}
+    """Only these camera settings differ between raw and timed instanced renders."""
+    return {k:v for k,v in info.items() if k not in ("use_adaptive_sampling","use_denoising","adaptive_threshold","adaptive_min_samples","film_exposure")}
 
 
 def check_project(t, doc, reference):
@@ -91,6 +95,6 @@ def check_project(t, doc, reference):
     check(t["use_adaptive_sampling"] is (not reference) and t["use_denoising"] is (not reference) and
           t["use_sample_subset"] is False, "project sampling receipt disagrees with transport")
     if not reference:
-        check(t["adaptive_threshold"] == doc["adaptive_threshold"]
+        check(all(t.get(k) == doc[k] for k in ("adaptive_threshold", "adaptive_min_samples", "film_exposure"))
               and [name for name,active,_ in t["layers"] if active]==[name for name,_ in doc["layers"]],
-              "threshold or enabled layer mismatch")
+              "adaptive settings, film exposure or enabled layer mismatch")

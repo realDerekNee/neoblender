@@ -153,7 +153,8 @@ def timed_evidence(out, name, job, row, identity, sigma_sha=None):
         check(all(switches.get(k)==v for k,v in still_parity.DEFAULTS.items()),
               "wrong instance feature selection")
         post=data(folder/"post.json")
-        cap,guides=camera_plan(cy["transport"])
+        check(measured["spp"]==job["cycles"], "wrong instance timing cap")
+        cap,guides=camera_plan(dict(cy["transport"],samples=measured["spp"]))
         check_pair(cy,post,cap,row["seed"],True,guides,True)
         traces=post["layer_traces"].values() if cy["transport"]["compositor"] else [post["trace"]]
         check(row["max_command_ms"]==still_parity.metal_max([tr["metal_commands"] for tr in traces]),

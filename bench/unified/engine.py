@@ -21,12 +21,13 @@ STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
          "bpy.app.build_hash.decode()=='02f0899d78e3'; print('UNIFIED_BLENDER_02f0899d78e3')")
 
 
-def camera_input(cfg):
+def camera_input(cfg, cap):
     """The same active sampling request passed to the two renderers before timing."""
     target=cfg["adaptive_threshold"]
     cycles_policy.assert_threshold(target)
     check(cfg["use_adaptive_sampling"] is True, "inactive timing camera")
-    return dict(use_adaptive_sampling=True, adaptive_threshold=target)
+    return dict(use_adaptive_sampling=True, adaptive_threshold=target, samples=cap,
+                adaptive_min_samples=cfg["adaptive_min_samples"], film_exposure=cfg["film_exposure"])
 
 
 def flags(scratch):
@@ -97,7 +98,8 @@ class Frame:
             row=self.bg(ticket,"cycles",HUGE/"project.py",
                         dict(src=str(self.source),backend="cycles",rigs=False,debug=False,
                              dest=str(self.temp),compositor="project",sweep=f"{n}:{seed}:{runs}",
-                             cycles_control=True,unified=True,cycles_protocol=cycles_policy.POLICY,reference=reference))
+                             cycles_control=True,unified=True,cycles_protocol=cycles_policy.POLICY,
+                             timing_samples=self.job["cycles"],reference=reference))
             t=row["transport"]
             check(row["blender"]=="5.3.0" and row["version"]==VERSION and row["persistent"]
                   and t["backend"]=="GPU" and t["rt"]=="ON" and t["devices"]
@@ -124,7 +126,7 @@ class Frame:
         if not reference:
             check(hasattr(self,"identity") and (n,offset,count)==(self.job["cycles"],0,self.job["cycles"]),
                   "missing raw reference or changed timing cap")
-            self.sampling=camera_input(row["sampling"])
+            self.sampling=camera_input(row["sampling"],n)
         self.bind_transport(ident)
         return row,r,path
 
@@ -168,8 +170,8 @@ class Frame:
         check(self.layers and (self.transport["compositor"] or len(self.layers)==1),"invalid layer coverage")
 
     def instanced(self,t,seed,control):
-        # The reference is deliberately raw. Drive T from the measured camera only.
-        timed=control["transport"]
+        # Only the timed Cycles request supplies the adaptive settings.
+        timed=dict(control["transport"],samples=control["rows"][0]["spp"])
         cap,guides=camera_plan(timed)
         active=timed["compositor"]
         post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),

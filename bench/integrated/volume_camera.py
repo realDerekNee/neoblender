@@ -14,7 +14,6 @@ def request(width, height, saved, *, sampling=None):
     """
     profile = dict(sampling or {}, res=[width, height], layers=[["Combined", True, 0]])
     cap, guides = release_policy.camera_plan(profile)
-    _, goal = release_policy.camera_precision(profile)
     return cap, {
         "NB_DEVICE": "gpu",
         "NB_PHYSICS_REFERENCE": 0,
@@ -30,7 +29,7 @@ def request(width, height, saved, *, sampling=None):
         "NB_WAVEFRONT": 1,
         "NB_ADAPTIVE": 0,
         "NB_UNIFORM_CAMERA": 1,
-        "NB_INSTANCED_NOISE": goal,
+        **release_policy.camera_env(profile, cap),
         "NB_VOLUME_PROFILE": "scene",
         "NB_SCENE_TRANSPORT": flag(saved),
         "NB_STILL_EXACT_GUIDES": 0,
@@ -42,17 +41,19 @@ def request(width, height, saved, *, sampling=None):
 
 
 def verify(receipt, width, height, cap, *, sampling=None):
-    ceiling, goal = release_policy.camera_precision(sampling or {})
+    profile = sampling or {}
+    ceiling, _ = release_policy.camera_precision(profile)
+    goal, minimum, first, exposure = release_policy.camera_parameters(profile, cap)
     counts = receipt.get("histogram", [])
-    pilot = receipt.get("pilot", 0)
     if (
-        np.float32(receipt.get("target")) != np.float32(goal)
-        or receipt.get("cap") != cap
-        or not isinstance(pilot, int)
-        or pilot != 4 or cap != ceiling
+        receipt.get("estimator") != "cycles_half"
+        or np.float32(receipt.get("target")) != np.float32(goal)
+        or np.float32(receipt.get("exposure")) != np.float32(exposure)
+        or receipt.get("cap") != cap or cap != ceiling
+        or receipt.get("minimum") != minimum or receipt.get("pilot") != first or receipt.get("step") != 16
         or len(counts) != cap + 1
         or any(type(n) is not int or n < 0 for n in counts)
-        or any(counts[:pilot]) or any(n and i % pilot for i, n in enumerate(counts))
+        or any(counts[:first]) or any(n and i % 16 not in (0, cap % 16) for i, n in enumerate(counts))
         or sum(counts) != width * height
     ):
         raise ValueError("missing or inconsistent adaptive camera receipt")

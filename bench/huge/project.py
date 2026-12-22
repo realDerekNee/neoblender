@@ -332,7 +332,8 @@ def render():
             backend=c.device,
             rt=prefs.metalrt,
             **({"use_sample_subset": c.use_sample_subset} if job.get("unified") or paired else {}),
-            **({"adaptive_threshold": c.adaptive_threshold} if paired and not job["reference"] else {}),
+            **({"adaptive_threshold": c.adaptive_threshold, "adaptive_min_samples": c.adaptive_min_samples,
+                "film_exposure": c.film_exposure} if paired and not job["reference"] else {}),
             devices=devices,
             optimization=prefs.kernel_optimization_level,
             res=[w, h],
@@ -425,7 +426,7 @@ def render():
     for spec in job["sweep"].split(","):
         spp, seed, count = map(int, spec.split(":"))
         times = []
-        if paired and ((spp, count) != ((256, 1) if job["reference"] else (32, 3))
+        if paired and ((spp, count) != ((256, 1) if job["reference"] else (job.get("timing_samples", 32), 3))
                        or (seed in (233, 9941)) != job["reference"]):
             raise ValueError("invalid reference or timed sweep")
         if not (job.get("skeletal") or job.get("keep_settings")) or (
