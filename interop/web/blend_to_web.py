@@ -1586,6 +1586,8 @@ def baked_page_materials(k, maps, objs):
                 f0 = head_on_tint(means.get("Specular IOR Level", 0.5) if level.links else level.default_value, tint)
                 if f0:
                     bsdf.inputs["Specular Tint"].default_value = (*f0, 1.0)
+                    if max(f0) < 0.001:  # a Diffuse of old mirrors nothing, not even at its edges
+                        bsdf.inputs["Specular IOR Level"].default_value = 0.0
         replaced[name] = nm
     if has_emission:
         note(f"page {k}: {len(emits & set(names))} of {len(names)} baked materials emit: "
