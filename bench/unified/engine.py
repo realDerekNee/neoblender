@@ -215,7 +215,7 @@ class Frame:
         # A separate R5 glass diagnostic can report a different reconstruction.
         # Never accept that binary as the standard unified run.
         check(all(not tr.get("optical_tree") and not tr.get("optical_reconstruction")
-                  and tr["adaptive"]["detail"]=="sample_confidence" for tr in traces.values()),
+                  and tr["adaptive"]["detail"]=="oidn" for tr in traces.values()),
               "isolated diagnostic in the unified run")
         means={k:[fr["mean"] for fr in tr["adaptive"]["frames"]] for k,tr in traces.items()}
         timings=[r["ms"] for r in post["rows"]]

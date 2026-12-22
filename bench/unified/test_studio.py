@@ -231,7 +231,7 @@ class Studio(unittest.TestCase):
             receipt=dict(min=4,max=8,mean=6,histogram=hist)
             trace.update(denoiser="metal_oidn",denoise_ms=[5,2,2],denoise_guides=True,noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
                          sample_group=2,shared_filter=False,reconstructed_guides=True,
-                         adaptive=dict(filter="inverse_cdf",detail="sample_confidence",
+                         adaptive=dict(filter="inverse_cdf",detail="oidn",
                                        target=plan.NOISE_TARGET/6,tile=8,pilot=4,frames=[receipt]*3))
         job=next(x for x in self.suite["development"] if x["backend"]=="instance")
         ctx=engine.Frame(job,0,self.tmp,self.tmp,None,None,self.tmp)

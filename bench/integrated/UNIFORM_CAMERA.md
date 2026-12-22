@@ -65,11 +65,9 @@ inverse CDF. The color, guides and requested passes share an independent
 sample prefix for each destination. Normalize at the actual stopping
 count and keep the layer cap as the film scale for existing consumers.
 The adaptive receipt includes the filter method and a pixel histogram.
-Keep the guided Combined detail correction inside the denoising clock.
-For a local count n, return at most min(0.5, (n / (n + 32))²) of the
-measured residual. Multiply by the ratio of guided RGB squared magnitude
-to the sum of guided and residual squared magnitudes. This dampens large
-outliers without changing the original AO or Noisy Image planes.
+The standard adaptive camera delivers the Accurate OIDN output directly
+to Combined. The unfiltered measurement stays available on Noisy Image.
+Do not interpolate it back into the denoised plane.
 
 Verify the full set of layer traces with
 `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.
@@ -159,7 +157,7 @@ NB_INSTANCED_DETAIL=1 python bench/integrated/paired_instance.py pair "$BLEND" "
 
 Repeat with seed 7927. Omit the variable or set it to 0 to measure
 the prior camera. The trace must say `adaptive.detail=measured_edges` on
-every layer when enabled and `sample_confidence` otherwise. Both policies
+every layer when enabled and `oidn` otherwise. Both policies
 use the same adaptive target, caps, project filter and high quality Metal
 OIDN with freshly prefiltered albedo and normals. Compare actual timed frames with the same reference.
 Keep any crops used in diagnosis separate from full-frame acceptance.
@@ -177,8 +175,7 @@ output and its measured residual by subtracting a 5 by 5 mean in square-root
 light. Limit positive outliers before computing the residual statistics.
 Use an 11 by 11 neighborhood to regress residual detail on guided detail.
 A non-positive correlation or a flat estimate gives no correction. Bound
-the slope and per-pixel change, use a common correction across RGB, then
-apply the original sample-confidence blend. The entire operation is within
+the slope and per-pixel change and use a common correction across RGB. The entire operation is within
 the frame and denoising clocks. No previously rendered frame, external image
 or display-space processing enters this estimator. AO and Noisy Image
 remain separate planes.

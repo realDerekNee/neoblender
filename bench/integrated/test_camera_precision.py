@@ -52,7 +52,7 @@ class CameraPrecision(unittest.TestCase):
         counts[4] = counts[12] = 1
         frame = dict(min=4, max=12, mean=8, histogram=counts)
         trace = dict(width=2, height=1, sample_group=4, reconstructed_guides=True, shared_filter=False,
-                     adaptive=dict(filter="inverse_cdf", detail="sample_confidence", tile=8,
+                     adaptive=dict(filter="inverse_cdf", detail="oidn", tile=8,
                                    pilot=4, frames=[frame] * 3, target=goal))
         check_sampling(trace, 12, self.adaptive)
         trace["adaptive"]["target"] = .17

@@ -89,38 +89,6 @@ pub(super) fn pack_tail(w: u32, h: u32, group: u32, peak: u32, map: &mut [u32]) 
     (first, slots as u32)
 }
 
-/// Blend a bounded part of the measured color back into the guided estimate.
-/// OIDN has no per-pixel sample-count input. Give dense regions more trust,
-/// but suppress outliers relative to local signal with one weight for RGB.
-/// This acts on Combined only. The noisy film, guides and AO are read-only.
-pub(super) fn retain_detail(width: usize, budgets: &[u32], noisy: &[[f32; 3]], clean: &mut [[f32; 3]]) {
-    let stride = width.div_ceil(8);
-    noisy
-        .par_chunks_exact(width)
-        .zip(clean.par_chunks_exact_mut(width))
-        .enumerate()
-        .for_each(|(y, (raw, row))| {
-            let tile_row = &budgets[(y / 8) * stride..];
-            for ((&n, input), output) in tile_row.iter().zip(raw.chunks(8)).zip(row.chunks_mut(8)) {
-                // Smoothly approach a half blend. The two estimates are correlated,
-                // so never replace the guided image with a high-sample raw tile.
-                let confidence = n as f32 / (n as f32 + 32.);
-                let trust = (confidence * confidence).min(0.5);
-                for (measured, estimate) in input.iter().zip(output) {
-                    let [r, g, b] = *estimate;
-                    let (dr, dg, db) = (measured[0] - r, measured[1] - g, measured[2] - b);
-                    let signal = r * r + g * g + b * b;
-                    let residual = dr * dr + dg * dg + db * db;
-                    if !signal.is_finite() || !residual.is_finite() {
-                        continue;
-                    }
-                    let weight = trust * signal / (signal + residual + 1.0e-20);
-                    *estimate = [r + weight * dr, g + weight * dg, b + weight * db];
-                }
-            }
-        });
-}
-
 /// A radius-R box average with clamped coordinates. Horizontal sums use
 /// f64 so that a bright path leaving the window doesn't spoil a dark row.
 fn local_mean<const R: usize>(width: usize, src: &[[f32; 2]], dst: &mut [[f32; 2]], tmp: &mut [[f32; 2]]) {
@@ -193,7 +161,7 @@ pub(super) fn restore(width: usize, raw: &[[f32; 3]], clean: &mut [[f32; 3]]) {
             }
             let gain = (cross / power).clamp(0., 1.);
             // Do not reverse an edge or allow large excursions on isolated
-            // bright paths. Fall back to the measured sample confidence below.
+            // bright paths.
             let delta = (1.25 * gain * h).clamp(-0.4 * s, 0.4 * s);
             for c in p.iter_mut() {
                 let value = (c.max(0.).sqrt() + delta).max(0.);
@@ -205,24 +173,6 @@ pub(super) fn restore(width: usize, raw: &[[f32; 3]], clean: &mut [[f32; 3]]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn detail_follows_actual_counts_including_partial_tiles() {
-        let noisy = [[2., 1., 0.]; 81];
-        let mut a = [[1., 0.5, 0.]; 81];
-        let mut b = [[3., 1.5, 0.]; 81];
-        retain_detail(9, &[4, 8, 32, 64], &noisy, &mut a);
-        retain_detail(9, &[4, 8, 32, 64], &[[6., 3., 0.]; 81], &mut b);
-        assert!(a[0][0] > 1. && a[0][0] < a[8][0] && a[8][0] < a[72][0] && a[72][0] < a[80][0]);
-        for (x, y) in a.iter().zip(b) {
-            assert_eq!(x[0], 2. * x[1]);
-            assert!((3. * x[0] - y[0]).abs() < 1e-6);
-        }
-        let mut edge = [[1., 1., 1.]; 2];
-        retain_detail(2, &[64], &[[1., 1., 1.], [1.0e6, 1., 1.]], &mut edge);
-        assert_eq!(edge[0], [1., 1., 1.]);
-        assert!(edge[1][0] < 1.00001);
-    }
-
     #[test]
     fn packed_tail_matches_original_tile_and_sample_sequences() {
         for group in [1, 2, 4] {

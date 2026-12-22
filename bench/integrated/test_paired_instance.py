@@ -76,7 +76,7 @@ class PairedFrameTests(unittest.TestCase):
             receipt = dict(min=4, max=8, mean=6, histogram=counts)
             t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
                      sample_group=2, shared_filter=False, reconstructed_guides=True,
-                     adaptive=dict(filter="inverse_cdf", detail="sample_confidence",
+                     adaptive=dict(filter="inverse_cdf", detail="oidn",
                      target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
         self.assertEqual(check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True), (6, 7))
         candidate = copy.deepcopy(self.post)
@@ -86,7 +86,7 @@ class PairedFrameTests(unittest.TestCase):
             check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
         with patch.dict(os.environ, NB_INSTANCED_DETAIL="1"):
             self.assertEqual(check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True), (6, 7))
-            candidate["layer_traces"]["edge"]["adaptive"]["detail"] = "sample_confidence"
+            candidate["layer_traces"]["edge"]["adaptive"]["detail"] = "oidn"
             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
                 check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
         with patch.dict(os.environ, NB_INSTANCED_DETAIL="unknown"), self.assertRaisesRegex(ValueError, "detail policy"):
