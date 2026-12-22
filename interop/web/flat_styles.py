@@ -11,6 +11,7 @@ Red Autumn Forest's flat trees came out as brown cloth, Gaku grey.
 - `for_eevee`: the output EEVEE reads, and faces seen from behind left out where the material says so. Cycles ignores
   that switch, and drawn outlines are a black shell around each part of which only the far side shows: Gaku's walls
   came out black inside theirs.
+- `take_off_shell`: such a shell as an object of its own, so that what is in it can be seen to be an open sheet.
 - `Occlusion`: Ambient Occlusion nodes answer with what was measured without those shells, which Cycles' occlusion rays
   always hit: a centimetre off every wall, they put it all in the darkest corner (Gaku's white walls came out blue).
 """
@@ -137,6 +138,47 @@ def _closures(node):
         else:
             got.append(n)
     return got
+
+
+def reads_back(mat):
+    """Whether the material looks different on a face's back."""
+    return any(n.bl_idname == "ShaderNodeNewGeometry" and n.outputs["Backfacing"].links
+               for nt in trees(mat) for n in nt.nodes)
+
+
+def take_off_shell(o, culled):
+    """Takes the faces of the `culled` materials (names) off `o` as an object of their own, when the rest looks
+    different on its back, and returns that. Gaku's parasol is a canvas in one mesh with its outline shell: the two together are
+    closed, so the canvas wasn't seen to be a sheet that the film looks at from behind."""
+    import bmesh
+
+    names = [sl.material.name if sl.material else "" for sl in o.material_slots]
+    used = {names[min(p.material_index, len(names) - 1)] for p in o.data.polygons} if names else set()
+    if not used & culled or not used - culled or not any(
+            reads_back(sl.material) for sl in o.material_slots if sl.material and sl.material.name in used - culled):
+        return None
+    if o.data.users > 1:
+        o.data = o.data.copy()
+    shell = o.copy()
+    shell.data = o.data.copy()
+    for c in o.users_collection:
+        c.objects.link(shell)
+    for ob in (o, shell):
+        bm = bmesh.new()
+        bm.from_mesh(ob.data)
+        bmesh.ops.delete(bm, context="FACES", geom=[
+            f for f in bm.faces if (names[min(f.material_index, len(names) - 1)] in culled) != (ob == shell)])
+        bm.to_mesh(ob.data)
+        bm.free()
+        for sl in ob.material_slots:
+            if sl.link == "OBJECT":
+                m, sl.link = sl.material, "DATA"
+                sl.material = m
+        kept = {min(p.material_index, len(names) - 1) for p in ob.data.polygons}
+        for i in reversed(range(len(names))):
+            if i not in kept:
+                ob.data.materials.pop(index=i)
+    return shell
 
 
 class Unlit:

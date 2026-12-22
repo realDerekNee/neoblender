@@ -24,8 +24,8 @@ import bpy, bmesh, json, math, os, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from mathutils import Matrix  # noqa: E402
-from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_shader,  # noqa: E402
-                         sky_light, trees)
+from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_back,  # noqa: E402
+                         reads_shader, sky_light, take_off_shell, trees)
 from legacy import modernize  # noqa: E402
 from near_light import small_islands, smooth  # noqa: E402
 from node_groups import open_groups  # noqa: E402
@@ -424,6 +424,11 @@ for n, m in mats.items():
     m.use_backface_culling = n in culled
 if culled:
     note(f"{len(culled)} materials show no back faces")
+    if not ANIM:
+        shells = [x for o in meshes if (x := take_off_shell(o, culled))]
+        meshes += shells
+        if shells:
+            note(f"{len(shells)} outline shells made parts of their own")
 opened = [n for n, m in mats.items() if open_groups(m)]
 if opened:
     note(f"{len(opened)} materials keep their shader in a node group: opened")
@@ -1247,8 +1252,7 @@ def faces_away(o, eye):
     """An open sheet the film sees from behind, of a material that looks different there (it reads Backfacing). Light is
     baked on the side a face's normal points to: DOGWALK's patches of snow, single sheets with their normals down, came
     out black."""
-    if not any(n.bl_idname == "ShaderNodeNewGeometry" and n.outputs["Backfacing"].links
-               for sl in o.material_slots if sl.material for nt in trees(sl.material) for n in nt.nodes):
+    if not any(reads_back(sl.material) for sl in o.material_slots if sl.material):
         return False
     me, m = o.data, np.array(o.matrix_world, dtype=np.float64)
     if not len(me.polygons) or np.linalg.det(m[:3, :3]) <= 1e-12:
