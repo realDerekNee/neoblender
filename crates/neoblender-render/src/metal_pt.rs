@@ -4746,7 +4746,8 @@ fn render_attempt(
     }
     let mut as_build_cb = None;
     if !cache_hit {
-        let (flags, partners) = paired_flags(tris, &mats);
+        let (mut flags, partners) = paired_flags(tris, &mats);
+        let overlays = crate::contact_pair::mark_overlays(tris, &mut flags, |m| classes[m as usize] == 0);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -4768,7 +4769,9 @@ fn render_attempt(
                 e2: v4(t.e2, flag.1[2]),
             })
             .collect();
-        let mut large_geometry = false;
+        // Also retain source IDs for coincident opaque surfaces. The
+        // regular offset can step through the other object's surface.
+        let mut large_geometry = overlays;
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
