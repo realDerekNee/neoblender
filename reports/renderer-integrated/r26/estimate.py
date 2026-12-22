@@ -20,16 +20,28 @@ for scene,frame,db,display,records in rows:
         raw=2*records[1][1]/1000
         cold=2*records[1][2]
     assert display>0 and cold>0 and raw>0
-    groups[scene].append(dict(db=db,per_spp=raw*1000/(2*n),n=total,count=count,
+    groups[scene].append(dict(frame=frame,db=db,per_spp=raw*1000/(2*n),n=total,count=count,
                               raw=raw*factor,held=cold*factor+display*count,
                               reuse=(cold/2 if scene=="film" else 0),chunks=len(records)+2*(count-1)))
+sampled=range(0,181,10)
+film_data=groups["film"]
+by_frame={f["frame"]:f for f in film_data}
+assert sorted(by_frame)==list(range(68))
+observed=[by_frame[i] for i in sampled if i in by_frame]
+unknown=[i for i in sampled if i not in by_frame]
+assert len(observed)==7 and len(unknown)==12
+# Use the observed costs for the seven matching frame indices. Extrapolate
+# only the remaining twelve from the full 68-frame development sample.
 summary=[]
 for scene,frames in groups.items():
     def metric(k):
         return [f[k] for f in frames]
     def avg(k):
-        return statistics.mean(metric(k))
-    length=181 if scene=="film" else 1
+        avg68=statistics.mean(metric(k))
+        if scene!="film":
+            return avg68
+        return (sum(f[k] for f in observed)+len(unknown)*avg68)/len(sampled)
+    length=len(sampled) if scene=="film" else 1
     rec=dict(scene=scene,observed=len(frames),dB_min=min(metric("db")),dB_max=max(metric("db")),ms_per_spp=avg("per_spp"),
              spp_per_arm=avg("n"),raw_minutes=avg("raw")*length/60,held_minutes=avg("held")*length/60,
              v1_saving_minutes=avg("reuse")*length/60,raw_tickets=avg("chunks")*length,view_tickets=avg("count")*length)
@@ -38,14 +50,24 @@ for scene,frames in groups.items():
 totals={k:sum(row[k] for row in summary) for k in ("raw_minutes","held_minutes","v1_saving_minutes","raw_tickets","view_tickets")}
 assert len(groups)==14 and len(groups['film'])==68
 print(totals)
-print("film range",min(metric("n")),max(metric("n")),min(metric("held"))*181/60,max(metric("held"))*181/60)
+print("sampled",list(sampled),"in R24",[r["frame"] for r in observed])
 scan=next(row for row in summary if row["scene"]=="scanlands")
 _,_,_,view,raw=next(row for row in rows if row[0]=="scanlands")
 first,steady=[r[2] for r in raw]
 one_cold=(first+(scan["raw_tickets"]-1)*steady+view*scan["view_tickets"])/60
 film=next(row for row in summary if row["scene"]=="film")
 v1=totals["v1_saving_minutes"]
+saved7=sum(x["reuse"] for x in observed)/60
+old=statistics.mean(x["held"] for x in film_data)*181/60
 sensitivity=dict(scan_one_cold_minutes=one_cold,
+    full_film_held_minutes=old,
+    reduction_minutes=old-film["held_minutes"],
+    film_first_seven_minutes=film["held_minutes"]-saved7,
+    first_seven_minutes=totals["held_minutes"]-saved7,
+    film_all_v1_minutes=film["held_minutes"]-v1,
+    film_flat_68_mean_minutes=statistics.mean(x["held"] for x in film_data)*19/60,
+    still_raw_minutes=totals["raw_minutes"]-film["raw_minutes"],
+    still_cold_scan_minutes=totals["held_minutes"]-film["held_minutes"]-scan["held_minutes"]+one_cold,
     all_one_cold_minutes=totals["held_minutes"]-scan["held_minutes"]+one_cold,
     v1_warm_minutes=totals["held_minutes"]-v1,
     all_one_cold_v1_minutes=totals["held_minutes"]-scan["held_minutes"]+one_cold-v1,
@@ -53,4 +75,5 @@ sensitivity=dict(scan_one_cold_minutes=one_cold,
     stills_minutes=totals["held_minutes"]-film["held_minutes"],
     film_sample_range=[min(f["n"] for f in groups["film"]),max(f["n"] for f in groups["film"])])
 print(sensitivity)
-(root/"estimate.json").write_text(json.dumps(dict(rows=summary,totals=totals,sensitivity=sensitivity),indent=2)+"\n")
+(root/"estimate.json").write_text(json.dumps(dict(rows=summary,totals=totals,sensitivity=sensitivity,
+    quality_frames=list(sampled),timed_frames=181,matched=[f["frame"] for f in observed],projected=unknown),indent=2)+"\n")

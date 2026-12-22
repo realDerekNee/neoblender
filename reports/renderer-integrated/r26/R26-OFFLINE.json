@@ -1,7 +1,7 @@
 {
   "kit": {
-    "revision": "293ccaa8f8f46aa61d84f6cd7b6125eefa99b4fa",
-    "kit_id": "8c73288a28bed545ba73f160cd8f44ba076ef4f49df89a36321cd9dfda5b90a7",
+    "revision": "a92b32ccb15ae835976311768221b888cbec2a41",
+    "kit_id": "be0fda51b1b60ab681221a9df7928d6feb99cdaa6716d95e970e4b2ba31b95c5",
     "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
     "manifest": 707,
     "inputs": 90,
@@ -30,7 +30,31 @@
       "white-lands": 512,
       "overgrown": 512
     },
-    "release_tree": "6b1f2ba76fa84a2e1f9ce7fc8704cf44fb7e43b1d9229d218ca99e5427c1bd2e"
+    "release_tree": "5002a13401800e5320b38dd3502061a0ca8a84788926a9cb3504a2f2022b854f",
+    "v1_key_matches": 19,
+    "quality_film_frames": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100,
+      110,
+      120,
+      130,
+      140,
+      150,
+      160,
+      170,
+      180
+    ],
+    "timed_film_frames": 181,
+    "development_refs": 32
   },
   "changes": [
     {
@@ -44,6 +68,10 @@
     {
       "sha": "293ccaa8f8f46aa61d84f6cd7b6125eefa99b4fa",
       "title": "R26 Accumulate independent Cycles blocks and persist verified per-frame references across builds [skip ci]"
+    },
+    {
+      "sha": "a92b32ccb15ae835976311768221b888cbec2a41",
+      "title": "R26 Publish still references first and sample film quality at 19 fixed frames while timing all 181 [skip ci]"
     }
   ],
   "base": "72be3ae224b3ff92df87a5f403c986d98bb345ac",
@@ -70,14 +98,14 @@
     "kit_metadata_identical": true
   },
   "python": {
-    "count": 562,
+    "count": 566,
     "suites": [
       {
         "package": "bench/caustics",
         "count": 42,
         "skipped": 0,
         "rc": 0,
-        "sha256": "33b7756813521a66572643731216cfd59b001868eeebd4bb9afd0951453227d6",
+        "sha256": "1e00e9fd2507e60a07ecdb58a81e177486353a57ca700257fcac6ab20e2ea4eb",
         "failures": []
       },
       {
@@ -85,7 +113,7 @@
         "count": 57,
         "skipped": 0,
         "rc": 0,
-        "sha256": "5feaeb326ff3da55aba5f464690ec434f98e92277babddf94a13fba57312c992",
+        "sha256": "c85bfbbd8809898f96168077fb991c48bb81d08aca81db9c293152855e7763c1",
         "failures": []
       },
       {
@@ -93,7 +121,7 @@
         "count": 6,
         "skipped": 0,
         "rc": 0,
-        "sha256": "75bc35f99b1928718ffa2c05e1f5f4ade7fe3f371be55a446d089bde591a17ca",
+        "sha256": "0da5c6f07d57dadd719fd2121921b3e75b5bd24f7d4e3ad85e307ec336de59f8",
         "failures": []
       },
       {
@@ -101,7 +129,7 @@
         "count": 130,
         "skipped": 0,
         "rc": 0,
-        "sha256": "676435b1e8c9402f1cdb33b9c8049d6488b66387e60c4bcd7e401427f6c93f41",
+        "sha256": "e332dcda1c57855427c5f5b484196988ec86f4cf232ee7f8448f77f7f4982541",
         "failures": []
       },
       {
@@ -109,7 +137,7 @@
         "count": 118,
         "skipped": 0,
         "rc": 0,
-        "sha256": "91e0a39b7ee34574b4a170dfd639cc076ea4334cc351f050ae7aafcb342c37dd",
+        "sha256": "852eba93ca87ed7e5a8f57277d839574af4d5908eff3591e4333462e89e3909e",
         "failures": []
       },
       {
@@ -117,7 +145,7 @@
         "count": 6,
         "skipped": 0,
         "rc": 0,
-        "sha256": "eaf925eea502be737cb03f9db97e185719c56bddcbf8d73a4492364e4c90b5d5",
+        "sha256": "8f08d86210dee5ac245419d363a69324f1d16ade92c9f4532ad1966aef2278c8",
         "failures": []
       },
       {
@@ -125,15 +153,15 @@
         "count": 83,
         "skipped": 0,
         "rc": 0,
-        "sha256": "ad27a77ba6df9bede2ea7ee4a83a9cad18f3ac5f27e1cafc35dc38ffacedb09d",
+        "sha256": "506b1904fd25141cc565621ae14685222ba721b73cc69ecc2790e3478b2fe24f",
         "failures": []
       },
       {
         "package": "bench/unified",
-        "count": 54,
+        "count": 58,
         "skipped": 0,
         "rc": 0,
-        "sha256": "dd0c53e7f43e2c010f426a2f1c38a281120f038e90b98de5462024f329278b94",
+        "sha256": "657c3ceb4d2ef1e81f2406aab63fafd54c5b85af441262ba6602e496ff4854b5",
         "failures": []
       },
       {
@@ -141,7 +169,7 @@
         "count": 39,
         "skipped": 0,
         "rc": 0,
-        "sha256": "ce546ad08f869f4de7cbcd414390843d4d2510236d861362d01615fed7759198",
+        "sha256": "1a4760096b4aaa2f26fda54b1416852a9107eccf6152dd5ee15c17878578159d",
         "failures": []
       },
       {
@@ -157,7 +185,7 @@
         "count": 5,
         "skipped": 0,
         "rc": 0,
-        "sha256": "cf2a8af4684409109d89014038c32d6190758a030984fb29c11356852ff0cd09",
+        "sha256": "cc865c70857d1937ada287f642728a3f5250c89719bfdd1ba76e0a0d6f573d96",
         "failures": []
       },
       {
@@ -173,7 +201,7 @@
         "count": 4,
         "skipped": 0,
         "rc": 0,
-        "sha256": "1e6d4b11e76e52032ca8c355e5eae2b8a246faedf5be6fdea3eb855db4a35f1b",
+        "sha256": "0a81e8fb23169cf843a69425e6a94eecd99b298867ddefc09f702f79de598543",
         "failures": []
       },
       {
@@ -181,7 +209,7 @@
         "count": 5,
         "skipped": 0,
         "rc": 0,
-        "sha256": "4f25653a0536f4897100943cb969610ee33e155663adf082efead0c04242eb90",
+        "sha256": "1b8e33f5d0c9e2dda688598b6490034d90e0d305d154931609bfefde5aebdc0c",
         "failures": []
       },
       {
@@ -197,11 +225,11 @@
         "count": 1,
         "skipped": 0,
         "rc": 0,
-        "sha256": "feb1f13666043cfc497aab5983fbda06658ff9a77b1810f25a9195b3f9f2aef0",
+        "sha256": "4ef7f8b685ad416e103dcdf2d3183aab2f77a06835377b2f60c472b61505d0ee",
         "failures": []
       }
     ],
-    "kit_repeat": 54
+    "kit_repeat": 58
   },
   "rust": {
     "offline": 135,
@@ -230,6 +258,35 @@
         "binary_sha256": "5ec7db7c3a980aae60131244325565337cffa2c753654f8574bf82d7abd5574d"
       }
     ]
+  },
+  "film": {
+    "timing_pairs": 181,
+    "quality_frames": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100,
+      110,
+      120,
+      130,
+      140,
+      150,
+      160,
+      170,
+      180
+    ],
+    "sample_intervals": 18,
+    "checks": "synthetic full runner and scorecard, missing timing-only ticket rejected",
+    "cache_metadata_keys_checked": 19,
+    "first_blocks_from_R24": 7,
+    "binary_import": "not run, revalidated on import"
   },
   "cpu": {
     "run": "offline-diagnostic",
@@ -260,6 +317,6 @@
       }
     }
   },
-  "simulation": "Synthetic only: 194 unique keys, 13 stills, 181 film frames, 836 raw calls, 194/194 warm hits, 0 extra renders, 194/194 imported, 0 imported leases charged",
+  "simulation": "Synthetic only: 32 unique keys, 13 stills, 19 sampled film frames, 188 raw calls, 32/32 warm hits, 0 extra renders, 32/32 imported, 0 imported leases charged",
   "raw_receipt_digest": "14fe778f0b022b99057e21c19df263b6cfc7efe42fd44d082fb1d32b7df397cb"
 }

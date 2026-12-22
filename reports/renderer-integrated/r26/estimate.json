@@ -174,32 +174,85 @@
       "observed": 68,
       "dB_min": 29.347980466235306,
       "dB_max": 32.33116187481147,
-      "ms_per_spp": 16.224009724839153,
-      "spp_per_arm": 2127.0588235294117,
-      "raw_minutes": 207.86029792824408,
-      "held_minutes": 297.3775624986189,
-      "v1_saving_minutes": 15.599266089985258,
-      "raw_tickets": 3007.7941176470586,
-      "view_tickets": 1503.8970588235293
+      "ms_per_spp": 16.229143854585914,
+      "spp_per_arm": 2151.8266253869965,
+      "raw_minutes": 22.063414749711757,
+      "held_minutes": 31.576342216793073,
+      "v1_saving_minutes": 1.6377828081327892,
+      "raw_tickets": 319.4117647058823,
+      "view_tickets": 159.70588235294116
     }
   ],
   "totals": {
-    "raw_minutes": 300.96892764741597,
-    "held_minutes": 396.7360465206821,
-    "v1_saving_minutes": 15.599266089985258,
-    "raw_tickets": 3195.7941176470586,
-    "view_tickets": 1574.8970588235293
+    "raw_minutes": 115.17204446888367,
+    "held_minutes": 130.9348262388563,
+    "v1_saving_minutes": 1.6377828081327892,
+    "raw_tickets": 507.4117647058823,
+    "view_tickets": 230.70588235294116
   },
   "sensitivity": {
     "scan_one_cold_minutes": 23.943235112761613,
-    "all_one_cold_minutes": 348.26732593292,
-    "v1_warm_minutes": 381.1367804306969,
-    "all_one_cold_v1_minutes": 332.6680598429348,
+    "full_film_held_minutes": 297.3775624986189,
+    "reduction_minutes": 265.8012202818258,
+    "film_first_seven_minutes": 30.972764895289142,
+    "first_seven_minutes": 130.33124891735235,
+    "film_all_v1_minutes": 29.938559408660282,
+    "film_flat_68_mean_minutes": 31.2164292125622,
+    "still_raw_minutes": 93.10862971917192,
+    "still_cold_scan_minutes": 50.88976343430113,
+    "all_one_cold_minutes": 82.46610565109421,
+    "v1_warm_minutes": 129.2970434307235,
+    "all_one_cold_v1_minutes": 80.82832284296143,
     "lone_monk_extra_round_min": 0.30279872569954025,
-    "stills_minutes": 99.35848402206324,
+    "stills_minutes": 99.35848402206321,
     "film_sample_range": [
       1536,
       3072
     ]
-  }
+  },
+  "quality_frames": [
+    0,
+    10,
+    20,
+    30,
+    40,
+    50,
+    60,
+    70,
+    80,
+    90,
+    100,
+    110,
+    120,
+    130,
+    140,
+    150,
+    160,
+    170,
+    180
+  ],
+  "timed_frames": 181,
+  "matched": [
+    0,
+    10,
+    20,
+    30,
+    40,
+    50,
+    60
+  ],
+  "projected": [
+    70,
+    80,
+    90,
+    100,
+    110,
+    120,
+    130,
+    140,
+    150,
+    160,
+    170,
+    180
+  ]
 }

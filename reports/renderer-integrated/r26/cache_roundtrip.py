@@ -53,13 +53,16 @@ def exercise():
                 reports={r["revision"]:r for r in map(plan.data,f.cache.glob("generation-*.json"))}
                 for name in ("cold","warm"):
                     rows=reports[name]["frames"]
-                    assert len(rows)==194 and len({r["key"] for r in rows})==194
-                    assert sum(r["scene"]=="film" for r in rows)==181
+                    assert len(rows)==32 and len({r["key"] for r in rows})==32
+                    assert [r["frame"] for r in rows if r["scene"]=="film"]==list(range(0,181,10))
+                    assert all(x["scene"]!="film" for x in rows[:13])
+                    ready=plan.data(f.cache/reports[name]["stills_ready"])
+                    assert len(ready["stills"])==13
                     assert all(r["ready"] and r["hit"]==(name=="warm") for r in rows)
                 out=f.root/"measured"
                 (out/"tickets").mkdir(parents=True)
                 for job in jobs["development"]:
-                    for i in range(job["frames"]):
+                    for i in plan.quality_frames(job):
                         dst=out/job["id"]/f"{i:03}"
                         dst.mkdir(parents=True)
                         ctx=engine.Frame(job,i,dst,f.root,None,opts.blender,opts.assets)
@@ -70,8 +73,8 @@ def exercise():
                     assert leases.budget(out,job["id"])["leases"]==0
                 assert count==len(f.calls) and not f.queue.lock.exists()
                 assert not any((f.cache/j["id"]).exists() for j in jobs["holdout"])
-        print(f"Synthetic only: 194 unique keys, 13 stills, 181 film frames, {count} raw calls, "
-              "194/194 warm hits, 0 extra renders, 194/194 imported, 0 imported leases charged")
+        print(f"Synthetic only: 32 unique keys, 13 stills, 19 sampled film frames, {count} raw calls, "
+              "32/32 warm hits, 0 extra renders, 32/32 imported, 0 imported leases charged")
     finally:
         f.doCleanups()
 
