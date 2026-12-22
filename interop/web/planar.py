@@ -5,14 +5,38 @@ materials worth one: their surfaces face up for at least 40% of their area and t
 low as 0.2 (a Principled constant, or the low end of a Map Range driving it). The viewer finds the
 heights of the meshes using them and renders one mirrored view per height.
 
+A Glass BSDF counts too where it covers at least 2% of the scene's footprint: that is water (Barcelona Pavilion's
+pool), not a table top.
+
     blender -b --disable-autoexec scene.blend --python interop/web/planar.py
 
 blend_to_web.py records the result in scene.json as `planar`.
 """
 import bpy
+from mathutils import Vector
 
 MAX_ROUGHNESS = 0.2
 MIN_UP_AREA = 0.4
+MIN_POOL = 0.02
+
+
+def glass_roughness(mat):
+    """Of a material whose surface is a Glass BSDF and nothing else."""
+    if not (mat and mat.use_nodes and mat.node_tree):
+        return None
+    out = mat.node_tree.get_output_node("ALL")
+    links = out.inputs["Surface"].links if out else ()
+    n = links[0].from_node if links else None
+    if n is None or n.bl_idname != "ShaderNodeBsdfGlass" or n.inputs["Roughness"].is_linked:
+        return None
+    return n.inputs["Roughness"].default_value
+
+
+def footprint(objects):
+    pts = [o.matrix_world @ Vector(c) for o in objects for c in o.bound_box]
+    if not pts:
+        return 0.0
+    return (max(p.x for p in pts) - min(p.x for p in pts)) * (max(p.y for p in pts) - min(p.y for p in pts))
 
 
 def lowest_roughness(mat):
@@ -49,6 +73,8 @@ def planar_materials(scene, objects=None):
     out = []
     for name, total in area.items():
         r = lowest_roughness(bpy.data.materials.get(name))
+        if r is None and up.get(name, 0.0) >= MIN_POOL * footprint(objects):
+            r = glass_roughness(bpy.data.materials.get(name))
         if r is not None and r <= MAX_ROUGHNESS and total > 0 and up.get(name, 0.0) / total >= MIN_UP_AREA:
             out.append(name)
     return sorted(out)

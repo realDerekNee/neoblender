@@ -24,11 +24,12 @@ import bpy, bmesh, json, math, os, sys, time, zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from cutouts import drawn_as  # noqa: E402
-from mathutils import Matrix  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
 from flat_styles import (CULL, Lit, Occlusion, Unlit, explicit_emission, for_eevee, reads_back,  # noqa: E402
                          reads_shader, sky_light, take_off_shell, trees)
 from legacy import modernize  # noqa: E402
 from near_light import small_islands, smooth  # noqa: E402
+from no_zero import NoZero  # noqa: E402
 from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
@@ -87,6 +88,7 @@ MARGIN = int(arg("--margin", "2"))
 PAGES = max(1, int(arg("--pages", "1")))
 # Sets built for one camera: the viewer keeps the orbit within this many degrees of the film's view.
 ORBIT_LIMIT = float(arg("--orbit-limit", "0"))
+PIVOT = float(arg("--pivot", "0"))  # metres in front of the camera the orbit turns around (0: see pivot.py)
 # Lightmaps go through OIDN (Blender's compositor Denoise node): a few hundred samples per texel left dark scenes
 # lit by small lamps speckled.
 LM_DENOISE = not arg("--no-lm-denoise", flag=True)
@@ -157,8 +159,13 @@ if ANIM and sc.frame_end > sc.frame_start:
     sc.frame_set(FRAME)
 
 
+# What things are scattered on is often not drawn itself (Object > Instancing > Show Instancer > Render off).
+# Blender leaves it out only while it scatters; made real, it would lie there as a plain white plate.
+not_drawn = set()
+
+
 def renders(o):
-    if (o.hide_render and o.name not in ever_shown) or o.name not in vl.objects:
+    if (o.hide_render and o.name not in ever_shown) or o.name not in vl.objects or o.name in not_drawn:
         return False
     return not any(c.name in HIDDEN_COLLECTIONS for c in o.users_collection)
 
@@ -175,9 +182,14 @@ for o in list(sc.objects):
 if bpy.context.selected_objects:
     vl.objects.active = bpy.context.selected_objects[0]
     before = set(sc.objects)
+    plates = {o.name for o in bpy.context.selected_objects if o.type in GEOM and not o.show_instancer_for_render
+              and (o.particle_systems or o.instance_type != "NONE")}
     try:
         bpy.ops.object.duplicates_make_real(use_base_parent=True, use_hierarchy=True)
         note(f"instances made real ({len(bpy.context.selected_objects)} objects)")
+        not_drawn |= plates
+        if plates:
+            note(f"not drawn, only scattered on: {', '.join(sorted(plates))}")
         # The mesh a curve's or a text's nodes make counts as an instance of it: it came out here and once more below.
         # Two copies in one place shade each other (DOGWALK's patches of snow were black).
         twice = [c for c in set(sc.objects) - before
@@ -593,6 +605,30 @@ for o in meshes:
         needs_atlas.append(o)
 
 
+def orbit_centre(lo, hi):
+    """The point the viewer's orbit turns around: its own rule, the middle of the box, unless pivot.py says otherwise."""
+    at = sc.camera.matrix_world.translation
+    return (lo + hi) / 2 if not PIVOT else np.array(
+        at + (sc.camera.matrix_world.to_3x3() @ Vector((0, 0, -1))).normalized() * PIVOT)
+
+
+if sc.camera and sc.camera.data.type == "PERSP" and not PIVOT and meshes:
+    from pivot import centre_distance, seen
+
+    _cam, _dg = sc.camera, bpy.context.evaluated_depsgraph_get()
+    _pts = np.array([o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box])
+    _ahead = np.array((_cam.matrix_world.to_3x3() @ Vector((0, 0, -1))).normalized())
+    _dof = _cam.data.dof
+    _focus = None
+    if _dof.use_dof:
+        _focus = _dof.focus_distance if not _dof.focus_object else (
+            _dof.focus_object.matrix_world.translation - _cam.matrix_world.translation).length
+    PIVOT = centre_distance(float(((_pts.min(0) + _pts.max(0)) / 2 - np.array(_cam.matrix_world.translation)) @ _ahead),
+                            _focus, seen(sc, _dg, 1.0), seen(sc, _dg, 0.5)) or 0
+if PIVOT:
+    note(f"the orbit turns around a point {PIVOT:.2f} m ahead")
+
+
 def is_glass(mat):
     return bool(mat and mat.use_nodes and mat.node_tree) and any(
         n.bl_idname in ("ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction")
@@ -640,8 +676,8 @@ def seen_from_orbit(w=256, h=144):
     allv, owner, poly = np.concatenate(verts), np.concatenate(owner), np.concatenate(poly)
     lo_, hi_ = allv.min(axis=0), allv.max(axis=0)
     fwd = np.array(m @ _V((0, 0, -1)))
-    cam_, ring = viewpoints(cam_, fwd, (lo_ + hi_) / 2, ORBIT_LIMIT)
-    aim = cam_ + fwd * max(0.02, float(((lo_ + hi_) / 2 - cam_) @ fwd))
+    cam_, ring = viewpoints(cam_, fwd, orbit_centre(lo_, hi_), ORBIT_LIMIT)
+    aim = cam_ + fwd * max(0.02, float((orbit_centre(lo_, hi_) - cam_) @ fwd))
     tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
     aspect = sc.render.resolution_x / sc.render.resolution_y
     half = math.tan(sc.camera.data.angle / 2)
@@ -727,7 +763,7 @@ def turn_to_viewer(objs, samples=12):
     cm = sc.camera.matrix_world
     fwd = np.array(cm.to_3x3() @ _V((0, 0, -1)))
     cam_ = np.array(cm.translation) - (fwd * 30 * diag if sc.camera.data.type == "ORTHO" else 0)
-    cam_, ring = viewpoints(cam_, fwd, (lo_ + hi_) / 2, ORBIT_LIMIT)
+    cam_, ring = viewpoints(cam_, fwd, orbit_centre(lo_, hi_), ORBIT_LIMIT)
     tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
     eps = 1e-5 * diag
 
@@ -1931,6 +1967,7 @@ for k, objs in enumerate(pages):
         proxy_done()
         continue
     dark = Unlit(looks, 0.0)
+    zeros = NoZero({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     through = Unseen([mats[n] for n in partly], "nb_unseen")
     try:
@@ -1939,6 +1976,7 @@ for k, objs in enumerate(pages):
     finally:
         through.restore()
         coords.restore()
+        zeros.restore()
         dark.restore()
         undo_attrs()
         proxy_done()
@@ -1966,6 +2004,19 @@ for k, objs in enumerate(pages):
                                  page_flat[k])
     finally:
         proxy_done()
+
+# Diffuse and translucent layers added up can return more than all the light (Barcelona Pavilion's lilies: 0.8 and
+# 0.7). An image stops at 1, each channel on its own, and the petals came out dark and pink: what is over goes into
+# the light on them.
+for k, maps in enumerate(page_maps):
+    if maps and page_lm[k] is not None:
+        base = maps["base"][..., :3]
+        over = np.maximum(1.0, base.max(axis=2))
+        if (over > 1.004).any():
+            note(f"page {k}: {100 * float((over > 1.004).mean()):.1f}% of the texels return up to {over.max():.2f} "
+                 "of the light: the rest went into the lightmap")
+            base /= over[..., None]
+            page_lm[k] = page_lm[k] * over[..., None]
 
 if any(x is not None for x in page_lm):
     for k in range(len(pages)):
@@ -2433,10 +2484,14 @@ if world["hdri"]:
 
 # ------------------------------------------------------------------ lights, camera
 lights = []
+portals_ = []
 for o in sc.objects:
     if o.type != "LIGHT" or not renders(o):
         continue
     L = o.data
+    if L.type == "AREA" and L.cycles.is_portal:
+        portals_.append(o.name)  # gives no light: it tells Cycles where the sky comes in
+        continue
     mw = o.matrix_world
     pos = list(mw.translation)
     fwd = (mw.to_3x3() @ Vector((0, 0, -1))).normalized()
@@ -2469,6 +2524,8 @@ for o in sc.objects:
     if not o.visible_glossy:
         rec["glossy"] = False  # lights surfaces, but no highlight or mirror image (Blender ray visibility)
     lights.append(rec)
+if portals_:
+    note(f"{len(portals_)} light portals left out: {', '.join(portals_)}")
 
 
 def card_emission(o):
@@ -2544,6 +2601,7 @@ def cam_record(cam):
         # Orthographic cameras: the viewer and the path tracer stand far back with a long lens.
         "ortho_scale": d.ortho_scale if d.type == "ORTHO" else None,
         "clip_start": round(d.clip_start, 4),
+        **({"pivot": round(PIVOT, 4)} if PIVOT else {}),
     }
 
 
