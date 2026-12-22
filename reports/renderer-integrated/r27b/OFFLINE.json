@@ -1,0 +1,235 @@
+{
+  "r27": {
+    "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+    "zip": "9dc4cbac69e82aace3f9b9b3e48cedeaa897b9c85fa73f584d5c6506b57ed96d",
+    "count": 727
+  },
+  "revision": "bf8b8255d120fdc58d7868630535fa0b204eac53",
+  "sha256": "909c2e12fedc83accd885809024077e6fae64a64931572a1bcfb5bc9ef1a3bdf",
+  "kit_files": 734,
+  "immutable_suite": "39431673f564420a10f40ec993069e8e4270dfc0a035280faad4b32e8671793f",
+  "files_changed": [
+    "bench/unified/START.md",
+    "bench/unified/build.sh",
+    "bench/unified/engine.py",
+    "bench/unified/leases.py",
+    "bench/unified/portable_refs.py",
+    "bench/unified/r27-binaries.json",
+    "bench/unified/recovery.py",
+    "bench/unified/reference_cache.py",
+    "bench/unified/reuse_r27.py",
+    "bench/unified/run.py",
+    "bench/unified/still_output.py",
+    "bench/unified/test_memory_checks.py",
+    "bench/unified/test_mobility.py",
+    "bench/unified/test_recovery.py",
+    "bench/unified/test_reuse.py",
+    "bench/unified/test_studio.py",
+    "bench/unified/test_texture_smoke.py",
+    "bench/unified/test_video_output.py",
+    "bench/unified/texture_smoke.py"
+  ],
+  "original_payload": {
+    "revision": "f02b14e3bd99e0d7b3a633624a431170220c081a",
+    "binary": {
+      "neoblender": "456fa51e3b92d831b4c47d9879ccc9450b393f1c7cab464df3de45dfa3a443a4",
+      "libnbmesh.dylib": "b5402e5e8a8769a8ed774c76be06df0236d90b466fe933cc2e0a6bb7f06a69a3",
+      "libnbplanes.dylib": "32b323c62c41f7e9ebb7279ceffbf5c50c609eb9888b5f2438814baa42fb7dd8",
+      "examples/physics_audit": "db6089615bc140e13d5e4d09d68cb8047169dae589d56de804191433caf6a919",
+      "examples/production": "c1ea216a968cf41f73ba67dd4c4466f4d92075f7fc2d608e3cf24bfb6b2d4860",
+      "examples/gpu_bench": "77de40c67f7dcc48f6c1eb4dda877f1a6fae23b92a10b9d606e90d17345f918d",
+      "examples/volume_ir": "fa84c4210b6fa2525be2be43bfaacf27958ebcece20050039633869bb599c7e8",
+      "examples/volume_frames": "39c6852d59f1f9ffeef668d511c452951dd514847964e15985b738ec112fab3d",
+      "examples/instanced": "c0ee1b4da7f4c8f5f04ac4b50f8888eff20230badca3c6a196c22a038325f5ec"
+    }
+  },
+  "original_build_records_agree": true,
+  "rerendered": false,
+  "cache_replay": {
+    "revision": "bf8b8255d120fdc58d7868630535fa0b204eac53",
+    "development_keys_unchanged": {
+      "Studio": 32,
+      "MacBook": 32
+    },
+    "checked_input_hashes": 90,
+    "test_mode": "synthetic R27 two-role cache replay, stop before actual pair",
+    "old_files_intact": 1032,
+    "phone_reverified": true,
+    "imported_fixtures": 12,
+    "local_film_frames": 19,
+    "local_lone_monk": 1,
+    "references_rendered": 0,
+    "frame_dispatches": 194,
+    "held_projects_opened": 0,
+    "gpu": false
+  },
+  "CPU": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "5776892dd2d162817994ca25be888f8c124696738fc1ccf19606a8939ff11882",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "d357778f65b96141c2118341b07908768f7021c7a4d5178ae920f520fd59c56a"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "2b4901dd8fa39a2c6e5d26be0af0c51b2095324365580c93e19ebdcc455aad3e"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "fa1e07ce441faf63120bdd706adbc9d9d0710d035fc3d8dcdfd98fd9aaedb7b5"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "53a6b6c1dc08ab710ee86f7e544618618d9a231f0efc1f9de9a5e41cef58fa22"
+      }
+    }
+  },
+  "tests": {
+    "total": 622,
+    "unified": 111,
+    "failures": 0,
+    "skipped": 0,
+    "supplement": [
+      {
+        "package": "bench/caustics",
+        "count": 42,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "b7f8162d2be2d0bdaafc7e560350e2b2ce4eb0e380e43c3153e8fd25017b82b2",
+        "failures": []
+      },
+      {
+        "package": "bench/core",
+        "count": 57,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "5dff75bcc7326a5a86b424813624738fa5fe148779f485fb73470896c3b49a25",
+        "failures": []
+      },
+      {
+        "package": "bench/eval/tests",
+        "count": 6,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "dca25a332c3bea9cbb493f417696af69ffc75f1788339537f5c5c6109a629183",
+        "failures": []
+      },
+      {
+        "package": "bench/huge",
+        "count": 133,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "9a499b1aa7e230ca4f1bdb4e1ee0e5cb9f3b4fd95c4ea2b2770ff4b4d299532f",
+        "failures": []
+      },
+      {
+        "package": "bench/integrated",
+        "count": 118,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "94406a25caa51c1c0542d82bc914469d34f7704f10dfdb5c0f5a4bd058990396",
+        "failures": []
+      },
+      {
+        "package": "bench/integrated/compat",
+        "count": 6,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "ae13cb06158008b3a80b34da98765fa26a97077ade996c4474696cd6b900eefb",
+        "failures": []
+      },
+      {
+        "package": "bench/production",
+        "count": 83,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "d150dd303ea7234d306d79663b67993ec0be4c7a576ba1e25368a118289a3830",
+        "failures": []
+      },
+      {
+        "package": "bench/video_denoise",
+        "count": 39,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "0213b9a78f9b1be79bdc7a54729a9c04728a263fd0126abf213a04a63d859276",
+        "failures": []
+      },
+      {
+        "package": "bench/volume/v5",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "01b4c9db0c734cce43b3295ac75bf4a45c5f23a1652563848f2ac874448f9a11",
+        "failures": []
+      },
+      {
+        "package": "bench/volume/v9",
+        "count": 5,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "2625fbec1740c261438427a7c3a54343f533545451e9a8be8813de88980118e5",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round3",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "44579bca10e203bda4909cb532957f407843245f5ef968c5465eb9cbefd09893",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round10",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "2774dd8445e0720d18f76103f473d7742b34a3572ff9eb12203e689a97620f7e",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round12",
+        "count": 5,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "c1f5bafc4480cec329f69d84c4fdc6014c9078ca00ce275e3a656dd4bf2150a9",
+        "failures": []
+      },
+      {
+        "package": "reports/video-10x/round13",
+        "count": 4,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+        "failures": []
+      },
+      {
+        "package": "bench/volume/sampling_test.py",
+        "count": 1,
+        "skipped": 0,
+        "rc": 0,
+        "sha256": "5d04b2a51f4d6982ebe46527bee10316a59ccd60fae20d1843f857e940a96b47",
+        "failures": []
+      }
+    ]
+  },
+  "start": {
+    "blocks": 10,
+    "shells": [
+      "sh",
+      "zsh"
+    ],
+    "run_calls": 15,
+    "lone_monk": true
+  },
+  "full_patch_tree": "88ec6857154c82b341f00e1a22689aaf45348f43",
+  "full_patch_sha256": "27978b510aa100c82c78bad28b67e850cd5786c175e5d5587d23bde2b241e314",
+  "runner_patch_sha256": "e9ab11160fb97a59d663fd1c8d5e50b776fabbcaff28c4bd94c3227baa806b30"
+}
