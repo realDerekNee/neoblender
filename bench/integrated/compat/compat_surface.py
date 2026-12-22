@@ -155,6 +155,8 @@ class Extended(Surface):
                 self.meta["node_transparent"] = True
                 self.leaves.append([13, 0, a])
                 return
+        if n.type == "BSDF_GLOSSY" and n.distribution == "BECKMANN" and self.instanced:
+            return super().shader(n, weight, depth)
         if n.type in ("BSDF_GLOSSY", "BSDF_GLASS", "BSDF_REFRACTION") and n.distribution not in ("GGX", "MULTI_GGX"):
             self.note(f"{n.type} {n.distribution} approximated with GGX, retaining roughness and IOR")
             n = SimpleNamespace(type=n.type, inputs=n.inputs, distribution="GGX", mute=n.mute)

@@ -13,6 +13,7 @@ pub(super) struct Features {
     pub(super) bump: bool,
     pub(super) hosek: bool,
     pub(super) legacy_walk: bool,
+    pub(super) beckmann: bool,
     pub(super) lobes: usize,
 }
 
@@ -42,6 +43,7 @@ impl Features {
             let sockets = &leaf[2];
             let enabled = |i: usize| literal(&sockets[i]) != Some(0.);
             let kind = leaf[0].as_u64().unwrap();
+            self.beckmann |= kind == 2 && leaf[1] == 2;
             // This is a proposal hint. A linked color may be black at some
             // samples, but that must never cull a light or change its power.
             if matches!(kind, 0 | 7) && enabled(0) && enabled(24) {
@@ -92,7 +94,8 @@ impl Features {
 
     pub(super) fn defines(&self) -> String {
         format!(
-            "{}{}#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            "{}{}{}#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            if self.beckmann { "#define NB_BECKMANN 1\n" } else { "" },
             if self.hosek { "#define NB_HOSEK 1\n" } else { "" },
             if self.legacy_walk {
                 "#define NB_LEGACY_WALK 1\n"
@@ -117,6 +120,18 @@ mod tests {
         json!({"node_graph":{"version":2,"ops":[["constant",0,[],[[0,0,0,0]]],
             ["coord",0,[],[]],["constant",0,[],[[5,5,5,5]]],["combine",0,[2,0,0],[]]],
             "leaves":[[0,1,sockets],[14,1,vec![0;28]],[14,0,vec![0;28]]]}})
+    }
+
+    #[test]
+    fn beckmann_is_specialized_per_graph_and_survives_mixed_lobes() {
+        let mut m = program();
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(!f.defines().contains("NB_BECKMANN"));
+        m["node_graph"]["leaves"][0] = json!([2, 2, vec![0; 28]]);
+        f.observe(&m);
+        f.observe(&program());
+        assert!(f.defines().contains("#define NB_BECKMANN 1"));
     }
 
     #[test]
