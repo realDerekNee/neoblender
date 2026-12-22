@@ -16,6 +16,46 @@
 #[path = "still_band.rs"]
 mod still_band;
 
+#[cfg(all(target_os = "macos", feature = "bench-oidn-commands"))]
+pub(crate) mod commands {
+    use objc2::runtime::ProtocolObject;
+    use objc2_metal::MTLCommandBuffer;
+    use std::ffi::c_void;
+    use std::sync::Once;
+
+    extern "C" {
+        fn nb_oidn_watch_buffer(example: *const c_void);
+        fn nb_oidn_window_begin() -> *mut c_void;
+        fn nb_oidn_window_end(handle: *mut c_void);
+    }
+
+    pub(crate) fn install(cb: &ProtocolObject<dyn MTLCommandBuffer>) {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            if neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1") {
+                // SAFETY: the buffer is live for class lookup. No object pointer is retained.
+                unsafe { nb_oidn_watch_buffer(std::ptr::from_ref(cb).cast()) }
+            }
+        });
+    }
+
+    pub(super) struct Window(*mut c_void);
+
+    impl Window {
+        pub(super) fn begin() -> Self {
+            // SAFETY: private handle released once on all exit paths, including OIDN errors.
+            Self(unsafe { nb_oidn_window_begin() })
+        }
+    }
+
+    impl Drop for Window {
+        fn drop(&mut self) {
+            // SAFETY: the observer owns the handle until the last callback has returned.
+            unsafe { nb_oidn_window_end(self.0) }
+        }
+    }
+}
+
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -813,6 +853,11 @@ unsafe fn execute_plan(
     normal: Option<&[[f32; 3]]>,
     retain: bool,
 ) -> Option<Vec<[f32; 3]>> {
+    // Scope includes filter setup, transfers, both guide prefilters and colour.
+    // No change to OIDN's device, queue, budget, execution order or readback.
+    #[cfg(all(target_os = "macos", feature = "bench-oidn-commands"))]
+    let _commands = (d.kind == "metal" && neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1"))
+        .then(commands::Window::begin);
     let api = d.api;
     let dev = d.dev;
     let dbg = neoblender_ir::envvar::var("OIDN_DEBUG").is_ok();

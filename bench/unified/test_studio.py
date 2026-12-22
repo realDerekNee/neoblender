@@ -448,6 +448,8 @@ class Studio(unittest.TestCase):
                 log=((still_parity.NATIVE_NORMAL+"\n"+still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
                      ('NB_METAL_COMMANDS {"count":5,"max_ms":30.1,"valid":true}\n')*3+
+                     "".join("NB_OIDN_COMMANDS "+json.dumps(dict(pid=7,call=n,count=5,command=2,
+                              max_ns=41_000_000,valid=True))+"\n" for n in (1,2,3))+
                      "BENCH_HOT "+json.dumps(hot)+"\n"+json.dumps(row))
                 if replay and case=="command":
                     log=log.replace("30.1,","100.0,")
@@ -496,6 +498,8 @@ class Studio(unittest.TestCase):
         self.assertEqual(report["timed_cap"],cap)
         self.assertEqual(report["ratio"],value["ratio"])
         self.assertEqual(report["budget"]["metal_ms"],value["max_command_ms"])
+        self.assertEqual(report["budget"]["oidn"]["timed"]["ms"],41.)
+        self.assertEqual(report["budget"]["oidn"]["source"]["ms"],41.)
         self.assertGreater(report["budget"]["held_s"],0)
         if movie:
             return self.verify_complete_timeline(job,value,report,runid)

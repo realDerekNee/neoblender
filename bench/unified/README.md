@@ -1,6 +1,26 @@
-# NeoBlender R26 · Mac Studio 渐进参考
+# NeoBlender R26 · 第二批本地候选
 
-**此包先用于生成参考。等 DK 安排，顺序为 R25、吞吐线补测、参考生成。** 生成参考不需要构建 Neo，不启动跑分，不读取留出。后续正式回归须另行获准。与 R25 相比，本包只改测量器，采样、降噪、上限与计时种子沿用 R25，尚未收两条开发线的新实现。
+**暂存 Mac mini，等吞吐线第二次报告，尚未交付或冻结。** 本包受测代码含 `explore/denoise-parity` 第二轮七笔和第三轮五笔。只在 DK 安排后用最终版本启动正式回归。现有 `R26-References.zip` 和按 `a92b32cc` 生成的有效参考仍可按原键复用。
+
+## 第二批逐笔复验
+
+同一台 Studio、同一工程和种子，先比较第一批与每次只接下一笔的结果。每个构建使用新目录，计时和参考分开。五笔的来源和集成号依次为 `1f0d3255 → dfbb0540`、`5fd5d86b → a5114b2f`、`0e6797a5 → fc87d11c`、`1f200766 → 8761adc9`、`73b91e37 → 0823fe1a`。比较历史阶段时均叠同一份命令观测补丁，避免把观测方式的差异计作性能变化。不得用 MacBook 的 5.2.3 结果替代 Studio 计时。
+
+|复验对象|重点|
+|---|---|
+|Monster|同一组种子记录主角、床单和整图均值差。原片两种子差的均方除以二为方差估计，和同票 Cycles 一同列出。用交替次序、同负载核对热帧，拆看选灯、求值与阴影。|
+|Classroom|查窗户亮点和链接点光，尤其是投影关闭的发光网格是否同时进入选灯表及命中侧的 MIS。检查重叠灯被逐灯限幅。|
+|音箱|先看正式阴影框。另做小半径几何控制，重点 12 mm，列 30、48、60 mm 对照。对照工程单独标诊断，不替换正式素材。|
+|Barcelona|按默认 OIDN 内存预算查命令和局部误差。没有纳入透明辅助图试验，也没有采用 64 MB 试验预算。|
+
+## OIDN 命令观测
+
+`build.sh` 仅为测量构建启用 `bench-oidn-commands`。在 Neo 原生和实例工作进程中，利用渲染器已有的 Metal 命令缓冲区，给 OIDN 调用期间提交的同类缓冲区登记完成回调。记录的是单条命令的 GPU 起止时间差。窗口涵盖滤镜准备、传输、预滤和成片，不区分单个内核。没有额外提交、等待或滤镜设置。未监测 Blender 进程内的 Cycles，只测 Neo 工作进程，计时仍包含两端各自的降噪。记录本身可能有少量主机开销，未作扣减。
+
+- `SCORES.md` 逐景列同票及源码复跑最长时长，另列每条 ≥100 ms 的票名、进程、调用序号、命令序号和时长。100 ms 恰好触及原有硬限制。`SCORES.json` 在 `scenes[].budget.oidn` 保留 `timed`、`source`、`calls`、`count`、`over` 和 `gaps`。原渲染命令统计保留。
+- 从 `tickets/<票名>/native.log` 或 `post.log` 查 `NB_OIDN_COMMANDS` 和 `NB_OIDN_LIMIT`，按进程和调用号关联。按每层和 AO 通道检查三个渲染轮次。超限、记录缺失、计数不全、非法时戳或日志摘要不符均不得出分。中断票只列已经收到的记录。若目标机器的 OIDN 使用不同的命令类导致无法观测，保留缺测并检查，切勿填零或替换成整段墙钟。
+
+## 参考和正式回归规程
 
 各场景的参考从下表的每路样本数起步。**先交付 13 张静帧参考。短片画质按 19 帧抽样验收，F000、F010、…、F170、F180，计时仍为完整 181 帧。** 共 32 项参考，两路互比整图 PSNR 严格高于 40 dB 才能发布。
 
@@ -21,7 +41,7 @@
 
 ## 文件和环境
 
-- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R26-References.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R26-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
+- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R26-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R26-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
 - 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留 60 GiB 磁盘空间。首次采集至少 20 GiB，逐帧、取票前和获锁后至少 10 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
 - 使用现有 `/Users/derek/Documents/.gpu-queue` 和 `/Users/derek/Documents/.gpu-bench.lock`。不手工删锁、清票或停止桌面应用。采集器自己排队，不要再用外层锁包一遍。`plan`、`verify`、`summary` 均不渲染。`verify` 用主机查询命令读取构建标识，无需创建 Metal 设备。
 - 正式计时只允许在 Studio 上运行。源码包没有预设一台机器的编译产物。所有原生工程由包内脚本编译，实例输入重新导出各可见层，保留 Depth 和发光采样信息。
@@ -36,7 +56,7 @@ DROP=/Users/derek/Documents/.neoblender-context
 cd "$DROP"
 shasum -a 256 -c R26-SHA256SUMS
 LAB=$(mktemp -d "$DROP/.R26.XXXXXXXX")
-unzip -q R26-References.zip -d "$LAB"
+unzip -q R26-Studio.zip -d "$LAB"
 cd "$LAB"/NeoBlender-*
 unzip -q "$DROP/R22-inputs.zip"
 python3.12 -m venv .venv

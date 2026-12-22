@@ -18,7 +18,7 @@ python3 -B -c 'import sys;sys.path.insert(0,"bench/unified");import run;print(ru
 NB_STILL_BUILD_KEY=$(python3 -B bench/unified/still_build.py)
 export NB_STILL_BUILD_KEY
 cargo build -j4 --locked --release --workspace --bins \
-  --features neoblender-render/huge-scenes,neoblender-render/bench-linear,neoblender-render/still-metallib \
+  --features neoblender-render/huge-scenes,neoblender-render/bench-linear,neoblender-render/still-metallib,neoblender-render/bench-oidn-commands \
   --example physics_audit --example production --example gpu_bench --example volume_ir --example volume_frames --example instanced
 sh bench/first_frame/build_mesh.sh
 sh bench/huge/build_planes.sh

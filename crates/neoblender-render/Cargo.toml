@@ -35,6 +35,8 @@ objc2-metal = "0.3"
 default = ["still-metallib"]
 # Opt-in, same-frame evidence for the standalone benchmark, never on by default.
 bench-linear = []
+# Local worker telemetry, never part of the normal product or Cycles.
+bench-oidn-commands = ["bench-linear", "dep:cc"]
 # Separate Studio R5 optical transport diagnostic. Excluded from official paired runs.
 huge-optical-probe = ["huge-scenes"]
 # Bundle the default still libraries on macOS. Unavailable tools fall back to runtime compilation.

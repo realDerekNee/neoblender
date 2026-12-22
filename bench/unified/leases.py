@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 
+import oidn_commands
 from plan import HUGE, ROOT, check, data, digest, independent, write
 
 sys.path.append(str(HUGE))
@@ -108,6 +109,7 @@ def observed_peak(folder):
 def budget(output,scene):
     """Diagnostic inventory including refusals and timeouts. Exclude imported reference tickets."""
     held=[]
+    oidn=[]
     commands=[]
     issues=[]
     for path in sorted((output/"tickets").glob(scene+"-[0-9][0-9][0-9]-*/lease.json")):
@@ -120,6 +122,8 @@ def budget(output,scene):
         if "limit_s" not in rec:
             continue
         label=path.parent.name
+        if observed := oidn_commands.collect(path.parent, rec):
+            oidn.append(observed)
         seconds=rec.get("held")
         if seconds is not None:
             held.append((seconds,label))
@@ -135,7 +139,7 @@ def budget(output,scene):
     seconds,lease_name=max(held,default=(None,None))
     ms,command_name=max(commands,default=(None,None))
     return dict(held_s=seconds,lease_ticket=lease_name,metal_ms=ms,metal_ticket=command_name,
-                leases=len(held),violations=issues)
+                leases=len(held),oidn=oidn_commands.summarize(oidn,issues),violations=issues)
 
 
 class Ticket:

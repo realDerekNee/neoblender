@@ -7593,6 +7593,10 @@ fn render_attempt(
             valid &= start > 0. && ms.is_finite() && ms > 0.;
             max_ms = max_ms.max(ms);
         }
+        #[cfg(feature = "bench-oidn-commands")]
+        if let Some(cb) = cbs.first() {
+            crate::oidn::commands::install(cb);
+        }
         let count = cbs.len() + usize::from(as_build_cb.is_some());
         eprintln!("NB_METAL_COMMANDS {{\"count\":{count},\"max_ms\":{max_ms},\"valid\":{valid}}}");
         let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());

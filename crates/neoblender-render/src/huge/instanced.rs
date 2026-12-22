@@ -1271,6 +1271,10 @@ fn render_inner<'scope>(
     let complete = |cb: &ProtocolObject<dyn MTLCommandBuffer>| -> Result<[f64; 2]> {
         let times = super::complete(cb)?;
         let (count, max_ms, valid) = metal_commands.get();
+        #[cfg(feature = "bench-oidn-commands")]
+        if count == 0 {
+            crate::oidn::commands::install(cb);
+        }
         let ms = (times[1] - times[0]) * 1000.;
         metal_commands.set((count + 1, max_ms.max(ms), valid && times[0] > 0. && ms.is_finite() && ms > 0.));
         Ok(times)

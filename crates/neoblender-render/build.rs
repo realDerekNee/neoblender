@@ -126,6 +126,15 @@ fn generic_still_source() -> PathBuf {
 }
 
 fn main() {
+    #[cfg(feature = "bench-oidn-commands")]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/oidn_commands.m");
+        cc::Build::new()
+            .file("src/oidn_commands.m")
+            .flags(["-fblocks", "-fobjc-arc"])
+            .compile("nb_oidn_commands");
+    }
+
     // `nb_cuda_built`: the CUDA / OptiX backend was compiled for real (feature `cuda` plus toolkit found).
     println!("cargo::rustc-check-cfg=cfg(nb_cuda_built)");
     for key in ["NB_STILL_BUILD_KEY", "DEVELOPER_DIR", "SDKROOT", "MACOSX_DEPLOYMENT_TARGET"] {

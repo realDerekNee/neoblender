@@ -20,6 +20,7 @@ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, check, checksum,
                   quality_frames, film_transport, FILM_SAMPLES, FILM_NOTE)
 import audit
 import still_build
+import oidn_commands
 import cycles_policy
 import references
 import reference_cache
@@ -144,7 +145,7 @@ def publish(output,plan,run):
            "R26 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
            "六秒片"+FILM_NOTE+"。F000 至 F180 每隔 10 帧验一帧。时序误差比较相邻抽样帧，间隔 10 帧。"
            "计时包含全部 181 帧。短片及含短片的汇总仅供内部使用，补齐其余 162 帧画质后再对外发布。","",
-           "表中未认证的计时仅供诊断。最长命令为 Neo 可计量的物理 Metal 命令，包含源码复跑，须低于 100 ms。","",
+           "表中未认证的计时仅供诊断。设备复核列出 Neo 渲染阶段的最长命令，OIDN 单独列出。两者均包含源码复跑，均须低于 100 ms。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
     for row in rows:
@@ -160,7 +161,7 @@ def publish(output,plan,run):
                                   ms("neo_hot"),fraction("linear","quality_pairs"),fraction("joint","boxes"),
                                   ratio,reason])+"|")
     lines.extend(["","## 独立参考与设备复核","",
-                  "|场景|参考每颗样本|最低 PSNR dB|最长命令 ms|原生复核结果|",
+                  "|场景|参考每颗样本|最低 PSNR dB|渲染最长命令 ms|原生复核结果|",
                   "|---|---:|---:|---:|---|"])
     for row in rows:
         db=row.get("ref_min_db")
@@ -174,7 +175,7 @@ def publish(output,plan,run):
     lines.extend(["","## 同票请求与硬限制","",
                   "列出新票中最长的持锁时间和 Neo 已返回的最长 Metal 命令。含失败票和源码复跑，排队与旧参考缓存不计。"
                   "未记录时显示 —。watchdog 表示为释放锁已提前中止，无分，未降采样上限。","",
-                  "|场景|双方请求上限|最长票 s|最长命令 ms|超限或提前中止的票|",
+                  "|场景|双方请求上限|最长票 s|渲染最长命令 ms|超限或提前中止的票|",
                   "|---|---:|---:|---:|---|"])
     for row in rows:
         info=row["budget"]
@@ -183,6 +184,7 @@ def publish(output,plan,run):
         issues=[v["ticket"]+" "+v["reason"]+" "+v.get("worker","") for v in info.get("violations",[])]
         lines.append("|"+"|".join([row["scene"],str(row["timed_cap"]),fmt("held_s"),fmt("metal_ms"),
                                    "、".join(issues) or "—"])+"|")
+    oidn_commands.append_report(lines,rows)
     lines.extend(["","逐窗 PSNR 见各帧 reference.json，原生逐像素复核见对应源码票的 pixels.json。"
                   "完全相同记 exact，在独立参考噪声内记 noise-bounded。",""])
     for key,g in doc["groups"].items():
