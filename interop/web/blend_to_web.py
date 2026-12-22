@@ -2348,6 +2348,9 @@ def clear_clip_start():
     rx, ry = sc.render.resolution_x * sc.render.pixel_aspect_x, sc.render.resolution_y * sc.render.pixel_aspect_y
     tx = math.tan(cam.data.angle_x / 2) if rx >= ry else math.tan(cam.data.angle_y / 2) * rx / ry
     ty = tx * ry / rx
+    # A phone's picture is taller than the film's and a visitor turns: what hangs on that wall above the frame would
+    # hang before them (Italian Flat's pictures). What stands beside or below it is the ground of the room; it stays.
+    top, side = max(ty, 1.3 * tx), tx + math.tan(math.radians(min(ORBIT_LIMIT, 30)))
     gone = 0
     for o in meshes:
         me = o.data
@@ -2370,7 +2373,8 @@ def clear_clip_start():
             # Some part of the face inside the view: at its depth it covers the frame.
             dd = np.maximum(d, 1e-3)
             x, y = p[idx, 0] / dd, p[idx, 1] / dd
-            if x.max() < -tx or x.min() > tx or y.max() < -ty or y.min() > ty:
+            wide = side if y.min() > ty else tx
+            if x.max() < -wide or x.min() > wide or y.max() < -ty or y.min() > top:
                 continue
             near.append(f.index)
         if near:
@@ -2728,7 +2732,7 @@ kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_apply=Tr
           # by them.
           export_vertex_color="NONE", export_all_vertex_colors=False,
           # Pages: each object carries its atlas page (`nb_page`) for the viewer's lightmap.
-          export_extras=len(pages) > 1 or any("nb_layers" in m for m in bpy.data.materials),
+          export_extras=len(pages) > 1 or any("nb_layers" in m or "nb_wall" in m for m in bpy.data.materials),
           # Otherwise the exporter goes to frame 0 first: what is keyed left the place it was baked in (DOGWALK's trees).
           export_current_frame=not (ANIM and animated))
 if ANIM and animated:
