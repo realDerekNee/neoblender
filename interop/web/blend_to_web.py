@@ -23,6 +23,7 @@ import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
+from facing import curve as facing_curve  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
@@ -1385,6 +1386,11 @@ for k, objs in enumerate(pages):
         page_lm[k] = denoise(page_lm[k], f"irr{k}", normals)
         if page_full[k] is not None:
             page_full[k] = denoise(page_full[k], f"full{k}", normals)
+# Clear head on, a mirror at a slant: the bakes look head on, so the opacity by the angle goes along in scene.json
+# (facing.py). Read before the trees below are folded.
+by_angle = {n: c for n in sorted(mats) for c in [facing_curve(mats[n])] if c}
+if by_angle:
+    note(f"opacity by the angle: {', '.join(by_angle)}")
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
@@ -2017,6 +2023,8 @@ info = {
     "tonemap": tonemap,
     # Wet ground and other flat, smooth materials the viewer mirrors the scene in (planar.py).
     "planar": {"materials": [] if animated else planar_materials(sc, meshes)},
+    # Window glass, bubbles: how opaque they are by the angle they are seen at (facing.py).
+    "facing": by_angle,
     "camera": camera,
     "unit_scale": sc.unit_settings.scale_length,
     "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg,focus,fstop", "keys": path},
