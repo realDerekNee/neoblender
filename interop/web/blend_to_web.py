@@ -52,7 +52,7 @@ ANIM = arg("--anim", flag=True)
 ATLAS = int(arg("--atlas", "2048"))
 LM_SAMPLES = int(arg("--lm-samples", "256"))
 LM_SEED = int(arg("--lm-seed", "0"))
-MAT_SAMPLES = int(arg("--mat-samples", "4"))
+MAT_SAMPLES = int(arg("--mat-samples", "16"))  # cloth finer than a texel came out in patches at 4
 BAKE_DEVICE = (arg("--bake-device") or "").upper() or None  # CPU when the GPU is shared with other work
 PROBE_SAMPLES = int(arg("--probe-samples", "128"))
 PROBE = arg("--probe")
@@ -980,6 +980,7 @@ def unmirror(me, world, sign=1):
 
 
 PART_ATTRS = ("nb_obj", "nb_gen", "nb_color", "nb_place", "nb_random", "nb_back")
+page_images = {}  # baked page image -> its size in the file
 turned = set()  # the objects turned over to face the film camera (faces_away)
 
 
@@ -1615,6 +1616,9 @@ def baked_page_materials(k, maps, objs):
     i_orm = load(f_orm, "Non-Color")
     i_nrm = load(f_nrm, "Non-Color")
     i_emi = load(f_emi, "sRGB") if has_emission else None
+    page_images.update({i_base.name: ATLAS, i_orm.name: ATLAS // 2, i_nrm.name: ATLAS // 2})
+    if i_emi:  # hand-graded looks have all their colours here
+        page_images[i_emi.name] = ATLAS if graded else ATLAS // 2
     if has_alpha:
         a = np.concatenate([np.clip(base, 0, 1), np.clip(alpha, 0, 1)[..., None]], axis=2)
         save_png(a, os.path.join(OUT, f_base), srgb_encode=True)
@@ -1684,10 +1688,13 @@ if baked_maps:
     n_baked = sum(baked_page_materials(k, maps, pages[k]) for k, maps in enumerate(page_maps) if maps)
     note(f"{n_baked} baked materials")
 
-# Big source textures are resized for the web.
+# Big source textures are resized for the web. The baked pages are not such pictures: at 1024 of 4096 texels their
+# small islands ran into each other (Italian Flat's cushions and rug were speckled). Colours stay whole, the pages of
+# normals and roughness/metal take half.
 for img in bpy.data.images:
-    if img.users and img.size[0] > MAX_TEX and img.source == "FILE":
-        s = MAX_TEX / max(img.size)
+    limit = max(MAX_TEX, page_images.get(img.name, 0))
+    if img.users and max(img.size) > limit and img.source == "FILE":
+        s = limit / max(img.size)
         try:
             img.scale(max(1, int(img.size[0] * s)), max(1, int(img.size[1] * s)))
         except Exception as e:
