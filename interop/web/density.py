@@ -61,3 +61,32 @@ def face_weights(label, hit, away, seen):
     np.minimum.at(plain, label, away)
     w = np.where(np.isfinite(near), 1 / near, (TURNED if seen else HIDDEN) / plain)
     return w[label]
+
+
+def claimed_twice(tri, owner, size=2048):
+    """The share of the used texels that triangles of two owners lie on. `tri` (n, 3, 2) in 0..1."""
+    tri = np.asarray(tri, np.float64) * size
+    e, f = tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+    real = np.abs(e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0]) > 1e-9
+    tri, owner = tri[real], np.asarray(owner)[real]
+    low = np.floor(tri.min(axis=1)).astype(int)
+    extent = np.maximum(np.ceil(tri.max(axis=1)).astype(int) - low, 1).max(axis=1)
+    most, least = np.full(size * size, -1, np.int64), np.full(size * size, 1 << 40, np.int64)
+    side = 1
+    while side < 2 * extent.max(initial=0):
+        these = np.flatnonzero((extent <= side) & (extent > side // 2))
+        step = np.arange(side) + 0.5
+        for part in np.array_split(these, len(these) * side * side // 20_000_000 + 1):
+            t = tri[part]
+            x, y = low[part, 0, None, None] + step[None, None], low[part, 1, None, None] + step[None, :, None]
+            turn = []
+            for i in range(3):
+                a, b = t[:, i, :, None, None], t[:, (i + 1) % 3, :, None, None]
+                turn.append((b[:, 0] - a[:, 0]) * (y - a[:, 1]) - (b[:, 1] - a[:, 1]) * (x - a[:, 0]))
+            k, dy, dx = np.nonzero((np.min(turn, axis=0) > 1e-6) | (np.max(turn, axis=0) < -1e-6))
+            at = np.clip(low[part[k], 1] + dy, 0, size - 1) * size + np.clip(low[part[k], 0] + dx, 0, size - 1)
+            np.maximum.at(most, at, owner[part[k]])
+            np.minimum.at(least, at, owner[part[k]])
+        side *= 2
+    used = most >= 0
+    return float((most != least)[used].sum() / max(1, used.sum()))

@@ -32,7 +32,7 @@ from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
-from density import face_weights, grid, uv_islands  # noqa: E402
+from density import claimed_twice, face_weights, grid, uv_islands  # noqa: E402
 from facing import behind, patches, viewpoints  # noqa: E402
 
 import numpy as np
@@ -890,6 +890,19 @@ def pack_atlas(objs):
         a = np.empty(len(d) * 2, dtype=np.float32)
         d.foreach_get("uv", a)
         start.append(a)
+    corners, owner, at = [], [], 0  # every face as a fan of triangles, their corners' places in all the objects' loops
+    for k, o in enumerate(objs):
+        me = o.data
+        first, sides = np.empty(len(me.polygons), dtype=np.int32), np.empty(len(me.polygons), dtype=np.int32)
+        me.polygons.foreach_get("loop_start", first)
+        me.polygons.foreach_get("loop_total", sides)
+        for j in range(1, int(sides.max(initial=0)) - 1):
+            c = first[sides > j + 1] + at
+            corners.append(np.stack([c, c + j, c + j + 1], axis=1))
+            owner.append(np.full(len(c), k))
+        at += len(me.loops)
+    corners, owner = np.concatenate(corners), np.concatenate(owner)
+    best = None
     for i, kw in enumerate(tries):
         if i:
             for o, a in zip(objs, start):
@@ -898,8 +911,20 @@ def pack_atlas(objs):
         bpy.ops.mesh.select_all(action="SELECT")
         bpy.ops.uv.select_all(action="SELECT")
         uvs, lo, hi = pack(kw)
-        if fits(lo, hi):
+        if not fits(lo, hi):
+            continue
+        # The packer sometimes lays islands on another object's (DOGWALK's bark and boulders on its icy path).
+        twice = claimed_twice(np.concatenate(uvs)[corners], owner)
+        if best is None or twice < best[0]:
+            best = twice, i, uvs, lo, hi
+        if twice < 5e-4:
             break
+        note(f"packing {i + 1}: {100 * twice:.2f}% of the used texels belong to two objects")
+    if best and best[1] != i:
+        _, i, uvs, lo, hi = best
+        kw = tries[i]
+        for o, a in zip(objs, uvs):
+            o.data.uv_layers["nb_atlas"].data.foreach_set("uv", a.ravel())
     if i:
         note(f"atlas page of {len(objs)} objects packed with {kw['margin_method'].lower()} margins "
              f"({kw['margin'] * ATLAS:.0f} px)" if kw["margin_method"] == "FRACTION" else
