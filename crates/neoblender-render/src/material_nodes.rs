@@ -406,8 +406,10 @@ impl Program {
         }
         for leaf in leaves {
             let kind = index(&leaf[0], if instanced { 16 } else { 14 })?;
-            let multi = index(&leaf[1], 2)?;
-            rows.push([kind as f32, multi as f32, 0., 0.]);
+            // Only v2 instanced Glossy understands distribution 2 (Beckmann).
+            let glossy = instanced && graph["version"] == 2 && kind == 2;
+            let mode = index(&leaf[1], if glossy { 3 } else { 2 })?;
+            rows.push([kind as f32, mode as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
             refs(
                 &leaf[2],
@@ -527,6 +529,21 @@ mod tests {
                 assert_eq!(program.rows[17][1], mode as f32);
             }
         }
+    }
+
+    #[test]
+    fn beckmann_tag_is_specific_to_instanced_glossy() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"channels":[],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[1,1,1,1]]]],"leaves":[[2,2,vec![0;28]]]}});
+        let load = |d: &Value| Program::read_instanced(Path::new("."), d, &mut Atlas::default());
+        let p = load(&d).unwrap();
+        assert_eq!(p.rows[p.rows.len() - 8], [2., 2., 0., 0.]);
+        assert!(Program::read(Path::new("."), &d, &mut Atlas::default()).is_err());
+        d["node_graph"]["leaves"][0][0] = json!(3);
+        assert!(load(&d).is_err());
+        d["node_graph"]["leaves"][0][0] = json!(2);
+        d["node_graph"]["leaves"][0][1] = json!(3);
+        assert!(load(&d).is_err());
     }
 
     #[test]

@@ -790,9 +790,10 @@ class Compiler:
             s = n.inputs.get(k)
             return s and (s.is_linked or s.default_value != 0)
 
+        beckmann = self.instanced and kind == 2 and n.distribution == "BECKMANN"
         if kind in (0, 2, 3, 4):
             require(
-                n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
+                beckmann or n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
                 "non-GGX microfacet",
             )
         scatter, settings = self.zero, self.zero
@@ -902,7 +903,8 @@ class Compiler:
                 )
             args[3:6] = [val("Density"), val("Anisotropy"), val("Absorption Color")]
             self.meta["node_transparent"] = True
-        self.leaves.append([kind, multi, args])
+        # The distribution tag is local to each leaf. Keep legacy 0/1 graphs intact.
+        self.leaves.append([kind, 2 if beckmann else multi, args])
 
     def lower_fixed(self):
         """Match just the lossless fixed Principled subset, including nested groups."""

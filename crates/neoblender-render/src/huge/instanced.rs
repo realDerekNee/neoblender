@@ -2316,6 +2316,9 @@ fn render_inner<'scope>(
 }
 
 #[cfg(test)]
+mod beckmann_test;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

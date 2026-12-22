@@ -1130,7 +1130,7 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
     device const float *tab = ctx.tab;
     for (uint i = 0; i < uint(g[11].y); i++, leaf += 8) {
         uint kind = uint(leaf[0].x);
-        bool multi = leaf[0].y > 0.f;
+        bool multi = leaf[0].y == 1.f;
         float3 w = float3(NODE_F(0) * saturate(NODE_F(7)));
         if (kind == 6u || maxc(w) <= 0.f)
             continue;
@@ -1239,6 +1239,12 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
         cl.emission += w * NODE_RGB(23) * NODE_F(24);
         float3 sn = ensure_valid_specular_reflection(q.ng, wi, n);
         float mu = saturate(dot(wi, sn)), alpha = rough * rough, ax = max(blur, alpha);
+        float glossy_eta = kind == 2u ? -1.f : 1.f;
+#ifdef NB_BECKMANN
+        // Negative eta marks constant-colour Glossy. -2 selects Beckmann
+        // independently of other Glossy nodes in the same shader.
+        if (kind == 2u && leaf[0].y == 2.f) glossy_eta = -2.f;
+#endif
         float4 axis = 0.f;
         float anis = clamp(NODE_F(18), -.99f, 1.f);
         if (abs(anis) > 1.e-6f) {
@@ -1251,8 +1257,21 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
                     aspect = 1.f / aspect;
                 ax = max(blur, alpha / aspect);
                 axis = float4(t * cos(phi) + cross(sn, t) * sin(phi), max(blur, alpha * aspect));
+#ifdef NB_BECKMANN
+                if (glossy_eta == -2.f) {
+                    // A standalone Glossy socket uses signed anisotropy.
+                    float stretch = anis < 0.f ? 1.f / (1.f + anis) : 1.f - anis;
+                    ax = max(blur, alpha * stretch);
+                    axis.w = max(blur, alpha / stretch);
+                }
+#endif
             }
         }
+#ifdef NB_BECKMANN
+        if (glossy_eta == -2.f && ax * (axis.w > 0.f ? axis.w : ax) <= 2.e-10f) {
+            ax = axis.w = 0.f;
+        }
+#endif
         float2 film = NB_COMPACT ? float2(0) : float2(NODE_F(21), NODE_F(22));
         float3 spec = max(NODE_RGB(17), 0.f);
         float3 cb = saturate(base);
@@ -1261,7 +1280,7 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
             float3 em = multi && !NB_REF && !NB_RECIPROCAL_LAYER ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
-            if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
+            if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, glossy_eta, cb,
                       axis, film, spec);
             w *= 1.f - metal;
         }
