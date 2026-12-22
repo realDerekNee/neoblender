@@ -22,7 +22,7 @@ for animated objects. Run with --disable-autoexec: scripts embedded in a downloa
 import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bake_checks import Passes, emitting_ids  # noqa: E402
+from bake_checks import GpuErrors, Passes, emitting_ids  # noqa: E402
 from light_pits import pits  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
@@ -747,8 +747,28 @@ def bake(kind, img, objs, samples, pass_filter=None, normal_space="TANGENT", mar
     if kind == "NORMAL":
         kw.update(normal_space=normal_space)
     t = time.time()
-    bpy.ops.object.bake(**kw)
+    with GpuErrors() as gpu:
+        bpy.ops.object.bake(**kw)
     note(f"baked {kind} {sorted(pass_filter or [])} {samples} spp in {time.time() - t:.1f}s")
+    return gpu.lost
+
+
+def bake_page(kind, name, proxy, samples, fill=(0, 0, 0, 1), **kw):
+    """One baked page of the materials, top row first. A bake the GPU dropped looks like a page with nothing on it (all
+    of Rain After Midnight's rain went out with its emission page): one that is black or that Cycles reported is baked
+    again, and the third time the CPU settles it."""
+    was = sc.cycles.device
+    for device in (was, was, "CPU"):
+        sc.cycles.device = device
+        img = new_image(name, True, fill)
+        lost = bake(kind, img, [proxy], samples, **kw)
+        page = pixels(img)
+        bpy.data.images.remove(img)
+        if device == "CPU" or (not lost and page[..., :3].any()):
+            break
+        note(f"{name} {'lost work on the GPU' if lost else 'is black'}, baking it again")
+    sc.cycles.device = was
+    return page
 
 
 def unkey(path):
@@ -1169,22 +1189,46 @@ def bake_lightmap(proxy, tag, with_color):
         jobs["full"] = {"COLOR", "DIRECT", "INDIRECT"}
     sums, covered = {k: Passes() for k in jobs}, np.zeros((ATLAS, ATLAS), dtype=bool)
 
+    spp = max(1, LM_SAMPLES // passes)
+
+    def shot(key, i, name, seed, samples):
+        sc.cycles.seed = LM_SEED + seed
+        # a fresh image every time: re-baking into the same one sometimes reads back cleared
+        img = new_image(f"nb_{key}{tag}_{i}_{name}", True)
+        lost = bake("DIFFUSE", img, [proxy], samples, jobs[key])
+        part = pixels(img)
+        covered[part[..., 3] > 0] = True
+        part = part[..., :3] * (0 if lost else 1)
+        bpy.data.images.remove(img)
+        return part
+
+    def in_quarters(key, i, attempt):
+        """A pass in four short bakes on the GPU, each tried three times. None when one stays empty."""
+        total = 0
+        for q in range(4):
+            for again in range(3):
+                part = shot(key, i, f"{attempt}{'abcd'[q]}{again}", i + passes * (q + 1), math.ceil(spp / 4))
+                if part.max() > 0:
+                    break
+            else:
+                return None
+            total = total + part / 4
+        return total
+
     def one(key, i, attempts):
         for attempt in attempts:
-            sc.cycles.seed = LM_SEED + i
-            # a fresh image every pass: re-baking into the same one sometimes reads back cleared
-            img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
-            bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), jobs[key])
-            part = pixels(img)
-            covered[part[..., 3] > 0] = True
-            part = part[..., :3].copy()
-            bpy.data.images.remove(img)
+            part = shot(key, i, attempt, i, spp)
             if part.max() > 0:
                 break
-            # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
-            device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
-            note(f"empty lightmap pass, baking it again on the {device}")
-            sc.cycles.device = device
+            # A discarded Metal command buffer comes back black. Shorter bakes get through on a busy GPU; the CPU always
+            # does, at twenty times the time.
+            if sc.cycles.device == "GPU":
+                note("empty lightmap pass, baking it again in quarters")
+                part = in_quarters(key, i, attempt)
+                if part is not None:
+                    break
+            note("empty lightmap pass, baking it again on the CPU")
+            sc.cycles.device = "CPU"
         sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
         return part
 
@@ -1201,11 +1245,8 @@ def bake_lightmap(proxy, tag, with_color):
     acc = {k: sums[k].finish() if k in sums else None for k in ("irr", "full")}
     normals = None
     if LM_DENOISE:
-        img = new_image(f"nb_guide{tag}", True)
-        bake("NORMAL", img, [proxy], 1, normal_space="OBJECT")
-        n = pixels(img)
+        n = bake_page("NORMAL", f"nb_guide{tag}", proxy, 1, normal_space="OBJECT")
         normals = np.where(covered[..., None], n[..., :3] * 2 - 1, 0).astype(np.float32)
-        bpy.data.images.remove(img)
     # Black specks where two layers all but touch (light_pits.py) are filled like the gaps between islands.
     specks = pits(acc["irr"] / passes, covered)
     if specks.any():
@@ -1220,58 +1261,46 @@ def bake_maps(proxy, proxy_mats, with_mask):
     coords = CoordSwap(proxy_mats)
     try:
         sw = EmitSwap(proxy_mats, "Base Color", fallback_color)
-        img = new_image("nb_base", True)
         try:
-            bake("EMIT", img, [proxy], MAT_SAMPLES)
+            maps["base"] = bake_page("EMIT", "nb_base", proxy, MAT_SAMPLES)
         finally:
             sw.restore()
-        maps["base"] = pixels(img)
         sw = EmitSwap(proxy_mats, ("Roughness", "Metallic"), (const_fallback(0.5), const_fallback(0.0)))
-        img = new_image("nb_rm", True)
         try:
-            bake("EMIT", img, [proxy], MAT_SAMPLES)
+            rm = bake_page("EMIT", "nb_rm", proxy, MAT_SAMPLES)
         finally:
             sw.restore()
-        rm = pixels(img)
         maps["rough"], maps["metal"] = rm[..., 0], rm[..., 1]
         if alpha_mats:
             sw = TransparencySwap(proxy_mats)
-            img = new_image("nb_transparency", True)
             try:
-                bake("EMIT", img, [proxy], MAT_SAMPLES)
+                maps["alpha"] = 1.0 - np.clip(bake_page("EMIT", "nb_transparency", proxy, MAT_SAMPLES)[..., 0], 0, 1)
             finally:
                 sw.restore()
-            maps["alpha"] = 1.0 - np.clip(pixels(img)[..., 0], 0, 1)
         else:
             maps["alpha"] = np.ones(maps["base"].shape[:2], dtype=np.float32)
-        img = new_image("nb_normal", True, (0.5, 0.5, 1, 1))
-        bake("NORMAL", img, [proxy], MAT_SAMPLES)
-        maps["normal"] = pixels(img)
-        img = new_image("nb_emission", True)
-        bake("EMIT", img, [proxy], MAT_SAMPLES)
-        maps["emission"] = pixels(img)
+        maps["normal"] = bake_page("NORMAL", "nb_normal", proxy, MAT_SAMPLES, (0.5, 0.5, 1, 1))
+        maps["emission"] = bake_page("EMIT", "nb_emission", proxy, MAT_SAMPLES)
         if (maps["emission"][..., :3] > 0).any():
             sw = IdSwap(proxy_mats)
-            img = new_image("nb_ids", True)
             # The scene's own clamp would cut the numbers (Classroom clamps direct light at 5.5).
             clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
             sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
             try:
                 # No margin: past an island's edge Blender averages the numbers around it into one of nobody's.
-                bake("EMIT", img, [proxy], 1, margin=0)
+                ids = bake_page("EMIT", "nb_ids", proxy, 1, margin=0)
             finally:
                 sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
                 sw.restore()
-            maps["ids"] = pixels(img)[..., 0].copy()
+            maps["ids"] = ids[..., 0].copy()
             maps["id_names"] = sw.names
         if with_mask:
             sw = MaskSwap(proxy_mats, sss_mats)
-            img = new_image("nb_sss", True)
             try:
-                bake("EMIT", img, [proxy], 1)
+                sss = bake_page("EMIT", "nb_sss", proxy, 1)
             finally:
                 sw.restore()
-            maps["sss"] = pixels(img)[..., 0] > 0.5
+            maps["sss"] = sss[..., 0] > 0.5
     finally:
         coords.restore()
     return maps
