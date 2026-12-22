@@ -1186,6 +1186,17 @@ fn render_inner<'scope>(
     let mut peak = d.currentAllocatedSize();
     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
     let prep = start.elapsed().as_secs_f64() * 1e3;
+    // Count physical command buffers, including BLAS, TLAS, motion
+    // updates and each stage of a split submission. A phase subtotal
+    // can span more than one command and is not a latency bound.
+    let metal_commands = std::cell::Cell::new((0_u64, 0.0_f64, true));
+    let complete = |cb: &ProtocolObject<dyn MTLCommandBuffer>| -> Result<[f64; 2]> {
+        let times = super::complete(cb)?;
+        let (count, max_ms, valid) = metal_commands.get();
+        let ms = (times[1] - times[0]) * 1000.;
+        metal_commands.set((count + 1, max_ms.max(ms), valid && times[0] > 0. && ms.is_finite() && ms > 0.));
+        Ok(times)
+    };
     let mut intervals = vec![];
     let mut blas = vec![];
     let updates = std::env::var_os("NB_FRAME_UPDATES").map(std::path::PathBuf::from);
@@ -2273,6 +2284,8 @@ fn render_inner<'scope>(
         report["wave_rows"] = json!(rows_per_band);
     }
     report["submission_ms"] = json!(submission_ms);
+    let (count, max_ms, valid) = metal_commands.get();
+    report["metal_commands"] = json!({"count":count,"max_ms":max_ms,"valid":valid});
     report["film_ao"] = json!(ao_pass);
     if clean.is_some() {
         report["denoise_ao"] = json!(clean_ao.is_some());

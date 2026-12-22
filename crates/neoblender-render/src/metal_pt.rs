@@ -7566,6 +7566,18 @@ fn render_attempt(
         None
     };
     if dbg {
+        // Measure the full start-to-end span, never subtract overlaps.
+        // Include the AS build, projection, all trace and guide commands.
+        let mut max_ms = 0.0_f64;
+        let mut valid = true;
+        for cb in as_build_cb.iter().chain(cbs.iter()) {
+            let start = cb.GPUStartTime();
+            let ms = 1000. * (cb.GPUEndTime() - start);
+            valid &= start > 0. && ms.is_finite() && ms > 0.;
+            max_ms = max_ms.max(ms);
+        }
+        let count = cbs.len() + usize::from(as_build_cb.is_some());
+        eprintln!("NB_METAL_COMMANDS {{\"count\":{count},\"max_ms\":{max_ms},\"valid\":{valid}}}");
         let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
         let as_ms = as_build_cb
             .as_ref()
