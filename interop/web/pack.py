@@ -25,12 +25,14 @@ def pack_glb(name_in, name_out):
     # which a separately loaded lightmap would miss); keep node names (the viewer matches animated objects
     # by name), materials and extras; animation keys as exported (-af 0: no resampling, which moved fast
     # rotations off their frames). Textures stay WebP as Blender wrote them.
+    # -kv: a plain-colour material uses no UVs in the glTF, and gltfpack dropped them with the only way to the
+    # lightmap (Cozy Kitchen: 1,179 of 2,134 parts, its walls and floor among them, had no light).
     # First, each mesh on a grid that suits its size, and no triangles without area (glb_grid.py).
     grid = os.path.join(dest, "_grid.glb")
     grids[name_out] = regrid_file(os.path.join(src, name_in), grid, 16)
     try:
         subprocess.run([gltfpack, "-i", grid, "-o", os.path.join(dest, name_out),
-                        "-cc", "-kn", "-km", "-ke", "-vp", "16", "-vtf", "-vn", "10", "-af", "0"], check=True,
+                        "-cc", "-kn", "-km", "-ke", "-kv", "-vp", "16", "-vtf", "-vn", "10", "-af", "0"], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     finally:
         os.remove(grid)

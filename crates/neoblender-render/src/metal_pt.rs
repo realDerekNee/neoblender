@@ -366,6 +366,21 @@ fn adaptive_glass_budget(spp: u32) -> Option<(u32, u32)> {
     Some((base, spp - base))
 }
 
+// A noisy 2/3-sample pilot is a poor basis for both rejecting history
+// and deciding where to stop tracing. In dark indirect light it can
+// repeatedly clip the old estimate toward zero. Scale the pilot with the
+// requested budget, including at the 7 -> 8 spp history transition.
+fn history_budget(spp: u32, base_override: Option<u32>) -> (u32, u32, u32) {
+    debug_assert!(spp >= 8);
+    let base = base_override.unwrap_or_else(|| (spp - spp / 4).max(8)).clamp(2, spp);
+    // The indirect queue stores refinement counts in the high byte.
+    let refine = (spp - base).min(255);
+    // At most 20% of the linear radiance entering the denoiser is old.
+    // The remaining temporal smoothing happens after denoising.
+    let cap = (base / 4).min(refine);
+    (base, refine, cap)
+}
+
 // Both wavefront dispatches index the same pool as sample * pixel_count + pixel.
 // Size once for the larger pass. History can disable adaptive sampling even
 // when the environment requested four-sample batches.
@@ -443,7 +458,9 @@ struct Params {
     /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
     /// 0 = the whole pass at once.
     sample_group: u32,
-    pad_g: [u32; 3],
+    packed_refine: u32,
+    replay_stride_minus_one: u32,
+    replay_offset: u32,
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -2754,6 +2771,125 @@ impl Drop for TraceCommands {
     }
 }
 
+fn completed(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), String> {
+    if cb.status() == MTLCommandBufferStatus::Completed {
+        return Ok(());
+    }
+    let msg = cb
+        .error()
+        .map(|e| e.localizedDescription().to_string())
+        .unwrap_or_else(|| format!("{:?}", cb.status()));
+    Err(format!("Metal animation render failed: {msg}"))
+}
+
+pub(crate) enum TraceFailure {
+    // A failed build/refit can leave geometry out of sync with the CPU.
+    Fatal(String),
+    // Only sample buffers have been written. Display history has not advanced.
+    Incomplete(String),
+}
+
+impl From<String> for TraceFailure {
+    fn from(message: String) -> Self {
+        Self::Fatal(message)
+    }
+}
+
+impl From<&str> for TraceFailure {
+    fn from(message: &str) -> Self {
+        Self::Fatal(message.into())
+    }
+}
+
+// A failed dispatch may have updated any subset of its pixels. Replaying
+// just that sample can count it twice. Rewind the shutter, including scene
+// updates, and let sample zero overwrite all three accumulated planes.
+pub(crate) fn trace_shutter<T>(
+    samples: u32,
+    steps: usize,
+    mut trace: impl FnMut(usize, u32, u32, bool) -> Result<Option<T>, TraceFailure>,
+) -> Result<T, String> {
+    let steps = steps.min(samples as usize);
+    if steps == 0 {
+        return Err("empty shutter".into());
+    }
+    let (base, extra) = (samples / steps as u32, samples % steps as u32);
+    'attempt: for attempt in 0..=1 {
+        let mut start = 0;
+        for i in 0..steps {
+            let count = base + u32::from((i as u32) < extra);
+            let last = i + 1 == steps;
+            match trace(i, start, count, last) {
+                Ok(Some(frame)) if last => return Ok(frame),
+                Ok(None) if !last => start += count,
+                Ok(_) => return Err("unexpected shutter output".into()),
+                Err(TraceFailure::Incomplete(e)) if attempt == 0 => {
+                    eprintln!("nb: retrying Metal shutter from sample zero at sample {start} ({e})");
+                    continue 'attempt;
+                }
+                Err(TraceFailure::Incomplete(e) | TraceFailure::Fatal(e)) => return Err(e),
+            }
+        }
+    }
+    Err("missing shutter output".into())
+}
+
+// Fixed-rate shutter passes store the exact integer sample count in albedo.w.
+// A skipped first dispatch can leave the previous frame there (counts > spp).
+fn check_shutter_counts(albedo: &[[f32; 4]], spp: u32) -> Result<(), String> {
+    if let Some((i, a)) = albedo.iter().enumerate().find(|(_, a)| a[3] != spp as f32) {
+        return Err(format!(
+            "shutter pixel {i} accumulated {} samples, expected {spp}",
+            a[3]
+        ));
+    }
+    Ok(())
+}
+
+// An aborted intersection can also return a miss with a valid sample
+// count. Replay one ray per tile in a separate dispatch and compare before
+// accepting any part of the shutter. The probes never enter the image.
+#[derive(Clone, Copy)]
+struct ShutterGrid {
+    width: u32,
+    height: u32,
+}
+
+impl ShutterGrid {
+    const STRIDE: u32 = 64;
+
+    fn len(self) -> usize {
+        (self.width.div_ceil(Self::STRIDE) as usize) * (self.height.div_ceil(Self::STRIDE) as usize)
+    }
+
+    fn params(self, mut p: Params) -> Params {
+        p.film_w = self.width;
+        p.film_h = self.height;
+        p.width = self.width.div_ceil(Self::STRIDE);
+        p.height = self.height.div_ceil(Self::STRIDE);
+        p.win_x = (self.width - 1) % Self::STRIDE;
+        p.win_y = (self.height - 1) % Self::STRIDE;
+        p.replay_stride_minus_one = Self::STRIDE - 1;
+        p.replay_offset = self.width * self.height;
+        p
+    }
+
+    fn check(self, plane: &[[f32; 4]]) -> Result<(), String> {
+        let (image, checks) = plane.split_at(self.width as usize * self.height as usize);
+        let mut i = 0;
+        let step = Self::STRIDE as usize;
+        for y in ((self.height as usize - 1) % step..self.height as usize).step_by(step) {
+            for x in ((self.width as usize - 1) % step..self.width as usize).step_by(step) {
+                if image[y * self.width as usize + x] != checks[i] {
+                    return Err(format!("shutter replay mismatch at ({x}, {y})"));
+                }
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct DeferredGpuFrame {
     cbs: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -2776,13 +2912,7 @@ impl DeferredGpuFrame {
             last.waitUntilCompleted();
         }
         for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
-            if cb.status() == MTLCommandBufferStatus::Error {
-                let msg = cb
-                    .error()
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_default();
-                return Err(format!("Metal animation render failed: {msg}"));
-            }
+            completed(cb)?;
         }
         Ok(())
     }
@@ -2985,6 +3115,7 @@ pub(crate) struct GpuAnimSession {
     profile: GpuAnimProfile,
     deferred_profile: Arc<Mutex<GpuAnimProfile>>,
     deferred_accs: Arc<Mutex<Vec<AccPool>>>,
+    shutter_acc: Option<AnimAcc>,
     rgba_pool: Arc<Mutex<Vec<SendBuffer>>>,
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
@@ -3113,8 +3244,66 @@ fn pack_opaque_ranges(
         });
 }
 
+// Give the opaque AS builder a stable spatial ordering even when nearby
+// faces of a folded mesh are far apart in the source. Hardware may choose
+// either primitive at equal distance. Keep neighboring faces together, with
+// the source slot breaking ties. This reduces dependence on parallel build
+// order; it is not an ordering guarantee from the Metal intersector.
+//
+// Change only the index stream. The parallel refit writer still updates
+// vertices in scene order, and primitive IDs still map to original materials.
+fn spatial_indices(vertices: &[f32], ids: &mut [u32]) -> Option<Vec<[u32; 3]>> {
+    if ids.len() < 2 || ids.len() > u32::MAX as usize / 3 {
+        return None;
+    }
+    debug_assert_eq!(vertices.len(), ids.len() * 9);
+    let center = |v: &[f32]| -> [f32; 3] { std::array::from_fn(|k| (v[k] + v[k + 3] + v[k + 6]) / 3.0) };
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [-f32::MAX; 3];
+    for tri in vertices.chunks_exact(9) {
+        let c = center(tri);
+        for k in 0..3 {
+            lo[k] = lo[k].min(c[k]);
+            hi[k] = hi[k].max(c[k]);
+        }
+    }
+    // Separate the 16 bits of one Morton coordinate by two zero bits.
+    fn spread(v: u16) -> u64 {
+        let mut x = u64::from(v);
+        x = (x | (x << 16)) & 0x0000_0000_ff00_00ff;
+        x = (x | (x << 8)) & 0x0000_00f0_0f00_f00f;
+        x = (x | (x << 4)) & 0x0000_0c30_c30c_30c3;
+        (x | (x << 2)) & 0x0000_2492_4924_9249
+    }
+    let mut order: Vec<_> = vertices
+        .chunks_exact(9)
+        .enumerate()
+        .map(|(i, tri)| {
+            let c = center(tri);
+            let mut code = 0;
+            for k in 0..3 {
+                let u = (c[k] - lo[k]) / (hi[k] - lo[k]).max(f32::MIN_POSITIVE);
+                code |= spread((u * 65535.) as u16) << k;
+            }
+            (code, i as u32, ids[i])
+        })
+        .collect();
+    order.sort_unstable();
+    Some(
+        order
+            .into_iter()
+            .zip(ids)
+            .map(|((_, slot, source), id)| {
+                *id = source;
+                let base = slot * 3;
+                [base, base + 1, base + 2]
+            })
+            .collect(),
+    )
+}
+
 impl GpuAnimSession {
-    pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+    pub(crate) fn new(ctx: &Ctx, had_opaque_ties: bool) -> Result<Self, String> {
         if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
             return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
         }
@@ -3182,6 +3371,15 @@ impl GpuAnimSession {
             verts[k].extend_from_slice(&v2);
             ids[k].push(i as u32);
         }
+        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
+        // Preserve the original non-indexed path unless the mesh scan found
+        // coincident faces. Spatial ordering can cost throughput on clean
+        // meshes and Metal makes no guarantee about equal-distance hits.
+        let opaque_indices = if had_opaque_ties && ids[1].is_empty() && !has_transmission {
+            spatial_indices(&verts[0], &mut ids[0])
+        } else {
+            None
+        };
         let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
 
         let mut accels = Vec::new();
@@ -3206,7 +3404,16 @@ impl GpuAnimSession {
                 geo.setOpaque(k == 0);
                 geo.setAllowDuplicateIntersectionFunctionInvocation(false);
                 let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
-                desc.setUsage(MTLAccelerationStructureUsage::Refit);
+                let mut usage = MTLAccelerationStructureUsage::Refit;
+                if let Some(indices) = &opaque_indices {
+                    let ib = buf_with(dev, indices).ok_or("triangle index buffer")?;
+                    geo.setIndexType(MTLIndexType::UInt32);
+                    geo.setIndexBuffer(Some(&ib));
+                    if objc2::available!(macos = 26.0) {
+                        usage |= MTLAccelerationStructureUsage::PreferFastIntersection;
+                    }
+                }
+                desc.setUsage(usage);
                 let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
                 desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
                 let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
@@ -3238,6 +3445,7 @@ impl GpuAnimSession {
             ae.endEncoding();
             cb.commit();
             cb.waitUntilCompleted();
+            completed(&cb)?;
             initial_build_ms = gpu_elapsed(std::slice::from_ref(&cb), 0.0);
         }
 
@@ -3265,7 +3473,7 @@ impl GpuAnimSession {
             tri_to_slot,
             group_slot,
             has_transparent: !ids[1].is_empty(),
-            has_transmission: mats.iter().any(|m| m.p1[2] > 1e-5),
+            has_transmission,
             has_ideal_guide: needs_ideal_guides(&mats),
             n_opaque: ids[0].len() as u32,
             n_lights: lights.len() as u32,
@@ -3297,6 +3505,7 @@ impl GpuAnimSession {
             pending_as: None,
             deferred_profile: Arc::new(Mutex::new(GpuAnimProfile::default())),
             deferred_accs: Arc::new(Mutex::new(Vec::new())),
+            shutter_acc: None,
             rgba_pool: Arc::new(Mutex::new(Vec::new())),
             deferred_event: None,
             event_value: 0,
@@ -3532,9 +3741,21 @@ impl GpuAnimSession {
         Ok(())
     }
 
-    /// Waited trace commands are complete, including the preceding AS command on the same queue.
-    fn profile_trace(&mut self, cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>]) {
+    fn finish_trace(&mut self, cbs: &TraceCommands) -> Result<(), TraceFailure> {
+        if let Some(last) = cbs.last() {
+            last.waitUntilCompleted();
+        }
+        // An earlier command on the same queue may have failed even if the
+        // last one completed. Never retry a partial geometry update in place.
+        if let Some((cb, _)) = &self.pending_as {
+            cb.waitUntilCompleted();
+            completed(cb)?;
+        }
         profile_trace_commands(&mut self.profile, cbs, self.pending_as.take());
+        for cb in cbs.iter() {
+            completed(cb).map_err(TraceFailure::Incomplete)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn profile(&self) -> GpuAnimProfile {
@@ -3569,43 +3790,34 @@ impl GpuAnimSession {
             bool,
             usize,
         )>,
-    ) -> Result<Option<PendingGpuFrame>, String> {
+    ) -> Result<Option<PendingGpuFrame>, TraceFailure> {
         let g = self.g;
         let dev = &*g.dev;
         let npx = (w as usize) * (h as usize);
-        // Only complete, crisp frames use the independently owned async
-        // accumulation. Substeps retain the original shared accumulation.
         let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
         let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
-        let deferred_acc = if defer {
-            Some(AnimAcc::new(g, &self.deferred_accs, npx)?)
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let use_wf = self.texture_data.is_none()
+            && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
+                Some("0") => false,
+                Some("1") => true,
+                _ => self.has_transmission || self.has_transparent || has_volume,
+            };
+
+        let grid = ShutterGrid { width: w, height: h };
+        let check_grid = !use_wf && sample_count < total_spp && npx <= u32::MAX as usize - grid.len();
+        let capacity = npx + if check_grid { grid.len() } else { 0 };
+        // A shutter owns its accumulator across calls. The still-render pool
+        // is unlocked between substeps and can be overwritten by other sessions.
+        let acc = if sample_start == 0 {
+            AnimAcc::new(g, &self.deferred_accs, capacity)?
         } else {
-            None
+            self.shutter_acc.take().ok_or("missing shutter accumulator")?
         };
-        let mut acc_guard = if defer {
-            None
-        } else {
-            Some(g.acc_pool.lock().map_err(|_| "acc pool lock")?)
-        };
-        let acc_ref = if let Some(ref acc) = deferred_acc {
-            acc.acc.as_ref().unwrap()
-        } else {
-            let guard = acc_guard.as_mut().unwrap();
-            if guard.as_ref().map_or(true, |p| p.cap_px < npx) {
-                let bytes = (npx * 16).max(16);
-                let mk = || {
-                    dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
-                        .ok_or("acc buffer")
-                };
-                **guard = Some(AccPool {
-                    cap_px: npx,
-                    acc_c: mk()?,
-                    acc_a: mk()?,
-                    acc_n: mk()?,
-                });
-            }
-            guard.as_ref().unwrap()
-        };
+        let acc_ref = acc.acc.as_ref().unwrap();
+        if acc_ref.cap_px < capacity {
+            return Err("shutter dimensions changed".into());
+        }
         let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
 
         let (as_opaque, as_transp) = match (self.group_slot[0], self.group_slot[1]) {
@@ -3615,7 +3827,6 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()
@@ -3678,17 +3889,12 @@ impl GpuAnimSession {
             film_w: 0,
             film_h: 0,
             sample_group: 0,
-            pad_g: [0; 3],
+            packed_refine: 0,
+            replay_stride_minus_one: 0,
+            replay_offset: 0,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
-        let use_wf = self.texture_data.is_none()
-            && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
-                Some("0") => false,
-                Some("1") => true,
-                _ => self.has_transmission || self.has_transparent || has_volume,
-            };
-
         let mut cbs = TraceCommands::default();
         let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
         let moving = !self.moving_glass.swept.is_empty();
@@ -3715,29 +3921,24 @@ impl GpuAnimSession {
         };
         let history_on = eligible && (!moving || guarded.is_some());
         let mut refine_counts = [0u32; 4];
-        let (has_prev, pass1_spp, base_spp, refine_spp, hist_sobol_off) = if history_on {
+        let (has_prev, pass1_spp, history_limit, refine_spp, hist_sobol_off) = if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
                 self.history = Some(AnimHistory::new(dev, npx, self.b_triv.length())?);
             }
             let hist = self.history.as_ref().unwrap();
             let has_prev = hist.params.is_some();
-            let (base, refine, refine_glass) = if let Some(((base, extra), _)) = guarded {
-                (base, extra, extra)
+            let (base, refine, refine_glass, cap) = if let Some(((base, extra), _)) = guarded {
+                (base, extra, extra, 0)
             } else {
-                let base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
+                let requested_base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
                     .ok()
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .unwrap_or(if self.has_transmission { 3 } else { 2 })
-                    .clamp(2, total_spp);
+                    .and_then(|v| v.parse::<u32>().ok());
+                let (base, remaining, cap) = history_budget(total_spp, requested_base);
                 let refine = neoblender_ir::envvar::var("ANIM_REFINE_SPP")
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
-                    .unwrap_or(if self.has_transmission {
-                        1
-                    } else {
-                        8u32.min(total_spp.saturating_sub(base))
-                    })
-                    .min(total_spp.saturating_sub(base));
+                    .unwrap_or(remaining)
+                    .min(remaining);
                 // Primary-visible transmissive pixels may refine with a different count (queue entries carry it).
                 let refine_glass = neoblender_ir::envvar::var("ANIM_REFINE_GLASS")
                     .ok()
@@ -3745,12 +3946,14 @@ impl GpuAnimSession {
                     .unwrap_or(refine)
                     .min(total_spp.saturating_sub(base))
                     .min(255);
-                (base, refine, refine_glass)
+                (base, refine, refine_glass, cap)
             };
             refine_counts = [refine.min(255), refine_glass, self.moving_glass.swept.len() as u32, 0];
             let refine = refine.max(refine_glass);
             let pass1 = if has_prev { base } else { total_spp };
-            let stride = base.next_power_of_two();
+            // A rejected pixel consumes the suffix too. Do not reuse its
+            // Sobol indices in the next pilot.
+            let stride = total_spp.checked_next_power_of_two().unwrap_or(1 << 14);
             // Guarded frames keep the full-frame seed and ordered sample prefix.
             let sobol_off = if moving {
                 0
@@ -3760,10 +3963,10 @@ impl GpuAnimSession {
             };
             params.adaptive_threshold = 0.;
             params.guide_mode = sobol_off << 16;
-            (has_prev, pass1, base, refine, sobol_off)
+            (has_prev, pass1, cap, refine, sobol_off)
         } else {
             self.history = None;
-            (false, sample_count, sample_count, 0, 0)
+            (false, sample_count, 0, 0, 0)
         };
         if moving && finalize {
             if has_prev {
@@ -4095,6 +4298,24 @@ impl GpuAnimSession {
                         depth: 1,
                     },
                 );
+                if check_grid {
+                    let check = grid.params(params);
+                    unsafe {
+                        enc.setBytes_length_atIndex(NonNull::from(&check).cast(), std::mem::size_of::<Params>(), 1);
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: check.width as usize,
+                            height: check.height as usize,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 8,
+                            height: 8,
+                            depth: 1,
+                        },
+                    );
+                }
                 enc.endEncoding();
                 if history_on && done >= pass1_spp {
                     pending_mega_cb = Some(cb);
@@ -4105,12 +4326,24 @@ impl GpuAnimSession {
             }
         }
 
-        if !finalize {
-            // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
-            if let Some(last) = cbs.last() {
-                last.waitUntilCompleted();
+        // Check each completed substep so a bad early dispatch does not
+        // waste the remaining samples. No CPU reads on deferred commands.
+        let check_replay = || -> Result<(), TraceFailure> {
+            if check_grid {
+                for buf in [&acc_n, &acc_a, &acc_c] {
+                    // The accumulator lease covers the image and grid. Its only
+                    // writer has completed and the next step has not begun.
+                    let plane =
+                        unsafe { std::slice::from_raw_parts(buf.contents().as_ptr().cast::<[f32; 4]>(), capacity) };
+                    grid.check(plane).map_err(TraceFailure::Incomplete)?;
+                }
             }
-            self.profile_trace(&cbs);
+            Ok(())
+        };
+        if !finalize {
+            self.finish_trace(&cbs)?;
+            check_replay()?;
+            self.shutter_acc = Some(acc);
             return Ok(None);
         }
 
@@ -4129,7 +4362,7 @@ impl GpuAnimSession {
             let hist_cap = neoblender_ir::envvar::var("HIST_CAP")
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(total_spp.saturating_sub(base_spp));
+                .unwrap_or(history_limit);
             let config = [
                 has_prev as u32,
                 hist_cap,
@@ -4258,7 +4491,7 @@ impl GpuAnimSession {
                 params.sample_count = refine_spp;
                 // All eight samples belong to one SIMD subgroup. Nonuniform
                 // glass counts retain the generic atomic reduction.
-                params.pad_g[0] = u32::from(
+                params.packed_refine = u32::from(
                     refine_counts[0] == 8
                         && refine_counts[1] == 8
                         && rpso.threadExecutionWidth() % 8 == 0
@@ -4318,7 +4551,7 @@ impl GpuAnimSession {
                     );
                     // Generic refinement uses atomic adds from multiple
                     // lanes. Only that path needs a separate finalization.
-                    if params.pad_g[0] == 0 {
+                    if params.packed_refine == 0 {
                         let upd_pso = g
                             .history_update_pso
                             .get_or_init(|| g.make_plain_pso("history_update_refined"))
@@ -4689,7 +4922,7 @@ impl GpuAnimSession {
             let post_hw: f32 = neoblender_ir::envvar::var("POST_HIST_WEIGHT")
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(if has_prev && !moving { 0.50 } else { 0.75 });
+                .unwrap_or(0.75);
             let (nn_pending, post_cb) = if denoise && w >= 4 && h >= 4 {
                 let inputs = crate::metal_nn::Inputs {
                     color: &acc_c,
@@ -4743,7 +4976,7 @@ impl GpuAnimSession {
                 pending_as: self.pending_as.take(),
                 nn: nn_pending,
                 post_cb,
-                _acc: deferred_acc.unwrap(),
+                _acc: acc,
                 rgba: Some(rgba_buf),
                 stage_dump,
                 rgba_pool: self.rgba_pool.clone(),
@@ -4760,7 +4993,7 @@ impl GpuAnimSession {
                 cbs: std::mem::take(&mut cbs.0),
                 pending_as: self.pending_as.take(),
                 nn: None,
-                acc: deferred_acc.unwrap(),
+                acc,
                 profile: self.deferred_profile.clone(),
                 npx,
                 inv,
@@ -4814,6 +5047,13 @@ impl GpuAnimSession {
             }
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
         }
+        self.finish_trace(&cbs)?;
+        check_replay()?;
+        if sample_start != 0 {
+            // No adaptive sampling, history reuse or pending writes here.
+            let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+            check_shutter_counts(counts, total_spp).map_err(TraceFailure::Incomplete)?;
+        }
         let pending = if denoise && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
@@ -4829,18 +5069,15 @@ impl GpuAnimSession {
         } else {
             None
         };
-        if let Some(last) = cbs.last() {
-            last.waitUntilCompleted();
-        }
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
-        self.profile_trace(&cbs);
-        let denoised_opt = pending.and_then(|p| {
-            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms, _)| {
-                self.profile.denoise_gpu_ms += gpu_ms;
-                self.profile.readback_cpu_ms += read_ms;
-                v
-            })
-        });
+        let denoised_opt = if let Some(p) = pending {
+            let (v, gpu_ms, read_ms, _) = p.wait_profiled(trace_end).map_err(TraceFailure::Incomplete)?;
+            self.profile.denoise_gpu_ms += gpu_ms;
+            self.profile.readback_cpu_ms += read_ms;
+            Some(v)
+        } else {
+            None
+        };
 
         let read_start = std::time::Instant::now();
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);
@@ -4850,8 +5087,126 @@ impl GpuAnimSession {
 }
 
 #[cfg(test)]
+mod shutter_tests {
+    use super::*;
+
+    #[test]
+    fn gpu_matches_cpu_shutter_keeps_indexed_refits_in_scene_order() {
+        let mut ids = [50, 31, 17, 2, 0];
+        let mut vertices = Vec::new();
+        for point in [[0., 0., 1.], [0., 1., 0.], [1., 0., 0.], [0.; 3], [1., 0., 0.]] {
+            for _ in 0..3 {
+                vertices.extend_from_slice(&point);
+            }
+        }
+        let indices = spatial_indices(&vertices, &mut ids).unwrap();
+        assert_eq!(ids, [2, 17, 0, 31, 50]);
+        assert_eq!(indices, [[9, 10, 11], [6, 7, 8], [12, 13, 14], [3, 4, 5], [0, 1, 2]]);
+        // A scene-order edit still targets the same rendered primitive.
+        vertices[0] = -5.;
+        assert_eq!(vertices[indices[4][0] as usize * 3], -5.);
+        assert!(spatial_indices(&[], &mut []).is_none());
+    }
+
+    #[test]
+    fn gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete() {
+        for (width, height) in [(1, 1), (63, 65), (128, 96), (193, 117)] {
+            let grid = ShutterGrid { width, height };
+            let p = grid.params(Params::default());
+            let n = (width * height) as usize;
+            assert_eq!(p.replay_offset as usize, n);
+            let mut plane: Vec<_> = (0..n).map(|i| [i as f32, 1., 0., 64.]).collect();
+            for y in 0..p.height {
+                for x in 0..p.width {
+                    let pitch = p.replay_stride_minus_one + 1;
+                    let pixel = (y * pitch + p.win_y) * width + x * pitch + p.win_x;
+                    plane.push(plane[pixel as usize]);
+                }
+            }
+            assert_eq!(plane.len(), n + grid.len());
+            grid.check(&plane).unwrap();
+            plane[n - 1][0] = -1.;
+            check_shutter_counts(&plane[..n], 64).unwrap();
+            assert!(grid.check(&plane).is_err());
+        }
+    }
+
+    #[test]
+    fn gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes() {
+        // Model a completed dispatch leaving an old half-frame (127 samples)
+        // or skipping a later addition (63). Also cover a reported command
+        // failure after partial writes, including the final substep.
+        for (at, reported) in [(0, false), (17, false), (0, true), (17, true), (63, true)] {
+            let mut counts = [[64.; 4]; 2];
+            let mut attempts = 0;
+            let mut calls = 0;
+            let frame = trace_shutter(64, 64, |i, start, count, last| {
+                calls += 1;
+                attempts += usize::from(i == 0);
+                assert_eq!((start, count), (i as u32, 1));
+                let fail = attempts == 1 && i == at;
+                for pixel in &mut counts[..if fail { 1 } else { 2 }] {
+                    if start == 0 {
+                        pixel[3] = 0.;
+                    }
+                    pixel[3] += count as f32;
+                }
+                if fail && reported {
+                    return Err(TraceFailure::Incomplete("aborted".into()));
+                }
+                if last {
+                    check_shutter_counts(&counts, 64).map_err(TraceFailure::Incomplete)?;
+                }
+                Ok(last.then_some(counts))
+            })
+            .unwrap();
+            assert_eq!(attempts, 2);
+            assert_eq!(calls, 64 + if reported { at + 1 } else { 64 });
+            assert_eq!(frame, [[64.; 4]; 2]);
+        }
+    }
+
+    #[test]
+    fn gpu_matches_cpu_shutter_bounds_retries_and_preserves_uneven_budgets() {
+        let mut calls = Vec::new();
+        let result = trace_shutter::<()>(8, 3, |i, start, count, last| {
+            calls.push((i, start, count));
+            if last {
+                return Err(TraceFailure::Incomplete("lost".into()));
+            }
+            Ok(None)
+        });
+        assert_eq!(result.unwrap_err(), "lost");
+        assert_eq!(calls, [(0, 0, 3), (1, 3, 3), (2, 6, 2)].repeat(2));
+        let mut calls = 0;
+        let result = trace_shutter::<()>(64, 64, |_, _, _, _| {
+            calls += 1;
+            Err(TraceFailure::Fatal("bad geometry".into()))
+        });
+        assert_eq!(result.unwrap_err(), "bad geometry");
+        assert_eq!(calls, 1);
+        assert!(check_shutter_counts(&[[f32::NAN; 4]], 64).is_err());
+    }
+}
+
+#[cfg(test)]
 mod moving_glass_tests {
     use super::*;
+
+    #[test]
+    fn history_budgets_preserve_the_threshold_and_bound_old_radiance() {
+        assert_eq!(history_budget(8, None), (8, 0, 0));
+        assert_eq!(history_budget(12, None), (9, 3, 2));
+        assert_eq!(history_budget(64, None), (48, 16, 12));
+        for spp in 8..=256 {
+            let (base, extra, cap) = history_budget(spp, None);
+            assert!(base >= 8 && base * 4 >= 3 * spp);
+            assert_eq!(base + extra, spp);
+            assert!(cap <= extra && cap * 4 <= base);
+        }
+        assert_eq!(history_budget(64, Some(64)), (64, 0, 0));
+        assert_eq!(history_budget(1024, Some(1)), (2, 255, 0));
+    }
 
     fn camera() -> Camera {
         Camera {

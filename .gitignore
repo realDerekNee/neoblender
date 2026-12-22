@@ -14,3 +14,11 @@ __pycache__/
 /bench/eval/results/*/work/
 
 /interop/three/node_modules/
+
+/live/node_modules/
+/live/dist/
+/live/recordings/*.local.nbl
+/live/.tmp/
+/live/.agent-tmp/
+/live/worker/site/
+/live/worker/.wrangler/

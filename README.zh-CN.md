@@ -1,27 +1,35 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-zh-dark.jpg">
-  <img src="docs/images/readme/banner-zh-light.jpg" width="100%" alt="NeoBlender：Cycles 画质，最高快 8 倍。给 AI Agent 用的 3D 引擎。">
-</picture>
-
-用代码、或者用你手上现成的 `bpy` 脚本来建模、做动画、做路径追踪渲染，跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，不用打开 Blender。
-
-[English](README.md) · [快速上手](#快速上手) · [跑分](#跑分) · [功能清单](#功能清单) · [不做的事和已知短板](#不做的事和已知短板) · [Agent 技能说明](SKILL.md) · [架构](docs/ARCHITECTURE.md)
-
+<!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/race-turntable.gif" width="100%"
-       alt="NeoBlender 和 Blender Cycles 在同一台 Mac 上渲染同一个玻璃产品场景，每一刻两边各自显示已经算完的最好画面。NeoBlender 2.0 秒到高画质，Cycles 要 5.5 秒。">
+  <img src="docs/images/readme/hero-zh.jpg" width="100%" alt="NeoBlender 达到 Cycles 画质，最高快 3.7 倍。Spring（Blender Studio）第 5 帧，2164×1080，左侧 NeoBlender 用时 3.5 s，右侧 Cycles 用时 12.8 s。">
 </p>
-<p align="center"><sub>同一台 Mac mini（M4 Pro）、同一个场景、同一个时钟，按真实速度播放。每一刻两边各显示已经算完的最好一张，
-数据来自实测扫描（12-16 按场景现在的相机重跑），不是示意动画：<a href="docs/images/readme/src/make_race.py">这张动图怎么生成的</a>。</sub></p>
 
+<p align="center">计时结束后，横幅两侧使用了相同的降噪处理。 <a href="docs/images/readme/compare-zh.jpg">查看降噪前的对比</a></p>
+<!-- /results:hero -->
+
+<h3 align="center">给 AI Agent 用的路径追踪渲染器，逐个场景和 Blender Cycles 实测对比。</h3>
+
+<p align="center"><a href="README.md">English</a> · <a href="#快速上手">快速上手</a> · <a href="#跑分">跑分</a> · <a href="#功能清单">功能清单</a> · <a href="SKILL.md">Agent 技能说明</a> · <a href="docs/ARCHITECTURE.md">架构</a></p>
+
+<!-- results:scoreboard -->
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-narrow-dark.svg">
-  <source media="(max-width: 600px)" srcset="docs/images/readme/stats-zh-narrow-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-dark.svg">
-  <img src="docs/images/readme/stats-zh-light.svg" width="100%" alt="RTX PRO 6000 上高画质比 Cycles 快 3.2–5.7 倍；Apple M4 Pro 上预览画质快 5.3–7.4 倍（高画质 1.3–2.7 倍）；路径追踪动画快 7.5 倍；全新 NVIDIA 机器第一次出图 2.1 秒（原来 10.5 秒）；363 个 Agent 写的 bpy 脚本 346 个原生能跑；Agent 用 DSL 一次写对 98.6–100%，用 bpy 是 90.3–94.4%。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-zh-dark.svg">
+  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="同画质，比 Blender Cycles 快。Spring 3.68×；手机 2.12×；Classroom 1.24×；Monster 1.24×；Junk Shop 1.04×。">
 </picture>
+<!-- /results:scoreboard -->
 
-这一页的每个数字都来自可以重跑的报告，计时口径见[计时怎么保证公平](#计时怎么保证公平)。
+<!-- results:compare -->
+<!-- /results:compare -->
+
+<!-- results:records -->
+<!-- /results:records -->
+
+<!-- results:firstframe -->
+<!-- /results:firstframe -->
+
+<!-- results:film -->
+<!-- /results:film -->
+
+<p align="center"><a href="#这个版本怎么测的">计时口径 →</a></p>
 
 ## 它是什么
 
@@ -44,16 +52,15 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/images/readme/work-perfume.jpg" alt="石膏台上的玻璃香水瓶，鼠尾草绿的液体、黑色瓶盖，旁边两颗玻璃球投下焦散光斑。"><br><sub><b>香水瓶：玻璃、液体、焦散</b><br>1600×1000, 256 spp · M4 Pro 上 <b>4.1 秒</b></sub></td>
     <td width="50%" align="center"><img src="docs/images/readme/work-product.jpg" alt="面霜罐、磨砂滴管瓶和绿色软管放在石材和石膏台上，一道窗光斜穿画面。"><br><sub><b>护肤品静物：窗光</b><br>1600×1000, 256 spp · M4 Pro 上 <b>5.5 秒</b></sub></td>
-  </tr>
-  <tr>
     <td width="50%" align="center"><img src="docs/images/readme/work-interior.jpg" alt="简约客厅：沙发、落地灯、圆几；低角度的阳光从高窗照进来，在橡木地板和墙上留下光斑。"><br><sub><b>午后阳光的客厅</b><br>1600×1000, 64 spp · M4 Pro 上 <b>1.9 秒</b></sub></td>
-    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="拉丝铝行星齿轮箱，盖子放在一边，太阳轮上一圈黄绿色点缀。"><br><sub><b>行星齿轮箱：拉丝铝</b><br>1600×1000, 64 spp · M4 Pro 上 <b>0.9 秒</b></sub></td>
   </tr>
   <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="拉丝铝行星齿轮箱，盖子放在一边，太阳轮上一圈黄绿色点缀。"><br><sub><b>行星齿轮箱：拉丝铝</b><br>1600×1000, 64 spp · M4 Pro 上 <b>0.9 秒</b></sub></td>
     <td width="50%" align="center"><img src="docs/images/readme/work-robot.jpg" alt="石墨色底座上的白色工业机械臂，伸向一排玻璃块，深色影棚。"><br><sub><b>工业机械臂（IK 与 Blender 一致）</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.4 秒</b></sub></td>
-    <td width="50%" align="center"><img src="docs/images/readme/work-arch.jpg" alt="平屋顶玻璃展亭，木质核心筒，倒映在黄昏天空下的水池里。"><br><sub><b>黄昏的玻璃展亭</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.3 秒</b></sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img width="50%" src="docs/images/readme/work-arch.jpg" alt="平屋顶玻璃展亭，木质核心筒，倒映在黄昏天空下的水池里。"><br><sub><b>黄昏的玻璃展亭</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.3 秒</b></sub></td>
   </tr>
 </table>
 
@@ -63,7 +70,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 
 | | 无界面 Blender | NeoBlender |
 |---|---|---|
-| **同画质渲染时间** | Cycles = 1 倍 | RTX PRO 6000 上高画质快 3.2–5.7 倍；Mac 上按画质档快 1.2–8.2 倍（[见跑分](#跑分)）|
+| **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->同画质最高快 3.7×（[见跑分](#跑分)）<!-- /results:why-inline --> |
 | **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | 一个 4.5 MB 的程序；`neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
 | **给 Agent 的输出** | 文本日志 | 每条命令一个 JSON：产物路径和大小、检查结果、错误码和修复提示 |
 | **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,150 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
@@ -176,6 +183,47 @@ neoblender daemon start
 MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、预览和导出）、`nb_observe`（场景变化、单个零件的拓扑/贴合/取景、导出检查、测量、与参考图比对）、`nb_render`（预览、动画缩略图、路径追踪、Cycles/EEVEE、MP4）、`nb_blend`（查看或写出 `.blend`，受控的 bpy）、`nb_tx`（快照 / 回滚）。上面所有命令都为这一页在 Mac mini M4 Pro 上实际跑过。
 
 ## 跑分
+
+### 同一版本的精选场景
+
+<!-- results:suite-table -->
+| 场景 | Cycles | NeoBlender | 同画质倍数 |
+|---|---:|---:|---|
+| Spring（Blender Studio 制作场景） | 12.8 s | 3.5 s | **3.68×** |
+| 手机（产品布光与高光） | 1,507 ms | 712 ms | **2.12×** |
+| Classroom（室内间接光） | 3.0 s | 2.4 s | **1.24×** |
+| Monster（毛发与场景照明） | 1,917 ms | 1,550 ms | **1.24×** |
+| Junk Shop（Blender Studio 制作场景） | 2.4 s | 2.3 s | **1.04×** |
+
+**机器**：Mac mini M4 Pro（20 核 GPU，64 GB）。**引擎**：NeoBlender Metal 对 Cycles Metal，Blender 5.3.0。**同画质门槛**：同一张高样本 Cycles 参考；噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）。**版本**：FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34`（`explore/renderer-integrated`），所有场景同机同批。
+<!-- /results:suite-table -->
+
+<!-- results:scene-credits -->
+**场景来源与授权**
+
+- Spring：© Blender Foundation | cloud.blender.org/spring，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)，[出处](https://studio.blender.org/projects/spring/pages/about/)
+- Classroom：作者 Christophe Seux，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Monster：Monster Under the Bed，作者 Metin Seven，基于 Blake Stevenson 的 2D 概念图，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Junk Shop：The Junk Shop，作者 Alex Treviño，原始概念 Anaïs Maamar，CC BY，[出处](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
+
+横幅将 Spring 同一帧的两张渲染图裁切、降噪、拼接并加上标注。画质评测使用降噪前的输出。
+<!-- /results:scene-credits -->
+
+### 这个版本怎么测的
+
+- **同一台机器、同一批、同一个版本。** FREEZE-2 `9ef956ac`，Mac mini M4 Pro，台北时间 2026-12-21 10:18–10:57 实测，所有渲染走同一个 GPU 排队。每边跑三次，去掉第一次，取两次热帧的中位数。
+- **比同画质，不比同采样。** 两边对同一张高样本 Cycles 参考打分：NeoBlender 的噪声不能高于 Cycles，整图偏差不超过 2%，每个通道不超过 3%。
+- **物理。** FREEZE-2 自己复跑了物理审查：CPU 和 Metal、产品档和严格档各 45/45，小灯各 6/6。更完整的审查跑在上一个冻结版 FREEZE `556902f7` 上：1,000 个随机场景对拍 Cycles 5.3 CPU，开间接钳制（R5 设置）979/987（99.19%）通过，关掉钳制（R6）929/987（94.12%）；白炉 9/9；固定预算空间检查 7/9（两张折射图仍超限）。
+
+报告：`neoblender-renderer/integrated/r14/final2/`（README-DATA.md、TESTS.md），以及 `explore/physics-audit` 的 `bench/physics/r12/REPORT.md`。
+
+<!-- results:records-table -->
+<!-- /results:records-table -->
+
+<!-- results:records-note -->
+<!-- /results:records-note -->
+
+### 上一代引擎（v0.2-dev）：三档画质，Apple 和 NVIDIA
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-speed-zh-dark.svg">
