@@ -78,6 +78,24 @@ def shorten(extent, area, fill=0.5, most=0.9):
     return f
 
 
+def split_pages(area, n):
+    """Which of `n` pages each object goes on, by the texels it asks for: the largest first, each to the page with the
+    least so far. Unless a few hold most of it: the Barcelona Pavilion's pool, terrace and water asked for six sevenths,
+    and its walls and lilies had a dozen texels across. Such ones take the first page and the rest share the others."""
+    area = np.asarray(area, np.float64)
+    order = np.argsort(-area, kind="stable")
+    page, load = np.zeros(len(area), int), np.zeros(n)
+    few = max(1, len(area) // 20)
+    share = np.cumsum(area[order]) / max(area.sum(), 1e-30)
+    apart = int(np.searchsorted(share, 0.7) + 1) if n > 1 and len(area) > few and share[few - 1] >= 0.7 else 0
+    if apart:
+        load[0] = np.inf
+    for i in order[apart:]:
+        page[i] = k = int(load.argmin())
+        load[k] += area[i]
+    return page
+
+
 def claimed_twice(tri, owner, size=2048):
     """The share of the used texels that triangles of two owners lie on. `tri` (n, 3, 2) in 0..1."""
     tri = np.asarray(tri, np.float64) * size

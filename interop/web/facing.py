@@ -50,6 +50,16 @@ def viewpoints(cam, forward, center, limit=0.0):
     return cam, out
 
 
+def drawn_part(p, v, target, near):
+    """How far from p towards an eye at v that looks at `target` things can hide p: up to the eye's clip plane, `near`
+    ahead of it. What is nearer isn't drawn (the wall an interior is filmed through). 0 or less: p itself is nearer."""
+    p, v, target = (np.asarray(x, float) for x in (p, v, target))
+    ahead, way = target - v, p - v
+    far = float(np.linalg.norm(way))
+    depth = float(way @ ahead) / max(float(np.linalg.norm(ahead)), 1e-12)
+    return far * (1 - near / depth) if depth > 0 else 0.0
+
+
 def behind(points, normals, owner, cam, ring, clear):
     """The owners mostly seen from behind: three samples in view show their back for each one that shows its front.
 

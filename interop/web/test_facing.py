@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from facing import behind, patches, viewpoints
+from facing import behind, drawn_part, patches, viewpoints
 
 QUADS = [(0, 3, 2, 1), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]  # a cube, faces outwards
 CORNERS = np.array([(x, y, z) for z in (-1, 1) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))], float)
@@ -96,6 +96,30 @@ class Behind(unittest.TestCase):
         p, n = np.array([[0.0, 0, 0]]), np.array([[-6.0, 6, -4]]) / 88 ** 0.5
         self.assertEqual(behind(p, n, [0], CAM, RING, lambda a, b: True), {0})
         self.assertEqual(behind(p, -n, [0], CAM, RING, lambda a, b: True), set())
+
+    def test_what_the_clip_cuts_away_hides_nothing(self):
+        # An eye at the origin looks along y through a wall 1.5 m ahead, its clip plane at 2 m.
+        eye, target = (0, 0, 0), (0, 5, 0)
+        self.assertAlmostEqual(drawn_part((0, 10, 0), eye, target, 2.0), 8.0)
+        # off to the side the clip plane is further along the way: at y = 2, not 2 m from the eye
+        p = np.array([5.0, 10.0, 0.0])
+        end = p - p / np.linalg.norm(p) * drawn_part(p, eye, target, 2.0)
+        self.assertAlmostEqual(end[1], 2.0)
+        self.assertLessEqual(drawn_part((0, 1.5, 0), eye, target, 2.0), 0)  # the wall itself
+        self.assertLessEqual(drawn_part((0, -3, 0), eye, target, 2.0), 0)  # behind the eye
+
+    def test_a_cupboard_behind_the_wall_a_film_looks_through_is_turned(self):
+        eye, target = np.zeros(3), np.array([0.0, 5.0, 0.0])
+        door, inwards = np.array([[0.0, 10.0, 0.0]] * 3), np.array([[0.0, 1.0, 0.0]] * 3)
+
+        def clear(near):  # the wall stands 1.5 m ahead of the eye
+            def go(p, v):
+                far = drawn_part(p, v, target, near) if near else float(np.linalg.norm(p - v))
+                return 0 < far <= p[1] - 1.5
+            return go
+
+        self.assertEqual(behind(door, inwards, [0, 0, 0], eye, [], clear(0.0)), set())
+        self.assertEqual(behind(door, inwards, [0, 0, 0], eye, [], clear(2.0)), {0})
 
 
 if __name__ == "__main__":

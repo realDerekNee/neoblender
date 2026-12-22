@@ -1,7 +1,7 @@
 """python3 test_density.py (numpy only)."""
 import numpy as np
 
-from density import HIDDEN, TURNED, claimed_twice, face_weights, grid, shorten, uv_islands
+from density import HIDDEN, TURNED, claimed_twice, face_weights, grid, shorten, split_pages, uv_islands
 
 # two quads side by side sharing an edge in the unwrap, a third that shares the edge on the mesh but not there
 vert = [0, 1, 2, 3, 1, 4, 5, 2, 4, 6, 7, 5]
@@ -34,4 +34,11 @@ sq = np.array([[(0, 0), (1, 0), (1, 1)], [(0, 0), (1, 1), (0, 1)]], float)
 tri = np.concatenate([sq * 0.5, sq * 0.125 + 0.25, sq * 0.25 + (0.6, 0.6)])
 assert np.isclose(claimed_twice(tri, [0, 0, 1, 1, 2, 2], 512), (1 / 64) / (1 / 4 + 1 / 16), rtol=0.03)
 assert claimed_twice(tri, [0, 0, 0, 0, 1, 1], 512) == 0 and claimed_twice(tri[:0], [], 512) == 0
+# Three planes ask for most of it: they take a page, the rest the other. Without such ones, equal pages.
+p = split_pages(np.r_[1.0, 50, 30, 10, np.ones(96) * 0.1], 2)
+assert p[1:4].tolist() == [0, 0, 1] or p[1:4].tolist() == [0, 0, 0]
+assert p[0] == 1 and (p[4:] == 1).all()
+p = split_pages(np.ones(100), 2)
+assert (p == 0).sum() == 50
+assert (split_pages([5.0, 1, 1], 1) == 0).all()
 print("OK")

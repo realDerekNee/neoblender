@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from bake_checks import Passes, emitting_ids
+from bake_checks import Passes, emitting_ids, material_means
 
 
 class EmittingIds(unittest.TestCase):
@@ -40,6 +40,18 @@ class EmittingIds(unittest.TestCase):
         self.assertEqual(emitting_ids(ids, ids == 4), {4})
 
 
+class MaterialMeans(unittest.TestCase):
+    def test_each_its_own(self):
+        ids, v = np.zeros((8, 8), np.float32), np.full((8, 8), 9.0, np.float32)
+        ids[:2], ids[4:6] = 1, 3
+        ids[3] = 1.5  # between two islands: nobody's
+        v[0], v[1], v[4:6] = 0.2, 0.4, 1.35
+        m = material_means(v, ids)
+        self.assertEqual(set(m), {1, 3})
+        self.assertAlmostEqual(m[1], 0.3, 5)
+        self.assertAlmostEqual(m[3], 1.35, 5)
+
+
 class LostWork(unittest.TestCase):
     def setUp(self):
         r = np.random.default_rng(3)
@@ -74,6 +86,15 @@ class LostWork(unittest.TestCase):
             parts = [q.copy() for q in self.parts]
             parts[at] *= kept
             parts[at][10, 10] = 900  # a firefly doesn't make up for it
+            p, again = self.run_passes(parts)
+            self.assertEqual([k for k, _ in again], [at])
+            self.assertEqual(p.add(at, self.parts[at], was=again[0][1]), [])
+            np.testing.assert_allclose(p.finish(), sum(self.parts), rtol=1e-5)
+
+    def test_a_pass_with_a_grey_of_its_own_is_baked_again(self):
+        for at, grey in ((0, 0.3), (4, 0.3), (5, 2.0)):
+            parts = [q.copy() for q in self.parts]
+            parts[at][320:, :260] += grey  # 19% of the page
             p, again = self.run_passes(parts)
             self.assertEqual([k for k, _ in again], [at])
             self.assertEqual(p.add(at, self.parts[at], was=again[0][1]), [])
