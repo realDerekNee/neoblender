@@ -32,6 +32,8 @@ kernel void probe(device float4 *out [[buffer(0)]]) {{
     float3 pass=deferred_albedo(empty,float3(.5f,1,0),f);
     out[5]=float4(pass,f);
     out[6]=float4(deferred_albedo(empty,1.e-5f,f),0);
+    out[7]=float4(first_guide_normal(mixed),length(first_guide_normal(empty)));
+    out[8]=float4(first_guide_normal(glass),glass.sum_w);
 }}"#,
             &source[start..end],
         );
@@ -41,7 +43,7 @@ kernel void probe(device float4 *out [[buffer(0)]]) {{
             .unwrap();
         let kernel = lib.newFunctionWithName(&NSString::from_str("probe")).unwrap();
         let pipeline = d.newComputePipelineStateWithFunction_error(&kernel).unwrap();
-        let out = buf_with(&d, &[[0f32; 4]; 7]).unwrap();
+        let out = buf_with(&d, &[[0f32; 4]; 9]).unwrap();
         let queue = d.newCommandQueue().unwrap();
         let cmd = queue.commandBuffer().unwrap();
         let enc = cmd.computeCommandEncoder().unwrap();
@@ -58,7 +60,7 @@ kernel void probe(device float4 *out [[buffer(0)]]) {{
         enc.endEncoding();
         let [start, end] = complete(&cmd).unwrap();
         eprintln!("guide probe {:.3} ms", 1000. * (end - start));
-        let values = unsafe { std::slice::from_raw_parts(out.contents().as_ptr().cast::<[f32; 4]>(), 7) };
+        let values = unsafe { std::slice::from_raw_parts(out.contents().as_ptr().cast::<[f32; 4]>(), 9) };
         let expected = [
             [0.25, 0.5, 0.75, 0.],
             [0.5; 4],
@@ -67,6 +69,8 @@ kernel void probe(device float4 *out [[buffer(0)]]) {{
             [0.5; 4],
             [0.5, 1., 0., 0.],
             [0.; 4],
+            [0.75, 0.25, 0., 0.],
+            [1., 0., 0., 0.5],
         ];
         for (v, e) in values.iter().flatten().zip(expected.iter().flatten()) {
             assert!((v - e).abs() < 1e-5, "{values:?}");

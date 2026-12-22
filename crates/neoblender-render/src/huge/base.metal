@@ -878,6 +878,17 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 #endif
 };
 
+// Cycles averages the closure normals. A shorter vector carries the
+// disagreement between normals, including a mix of mapped and bare BSDFs.
+inline float3 first_guide_normal(thread const Aov &aov) {
+#if NB_PATH_FEATURES
+    float3 sum=aov.normal;
+#else
+    float3 sum=aov.nsum;
+#endif
+    return aov.sum_w>0.f?sum/aov.sum_w:float3(0.f);
+}
+
 #if NB_PATH_FEATURES
 inline void feature_lobe(thread Aov &aov, float3 albedo, float3 normal, float alpha) {
     float diffuse=smoothstep(0.f,.15f,alpha);
