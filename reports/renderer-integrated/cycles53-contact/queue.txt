@@ -1,0 +1,14 @@
+2026-12-22 08:12:15  take   nb-cycles53-contact    pid 79081  等了 52m19s    ../.nb-venv/bin/python3 -B .study/ticket.py speakerA speaker_light baseline uv
+2026-12-22 08:12:19  free   nb-cycles53-contact    pid 79081  拿了 3s        ../.nb-venv/bin/python3 -B .study/ticket.py speakerA speaker_light baseline uv
+2026-12-22 08:42:41  take   nb-cycles53-contact    pid 6959   等了 30m06s    ../.nb-venv/bin/python3 -B .study/ticket.py speakerB speaker_light baseline uv hit prior
+2026-12-22 08:42:41  free   nb-cycles53-contact    pid 6959   拿了 0s        ../.nb-venv/bin/python3 -B .study/ticket.py speakerB speaker_light baseline uv hit prior
+2026-12-22 08:58:49  take   nb-cycles53-contact    pid 21246  等了 15m55s    ../.nb-venv/bin/python3 -B .study/ticket.py speakerC speaker_light baseline uv hit prior
+2026-12-22 08:58:59  free   nb-cycles53-contact    pid 21246  拿了 9s        ../.nb-venv/bin/python3 -B .study/ticket.py speakerC speaker_light baseline uv hit prior
+2026-12-22 09:11:01  take   nb-cycles53-contact    pid 28655  等了 11m19s    ../.nb-venv/bin/python3 -B .study/ticket.py speakerD speaker_light baseline uv hit prior
+2026-12-22 09:14:51  free   nb-cycles53-contact    pid 28655  拿了 3m50s     ../.nb-venv/bin/python3 -B .study/ticket.py speakerD speaker_light baseline uv hit prior
+2026-12-22 09:25:30  take   nb-cycles53-contact    pid 34900  等了 8m39s     ../.nb-venv/bin/python3 -B .study/ticket2.py speakerE speaker_light baseline project prior
+2026-12-22 09:26:26  free   nb-cycles53-contact    pid 34900  拿了 56s       ../.nb-venv/bin/python3 -B .study/ticket2.py speakerE speaker_light baseline project prior
+2026-12-22 10:35:11  take   nb-cycles53-contact    pid 40340  等了 1h06m31s  ../.nb-venv/bin/python3 -B .study/ticket3.py speakerF speaker_light baseline candidate prior
+2026-12-22 10:36:21  free   nb-cycles53-contact    pid 40340  拿了 1m09s     ../.nb-venv/bin/python3 -B .study/ticket3.py speakerF speaker_light baseline candidate prior
+2026-12-22 11:13:24  take   nb-cycles53-contact    pid 65713  等了 36m30s    ../.nb-venv/bin/python3 -B .study/ticket4.py speakerG speaker_light baseline candidate
+2026-12-22 11:14:36  free   nb-cycles53-contact    pid 65713  拿了 1m12s     ../.nb-venv/bin/python3 -B .study/ticket4.py speakerG speaker_light baseline candidate

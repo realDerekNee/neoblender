@@ -37,6 +37,9 @@ def compare(a):
             folder = a.run/f'{arm}-{seed}'
             receipt = load(folder/'receipt.json')
             assert (receipt['scene'], receipt['seed'], receipt['arm']) == ('speaker_light', seed, arm)
+            camera, = receipt['camera']
+            assert camera['estimator'] == 'cycles_half' and abs(camera['target'] - .01) < 1e-8
+            assert camera['cap'] == 32 and camera['histogram'] == [0]*32 + [1280*720]
             assert receipt['asset'] == '3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca'
             assert receipt['binary'] == binaries[arm]
             if flags is None:

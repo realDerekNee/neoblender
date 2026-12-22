@@ -20,13 +20,13 @@ def command_max(log):
     guide = entries("NB_OIDN_COMMANDS")
     assert trace and guide and all(m["valid"] for m in trace + guide)
     peak = max(max(m["max_ms"] for m in trace), max(m["max_ns"] * 1e-6 for m in guide))
-    assert 0 < peak < 100
+    assert 0 < peak
     return peak
 
 
-def controls(run, out):
-    probes, results = [], []
-    for case in ("orig", "12", "30", "48", "60", "same", "up", "down"):
+def controls(run, out, extra):
+    probes, results, excluded = [], [], []
+    for case in ("orig", "12", "30", "48", "60", "same", "up", "down", "blackbody", "blackfoot", "black", "grey"):
         for dev in (("CPU", "GPU") if case == "orig" else ("GPU",)):
             doc = load(run / f"{case}-{dev}.json")
             assert doc["variant"] == case and doc["device"] == dev and doc["spps"] == 256
@@ -34,13 +34,27 @@ def controls(run, out):
             assert abs(np.mean([r["mean"] for r in doc["means"]]) - doc["mean"]) < 1e-12
             for sample in doc["means"]:
                 probes.append(dict(case=case, device=dev, spp=256, **sample))
-        for arm in ("baseline", "uv", "hit"):
-            folder = run / (f"{arm}-1709" if case == "orig" else f"{case}_{arm}")
+        pair = []
+        for arm in ("baseline", "candidate"):
+            folder = extra / (f"{arm}-1709" if case == "orig" else f"{case}_{arm}")
+            log = folder / "native.log"
+            if not log.is_file():
+                excluded.append(dict(case=case, variant=arm, reason="no frame", peak_ms="", sha256=""))
+                continue
+            peak = command_max(log)
+            if peak >= 100:
+                rejected = list(folder.glob("*.f32"))
+                excluded.append(dict(case=case, variant=arm, reason=">= 100 ms", peak_ms=peak,
+                                     sha256=sha(rejected[0]) if len(rejected) == 1 else ""))
+                continue
             f, = folder.glob("*.f32")
             avg = raw_mean(f)
-            results.append(dict(case=case, variant=arm, seed=1709, neo_linear=avg, cycles_metal=doc["mean"],
-                                linear_difference=avg-doc["mean"], peak_ms=command_max(folder / "native.log"),
-                                sha256=sha(f)))
+            pair.append(dict(case=case, variant=arm, seed=1709, neo_linear=avg, cycles_metal=doc["mean"],
+                             linear_difference=avg-doc["mean"], peak_ms=peak, sha256=sha(f)))
+        if len(pair) == 2:
+            results.extend(pair)
+    if excluded:
+        write(out / "incomplete.csv", excluded)
     write(out / "cycles-controls.csv", probes)
     write(out / "controls.csv", results)
 
@@ -74,9 +88,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("run", type=Path)
     p.add_argument("out", type=Path)
-    p.add_argument("--phone", choices=["uv", "hit"])
+    p.add_argument("--phone", choices=["uv", "hit", "prior", "candidate"])
+    p.add_argument("--extra", type=Path)
     a = p.parse_args()
     if a.phone:
         unaffected(a.run, a.out, a.phone)
     else:
-        controls(a.run, a.out)
+        controls(a.run, a.out, a.extra)

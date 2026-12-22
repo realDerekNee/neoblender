@@ -1,0 +1,9 @@
+case,variant,reason,peak_ms,sha256
+blackbody,baseline,no frame,,
+blackbody,candidate,>= 100 ms,525.7302082609385,701e268a74c5a41a2f484ebef969697d146c87159b2841eae3ad405a7b95023f
+blackfoot,baseline,no frame,,
+blackfoot,candidate,no frame,,
+black,baseline,no frame,,
+black,candidate,no frame,,
+grey,baseline,no frame,,
+grey,candidate,no frame,,
