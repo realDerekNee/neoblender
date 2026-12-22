@@ -44,6 +44,30 @@ pub(crate) struct Atlas {
 struct Streams {
     rows: usize,
     spans: Vec<(std::path::PathBuf, usize, usize, bool)>,
+    textures: Option<Textures>,
+}
+
+/// Rows at the start of a streamed atlas that hold Metal texture handles,
+/// two 8-byte handles per row.
+pub(crate) const TEXTURE_TABLE_ROWS: usize = 2048;
+/// Largest side of a hardware-sampled node image.
+pub(crate) const TEXTURE_MAX_SIDE: usize = 16384;
+
+/// A node image that the instanced renderer samples through a Metal texture.
+/// `first` is its first atlas row; the texture copies those texels as is.
+pub(crate) struct NodeTexture {
+    pub first: usize,
+    pub width: usize,
+    pub height: usize,
+    pub packed: bool,
+}
+
+#[derive(Default)]
+struct Textures {
+    float_filter: bool,
+    images: Vec<NodeTexture>,
+    // Atlas page of each image -> 1-based table slot (0: sampled in software).
+    slots: std::collections::HashMap<usize, u32>,
 }
 
 #[cfg(any(test, feature = "huge-scenes"))]
@@ -55,8 +79,26 @@ impl Atlas {
         }
     }
 
+    /// A streaming atlas whose images are also sampled through Metal textures.
+    /// Float images need `float_filter` (32-bit float filtering) to qualify.
+    pub(crate) fn streaming_textures(float_filter: bool) -> Self {
+        Self {
+            plan: Some(Streams {
+                rows: TEXTURE_TABLE_ROWS,
+                textures: Some(Textures { float_filter, ..Default::default() }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn stream_rows(&self) -> usize {
         self.plan.as_ref().expect("streaming atlas").rows
+    }
+
+    /// Images to upload as textures, in table order (slot k is index k - 1).
+    pub(crate) fn textures(&self) -> &[NodeTexture] {
+        self.plan.as_ref().and_then(|p| p.textures.as_ref()).map(|t| t.images.as_slice()).unwrap_or(&[])
     }
 
     pub(crate) fn read_span(path: &Path, dst: &mut [u8], packed: bool) -> Result<(), String> {
@@ -385,10 +427,16 @@ impl Program {
                 if w == 0 || h == 0 {
                     return Err("empty node image".into());
                 }
-                images.push((rows.len(), id, w * h, packed));
+                images.push((rows.len(), id, w, h, packed));
             }
             for row in list(&op[3])? {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
+            }
+            if code == 15 && atlas.plan.as_ref().is_some_and(|p| p.textures.is_some()) {
+                // A second payload row carries the texture slot (set below).
+                let header = rows.len() - 5;
+                rows[header][2] = 2.;
+                rows.push([0.; 4]);
             }
         }
         if leaves
@@ -418,7 +466,8 @@ impl Program {
             rows.extend(inputs);
         }
 
-        for (slot, id, size, packed) in images {
+        for (slot, id, w, h, packed) in images {
+            let size = w * h;
             let offset = if let Some(off) = atlas.loaded.get(&(id, size, packed)) {
                 *off
             } else {
@@ -447,6 +496,19 @@ impl Program {
                 off
             };
             rows[slot][0] = offset as f32;
+            if let Some(t) = atlas.plan.as_mut().and_then(|p| p.textures.as_mut()) {
+                let next = t.images.len() as u32 + 1;
+                let k = *t.slots.entry(offset).or_insert_with(|| {
+                    let fits = w <= TEXTURE_MAX_SIDE && h <= TEXTURE_MAX_SIDE && (packed || t.float_filter);
+                    if fits && (next as usize) <= 2 * TEXTURE_TABLE_ROWS {
+                        t.images.push(NodeTexture { first: offset * 256, width: w, height: h, packed });
+                        next
+                    } else {
+                        0
+                    }
+                });
+                rows[slot + 1][0] = k as f32;
+            }
         }
         if desc["node_attr"].is_u64() {
             let id = index(&desc["node_attr"], 16384)?;
