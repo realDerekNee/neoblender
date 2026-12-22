@@ -4833,18 +4833,6 @@ inline float3 fog_integral(thread const Accels &A, thread const Ctx &c, float3 o
     return sum/float(P.n_lights*strata);
 }
 
-inline void atomic_add_f32(device float *addr, float val) {
-    if (val == 0.0f || !isfinite(val)) return;
-    device atomic_uint *uaddr = (device atomic_uint *)addr;
-    uint expected = atomic_load_explicit(uaddr, memory_order_relaxed);
-    for (uint iter = 0u; iter < 64u; iter++) {
-        uint desired = as_type<uint>(as_type<float>(expected) + val);
-        if (atomic_compare_exchange_weak_explicit(uaddr, &expected, desired, memory_order_relaxed, memory_order_relaxed)) {
-            break;
-        }
-    }
-}
-
 // Returns false once the path has terminated (its result is in st.L / st.albedo / st.normal).
 // Isotropic random walk. Sample the distance from a mixture of three
 // exponentials. A boundary has mass T and an interior collision density
@@ -7654,14 +7642,9 @@ inline void wf_apply_shadow(primitive_acceleration_structure accel, primitive_ac
                 float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
                 if (limit > 0.f && s > limit) cc *= limit / s;
             }
-            if (FC_HAS_VOLUME) {
-                device float *Lp = (device float *)&outs[pid].L;
-                atomic_add_f32(Lp + 0, cc.x);
-                atomic_add_f32(Lp + 1, cc.y);
-                atomic_add_f32(Lp + 2, cc.z);
-            } else {
-                outs[pid].L.xyz += cc;
-            }
+            // Only the opaque bound and inline paths use this helper.
+            // A lane owns the only contribution to its path here.
+            outs[pid].L.xyz += cc;
         }
     }
 }
@@ -9514,36 +9497,40 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
                       device const float4 *shadows_p [[buffer(9)]],
                       device float4 *flight_history [[buffer(10)]],
                       uint tid [[thread_position_in_grid]]) {
-    if (tid >= atomic_load_explicit(&ctrl[1], memory_order_relaxed)) return;
-    WfShadow sh = shadows[tid];
-    float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
-    uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
-    Ctx c; c.P=&P; c.tris=tris; c.mats=mats; c.prim_to_tri=prim_to_tri;
-    Accels A; A.opaque=accel; A.transp=taccel;
-    // A shadow ray inherits the transparent bounce count of its parent path.
-    uint counts = as_type<uint>(sh.c_bclamp.w);
-    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
-                          P.transport.transparent - min((counts >> 8)&0xffu, P.transport.transparent), wf_limits(P, ctrl));
-    if (vis > 0.0f) {
-        uint pid = as_type<uint>(sh.d_pid.w);
-        float3 cc = sh.c_bclamp.xyz * vis;
-        if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
-            int bclamp = int(counts & 0xffu);
-            if (!NB_UNCLAMPED && (!sharp_caustics(P) || P.transport.directional)) {
-                float limit = bclamp > 0 ? P.transport.indirect : P.transport.direct;
-                float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
-                if (limit > 0.f && s > limit) cc *= limit / s;
-            }
-            if (FC_HAS_VOLUME) {
-                // Only one primary volume shadow can be emitted per step.
-                // Its light is scattered even on a transmitted continuation.
-                if(FC_HAS_TRANSPARENT && (counts&0x80000000u))
-                    flight_history[FLIGHT_ROWS*P.width*P.height+pid].xyz+=cc;
-                device float *Lp = (device float *)&outs[pid].L;
-                atomic_add_f32(Lp + 0, cc.x);
-                atomic_add_f32(Lp + 1, cc.y);
-                atomic_add_f32(Lp + 2, cc.z);
-            } else {
+    // wf_shade reserves one contiguous span per live path, even when
+    // the two entries straddle a SIMD or a threadgroup boundary. Only
+    // the leader writes radiance, in surface then medium order. Different
+    // paths can still reserve queue space in any order.
+    uint count = atomic_load_explicit(&ctrl[1], memory_order_relaxed);
+    if (tid >= count) return;
+    uint pid = as_type<uint>(shadows[tid].d_pid.w);
+    if (FC_HAS_VOLUME && tid > 0u && as_type<uint>(shadows[tid-1u].d_pid.w) == pid) return;
+    bool pair = FC_HAS_VOLUME && tid+1u < count && as_type<uint>(shadows[tid+1u].d_pid.w) == pid;
+    for (uint index = tid; index <= tid + uint(pair); ++index) {
+        WfShadow sh = shadows[index];
+        float3 sp = FC_HAS_TRANSPARENT ? shadows_p[index].xyz : float3(0.0f);
+        uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[index].w) : 0xffffffffu;
+        Ctx c; c.P=&P; c.tris=tris; c.mats=mats; c.prim_to_tri=prim_to_tri;
+        Accels A; A.opaque=accel; A.transp=taccel;
+        // A shadow ray inherits the transparent bounce count of its parent path.
+        uint counts = as_type<uint>(sh.c_bclamp.w);
+        float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
+                              P.transport.transparent - min((counts >> 8)&0xffu, P.transport.transparent), wf_limits(P, ctrl));
+        if (vis > 0.0f) {
+            float3 cc = sh.c_bclamp.xyz * vis;
+            if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
+                int bclamp = int(counts & 0xffu);
+                if (!NB_UNCLAMPED && (!sharp_caustics(P) || P.transport.directional)) {
+                    float limit = bclamp > 0 ? P.transport.indirect : P.transport.direct;
+                    float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
+                    if (limit > 0.f && s > limit) cc *= limit / s;
+                }
+                if (FC_HAS_VOLUME) {
+                    // Only one primary volume shadow can be emitted per step.
+                    // Its light is scattered even on a transmitted continuation.
+                    if(FC_HAS_TRANSPARENT && (counts&0x80000000u))
+                        flight_history[FLIGHT_ROWS*P.width*P.height+pid].xyz+=cc;
+                }
                 outs[pid].L.xyz += cc;
             }
         }
