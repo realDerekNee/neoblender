@@ -878,7 +878,14 @@ fn render_inner<'scope>(
     if !(1..=384).contains(&registers) {
         return Err("register count".into());
     }
-    let mut atlas = Atlas::streaming();
+    // Node images are also uploaded as Metal textures and filtered by the
+    // sampler hardware. NB_INSTANCED_TEXTURES=0 keeps the software filter.
+    let hardware_images = std::env::var("NB_INSTANCED_TEXTURES").as_deref() != Ok("0");
+    let mut atlas = if hardware_images {
+        Atlas::streaming_textures(d.supports32BitFloatFiltering())
+    } else {
+        Atlas::streaming()
+    };
     let mut code = Vec::new();
     let mut offsets = Vec::new();
     let mut max_regs = 0;
@@ -1425,6 +1432,57 @@ fn render_inner<'scope>(
     copied?;
     loaded?;
     let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
+    // Copy each hardware-sampled image into its own texture, unchanged
+    // (RGBA8 bytes or RGBA32 floats), and write its handle into the table at
+    // the start of the atlas. Decoding stays in the shader after filtering.
+    let upload_start = Instant::now();
+    let atlas_base = code.len() * 16;
+    let mut node_textures = Vec::with_capacity(atlas.textures().len());
+    if !atlas.textures().is_empty() {
+        let cb = queue.commandBuffer().ok_or("texture command")?;
+        let blit = cb.blitCommandEncoder().ok_or("texture blit")?;
+        for t in atlas.textures() {
+            let desc = MTLTextureDescriptor::new();
+            desc.setTextureType(MTLTextureType::Type2D);
+            desc.setPixelFormat(if t.packed { MTLPixelFormat::RGBA8Unorm } else { MTLPixelFormat::RGBA32Float });
+            unsafe {
+                desc.setWidth(t.width);
+                desc.setHeight(t.height);
+            }
+            desc.setStorageMode(MTLStorageMode::Private);
+            desc.setUsage(MTLTextureUsage::ShaderRead);
+            let texture = d.newTextureWithDescriptor(&desc).ok_or("node texture")?;
+            let row = t.width * if t.packed { 4 } else { 16 };
+            // SAFETY: the planned span lies inside the atlas and holds
+            // width * height texels of this format; the CPU writes are done.
+            unsafe {
+                blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
+                    &program_buffer,
+                    atlas_base + t.first * 16,
+                    row,
+                    row * t.height,
+                    MTLSize { width: t.width, height: t.height, depth: 1 },
+                    &texture,
+                    0,
+                    0,
+                    MTLOrigin { x: 0, y: 0, z: 0 },
+                );
+            }
+            node_textures.push(texture);
+        }
+        blit.endEncoding();
+        complete(&cb)?;
+        let table = unsafe { program_buffer.contents().as_ptr().cast::<u8>().add(atlas_base).cast::<u64>() };
+        for (k, texture) in node_textures.iter().enumerate() {
+            // MTLResourceID is the 64-bit handle a shader reads from a buffer.
+            let id: u64 = unsafe { std::mem::transmute(texture.gpuResourceID()) };
+            // SAFETY: the table holds 2 * TEXTURE_TABLE_ROWS handles and the
+            // planner never assigns more slots.
+            unsafe { table.add(k).write(id) };
+        }
+        peak = peak.max(d.currentAllocatedSize());
+    }
+    let texture_upload_ms = upload_start.elapsed().as_secs_f64() * 1e3;
     drop(atlas);
     drop(code);
     let (mut pipes, mut cache, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
@@ -1592,9 +1650,12 @@ fn render_inner<'scope>(
     peak = peak.max(d.currentAllocatedSize());
     let ready = start.elapsed().as_secs_f64() * 1e3;
     eprintln!("Ready to trace at {ready:.1} ms");
+    // Material programs reach BLAS objects and node textures only through
+    // handles, so every material encoder declares them resident.
     let resources: Vec<NonNull<ProtocolObject<dyn MTLResource>>> = blas
         .iter()
         .map(|b| NonNull::from(ProtocolObject::from_ref(&**b)))
+        .chain(node_textures.iter().map(|t| NonNull::from(ProtocolObject::from_ref(&**t))))
         .collect();
     let mut times = vec![];
     let mut gpu = vec![];
@@ -2320,6 +2381,8 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct && estimate.is_none(),"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    report["texture_upload_ms"] = json!(texture_upload_ms);
+    report["node_textures"] = json!(node_textures.len());
     diagnostics();
     // The scalar reports the peak. Exact per-pass boundaries are recorded
     // alongside the command timestamps, in frame, sample and row order.
