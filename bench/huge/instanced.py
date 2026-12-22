@@ -951,6 +951,8 @@ class Export(bpy.types.RenderEngine):
                     "height": sc.render.resolution_y,
                     "atlas_bytes": sum(size * 16 for _, size in images.values()),
                 }
+                if environment and sc.world.cycles.sampling_method == "NONE":
+                    scene["environment_bsdf_only"] = True
                 (out / "controls.json").write_text(
                     json.dumps(controls, allow_nan=False)
                 )

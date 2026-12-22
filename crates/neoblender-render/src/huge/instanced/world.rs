@@ -2,7 +2,7 @@
 //! Both the light draw and the BSDF miss use the density stored in alpha.
 use super::*;
 
-pub(super) fn append(dir: &Path, size: Option<[u32; 2]>, table: &mut Vec<f32>) -> Result<[f32; 4]> {
+pub(super) fn append(dir: &Path, size: Option<[u32; 2]>, bsdf_only: bool, table: &mut Vec<f32>) -> Result<[f32; 4]> {
     let Some([w, h]) = size else {
         return Ok([0.; 4]);
     };
@@ -18,6 +18,12 @@ pub(super) fn append(dir: &Path, size: Option<[u32; 2]>, table: &mut Vec<f32>) -
     input.read_exact(&mut bytes).map_err(|e| e.to_string())?;
     validate_positions(&bytes)?;
     let offset = table.len();
+    if bsdf_only {
+        // Cycles World Sampling = None. Keep the bilinear radiance, but
+        // give draw_lamp no mass and a BSDF miss no competing density.
+        append_texels(&bytes, table, false);
+        return Ok([offset as f32, w as f32, h as f32, 0.]);
+    }
     let power = distribution(w as usize, h as usize, &bytes, table)?;
     // The cosine-weighted BSDF already covers a smooth background.
     // Compete with analytic lights using projected, above-average
@@ -48,17 +54,23 @@ fn projected_power(pixels: &[f32], w: usize, h: usize, power: f32) -> f32 {
     0.25 * (excess as f32).max(1e-4 * power)
 }
 
+fn append_texels(bytes: &[u8], table: &mut Vec<f32>, sampled: bool) {
+    let pixels = bytes.chunks_exact(12);
+    table.reserve(4 * pixels.len());
+    for px in pixels {
+        let channel = |i| f32::from_le_bytes(px[i..i + 4].try_into().unwrap());
+        let [r, g, b] = [channel(0), channel(4), channel(8)];
+        let y = if sampled { luminance(r, g, b) } else { 0. };
+        table.extend([r, g, b, y]);
+    }
+}
+
 fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Result<f32> {
     use std::f64::consts::{PI, TAU};
     let start = table.len();
     let mut weights = Vec::with_capacity(w * h);
     table.reserve(6 * w * h + 2 * h);
-    for px in bytes.chunks_exact(12) {
-        let channel = |i| f32::from_le_bytes(px[i..i + 4].try_into().unwrap());
-        let [r, g, b] = [channel(0), channel(4), channel(8)];
-        let y = luminance(r, g, b);
-        table.extend([r, g, b, y]);
-    }
+    append_texels(bytes, table, true);
     // Select the centre of a separable tent. Drawing within that tent
     // reconstructs the same bilinear footprint as the radiance lookup.
     // An isolated emitter thus stays represented even across a seam.
@@ -145,6 +157,17 @@ mod tests {
             }
         }
         value
+    }
+
+    #[test]
+    fn unsampled_world_retains_hdr_colors_without_a_competing_pdf() {
+        let bytes: Vec<_> = [0.5f32, 0., 12., 1., 4., 0.2]
+            .into_iter()
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let mut table = vec![42.];
+        append_texels(&bytes, &mut table, false);
+        assert_eq!(table, [42., 0.5, 0., 12., 0., 1., 4., 0.2, 0.]);
     }
 
     #[test]
