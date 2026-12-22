@@ -55,7 +55,7 @@ def check_sampling(trace, cap, controls=None):
     mode = os.getenv("NB_INSTANCED_DETAIL", "0")
     if mode not in ("0", "1"):
         raise ValueError("invalid camera detail policy")
-    detail = "measured_edges" if mode == "1" else "sample_confidence"
+    detail = "measured_edges" if mode == "1" else "oidn"
     group = trace.get("sample_group")
     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
             or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False

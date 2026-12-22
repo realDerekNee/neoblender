@@ -2184,7 +2184,19 @@ fn render_inner<'scope>(
                 {
                     return Err("invalid Metal OIDN output".into());
                 }
-                if offset == 0 && !optical_tree {
+                // The guided network has already separated texture from noise.
+                // Mixing in a fraction of the noisy film reintroduces independent
+                // path noise even on a perfectly flat surface. Keep Combined as
+                // returned by OIDN for the standard inverse-CDF camera.
+                if offset == 0 && optical_tree {
+                    optics::reconstruct(
+                        w as usize,
+                        radius,
+                        &color,
+                        &mut rgb,
+                        stats.ok_or("missing optical film statistics")?,
+                    )?;
+                } else if offset == 0 && (estimate.is_none() || detail) {
                     if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
                         if primary_match {
@@ -2194,28 +2206,9 @@ fn render_inner<'scope>(
                             guides::reduce_residual(w as usize, &mut rgb, stats);
                         }
                     }
-                }
-                if let (0, Some((map, ..))) = (offset, &estimate) {
-                    // The same validated map remains immutable until the next frame.
-                    let budgets = unsafe {
-                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
-                    };
-                    if optical_tree {
-                        optics::reconstruct(
-                            w as usize,
-                            radius,
-                            &color,
-                            &mut rgb,
-                            stats.ok_or("missing optical film statistics")?,
-                        )?;
-                    } else {
-                        if detail {
-                            adaptive::restore(w as usize, &color, &mut rgb);
-                        }
-                        adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
+                    if detail {
+                        adaptive::restore(w as usize, &color, &mut rgb);
                     }
-                }
-                if offset == 0 {
                     if with_guides && extended_film {
                         guides::match_radiance(&color, &mut rgb, None)?;
                     } else if primary_match {
@@ -2310,7 +2303,7 @@ fn render_inner<'scope>(
         }
     }
     if let Some(goal) = noise_target {
-        report["adaptive"] = json!({"detail":if detail {"measured_edges"} else {"sample_confidence"}, "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+        report["adaptive"] = json!({"detail":if detail {"measured_edges"} else {"oidn"}, "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
