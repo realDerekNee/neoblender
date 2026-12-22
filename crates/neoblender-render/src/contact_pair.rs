@@ -300,7 +300,13 @@ impl ContactIndex {
 // solid when two objects cover the same patch, facing the same way.
 // Reject shared edges and vertices (zero common area) on both sets of
 // separating axes. Do not modify the opposing dielectric pair metadata.
-pub(crate) fn mark_overlays(tris: &[PackedTri], flags: &mut [(f32, [f32; 3])], opaque: impl Fn(u32) -> bool) -> bool {
+pub(crate) fn mark_overlays(
+    tris: &[PackedTri],
+    flags: &mut [(f32, [f32; 3])],
+    partners: &mut Vec<u32>,
+    opaque: impl Fn(u32) -> bool,
+) -> bool {
+    debug_assert!(partners.len() >= tris.len());
     let mut objects = tris.iter().filter(|t| opaque(t.mat_idx)).map(|t| t.obj_idx);
     let Some(first) = objects.next() else { return false };
     if objects.all(|id| id == first) {
@@ -317,9 +323,13 @@ pub(crate) fn mark_overlays(tris: &[PackedTri], flags: &mut [(f32, [f32; 3])], o
         let (lo, hi) = bounds[i];
         let scale = lo.into_iter().chain(hi).map(f32::abs).fold(0., f32::max);
         let eps = 4. * f32::EPSILON * scale;
-        index.query(&bounds, bounds[i], eps, &mut hits);
+        // Only test zero-distance contacts. Even a one-ULP gap
+        // between disjoint bounds must survive the coplanarity tolerance.
+        index.query(&bounds, bounds[i], 0., &mut hits);
         let v = vertices(t);
-        if hits.iter().any(|&j| {
+        // Negative flags have their own length-prefixed ranges. The
+        // packed dielectric entries and their offsets stay unchanged.
+        hits.retain(|&j| {
             let u = &tris[j];
             if t.obj_idx == u.obj_idx
                 || flags[j].0 > 0.
@@ -341,7 +351,15 @@ pub(crate) fn mark_overlays(tris: &[PackedTri], flags: &mut [(f32, [f32; 3])], o
                     !separated(&v, &w, axis, -eps)
                 })
             })
-        }) {
+        });
+        if !hits.is_empty() {
+            // A Metal buffer cannot address more than u32::MAX indices.
+            if hits.len() >= (u32::MAX as usize).saturating_sub(partners.len()) {
+                continue;
+            }
+            partners[i] = partners.len() as u32;
+            partners.push(hits.len() as u32);
+            partners.extend(hits.iter().map(|&j| j as u32));
             flags[i].0 = -1.;
             any = true;
         }
@@ -637,6 +655,33 @@ mod tests {
         }
     }
     #[test]
+    fn overlay_keeps_all_polygons_and_preserves_existing_ranges() {
+        let source = tri(0., false, 0, 1);
+        let mut left = tri(0., false, 1, 2);
+        left.v0 = [0.125, 0.125, 0.];
+        left.e1 = [0.25, 0., 0.];
+        left.e2 = [0., 0.25, 0.];
+        let mut right = left;
+        right.v0[0] = 0.5;
+        let mut above = left;
+        above.v0[2] = f32::EPSILON;
+        let tris = [source, left, above, right, source];
+        let mut flags = [(0., [0.; 3]); 5];
+        flags[4].0 = 3.;
+        let mut partners = vec![0, 0, 0, 0, (5 << 8) | 1, 2];
+        assert!(mark_overlays(&tris, &mut flags, &mut partners, |_| true));
+        assert_eq!(flags.map(|v| v.0), [-1., -1., 0., -1., 3.]);
+        assert_eq!(&partners[4..6], &[(5 << 8) | 1, 2]);
+        assert_eq!(partners[2], 0);
+        let start = partners[0] as usize;
+        assert_eq!(&partners[start..start + 3], &[2, 1, 3]);
+        for idx in [1, 3] {
+            let start = partners[idx] as usize;
+            assert_eq!(&partners[start..start + 2], &[1, 0]);
+        }
+    }
+
+    #[test]
     fn overlays_require_shared_area_across_different_opaque_objects() {
         let a = tri(0., false, 0, 1);
         let b = tri(0., false, 1, 2);
@@ -645,23 +690,25 @@ mod tests {
         side.e1 = [-1., 0., 0.];
         side.e2 = [0., -1., 0.];
         let zero = (0., [0.; 3]);
+        let mut partners = vec![0; 3];
         for candidate in [a, side, tri(0., true, 1, 2), tri(1e-5, false, 1, 2)] {
             let mut flags = [zero; 2];
-            assert!(!mark_overlays(&[a, candidate], &mut flags, |_| true));
+            assert!(!mark_overlays(&[a, candidate], &mut flags, &mut partners, |_| true));
             assert_eq!(flags, [zero; 2]);
         }
         let mut flags = [zero, (2., [1.; 3])];
-        assert!(!mark_overlays(&[a, b], &mut flags, |_| true));
+        assert!(!mark_overlays(&[a, b], &mut flags, &mut partners, |_| true));
         assert_eq!(flags[1], (2., [1.; 3]));
         let mut inner = b;
         inner.v0 = [0.1, 0.2, 0.];
         inner.e1 = [0.25, 0., 0.];
         inner.e2 = [0., 0.25, 0.];
         let mut flags = [zero; 3];
-        assert!(!mark_overlays(&[a, inner, side], &mut flags, |id| id == 0));
-        assert!(mark_overlays(&[a, inner, side], &mut flags, |_| true));
+        assert!(!mark_overlays(&[a, inner, side], &mut flags, &mut partners, |id| id == 0));
+        assert!(mark_overlays(&[a, inner, side], &mut flags, &mut partners, |_| true));
         assert_eq!(flags.map(|v| v.0), [-1., -1., 0.]);
-        assert!(!mark_overlays(&[], &mut [], |_| true));
+        assert_eq!(partners, [3, 5, 0, 1, 1, 1, 0]);
+        assert!(!mark_overlays(&[], &mut [], &mut partners, |_| true));
     }
 
     #[test]

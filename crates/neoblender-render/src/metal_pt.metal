@@ -3179,6 +3179,24 @@ inline bool is_paired_hit(thread const Ctx &c, uint skip, uint hit, float t, flo
     float err = 4.0f * FLT_EPSILON * maxc(abs(p));
     return t <= err && paired_faces(c,source,hit,p);
 }
+// Opaque co-oriented objects have a simultaneous boundary only inside
+// their projected intersection. Use the actual hit barycentrics and
+// subtract the origins before interpolation to retain small features.
+inline bool covered_departure(thread const Ctx &c, device const uint *contacts,
+                              uint source, float2 uv) {
+    TriV s = c.triv[source];
+    uint off = contacts[source], count = contacts[off];
+    for (uint j = 0; j < count; ++j) {
+        TriV t = c.triv[contacts[off + 1 + j]];
+        float3 q = (s.v0.xyz - t.v0.xyz) + uv.x * s.e1.xyz + uv.y * s.e2.xyz;
+        float3 a = t.e1.xyz, b = t.e2.xyz, n = cross(a, b);
+        float det = dot(n, n);
+        float u = dot(cross(q, b), n), v = dot(cross(a, q), n);
+        if (det > 0.f && u >= 0.f && v >= 0.f && u + v <= det) return true;
+    }
+    return false;
+}
+
 // Detect the simultaneous boundary using the compact precomputed partner list
 // (pure barycentric projection, zero BVH traversal) with fallback to a short
 // point probe only if a triangle exceeded 255 partners.
@@ -8790,6 +8808,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device uint *q_out [[buffer(22)]],
                      device atomic_uint *ctrl [[buffer(23)]],
                      device float4 *shadows_p [[buffer(24)]],
+                     device const uint *contacts [[buffer(29),function_constant(FC_SOURCE_QUERY)]],
                      primitive_acceleration_structure accel [[buffer(25),function_constant(FC_SHADE_RAYS)]],
                      device const uint *prim_to_tri [[buffer(26),function_constant(FC_SHADE_RAYS)]],
 #if NB_GLASS_WALK
@@ -9266,10 +9285,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float4 u_light = next4(s, sobol_t);
             float4 u_bsdf = next4(s, sobol_t);
 
-            // Offsetting across co-oriented faces can skip the other solid.
-            // Leave from the surface point with source exclusion, except on edges.
-            const bool overlay = FC_SOURCE_QUERY && P.precise_hit && tri.gn.w < 0.f && htri < SURFACE_TRI_MASK &&
-                                 min(1.f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f;
+            // A distinct opaque face at t=0 blocks both the shadow
+            // and continuation ray. Surface emission was handled above.
+            if (FC_SOURCE_QUERY && P.precise_hit && tri.gn.w < 0.f &&
+                htri < SURFACE_TRI_MASK && covered_departure(c, contacts, htri, wh.yz)) break;
             LightSample ls;
             bool separate = projecting && camera_ray && flight_history[P.width*P.height + htri].x > 0.f;
             if (!single && !delta && !separate &&
@@ -9283,8 +9302,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
                             if (maxc(contrib) > 1e-6f) {
-                                float3 so = overlay ? p :
-                                    offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                                float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                                 float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                                 sh.so_tmax = float4(so, tmax);
                                 sh.d_pid = float4(ls.dir, as_type<float>(pid));
@@ -9372,8 +9390,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
                 next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u)) || mat_hidden(m) != 0u) ? SOURCE_ALPHA_BIT : 0u);
             } else {
-                o = overlay ? p :
-                              offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+                o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
                 next_skip = departure_id(P, htri);
             }
             d = wo;
