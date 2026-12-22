@@ -118,7 +118,9 @@ impl Bands {
         } else if costly {
             Budget::new(1 << 14, 1 << 15, 12.)
         } else {
-            Budget::new(1 << 16, 3 << 18, 40.)
+            // A band crossing into geometry can cost several times as much
+            // as the preceding sky band before feedback becomes available.
+            Budget::new(1 << 15, 3 << 17, 16.)
         };
         Self {
             rate,
