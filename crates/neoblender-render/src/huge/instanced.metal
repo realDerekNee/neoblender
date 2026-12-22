@@ -576,6 +576,17 @@ inline float light_importance(constant LampData &l,float3 p,uint receiver){
     float r2=dot(d,d);
     if((kind==0u||kind==4u)&&dot(d,l.z.xyz)>0.f)return 0.f;
     float area=kind==1u?l.x.w*l.x.w:l.x.w*l.y.w;
+#if NB_LAMP_RANGE && defined(NB_CLAMP_LAMPS)
+    // For a decreasing range profile, bound the radiance using the
+    // closest point on the rectangle (also bounds an inscribed ellipse).
+    // At the sampled point and the reciprocal hit, keep the exact profile.
+    if((kind==0u || kind==4u) && l.range.y>0.f && l.range.z>l.range.w &&
+       abs(dot(l.x.xyz,l.y.xyz))<1.e-5f){
+        float3 closest=d-l.x.xyz*clamp(dot(d,l.x.xyz),-.5f*l.x.w,.5f*l.x.w)
+                         -l.y.xyz*clamp(dot(d,l.y.xyz),-.5f*l.y.w,.5f*l.y.w);
+        power*=lamp_range(l,length(closest));
+    }
+#endif
     float factor=kind==1u?.25f:max(.03f,dot(-d,l.z.xyz)*rsqrt(max(r2,1.e-12f)));
     if(receiver){
         float inv=rsqrt(max(1.e-10f,r2));

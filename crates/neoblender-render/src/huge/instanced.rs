@@ -21,6 +21,8 @@ mod registers;
 mod ribbons;
 mod shared;
 mod world;
+#[cfg(test)]
+mod range_test;
 
 const CAMERA_SPP: std::ops::RangeInclusive<u32> = 1..=8192;
 
