@@ -91,6 +91,15 @@ class LostWork(unittest.TestCase):
             self.assertEqual(p.add(at, self.parts[at], was=again[0][1]), [])
             np.testing.assert_allclose(p.finish(), sum(self.parts), rtol=1e-5)
 
+    def test_a_pass_with_a_grey_of_its_own_is_baked_again(self):
+        for at, grey in ((0, 0.3), (4, 0.3), (5, 2.0)):
+            parts = [q.copy() for q in self.parts]
+            parts[at][320:, :260] += grey  # 19% of the page
+            p, again = self.run_passes(parts)
+            self.assertEqual([k for k, _ in again], [at])
+            self.assertEqual(p.add(at, self.parts[at], was=again[0][1]), [])
+            np.testing.assert_allclose(p.finish(), sum(self.parts), rtol=1e-5)
+
     def test_a_pass_that_lost_samples_here_and_there(self):
         parts = [q.copy() for q in self.parts]
         parts[4][np.random.default_rng(5).random((512, 512)) < 0.09] = 0

@@ -49,13 +49,20 @@ def missing(got, ref):
     return max(float((ref - got)[low].sum()), float((ref - np.minimum(got, 2 * ref)).sum())) / total
 
 
+def added(got, ref):
+    """Whether a pass has light the reference lacks: all over (more than 5%), or in many blocks. A few fireflies aren't."""
+    bright = got > 1.5 * ref + 0.05 * float(ref.mean())
+    return float(got.sum()) > 1.05 * float(ref.sum()) or bright.sum() > 0.03 * (ref > 0).sum()
+
+
 class Passes:
     """The sum of a lightmap's passes: the same light every time, with other noise.
 
     Metal drops the command buffers of a process when another one's crash resets the GPU. A pass that lost them all
     comes back black; one that lost some is darker, in patches or all over, and nothing says so (Under the Ice: one of
     six passes lacked 8% of its light, in another run 9%). A pass with under 99% of the light of the first three's
-    median is baked again."""
+    median is baked again. So is one with light of its own: one of Italian Flat's 22 came back with the lower left of the
+    page lifted by an even grey, and nothing in the log. It left a straight edge across the floor."""
 
     def __init__(self):
         self.total, self.held, self.ref = None, [], None
@@ -81,7 +88,7 @@ class Passes:
             taken = [(key, part, got)]
         again = []
         for k, p, g in taken:
-            if missing(g, self.ref) > 0.01:
+            if missing(g, self.ref) > 0.01 or added(g, self.ref):
                 again.append((k, g))
             else:
                 self._add(p)
