@@ -159,10 +159,16 @@ def verify(out, ticket, row, inspect, sigma_sha):
         cap = data(out/"tickets"/ticket/"cycles.json")["sample_range"][1]
         profile = dict(samples=cap, **{k:row["cycles_sampling"][k] for k in
                        ("use_adaptive_sampling","adaptive_threshold","adaptive_min_samples","film_exposure")})
-        check(doc["sampling"]==profile and doc["hot"]["cap"]==cap and len(doc["camera"])==3,
+        result=doc["result"]
+        requested=volume_camera.release_policy.camera_env(profile,cap)
+        check(doc["sampling"]==profile and result["spp"]==doc["hot"]["cap"]==cap and
+              cmd["argv"][1]=="still" and cmd["argv"][3:7]==list(map(str,[result["w"],result["h"],cap,3])) and
+              env.get("NB_UNIFORM_CAMERA")=="1" and env.get("NB_ADAPTIVE")=="0" and
+              all(env.get(key)==str(v) for key,v in requested.items()) and len(doc["camera"])==3,
               "native and Cycles camera requests differ")
-        for receipt in doc["camera"]:
-            volume_camera.verify(receipt, doc["result"]["w"], doc["result"]["h"], cap, sampling=profile)
+        means=[volume_camera.verify(r,result["w"],result["h"],cap,sampling=profile) for r in doc["camera"]]
+        if not witness:
+            check(row["samples"]=={"Combined":means},"changed native sample means")
         log = read(folder / "native.log")
         native_oidn(log)
         check(doc["route"] == route(log,witness)

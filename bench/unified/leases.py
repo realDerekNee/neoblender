@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from plan import HUGE, ROOT, check, digest, independent, write
+from plan import HUGE, ROOT, check, data, digest, independent, write
 
 sys.path.append(str(HUGE))
 from studio_queue import turn
@@ -78,15 +79,71 @@ def device_messages(start, end):
     return [line[:650] for line in log.splitlines() if FAIL.search(line)][:12]
 
 
+def observed_peak(folder):
+    """Include complete Metal events from interrupted tickets. Never use them to award a score."""
+    values=[]
+    def record(r):
+        ms=r.get("max_ms") if isinstance(r,dict) else None
+        if type(ms) in (float,int) and math.isfinite(ms) and ms>0:
+            values.append(ms)
+    if (folder/"native.log").is_file():
+        with (folder/"native.log").open(errors="replace") as log:
+            for line in log:
+                if line.startswith("NB_METAL_COMMANDS "):
+                    try:
+                        record(json.loads(line.split(" ",1)[1]))
+                    except ValueError:
+                        continue  # Interrupted frame. No substitution for the missing command.
+    if (folder/"post.json").is_file():
+        try:
+            post=data(folder/"post.json")
+            for tr in (post.get("layer_traces") or {"Combined":post.get("trace")}).values():
+                if isinstance(tr,dict):
+                    record(tr.get("metal_commands"))
+        except (ValueError,AttributeError):
+            pass
+    return max(values,default=None)
+
+
+def budget(output,scene):
+    """Diagnostic inventory including refusals and timeouts. Exclude imported reference tickets."""
+    held=[]
+    commands=[]
+    issues=[]
+    for path in sorted((output/"tickets").glob(scene+"-[0-9][0-9][0-9]-*/lease.json")):
+        rec=data(path)
+        if "limit_s" not in rec:
+            continue
+        label=path.parent.name
+        seconds=rec.get("held")
+        if seconds is not None:
+            held.append((seconds,label))
+            if seconds>=LIMIT:
+                issues.append(dict(ticket=label,reason="lease limit",seconds=seconds))
+        if rec.get("watchdog"):
+            issues.append(dict(ticket=label,reason="lease watchdog",worker=rec["watchdog"]))
+        peak=rec.get("observed_command_ms")
+        if peak is not None:
+            commands.append((peak,label))
+            if peak>=100:
+                issues.append(dict(ticket=label,reason="Metal command >= 100 ms",ms=peak))
+    seconds,lease_name=max(held,default=(None,None))
+    ms,command_name=max(commands,default=(None,None))
+    return dict(held_s=seconds,lease_ticket=lease_name,metal_ms=ms,metal_ticket=command_name,
+                leases=len(held),violations=issues)
+
+
 class Ticket:
     def __init__(self, directory, label):
         self.path = directory
-        self.meta = dict(ticket=label, pid=os.getpid(), queued=time.time(), commands=[], valid=False,
+        self.meta = dict(ticket=label, pid=os.getpid(), limit_s=LIMIT, queued=time.time(), commands=[], valid=False,
                          device=False, competitors=[])
 
     def call(self, tag, args, env):
         independent(env)
-        check(time.monotonic() < self.stop, "no lease time left")
+        if time.monotonic() >= self.stop:
+            self.meta["watchdog"]=tag
+            raise TimeoutError(f"{LIMIT}s Studio lease budget before {tag}")
         log = self.path / (tag + ".log")
         cmd = list(map(str, args))
         row = {"argv": cmd, "log":log.name, "start":time.time(),
@@ -97,11 +154,12 @@ class Ticket:
             row["pid"] = proc.pid
             try:
                 while proc.poll() is None:
-                    if time.monotonic() >= self.stop:
-                        self.meta["device"] = True
-                        raise TimeoutError("570s Studio lease budget")
+                    remaining = self.stop-time.monotonic()
+                    if remaining <= 0:
+                        self.meta.update(device=True,watchdog=tag)
+                        raise TimeoutError(f"{LIMIT}s Studio lease budget during {tag}")
                     try:
-                        proc.wait(timeout=.75)
+                        proc.wait(timeout=min(.75,remaining))
                     except sp.TimeoutExpired:
                         self.meta["competitors"] += competitors(proc.pid)
             finally:
@@ -171,6 +229,7 @@ class Queue:
         finally:
             if "end" in rec:
                 try:
+                    rec["observed_command_ms"] = observed_peak(path)
                     rec["events"] = device_messages(rec["take"],rec["end"])
                     rec["device"] |= bool(rec["events"])
                 except Exception as e:

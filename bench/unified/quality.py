@@ -1,4 +1,5 @@
 """Joint per-seed gates on the actual timed films. No cross-machine or cross-arm joins."""
+import json
 import math
 from statistics import median
 from pathlib import Path
@@ -154,9 +155,17 @@ def timed_evidence(out, name, job, row, identity, sigma_sha=None):
               "wrong instance feature selection")
         post=data(folder/"post.json")
         check(measured["spp"]==job["cycles"], "wrong instance timing cap")
-        cap,guides=camera_plan(dict(cy["transport"],samples=measured["spp"]))
+        timed=dict(cy["transport"],samples=measured["spp"])
+        cap,guides=camera_plan(timed)
+        submitted=json.loads(lease["commands"][-1]["argv"][-1])
+        check(submitted["uniform"] is True and submitted["spp"]==cap and
+              submitted["seed"]==row["seed"] and submitted["sampling_profile"]==timed,
+              "instance and Cycles camera requests differ")
         check_pair(cy,post,cap,row["seed"],True,guides,True)
-        traces=post["layer_traces"].values() if cy["transport"]["compositor"] else [post["trace"]]
+        layers=post["layer_traces"] if timed["compositor"] else {"Combined":post["trace"]}
+        check(row["samples"]=={k:[f["mean"] for f in tr["adaptive"]["frames"]] for k,tr in layers.items()},
+              "changed instance sample means")
+        traces=layers.values()
         check(row["max_command_ms"]==still_parity.metal_max([tr["metal_commands"] for tr in traces]),
               "changed instance Metal latency")
         still_parity.oidn((folder/"post.log").read_text(errors="replace"),

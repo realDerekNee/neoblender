@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Studio-only R24 runner. plan, verify and summary never render."""
+"""Studio-only R25 runner. plan, verify and summary never render."""
 import argparse
 import fcntl
 import hashlib
@@ -21,7 +21,7 @@ import audit
 import still_build
 import cycles_policy
 from engine import Frame
-from leases import LOCK, Queue, StopDevice
+from leases import LOCK, Queue, StopDevice, budget
 from quality import measure, result, measurement_hash
 
 EXE=Path("/Applications/Blender.app/Contents/MacOS/Blender")
@@ -56,7 +56,7 @@ def check_assets(assets):
 
 def build_info():
     bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
-    check(data(ROOT/"target/r24-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
+    check(data(ROOT/"target/r25-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
           "different build, toolchain or Apple Silicon host")
     return bins
 
@@ -95,7 +95,19 @@ def card(output,plan,identity):
                     answer["reason"]="invalid evidence "+str(e)
             elif folder.exists():
                 answer["reason"]="incomplete"
-            records.append(dict(group=kind,scene=job["id"],**answer))
+            try:
+                limits=budget(output,job["id"])
+                if limits["violations"]:
+                    answer.update(quality=False,ratio=None)
+                    if answer["reason"] in ("ok",""):
+                        answer["reason"]=limits["violations"][0]["reason"]
+                if answer["quality"]:
+                    check(limits["metal_ms"]==answer["max_command_ms"] and limits["held_s"] is not None,
+                          "incomplete R25 budget records")
+            except (OSError,KeyError,TypeError,ValueError) as e:
+                limits={}
+                answer.update(quality=False,ratio=None,reason="invalid budget evidence "+str(e))
+            records.append(dict(group=kind,scene=job["id"],timed_cap=job["cycles"],budget=limits,**answer))
     return records
 
 
@@ -123,7 +135,7 @@ def publish(output,plan,run):
     lines=["# Mac Studio · "+run["revision"],"",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
-           "R24 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考总样本为 Cycles 上限的四倍，至少 512。两图显示域 PSNR 须高于 40 dB。","",
+           "R25 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考总样本为 Cycles 上限的四倍，至少 512。两图显示域 PSNR 须高于 40 dB。","",
            "表中未认证的计时仅供诊断。最长命令为 Neo 可计量的物理 Metal 命令，包含源码复跑，须低于 100 ms。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
@@ -147,6 +159,18 @@ def publish(output,plan,run):
         peak=f'{row["max_command_ms"]:.6f}' if "max_command_ms" in row else "—"
         replay="、".join(f"{key} {n}" for key,n in row.get("source_verdicts",{}).items())
         lines.append("|"+"|".join([row["scene"],ref,psnr,peak,replay or "—"])+"|")
+    lines.extend(["","## 同票请求与硬限制","",
+                  "列出新票中最长的持锁时间和 Neo 已返回的最长 Metal 命令。含失败票和源码复跑，排队与旧参考缓存不计。"
+                  "未记录时显示 —。watchdog 表示为释放锁已提前中止，无分，未降采样上限。","",
+                  "|场景|双方请求上限|最长票 s|最长命令 ms|超限或提前中止的票|",
+                  "|---|---:|---:|---:|---|"])
+    for row in rows:
+        info=row["budget"]
+        def fmt(k):
+            return "—" if info.get(k) is None else f"{info[k]:.6f}"
+        issues=[v["ticket"]+" "+v["reason"]+" "+v.get("worker","") for v in info.get("violations",[])]
+        lines.append("|"+"|".join([row["scene"],str(row["timed_cap"]),fmt("held_s"),fmt("metal_ms"),
+                                   "、".join(issues) or "—"])+"|")
     lines.extend(["","逐窗 PSNR 见各帧 reference.json，原生逐像素复核见对应源码票的 pixels.json。"
                   "完全相同记 exact，在独立参考噪声内记 noise-bounded。",""])
     for key,g in doc["groups"].items():
@@ -290,7 +314,7 @@ def main():
         return
     revision=source_tree()
     if opt.action=="stamp":
-        write(ROOT/"target/r24-build.json",dict(revision=revision,metal=still_build.inspect(),
+        write(ROOT/"target/r25-build.json",dict(revision=revision,metal=still_build.inspect(),
               binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
         return
     assets=check_assets(opt.assets)

@@ -103,7 +103,10 @@ class Studio(unittest.TestCase):
             cycles_policy.configure(sc,False)
 
     def test_all_jobs_one_camera(self):
+        native_caps=dict(phone_dark=256, perfume_glass=4096, speaker_light=32,
+                         volume=1024, water=8192, film=96)
         for job in self.suite["development"]+self.suite["holdout"]:
+            self.assertEqual(job["cycles"],native_caps[job["id"]] if job["backend"]=="native" else 32)
             samples=plan.samples(job)
             plan.complete(samples,job)
             with self.assertRaises(ValueError):
@@ -328,10 +331,22 @@ class Studio(unittest.TestCase):
     def test_synthetic_unclean_reference(self):
         self.synthetic_replay("reference")
 
-    def synthetic_replay(self,case):
+    def test_water_full_requested_cap_and_replay(self):
+        self.synthetic_replay("exact",8192)
+
+    def test_perfume_full_requested_cap_and_replay(self):
+        self.synthetic_replay("exact",4096)
+
+    def test_split_film_request_and_replay(self):
+        self.synthetic_replay("exact",96)
+
+    def test_phone_request_and_replay(self):
+        self.synthetic_replay("exact",256)
+
+    def synthetic_replay(self,case,cap=1024):
         src=self.tmp/"test.nb"
         src.write_text("offline fixture")
-        job=dict(id="volume",size=[32,24],seeds=[37,85],ref=4096,cycles=1024,frames=1,backend="native",
+        job=dict(id="volume",size=[32,24],seeds=[37,85],ref=max(512,4*cap),cycles=cap,frames=1,backend="native",
                  source=src.name,volume=True,ir="test.json")
         base=self.tmp/"volume"
         base.mkdir()
@@ -346,15 +361,18 @@ class Studio(unittest.TestCase):
                                            flags={k:v for k,v in env.items() if k.startswith(("NB_","HB_")) or k=="SEED"}))
             f=.3+np.indices((24,32))[1][:,:,None]/100+np.arange(3)/10
             if tag=="native":
-                self.assertEqual(args[3:7],[32,24,1024,3])
+                self.assertEqual(args[3:7],[32,24,cap,3])
+                self.assertEqual(float(env["NB_INSTANCED_NOISE"]),.01)
+                self.assertEqual(env["NB_CAMERA_MIN_SAMPLES"],"0")
+                self.assertEqual(env["NB_UNIFORM_CAMERA"],"1")
                 self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"1")
                 if env["NB_STILL_METALLIB"]=="0":
                     f[0,0,0]+={"noise-bounded":.0001,"out-of-noise":.0022}.get(case,0)
-                f.astype("<f4").tofile(Path(args[-1])/"test_1024spp.f32")
-                receipt=dict(target=.01,cap=1024,pilot=80,minimum=64,step=16,exposure=1.,estimator="cycles_half",histogram=[0]*80+[768]+[0]*944)
+                f.astype("<f4").tofile(Path(args[-1])/f"test_{cap}spp.f32")
+                receipt=dict(target=.01,cap=cap,pilot=80,minimum=64,step=16,exposure=1.,estimator="cycles_half",histogram=[0]*80+[768]+[0]*(cap-80))
                 replay=env["NB_STILL_METALLIB"]=="0"
-                Image.fromarray((f*100).astype(np.uint8)).save(Path(args[-1])/"test_1024spp.png")
-                row=dict(first_ms=999 if replay else 11,frame=1,w=32,h=24,spp=1024,
+                Image.fromarray((f*100).astype(np.uint8)).save(Path(args[-1])/f"test_{cap}spp.png")
+                row=dict(first_ms=999 if replay else 11,frame=1,w=32,h=24,spp=cap,
                          device="metal",denoise=True,denoiser="oidn-quality-metal")
                 receipt_log=("hb: metal library 18.00 ms\nnb: source still simple cause=forced\nhb: metal library 42.00 ms\n"
                              if replay else "nb: embedded still base bytes=80 ok=true ms=1\nnb: embedded still simple bytes=78 ok=true ms=0.9\n")
@@ -364,7 +382,7 @@ class Studio(unittest.TestCase):
                 if env["SEED"]=="85":
                     self.assertFalse(replay)
                     receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
-                hot=dict(seed=int(env["SEED"]),cap=1024,ms=[502,998] if replay else [4,6])
+                hot=dict(seed=int(env["SEED"]),cap=cap,ms=[502,998] if replay else [4,6])
                 log=((still_parity.NATIVE_NORMAL+"\n"+still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
                      ('NB_METAL_COMMANDS {"count":5,"max_ms":30.1,"valid":true}\n')*3+
@@ -376,7 +394,10 @@ class Studio(unittest.TestCase):
             cfg=json.loads(args[-1])
             if cfg["task"]=="cycles":
                 first=cfg["range"][0]==233
-                delta=((-1 if first else 1)*(.001 if cfg["range"][2] else .003) if cfg["reference"] else np.indices((24,32))[0][:,:,None]%2*.002)
+                offset=cfg["range"][2]
+                if not cfg["reference"]:
+                    self.assertEqual(cfg["range"][1:],[cap,0,cap])
+                delta=((-1 if first else 1)*(.001+offset/2**25 if offset else .003) if cfg["reference"] else np.indices((24,32))[0][:,:,None]%2*.002)
                 if case=="reference" and cfg["reference"]:
                     delta*=20
                 (f+delta).astype("<f4").tofile(cfg["dest"])
@@ -400,6 +421,14 @@ class Studio(unittest.TestCase):
              patch.object(leases.Ticket,"call",fake):
             run.run_job(job,self.tmp,self.tmp,q,runid,Path("fake"))
         value=quality.result(job,self.tmp,plan.checksum(runid))
+        report=run.card(self.tmp,{"development":[job],"holdout":[]},plan.checksum(runid))[0]
+        self.assertEqual(report["timed_cap"],cap)
+        self.assertEqual(report["ratio"],value["ratio"])
+        self.assertEqual(report["budget"]["metal_ms"],value["max_command_ms"])
+        self.assertGreater(report["budget"]["held_s"],0)
+        if case=="command":
+            self.assertEqual(report["budget"]["violations"],
+                             [dict(ticket="volume-000-pair37-source",reason="Metal command >= 100 ms",ms=100.)])
         if case in ("histogram-mismatch","out-of-noise","command","reference"):
             self.assertIsNone(value["ratio"])
             self.assertIn({"command":"Metal command","reference":"PSNR"}.get(case,case),value["reason"])

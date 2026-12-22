@@ -53,7 +53,7 @@ def verify(receipt, width, height, cap, *, sampling=None):
         or receipt.get("minimum") != minimum or receipt.get("pilot") != first or receipt.get("step") != 16
         or len(counts) != cap + 1
         or any(type(n) is not int or n < 0 for n in counts)
-        or any(counts[:first]) or any(n and i % 16 not in (0, cap % 16) for i, n in enumerate(counts))
+        or any(counts[:first]) or any(n and i != cap and i % 16 for i, n in enumerate(counts))
         or sum(counts) != width * height
     ):
         raise ValueError("missing or inconsistent adaptive camera receipt")
