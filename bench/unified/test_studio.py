@@ -436,6 +436,13 @@ class Studio(unittest.TestCase):
         with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=[]),\
              patch("run.shutil.disk_usage",return_value=SimpleNamespace(free=25*run.GIB)), \
              patch.object(leases.Ticket,"call",fake):
+            if case=="reference":
+                # An unconverged pair must request more raw samples, and
+                # this fixture repeats a hash instead of rendering fresh ones.
+                with self.assertRaisesRegex(ValueError,"reference samples repeated"):
+                    run.run_job(job,self.tmp,self.tmp,q,runid,Path("fake"))
+                self.assertFalse(list((self.tmp/"tickets").glob("*-pair*")))
+                return
             run.run_job(job,self.tmp,self.tmp,q,runid,Path("fake"))
         value=quality.result(job,self.tmp,plan.checksum(runid))
         report=run.card(self.tmp,{"development":[job],"holdout":[]},plan.checksum(runid))[0]

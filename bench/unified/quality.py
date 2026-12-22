@@ -180,6 +180,54 @@ def measurement_hash(folder):
     return checksum({str(p.relative_to(folder)):digest(p) for p in sorted(folder.glob("[0-9][0-9][0-9]/*.json"))})
 
 
+def reference_evidence(job,frame,out):
+    """Replay a completed reference exactly the same way before caching and scoring."""
+    here=out/job["id"]/f"{frame:03}"
+    ref=data(here/"reference.json")
+    from plan import complete
+    parts=list(map(tuple,ref["samples"]))
+    rounds=complete(parts,job)
+    history=ref["history"]
+    check(len(history)==rounds and history[-1]["full"]==ref["psnr"]["full"] and
+          history[-1]["full"]["above_floor"] is True,"uncertified reference")
+    stem=f"{job['id']}-{frame:03}"
+    for i,step in enumerate(history):
+        stats=step["full"]
+        check(step["view"]==raw_pair.view_name(stem,i+1)
+              and stats["values"]==history[-1]["full"]["values"]
+              and stats==raw_pair.psnr_stats(stats["sse"],stats["values"]),"invalid PSNR history")
+        check(step["per_arm"]==job["ref"]//2+i*min(job["ref"]//2,1024) and
+              step["full"]["above_floor"] is (i==rounds-1),"invalid progressive stop")
+    check(len(ref["tickets"])==len(ref["samples"])+1 and len(ref["inputs"])==len(ref["samples"]),
+          "incomplete high-sample reference")
+    labels=[stem+f"-ref{i:02}" for i in range(len(ref["samples"]))]
+    tag=raw_pair.view_name(stem,rounds)
+    check(ref["tickets"]==labels+[tag] and history[-1]["view"]==tag,"wrong reference ticket set")
+    inspect_ticket(out,tag)
+    view=out/"tickets"/tag
+    check("linear.json" in data(view/"lease.json")["files"],"unbound reference witnesses")
+    evidence=data(view/"linear.json")
+    check(evidence["mean"]==ref["sha256"] and len(set(evidence["sha256"]))==2 and
+          evidence["seeds"]==list(dict.fromkeys(p[0] for p in ref["samples"])) and
+          evidence["block"]==raw_pair.BLOCK and len(evidence["sigma"])==64,"wrong witness binding")
+    check(ref["psnr"]==raw_pair.crosscheck(here,ref["boxes"]),"wrong independent reference PSNR")
+    cached=[]
+    if (here/"cache.json").exists():
+        cache=data(here/"cache.json")
+        cached=cache["ranges"]
+        check("size_bytes" not in job and cache["origin"]["revision"]==raw_cache.ORIGIN
+              and len(cached)==1 and cached==ref["samples"][:1] and cache["linear"]==cache["inputs"][0],
+              "mixed cached reference")
+    films=[raw_cache.raw_ticket(out,label,entry,ref["transport"],job["backend"]=="instance",i<len(cached))
+           for i,(label,entry) in enumerate(zip(labels,ref["samples"]))]
+    check(len(set(films))==len(labels) and sorted(films)==ref["inputs"] and
+          (not cached or cache["inputs"]==films[:len(cached)]),"wrong reference hashes")
+    if len(films)==2:
+        check(films==evidence["sha256"],"wrong independent linear samples")
+    check(digest(here/"reference.png")==ref["display"],"changed mean display")
+    return ref,evidence
+
+
 def result(job,out,identity):
     folder=out/job["id"]
     binding=data(folder/"input.json")
@@ -190,38 +238,12 @@ def result(job,out,identity):
     rows=[]
     boxes=None
     references=[]
+    totals=[]
     for frame in range(frames):
         here=folder/f"{frame:03}"
-        ref=data(here/"reference.json")
-        from plan import complete
-        complete(list(map(tuple,ref["samples"])),job)
-        check(len(ref["tickets"])==len(ref["samples"])+1 and len(ref["inputs"])==len(ref["samples"]),
-              "incomplete high-sample reference")
-        stem=f"{job['id']}-{frame:03}"
-        labels=[stem+f"-ref{i:02}" for i in range(len(ref["samples"]))]
-        check(ref["tickets"]==labels+[stem+"-view"],"wrong reference ticket set")
-        inspect_ticket(out,stem+"-view")
-        view=out/"tickets"/(stem+"-view")
-        check("linear.json" in data(view/"lease.json")["files"],"unbound reference witnesses")
-        evidence=data(view/"linear.json")
-        check(evidence["mean"]==ref["sha256"] and len(set(evidence["sha256"]))==2 and
-              evidence["seeds"]==list(dict.fromkeys(p[0] for p in ref["samples"])) and
-              evidence["block"]==raw_pair.BLOCK and len(evidence["sigma"])==64,"wrong witness binding")
-        check(ref["psnr"]==raw_pair.crosscheck(here,ref["boxes"]),"wrong independent reference PSNR")
+        ref,evidence=reference_evidence(job,frame,out)
+        totals.append(sum(x[3] for x in ref["samples"]))
         references.append(ref["psnr"]["full"])
-        cached=[]
-        if (here/"cache.json").exists():
-            cache=data(here/"cache.json")
-            cached=cache["ranges"]
-            check("size_bytes" not in job and cache["origin"]["revision"]==raw_cache.ORIGIN
-                  and len(cached)==1 and cached==ref["samples"][:1] and cache["linear"]==evidence["sha256"][0],
-                  "mixed cached reference")
-        films=[raw_cache.raw_ticket(out,label,entry,ref["transport"],job["backend"]=="instance",i<len(cached))
-               for i,(label,entry) in enumerate(zip(labels,ref["samples"]))]
-        check(len(set(films))==len(labels) and sorted(films)==ref["inputs"] and
-              (not cached or cache["inputs"]==films[:len(cached)]),"wrong reference hashes")
-        if len(films)==2:
-            check(films==evidence["sha256"],"wrong independent linear samples")
         if boxes is None:
             boxes=ref["boxes"]
         check(boxes and boxes==ref["boxes"],"changed preregistered crops")
@@ -248,7 +270,7 @@ def result(job,out,identity):
                 linear=sum(r["linear"] for r in rows),
                 boxes=sum(len(r["crops"]) for r in rows),
                 joint=sum(c["passed"] for r in rows for c in r["crops"]))
-    outrow.update(ref_spp=job["ref"],ref_min_db=min((x["db"] for x in references if x["db"] is not None),default=None),
+    outrow.update(ref_spp=min(totals),ref_spp_max=max(totals),ref_spp_frames=totals,ref_min_db=min((x["db"] for x in references if x["db"] is not None),default=None),
                   ref_failed=sum(not x["above_floor"] for x in references),max_command_ms=max(r["max_command_ms"] for r in rows))
     if job["backend"]=="native":
         verdicts=[r["source_verdict"] for r in rows]

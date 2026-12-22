@@ -150,8 +150,12 @@ class Frame:
                        dict(task="display",images=images,view=self.view,size=[self.w,self.h],frames=self.job["frames"]))
         check(result["view"]==self.view and result["count"]==len(files),"incomplete display conversion")
 
-    def reference(self, registered=None, studio=None):
-        raw_pair.acquire(self,registered,studio)
+    def reference(self, registered=None, studio=None, cache=None):
+        if cache is None:
+            raw_pair.acquire(self,registered,studio)
+        else:
+            from reference_cache import Entry
+            Entry(cache,self,studio).load(self,registered,materialize=True)
         if self.instance:
             self.capture()
 

@@ -14,6 +14,7 @@ HUGE = HERE.parent / "huge"
 sys.path.insert(0, str(INTEGRATED))
 import detail_gate
 from release_policy import camera_plan, require_fresh_guides
+from cycles_policy import ref_seed, STRIDE
 
 VERSION = "02f0899d78e3"
 FRESH = {"NB_STILL_EXACT_GUIDES": "0", "HB_STILL_EXACT_GUIDES": "0"}
@@ -94,9 +95,24 @@ def samples(job):
             for seed in (first, 9941) for i in range(0, n, chunk)]
 
 
+def extension(job, round_index):
+    """One independent block per arm after completing the four-times floor."""
+    check(round_index>0, "initial round required")
+    k=min(1024,job["ref"]//2)
+    return [(ref_seed(s,round_index),k,0,k) for s in (job.get("reference_seed",233),9941)]
+
+
+def progression(job, rounds):
+    check(type(rounds) is int and 1<=rounds<=1+2**31//STRIDE,"invalid progression length")
+    return samples(job)+[x for i in range(1,rounds) for x in extension(job,i)]
+
+
 def complete(parts, job):
-    check(parts == samples(job) and sum(p[3] for p in parts) == job["ref"], "missing or duplicate sample ranges")
+    extra=len(parts)-len(samples(job))
+    check(extra>=0 and extra%2==0 and parts==progression(job,1+extra//2),
+          "missing, unbalanced or duplicate sample ranges")
     check(not {p[0] for p in parts} & set(job["seeds"]), "reference overlap")
+    return 1+extra//2
 
 
 def reference_boxes(rgb):

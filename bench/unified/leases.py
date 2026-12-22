@@ -111,6 +111,11 @@ def budget(output,scene):
     commands=[]
     issues=[]
     for path in sorted((output/"tickets").glob(scene+"-[0-9][0-9][0-9]-*/lease.json")):
+        # Reference receipts copied from the durable cache belong to a
+        # previous job. Do not attribute their held time to the timed run.
+        suffix=path.parent.name[len(scene)+1:]
+        if suffix[4:].startswith(("ref","view")) and (output/scene/suffix[:3]/"v2.json").is_file():
+            continue
         rec=data(path)
         if "limit_s" not in rec:
             continue

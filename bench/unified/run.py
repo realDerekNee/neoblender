@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Studio-only R25 runner. plan, verify and summary never render."""
+"""Studio-only R26 runner. plan, verify and summary never render."""
 import argparse
 import fcntl
 import hashlib
@@ -20,6 +20,8 @@ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, check, checksum,
 import audit
 import still_build
 import cycles_policy
+import references
+import reference_cache
 from engine import Frame
 from leases import LOCK, Queue, StopDevice, budget
 from quality import measure, result, measurement_hash
@@ -56,7 +58,7 @@ def check_assets(assets):
 
 def build_info():
     bins={key:digest(ROOT/"target/release"/key) for key in PAYLOAD}
-    check(data(ROOT/"target/r25-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
+    check(data(ROOT/"target/r26-build.json")==dict(binary=bins,revision=source_tree(),metal=still_build.inspect()),
           "different build, toolchain or Apple Silicon host")
     return bins
 
@@ -103,7 +105,7 @@ def card(output,plan,identity):
                         answer["reason"]=limits["violations"][0]["reason"]
                 if answer["quality"]:
                     check(limits["metal_ms"]==answer["max_command_ms"] and limits["held_s"] is not None,
-                          "incomplete R25 budget records")
+                          "incomplete R26 budget records")
             except (OSError,KeyError,TypeError,ValueError) as e:
                 limits={}
                 answer.update(quality=False,ratio=None,reason="invalid budget evidence "+str(e))
@@ -135,7 +137,7 @@ def publish(output,plan,run):
     lines=["# Mac Studio · "+run["revision"],"",
            "Metal 物理检查"+("通过" if physical else "未通过或缺测")+"。","",
            "旧版固定样本原色方便与前几轮直接比较。改用双方降噪后成片，避免把滤波差异当成噪声或锐度优势，并计入 Cycles 正常自适应的节时。","",
-           "R25 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考总样本为 Cycles 上限的四倍，至少 512。两图显示域 PSNR 须高于 40 dB。","",
+           "R26 保持默认自适应及 Accurate 双辅助图降噪计时。两路原色参考合计从上限四倍、至少 512 样本起步，独立累加至整图显示域 PSNR 严格高于 40 dB。","",
            "表中未认证的计时仅供诊断。最长命令为 Neo 可计量的物理 Metal 命令，包含源码复跑，须低于 100 ms。","",
            "Blender 5.3.0 "+VERSION+" · 时间单位为毫秒。热帧按种子取中位数，动画为完整逐帧渲染时间之和，不含编码。","","|场景|Cycles 首帧|Neo 首帧|Cycles 热帧|Neo 热帧|线性通过|细节框通过|同质倍数|状态|",
            "|---|---:|---:|---:|---:|---:|---:|---:|---|"]
@@ -155,6 +157,8 @@ def publish(output,plan,run):
     for row in rows:
         db=row.get("ref_min_db")
         ref=str(row["ref_spp"]//2) if "ref_spp" in row else "—"
+        if row.get("ref_spp_max")!=row.get("ref_spp"):
+            ref+="–"+str(row["ref_spp_max"]//2)
         psnr=("∞" if db is None else f"{db:.3f}") if "ref_min_db" in row else "—"
         peak=f'{row["max_command_ms"]:.6f}' if "max_command_ms" in row else "—"
         replay="、".join(f"{key} {n}" for key,n in row.get("source_verdicts",{}).items())
@@ -198,7 +202,8 @@ def run_job(job,assets,output,queue,run,exe):
         out.mkdir()
         with tempfile.TemporaryDirectory(dir=output/".scratch") as tmp:
             ctx=Frame(job,f,out,Path(tmp),queue,exe,assets)
-            ctx.reference(boxes,run.get("studio"))
+            cache=run.get("reference_cache") if "size_bytes" not in job else None
+            ctx.reference(boxes,run.get("studio"),Path(cache) if cache else None)
             boxes=ctx.boxes
             for seed in job["seeds"]:
                 previous[seed]=measure(ctx,seed,previous.get(seed))
@@ -234,7 +239,7 @@ def execute(options,plan,revision,assets,binaries):
     os.environ["NB_INSTANCED_DETAIL"]="0"
     machine=studio_info(options.blender)
     binding=dict(disk_gib=dict(start=options.start_free_gib,ticket=options.ticket_free_gib),
-                 revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
+                 reference_cache=str(options.reference_cache),revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
                  studio=machine,flags=FRESH,cycles_protocol=cycles_policy.POLICY,camera=dict(
                      policy="cycles_half_v1", cap="timed", step=16))
     if (out/"run.json").exists():
@@ -248,6 +253,8 @@ def execute(options,plan,revision,assets,binaries):
         write(out/"run.json",run)
     check(not (out/"STOP.json").exists(),"device stop recorded, inspect tickets")
     jobs,assets_dir=select_stage(options,plan,run)
+    if options.action=="suite":
+        references.require_entries(options,plan,machine)
     queue=Queue(out,minimum=options.ticket_free_gib*GIB)
     queue.check_space()
     (out/".scratch").mkdir(exist_ok=True)
@@ -280,7 +287,7 @@ def execute(options,plan,revision,assets,binaries):
 
 def arguments(argv=None):
     parser=argparse.ArgumentParser()
-    parser.add_argument("action",choices=["plan","verify","suite","holdout","summary","stamp"])
+    parser.add_argument("action",choices=["plan","verify","suite","holdout","summary","stamp","references"])
     parser.add_argument("--assets",type=Path,default=ROOT/"inputs")
     parser.add_argument("--output",type=Path,default=ROOT/"results")
     parser.add_argument("--blender",type=Path,default=EXE)
@@ -288,7 +295,14 @@ def arguments(argv=None):
     parser.add_argument("--holdouts",type=Path)
     parser.add_argument("--start-free-gib", type=int, default=20, help="initial free space in GiB (20)")
     parser.add_argument("--ticket-free-gib", type=int, default=10, help="per-ticket free space in GiB (10)")
+    parser.add_argument("--reference-cache",type=Path,default=reference_cache.DEFAULT)
+    parser.add_argument("--only",nargs="+",help="optional development IDs for reference generation")
+    parser.add_argument("--max-rounds",type=int,help="explicit pause after this many balanced rounds, no score on pause")
     opt=parser.parse_args(argv)
+    if (opt.only or opt.max_rounds is not None) and opt.action!="references":
+        parser.error("--only and --max-rounds apply to references only")
+    if opt.max_rounds is not None and opt.max_rounds<1:
+        parser.error("--max-rounds must be positive")
     if not (1 <= opt.ticket_free_gib <= opt.start_free_gib):
         parser.error("require 1 <= --ticket-free-gib <= --start-free-gib")
     return opt
@@ -296,14 +310,14 @@ def arguments(argv=None):
 
 def main():
     opt=arguments()
-    for key in ("assets","output","blender","holdouts"):
+    for key in ("assets","output","blender","holdouts","reference_cache"):
         if getattr(opt,key) is not None:
             setattr(opt,key,getattr(opt,key).resolve())
     plan=sequence()
     if opt.action=="plan":
         for k,rows in plan.items():
             for j in rows:
-                print(k,j["id"],j["frames"],len(j["seeds"]),len(samples(j)), "cap", j["cycles"], "raw 2 x", j["ref"]//2)
+                print(k,j["id"],j["frames"],len(j["seeds"]),len(samples(j)), "cap", j["cycles"], "raw floor 2 x", j["ref"]//2)
         return
     if opt.action=="summary":
         os.environ["NB_INSTANCED_DETAIL"]="0"
@@ -314,10 +328,12 @@ def main():
         return
     revision=source_tree()
     if opt.action=="stamp":
-        write(ROOT/"target/r25-build.json",dict(revision=revision,metal=still_build.inspect(),
+        write(ROOT/"target/r26-build.json",dict(revision=revision,metal=still_build.inspect(),
               binary={k:digest(ROOT/"target/release"/k) for k in PAYLOAD}))
         return
     assets=check_assets(opt.assets)
+    if opt.action=="references":
+        return references.generate(opt,plan,revision,studio_info(opt.blender))
     binaries=build_info()
     if opt.action=="verify":
         print("Verified sources, 14 development inputs and binaries",revision)

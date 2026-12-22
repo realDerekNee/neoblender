@@ -87,8 +87,11 @@ def native(job, sc):
     is_ref = job["reference"]
     seed,n,offset,count = job["range"]
     c.samples,c.seed,c.use_animated_seed,c.time_limit = n,seed,False,0
+    floor=max(256,2*job["cycles"])
+    expected=min(1024,floor) if seed>=cycles_policy.STRIDE else floor
     require(job["cycles_protocol"] == cycles_policy.POLICY and
-            (n,job["runs"])==((max(256,2*job["cycles"]),1) if is_ref else (job["cycles"],3))
+            (not is_ref or seed % cycles_policy.STRIDE in (117,233,587,9941)) and
+            (n,job["runs"])==((expected,1) if is_ref else (job["cycles"],3))
             and offset>=0 and 0<count and offset+count<=n and (is_ref or count==n),
             "partial or invalid Cycles job")
     sampling = cycles_policy.configure(sc, is_ref, (offset,count) if count!=n else None)

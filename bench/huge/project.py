@@ -431,7 +431,7 @@ def render():
         spp, seed, count = map(int, spec.split(":"))
         times = []
         if paired and ((spp, count) != ((256, 1) if job["reference"] else (job.get("timing_samples", 32), 3))
-                       or (seed in (233, 9941)) != job["reference"]):
+                       or (seed % cycles_policy.STRIDE in (233, 9941)) != job["reference"]):
             raise ValueError("invalid reference or timed sweep")
         if not (job.get("skeletal") or job.get("keep_settings")) or (
             c.samples,

@@ -1,10 +1,10 @@
-# NeoBlender R25 · Mac Studio 回归
+# NeoBlender R26 · Mac Studio 渐进参考
 
-**仅交接，等待 DK 安排。不得与 R24 A 并行，不要沿用旧目录。** 获准后在 Studio 上重新编译。R25 使用独立的计时协议、回执和构建戳，R22 至 R24 的时间和分数都不能混入。
+**此包先用于生成参考。等 DK 安排，顺序为 R25、吞吐线补测、参考生成。** 生成参考不需要构建 Neo，不启动跑分，不读取留出。后续正式回归须另行获准。与 R25 相比，本包只改测量器，采样、降噪、上限与计时种子沿用 R25，尚未收两条开发线的新实现。
 
-R25 接入 denoise-parity 四笔。实例主成片直接交付 Accurate OIDN，去掉旧的噪声原图回混。两条 Metal 相机读取当次 Cycles 的样本上限、RNA 默认阈值、自动最少样本与胶片曝光。旧目标 0.17 和 48–144 预算不再用于统一入口。保留工程视图层的原始覆盖规则。相机请求、实际直方图和源码回放任一不符，均不能据此出分。
+各场景的参考从下表的每路样本数起步。每帧两路分别累加，互比整图 PSNR 严格高于 40 dB 才能发布。开发集共 13 张静帧和 181 个短片帧。
 
-|同票计时|两端上限|每颗参考样本|
+|同票计时|两端上限|每路起始样本|
 |---|---:|---:|
 |实例工程和原生音箱|32|256|
 |手机|256|512|
@@ -21,38 +21,62 @@ R25 接入 denoise-parity 四笔。实例主成片直接交付 Accurate OIDN，�
 
 ## 文件和环境
 
-- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R25-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R25-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
+- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R26-References.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R26-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
 - 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留 60 GiB 磁盘空间。首次采集至少 20 GiB，逐帧、取票前和获锁后至少 10 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
 - 使用现有 `/Users/derek/Documents/.gpu-queue` 和 `/Users/derek/Documents/.gpu-bench.lock`。不手工删锁、清票或停止桌面应用。采集器自己排队，不要再用外层锁包一遍。`plan`、`verify`、`summary` 均不渲染。`verify` 用主机查询命令读取构建标识，无需创建 Metal 设备。
 - 正式计时只允许在 Studio 上运行。源码包没有预设一台机器的编译产物。所有原生工程由包内脚本编译，实例输入重新导出各可见层，保留 Depth 和发光采样信息。
 
-## 解压、编译、校验
+## 解压与离线校验
 
-获准后在 Studio 的终端用一个新目录。以下命令校验、解压和编译，运行离线测试，不启动 Blender。
+获准后在 Studio 的终端用一个新目录。以下命令校验包、解压并运行测量器离线测试，不启动 Blender。
 
 ```sh
 set -eu
 DROP=/Users/derek/Documents/.neoblender-context
 cd "$DROP"
-shasum -a 256 -c R25-SHA256SUMS
-LAB=$(mktemp -d "$DROP/.R25.XXXXXXXX")
-unzip -q R25-Studio.zip -d "$LAB"
+shasum -a 256 -c R26-SHA256SUMS
+LAB=$(mktemp -d "$DROP/.R26.XXXXXXXX")
+unzip -q R26-References.zip -d "$LAB"
 cd "$LAB"/NeoBlender-*
 unzip -q "$DROP/R22-inputs.zip"
 python3.12 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install numpy Pillow scipy
-sh bench/unified/build.sh
-python3 -B bench/unified/run.py verify
+python3 -B -m unittest discover -s bench/unified
 python3 -B bench/unified/run.py plan
 pwd
 ```
 
-在已配好依赖的环境中可跳过虚拟环境和安装步骤。Mac mini 复核使用 Python 3.12.11、NumPy 2.5.5、Pillow 13.0.0、SciPy 1.18.1、Rust 1.96.0。首次构建会编译两套接口和物理探针，执行主机测试和 CPU 物理检查。`target/r25-build.json` 绑定源码、产物、构建机、芯片、系统、SDK 及编译器。构建时在本机生成 base、packed、simple 三套库，缺任一项即停止。运行机或工具链发生变化时须本机重建，`inputs` 下每个文件由 `bench/unified/assets.json` 校验。
+在已配好依赖的环境中可跳过虚拟环境和安装步骤。Mac mini 复核使用 Python 3.12.11、NumPy 2.5.5、Pillow 13.0.0、SciPy 1.18.1、Rust 1.96.0。素材包的每个输入文件都会在生成前再次校验。
 
-## 启动
+## 单独生成参考
 
-**等待 DK 明确安排后才可运行 A**。B 仅用于已明确冻结的同一提交。不能把 A 的结果转成 B。
+确认 R25 和吞吐线补测已结束，等 DK 明确安排再执行。先生成 Lone Monk 的独立缓存，再按默认顺序完成开发集。第二次调用会复核并跳过已经完成的项。命令需在上述解压目录及虚拟环境内运行。
+
+```sh
+set -eu
+python3 -B bench/unified/run.py references --only lone-monk
+python3 -B bench/unified/run.py references
+```
+
+- 默认持久目录为 `/Users/derek/Documents/.neoblender-context/cycles-references-v2`。另选磁盘时，给 `references` 和后面的 `suite` 传相同的 `--reference-cache 绝对路径`。取票前检查缓存所在卷。默认要求启动时有 20 GiB、每票有 10 GiB 空闲，另给缓存和临时文件预留余量。需要调整时直接传 `--start-free-gib` 和 `--ticket-free-gib`，无需改包。
+- 可用 `--only film` 单独处理短片。`--max-rounds N` 给每帧设置累计轮数暂停点，首轮含全部初始块。未达标的项保留已完成的块，退出码非零。省略或提高限制即可续跑。短片遇到失败帧即暂停该片，后面的帧留给下次执行。不会自动重试故障票。
+- 查看 `generation-*.json` 中逐帧的 `key`、`hit`、`ready`、`per_arm`、`db` 和 `rounds`。整套完成时应有 194 项通过。若遇到 `STOP.json`，先核对设备与对应票据，再交由 DK 安排。不要修改锁。相同目录只允许一个生成进程。
+
+## 正式回归前的本机构建
+
+仅生成参考时到此为止。DK 另行批准回归并确定源码包后，在要计时的同一台 Studio 上执行以下命令。
+
+```sh
+sh bench/unified/build.sh
+python3 -B bench/unified/run.py verify
+```
+
+首次构建会编译两套接口和物理探针，执行主机测试和 CPU 物理检查。`target/r26-build.json` 绑定源码、产物、构建机、芯片、系统、SDK 及编译器。构建时在本机生成 base、packed、simple 三套库，缺任一项即停止。运行机或工具链发生变化时须本机重建，`inputs` 下每个文件由 `bench/unified/assets.json` 校验。
+
+## 启动正式回归
+
+**等待 DK 明确安排后才可运行 A**。首张正式票前检查开发集所有参考条目是否齐备，逐帧加载时核验哈希与票据。缺失时回到 `references`。B 仅用于已明确冻结的同一提交。不能把 A 的结果转成 B。
 
 **A　开发验证**
 
@@ -67,7 +91,7 @@ python3 -B bench/unified/run.py summary --output "$PWD/results-dev"
 
 **B　冻结验收**
 
-先在外部批准并记录冻结的完整 40 位提交号，设置环境变量 `R25_FREEZE`。从第一张票就要声明，程序拒绝与 `KIT.json` 不符的版本。先让十四个调优场景逐项完成或留下实际失败票，再用同一目录和冻结号进入留出阶段。四个留出工程需在获准冻结后按原始目录备齐。`HOLDOUT_ROOT` 指向包含下列子目录的目录，包里没有这些工程的副本。
+先在外部批准并记录冻结的完整 40 位提交号，设置环境变量 `R26_FREEZE`。从第一张票就要声明，程序拒绝与 `KIT.json` 不符的版本。先让十四个调优场景逐项完成或留下实际失败票，再用同一目录和冻结号进入留出阶段。四个留出工程需在获准冻结后按原始目录备齐。`HOLDOUT_ROOT` 指向包含下列子目录的目录，包里没有这些工程的副本。
 
 |顺序|工程|相对路径|字节|
 |---:|---|---|---:|
@@ -77,11 +101,11 @@ python3 -B bench/unified/run.py summary --output "$PWD/results-dev"
 |4|Overgrown|`overgrown/blender-5.3-splash.blend`|336974572|
 
 ```sh
-test -n "$R25_FREEZE"
+test -n "$R26_FREEZE"
 OUT="$PWD/results-frozen"
-python3 -B bench/unified/run.py suite --freeze "$R25_FREEZE" --output "$OUT"
+python3 -B bench/unified/run.py suite --freeze "$R26_FREEZE" --output "$OUT"
 test -d "$HOLDOUT_ROOT"
-python3 -B bench/unified/run.py holdout --freeze "$R25_FREEZE" --output "$OUT" --holdouts "$HOLDOUT_ROOT"
+python3 -B bench/unified/run.py holdout --freeze "$R26_FREEZE" --output "$OUT" --holdouts "$HOLDOUT_ROOT"
 python3 -B bench/unified/run.py summary --output "$OUT"
 ```
 
@@ -108,20 +132,12 @@ python3 -B bench/unified/run.py summary --output "$OUT"
 
 ## 原色参考和缓存
 
-参考总数取 `max(512, 4 × Cycles 样本上限)`，两颗独立种子各占一半，关闭降噪和自适应。每颗种子按有效样本数在浮点线性 RGB 中加权，整颗完成后两图等权平均。两端使用同一张均值图。首颗种子通常为 233，水为 117，六秒片为 587。第二颗统一为 9941，与计时种子不重叠。
-
-|原始参考|每颗样本|合计|原色票数|
-|---|---:|---:|---:|
-|水和焦散|16,384|32,768|32|
-|香水|8,192|16,384|16|
-|体积|2,048|4,096|4|
-|手机|512|1,024|2|
-|实例工程、音箱、六秒片每帧|256|512|2|
-
-- 原生长参考按每票最多 1024 样本切段，固定整颗种子的 `samples`，用 `sample_offset` 和 `sample_subset_length` 遍历不重叠的连续区间，段间释放队列。计时帧严禁切段。每张票核对种子、区间、启用的 Metal 设备、原工程控制、完整性和输出摘要。
-- 在采集配对前，Blender 先按原工程相同的视图变换分别显影两张原色及其线性均值。`reference.json` 的 `psnr` 记录两张独立参考相互的整图和分框显示域 PSNR。取 RGB8 峰值 255，以各通道平方差之和除以通道值总数为 MSE。沿用 R11 独立参考整图严格高于 40 dB 的要求。分框结果单列，尤其复查水景 ref-4。两张不同的原色在量化后完全相同时 SSE 为 0，dB 记为 null，表中显示 ∞。参考不足仍保留配对诊断，不给倍数。
-- 只读 `/Users/derek/Documents/.neoblender-context/cycles-references-v1`，核验输入、脚本、Blender、OIDN、种子、区间和原色摘要。六秒片可复用每帧原色 587，补采 9941。八个实例工程保留原来的两颗 256 样本配置。旧缓存仅存合并均值，无法证明两图一致性，故重新采集两颗。留出不读取缓存。
-- 用 `bench/unified/run.py` 直接启动。原始大缓冲随各帧私有临时目录回收。保留每颗原色显影、均值显影、逐票证据和逐框分数。
+1. 关闭参考的自适应与降噪。首轮总数为 `max(512, 4 × Cycles 上限)`，两路各半。首路起始种子 233，水为 117，短片为 587，另一路为 9941。原生长序列固定各路总样本数，按不重叠的样本区间分块。每块单独排一张 FIFO 票，最多 1024 样本，达到 570 秒即作废，工作进程提前 6 秒触发看门狗。每对完整后另排一次显影。计时不拆分。
+2. 两路按有效样本数在线性 RGB 中分别做双精度加权累加，等样本时用原工程视图变换同时显影 A、B 和两路均值。用全分辨率 RGB8 的 SSE 判定 `10000 × SSE < 255² × 通道值数量`。未通过则两路各追加一块，块大小取起始每路样本数和 1024 的较小值。第 i 次追加的种子为起始种子加 `104729 × i`，从 1 开始。这样保留视图层样本覆盖的同时，追加块能得到新的采样。两路种子互斥并避开计时种子。
+3. `reference.json` 的 `history` 记录各轮样本数、显影票和整图 PSNR。`psnr` 同时保留最终各框结果。独立线性图相同则拒收。两张不同的线性图显影后相同时 SSE 为 0，dB 记 null，表示正无穷。静帧逐景过门，短片逐帧过门，不用全片平均代替。
+4. Lone Monk 等工程关闭降噪后，原图通道 `Noisy Image` 不可用。仅在原色参考的内存节点树中，把它的有效消费者接到同场景同层未降噪的 `Image`。计时保留 `Noisy Image`，逐次核对消费者、相机、帧、曝光及工程控制。Spring 等合成场景按种子隔离 `post-<seed>` 目录。
+5. `场景/Blender构建/帧/键` 下的 `pending.json` 和滚动累加文件用于块级断点续跑。通过后保留无损压缩双路 `pair.npz`、三张显影、逐票证据和 `manifest.json`。键绑定工程与依赖文件、场景配置、帧、Blender、机器、原色生产程序与设置，排除 Neo 提交号、计时结果和临时目录。跨轮复用前重验输入、原色范围、票据、线性见证、图像和收敛记录。命中后不重新取参考票。不复用旧分数、冷帧或热帧。
+6. 仅读取 v1 缓存中通过校验的短片单路 587 原色作为首块。旧版实例均值无法拆分，不能复用。四个冻结留出不参加生成，获准后在冻结回归里单独采集。
 
 ## 原生复核与提交时长
 

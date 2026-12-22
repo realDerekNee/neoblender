@@ -1,7 +1,10 @@
-"""R25 paired Cycles contract. Pure Python so Blender and the offline verifier use the same checks."""
+"""R26 paired Cycles contract. Pure Python so Blender and the offline verifier use the same checks."""
 from math import isclose, isfinite
 
-POLICY = "r25-cycles-half-oidn-accurate-ref4-v1"
+POLICY = "r26-cycles-half-oidn-accurate-progressive-v2"
+# Bump only for raw-film semantics. The Neo release tag and timed
+# comparison protocol must not expire otherwise identical references.
+RAW_POLICY = "cycles-raw-f32-full-film-noisy-image-v2"
 DEFAULT_THRESHOLD = 0.01  # 5.3.0 02f0899d78e3. Also checked against RNA at run time.
 DENOISING = dict(denoiser="OPENIMAGEDENOISE", denoising_quality="HIGH",
                  denoising_input_passes="RGB_ALBEDO_NORMAL",
@@ -11,6 +14,17 @@ DENOISING = dict(denoiser="OPENIMAGEDENOISE", denoising_quality="HIGH",
 def check(ok, reason):
     if not ok:
         raise ValueError(reason)
+
+
+# The low substream IDs include the two independent R24 roots. A distinct
+# deterministic seed per extra block also advances layers with sample overrides.
+STRIDE = 104729
+
+
+def ref_seed(root, round_index):
+    value = root + round_index * STRIDE
+    check(0 <= round_index and 0 < root < STRIDE and value < 2**31, "reference seed exhausted")
+    return value
 
 
 def full_region(r):
@@ -25,11 +39,11 @@ def assert_threshold(value):
 
 
 def validate(doc, reference):
-    check(type(reference) is bool and doc.get("protocol") == POLICY, "missing R25 Cycles receipt")
+    check(type(reference) is bool and doc.get("protocol") == (RAW_POLICY if reference else POLICY), "missing R26 Cycles receipt")
     check(doc.get("reference") is reference and doc.get("use_denoising") is (not reference)
           and doc.get("use_adaptive_sampling") is (not reference) and type(doc.get("use_sample_subset")) is bool
           and (reference or not doc["use_sample_subset"]),
-          "R25 requires raw references and adaptive denoised timings")
+          "R26 requires raw references and adaptive denoised timings")
     if reference:
         check(doc.get("layers") == [] and doc.get("adaptive_threshold") is None,
               "unexpected reference processing")
@@ -74,7 +88,7 @@ def configure(sc, reference, subset=None):
 
 def receipt(sc, reference):
     c = sc.cycles
-    doc = dict(protocol=POLICY,reference=reference,use_denoising=c.use_denoising,
+    doc = dict(protocol=RAW_POLICY if reference else POLICY,reference=reference,use_denoising=c.use_denoising,
                use_adaptive_sampling=c.use_adaptive_sampling,use_sample_subset=c.use_sample_subset,
                adaptive_threshold=None,layers=[])
     if not reference:

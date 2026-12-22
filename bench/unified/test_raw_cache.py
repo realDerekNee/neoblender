@@ -116,7 +116,7 @@ class RawCache(unittest.TestCase):
                 self.assertTrue(opts["reference"])
                 np.full(ctx.shape,.375,dtype="<f4").tofile(opts["dest"])
                 return dict(transport=ctx.identity,denoised=False,adaptive=False,threshold=None,
-                            sampling=dict(protocol=raw_cache.cycles_policy.POLICY,
+                            sampling=dict(protocol=raw_cache.cycles_policy.RAW_POLICY,
                             use_denoising=False,use_adaptive_sampling=False,use_sample_subset=False,
                             reference=True,adaptive_threshold=None,layers=[]),
                             sample_range=list(opts["range"]),rgb_sha256=plan.digest(opts["dest"]),ms=[2])
