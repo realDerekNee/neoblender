@@ -1041,6 +1041,28 @@ class MaskSwap:
             m.node_tree.nodes.remove(em)
 
 
+class IdSwap:
+    """Each material emits its number (1, 2, ...), so one bake tells which material every texel belongs to."""
+
+    def __init__(self, mats_):
+        mats_ = list(dict.fromkeys(mats_))
+        self.saved, self.names = [], [m.name for m in mats_]
+        for i, m in enumerate(mats_):
+            r = out_surface(m)
+            if not r:
+                continue
+            out, _ = r
+            nt = m.node_tree
+            em = nt.nodes.new("ShaderNodeEmission")
+            em.inputs["Color"].default_value = (1, 1, 1, 1)
+            em.inputs["Strength"].default_value = float(i + 1)
+            old = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
+            nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+            self.saved.append((m, out, old, em))
+
+    restore = MaskSwap.restore
+
+
 def bake_lightmap(proxy, tag, with_color):
     """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
     # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
@@ -1106,6 +1128,19 @@ def bake_maps(proxy, proxy_mats, with_mask):
         img = new_image("nb_emission", True)
         bake("EMIT", img, [proxy], MAT_SAMPLES)
         maps["emission"] = pixels(img)
+        if (maps["emission"][..., :3] > 0).any():
+            sw = IdSwap(proxy_mats)
+            img = new_image("nb_ids", True)
+            # The scene's own clamp would cut the numbers (Classroom clamps direct light at 5.5).
+            clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
+            sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
+            try:
+                bake("EMIT", img, [proxy], 1)
+            finally:
+                sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
+                sw.restore()
+            maps["ids"] = pixels(img)[..., 0].copy()
+            maps["id_names"] = sw.names
         if with_mask:
             sw = MaskSwap(proxy_mats, sss_mats)
             img = new_image("nb_sss", True)
@@ -1304,8 +1339,20 @@ def baked_page_materials(k, maps, objs):
     # dim ones usable).
     emax = float(emi.max()) if (emi > 0).any() else 0.0
     has_emission = emax > 1e-4
+    # The materials with a lit texel in the map as it is written (8-bit sRGB). Only they get it: a material that
+    # reads the shared map counts as a light as a whole, and the path tracer then samples every triangle of the
+    # scene for light (Monster Under the Bed: 499,983 triangles, of which 9,324 are on materials that emit).
+    # WebP also leaves a faint glow around the lit texels, which the others would pick up.
+    emits = set()
     if has_emission:
         save_png(np.clip(emi / emax, 0, 1), os.path.join(OUT, f_emi), srgb_encode=True)
+        lit = maps["ids"][emi.max(axis=2) / emax > 0.5 / 255 / 12.92]
+        lit = np.unique(lit[lit > 0])
+        ids = np.rint(lit).astype(int)
+        emits = {maps["id_names"][i - 1] for i in ids if i <= len(maps["id_names"])}
+        if not emits or np.abs(lit - ids).max() > 1e-3 or ids.max() > len(maps["id_names"]):
+            note(f"page {k}: can't tell which materials emit, all of them get the emission map")
+            emits = set(maps["id_names"])
     has_alpha = bool(alpha_mats)
 
     def load(name, colorspace):
@@ -1359,7 +1406,7 @@ def baked_page_materials(k, maps, objs):
         nmap.uv_map = "nb_atlas"
         nt.links.new(tn.outputs["Color"], nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
-        if i_emi is not None:
+        if name in emits:
             te = tex(i_emi)
             nt.links.new(te.outputs["Color"], bsdf.inputs["Emission Color"])
             bsdf.inputs["Emission Strength"].default_value = emax
@@ -1369,6 +1416,9 @@ def baked_page_materials(k, maps, objs):
                 if kk in p.inputs and kk in bsdf.inputs and not p.inputs[kk].links:
                     bsdf.inputs[kk].default_value = p.inputs[kk].default_value
         replaced[name] = nm
+    if has_emission:
+        note(f"page {k}: {len(emits & set(names))} of {len(names)} baked materials emit: "
+             + ", ".join(sorted(emits & set(names))[:12]))
     for o in objs:
         if o not in bake_set:
             continue
