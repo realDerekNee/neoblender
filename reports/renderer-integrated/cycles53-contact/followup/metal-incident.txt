@@ -1,0 +1,2 @@
+2026-12-22 12:44:56.091 E  instanced[31741:32c7a6a] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+2026-12-22 12:44:56.091 E  WindowServer[671:32c6dd0] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)

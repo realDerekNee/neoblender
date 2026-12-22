@@ -1,0 +1,12 @@
+2026-12-22 11:53:24  take   nb-cycles53-contact    pid 89094  等了 28m33s    ../.nb-venv/bin/python3 -B .study/second/speaker.py speakerH speaker_light
+2026-12-22 11:55:34  free   nb-cycles53-contact    pid 89094  拿了 2m10s     ../.nb-venv/bin/python3 -B .study/second/speaker.py speakerH speaker_light
+2026-12-22 12:08:35  take   nb-cycles53-contact    pid 5632   等了 12m58s    ../.nb-venv/bin/python3 -B .study/second/device_tests.py qa1 rust
+2026-12-22 12:09:31  free   nb-cycles53-contact    pid 5632   拿了 56s       ../.nb-venv/bin/python3 -B .study/second/device_tests.py qa1 rust
+2026-12-22 12:16:48  take   nb-cycles53-contact    pid 13474  等了 7m07s     ../.nb-venv/bin/python3 -B .study/second/monster.py monster1 monster
+2026-12-22 12:16:57  free   nb-cycles53-contact    pid 13474  拿了 9s        ../.nb-venv/bin/python3 -B .study/second/monster.py monster1 monster
+2026-12-22 12:32:20  take   nb-cycles53-contact    pid 16746  等了 15m19s    ../.nb-venv/bin/python3 -B .study/second/device_tests.py qa2 rust qa1
+2026-12-22 12:32:54  free   nb-cycles53-contact    pid 16746  拿了 33s       ../.nb-venv/bin/python3 -B .study/second/device_tests.py qa2 rust qa1
+2026-12-22 12:43:55  take   nb-cycles53-contact    pid 25981  等了 10m56s    ../.nb-venv/bin/python3 -B .study/second/monster.py monster2 monster
+2026-12-22 12:44:56  free   nb-cycles53-contact    pid 25981  拿了 1m01s     ../.nb-venv/bin/python3 -B .study/second/monster.py monster2 monster
+2026-12-22 13:09:50  take   nb-cycles53-contact    pid 34795  等了 20m01s    ../.nb-venv/bin/python3 -B .study/second/skin.py patch1 skin
+2026-12-22 13:10:37  free   nb-cycles53-contact    pid 34795  拿了 46s       ../.nb-venv/bin/python3 -B .study/second/skin.py patch1 skin
