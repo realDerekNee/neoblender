@@ -1,0 +1,30 @@
+{
+  "phone_dark": {
+    "seed": 365,
+    "histogram_mismatch_frames": 0,
+    "minimum_changed_pixel_counts": [
+      0,
+      0,
+      0
+    ],
+    "within_primary_stable": true,
+    "within_source_stable": true,
+    "linear_match": false,
+    "png_match": false,
+    "r24_replay_without_raw_images": "missing or unrelated pixel evidence"
+  },
+  "volume": {
+    "seed": 42,
+    "histogram_mismatch_frames": 3,
+    "minimum_changed_pixel_counts": [
+      256,
+      192,
+      256
+    ],
+    "within_primary_stable": false,
+    "within_source_stable": false,
+    "linear_match": false,
+    "png_match": false,
+    "r24_replay_without_raw_images": "histogram-mismatch"
+  }
+}
