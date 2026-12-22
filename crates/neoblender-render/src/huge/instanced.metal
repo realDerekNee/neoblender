@@ -2048,6 +2048,13 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }else
 #endif
         h=intersect_scene(as,b,r,mask);
+        // Straight camera continuations restart at a displaced origin.
+        // Keep the original far plane through null surfaces and volume
+        // boundaries, without changing the traversal interval or clipping
+        // reflected, refracted or shadow rays.
+        if(camera && step!=0u && h.type!=intersection_type::none &&
+           dot((r.origin-cam[0].xyz)+h.distance*r.direction,cam[1].xyz)>cam[3].w)
+            h.type=intersection_type::none;
 #ifdef NB_REPLAY
         b.counts[0].x++;
         if(h.type==intersection_type::curve)b.counts[0].w++;
