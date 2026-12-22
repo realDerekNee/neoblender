@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bake_checks import Passes, emitting_ids  # noqa: E402
 from flat_styles import Lit, Unlit, explicit_emission, reads_shader, trees  # noqa: E402
 from legacy import modernize  # noqa: E402
+from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
 
@@ -386,6 +387,9 @@ for o in meshes:
     for s in o.material_slots:
         if s.material:
             mats[s.material.name] = s.material
+opened = [n for n, m in mats.items() if open_groups(m)]
+if opened:
+    note(f"{len(opened)} materials keep their shader in a node group: opened")
 plugged = [n for n, m in mats.items() if explicit_emission(m)]
 if plugged:
     note(f"{len(plugged)} materials plug a colour into the output: it is their light")
