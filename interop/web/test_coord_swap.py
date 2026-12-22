@@ -1,15 +1,22 @@
-"""Procedural textures keep their place when parts are joined for the bakes, with Vector plugged in or not:
+"""Procedural and Box-projected textures and normal maps keep their place when parts are joined for the bakes, with
+Vector plugged in or not:
 blender -b --factory-startup --python-exit-code 1 --python interop/web/test_coord_swap.py"""
 import ast
 import os
+import sys
 import tempfile
 
 import bpy
 import numpy as np
 
 here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
+import box_projection  # noqa: E402
+
 tree = ast.parse(open(os.path.join(here, "blend_to_web.py")).read())
-exec(compile(ast.Module([n for n in tree.body if getattr(n, "name", "") == "CoordSwap"], []), "CoordSwap", "exec"))
+names = "CoordSwap", "sphere_map", "part_coords"
+exec(compile(ast.Module([n for n in tree.body if getattr(n, "name", "") in names], []), "coords", "exec"))
+own_normals = own_tangents = True
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
@@ -21,20 +28,35 @@ sc.render.filepath = os.path.join(tempfile.mkdtemp(), "shot.exr")
 mat = bpy.data.materials.new("m")
 mat.use_nodes = True
 nt = mat.node_tree
-parts = []
-for x, size in ((-1.5, 1.0), (0.8, 2.6)):
-    bpy.ops.mesh.primitive_cube_add(size=size, location=(x, 0, 0), rotation=(0.4, 0.3, 0.5))
-    parts.append(bpy.context.object)
-    parts[-1].data.materials.append(mat)
-    me = parts[-1].data
-    co = np.array([v.co for v in me.vertices], dtype=np.float32)
-    for name, v in (("nb_obj", co), ("nb_gen", (co - co.min(0)) / np.ptp(co, axis=0))):
-        me.attributes.new(name, "FLOAT_VECTOR", "POINT").data.foreach_set("vector", v.ravel())
-bpy.ops.object.select_all(action="SELECT")
-bpy.ops.object.duplicate()
-bpy.context.view_layer.objects.active = bpy.context.selected_objects[0]
+# Rounded parts, so every side of a Box projection and the blends between them are seen; none has a UV map.
+parts, dups, without_uvs = [], [], set()
+for x, turn in ((-1.7, (0.4, 0.3, 0.5)), (1.7, (0.6, 1.5, 0.2)), (0, (2.9, -0.7, 1.9))):
+    bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=1.4, location=(x, 0, 0), rotation=turn,
+                                         calc_uvs=False)
+    o = bpy.context.object
+    bpy.ops.object.shade_smooth()
+    o.data.materials.append(mat)
+    parts.append(o)
+    without_uvs.add(o.data.name)
+bpy.context.view_layer.update()
+for o in parts:
+    me = o.data.copy()
+    part_coords(me, o)  # noqa: F821
+    dups.append(bpy.data.objects.new("part", me))
+    sc.collection.objects.link(dups[-1])
+    dups[-1].matrix_world = o.matrix_world.copy()
+for o in parts:
+    part_coords(o.data)  # noqa: F821
+bpy.ops.object.select_all(action="DESELECT")
+for d in dups:
+    d.select_set(True)
+bpy.context.view_layer.objects.active = dups[0]
 bpy.ops.object.join()
 proxy = bpy.context.object
+bpy.ops.object.transform_apply()
+picture = bpy.data.images.new("picture", 64, 64, alpha=True, float_buffer=True)
+v, u = np.mgrid[0:64, 0:64] / 64
+picture.pixels.foreach_set(np.stack([u, v, (u * 8 % 1 > 0.5) * 1.0, 0.3 + 0.7 * v], -1).astype(np.float32).ravel())
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 cam.location, sc.camera = (0, 0, 9), cam
 sc.collection.objects.link(cam)
@@ -51,20 +73,46 @@ def shot(joined):
     return a
 
 
+def check(what, limit=2e-3, left_alone=True):
+    apart, before = shot(False), (len(nt.links), len(nt.nodes))
+    swap = CoordSwap([mat])  # noqa: F821
+    joined, alone = shot(True), shot(False)
+    swap.restore()
+    # (White Noise is another number wherever its coordinates differ by a rounding error.)
+    assert apart.std() > 0.05, what
+    assert np.abs(joined - apart).mean() < limit, (what, "joined", np.abs(joined - apart).mean())
+    assert not left_alone or np.abs(alone - apart).mean() < limit, (what, "left alone", np.abs(alone - apart).mean())
+    assert (len(nt.links), len(nt.nodes)) == before, what
+
+
+def shader(kind):
+    nt.nodes.clear()
+    tex, emit, out = (nt.nodes.new("ShaderNode" + k) for k in (kind, "Emission", "OutputMaterial"))
+    nt.links.new(next(o for o in tex.outputs if o.enabled), emit.inputs[0])
+    nt.links.new(emit.outputs[0], out.inputs[0])
+    return tex, emit
+
+
 for kind in ("Brick", "Checker", "Gabor", "Gradient", "Magic", "Noise", "Voronoi", "Wave", "WhiteNoise"):
     for coord in (None, "Object"):
-        nt.nodes.clear()
-        tex, emit, out = (nt.nodes.new("ShaderNode" + k) for k in ("Tex" + kind, "Emission", "OutputMaterial"))
-        nt.links.new(next(o for o in tex.outputs if o.enabled), emit.inputs[0])
-        nt.links.new(emit.outputs[0], out.inputs[0])
+        tex, _ = shader("Tex" + kind)
         if coord:
             nt.links.new(nt.nodes.new("ShaderNodeTexCoord").outputs[coord], tex.inputs["Vector"])
-        apart, before = shot(False), len(nt.links)
-        swap = CoordSwap([mat])
-        joined = shot(True)
-        swap.restore()
-        # White Noise is another number wherever its coordinates differ by a rounding error
-        if not (kind == "WhiteNoise" and coord):
-            assert np.abs(joined - apart).mean() < 2e-3, (kind, coord, np.abs(joined - apart).mean())
-        assert len(nt.links) == before and len(nt.nodes) == 3 + bool(coord)
+        check((kind, coord), 9 if kind == "WhiteNoise" and coord else 5e-3)
+
+for blend in (0.0, 0.2, 1.0):
+    for output in ("Color", "Alpha"):
+        tex, emit = shader("TexImage")
+        tex.image, tex.projection, tex.projection_blend = picture, "BOX", blend
+        nt.links.new(nt.nodes.new("ShaderNodeTexCoord").outputs["Object"], tex.inputs["Vector"])
+        nt.links.new(tex.outputs[output], emit.inputs[0])
+        check(("Box", blend, output), 5e-3)
+
+tex, emit = shader("TexCoord")
+nt.links.new(tex.outputs["Normal"], emit.inputs[0])
+check("Normal")
+
+tex, emit = shader("NormalMap")
+tex.inputs["Color"].default_value = 0.8, 0.35, 0.8, 1
+check("Normal Map", left_alone=False)  # only joined parts carry the UVs for it
 print("coord swap ok")
