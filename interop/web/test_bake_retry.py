@@ -10,6 +10,7 @@ import numpy as np
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
 import bake_checks  # noqa: E402
+from light_pits import pits  # noqa: E402
 
 tree = ast.parse(open(os.path.join(here, "blend_to_web.py")).read())
 code = compile(ast.Module([n for n in tree.body if getattr(n, "name", "") in ("bake_lightmap", "bake_page")], []), "bakes", "exec")
@@ -28,7 +29,7 @@ def run(lost, reported=False):
     g = dict(math=math, np=np, os=os, Passes=bake_checks.Passes, bake_checks=bake_checks, ATLAS=64, LM_SAMPLES=44, LM_SEED=0,
              BAKE_DEVICE=None, LM_DENOISE=False, OUT="", sc=NS(cycles=cycles), unkey=lambda p: None, note=lambda t: None,
              new_image=lambda name, f: np.zeros((64, 64, 4), np.float32), bake=bake, pixels=lambda img: img,
-             fill_gaps=lambda a, c: a, bpy=NS(data=NS(images=NS(remove=lambda i: None))))
+             fill_gaps=lambda a, c: a, pits=pits, bpy=NS(data=NS(images=NS(remove=lambda i: None))))
     g["math"] = NS(ceil=lambda x: 4 if x < 1e-2 else math.ceil(x))  # a small page, baked in four passes all the same
     exec(code, g)
     irr, full, normals = g["bake_lightmap"](None, "_0", False)
