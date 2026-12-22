@@ -1,0 +1,291 @@
+{
+  "kit": {
+    "revision": "13b54678ae84a6212dd4bb6d29a81d80b2e725e8",
+    "kit_id": "993aac2a334291556d1a698c955711a2995eee47d74eaa3c422b98762697df5d",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 702,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 80,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_total_by_scene": {
+      "phone_dark": 1024,
+      "perfume_glass": 16384,
+      "speaker_light": 512,
+      "classroom": 512,
+      "monster": 512,
+      "spring": 512,
+      "junk-shop": 512,
+      "lone-monk": 512,
+      "barcelona-pavilion": 512,
+      "racing-car": 512,
+      "scanlands": 512,
+      "volume": 4096,
+      "water": 32768,
+      "film": 512,
+      "gaku": 512,
+      "red-autumn-forest": 512,
+      "white-lands": 512,
+      "overgrown": 512
+    },
+    "release_tree": "f0600a807f530a9ec4d8d4f6c94f72e03d96164cd3426ea497bdd4d7f570fc16"
+  },
+  "studio_zip_readback": true,
+  "stage": "delivery only, waiting for DK",
+  "measurements": 0,
+  "holdouts_opened": 0,
+  "scope": "Mac mini CPU and offline validation only",
+  "device_runs": 0,
+  "metal_compiler_available": false,
+  "metal_libraries_validated": false,
+  "studio_local_build_required": true,
+  "python_suites": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "6748d262356fa212b4a6f2095b26ad7bff26786fb2786a9bc7b7525ebc5ab48f",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7717f43a959fc15c16425558a1e764e809da2d854fb9f0d000aca03a9834e039",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "bfb8a3abf513749152f9b44f18044ca2384b5476d321302d35cda30b945cdafa",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 130,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "e8051846e457f023c72dc65afef8407ced3fe1bdca92319949e8041c2b461918",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 118,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "357b752333a54b4ff92f75b9b3b0d026ceefffa2f398a634f7209fa9885c7dff",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "af94da05986c8f098e339e510430b0ed081172adc29a8ebd25fce7db7339c1f1",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "2d1f759d7630e847af6486b67749fdd3e36e35d1c7703eb2e550bdd4f9bc0534",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 43,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "53c9e73ac5d0ed5c7a9280902ef5ac80c2a8bda59f6dd42e541e80675ce1a91d",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "fcc8ac2ddd7c8ee2f2db6e5cf6280b8090fd7153bccac7cfb3c3d91e5a02e6ea",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7b9b1f1b593bef7c54fd0888765945e981cc29fc329cc27001fb66ca2ac537eb",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "e2df9204c724548f21a07c980551c615bf3839196551ef5d38a75162033feaf0",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "0085f0728d4f252aa5a5cd230305a1e217efd7783f66e248a37ae54e9c64b014",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "9c3547243e7108d48c3f3bcd3e24166d098d3b829ba7faa21da802fcd7168c2e",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "9653c851d1cb1a8c2b54dc2e33e86c24a5b4877796f9e40121796da7134c5525",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "4ef7f8b685ad416e103dcdf2d3183aab2f77a06835377b2f60c472b61505d0ee",
+      "failures": []
+    }
+  ],
+  "python_count": 551,
+  "extracted_unified_tests": 43,
+  "rust_host": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 542,
+      "passed": 98,
+      "not_run": 444,
+      "binary_sha256": "5ec7db7c3a980aae60131244325565337cffa2c753654f8574bf82d7abd5574d"
+    }
+  ],
+  "offline_physics": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "575ca28f832c3346ea0b545025965a2cc47b4db550d7e006c92e4078621eecb8",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "90395119a4a707b2495adb8d2345fcf7a6b3a385a967c821ec6af8de23d3bb55"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "846531b7d138186e8aea8d33aa986c9d40b156a1ecd7a11364e60c594b9a26d3"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "5603a8feca82c33fde0f0ae4ac8e3651454eff57f44ce6f01b126df84a1b80ee"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "bfedccfa2b71bdd9de2413a6ab2c71455bbcc8d63150ebc03e2175d06ec59d93"
+      }
+    }
+  },
+  "disk_gib": {
+    "start": 20,
+    "ticket": 10
+  },
+  "commands": "Neo-owned command buffers <100 ms, including source replay",
+  "ref_policy": "raw two independent seeds, total=max(512,4*Cycles cap), display RGB PSNR>40 dB",
+  "source_policy": "same histograms, byte-exact or pixelwise within paired reference noise and PNG <=1 code",
+  "base": "5f2408bb0e76696a92e6cd670cc3c78c74e26bab",
+  "original_to_integrated": {
+    "40c8ba2b2329b0c97bed4d21464f1c43a79cabff": "0941a1bb06a187b8362364898aa41ac9a1362b37",
+    "840d58a551ebdf6e2e8ec173d25de0c375b88fac": "ecc83587ab5336edc3d9b2a9ea1e49fade48da37",
+    "686194272fd75a9f8bd132a8f9c8c00bb0ffaffe": "980c8d7508fa53076147fe833fd513e1fa9642de",
+    "fde586b63b12e401b2b3ecdcae72dfc7e69a7021": "642989a8ad934975546065ac9b1098905820b06d"
+  },
+  "paired_caps": {
+    "phone_dark": 256,
+    "perfume_glass": 4096,
+    "speaker_light": 32,
+    "classroom": 32,
+    "monster": 32,
+    "spring": 32,
+    "junk-shop": 32,
+    "lone-monk": 32,
+    "barcelona-pavilion": 32,
+    "racing-car": 32,
+    "scanlands": 32,
+    "volume": 1024,
+    "water": 8192,
+    "film": 96,
+    "gaku": 32,
+    "red-autumn-forest": 32,
+    "white-lands": 32,
+    "overgrown": 32
+  },
+  "camera": "cycles_half_v1 from timed Cycles RNA; step 16; app default .01 and auto minimum; preserve layer modes",
+  "budget": {
+    "lease_limit_s": 570,
+    "cleanup_reserve_s": 6,
+    "max_metal_ms_exclusive": 100,
+    "studio_measured": false,
+    "offline_only": true,
+    "boundary_cases": [
+      "watchdog",
+      "570s",
+      "100ms",
+      "99.999ms",
+      "4096",
+      "8192",
+      "8193 rejected"
+    ]
+  },
+  "preflight_files": {
+    "test-build.log": "f17be941d6fd0d2f2bf62e9a60c5a8e39de79cdfd5e35ea0942907d7a6b99d87",
+    "build.log": "443297614220e5869a5a1c8c322520c410fc3a4e6f99baa99909104132d3121f",
+    "rust.log": "5b0e25aa086155e3fd32a1ccf8676bc1e98fc0dbab67c96400a6067f37906ea5",
+    "test-parity.log": "0f6440e62f5fb301e1e7f0bed78fc2f1b2361ae082fdfa90b3fb7811afb6aff1",
+    "python.log": "7b60c279b278e151ada896263218f4cf1f741047a0e32e80b902f70db9830ab7",
+    "kit-plan.txt": "88293b26ba7567ac83722ab55aea5ef640fd2cf6603e5b75d92990b4644b7915",
+    "kit-tests.log": "819f671547cf1a23efe578ba50e68d3fc12445a6e4759d63c0dbaf92c6b647da",
+    "kit-check.log": "6fd6a0a78177c8093fd30e8db95594d39109d2e8e0f636676f114d9598a4604d",
+    "R25-START.md": "c8774906e1fc4cbfeccccfb9abd97f58ba2f2e79c9ee6e9f67f43e0fb0cc00c9",
+    "R25-MATRIX.md": "f44c702f6b60b807716cec456a769a0df27ce80aafdad50e42601085da8a424d"
+  }
+}

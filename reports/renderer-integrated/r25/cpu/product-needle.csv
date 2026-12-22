@@ -1,0 +1,7 @@
+run,branch,check,value,limit,unit,passed,note
+R25-cpu,product,nonfinite,0.0,0,channels,True,
+R25-cpu,product,negative,0.0,0,channels,True,
+R25-cpu,product,isolated,0.0,0,pixels,True,
+R25-cpu,product,tinyvirtual_17431,0.027779423058760244,5,%,True,
+R25-cpu,product,tinyvirtual_69061,-0.007906660334955351,5,%,True,
+R25-cpu,product,tinyvirtual_91387,0.0678846462146998,5,%,True,
