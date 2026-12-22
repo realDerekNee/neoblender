@@ -1075,15 +1075,24 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     device float4 *statistics [[buffer(19)]],
 #endif
 #if NB_ADAPTIVE
-    device const uint *budgets [[buffer(25)]],
+    device uint *budgets [[buffer(25)]],
+    device float4 *classA [[buffer(14)]],
+    constant float2 &config [[buffer(3)]],
 #endif
     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
-    uint end=batch.spp;
-#if NB_ADAPTIVE
-    if(batch.sample+NB_GROUP>=min(pilot_count,batch.spp))end=budgets[tile_address(xy,batch.w)];
-    if(batch.sample>=end)return;
-#endif
+    bool finalGroup = batch.sample + NB_GROUP == batch.spp;
     uint i=xy.y*batch.w+xy.x;
+#if NB_ADAPTIVE
+    bool active = needs_camera(xy,batch,budgets);
+    // Finalize inactive and active pixels together. Earlier normalization
+    // would corrupt the sum if a neighbour later reactivated this pixel.
+    if(!active && !finalGroup) {
+        if(config.x > 0.f) classA[i].w = 0.f;
+        return;
+    }
+    float3 halfSum = batch.sample ? classA[i].xyz : float3(0.f);
+    uint prefix = batch.sample ? (budgets[i] & ~cameraPaused) : 0u;
+#endif
 #if NB_CAMERA_GUIDES
     // The beauty film is untouched. Track the peak, weighted second
     // moment and squared weight of every contributing camera path.
@@ -1118,18 +1127,12 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             if(sx>=batch.w)continue;
             uint samples_here=NB_GROUP;
 #if NB_ADAPTIVE
-            if(batch.pad0)samples_here=end-batch.sample;
+            if(!active)samples_here=0;
 #endif
             for(uint lane=0;lane<samples_here;lane++){
                 uint a=(lane*batch.h+sy)*batch.w+sx;
 #if NB_ADAPTIVE
-                if(batch.pad0){
-                    // Each pixel reduces its sample groups in original order.
-                    uint slot=budgets[tile_count(batch)+tile_address(xy,batch.w)]+lane/NB_GROUP;
-                    uint cols=batch.w/8u;
-                    uint2 pos=8u*uint2(slot%cols,slot/cols)+(xy&7u);
-                    a=((lane%NB_GROUP)*batch.h+pos.y)*batch.w+pos.x;
-                }
+                if(camera_class_a(prefix + lane)) halfSum += paths[a].rgb.xyz;
                 constexpr float weight=1.f;
 #else
                 float4 w=float4(weights[a]);
@@ -1170,10 +1173,10 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             }
         }
     }
-    bool finalGroup=batch.sample+NB_GROUP==end;
 #if NB_ADAPTIVE
-    // All remaining samples were reduced above for a packed tail.
-    finalGroup=finalGroup || batch.pad0!=0u;
+    budgets[i] = uint(sum.ao.w);
+    bool more = config.x > 0.f && camera_unconverged(sum.rgb.xyz,halfSum,sum.ao.w,config);
+    classA[i] = float4(halfSum,float(more));
 #endif
 #if NB_CAMERA_GUIDES
     // Statistics and film own the same per-pixel sample prefix. This can
@@ -1704,7 +1707,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     uint index=xy.y*batch.w+xy.x;
     uint sid=batch.sample+lane;
 #if NB_ADAPTIVE
-    if(!batch.pad0 && (!batch.pad1 || NB_DEFER) && !needs_camera(xy,batch,budgets))return;
+    if((!batch.pad1 || NB_DEFER) && !needs_camera(xy,batch,budgets))return;
 #endif
 #ifdef NB_REPLAY
     b.variant=batch.pad0;
@@ -1725,16 +1728,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     }
 #endif
 #if NB_ADAPTIVE
-    // Keep film indices packed across queue boundaries. Only the sampler
-    // and rays need the original sensor coordinates and sample number.
-    if(batch.pad0){
-        uint slot=tile_address(xy,batch.w);
-        if(slot>=batch.pad0)return;
-        uint job=2u*(tile_count(batch)+slot);
-        uint tile=budgets[job],cols=batch.w/8u;
-        xy=8u*uint2(tile%cols,tile/cols)+(xy&7u);
-        sid=budgets[job+1u]+lane;
-    }
+    // Cycles indexes the sequence by the number of draws for this pixel.
+    if(batch.sample) sid=(budgets[index] & ~cameraPaused)+lane;
 #endif
     Frame sum={};
 #if !NB_FOOTPRINT

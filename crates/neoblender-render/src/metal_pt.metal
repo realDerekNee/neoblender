@@ -6825,7 +6825,11 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             }
         }
         if (valid) {
-            uint si = P.sample_start + gid.z + (P.guide_mode >> 16);
+            // A neighbour can wake this pixel after one or more skipped
+            // intervals. Continue its own Sobol sequence without holes.
+            uint start = P.adaptive_min_spp == 0xffffffffu && P.sample_start
+                ? uint(acc_a[pixel_idx].w) : P.sample_start;
+            uint si = start + gid.z + (P.guide_mode >> 16);
             uint2 coord = live ? uint2(pixel_idx % P.width, pixel_idx / P.width) : gid.xy;
             uint2 film = film_px(P, coord);
             uint px = film.x, py = film.y;
@@ -9574,6 +9578,8 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     float3 class_a=float3(0.f);
+    uint start = P.adaptive_min_spp == 0xffffffffu && (P.sample_start || k0)
+        ? uint(acc_a[idx].w) - k0 : P.sample_start;
     float primary_class = 0.f;
     float4 guide=0.f,energy=0.f;
     for (uint k = k0; k < k1; k++) {
@@ -9588,7 +9594,7 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
             }
             primary_class += o.L.w > 2.5f ? 2.f : o.L.w > 1.5f ? 1.f : 0.f;
             sc += c;
-            if ((P.guide_mode&0x800u) && (popcount((P.sample_start+k)&0xaaaaaaaau)&1u)) class_a+=c;
+            if ((P.guide_mode&0x800u) && (popcount((start+k)&0xaaaaaaaau)&1u)) class_a+=c;
             sa += float3(o.alb.xyz);
             sn += float3(o.nrm.xyz);
             sum_depth += float(o.nrm.w);

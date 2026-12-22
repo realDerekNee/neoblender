@@ -154,6 +154,8 @@ impl Generator<'_> {
         let query = !profile && !shadows.scattering && !shadows.fallback;
         let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
         let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
+        // Convergence decisions cannot fall in the middle of a group.
+        let group = if adaptive && crate::adaptive::STEP % group != 0 { 1 } else { group };
         let queue_depth = queued_depth(shadows.scattering);
         let debug = format!(
             "{debug}#define NB_GROUP {group}u\n#define NB_QUEUE_DEPTH {queue_depth}u\n#define NB_WAVE {}\n{}",
@@ -217,7 +219,7 @@ impl Generator<'_> {
         }
         if reconstruct {
             if adaptive {
-                entries.extend(["estimate_instanced", "allocate_instanced"]);
+                entries.push("filter_camera");
             }
             entries.push("reconstruct_instanced");
         }

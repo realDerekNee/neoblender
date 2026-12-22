@@ -5414,8 +5414,7 @@ fn render_attempt(
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
     });
     let prefix = prefix.filter(|_| adaptive.is_some());
-    // Every native film in a uniform run submits the same pilot and
-    // tile allocator as the instanced film. Never mix stopping rules.
+    // Both uniform camera paths check the same two sample classes at the same boundaries.
     let shared_film = neoblender_ir::envvar::var("UNIFORM_CAMERA").as_deref() == Ok("1");
     if shared_film && (!native_input || neoblender_ir::envvar::var("INSTANCED_NOISE").is_err()) {
         return Err("uniform camera requires a native film and an explicit shared target".into());
@@ -5427,7 +5426,7 @@ fn render_attempt(
                 return Err("shared camera needs a full native wavefront film without legacy adaptation".into());
             }
             let goal = value.parse::<f32>().map_err(|_| "invalid camera target")?;
-            volume_camera::Camera::new(g, w, h, spp, goal)
+            volume_camera::Camera::new(g, spp, goal)
         }).transpose()?
     } else {
         None
@@ -5448,9 +5447,11 @@ fn render_attempt(
     // small-coordinate scenes which do not otherwise need a source query.
     let source_query = source_query || beam.is_some();
     params.precise_hit = hit_modes(core, source_query);
-    let adaptive_threshold = camera.as_ref().map_or_else(|| adaptive.map_or(0., |a| a.threshold), |c| c.goal);
+    let adaptive_threshold = camera.as_ref().map_or_else(|| adaptive.map_or(0., |a| a.threshold), |c| c.plan.target);
     params.adaptive_threshold = adaptive_threshold;
-    params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
+    // The uniform camera owns the mask and has no inline variance check.
+    // Mark its local sample indexing explicitly (see wf_raygen).
+    params.adaptive_min_spp = if camera.is_some() { u32::MAX } else { adaptive.map_or(0, |a| a.first_check()) };
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
     // Geometry edges need more paths than a smooth receiver. A very
@@ -7042,7 +7043,7 @@ fn render_attempt(
                 if coherent { strip } else { tg8 },
             );
             if let Some(c) = &camera {
-                c.encode(&enc, &params, rows, &wf.outs, mask, beam.as_ref().map(|b| &b.film));
+                c.encode(&enc, &params, rows, &acc_c, &acc_a, adaptive_gpu.as_ref().unwrap(), beam.as_ref().map(|b| &b.film));
             }
             if (pilot..=history_stop).contains(&s0)
                 && (s0.is_power_of_two() || s0 == history_stop)
@@ -7144,6 +7145,17 @@ fn render_attempt(
             next_row = 0;
             params.replay_offset = 0;
             s0 = pass_end;
+            if camera.as_ref().is_some_and(|c| c.plan.check(s0)) {
+                // A later dilation may revive individual pixels. No pixel
+                // can revive when the complete filtered mask is empty.
+                command.waitUntilCompleted();
+                let active = &adaptive_gpu.as_ref().unwrap().active;
+                // SAFETY: the command has completed. The mask owns one shared entry per pixel.
+                let pixels = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), npx) };
+                if pixels.iter().all(|&v| v == 0) {
+                    break;
+                }
+            }
             if let Some(a) = adaptive.filter(|_| check_now(s0) && specular_budget.is_none_or(|b| b.check(s0))) {
                 debug_assert!(a.threshold > 0.);
                 let gpu = adaptive_gpu.as_mut().unwrap();

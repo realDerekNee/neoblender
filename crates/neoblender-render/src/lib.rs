@@ -39,6 +39,8 @@ pub mod look;
 #[cfg(target_os = "macos")]
 mod metal_budget;
 #[cfg(target_os = "macos")]
+mod camera_sampling;
+#[cfg(target_os = "macos")]
 mod metal_nn;
 #[cfg(target_os = "macos")]
 mod metal_post;

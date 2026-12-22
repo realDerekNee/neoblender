@@ -1,19 +1,12 @@
 //! Schedule wavefront work independently of sample selection and storage.
 //! Absolute pixel addresses and sample lanes are unchanged by partitioning.
 
-/// Active pixels per scanline in each eight-row tile strip. The pilot
-/// has already completed and the GPU keeps this map read-only. Keep
-/// the right edge exact, including an incomplete final tile.
-pub(super) fn active_widths(width: u32, budgets: &[u32], sample: u32) -> Vec<u32> {
-    budgets
-        .chunks_exact(width.div_ceil(8) as usize)
-        .map(|row| {
-            row.iter()
-                .enumerate()
-                .filter(|(_, n)| **n > sample)
-                .map(|(x, _)| (width - 8 * x as u32).min(8))
-                .sum()
-        })
+/// Count active lanes per scanline after the convergence filter. The
+/// CPU may inspect the shared mask only at a complete sample-group fence.
+pub(super) fn active_widths(width: u32, counts: &[u32]) -> Vec<u32> {
+    counts
+        .chunks_exact(width as usize)
+        .map(|row| row.iter().filter(|&&n| n & crate::camera_sampling::PAUSED == 0).count() as u32)
         .collect()
 }
 
@@ -23,7 +16,7 @@ pub(super) fn active_widths(width: u32, budgets: &[u32], sample: u32) -> Vec<u32
 pub(super) fn fit(widths: &[u32], first: u32, wanted: u32, capacity: u32) -> (u32, u32) {
     let mut pixels = 0;
     for y in first..first + wanted {
-        let width = widths[(y / 8) as usize];
+        let width = widths[y as usize];
         if width > capacity - pixels {
             return (y - first, pixels);
         }
@@ -37,23 +30,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sparse_spans_cover_partial_tiles_and_respect_both_limits() {
-        let budgets = [4, 4, 6, 8, 4, 4, 6, 8, 8];
-        let widths = active_widths(19, &budgets, 4);
-        assert_eq!(widths, [3, 8, 19]);
-        assert_eq!(fit(&widths, 0, 18, 38), (9, 32));
-        assert_eq!(fit(&widths, 7, 2, 38), (2, 11));
-        assert_eq!(fit(&widths, 16, 2, 38), (2, 38));
-        assert_eq!(active_widths(19, &budgets, 6), [0, 8, 11]);
-        assert_eq!(fit(&[0, 0, 19], 1, 17, 19), (16, 19));
+    fn sparse_spans_respect_partial_rows_and_inactive_pixels() {
+        let p = crate::camera_sampling::PAUSED;
+        let widths = active_widths(3, &[p | 4, 8, 8, p | 8, p | 8, p | 8, 4, 4, 4]);
+        assert_eq!(widths, [2, 0, 3]);
+        assert_eq!(fit(&widths, 0, 3, 3), (2, 2));
+        assert_eq!(fit(&widths, 1, 2, 3), (2, 3));
     }
 
     #[test]
     fn each_adaptive_path_fits_a_single_queue_slot_even_on_a_slow_device() {
         let (w, h, lanes) = (253, 89, 2);
-        let budgets: Vec<u32> = (0..super::super::adaptive::tile_count(w, h))
-            .map(|i| 4 + 2 * (i * 13 % 23) as u32)
-            .collect();
+        let budgets: Vec<u32> = (0..(w * h) as usize).map(|i| 4 + 2 * (i * 13 % 23) as u32).collect();
         let mut total = 0;
         let mut counts = vec![];
         for cost in [1., 3.] {
@@ -61,17 +49,25 @@ mod tests {
             let mut submitted = 0;
             let mut bands = 0;
             for start in (0..48).step_by(lanes as usize) {
-                let widths = active_widths(w, &budgets, start);
+                let widths = active_widths(
+                    w,
+                    &budgets
+                        .iter()
+                        .map(|&n| {
+                            if n > start {
+                                n
+                            } else {
+                                n | crate::camera_sampling::PAUSED
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                );
                 let mut y = 0;
                 while y < h {
                     let (rows, pixels) = fit(&widths, y, s.next(y, h - y), 19 * w);
                     assert!(rows >= 1 && pixels <= 19 * w);
                     let expected = (y..y + rows)
-                        .map(|j| {
-                            (0..w)
-                                .filter(|x| budgets[((j / 8) * w.div_ceil(8) + x / 8) as usize] > start)
-                                .count() as u32
-                        })
+                        .map(|j| (0..w).filter(|x| budgets[(j * w + x) as usize] > start).count() as u32)
                         .sum::<u32>();
                     assert_eq!(expected, pixels);
                     submitted += pixels * lanes;
@@ -88,5 +84,4 @@ mod tests {
         }
         assert!(counts[1] > counts[0]);
     }
-
 }
