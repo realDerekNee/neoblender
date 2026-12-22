@@ -504,6 +504,16 @@ impl Shadows {
     }
 }
 
+// A deferred walk advances each path two steps per segment, then yields.
+// Batch segments into one command by measured time and keep the next
+// command queued. Replaying R24 Spring segment times with these values:
+// 0.64x the commands, longest command 29 ms (one segment alone: 19 ms).
+const WALK_SEGMENTS: u32 = 48;
+const WALK_BATCH: u32 = 8;
+const WALK_GOAL_MS: f64 = 12.;
+// Separate status words for two commands in flight, kept 256 bytes apart.
+const WALK_WORD: usize = 256;
+
 fn wave_stages(wave: bool, scattering: bool, depth: usize) -> usize {
     if wave {
         1 + depth.min(pipeline::queued_depth(scattering))
@@ -1483,7 +1493,8 @@ fn render_inner<'scope>(
         let capacity = crate::metal_budget::SERIAL_PATHS.max((w * group) as usize);
         let slots = d.newBufferWithLength_options(capacity * 384, MTLResourceOptions::StorageModePrivate)
             .ok_or("walk checkpoints")?;
-        let pending = d.newBufferWithLength_options(4, MTLResourceOptions::StorageModeShared)
+        // One status word per walk command in flight, WALK_WORD apart.
+        let pending = d.newBufferWithLength_options(2 * WALK_WORD, MTLResourceOptions::StorageModeShared)
             .ok_or("walk status")?;
         Some((slots, pending))
     } else {
@@ -1696,7 +1707,10 @@ fn render_inner<'scope>(
                     }
                 }
                 let walk = walks.as_ref().filter(|_| phase == 0);
-                let mut submit = |segment: u32| autoreleasepool(|_| -> Result<(Option<Obj<dyn MTLCommandBuffer>>, f64)> {
+                // `segments` is 0..1 except for a deferred walk, which can
+                // encode several resumptions; `word` picks its status slot.
+                // `hold` commits without waiting and returns the command.
+                let mut submit = |segments: std::ops::Range<u32>, word: usize, hold: bool| autoreleasepool(|_| -> Result<(Option<Obj<dyn MTLCommandBuffer>>, f64)> {
                     let mut cb = queue.commandBuffer().ok_or("frame")?;
                     let mut subtotal = 0.;
                     let mut boundary = |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
@@ -1707,7 +1721,16 @@ fn render_inner<'scope>(
                         *cb = queue.commandBuffer().ok_or("timestamp")?;
                         Ok(())
                     };
-                    for stage in 0..if phase == 0 { stages } else { 1 } {
+                    let launches = (0..if phase == 0 { stages } else { 1 })
+                        .flat_map(|stage| segments.clone().map(move |segment| (stage, segment)));
+                    for (stage, segment) in launches {
+                        if let Some((_, pending)) = walk {
+                            // Each segment reports only its own yields, so the
+                            // word holds the last segment's result at completion.
+                            let blit = cb.blitCommandEncoder().ok_or("walk status")?;
+                            blit.fillBuffer_range_value(pending, objc2_foundation::NSRange::new(word * WALK_WORD, 4), 0);
+                            blit.endEncoding();
+                        }
                         // Replay and adaptive mode are mutually exclusive.
                         // Band origins are independent of the packed job count.
                         let params = [
@@ -1798,7 +1821,7 @@ fn render_inner<'scope>(
                             }
                             if let Some((state, pending)) = walk {
                                 enc.setBuffer_offset_atIndex(Some(state), 0, 26);
-                                enc.setBuffer_offset_atIndex(Some(pending), 0, 27);
+                                enc.setBuffer_offset_atIndex(Some(pending), word * WALK_WORD, 27);
                             }
                             if let Some((ticket, _)) = &resolve {
                                 enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
@@ -2003,7 +2026,7 @@ fn render_inner<'scope>(
                         enc.endEncoding();
                     }
                     peak = peak.max(d.currentAllocatedSize());
-                    if overlap {
+                    if overlap || hold {
                         cb.commit();
                         return Ok((Some(cb), subtotal));
                     }
@@ -2015,13 +2038,71 @@ fn render_inner<'scope>(
                     Ok((None, subtotal + ms))
                 });
                 let mut measured = 0.;
+                if let (Some((_, pending)), false) = (walk, split || profile) {
+                    // SAFETY: read only after the command that wrote this word completed.
+                    let status = |word: usize| unsafe {
+                        pending.contents().as_ptr().cast::<u8>().add(word * WALK_WORD).cast::<u32>().read_volatile()
+                    };
+                    // (command, first segment, segments, status word)
+                    let mut queued: std::collections::VecDeque<(Obj<dyn MTLCommandBuffer>, u32, u32, usize)> =
+                        std::collections::VecDeque::new();
+                    let mut next = 0u32;
+                    let mut count = 1u32;
+                    let mut issued = 0usize;
+                    // Slowest completed command of this band, in ms per segment.
+                    let mut worst = 0f64;
+                    let mut done = false;
+                    loop {
+                        // Keep one command queued behind the running one. Size it
+                        // only from commands that have completed (one lags), and
+                        // at most double the previous command.
+                        while !done && queued.len() < 2 && next < WALK_SEGMENTS {
+                            count = if worst > 0. {
+                                ((WALK_GOAL_MS / worst) as u32).clamp(1, (2 * count).min(WALK_BATCH))
+                            } else {
+                                1
+                            }
+                            .min(WALK_SEGMENTS - next);
+                            let word = issued % 2;
+                            let (committed, _) = submit(next..next + count, word, true)?;
+                            queued.push_back((committed.ok_or("walk command")?, next, count, word));
+                            issued += 1;
+                            next += count;
+                        }
+                        let Some((cb, first, n, word)) = queued.pop_front() else { break };
+                        let span = completed_times(&cb)?;
+                        let ms = (span[1] - span[0]) * 1000.;
+                        // SAFETY: every command that references the shared word has completed or
+                        // is still queued; a later command's guard also fails this frame.
+                        let flags = unsafe { fault.contents().as_ptr().cast::<u32>().read() };
+                        if flags != 0 {
+                            diagnostics();
+                            return Err(format!(
+                                "instance walk guard {flags:#x} frame {i} group {pass} phase {phase} rows {first_row}+{height} segment {first}"
+                            ));
+                        }
+                        measured += ms;
+                        submissions.push((i, pass, phase, first_row, height, first, ms));
+                        submission_ms.push(ms);
+                        if !done {
+                            worst = worst.max(ms / f64::from(n));
+                            // A queued command after the last yield finds no walk
+                            // state and returns at once. It is still retired here.
+                            if status(word) == 0 {
+                                done = true;
+                            } else if next >= WALK_SEGMENTS && queued.is_empty() {
+                                return Err("deferred walk exceeded 96 steps".into());
+                            }
+                        }
+                    }
+                } else {
                 let mut segment = 0;
                 loop {
                     if let Some((_, pending)) = walk {
                         // SAFETY: the sole previous writer has completed.
                         unsafe { pending.contents().as_ptr().cast::<u32>().write(0) };
                     }
-                    let (committed, ms) = submit(segment)?;
+                    let (committed, ms) = submit(segment..segment + 1, 0, false)?;
                     if let Some(cb) = committed {
                         // Only the previous band can still be running. It
                         // is retired, checked and recorded below.
@@ -2047,9 +2128,10 @@ fn render_inner<'scope>(
                         break;
                     }
                     segment += 1;
-                    if segment >= 48 {
+                    if segment >= WALK_SEGMENTS {
                         return Err("deferred walk exceeded 96 steps".into());
                     }
+                }
                 }
                 if !overlap {
                     finished = Some((first_row, height, phase, pixels, slot, measured));
