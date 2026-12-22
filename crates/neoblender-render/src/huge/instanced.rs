@@ -20,6 +20,8 @@ mod ribbons;
 mod shared;
 mod world;
 
+const CAMERA_SPP: std::ops::RangeInclusive<u32> = 1..=8192;
+
 // fault[0] remains the hard error mask. Only diagnostic builds of the shader
 // can access the two nine-word records following it (see trace_interval).
 const INTERVAL_WORDS: usize = 9;
@@ -569,7 +571,7 @@ fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) ->
 /// This is optional and separate from the first-render timer. No image or
 /// acceleration structure can be created through this entry point.
 pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
-    if !(1..=8192).contains(&spp) || std::env::var_os("NB_INSTANCED_PROFILE").is_some() {
+    if !CAMERA_SPP.contains(&spp) || std::env::var_os("NB_INSTANCED_PROFILE").is_some() {
         return Err("invalid precompile request".into());
     }
     autoreleasepool(|_| {
@@ -599,7 +601,7 @@ pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
 }
 
 pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
-    if !(1..=8192).contains(&spp)
+    if !CAMERA_SPP.contains(&spp)
         || !(1..=25).contains(&runs)
         || (runs > 8 && std::env::var_os("NB_FILM_FD").is_none())
         || tag.is_empty()

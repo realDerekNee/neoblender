@@ -387,7 +387,10 @@ mod tests {
         }
         // A precompile request must not use diagnostic state or launch Metal
         // unless its arguments are valid.
-        for spp in [0, 4097] {
+        for spp in [1, 4097, 8192] {
+            assert!(crate::huge::instanced::CAMERA_SPP.contains(&spp));
+        }
+        for spp in [0, 8193, u32::MAX] {
             assert_eq!(
                 precompile(Path::new("."), spp).unwrap_err(),
                 "invalid precompile request"
