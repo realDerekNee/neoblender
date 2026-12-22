@@ -1,0 +1,24 @@
+{
+  "test": "Synthetic Neo stream seal/reopen. Fixed mock Blender identity. 0 = R26, 1 = first patch only, 2 = R27.",
+  "changes": [
+    [
+      "instanced.py",
+      "render_tangent.py"
+    ],
+    [
+      "bridge/node_graph.py"
+    ]
+  ],
+  "mock_digests": [
+    "291d6695d42887ce86f52e17d3e5e248f41d64b2dd5d572a7a25d4d24ece6a75",
+    "36bb1bc12bfce4258797b5636f757aa0096d1b842f4fb0e18ff581f427a388c4",
+    "817d186b1d96c7906ab92c5cbd781d1d5f33f56ebbc182a4d9814b9f2353fcfb"
+  ],
+  "results": {
+    "0->0": "hit",
+    "0->1": "rejected",
+    "1->2": "rejected",
+    "0->2": "rejected",
+    "2->2": "hit"
+  }
+}

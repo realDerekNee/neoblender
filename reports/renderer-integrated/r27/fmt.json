@@ -1,0 +1,21 @@
+{
+  "base": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+  "candidate": "109ddf790e9a163e49387d0fe9eb8ee2d06d532d",
+  "command": "cargo fmt --check",
+  "baseline_raw": {
+    "exit": 1,
+    "files": 25,
+    "hunks": 221,
+    "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+  },
+  "candidate_raw": {
+    "exit": 1,
+    "files": 25,
+    "hunks": 221,
+    "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+  },
+  "new_hunks": 0,
+  "resolved_hunks": {},
+  "baseline_formatting_applied_in_temporary_copy_only": true,
+  "candidate_after_baseline_format_exit": 0
+}

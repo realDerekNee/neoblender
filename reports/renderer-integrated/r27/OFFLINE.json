@@ -1,0 +1,429 @@
+{
+  "kit": {
+    "revision": "109ddf790e9a163e49387d0fe9eb8ee2d06d532d",
+    "kit_id": "31d6eaa497d55e4d347b59df952f3e10814e5a968b361e8a74bf55bb599cebbb",
+    "input_id": "aab65f943a927fa2865e794f9519896f084623f92c776c81e2abe8f1359c7c54",
+    "manifest": 717,
+    "inputs": 90,
+    "input_tree": "242d3b6c1e4aa398f5f0bdb83f9d47ae965d940cd1b385cb745b9b107fcc463e",
+    "python_parsed": 88,
+    "sources_verified": true,
+    "timing_caps_seeds_frames_unchanged": 18,
+    "ref_n": 2,
+    "ref_total_by_scene": {
+      "phone_dark": 1024,
+      "perfume_glass": 16384,
+      "speaker_light": 512,
+      "classroom": 512,
+      "monster": 512,
+      "spring": 512,
+      "junk-shop": 512,
+      "lone-monk": 512,
+      "barcelona-pavilion": 512,
+      "racing-car": 512,
+      "scanlands": 512,
+      "volume": 4096,
+      "water": 32768,
+      "film": 512,
+      "gaku": 512,
+      "red-autumn-forest": 512,
+      "white-lands": 512,
+      "overgrown": 512
+    },
+    "release_tree": "7b2d33c07265b917c2db04f7ea1ddfe9f90686f6246d2c7bf2e5c0bfe5f4a633",
+    "v1_key_matches": 19,
+    "quality_film_frames": [
+      0,
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90,
+      100,
+      110,
+      120,
+      130,
+      140,
+      150,
+      160,
+      170,
+      180
+    ],
+    "timed_film_frames": 181,
+    "development_refs": 32,
+    "changed": [
+      "bench/huge/bridge/node_graph.py",
+      "bench/huge/instanced.py",
+      "bench/huge/render_tangent.py",
+      "bench/huge/test_render_tangent.py",
+      "bench/unified/README.md",
+      "bench/unified/audit.py",
+      "bench/unified/engine.py",
+      "bench/unified/run.py",
+      "bench/unified/test_capture.py",
+      "crates/neoblender-render/src/huge/base.metal",
+      "crates/neoblender-render/src/huge/instanced.metal",
+      "crates/neoblender-render/src/huge/instanced/path_features_test.rs",
+      "crates/neoblender-render/src/huge/instanced/range_test.rs",
+      "crates/neoblender-render/src/huge/instanced/registers.rs",
+      "crates/neoblender-render/src/material_nodes.metal",
+      "crates/neoblender-render/src/material_nodes.rs"
+    ],
+    "baseline": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "bench_unified_tree": "ec6d30dd1be012436ca7fe98be6a8d91bb2279df"
+  },
+  "measured_gpu": false,
+  "transferred_to_studio": false,
+  "includes_throughput_round_two": true,
+  "unchanged_from_a92b32cc": {
+    "neoblender_bridge": "d53d577ff644bbb59f2f8fd98196808b9a665ef0",
+    "profiles": "7c8371089cb0df77b5845602899a441f7ff7581d",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/huge/project.py": "abf4494ee65997625c1e3e690568a7e25930586c",
+    "bench/integrated/raw_passes.py": "627e3dcd03fdba5f0b25c619005d4c318edbc4b6",
+    "bench/integrated/cycles_policy.py": "c0e111e658007d2122324d9c0260f1c6a2ffe41d",
+    "bench/integrated/release_policy.py": "0b0dc57a0b0faff3dcd74190075d5ce6a519218d",
+    "bench/unified/quality.py": "e323b125816889cc5b10199c6075d2afaf2f1ddf",
+    "bench/unified/plan.py": "2fca06583f28c8e01df1d594f8cdc4d08d94d3b1",
+    "bench/unified/still_parity.py": "ceffd9f82957d22f0b7484ead981b60ac616b25f",
+    "bench/unified/raw_cache.py": "4fd68cf6701b9d7d5458b0d22351d33ed7f254cf",
+    "bench/unified/reference_cache.py": "ef504f93263a43feb14419b0bb2bedb9d8947e29",
+    "bench/unified/references.py": "d0a57817e7bcaac1ce61900b6f3d32555c3b7d11",
+    "bench/unified/raw_pair.py": "8b9267a3fd176a0d1e9273b7e9067eb984321d1d",
+    "bench/unified/blender_job.py": "00f9c2af9813b19af09b99d4f38b883ccce8b2d9",
+    "bench/unified/suite.json": "946d1e5e1396a21734c1bb66ddb51d4bcc2e6469",
+    "bench/unified/assets.json": "6a1dbb5df11f5914747ee3a790d57fca6c3389c5",
+    "bench/unified/controls.json": "b19aff20667824fd2d3f1bd8981026a32a13553b"
+  },
+  "export_and_shader_files_matching_4f2dda9a": [
+    "bench/huge/bridge/node_graph.py",
+    "bench/huge/instanced.py",
+    "bench/huge/render_tangent.py",
+    "bench/huge/test_render_tangent.py",
+    "crates/neoblender-render/src/huge/base.metal",
+    "crates/neoblender-render/src/huge/instanced.metal",
+    "crates/neoblender-render/src/huge/instanced/path_features_test.rs",
+    "crates/neoblender-render/src/huge/instanced/range_test.rs",
+    "crates/neoblender-render/src/huge/instanced/registers.rs",
+    "crates/neoblender-render/src/material_nodes.metal",
+    "crates/neoblender-render/src/material_nodes.rs"
+  ],
+  "unified_diffs_from_R26": [
+    "Frame.capture + test_capture",
+    "run and audit labels",
+    "README"
+  ],
+  "snapshot_invalidation": {
+    "test": "Synthetic Neo stream seal/reopen. Fixed mock Blender identity. 0 = R26, 1 = first patch only, 2 = R27.",
+    "changes": [
+      [
+        "instanced.py",
+        "render_tangent.py"
+      ],
+      [
+        "bridge/node_graph.py"
+      ]
+    ],
+    "mock_digests": [
+      "291d6695d42887ce86f52e17d3e5e248f41d64b2dd5d572a7a25d4d24ece6a75",
+      "36bb1bc12bfce4258797b5636f757aa0096d1b842f4fb0e18ff581f427a388c4",
+      "817d186b1d96c7906ab92c5cbd781d1d5f33f56ebbc182a4d9814b9f2353fcfb"
+    ],
+    "results": {
+      "0->0": "hit",
+      "0->1": "rejected",
+      "1->2": "rejected",
+      "0->2": "rejected",
+      "2->2": "hit"
+    }
+  },
+  "single_pick_checks": 6,
+  "single_revert_checks": 6,
+  "combined_checks": 1,
+  "cargo_tests_built": 29,
+  "rust_host": [
+    {
+      "module": "neoblender_dsl",
+      "total": 19,
+      "passed": 19,
+      "not_run": 0,
+      "binary_sha256": "e50cc1d0daf7f2baa5c702844049810e1731ff89f685aa92dcfe13144cd28be6"
+    },
+    {
+      "module": "neoblender_ir",
+      "total": 18,
+      "passed": 18,
+      "not_run": 0,
+      "binary_sha256": "24c81fbbae3dab413db0cefff41d52ad5587a34fd5813f027bd515b77e31b5c6"
+    },
+    {
+      "module": "neoblender_render",
+      "total": 557,
+      "passed": 129,
+      "not_run": 428,
+      "binary_sha256": "9dda14105ba83c3369e0bcf229e53edbaa6654f77bb6b83a76deb0703426f0e4"
+    }
+  ],
+  "format_check": {
+    "base": "b22db6e68e44bf98fd95a4a16a233559b0fdfc57",
+    "candidate": "109ddf790e9a163e49387d0fe9eb8ee2d06d532d",
+    "command": "cargo fmt --check",
+    "baseline_raw": {
+      "exit": 1,
+      "files": 25,
+      "hunks": 221,
+      "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+    },
+    "candidate_raw": {
+      "exit": 1,
+      "files": 25,
+      "hunks": 221,
+      "edit_digest": "2dd16ff5879d9d04ad28d0c79347da52f52f08ca7d61d9f99e5eef77f4effcf0"
+    },
+    "new_hunks": 0,
+    "resolved_hunks": {},
+    "baseline_formatting_applied_in_temporary_copy_only": true,
+    "candidate_after_baseline_format_exit": 0
+  },
+  "metal_compiler": "Metal Toolchain unavailable on build host. Still shaders were not precompiled. No device tests.",
+  "observer_linked": {
+    "gpu_bench": "588ae6e641528619fcf2c02b72b2d57036c34a2368efb4fd0aca520929cddad2",
+    "instanced": "74ceb2a554c68dc3438334f9fad4f78056c922fe80cda6a0f7568e0a44281a38"
+  },
+  "observer_test": {
+    "test": "Synthetic stand-in buffers only, extracted Objective-C observer to Python aggregate; no Metal device",
+    "numbers": {
+      "timed": {
+        "ticket": "fixture-000-pair37",
+        "pid": 89834,
+        "call": 3,
+        "command": 1,
+        "ms": 141.551
+      },
+      "source": null,
+      "count": 4,
+      "calls": 3,
+      "over": [
+        {
+          "ticket": "fixture-000-pair37",
+          "pid": 89834,
+          "call": 2,
+          "command": 1,
+          "ms": 100.0
+        },
+        {
+          "ticket": "fixture-000-pair37",
+          "pid": 89834,
+          "call": 3,
+          "command": 1,
+          "ms": 141.551
+        }
+      ],
+      "gaps": []
+    },
+    "invalid_cases": [
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "incomplete OIDN command receipt"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "invalid OIDN GPU timestamps"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "incomplete OIDN call coverage"
+      },
+      {
+        "ticket": "fixture-000-pair37",
+        "reason": "gap in OIDN call sequence"
+      }
+    ]
+  },
+  "shader_math_on_cpu": [
+    "rectangle 256/256, max omega error 1.4365917e-07, max inverse error 1.1708425e-07",
+    "range 3 profiles x 4 receiver positions passed",
+    "guides 7/7 vectors passed",
+    "R27 lamp weights, 12 adaptive/depth draws, weighted normal, diffuse and deferred colours passed",
+    "independent lamp clamping 3/3 vectors passed",
+    "coplanar mask 8/8 points including degenerate, edge and uncovered regions passed"
+  ],
+  "python_tests": [
+    {
+      "package": "bench/caustics",
+      "count": 42,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "dd10c9d9c78292cd6fd9a0a2081e7a62bec95a6c90fe895d55bf66470420ddaa",
+      "failures": []
+    },
+    {
+      "package": "bench/core",
+      "count": 57,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "3bf86eda8780cf2f2fcb84d3222da9d746b1d9485467c653826a70f506659ae5",
+      "failures": []
+    },
+    {
+      "package": "bench/eval/tests",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "a5744e125e89bd7864c12045efe2ca669ee12315d455d9819163bef07a67ce60",
+      "failures": []
+    },
+    {
+      "package": "bench/huge",
+      "count": 132,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "d1e9434259122c3d9ece3c9c77e010b46e930a84129f9e13c1b3709f47a1e059",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated",
+      "count": 118,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "18748960cacd40fd6e72e5a76c569d5d520bb68c56eaba85199fd28944deeca3",
+      "failures": []
+    },
+    {
+      "package": "bench/integrated/compat",
+      "count": 6,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "f57332d46d112e82161fe456aca02b0b3760d87a325a1b975de182b22af4e0ea",
+      "failures": []
+    },
+    {
+      "package": "bench/production",
+      "count": 83,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7a1c84df48eda49471a1249db2bdf44735137a2a6810dd71fc6bd1948cec9661",
+      "failures": []
+    },
+    {
+      "package": "bench/unified",
+      "count": 66,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "279c32c1eb2ae29027f45ab97ff140ff13bf9f22e73e5880c6cdab331e0829d4",
+      "failures": []
+    },
+    {
+      "package": "bench/video_denoise",
+      "count": 39,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7c55e97e333fcd0c28f6e19d94bd2e74d40d5468cc7e778bb3cf133d34543378",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v5",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "d386718bfb48e4a4e684c2b5f7ed3bc655a5609253f98bd6d3187954b8444e48",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/v9",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "075f19c14b83450c231df172a59080d6b6d85611e85cc1aa8fa5e8dae9829bdc",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round3",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "44579bca10e203bda4909cb532957f407843245f5ef968c5465eb9cbefd09893",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round10",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "8f03fd2d9d0290d2d15be2ff553b46484bf345c52b47739dc22650406df3b60e",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round12",
+      "count": 5,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "d979691ca28dc090e6845aba57b5bb07f72471caacac454280bf1b44eccb7e06",
+      "failures": []
+    },
+    {
+      "package": "reports/video-10x/round13",
+      "count": 4,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+      "failures": []
+    },
+    {
+      "package": "bench/volume/sampling_test.py",
+      "count": 1,
+      "skipped": 0,
+      "rc": 0,
+      "sha256": "c19449443b5309019b150e5d47983f5462359bfeddf50f3d2b508c4c4269df2c",
+      "failures": []
+    }
+  ],
+  "python_total": 576,
+  "extracted_unified_retest": 66,
+  "export_probes": [
+    "27/27 distribution + bump flags through surface, compatibility and fallback compilers",
+    "6/6 linked world sampling flags",
+    "8/8 instanced cache hits recapture both enabled layers from the original path, including override",
+    "COMPAT_WARNING multi-closure displacement uses local bump differentials",
+    "18/18 explicit normal and displacement combinations on Surface + Compatible, 9/9 Extended fallback controls"
+  ],
+  "wave_probes": "389 host scheduling, FIFO retirement, timing validity, peak, guard and count checks passed",
+  "offline_audit": {
+    "run": "offline-diagnostic",
+    "device": "cpu",
+    "probe": "ee3cc548096df400b136d67e7d87a31efc5563ee26342758f751501d0face54e",
+    "product": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "d357778f65b96141c2118341b07908768f7021c7a4d5178ae920f520fd59c56a"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "2b4901dd8fa39a2c6e5d26be0af0c51b2095324365580c93e19ebdcc455aad3e"
+      }
+    },
+    "physics": {
+      "common": {
+        "total": 45,
+        "passed": 45,
+        "sha256": "fa1e07ce441faf63120bdd706adbc9d9d0710d035fc3d8dcdfd98fd9aaedb7b5"
+      },
+      "needle": {
+        "total": 6,
+        "passed": 6,
+        "sha256": "53a6b6c1dc08ab710ee86f7e544618618d9a231f0efc1f9de9a5e41cef58fa22"
+      }
+    }
+  },
+  "cpu_csv_match_R26_except_run_id": true,
+  "plan_equal_to_baseline": true,
+  "simulation": "Synthetic only: 32 unique keys, 13 stills, 19 sampled film frames, 188 raw calls, 32/32 warm hits, 0 extra renders, 32/32 imported, 0 imported leases charged",
+  "raw_cache": "19 legacy metadata keys, 32/32 v2 Studio journal keys matched with actual host metadata. No Studio buffers read."
+}
