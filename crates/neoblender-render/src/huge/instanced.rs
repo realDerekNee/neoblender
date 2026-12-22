@@ -1379,9 +1379,13 @@ fn render_inner<'scope>(
             d.newBufferWithLength_options(capacity * 192, MTLResourceOptions::StorageModePrivate)
                 .ok_or("continuation")
         };
-        let counters = d
-            .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
-            .ok_or("counts")?;
+        // One slot per band in flight. The host clears and reads a slot
+        // only after the band that last used it has completed.
+        let counter = || {
+            d.newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
+                .ok_or("counts")
+        };
+        let counters = [counter()?, counter()?];
         let rank = || {
             d.newBufferWithLength_options(capacity * 4, MTLResourceOptions::StorageModePrivate)
                 .ok_or("ranks")
@@ -1644,34 +1648,55 @@ fn render_inner<'scope>(
             let mut next_row = 0;
             let mut next_shadow = if deferred { 0 } else { h };
             let mut bands = 0u32;
-            while next_row < dispatch_rows || next_shadow < h {
-                let phase = usize::from(next_row == dispatch_rows);
-                let (cursor, end, scheduler) = if phase == 0 {
-                    (&mut next_row, dispatch_rows, &mut camera)
-                } else {
-                    (&mut next_shadow, h, &mut visibility)
-                };
-                let first_row = *cursor;
-                let wanted = if profile { end } else { scheduler.next(first_row, end - first_row) };
-                let (height, pixels) = if widths.is_empty() || phase != 0 {
-                    let count = wanted.min(rows);
-                    (count, w * count)
-                } else {
-                    bands::fit(&widths, first_row, wanted, rows * w)
-                };
-                if height == 0 {
-                    return Err("wave queue cannot fit one row".into());
+            // Without deferred walks the host makes no decision between two
+            // bands of a group. Commit the next band before waiting on the
+            // previous one, so the GPU never idles while this thread wakes,
+            // reads counts and encodes. Sizing lags by one measured band.
+            let overlap = wave && !deferred && !split && !profile && continuations.is_some();
+            let mut inflight: Option<(Obj<dyn MTLCommandBuffer>, u32, u32, usize, u32, usize)> = None;
+            let mut sequence = 0usize;
+            loop {
+                let more = next_row < dispatch_rows || next_shadow < h;
+                if !more && inflight.is_none() {
+                    break;
                 }
-                *cursor += height;
+                // (first row, height, phase, pixels, counter slot, GPU ms)
+                let mut finished = None;
+                let mut retired = None;
+                if more {
+                let phase = usize::from(next_row == dispatch_rows);
+                let (first_row, height, pixels) = {
+                    let (cursor, end, scheduler) = if phase == 0 {
+                        (&mut next_row, dispatch_rows, &mut camera)
+                    } else {
+                        (&mut next_shadow, h, &mut visibility)
+                    };
+                    let first_row = *cursor;
+                    let wanted = if profile { end } else { scheduler.next(first_row, end - first_row) };
+                    let (height, pixels) = if widths.is_empty() || phase != 0 {
+                        let count = wanted.min(rows);
+                        (count, w * count)
+                    } else {
+                        bands::fit(&widths, first_row, wanted, rows * w)
+                    };
+                    if height == 0 {
+                        return Err("wave queue cannot fit one row".into());
+                    }
+                    *cursor += height;
+                    (first_row, height, pixels)
+                };
                 bands += u32::from(phase == 0);
                 let last = next_row == dispatch_rows && next_shadow == h;
+                let slot = if overlap { sequence % 2 } else { 0 };
+                sequence += 1;
                 if let Some((active, ..)) = &continuations {
+                    // SAFETY: the band that last used this slot has completed.
                     unsafe {
-                        active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+                        active[slot].contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
                     }
                 }
                 let walk = walks.as_ref().filter(|_| phase == 0);
-                let mut submit = |segment: u32| autoreleasepool(|_| -> Result<f64> {
+                let mut submit = |segment: u32| autoreleasepool(|_| -> Result<(Option<Obj<dyn MTLCommandBuffer>>, f64)> {
                     let mut cb = queue.commandBuffer().ok_or("frame")?;
                     let mut subtotal = 0.;
                     let mut boundary = |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
@@ -1698,6 +1723,7 @@ fn render_inner<'scope>(
                         ];
                         if stage > 0 {
                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                            let active = &active[slot];
                             let e = cb.computeCommandEncoder().ok_or("queue length")?;
                             e.setComputePipelineState(scan);
                             unsafe {
@@ -1757,7 +1783,7 @@ fn render_inner<'scope>(
                             if let Some((active, queues, ranks, order, ..)) = &continuations {
                                 enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
                                 enc.setBuffer_offset_atIndex(Some(order), 0, 23);
-                                enc.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                enc.setBuffer_offset_atIndex(Some(&active[slot]), 0, 19);
                                 enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
                                 enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
                             }
@@ -1977,12 +2003,16 @@ fn render_inner<'scope>(
                         enc.endEncoding();
                     }
                     peak = peak.max(d.currentAllocatedSize());
+                    if overlap {
+                        cb.commit();
+                        return Ok((Some(cb), subtotal));
+                    }
                     let span = complete(&cb)?;
                     let ms = (span[1] - span[0]) * 1000.;
                     if split {
                         timestamps.push(json!([i, pass, phase, stages, "film", ms]));
                     }
-                    Ok(subtotal + ms)
+                    Ok((None, subtotal + ms))
                 });
                 let mut measured = 0.;
                 let mut segment = 0;
@@ -1991,7 +2021,13 @@ fn render_inner<'scope>(
                         // SAFETY: the sole previous writer has completed.
                         unsafe { pending.contents().as_ptr().cast::<u32>().write(0) };
                     }
-                    let ms = submit(segment)?;
+                    let (committed, ms) = submit(segment)?;
+                    if let Some(cb) = committed {
+                        // Only the previous band can still be running. It
+                        // is retired, checked and recorded below.
+                        retired = inflight.replace((cb, first_row, height, phase, pixels, slot));
+                        break;
+                    }
                     // SAFETY: submit waits for all encoders which reference the shared word.
                     let flags = unsafe { fault.contents().as_ptr().cast::<u32>().read() };
                     if flags != 0 {
@@ -2015,6 +2051,31 @@ fn render_inner<'scope>(
                         return Err("deferred walk exceeded 96 steps".into());
                     }
                 }
+                if !overlap {
+                    finished = Some((first_row, height, phase, pixels, slot, measured));
+                }
+                } else {
+                    retired = inflight.take();
+                }
+                if let Some((cb, first_row, height, phase, pixels, slot)) = retired {
+                    let span = completed_times(&cb)?;
+                    let ms = (span[1] - span[0]) * 1000.;
+                    // A later band may already be running. Its guard can
+                    // surface here; the frame still fails before publishing.
+                    let flags = unsafe { fault.contents().as_ptr().cast::<u32>().read() };
+                    if flags != 0 {
+                        diagnostics();
+                        return Err(format!(
+                            "instance walk guard {flags:#x} frame {i} group {pass} phase {phase} rows {first_row}+{height} segment 0"
+                        ));
+                    }
+                    submissions.push((i, pass, phase, first_row, height, 0, ms));
+                    submission_ms.push(ms);
+                    finished = Some((first_row, height, phase, pixels, slot, ms));
+                }
+                let Some((first_row, height, phase, pixels, slot, measured)) = finished else {
+                    continue;
+                };
                 if mode != 0 {
                     probes.push(measured);
                     continue;
@@ -2032,7 +2093,11 @@ fn render_inner<'scope>(
                 }
                 busy += measured;
                 if !profile {
-                    scheduler.record(first_row, height, measured);
+                    if phase == 0 {
+                        camera.record(first_row, height, measured);
+                    } else {
+                        visibility.record(first_row, height, measured);
+                    }
                 }
                 if wave && !split && !profile {
                     rows_per_band.push(height);
@@ -2041,7 +2106,7 @@ fn render_inner<'scope>(
                     shadow += measured;
                 }
                 if let Some((active, ..)) = &continuations {
-                    let n = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), stages + 1) };
+                    let n = unsafe { std::slice::from_raw_parts(active[slot].contents().as_ptr().cast::<u32>(), stages + 1) };
                     if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > pixels * group {
                         return Err("invalid continuation counts".into());
                     }
