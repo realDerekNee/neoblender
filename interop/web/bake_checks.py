@@ -1,8 +1,13 @@
-"""Two checks on what Cycles baked, as plain array work (tests: python3 test_bake_checks.py).
+"""Checks on what Cycles baked, as plain array work (tests: python3 test_bake_checks.py).
 
 - `emitting_ids`: which materials a page's emission map lights.
 - `Passes`: sums a lightmap's passes and names the ones that lost part of their work on the GPU.
+- `GpuErrors`: whether Cycles reported lost GPU work while a block ran.
 """
+import os
+import sys
+import tempfile
+
 import numpy as np
 
 
@@ -85,3 +90,31 @@ class Passes:
             self._add(p)
         self.held = []
         return self.total
+
+
+class GpuErrors:
+    """`lost` says whether Cycles lost GPU work while the block ran. A Metal command buffer that is discarded is no error
+    to Python: the bake finishes with nothing in it, and only the log tells. What the block prints goes through a file,
+    then on to where it was going."""
+
+    def __enter__(self):
+        self.lost = False
+        sys.stdout.flush()
+        sys.stderr.flush()
+        self.streams = [(fd, os.dup(fd), tempfile.TemporaryFile()) for fd in (1, 2)]
+        for fd, _, file in self.streams:
+            os.dup2(file.fileno(), fd)
+        return self
+
+    def __exit__(self, *_):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        for fd, was, file in self.streams:
+            os.dup2(was, fd)
+            os.close(was)
+            file.seek(0)
+            text = file.read()
+            file.close()
+            self.lost |= b"Command buffer not completed" in text
+            while text:
+                text = text[os.write(fd, text):]
