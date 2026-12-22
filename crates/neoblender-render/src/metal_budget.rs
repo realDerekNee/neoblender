@@ -116,7 +116,10 @@ impl Bands {
         } else if !wave {
             Budget::new(1 << 14, SERIAL_PATHS, 12.)
         } else if costly {
-            Budget::new(1 << 14, 1 << 15, 12.)
+            // Start small and grow only on measured GPU intervals. A fixed
+            // 32 Ki path ceiling left 5-14 ms commands on a 40-core GPU, so
+            // most of a wide frame was launch overhead and an idle device.
+            Budget::new(1 << 14, 1 << 18, 24.)
         } else {
             // A band crossing into geometry can cost several times as much
             // as the preceding sky band before feedback becomes available.
