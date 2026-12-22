@@ -1762,7 +1762,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     if (l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
-        f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
+        // A standalone Glossy has a constant tint even in the delta limit.
+        // Only the metallic Principled lobe uses the grazing-angle Schlick term.
+        f = l.weight * (l.eta < 0.f ? l.tint : mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f)));
         pdf = l.sw / c.sw_sum;
         label = L_MIRROR;
         return dot(c.ng, wo) > 0.f;
