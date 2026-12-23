@@ -6,8 +6,9 @@ shader; without a Principled they fell back to a node's unlinked default and bak
 replaces the closure tree under the material output with a single Principled whose inputs follow the old
 nodes: links are kept, Mix Shader factors become Mix nodes per input, Add shaders add colours.
 
-Only trees with such older BSDFs are touched; Principled-only materials (with Transparent or Emission mixed
-in) keep the converter's existing handling.
+The same goes for two or more Principleds mixed together (a cloth of two halves): the converter reads one, so
+the others' colours were lost. A single Principled, with Transparent or Emission mixed in, keeps the converter's
+existing handling.
 """
 
 # What each older closure stands for in Principled terms.
@@ -75,8 +76,8 @@ def needs_modernizing(mat):
     out, src = _surface(mat)
     if src is None:
         return False
-    nt = mat.node_tree
-    return any(nt.nodes[n].bl_idname in LEGACY for n in _closures(src))
+    kinds = [mat.node_tree.nodes[n].bl_idname for n in _closures(src)]
+    return any(k in LEGACY for k in kinds) or kinds.count("ShaderNodeBsdfPrincipled") > 1
 
 
 def _value(sock, kind):
