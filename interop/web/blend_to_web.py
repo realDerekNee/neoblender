@@ -22,8 +22,10 @@ for animated objects. Run with --disable-autoexec: scripts embedded in a downloa
 import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bake_checks import Passes, emitting_ids  # noqa: E402
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
+from light_nodes import blackbody, light_shader  # noqa: E402
 
 import numpy as np
 
@@ -67,7 +69,9 @@ PROBE_W = int(arg("--probe-width", "1024"))
 SKY_W = int(arg("--sky-width", "4096"))
 DENSITY_NEAR = float(arg("--density-near", "5"))
 DENSITY_FLOOR = float(arg("--density-floor", "0.06"))
-MARGIN = int(arg("--margin", "8"))
+# Texels baked past each island's edge. Every island pays for it on all sides: at 8, a scene of small parts kept
+# its atlas for the gaps (Cozy Kitchen: 35,515 islands on 2% of the page). What is left between is filled in.
+MARGIN = int(arg("--margin", "2"))
 # Several atlas pages (material maps and lightmap each), objects split between them by surface area, for scenes
 # too big for one: each page gets the full --atlas resolution.
 PAGES = max(1, int(arg("--pages", "1")))
@@ -161,6 +165,26 @@ if bpy.context.selected_objects:
     except Exception as e:
         note(f"duplicates_make_real: {e}")
 
+# Collection instances from a linked library (Classroom's desks and lamps) bring linked meshes and materials.
+# Linked data is read-only: the older-shader fold and the material bakes never reached it, and the desks baked
+# grey. Everything that renders is made local.
+_linked = [o for o in sc.objects if renders(o) and (
+    o.library or getattr(o.data, "library", None) or any(s.material and s.material.library for s in o.material_slots))]
+if _linked:
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in _linked:
+        try:
+            o.select_set(True)
+        except Exception:
+            pass
+    if bpy.context.selected_objects:
+        vl.objects.active = bpy.context.selected_objects[0]
+        try:
+            bpy.ops.object.make_local(type="ALL")
+            note(f"linked data made local ({len(_linked)} objects)")
+        except Exception as e:
+            note(f"make_local: {e}")
+
 # Everything that renders becomes a plain mesh object (modifiers, curves, text), keeping transforms,
 # parents and animation.
 keep = [o for o in sc.objects if o.type in GEOM and renders(o)]
@@ -184,10 +208,27 @@ meshes = [o for o in meshes if o.data.polygons]
 # up through the reflection probe instead.
 cards = [o for o in meshes if not o.visible_camera]
 meshes = [o for o in meshes if o.visible_camera]
-# Drop what does not render, so nothing hidden ends up in the file.
-for o in list(sc.objects):
-    if o.type in GEOM | {"CURVES", "POINTCLOUD", "VOLUME", "GPENCIL", "GREASEPENCIL"} and o not in meshes and o not in cards:
-        bpy.data.objects.remove(o, do_unlink=True)
+# Drop what does not render, so nothing hidden ends up in the file. What hangs on a dropped object stays where it
+# is: Classroom's window blinds are children of planes without faces, and without them all eight fell in one place
+# near the room's origin, leaving the windows bare and the sun in the room.
+doomed = {o for o in sc.objects
+          if o.type in GEOM | {"CURVES", "POINTCLOUD", "VOLUME", "GPENCIL", "GREASEPENCIL"}
+          and o not in meshes and o not in cards}
+if ANIM:
+    # Its motion may be what moves them: a dropped object with children left stays (it has nothing to show).
+    def carries(o):
+        return any(c not in doomed or carries(c) for c in o.children)
+
+    doomed = {o for o in doomed if not carries(o)}
+vl.update()
+orphans = [(c, c.matrix_world.copy()) for o in doomed for c in o.children if c not in doomed]
+for c, m in orphans:
+    c.parent = None
+    c.matrix_world = m
+if orphans:
+    note(f"{len(orphans)} objects keep their place without a parent that doesn't render")
+for o in doomed:
+    bpy.data.objects.remove(o, do_unlink=True)
 note(f"{len(meshes)} mesh objects, {sum(len(o.data.polygons) for o in meshes)} faces")
 
 
@@ -664,7 +705,7 @@ if needs_atlas:
 def new_image(name, float_buffer, color=(0, 0, 0, 1)):
     if name in bpy.data.images:
         bpy.data.images.remove(bpy.data.images[name])
-    img = bpy.data.images.new(name, ATLAS, ATLAS, alpha=False, float_buffer=float_buffer)
+    img = bpy.data.images.new(name, ATLAS, ATLAS, alpha=True, float_buffer=float_buffer)
     img.generated_color = color
     if not float_buffer:
         img.colorspace_settings.name = "Non-Color"
@@ -690,7 +731,7 @@ def set_targets(img, objs):
     return added
 
 
-def bake(kind, img, objs, samples, pass_filter=None):
+def bake(kind, img, objs, samples, pass_filter=None, normal_space="TANGENT", margin=MARGIN):
     sc.cycles.samples = samples
     sc.cycles.use_denoising = False
     set_targets(img, objs)
@@ -698,15 +739,25 @@ def bake(kind, img, objs, samples, pass_filter=None):
     for o in objs:
         o.select_set(True)
     vl.objects.active = objs[0]
-    kw = dict(type=kind, margin=MARGIN, margin_type="EXTEND", use_clear=True, target="IMAGE_TEXTURES",
+    kw = dict(type=kind, margin=margin, margin_type="EXTEND", use_clear=True, target="IMAGE_TEXTURES",
               uv_layer="nb_atlas")
     if pass_filter is not None:
         kw["pass_filter"] = pass_filter
     if kind == "NORMAL":
-        kw.update(normal_space="TANGENT")
+        kw.update(normal_space=normal_space)
     t = time.time()
     bpy.ops.object.bake(**kw)
     note(f"baked {kind} {sorted(pass_filter or [])} {samples} spp in {time.time() - t:.1f}s")
+
+
+def unkey(path):
+    """Drop the keyframes and driver of a scene setting: Blender puts their value back over ours at every update."""
+    sc.driver_remove(path)
+    action = sc.animation_data and sc.animation_data.action
+    for bag in [b for l in action.layers for s in l.strips for b in s.channelbags] if action else []:
+        for fc in [f for f in bag.fcurves if f.data_path == path]:
+            bag.fcurves.remove(fc)
+            note(f"{path} was animated: keyframes dropped")
 
 
 def pixels(img):
@@ -715,6 +766,24 @@ def pixels(img):
     a = a.reshape(img.size[1], img.size[0], 4)[::-1]  # rows top to bottom
     note(f"  {img.name}: mean {a[..., :3].mean():.4g} max {a[..., :3].max():.4g}")
     return a
+
+
+def fill_gaps(arr, covered):
+    """The texels no island covers take the colours around them (averages of ever larger squares), so neither the
+    denoiser nor a smaller mip level mixes black into the islands' edges."""
+    levels, a, w = [], arr * covered[..., None], covered.astype(np.float32)
+    while True:
+        levels.append((a, w))
+        h, v = w.shape
+        if h < 2 or v < 2 or h % 2 or v % 2:
+            break
+        n = w.reshape(h // 2, 2, v // 2, 2).sum(axis=(1, 3))
+        a = (a * w[..., None]).reshape(h // 2, 2, v // 2, 2, -1).sum(axis=(1, 3)) / np.maximum(n, 1)[..., None]
+        w = (n > 0).astype(np.float32)
+    out = levels[-1][0]
+    for a, w in reversed(levels[:-1]):
+        out = np.where(w[..., None] > 0, a, out.repeat(2, axis=0).repeat(2, axis=1))
+    return out.astype(np.float32)
 
 
 def save_png(arr, path, srgb_encode=False):
@@ -835,6 +904,27 @@ class CoordSwap:
                     nt.links.new(o, t)
 
 
+def unmirror(me, world):
+    """Puts a mirrored part (negative scale) in the world with its faces and shading normals the right way out.
+
+    Joining it as it is leaves its faces inside out, and its light is baked on the wrong side: Classroom's door and
+    nine of the papers on its boards, all mirrored copies, came out black in the live view."""
+    corners = normals = None
+    if me.has_custom_normals:
+        n = np.empty(len(me.corner_normals) * 3, dtype=np.float32)
+        me.corner_normals.foreach_get("vector", n)
+        normals = n.reshape(-1, 3) @ np.linalg.inv(np.array(world.to_3x3(), dtype=np.float64))
+        normals /= np.maximum(np.linalg.norm(normals, axis=1, keepdims=True), 1e-12)
+        corners = []  # flip_normals reverses each face's corners after its first
+        for p in me.polygons:
+            c = range(p.loop_start, p.loop_start + p.loop_total)
+            corners += [c[0], *c[:0:-1]]
+    me.transform(world)
+    me.flip_normals()
+    if normals is not None:
+        me.normals_split_custom_set(normals[corners].tolist())
+
+
 def bake_proxy(objs):
     """Join world-space copies of `objs` into one mesh: Cycles then syncs the scene once per pass instead of
     once per object (hundreds of parts took minutes per pass). Originals are hidden while it exists."""
@@ -854,7 +944,10 @@ def bake_proxy(objs):
             a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
         d = bpy.data.objects.new("nb_proxy_part", me)
         sc.collection.objects.link(d)
-        d.matrix_world = o.matrix_world.copy()
+        if o.matrix_world.to_3x3().determinant() < 0:
+            unmirror(me, o.matrix_world)
+        else:
+            d.matrix_world = o.matrix_world.copy()
         for i, sl in enumerate(o.material_slots):
             if sl.link == "OBJECT" and i < len(d.material_slots):
                 d.material_slots[i].link = "OBJECT"
@@ -1040,6 +1133,28 @@ class MaskSwap:
             m.node_tree.nodes.remove(em)
 
 
+class IdSwap:
+    """Each material emits its number (1, 2, ...), so one bake tells which material every texel belongs to."""
+
+    def __init__(self, mats_):
+        mats_ = list(dict.fromkeys(mats_))
+        self.saved, self.names = [], [m.name for m in mats_]
+        for i, m in enumerate(mats_):
+            r = out_surface(m)
+            if not r:
+                continue
+            out, _ = r
+            nt = m.node_tree
+            em = nt.nodes.new("ShaderNodeEmission")
+            em.inputs["Color"].default_value = (1, 1, 1, 1)
+            em.inputs["Strength"].default_value = float(i + 1)
+            old = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
+            nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+            self.saved.append((m, out, old, em))
+
+    restore = MaskSwap.restore
+
+
 def bake_lightmap(proxy, tag, with_color):
     """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
     # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
@@ -1047,26 +1162,51 @@ def bake_lightmap(proxy, tag, with_color):
     passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
     if BAKE_DEVICE:
         sc.cycles.device = BAKE_DEVICE
-    acc = {"irr": None, "full": None}
-    jobs = [("irr", {"DIRECT", "INDIRECT"})] + ([("full", {"COLOR", "DIRECT", "INDIRECT"})] if with_color else [])
+    unkey("cycles.seed")  # Classroom keys it: all 11 passes had the same noise, and the average kept it
+    jobs = {"irr": {"DIRECT", "INDIRECT"}}
+    if with_color:
+        jobs["full"] = {"COLOR", "DIRECT", "INDIRECT"}
+    sums, covered = {k: Passes() for k in jobs}, np.zeros((ATLAS, ATLAS), dtype=bool)
+
+    def one(key, i, attempts):
+        for attempt in attempts:
+            sc.cycles.seed = LM_SEED + i
+            # a fresh image every pass: re-baking into the same one sometimes reads back cleared
+            img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
+            bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), jobs[key])
+            part = pixels(img)
+            covered[part[..., 3] > 0] = True
+            part = part[..., :3].copy()
+            bpy.data.images.remove(img)
+            if part.max() > 0:
+                break
+            # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
+            device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
+            note(f"empty lightmap pass, baking it again on the {device}")
+            sc.cycles.device = device
+        sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
+        return part
+
     for i in range(passes):
-        sc.cycles.seed = LM_SEED + i
-        for key, flt in jobs:
-            for attempt in range(3):
-                # a fresh image every pass: re-baking into the same one sometimes reads back cleared
-                img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
-                bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), flt)
-                part = pixels(img)[..., :3].copy()
-                bpy.data.images.remove(img)
-                if part.max() > 0:
-                    break
-                # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
-                device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
-                note(f"empty lightmap pass, baking it again on the {device}")
-                sc.cycles.device = device
-            sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
-            acc[key] = part if acc[key] is None else acc[key] + part
-    return acc["irr"] / passes, (acc["full"] / passes if with_color else None)
+        for key in jobs:
+            again = sums[key].add(i, one(key, i, range(3)))
+            while again:
+                j, was = again.pop()
+                note(f"lightmap pass {j} ({key}) lacks part of its light, baking it again")
+                if sums[key].add(j, one(key, j, range(3, 6)), was=was):
+                    note(f"lightmap pass {j} ({key}) lost light twice, baking it on the CPU")
+                    sc.cycles.device = "CPU"
+                    sums[key].add(j, one(key, j, range(6, 9)), trust=True)
+    acc = {k: sums[k].finish() if k in sums else None for k in ("irr", "full")}
+    normals = None
+    if LM_DENOISE:
+        img = new_image(f"nb_guide{tag}", True)
+        bake("NORMAL", img, [proxy], 1, normal_space="OBJECT")
+        n = pixels(img)
+        normals = np.where(covered[..., None], n[..., :3] * 2 - 1, 0).astype(np.float32)
+        bpy.data.images.remove(img)
+    irr, full = (None if acc[k] is None else fill_gaps(acc[k] / passes, covered) for k in ("irr", "full"))
+    return irr, full, normals
 
 
 def bake_maps(proxy, proxy_mats, with_mask):
@@ -1105,6 +1245,20 @@ def bake_maps(proxy, proxy_mats, with_mask):
         img = new_image("nb_emission", True)
         bake("EMIT", img, [proxy], MAT_SAMPLES)
         maps["emission"] = pixels(img)
+        if (maps["emission"][..., :3] > 0).any():
+            sw = IdSwap(proxy_mats)
+            img = new_image("nb_ids", True)
+            # The scene's own clamp would cut the numbers (Classroom clamps direct light at 5.5).
+            clamps = sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect
+            sc.cycles.sample_clamp_direct = sc.cycles.sample_clamp_indirect = 0
+            try:
+                # No margin: past an island's edge Blender averages the numbers around it into one of nobody's.
+                bake("EMIT", img, [proxy], 1, margin=0)
+            finally:
+                sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect = clamps
+                sw.restore()
+            maps["ids"] = pixels(img)[..., 0].copy()
+            maps["id_names"] = sw.names
         if with_mask:
             sw = MaskSwap(proxy_mats, sss_mats)
             img = new_image("nb_sss", True)
@@ -1118,15 +1272,19 @@ def bake_maps(proxy, proxy_mats, with_mask):
     return maps
 
 
-def denoise(arr, tag):
-    """OIDN on a float RGB atlas through a throwaway compositor scene; the array back, or as it was on failure."""
+def denoise(arr, tag, normals):
+    """OIDN on a float RGB atlas through a throwaway compositor scene; the array back, or as it was on failure.
+    The surface normals tell it where each island ends: without them it took the noise of whole patches (Cozy
+    Kitchen's counter and wall ends) for texture and left it in."""
     h, w = arr.shape[:2]
     work = sc
     try:
-        img = bpy.data.images.new(f"nb_dn_{tag}", w, h, alpha=True, float_buffer=True)
-        a = np.ones((h, w, 4), dtype=np.float32)
-        a[..., :3] = arr
-        img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
+        imgs = {}
+        for socket, x in (("Image", arr), ("Normal", normals), ("Albedo", np.full_like(arr, 0.8))):
+            imgs[socket] = bpy.data.images.new(f"nb_dn_{tag}_{socket}", w, h, alpha=True, float_buffer=True)
+            a = np.ones((h, w, 4), dtype=np.float32)
+            a[..., :3] = x
+            imgs[socket].pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
         tmp = bpy.data.scenes.new(f"nb_dn_{tag}")
         tmp.render.resolution_x, tmp.render.resolution_y, tmp.render.resolution_percentage = w, h, 100
         tmp.render.image_settings.file_format = "OPEN_EXR"
@@ -1134,8 +1292,6 @@ def denoise(arr, tag):
         tmp.view_settings.view_transform = "Standard"
         tree = bpy.data.node_groups.new(f"nb_dn_{tag}", "CompositorNodeTree")
         tmp.compositing_node_group = tree
-        n_img = tree.nodes.new("CompositorNodeImage")
-        n_img.image = img
         n_dn = tree.nodes.new("CompositorNodeDenoise")
         for k in ("use_hdr", "hdr"):
             if hasattr(n_dn, k):
@@ -1144,7 +1300,12 @@ def denoise(arr, tag):
             n_dn.inputs["HDR"].default_value = True
         tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
         n_out = tree.nodes.new("NodeGroupOutput")
-        tree.links.new(n_img.outputs["Image"], n_dn.inputs["Image"])
+        for socket, img in imgs.items():
+            n_img = tree.nodes.new("CompositorNodeImage")
+            n_img.image = img
+            tree.links.new(n_img.outputs["Image"], n_dn.inputs[socket])
+        if "Prefilter" in n_dn.inputs:
+            n_dn.inputs["Prefilter"].default_value = "None"  # the guides have no noise of their own
         tree.links.new(n_dn.outputs["Image"], n_out.inputs[0])
         tmp.render.use_compositing = True
         path = os.path.join(OUT, f"_dn_{tag}.exr")
@@ -1155,7 +1316,7 @@ def denoise(arr, tag):
         b = np.empty(w * h * 4, dtype=np.float32)
         res.pixels.foreach_get(b)
         out = b.reshape(h, w, 4)[::-1][..., :3].copy()
-        for x in (res, img):
+        for x in (res, *imgs.values()):
             bpy.data.images.remove(x)
         bpy.data.scenes.remove(tmp)
         bpy.data.node_groups.remove(tree)
@@ -1215,15 +1376,15 @@ for k, objs in enumerate(pages):
     undo_attrs = coord_attrs(around)
     coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     try:
-        page_lm[k], page_full[k] = bake_lightmap(proxy, f"_{k}", page_sss[k])
+        page_lm[k], page_full[k], normals = bake_lightmap(proxy, f"_{k}", page_sss[k])
     finally:
         coords.restore()
         undo_attrs()
         proxy_done()
     if LM_DENOISE:
-        page_lm[k] = denoise(page_lm[k], f"irr{k}")
+        page_lm[k] = denoise(page_lm[k], f"irr{k}", normals)
         if page_full[k] is not None:
-            page_full[k] = denoise(page_full[k], f"full{k}")
+            page_full[k] = denoise(page_full[k], f"full{k}", normals)
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
@@ -1292,10 +1453,12 @@ def baked_page_materials(k, maps, objs):
     rough = maps["rough"]
     metal = maps["metal"]
     alpha = maps["alpha"]
+    covered = maps["base"][..., 3] > 0
+    base = fill_gaps(base, covered)
     save_png(np.clip(base, 0, 1), os.path.join(OUT, f_base), srgb_encode=True)
     orm = np.stack([np.ones_like(rough), np.clip(rough, 0, 1), np.clip(metal, 0, 1)], axis=2)
-    save_png(orm, os.path.join(OUT, f_orm))
-    save_png(np.clip(maps["normal"][..., :3], 0, 1), os.path.join(OUT, f_nrm))
+    save_png(fill_gaps(orm, covered), os.path.join(OUT, f_orm))
+    save_png(np.clip(fill_gaps(maps["normal"][..., :3], covered), 0, 1), os.path.join(OUT, f_nrm))
     emi = maps["emission"][..., :3]
     # The bake weights emission by coverage; blending multiplies by alpha again, so undo it once here.
     emi = emi / np.maximum(alpha, 0.05)[..., None]
@@ -1303,8 +1466,18 @@ def baked_page_materials(k, maps, objs):
     # dim ones usable).
     emax = float(emi.max()) if (emi > 0).any() else 0.0
     has_emission = emax > 1e-4
+    # The materials with a lit texel in the map as it is written (8-bit sRGB). Only they get it: a material that
+    # reads the shared map counts as a light as a whole, and the path tracer then samples every triangle of the
+    # scene for light (Monster Under the Bed: 499,983 triangles, of which 9,324 are on materials that emit).
+    # WebP also leaves a faint glow around the lit texels, which the others would pick up.
+    emits = set()
     if has_emission:
         save_png(np.clip(emi / emax, 0, 1), os.path.join(OUT, f_emi), srgb_encode=True)
+        ids = emitting_ids(maps["ids"], emi.max(axis=2) / emax > 0.5 / 255 / 12.92)
+        emits = {maps["id_names"][i - 1] for i in ids or () if i <= len(maps["id_names"])}
+        if not emits or max(ids) > len(maps["id_names"]):
+            note(f"page {k}: can't tell which materials emit, all of them get the emission map")
+            emits = set(maps["id_names"])
     has_alpha = bool(alpha_mats)
 
     def load(name, colorspace):
@@ -1358,7 +1531,7 @@ def baked_page_materials(k, maps, objs):
         nmap.uv_map = "nb_atlas"
         nt.links.new(tn.outputs["Color"], nmap.inputs["Color"])
         nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
-        if i_emi is not None:
+        if name in emits:
             te = tex(i_emi)
             nt.links.new(te.outputs["Color"], bsdf.inputs["Emission Color"])
             bsdf.inputs["Emission Strength"].default_value = emax
@@ -1368,6 +1541,9 @@ def baked_page_materials(k, maps, objs):
                 if kk in p.inputs and kk in bsdf.inputs and not p.inputs[kk].links:
                     bsdf.inputs[kk].default_value = p.inputs[kk].default_value
         replaced[name] = nm
+    if has_emission:
+        note(f"page {k}: {len(emits & set(names))} of {len(names)} baked materials emit: "
+             + ", ".join(sorted(emits & set(names))[:12]))
     for o in objs:
         if o not in bake_set:
             continue
@@ -1452,7 +1628,10 @@ except Exception as e:  # noqa: BLE001
 
 if portals:
     try:
+        _shown = {o for o in cards if not o.hide_render}
         _msg = apply_portals(sc, portals, meshes)
+        # A card whose sky went into the world must not light the room a second time as an area light.
+        cards = [o for o in cards if o not in _shown or not o.hide_render]
     except Exception as e:
         _msg = f"sky portal left as baked: {e}"
     if _msg:
@@ -1641,7 +1820,19 @@ for o in sc.objects:
                 "blend": L.spot_blend}
     else:
         kind = {"type": "point", "position": pos, "radius": L.shadow_soft_size}
-    rec = {"id": o.name, "kind": kind, "color": col, "energy": float(L.energy)}
+    # Cycles' light is its power and colour times what its node tree emits (light_nodes.py): Emission strength
+    # and colour (Blackbody), Light Falloff, a Ray Length fade. The lightmaps see all of it; the path tracer only
+    # what is written here.
+    shader = light_shader(L)
+    col = [c * t for c, t in zip(col, shader["tint"])]
+    if getattr(L, "use_temperature", False):
+        col = [c * t for c, t in zip(col, blackbody(L.temperature))]
+    energy = float(L.energy) * shader["strength"] * 2.0 ** float(getattr(L, "exposure", 0.0))
+    rec = {"id": o.name, "kind": kind, "color": col, "energy": energy}
+    if shader["falloff"]:
+        rec["falloff"] = shader["falloff"]
+    for n in shader["notes"]:
+        note(f"light {o.name}: {n}")
     if not o.visible_glossy:
         rec["glossy"] = False  # lights surfaces, but no highlight or mirror image (Blender ray visibility)
     lights.append(rec)
@@ -1763,6 +1954,9 @@ kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_apply=Tr
           export_normals=True, export_materials="EXPORT", export_cameras=False, export_lights=False,
           export_yup=True, export_animations=bool(ANIM and animated), export_image_format="WEBP",
           export_image_quality=88,
+          # Materials are factors, images or baked maps by now; pack.py would keep the colours, and viewers multiply
+          # by them.
+          export_vertex_color="NONE", export_all_vertex_colors=False,
           # Pages: each object carries its atlas page (`nb_page`) for the viewer's lightmap.
           export_extras=len(pages) > 1)
 if ANIM and animated:
