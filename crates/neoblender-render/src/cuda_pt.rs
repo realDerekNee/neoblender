@@ -513,6 +513,8 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         } => (3, scale, ring_scale, color2),
         ProceduralTex::Marble { scale, color2 } => (4, scale, 0.0, color2),
         ProceduralTex::BrushedMetal { scale, strength } => (5, scale, strength, [0.0; 3]),
+        // No CUDA kernel for it yet: the base colour only.
+        ProceduralTex::Grain { .. } => (0, 0.0, 0.0, [0.0; 3]),
     };
     let (bs, bd) = mi.bump.unwrap_or((0.0, 0.0));
     MatG {
@@ -1426,10 +1428,10 @@ fn base_params(
         env_w: env.width as u32,
         env_h: env.height as u32,
         env_strength: env.strength,
-        env_total: env.total,
-        env_solid: env.solid.is_some() as u32,
+        env_total: env.sampling_integral(),
+        env_solid: env.device_kind(),
         n_sel: ls.sel_pdf.len() as u32,
-        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
         eye: v4(cam.eye, 0.0),
         fwd: v4(cam.fwd, 0.0),
         right: v4(cam.right, 0.0),
@@ -1505,6 +1507,9 @@ pub(crate) fn render(
     display: Option<(crate::tonemap::ViewTransform, f32)>,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
+    if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
+        return Err("local volumes and volume bounces require CPU or Metal".into());
+    }
     static CACHE: Mutex<Option<CachedScene>> = Mutex::new(None);
     // Buffers and launches cover the window (the whole frame unless a region is rendered); batch sizes follow
     // the whole frame so every pixel accumulates its samples in the same groups as in a full render.
@@ -1574,7 +1579,7 @@ pub(crate) fn render(
     }
 
     let npx = (w as usize) * (h as usize);
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().any(|&v| v > 0.0);
     let mut p = base_params(
         ctx,
         cam,
@@ -1737,6 +1742,7 @@ pub(crate) struct GpuAnimSession {
     mesh_n: u32,
     env_entry: i32,
     mesh_entry: i32,
+    env_hdri: bool,
     env_w: u32,
     env_h: u32,
     env_strength: f32,
@@ -1775,6 +1781,9 @@ pub(crate) struct GpuAnimSession {
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+        if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
+            return Err("local volumes and volume bounces require CPU or Metal".into());
+        }
         gpu()?;
         if ctx.tris.is_empty() {
             return Err("empty scene".into());
@@ -1803,12 +1812,13 @@ impl GpuAnimSession {
             mesh_n: pk.meshl.len() as u32,
             env_entry: ls.env_entry.map_or(-1, |e| e as i32),
             mesh_entry: ls.mesh_entry.map_or(-1, |e| e as i32),
+            env_hdri: env.device_kind() == 2,
             env_w: env.width as u32,
             env_h: env.height as u32,
             env_strength: env.strength,
-            env_total: env.total,
+            env_total: env.sampling_integral(),
             env_solid: env.solid.is_some() as u32,
-            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
@@ -1960,17 +1970,19 @@ impl GpuAnimSession {
         denoise: bool,
         finalize: bool,
         need_temporal_aovs: bool,
+        default_display: bool,
         frame_cam: &crate::temporal::CameraFrame,
     ) -> Result<Option<AnimFrameGpu>, String> {
         let npx = (w as usize) * (h as usize);
         // Finish the frame on the GPU (temporal filter + AgX display transform) unless HB_GPU_DISPLAY=0 or the AgX
         // LUT is unavailable; then the HDR frame and AOVs go to the CPU post-process as before.
-        let gpu_finish = finalize
+        let gpu_finish = default_display
+            && finalize
             && !neoblender_ir::envvar::var("GPU_DISPLAY")
                 .map(|v| v == "0")
                 .unwrap_or(false)
             && gpu_display(crate::tonemap::ViewTransform::AgX).is_some();
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0);
         let p = Params {
             width: w,
             height: h,
@@ -1986,7 +1998,7 @@ impl GpuAnimSession {
             env_h: self.env_h,
             env_strength: self.env_strength,
             env_total: self.env_total,
-            env_solid: self.env_solid,
+            env_solid: if self.env_hdri { 2 } else { self.env_solid },
             n_sel: self.n_sel,
             env_solid_color: self.env_solid_color,
             eye: v4(cam0.eye, 0.0),

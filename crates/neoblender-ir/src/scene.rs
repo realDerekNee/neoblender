@@ -69,6 +69,12 @@ pub enum ProceduralTex {
         scale: f32,
         strength: f32,
     },
+    /// Fine grain (frosted glass, bead-blasted metal): the surface is cut into cells of 1/scale and each cell's
+    /// colour is the base times 1 + amount * (2 r - 1), r random per cell, so the mean colour stays the base. No bump.
+    Grain {
+        scale: f32,
+        amount: f32,
+    },
 }
 
 impl Default for ProceduralTex {
@@ -181,6 +187,14 @@ pub struct Material {
     /// Blender node graph driving Principled inputs (captured bpy materials).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<NoiseGraph>,
+    /// Ray types that do not see surfaces with this material ([`RayVisibility`] bits). Set by the renderers on a copy
+    /// for objects with a restricted [`Scene::ray_visibility`]; scripts leave it 0 (seen by every ray).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ray_hidden: u32,
+    /// Strength of a procedural texture's bump (Blender Bump node `Strength`); None keeps the texture's own, 0 turns
+    /// the bump off (a fine grain in the colour only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bump_strength: Option<f32>,
 }
 
 /// A captured Blender shader-node graph: Texture Coordinate (Object) -> Mapping (Point) ->
@@ -220,6 +234,10 @@ pub struct NoiseBump {
     pub strength: f32,
     pub distance: f32,
     pub filter_width: f32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 fn is_zero_f32(v: &f32) -> bool {
@@ -321,6 +339,28 @@ impl Material {
         "neon_pink",
         "fabric",
         "velvet",
+        // Studio library (measured metal reflectance, physicallybased.info; dielectric values from product
+        // photography practice). Made for `shot(...)` but usable anywhere.
+        "anodized_aluminum",
+        "space_black",
+        "space_gray_aluminum",
+        "polished_aluminum",
+        "stainless_steel",
+        "satin_titanium",
+        "polished_gold",
+        "rose_gold",
+        "polished_silver",
+        "sapphire",
+        "optical_glass",
+        "matte_glass",
+        "opal_glass",
+        "black_glass",
+        "white_ceramic",
+        "soft_touch",
+        "gloss_plastic",
+        "silicone",
+        "knit_fabric",
+        "leather",
     ];
 
     pub fn is_preset(name: &str) -> bool {
@@ -347,6 +387,8 @@ impl Material {
             attenuation_color: None,
             anisotropic: 0.0,
             graph: None,
+            ray_hidden: 0,
+            bump_strength: None,
         };
         match name.to_ascii_lowercase().as_str() {
             "studio_clay" | "clay" | "default" => base,
@@ -533,6 +575,154 @@ impl Material {
                 roughness: 0.92,
                 ..base
             },
+            // --- Studio library ---
+            // Bead-blasted anodized aluminum (a colour via color=: the dye shifts the metal's reflectance).
+            "anodized_aluminum" => Self {
+                base_color: [0.86, 0.87, 0.88],
+                metallic: 1.0,
+                roughness: 0.34,
+                ..base
+            },
+            // Dark anodized aluminum: a low, slightly cool metallic reflectance.
+            "space_black" => Self {
+                base_color: [0.055, 0.056, 0.062],
+                metallic: 1.0,
+                roughness: 0.36,
+                ..base
+            },
+            // Space grey anodized aluminum, bead-blasted (watch and laptop cases): dark metal, soft broad highlights.
+            "space_gray_aluminum" => Self {
+                base_color: [0.30, 0.31, 0.33],
+                metallic: 1.0,
+                roughness: 0.48,
+                ..base
+            },
+            // Aluminum F0 (0.913, 0.922, 0.924).
+            "polished_aluminum" => Self {
+                base_color: [0.913, 0.922, 0.924],
+                metallic: 1.0,
+                roughness: 0.06,
+                ..base
+            },
+            "stainless_steel" => Self {
+                base_color: [0.672, 0.637, 0.585],
+                metallic: 1.0,
+                roughness: 0.1,
+                ..base
+            },
+            // Titanium F0 (0.616, 0.582, 0.544), satin finish.
+            "satin_titanium" => Self {
+                base_color: [0.616, 0.582, 0.544],
+                metallic: 1.0,
+                roughness: 0.26,
+                ..base
+            },
+            // Gold F0 (1.0, 0.766, 0.336).
+            "polished_gold" => Self {
+                base_color: [1.0, 0.766, 0.336],
+                metallic: 1.0,
+                roughness: 0.08,
+                ..base
+            },
+            "rose_gold" => Self {
+                base_color: [0.96, 0.66, 0.56],
+                metallic: 1.0,
+                roughness: 0.12,
+                ..base
+            },
+            // Silver F0 (0.972, 0.960, 0.915).
+            "polished_silver" => Self {
+                base_color: [0.972, 0.96, 0.915],
+                metallic: 1.0,
+                roughness: 0.05,
+                ..base
+            },
+            // Sapphire crystal (watch glass, camera covers): IOR 1.77, perfectly clear.
+            "sapphire" => Self {
+                base_color: [1.0, 1.0, 1.0],
+                roughness: 0.0,
+                ior: 1.77,
+                transmission: 1.0,
+                ..base
+            },
+            // Clear optical glass (bottles, lenses): IOR 1.52, fully transmissive and fully opaque to alpha tricks.
+            "optical_glass" => Self {
+                base_color: [1.0, 1.0, 1.0],
+                roughness: 0.0,
+                ior: 1.52,
+                transmission: 1.0,
+                ..base
+            },
+            // Etched (matte) glass back of a phone: opaque, coloured through color=, soft satin highlight.
+            "matte_glass" => Self {
+                base_color: [0.62, 0.63, 0.64],
+                roughness: 0.34,
+                ior: 1.5,
+                clearcoat: 0.25,
+                clearcoat_roughness: 0.35,
+                ..base
+            },
+            // Frosted (acid-etched) bottle glass, as skincare bottles: all light passes through a rough surface, so
+            // the glass reads milky and translucent, edges and thin parts glow. `matte_glass` is the opaque phone back.
+            "opal_glass" => Self {
+                base_color: [0.88, 0.88, 0.87],
+                roughness: 0.32,
+                ior: 1.5,
+                transmission: 1.0,
+                ..base
+            },
+            // Glossy black glass (a screen that is off, piano black): almost no diffuse, a perfect coat.
+            "black_glass" => Self {
+                base_color: [0.004, 0.004, 0.005],
+                roughness: 0.3,
+                ior: 1.5,
+                clearcoat: 1.0,
+                clearcoat_roughness: 0.01,
+                ..base
+            },
+            "white_ceramic" => Self {
+                base_color: [0.86, 0.86, 0.85],
+                roughness: 0.3,
+                clearcoat: 1.0,
+                clearcoat_roughness: 0.04,
+                ..base
+            },
+            // Soft-touch black plastic (matte, no shine at the edges).
+            "soft_touch" => Self {
+                base_color: [0.028, 0.028, 0.03],
+                roughness: 0.68,
+                ..base
+            },
+            // Glossy white plastic (earbuds, cases).
+            "gloss_plastic" => Self {
+                base_color: [0.84, 0.84, 0.83],
+                roughness: 0.22,
+                clearcoat: 0.6,
+                clearcoat_roughness: 0.06,
+                ..base
+            },
+            "silicone" => Self {
+                base_color: [0.42, 0.44, 0.47],
+                roughness: 0.55,
+                ..base
+            },
+            "knit_fabric" => Self {
+                base_color: [0.30, 0.30, 0.31],
+                roughness: 0.96,
+                procedural: ProceduralTex::Noise {
+                    scale: 1400.0,
+                    detail: 1.0,
+                    color2: [0.255, 0.255, 0.265],
+                },
+                ..base
+            },
+            "leather" => Self {
+                base_color: [0.36, 0.18, 0.08],
+                roughness: 0.52,
+                clearcoat: 0.2,
+                clearcoat_roughness: 0.3,
+                ..base
+            },
             _ => base,
         }
     }
@@ -623,6 +813,77 @@ pub enum LightKind {
     },
 }
 
+/// Which rays see an object or a light: Cycles' Ray Visibility (`visible_camera`, `visible_diffuse`,
+/// `visible_glossy`, `visible_transmission`, `visible_shadow`). All on by default. A diffuse/glossy/transmission ray
+/// is the one leaving a surface through that kind of lobe; it also decides whether the surface takes an emitter's or
+/// a light's direct light through that lobe. `shadow` off: the thing casts no shadow (shadow rays pass through it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RayVisibility {
+    #[serde(default = "default_true")]
+    pub camera: bool,
+    #[serde(default = "default_true")]
+    pub diffuse: bool,
+    #[serde(default = "default_true")]
+    pub glossy: bool,
+    #[serde(default = "default_true")]
+    pub transmission: bool,
+    #[serde(default = "default_true")]
+    pub shadow: bool,
+}
+
+impl Default for RayVisibility {
+    fn default() -> Self {
+        Self {
+            camera: true,
+            diffuse: true,
+            glossy: true,
+            transmission: true,
+            shadow: true,
+        }
+    }
+}
+
+impl RayVisibility {
+    pub const CAMERA: u32 = 1;
+    pub const DIFFUSE: u32 = 2;
+    pub const GLOSSY: u32 = 4;
+    pub const TRANSMISSION: u32 = 8;
+    pub const SHADOW: u32 = 16;
+    pub const ALL: u32 = 31;
+
+    pub fn is_all(&self) -> bool {
+        self.bits() == Self::ALL
+    }
+
+    /// One bit per ray type that sees the thing (`CAMERA` .. `SHADOW`).
+    pub fn bits(&self) -> u32 {
+        (self.camera as u32) * Self::CAMERA
+            | (self.diffuse as u32) * Self::DIFFUSE
+            | (self.glossy as u32) * Self::GLOSSY
+            | (self.transmission as u32) * Self::TRANSMISSION
+            | (self.shadow as u32) * Self::SHADOW
+    }
+
+    pub fn from_bits(b: u32) -> Self {
+        Self {
+            camera: b & Self::CAMERA != 0,
+            diffuse: b & Self::DIFFUSE != 0,
+            glossy: b & Self::GLOSSY != 0,
+            transmission: b & Self::TRANSMISSION != 0,
+            shadow: b & Self::SHADOW != 0,
+        }
+    }
+
+    /// Ray type names as in the DSL (`camera diffuse glossy transmission shadow`).
+    pub const NAMES: [(&'static str, u32); 5] = [
+        ("camera", Self::CAMERA),
+        ("diffuse", Self::DIFFUSE),
+        ("glossy", Self::GLOSSY),
+        ("transmission", Self::TRANSMISSION),
+        ("shadow", Self::SHADOW),
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Light {
     pub id: String,
@@ -654,6 +915,40 @@ fn default_fog_color() -> [f32; 3] {
     [0.85, 0.90, 0.96]
 }
 
+pub const FOG_GRID: [usize; 3] = [160, 104, 96];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Liquid {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interfaces: Option<Box<crate::Interfaces>>,
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    pub shell_center: [f32; 3],
+    pub shell_size: [f32; 3],
+    pub scatter: [f32; 3],
+    pub absorb: [f32; 3],
+    pub g: f32,
+    pub guide: Option<[f32; 3]>,
+    pub ior: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FogBox {
+    /// X fastest, sampled at cell centers. Empty means analytic density.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voxels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub steps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liquid: Option<Liquid>,
+    /// World-space, axis-aligned, full extents in scene units.
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    /// Zero gives constant density. Positive frequencies enable drifting smoke.
+    pub smoke_scale: f32,
+    pub phase: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Environment {
     pub preset: EnvPreset,
@@ -678,10 +973,16 @@ pub struct Environment {
     pub raster_lighting: Option<RasterLighting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bloom: Option<BloomSettings>,
-    /// Homogeneous world scattering volume density (0.0 disables volumetrics).
+    /// Additional phase-sampled volume continuations, on top of direct single scattering.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub volume_bounces: u32,
+    /// Without a box, fog fills the world as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_box: Option<FogBox>,
+    /// Peak scattering density (0.0 disables volumetrics).
     #[serde(default)]
     pub fog_density: f32,
-    /// Single-scatter albedo of the world volume (Cycles Volume Scatter `Color`).
+    /// RGB scattering coefficient multiplier (Cycles Volume Scatter `Color`).
     #[serde(default = "default_fog_color")]
     pub fog_color: [f32; 3],
     /// Henyey-Greenstein phase anisotropy in [-0.95, 0.95] (0 = isotropic, >0 = forward god-rays).
@@ -696,6 +997,22 @@ pub struct Environment {
     /// `look(...)`: lens and film stages applied to the finished path-traced picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<LookSettings>,
+    /// The scene's own display grade (view transform and exposure), e.g. from `shot(...)`; render options given
+    /// on the command line or in an MCP call win over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<Grade>,
+}
+
+/// Display grade carried by the scene: what a render uses when the caller does not choose a view transform or an
+/// exposure itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Grade {
+    /// View transform name as the renderer parses it (`agx`, `agx-punchy`, `neutral`, `standard`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// Exposure in stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
 }
 
 /// A clear sky lit by one sun (see [`crate::sky`]): Rayleigh air, Mie aerosol and ozone, with multiple scattering.
@@ -814,12 +1131,15 @@ impl Default for Environment {
             raster_fog: None,
             raster_lighting: None,
             bloom: None,
+            volume_bounces: 0,
+            fog_box: None,
             fog_density: 0.0,
             fog_color: default_fog_color(),
             fog_anisotropy: 0.0,
             sky: None,
             haze: None,
             look: None,
+            grade: None,
         }
     }
 }
@@ -963,6 +1283,9 @@ impl BooleanStack {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scene {
+    /// Evaluated settings for a Cycles-authored scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycles: Option<CyclesSettings>,
     pub units: Units,
     pub meshes: BTreeMap<String, TriMesh>,
     pub materials: BTreeMap<String, Material>,
@@ -982,9 +1305,38 @@ pub struct Scene {
     pub constraints: Vec<Constraint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_blends: Vec<String>,
+    /// Ray visibility by object or light id; anything not listed is seen by every ray.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ray_visibility: BTreeMap<String, RayVisibility>,
+    /// Integrator settings the scene pins (Cycles' Light Paths > Clamping / Filter Glossy); NeoBlender and the
+    /// exported .blend both follow them, so a render does not depend on the renderer's current defaults.
+    #[serde(default, skip_serializing_if = "RenderSettings::is_default")]
+    pub render_settings: RenderSettings,
+}
+
+/// Pinned integrator settings (unset: the renderer's own default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RenderSettings {
+    /// Indirect light clamp (Cycles `sample_clamp_indirect`); 0 = no clamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamp_indirect: Option<f32>,
+    /// Filter Glossy (Cycles `blur_glossy`); 0 = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_glossy: Option<f32>,
+}
+
+impl RenderSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Scene {
+    /// The rays that see object or light `id` (all, unless `ray_visibility` lists it).
+    pub fn visibility(&self, id: &str) -> RayVisibility {
+        self.ray_visibility.get(id).copied().unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         let mut s = Self::default();
         s.materials
@@ -1052,5 +1404,43 @@ impl Scene {
             .first()
             .cloned()
             .unwrap_or_else(Camera::auto_framed_default)
+    }
+}
+
+/// Cycles integrator RNA properties, in UI units. Missing keys inherit
+/// Blender's defaults. An explicit zero is meaningful for every limit.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CyclesSettings {
+    pub max_bounces: u32,
+    pub diffuse_bounces: u32,
+    pub glossy_bounces: u32,
+    pub transmission_bounces: u32,
+    pub transparent_max_bounces: u32,
+    pub volume_bounces: u32,
+    pub sample_clamp_direct: f32,
+    pub sample_clamp_indirect: f32,
+    pub blur_glossy: f32,
+    pub caustics_reflective: bool,
+    pub caustics_refractive: bool,
+    pub use_light_tree: bool,
+}
+
+impl Default for CyclesSettings {
+    fn default() -> Self {
+        Self {
+            max_bounces: 12,
+            diffuse_bounces: 4,
+            glossy_bounces: 4,
+            transmission_bounces: 12,
+            transparent_max_bounces: 8,
+            volume_bounces: 0,
+            sample_clamp_direct: 0.,
+            sample_clamp_indirect: 10.,
+            blur_glossy: 1.,
+            caustics_reflective: true,
+            caustics_refractive: true,
+            use_light_tree: true,
+        }
     }
 }

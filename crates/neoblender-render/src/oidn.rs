@@ -13,6 +13,9 @@
 //! (~85 ms, same PSNR as "high" on the showcase scenes), OIDN's "high" above; `HB_OIDN_QUALITY=fast|balanced|high`
 //! overrides, `HB_OIDN_DEVICE=metal` tries the GPU device (slow to initialise per process).
 
+#[path = "still_band.rs"]
+mod still_band;
+
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,6 +57,8 @@ const OIDN_DEVICE_TYPE_METAL: i32 = 5;
 
 type Handle = *mut c_void;
 
+type DeviceCall = unsafe extern "C" fn(Handle);
+
 #[allow(non_snake_case)]
 struct Api {
     oidnNewDevice: unsafe extern "C" fn(i32) -> Handle,
@@ -72,7 +77,9 @@ struct Api {
     /// Optional: only a fixed `inputScale` (region renders) needs it.
     oidnSetFilterFloat: Option<unsafe extern "C" fn(Handle, *const c_char, f32)>,
     oidnCommitFilter: unsafe extern "C" fn(Handle),
-    oidnExecuteFilter: unsafe extern "C" fn(Handle),
+    oidnExecuteFilter: DeviceCall,
+    // Optional pair. Do not queue any filter without a device fence.
+    queued_filters: Option<(DeviceCall, DeviceCall)>,
     oidnReleaseFilter: unsafe extern "C" fn(Handle),
 }
 
@@ -178,6 +185,15 @@ fn load_api() -> Option<Api> {
             },
             oidnCommitFilter: sym!(oidnCommitFilter),
             oidnExecuteFilter: sym!(oidnExecuteFilter),
+            queued_filters: {
+                let optional = |name: &CStr| {
+                    // SAFETY: the two optional OIDN functions both have
+                    // signature void(opaque_handle). The library is pinned.
+                    let p = unsafe { dlsym(h, name.as_ptr()) };
+                    (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, DeviceCall>(p) })
+                };
+                optional(c"oidnExecuteFilterAsync").zip(optional(c"oidnSyncDevice"))
+            },
             oidnReleaseFilter: sym!(oidnReleaseFilter),
         });
     }
@@ -278,8 +294,166 @@ fn gpu_device() -> Option<&'static Mutex<Device>> {
     .as_ref()
 }
 
-/// (width, height, quality, accurate prefilter, albedo, normal, fixed input scale as f32 bits)
-type Key = (usize, usize, i32, bool, bool, bool, Option<u32>);
+// The colour network's cleanAux contract and the prefilter plan must be
+// keyed together. Switching a request cannot reuse an incompatible plan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Guides {
+    Noisy,
+    Prefilter,
+    BalancedPrefilter,
+    BalancedAlbedo,
+    Joint,
+    Clean,
+}
+// Full-width diagnostic for textured stills with no compressible margins.
+// Preserve the original dimensions, radiance and exposure in the RT plan.
+fn full_joint(key: Key, policy: crate::pathtracer::OidnDevice, network: Option<&str>) -> Option<Key> {
+    if policy != crate::pathtracer::OidnDevice::PreferMetalPacked
+        || network != Some("joint-full")
+        || !matches!(key, (_, _, 6, Guides::Prefilter, true, true, _))
+    {
+        return None;
+    }
+    let mut full = key;
+    full.3 = Guides::Joint;
+    Some(full)
+}
+
+#[test]
+fn full_joint_requires_two_guides_and_preserves_exposure() {
+    use crate::pathtracer::OidnDevice::*;
+    let key = (1920, 1080, 6, Guides::Prefilter, true, true, Some(0.5f32.to_bits()));
+    let plan = full_joint(key, PreferMetalPacked, Some("joint-full")).unwrap();
+    assert!(plan.3 == Guides::Joint && plan.0 == key.0 && plan.1 == key.1 && plan.6 == key.6);
+    assert!(full_joint(key, PreferMetalPacked, Some("joint")).is_none());
+    assert!(full_joint(key, PreferMetal, Some("joint-full")).is_none());
+    let mut missing = key;
+    missing.5 = false;
+    assert!(full_joint(missing, PreferMetalPacked, Some("joint-full")).is_none());
+}
+
+// Only the packed high-quality still plan for glass is eligible.
+// Never change editing, full-frame fallback, explicit or CPU plans.
+fn packed_guides(guides: Guides, request: Option<&str>) -> Guides {
+    match (guides, request) {
+        (Guides::BalancedPrefilter, Some("albedo")) => Guides::BalancedAlbedo,
+        _ => guides,
+    }
+}
+
+// The packed experiment runs a single RT filter. The unfiltered guides
+// must be declared noisy. Never reuse the clean-aux plan or change a
+// full-frame fallback's network. Keep the network in both cache key and
+// public render statistics.
+fn packed_network(request: Option<&str>) -> Option<(i32, &'static str)> {
+    match request {
+        Some("fast") => Some((4, "oidn-packed-fast-metal")),
+        Some("balanced") => Some((5, "oidn-packed-balanced-metal")),
+        Some("high") => Some((6, "oidn-packed-high-metal")),
+        _ => None,
+    }
+}
+
+// Resolve only a copy of the full-frame plan. A missing band, an incompatible
+// exposure or a failed packed filter must leave the original plan untouched.
+fn packed_plan(
+    mut key: Key,
+    width: usize,
+    policy: crate::pathtracer::OidnDevice,
+    glass_aux: Option<&str>,
+    network: Option<&str>,
+) -> (Key, &'static str) {
+    use crate::pathtracer::OidnDevice;
+    key.0 = width;
+    key.3 = packed_guides(key.3, glass_aux);
+    key.6 = Some(1.0_f32.to_bits());
+    let mut backend = "metal";
+    if policy == OidnDevice::PreferMetalAlbedo {
+        key.3 = Guides::BalancedAlbedo;
+        backend = "oidn-packed-albedo-metal";
+    } else if policy == OidnDevice::PreferMetalPacked {
+        if network == Some("joint") {
+            // Local joint prefilter on both auxiliary planes. A separate
+            // branch keeps raw guides on the noisy-input network.
+            key.2 = 6;
+            key.3 = Guides::Joint;
+            backend = "oidn-packed-joint-metal";
+        } else if let Some((quality, name)) = packed_network(network) {
+            key.2 = quality;
+            key.3 = Guides::Noisy;
+            backend = name;
+        }
+    }
+    (key, backend)
+}
+
+#[test]
+fn packed_albedo_is_an_explicit_two_input_plan_with_an_accurate_fallback() {
+    use crate::pathtracer::OidnDevice::*;
+    let base: Key = (1280, 720, 6, Guides::Prefilter, true, true, None);
+    for net in [None, Some("high"), Some("fast")] {
+        let (plan, label) = packed_plan(base, 448, PreferMetalAlbedo, None, net);
+        assert_eq!(label, "oidn-packed-albedo-metal");
+        assert!(plan == (448, 720, 6, Guides::BalancedAlbedo, true, true, Some(1.0_f32.to_bits())));
+        assert!(plan.3.prefilter(false) && !plan.3.prefilter(true));
+        let (regular, _) = packed_plan(base, 448, PreferMetalPacked, Some("albedo"), net);
+        assert!(regular.3 != plan.3);
+        assert!(base.3 == Guides::Prefilter && base.0 == 1280 && base.6.is_none());
+    }
+}
+
+#[test]
+fn packed_joint_keeps_quality_and_the_ordinary_prefilter_fallback() {
+    use crate::pathtracer::OidnDevice::*;
+    let key: Key = (1280, 720, 6, Guides::Prefilter, true, true, None);
+    let (plan, label) = packed_plan(key, 400, PreferMetalPacked, None, Some("joint"));
+    assert_eq!(label, "oidn-packed-joint-metal");
+    assert!(plan.2 == 6 && plan.3 == Guides::Joint && key.3 == Guides::Prefilter);
+    assert!(!plan.3.prefilter(false) && !plan.3.prefilter(true));
+    let (other, label) = packed_plan(key, 400, PreferMetalAlbedo, None, Some("joint"));
+    assert!(other.3 == Guides::BalancedAlbedo && label == "oidn-packed-albedo-metal");
+}
+
+#[test]
+fn packed_experiments_keep_unrequested_networks_and_identify_actual_backend() {
+    for key in [None, Some(""), Some("default"), Some("0")] {
+        assert_eq!(packed_network(key), None);
+    }
+    for (key, q) in [("fast", 4), ("balanced", 5), ("high", 6)] {
+        let (quality, name) = packed_network(Some(key)).unwrap();
+        assert_eq!(q, quality);
+        assert!(name.contains(key) && name.ends_with("-metal"));
+    }
+    assert!(!Guides::Noisy.prefilter(false) && !Guides::Noisy.prefilter(true));
+}
+
+impl Guides {
+    fn prefilter(self, normal: bool) -> bool {
+        match self {
+            Self::Prefilter | Self::BalancedPrefilter => true,
+            Self::BalancedAlbedo => !normal,
+            Self::Noisy | Self::Clean | Self::Joint => false,
+        }
+    }
+}
+
+#[test]
+fn packed_glass_keeps_both_inputs_but_can_skip_one_network() {
+    use Guides::*;
+    for mode in [Prefilter, Noisy, Clean, BalancedPrefilter] {
+        assert!(packed_guides(mode, None) == mode);
+        assert!(packed_guides(mode, Some("other")) == mode);
+        let selected = packed_guides(mode, Some("albedo"));
+        assert_eq!(selected != mode, mode == BalancedPrefilter);
+        assert_eq!(selected.prefilter(false), mode.prefilter(false));
+        assert_eq!(selected.prefilter(true), mode == Prefilter);
+    }
+    assert!(BalancedPrefilter.prefilter(true));
+    assert!(BalancedAlbedo.prefilter(false));
+}
+
+/// (width, height, quality, guide policy, albedo, normal, fixed input scale as f32 bits)
+type Key = (usize, usize, i32, Guides, bool, bool, Option<u32>);
 static BUILDING: Mutex<Vec<Key>> = Mutex::new(Vec::new());
 
 /// Build + warm a Metal plan for `key` on a background thread (at most one per key).
@@ -299,7 +473,7 @@ fn spawn_gpu_build(key: Key) {
                 let aux = key.4.then_some(&zero[..]);
                 let nrm = key.5.then_some(&zero[..]);
                 // The first execute compiles the kernels; do it here, not in a render.
-                let _ = unsafe { run(&mut d, key, &zero, aux, nrm) };
+                let _ = unsafe { run(&mut d, false, key, &zero, aux, nrm) };
             }
         }
         if let Ok(mut b) = BUILDING.lock() {
@@ -323,8 +497,44 @@ struct Plan {
     output: Handle,
     /// prefilters (Accurate mode) first, main filter last
     filters: Vec<Handle>,
+    // Only for repeated light edits. The two device buffers then contain
+    // the in-place prefilter outputs for exactly these original guides.
+    guides: Option<GuideInputs>,
 }
 unsafe impl Send for Plan {}
+
+struct GuideInputs {
+    albedo: Vec<[f32; 3]>,
+    normal: Vec<[f32; 3]>,
+}
+
+impl GuideInputs {
+    fn matches(&self, albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> bool {
+        let same = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+            a.len() == b.len()
+                && a.iter()
+                    .flatten()
+                    .zip(b.iter().flatten())
+                    .all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+        same(&self.albedo, albedo) && same(&self.normal, normal)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exact_relight_guides_only() {
+    let a = [[0., 0.5, 0.25]];
+    let b = [[0., 1., 0.]];
+    let stored = GuideInputs {
+        albedo: a.to_vec(),
+        normal: b.to_vec(),
+    };
+    assert!(stored.matches(&a, &b));
+    assert!(!stored.matches(&a, &[]));
+    assert!(!stored.matches(&a, &[[-0., 1., 0.]]));
+    assert!(!stored.matches(&[[0., 0.5, f32::from_bits(0.25f32.to_bits() + 1)]], &b));
+}
 
 impl Plan {
     unsafe fn release(self, api: &Api) {
@@ -340,7 +550,7 @@ impl Plan {
     }
 
     unsafe fn build(api: &Api, dev: Handle, key: Key) -> Option<Plan> {
-        let (w, h, quality, accurate, has_alb, has_nrm, input_scale) = key;
+        let (w, h, quality, guides, has_alb, has_nrm, input_scale) = key;
         let bytes = w * h * 12;
         let c = |s: &str| CString::new(s).unwrap();
         let (c_color, c_albedo, c_normal, c_output) = (c("color"), c("albedo"), c("normal"), c("output"));
@@ -356,6 +566,7 @@ impl Plan {
             normal: None,
             output: std::ptr::null_mut(),
             filters: Vec::new(),
+            guides: None,
         };
         let ok = (|| {
             plan.output = new_buf()?;
@@ -370,8 +581,8 @@ impl Plan {
                     (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
                 }
             };
-            if accurate {
-                for (name, buf) in [(&c_albedo, plan.albedo), (&c_normal, plan.normal)] {
+            for (name, buf, normal) in [(&c_albedo, plan.albedo, false), (&c_normal, plan.normal, true)] {
+                if guides.prefilter(normal) {
                     let Some(buf) = buf else { continue };
                     let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
                     if f.is_null() {
@@ -380,7 +591,13 @@ impl Plan {
                     plan.filters.push(f);
                     (api.oidnSetFilterImage)(f, name.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
                     (api.oidnSetFilterImage)(f, c_output.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-                    set_quality(f);
+                    if guides != Guides::Prefilter {
+                        // Only the requested auxiliary RT filters use OIDN balanced.
+                        // The colour network keeps the request's quality.
+                        (api.oidnSetFilterInt)(f, c_quality.as_ptr(), 5);
+                    } else {
+                        set_quality(f);
+                    }
                     (api.oidnCommitFilter)(f);
                 }
             }
@@ -398,7 +615,7 @@ impl Plan {
             }
             (api.oidnSetFilterImage)(f, c_output.as_ptr(), plan.output, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
             (api.oidnSetFilterBool)(f, c_hdr.as_ptr(), true);
-            (api.oidnSetFilterBool)(f, c_clean.as_ptr(), accurate && has_alb);
+            (api.oidnSetFilterBool)(f, c_clean.as_ptr(), guides != Guides::Noisy && has_alb);
             if let (Some(bits), Some(set_float)) = (input_scale, api.oidnSetFilterFloat) {
                 // A fixed scale replaces OIDN's autoexposure (a region denoised with its full frame's value).
                 set_float(f, c("inputScale").as_ptr(), f32::from_bits(bits));
@@ -450,9 +667,69 @@ fn quality_for(spp: u32) -> i32 {
 
 const MAX_PLANS: usize = 3;
 
+/// Join on every return path, including a failed Metal render. This only
+/// commits the exact output plan. No warmup image or dummy execution.
+#[cfg(target_os = "macos")]
+pub(crate) struct StillPlan(Option<std::thread::JoinHandle<()>>);
+
+#[cfg(target_os = "macos")]
+impl Drop for StillPlan {
+    fn drop(&mut self) {
+        if self.0.take().is_some_and(|t| t.join().is_err()) {
+            eprintln!("nb: OIDN plan worker failed");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_glass_plan(w: usize, h: usize) -> StillPlan {
+    let job = std::thread::Builder::new()
+        .name("oidn-still-plan".into())
+        .spawn(move || {
+            let start = std::time::Instant::now();
+            let key: Key = (w, h, 6, Guides::BalancedPrefilter, true, true, None);
+            if device().is_none() {
+                return;
+            }
+            let Some(m) = gpu_device() else { return };
+            let Ok(mut d) = m.lock() else { return };
+            if d.plans.iter().any(|p| p.key == key) || d.plans.len() >= MAX_PLANS {
+                return;
+            }
+            // Executing the exact shape forces lazy driver work into the
+            // trace. Charge all of it to this frame. With edit=false run()
+            // never retains guides, and all real inputs overwrite the scratch.
+            if neoblender_ir::envvar::var("CAUSTICS_OVERLAP").as_deref() == Ok("2") {
+                let zero = vec![[0.; 3]; w * h];
+                // SAFETY: the shared mutex guards all access, each input
+                // has exactly the shape specified in the filter key.
+                if unsafe { run(&mut d, false, key, &zero, Some(&zero), Some(&zero)) }.is_none() {
+                    eprintln!("nb: failed parallel OIDN execution");
+                } else {
+                    eprintln!(
+                        "hb: parallel oidn  {:.2} ms (execute)",
+                        start.elapsed().as_secs_f64() * 1e3
+                    );
+                }
+                return;
+            }
+            // SAFETY: the device mutex excludes other builders and executions,
+            // and a successful plan remains owned by this same device.
+            if let Some(plan) = unsafe { Plan::build(d.api, d.dev, key) } {
+                d.plans.push(plan);
+                if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                    eprintln!("hb: parallel oidn  {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+        })
+        .ok();
+    StillPlan(job)
+}
+
 /// Run `key` on device `d`, building (and caching) its plan if needed.
 unsafe fn run(
     d: &mut Device,
+    edit: bool,
     key: Key,
     color: &[[f32; 3]],
     albedo: Option<&[[f32; 3]]>,
@@ -478,24 +755,66 @@ unsafe fn run(
             );
         }
     }
-    let plan = d.plans.last()?;
+    // Retain at most one guide pair per device, up to 24 MiB. Never
+    // assume HdrFrame is immutable, and never key one by address.
+    let inputs = albedo
+        .zip(normal)
+        .filter(|_| edit && key.3 == Guides::Prefilter && key.0 * key.1 <= 1_048_576);
+    let (plan, other) = d.plans.split_last_mut()?;
+    if inputs.is_some() {
+        for p in other {
+            p.guides = None;
+        }
+    }
     let t = std::time::Instant::now();
     let write = |b: Handle, v: &[[f32; 3]]| {
         let (p, len) = as_bytes(v);
         (api.oidnWriteBuffer)(b, 0, len, p);
     };
     write(plan.color, color);
-    if let (Some(b), Some(a)) = (plan.albedo, albedo) {
-        write(b, a);
+    let reuse = inputs.is_some_and(|(a, n)| plan.guides.as_ref().is_some_and(|g| g.matches(a, n)));
+    if !reuse {
+        plan.guides = inputs.map(|(a, n)| GuideInputs {
+            albedo: a.to_vec(),
+            normal: n.to_vec(),
+        });
+        if let (Some(b), Some(a)) = (plan.albedo, albedo) {
+            write(b, a);
+        }
+        if let (Some(b), Some(nm)) = (plan.normal, normal) {
+            write(b, nm);
+        }
     }
-    if let (Some(b), Some(nm)) = (plan.normal, normal) {
-        write(b, nm);
-    }
-    for &f in &plan.filters {
-        (api.oidnExecuteFilter)(f);
-    }
+    // Always execute the colour filter. A device error below evicts the
+    // entire plan, including any newly cached guide inputs.
+    let first = if reuse { plan.filters.len() - 1 } else { 0 };
+    let filters = &plan.filters[first..];
+    let queued = api.queued_filters.filter(|_| {
+        !edit
+            && d.kind == "metal"
+            && key.2 == 6
+            && filters.len() > 1
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_OIDN_BATCH").as_deref() == Ok("1")
+    });
     let n = key.0 * key.1;
     let mut out = vec![[0.0f32; 3]; n];
+    // SAFETY: prefilters and colour share one ordered OIDN device. The
+    // plan owns every input/output buffer. No borrowed host memory is
+    // queued, and the fence precedes readback, error checks and eviction.
+    if let Some((enqueue, sync)) = queued {
+        for &f in filters {
+            enqueue(f);
+        }
+        sync(dev);
+        if dbg {
+            eprintln!("oidn[metal]: queued {} filters", filters.len());
+        }
+    } else {
+        for &f in filters {
+            (api.oidnExecuteFilter)(f);
+        }
+    }
     (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
     if dbg {
         eprintln!("oidn[{}]: execute {:.1}ms", d.kind, t.elapsed().as_secs_f64() * 1000.0);
@@ -548,7 +867,13 @@ pub fn denoise_on_profile(
     gpu_ok: bool,
     quality: bool,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
-    denoise_scaled(w, h, color, albedo, normal, spp, gpu_ok, quality, None)
+    use crate::pathtracer::OidnDevice;
+    let policy = if gpu_ok {
+        OidnDevice::Assist
+    } else {
+        OidnDevice::Primary
+    };
+    denoise_scaled(w, h, color, albedo, normal, spp, policy, quality, None)
 }
 
 /// [`denoise_on_profile`] with a fixed input scale (OIDN `inputScale`) instead of OIDN's autoexposure when
@@ -561,7 +886,7 @@ pub(crate) fn denoise_scaled(
     albedo: Option<&[[f32; 3]]>,
     normal: Option<&[[f32; 3]]>,
     spp: u32,
-    gpu_ok: bool,
+    policy: crate::pathtracer::OidnDevice,
     quality: bool,
     input_scale: Option<f32>,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
@@ -583,19 +908,122 @@ pub(crate) fn denoise_scaled(
         w,
         h,
         if quality { 6 } else { quality_for(spp) },
-        accurate,
+        if accurate { Guides::Prefilter } else { Guides::Noisy },
         albedo.is_some(),
         normal.is_some(),
         input_scale.map(f32::to_bits),
     );
     let primary = device()?;
 
-    if gpu_ok && GPU_ASSIST.load(Ordering::Relaxed) && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false) {
+    use crate::pathtracer::OidnDevice;
+    // Interactive sessions reuse a fixed-size image. Compile its quality
+    // filter once, without changing the device of any other request.
+    if matches!(
+        policy,
+        OidnDevice::Edit
+            | OidnDevice::PreferMetal
+            | OidnDevice::PreferMetalCleanGuides
+            | OidnDevice::PreferMetalPlane
+            | OidnDevice::PreferMetalBalancedGuides
+            | OidnDevice::PreferMetalPacked
+            | OidnDevice::PreferMetalAlbedo
+    ) && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
+    {
+        if let Some(gd) = gpu_device() {
+            if let Ok(mut g) = gd.lock() {
+                let mut gpu_key = key;
+                if quality && albedo.is_some() && normal.is_some() {
+                    gpu_key.3 = match policy {
+                        OidnDevice::PreferMetalCleanGuides | OidnDevice::PreferMetalPlane => Guides::Clean,
+                        OidnDevice::PreferMetalBalancedGuides => Guides::BalancedPrefilter,
+                        _ => key.3,
+                    };
+                }
+                if quality && policy == OidnDevice::PreferMetalPacked {
+                    if let Some(plan) =
+                        full_joint(gpu_key, policy, neoblender_ir::envvar::var("CORE_NET").ok().as_deref())
+                    {
+                        let mut alb = albedo?.to_vec();
+                        let mut nrm = normal?.to_vec();
+                        still_band::joint(w, &mut alb, &mut nrm, 16.);
+                        // Do not silently benchmark a second filter on failure.
+                        return unsafe { run(&mut g, false, plan, color, Some(&alb), Some(&nrm)) }
+                            .map(|out| (out, "oidn-full-joint-metal"));
+                    }
+                }
+                if quality
+                    && matches!(
+                        policy,
+                        OidnDevice::PreferMetalPlane
+                            | OidnDevice::PreferMetalBalancedGuides
+                            | OidnDevice::PreferMetalPacked
+                            | OidnDevice::PreferMetalAlbedo
+                    )
+                {
+                    let step = neoblender_ir::envvar::var("CORE_ROI").ok().and_then(|s| s.parse().ok());
+                    if let (Some(step), Some(a), Some(n)) = (step, albedo, normal) {
+                        let separate = matches!(policy, OidnDevice::PreferMetalPacked)
+                            && neoblender_ir::envvar::var("CORE_ISLANDS").as_deref() == Ok("1");
+                        if let Some(band) = still_band::Layout::detect(w, h, step, color, a, n, separate) {
+                            // Autoexposure must be measured on the original
+                            // frame. Scale before packing so a changing exposure
+                            // never forces recompilation of the network.
+                            let scale = input_scale.unwrap_or_else(|| crate::denoiser::oidn_autoexposure(w, h, color));
+                            if g.api.oidnSetFilterFloat.is_some() && scale.is_finite() && (1e-6..=1e6).contains(&scale)
+                            {
+                                let (region, backend) = packed_plan(
+                                    gpu_key,
+                                    band.packed_width(),
+                                    policy,
+                                    neoblender_ir::envvar::var("CORE_GLASS_AUX").ok().as_deref(),
+                                    neoblender_ir::envvar::var("CORE_NET").ok().as_deref(),
+                                );
+                                if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                                    eprintln!(
+                                        "nb: oidn region {band:?} network {}x{h} prefilter albedo={} normal={}",
+                                        region.0,
+                                        region.3.prefilter(false),
+                                        region.3.prefilter(true)
+                                    );
+                                }
+                                let rgb = band.pack(color, scale);
+                                let mut alb = band.pack(a, 1.);
+                                let mut nrm = band.pack(n, 1.);
+                                if region.3 == Guides::Joint {
+                                    still_band::joint(region.0, &mut alb, &mut nrm, 16.);
+                                }
+                                if let Some(filtered) =
+                                    unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
+                                {
+                                    if region.3 == Guides::Joint
+                                        && neoblender_ir::envvar::var("CORE_TANGENT").as_deref() == Ok("1")
+                                    {
+                                        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                                            eprintln!("nb: tangent resolve within native band");
+                                        }
+                                        return Some((band.expand_guided(&filtered, scale, Some((a, n))), backend));
+                                    }
+                                    return Some((band.expand_guided(&filtered, scale, None), backend));
+                                }
+                                eprintln!("nb: region denoise failed, retrying full image");
+                            }
+                        }
+                    }
+                }
+                if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, gpu_key, color, albedo, normal) } {
+                    return Some((out, "metal"));
+                }
+            }
+        }
+    } else if policy == OidnDevice::Assist
+        && GPU_ASSIST.load(Ordering::Relaxed)
+        && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false)
+    {
         if let Some(gd) = gpu_device() {
             // Busy = a background build is running: do not wait for it.
             if let Ok(mut g) = gd.try_lock() {
                 if g.plans.iter().any(|p| p.key == key) {
-                    if let Some(out) = unsafe { run(&mut g, key, color, albedo, normal) } {
+                    if let Some(out) = unsafe { run(&mut g, false, key, color, albedo, normal) } {
                         return Some((out, "metal"));
                     }
                 } else {
@@ -607,5 +1035,5 @@ pub(crate) fn denoise_scaled(
     }
     let mut d = primary.lock().ok()?;
     let kind = d.kind;
-    unsafe { run(&mut d, key, color, albedo, normal) }.map(|v| (v, kind))
+    unsafe { run(&mut d, false, key, color, albedo, normal) }.map(|v| (v, kind))
 }

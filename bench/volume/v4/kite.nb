@@ -1,0 +1,12 @@
+# Additional challenge, mixed straight-through / dielectric paths.
+jewel = extrude(pts=[(-1.0,0.22),(-0.45,-0.49),(0,-0.96),(0.83,0.11),(0.34,0.89),(-0.37,0.89)],h=0.81) | rot(90,0,29) | move(0,0,1.45) | mat("clear_glass",color=#fff4ef,alpha=0.43,transmission=1,ior=1.61,roughness=0.032)
+pool = extrude(pts=[(-0.8,0.19),(-0.38,-0.35),(0,-0.73),(0.65,0.11),(0.23,0.69),(-0.33,0.69)],h=0.57) | rot(90,0,29) | move(0,0,1.45) | mat("clear_glass",color=#ffefee,alpha=0.34,transmission=1,ior=1.42,roughness=0.027)
+disc = cyl(1.46,0.19,segs=80) | bevel(0.012,segs=3) | move(0,0,0.102) | mat("ceramic",color=#241f39,roughness=0.14)
+inner = cyl(0.73,0.04,segs=64) | move(0,0,0.214) | mat("gold",roughness=0.28)
+ground = plane(40,40) | mat("matte_black")
+env("dark_studio",strength=0,fog=0.114,fog_size=(9,5.9,6.8),fog_center=(0,0,2.8),fog_color=#d9ccff,fog_anisotropy=0.32,volume_bounces=2,shell_mesh=jewel,liquid_mesh=pool,liquid_scatter=(0.78,0.30,0.19),liquid_absorb=(0.28,0.96,2.72),liquid_g=0.18)
+light_area("broad",pos=(-2.16,1.68,1.41),target=(0,0,1.25),size=(0.53,2.23),energy=134,color=#79cfff)
+light_area("strip",pos=(1.57,0.12,1.64),target=(0,0,1.54),size=(0.19,2.55),energy=83,color=#ffa385)
+light_area("bar",pos=(0.2,-3.04,4.12),target=(0,0,1.53),size=(2.58,0.13),energy=37,color=#ffdeb8)
+light_spot("cone",pos=(-1.03,1.44,4.17),target=(0.93,-0.75,0.15),spot=23,blend=0.38,energy=1950,color=#ffdca1)
+cam("gem",pos=(-1.32,-6.36,2.43),target=(0.02,0,1.19),lens=48)

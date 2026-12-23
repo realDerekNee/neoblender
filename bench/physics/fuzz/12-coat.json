@@ -1,0 +1,281 @@
+{
+ "coat_100_24": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      0,
+      2,
+      3
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "metallic": 0,
+     "roughness": 0.24,
+     "transmission": 0,
+     "ior": 2.0,
+     "alpha": 1.0,
+     "clearcoat": 1.0,
+     "clearcoat_roughness": 0.2
+    },
+    "node": "coat"
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    0.0,
+    0.0,
+    2.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 80,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 24,
+  "h": 24,
+  "spp": 2048,
+  "seed": 17431,
+  "denoise": false,
+  "metres": 1.0,
+  "index": -1,
+  "family": "coat"
+ },
+ "coat_50_24": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      0,
+      2,
+      3
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "metallic": 0,
+     "roughness": 0.24,
+     "transmission": 0,
+     "ior": 2.0,
+     "alpha": 1.0,
+     "clearcoat": 0.5,
+     "clearcoat_roughness": 0.2
+    },
+    "node": "coat"
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    0.0,
+    0.0,
+    2.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 80,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 24,
+  "h": 24,
+  "spp": 2048,
+  "seed": 17431,
+  "denoise": false,
+  "metres": 1.0,
+  "index": -1,
+  "family": "coat"
+ },
+ "coat_0_24": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      0,
+      2,
+      3
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "metallic": 0,
+     "roughness": 0.24,
+     "transmission": 0,
+     "ior": 2.0,
+     "alpha": 1.0,
+     "clearcoat": 0.0,
+     "clearcoat_roughness": 0.2
+    },
+    "node": "coat"
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    0.0,
+    0.0,
+    2.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 80,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 24,
+  "h": 24,
+  "spp": 2048,
+  "seed": 17431,
+  "denoise": false,
+  "metres": 1.0,
+  "index": -1,
+  "family": "coat"
+ }
+}

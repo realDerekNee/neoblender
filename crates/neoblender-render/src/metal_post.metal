@@ -11,6 +11,7 @@ struct PostParams {
     uint4 flags; // same camera, temporal enabled, bypass NN, dump display stages
     float4 gamut[3];
     float4 logs;
+    float4 display; // exposure gain, display mode, vignette amount, reserved
 };
 inline float3 ray_dir(Camera c, float x,float y,float w,float h) {
     float sx=(2.f*x/w-1.f)*c.right.w,sy=(1.f-2.f*y/h)*c.up.w;
@@ -20,8 +21,21 @@ inline float3 ray_dir(Camera c, float x,float y,float w,float h) {
 inline float3 sample_lut(device const packed_float3 *lut,uint n,uint3 p) {
     return float3(lut[(p.x*n+p.y)*n+p.z]);
 }
-inline float3 agx(device const packed_float3 *lut,constant PostParams &P,float3 c) {
-    c=select(float3(0),max(c,0.f),isfinite(c));
+inline float3 display_rgb(device const packed_float3 *lut,constant PostParams &P,float3 c) {
+    c=select(float3(0),max(c*P.display.x,0.f),isfinite(c));
+    if (P.display.y==1.f) {
+        // Same Khronos PBR Neutral curve and sRGB encoding as tonemap.rs.
+        float m=min(c.x,min(c.y,c.z));
+        c-=(m<0.08f ? m-6.25f*m*m : 0.04f);
+        float p=max(c.x,max(c.y,c.z));
+        if (p>=0.76f) {
+            float np=1.f-0.24f*0.24f/(p+0.24f-0.76f);
+            float g=1.f-1.f/(0.15f*(p-np)+1.f);
+            c=(c*np/p)*(1.f-g)+np*g;
+        }
+        c=clamp(c,0.f,1.f);
+        return select(1.055f*pow(c,float3(1.f/2.4f))-0.055f,12.92f*c,c<=0.0031308f);
+    }
     float3 e=float3(dot(P.gamut[0].xyz,c),dot(P.gamut[1].xyz,c),dot(P.gamut[2].xyz,c));
     float3 x=clamp((log2(max(e,exp2(P.logs.x)))-P.logs.x)/(P.logs.y-P.logs.x),0.f,1.f)*float(P.size.z-1u);
     uint3 i=min(uint3(x),P.size.z-2u);float3 f=x-float3(i);
@@ -34,6 +48,11 @@ inline float3 agx(device const packed_float3 *lut,constant PostParams &P,float3 
     else if(b>r){w=float4(1.f-g,g-b,b-r,r);a=uint3(0,1,0);z=uint3(0,1,1);}
     else{w=float4(1.f-g,g-r,r-b,b);a=uint3(0,1,0);z=uint3(1,1,0);}
     float3 v=clamp(w.x*sample_lut(lut,P.size.z,i)+w.y*sample_lut(lut,P.size.z,i+a)+w.z*sample_lut(lut,P.size.z,i+z)+w.w*sample_lut(lut,P.size.z,i+1u),0.f,1.f);
+    if (P.display.y==2.f) {
+        v=pow(v,float3(1.35f));
+        float luma=dot(v,float3(0.2126f,0.7152f,0.0722f));
+        v=clamp(luma+1.4f*(v-luma),0.f,1.f);
+    }
     return select(1.055f*v-.055f,12.92f*pow(v,float3(2.4f)),v<=.09047385f);
 }
 // Match temporal.rs before both the viewport and tap-set tests. In particular,
@@ -189,7 +208,17 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
         cur = resolve_peak(cur, hist, valid, m1, m2, cnt, top, hw);
     }
     out[i]=packed_float3(cur);
-    float3 c=clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f);
+    float3 c=clamp(display_rgb(lut,P,cur)*255.f+.5f,0.f,255.f);
+    if (P.display.z>0.f) {
+        // Match look.rs: apply the lens to the quantized display image.
+        float2 v=(2.f*float2(x,y)+1.f-float2(w,h))/length(float2(w,h));
+        float t=rsqrt(1.f-.55f*min(1.f,P.display.z))-1.f;
+        float inv=1.f/(1.f+t*dot(v,v));
+        float3 s=floor(c)/255.f;
+        float3 lin=select(pow((s+.055f)/1.055f,float3(2.4f)),s/12.92f,s<=.04045f);
+        lin*=inv*inv;
+        c=clamp(255.f*select(1.055f*pow(lin,float3(1.f/2.4f))-.055f,12.92f*lin,lin<=.0031308f)+.5f,0.f,255.f);
+    }
     rgba[i]=uchar4(uchar3(c),255);
 }
 
@@ -231,8 +260,8 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
     float d=an_i.w*k;
     float3 cur=load_curr_gpu(P,curr_nn,acc_c,acc_a,i),hist=cur;
     if (P.flags.w != 0u) {
-        rgba[w*h+i]=uchar4(uchar3(clamp(agx(lut,P,acc_c[i].xyz*k)*255.f+.5f,0.f,255.f)),255);
-        rgba[2u*w*h+i]=uchar4(uchar3(clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f)),255);
+        rgba[w*h+i]=uchar4(uchar3(clamp(display_rgb(lut,P,acc_c[i].xyz*k)*255.f+.5f,0.f,255.f)),255);
+        rgba[2u*w*h+i]=uchar4(uchar3(clamp(display_rgb(lut,P,cur)*255.f+.5f,0.f,255.f)),255);
     }
     bool valid=false;
     if(P.size.w!=0u && P.flags.y!=0u) {
@@ -289,6 +318,6 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
     out_a[i]=packed_float3(alb_i);
     out_n[i]=packed_float3(nrm_i);
     out_d[i]=d;
-    float3 c=clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f);
+    float3 c=clamp(display_rgb(lut,P,cur)*255.f+.5f,0.f,255.f);
     rgba[i]=uchar4(uchar3(c),255);
 }

@@ -8,6 +8,7 @@
 //! sky model ([`sky`]).
 
 pub mod anim;
+pub mod boundary;
 pub mod check;
 pub mod diff;
 pub mod envvar;
@@ -19,6 +20,7 @@ pub mod scene;
 pub mod sky;
 
 pub use anim::*;
+pub use boundary::*;
 pub use check::*;
 pub use diff::*;
 pub use expect::*;

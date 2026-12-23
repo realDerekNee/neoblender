@@ -14,6 +14,10 @@ __pycache__/
 /bench/eval/results/*/work/
 
 /interop/three/node_modules/
+.neoblender-volumes/
+
+/.integrate/
+/.audit/tools-r2/
 
 /live/node_modules/
 /live/dist/

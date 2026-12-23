@@ -98,3 +98,29 @@ source code or text was copied.
 
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.
+
+## Rattle ordinary-scene checker
+
+Copyright 2026 Anthropic PBC, Apache License 2.0 (https://github.com/anthropics/rattle).
+Lint's `Z_FIGHT` (flush, same-facing faces of two objects with different materials) and `CAMERA_INSIDE` (the camera
+inside a closed solid) in `crates/neoblender-kernel/src/lint.rs` follow the design of the conditions Rattle's verified
+ray tracer requires of an "ordinary" scene (`rattle/examples/ray_tracer/equation/specs/Ordinary.antt` and the checker
+in `rattle/examples/ray_tracer/ordinary/src/lib.rt`): shapes that share an exposed face must have one material, and
+the camera must be outside every shape. Only the design was borrowed; NeoBlender's implementation is its own, built on
+its existing BVH, winding-number and contact-graph code, and no Rattle source code was copied or translated.
+## Rattle ray tracer
+
+Copyright 2026 Anthropic PBC. This product includes software developed at Anthropic PBC.
+Licensed under the [Apache License, Version 2.0](docs/licenses/rattle/LICENSE).
+[Original NOTICE](docs/licenses/rattle/NOTICE).
+The optional parallel BVH builder in `crates/neoblender-render/src/bvh.rs` adapts
+the split, bounded recursion and fork/join planning strategy in
+[fast/src/plan.rt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/plan.rt)
+to Rust, Rayon, full-precision triangles and NeoBlender's binned SAH. The traversal
+retains NeoBlender's BVH4 layout. Rattle proofs do not apply to the modified code.
+
+The optional Rust BVH4 traversal in `crates/neoblender-render/src/bvh4.rs`
+specializes the two-entry distance ordering from
+[fast/src/lone.rt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/lone.rt)
+to sibling nodes, preserving stable ties. Its four-lane Apple Silicon box test
+uses AArch64 NEON intrinsics. The same Apache license and NOTICE above apply.

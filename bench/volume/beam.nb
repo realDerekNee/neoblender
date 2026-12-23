@@ -1,0 +1,6 @@
+env("dark_studio", strength=0, fog=0.065, fog_color=#ffffff, fog_anisotropy=0.35)
+floor = plane(30,30) | mat("ceramic", color=#393c47, roughness=0.48)
+base = cyl(0.82,0.23,segs=96) | bevel(0.025,sel="all",segs=4) | move(0,0,0.115) | mat("aluminum", color=#444652, roughness=0.27)
+orb = sphere(0.47,segs=96,rings=48) | move(0,0,0.7) | mat("ceramic",color=#a8abbd,roughness=0.22)
+light_spot("shaft",pos=(-2.8,0.7,4.1),target=(0,0,0.4),spot=19,blend=0.4,energy=2800,color=#c8dcff)
+cam("product",pos=(0,-6,1.34),target=(0,0,1.02),lens=57)

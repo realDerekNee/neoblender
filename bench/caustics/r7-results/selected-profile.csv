@@ -1,0 +1,5 @@
+scene,tag,first_ms,cpu_bvh_ms,metal_AS_ms,metal_init_ms,metal_library_ms,eye_pso_ms,gpu_walk_ms,aux_guide_ms,denoise_ms,mean_spp,ns_per_sample,kernel_pct
+perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond-r6slice-736-5-42-1,2850.48,1.13,0.65,39.36,2.57,0.2,2202.84,20.83,295.474,110.2108,9.63904,77.28
+perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond.thin.h-r7delta-672-7-42-1,2401.123,1.1,0.65,39.68,2.73,0.2,1790.99,21.21,296.286,89.7892,9.61931,74.59
+ring,studio.t.l.j.x.c-r6slice-1536-8-42-1,5276.348,1.47,0.86,38.94,2.61,0.2,4718.38,2.87,296.076,473.842,4.80213,89.425
+ring,studio.t.l.j.x.c.thin.a2.plane-r7delta-1792-9-42-1,3655.443,1.49,0.85,45.84,3.09,0.2,3042.29,3.08,307.794,244.4378,6.00215,83.226

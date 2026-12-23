@@ -5,7 +5,69 @@ description: Ultra-fast, token-efficient headless 3D modeling, animation, and PB
 
 # NeoBlender Agent Skill (`neoblender`)
 
-Prefer the compact DSL for fast native iteration. Existing trusted `import bpy` scripts can use `neoblender bpy script.py --out scene.glb`; pass `--native-only` to require native execution or `--blender-only` to force real Blender. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
+Prefer the compact DSL. Trusted `import bpy` scripts: `neoblender bpy script.py --out scene.glb` (`--native-only` / `--blender-only`). The DSL compiles to watertight meshes, FK/IK animation, previews, path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj` and native `.blend`.
+
+## Finished product picture in three calls: `shot(...)`
+
+For product, packshot, hero and cinematic stills write only the model and one `shot` line; do not
+place lights, floors, env or cameras yourself (shot hides a flat floor of yours and frames, lights,
+grades the subject from its real size; the top keeps headroom, crops happen at the bottom). Model
+in metres (`units("m")`, a 45 mm case is 0.045): millimetre coordinates can streak floors on the GPU.
+
+```bash
+cat > out/shot.nb <<'NB'
+units("m")
+body = box(0.07, 0.008, 0.15) | bevel(0.004, sel="all", segs=4) | ground() | material("satin_titanium")
+shot("hero_dark", subject=body)
+NB
+neoblender eval out/shot.nb --lint --json --shots out/looks.png --pathtrace out/draft.png --quality draft -W 960 -H 540
+neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H 1080
+```
+
+1. One call gives lint, a sheet of every preset on your model (`--shots`, about 0.3 s; MCP
+   `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
+   argument, then render the final (128 spp; MCP `quality: "final"`). One draft is usually enough.
+   MCP relight without re-tracing: `nb_render` `mode: "relight"`, `gains` = light id (shot_key, world,
+   emissive, ...) to a gain or [r, g, b]; later calls < 1 s. Bake the result into the lights' energy.
+   CLI: `--lights sheet.png` shows the light balances of `shot(..., balance=)` from one trace (~1 s):
+   `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
+   bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.
+2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `closeup` (product-page close-up on
+   black: long lens, the body overfills the frame and is cut at the bottom on purpose, as product pages
+   do; frame on the body, e.g. a watch case; do not lower its fill to show the whole product),
+   `hero_light` (white sweep, soft contact shadow; pale subjects get a light grey sweep), `packshot`
+   (catalogue: pure white, one clean directional shadow), `float_light` (floating over its shadow),
+   `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
+   (`copies=4, colors=[#1d1d1f, #e3e4e5, #9bb5ce]`: a colour row seen from above, cropped at the
+   bottom; colors go on the copies' main material), `cinematic` (warm key, cold rim, film look).
+3. Arguments: `angle=(az, elev)` (az 0 = camera in front on -y, positive swings it toward +x: model the
+   product facing -y; raise elev to look into open products), `fill=` (subject size in the
+   frame; above 1 crops the bottom), `aspect="4:5"`, `lens=`, `side="left"`, `key=` (stops),
+   `color=` (backdrop), `backdrop="cyc"|"floor"|"none"`, `fstop=`, `look="cinema"|"none"`, `view=`,
+   `exposure=`, `cam="mine"`, `subject=[a, b]`, `balance=` (see `--lights`).
+4. Studio materials (measured metals): `anodized_aluminum`, `space_gray_aluminum` (matte, bead-blasted),
+   `space_black`, `polished_aluminum`,
+   `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
+   `optical_glass`, `matte_glass` (etched phone back, opaque), `opal_glass` (frosted white bottle),
+   `black_glass` (screen, piano black), `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`,
+   `knit_fabric`, `leather`; any takes `color=`.
+   Pictures: `material(..., image="art.svg")` (SVG text and shapes, or PNG/JPEG) lights up on an
+   emitting material, else is printed. UVs follow the part: thin parts flat across the face (upright as
+   seen from -y), round parts around z centred on -y (`project="flat"|"wrap"`).
+   - Screen, watch face: `glass | material("black_glass", image="face.svg", emission_color=#fff,
+     emission_strength=2.5)`, the SVG shaped like the glass on black. Products sell with the screen on.
+   - Label: a 0.15 mm tube just outside the bottle (`revolve` a thin rectangle) `| material("paper",
+     color=#fff, roughness=0.6, image="label.svg")`; art as wide as the circumference, centred.
+   - Knurled crown, ribbed cap: a dark core (`space_black`) with 36 ribs standing 0.2 mm proud
+     `| array_radial(36, axis="x")` in `stainless_steel`; the end face matte (the case metal), never a
+     polished disc.
+   - Premium reads thin: glass nearly to the body's edge (a lip of 0.5 mm at most, then the rounded
+     side), screen art edge to edge (black border under 1 mm), every edge bevelled. A watch strap
+     enters the case: its ends sit 1 mm inside the case's top and bottom faces, nearly the case's
+     width, flush with the back. Thick rims, gaps and straps behind the case read as a toy.
+5. GPU: `details.device` in the JSON must be `metal`; `cpu` means a sandbox blocked Metal (Codex's
+   workspace-write does: ~1 min per final, not ~3 s). Run renders outside it: escalated permission in
+   Codex, or start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers.
 
 ## CLI quick reference (no MCP setup required)
 
@@ -157,15 +219,15 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`solidify`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.
 4. **Iterate Incrementally**: Keep `reset: false` in `nb_eval` to modify only changed parts; a failing `nb_eval` changes nothing, so fix and resend that whole script; use `nb_tx` (`snapshot` / `rollback`) to go back further.
 5. **Fast Preview First, Path-Trace/Cycles Last**: Validate geometry with `quad` (~3ms) and motion with `filmstrip` (~25ms), then render final stills/MP4 with built-in `pathtrace` or GPU `cycles`.
-6. **Check Before Export, Measure Instead of Guessing**: before writing `.stl`/`.3mf` for printing call `nb_observe` with `mode: "check", profile: "print"` (open or non-manifold edges and inside-out shells are ERRORs; size in mm, volume in cm3, thinnest wall); before a game `.glb` use `profile: "game"` (100k tris per object, UVs under image textures, mirrored or non-uniform object scale); `"general"` (default) checks flipped/inside-out shells, open/non-manifold edges, degenerate tris and duplicate vertices. A clean check is one line. For clearances and fits use `mode: "measure"`: `a` + `b` gives the exact closest distance and points, or INTERSECTING / touching / `a INSIDE b`; `a` alone gives world bounds; `ray_origin` (+ `ray_dir`, default straight down) gives the first hit. CLI: `neoblender check scene.nb --profile print --json`, `neoblender measure scene.nb --between a b --ray 0,0,5 0,0,-1 --bounds a --json` (also `.json` scenes and `.glb`/`.obj`/`.stl` files with `--units mm`). For a target device add `device: "web"` / `"mobile"` / `"pc"` (CLI `--device mobile`, your own budgets with `--device-profile my.json`): the `.glb`'s triangles, vertices, draw calls, GPU texture memory, largest texture, bones, influences and file size against that device's budgets (failing rows, then one summary line). Every `.glb`/`.obj`/`.stl` you export is read back and compared with the scene: nothing is printed when it matches, else one `READBACK[file]` line per difference (missing object, triangle count, bounds, units, up-axis, material, texture; parts that a rig or animation poses but the file holds at rest share one line per rig).
-7. **Match a Reference Picture by Numbers, Not by Eye**: when the brief comes with a photo or drawing, compare the model's silhouette with it instead of judging two pictures: `nb_observe` `{"mode": "compare", "reference": "photo.png", "view": "cam"}` (CLI `neoblender compare scene.nb --ref photo.png --view cam --out cmp.png --json`) returns overlap (IoU, passes at 0.90), edge distances in pixels and scene units, and up to six `GAP`s, each naming the object, the 3D surface point and the move that closes it (`OUT`: the picture reaches past the model, grow it there; `IN`: the model reaches past the picture), plus a picture with both outlines. Put a `cam(...)` at the picture's viewpoint (the comparison takes the picture's aspect). For orthographic drawings use `view: "front"|"right"|"top"`: there the drawing is scaled onto the model (`align: "fit"`), so only shape and proportion count. The reference must be a cut-out PNG (transparent background) or the subject on a plain background; floors and backdrops are left out unless named in `targets`. It measures outline only, not colour, material or light.
+6. **Check Before Export, Measure Instead of Guessing**: `nb_observe` `mode: "check"` with `profile: "print"` before `.stl`/`.3mf` (open/non-manifold edges and inside-out shells are ERRORs; size in mm, volume in cm3, thinnest wall), `profile: "game"` before a game `.glb` (100k tris per object, UVs under image textures, mirrored or non-uniform scale), `"general"` (default: flipped shells, open edges, degenerate tris, duplicate vertices); a clean check is one line. Fits: `mode: "measure"` with `a` + `b` (closest distance and points, or INTERSECTING / touching / `a INSIDE b`), `a` alone (world bounds), `ray_origin` (+ `ray_dir`, default down; first hit). CLI: `neoblender check scene.nb --profile print --json`, `neoblender measure scene.nb --between a b --ray 0,0,5 0,0,-1 --bounds a --json` (also `.json`, `.glb`/`.obj`/`.stl` with `--units mm`). Device budgets: `device: "web"|"mobile"|"pc"` (CLI `--device mobile`, `--device-profile my.json`) checks the `.glb`'s triangles, draw calls, texture memory, bones and size. Every exported `.glb`/`.obj`/`.stl` is read back: silent when it matches, else one `READBACK[file]` line per difference.
+7. **Match a Reference Picture by Numbers, Not by Eye**: `nb_observe` `{"mode": "compare", "reference": "photo.png", "view": "cam"}` (CLI `neoblender compare scene.nb --ref photo.png --view cam --out cmp.png --json`) gives the silhouette overlap (IoU, passes at 0.90), edge distances and up to six `GAP`s naming the object, the 3D point and the move that closes it (`OUT`: grow there; `IN`: the model reaches past the picture), plus a picture with both outlines. Put a `cam(...)` at the picture's viewpoint; for orthographic drawings use `view: "front"|"right"|"top"` (scaled onto the model, `align: "fit"`). The reference must be a cut-out PNG or the subject on a plain background; floors and backdrops are left out unless named in `targets`. Outline only, not colour or light.
 
 ## Live view (letting people watch)
 
 When the person you work for wants to watch you build, set `NEOBLENDER_LIVE=share` on the process that runs NeoBlender (the MCP server, `neoblender serve`, or your CLI calls). It opens a room on neoblender.flowith.io and prints `NeoBlender live: anyone with this link can watch: https://neoblender.flowith.io/r/…` on stderr; over MCP your first tool answer also carries the link, and `serve` reports it in `GET /health`. Give them that link. CLI calls from the same folder reuse their room for 12 hours, so one link follows the task. Anyone with the link can watch (nobody can edit), also after you have finished: a room keeps the session for 30 days after its last call. Every call, the scene, the previews you are shown and the stills you render (path trace, Cycles, EEVEE, also when saved to a file) are sent there, so only turn it on when they want it. Your tool answers are unchanged. Big scenes stream fine (meshes travel once); a single mesh of about 10 M triangles or more is shown to watchers as its outline, and a room keeps the first 384 MB of a session: if NeoBlender prints either, tell the user and offer an export (`--out scene.glb`) for the full model.
 
 ## Declared Expectations (`expect`)
-Lint knows nothing about your brief (a bolt hanging 4 mm over its hole is lint-clean). State fits, clearances, sizes and framing from the brief as `expect(kind, ...)` lines: they are checked after the whole script is built (they may name objects defined later), at the timeline start or `frame=`. A failure is reported with what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm); 4 of 4 fail`; by default this does not stop the build or change the exit status (`--json`: `expect.failed`, `expect.results[].measured`). Only what you declare is checked.
+Lint knows nothing about your brief (a bolt 4 mm over its hole is lint-clean). State fits, sizes and framing as `expect(kind, ...)` lines, checked after the whole script (at the timeline start or `frame=`); a failure reports what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm)`, without stopping the build (`--json`: `expect.failed`, `expect.results[].measured`).
 
 For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: true` to MCP `nb_eval`. At least one check must exist and all must pass. Failure skips all requested outputs and returns CLI error code `EXPECT` or an MCP tool error. The rejected MCP edit rolls back, including on reset. Lint and post-export read-back are separate diagnostics. Inspect `artifacts[].readback.clean` and `findings` too.
 - Two objects: `expect("touch", a, b)` (gap and overlap <= `tol`) · `expect("gap", a, b, min=0.002, max=0.01)` (`min` defaults to 0; negative allows overlap) · `expect("apart", a, b)` · `expect("inside", a, b)` (in b's solid, or within its bounds without crossing it: cavity, container)
@@ -177,7 +239,7 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 
 ### Primitives
 `box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"asset.gltf"|"a.obj"|"a.stl")`
-- `load()` keeps glTF materials and textures (PNG/JPEG; base color, metallic-roughness, normal, emissive, alpha, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume). Materials are named `<file>/<material>` (reuse or tweak them: `mat("DamagedHelmet/Material_MR", roughness=0.3)`); `| mat(...)` replaces them. A multi-material asset becomes one object per part: `x` plus children `x_<part>` that follow `x` (move, animate, `hide(x)`). What was not imported (WebP/KTX2 textures, skins, animations, vertex colors, unknown extensions) is listed in `warnings`; Draco/meshopt-compressed files are an error (re-export uncompressed).
+- `load()` keeps glTF materials and PNG/JPEG textures (PBR maps, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume), named `<file>/<material>` (tweak: `mat("DamagedHelmet/Material_MR", roughness=0.3)`; `| mat(...)` replaces). A multi-material asset becomes `x` plus children `x_<part>` that follow `x`. What was not imported (WebP/KTX2, skins, animations, vertex colors) is listed in `warnings`; Draco/meshopt files are an error.
 - Primitives are centered on the origin (z from -h/2 to h/2, `extrude` too), except `revolve`, which keeps the profile's z. Add `| ground()` to stand them on z=0.
 - `revolve` caps an end that is off the axis flat across to the axis, so a ring's cross-section (a bezel, a washer) comes out a solid disc (`warnings` says so): revolve the solid, then `| cut(cyl(r_inner, h))` for the hole.
 - `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
@@ -190,25 +252,28 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 - Arrays: `mirror(axis="x", merge=true)` · `array_linear(count, offset=(x,y,z))` · `array_radial(count, axis="z", angle=360)`
 - Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0, center=true, follow=true)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
   - In a live session, moving or resizing a named support moves the stack on it by the change in its top center, including explicit offsets and translation keys. `center=false` follows Z alone. `follow=false` places once. This works for unparented, unrigged parts during edits. Use parenting for motion during playback. `nb_observe` with `mode: "part"` lists the support.
-- Material: `material(preset, base_color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission_weight=0..1, coat_weight=0..1, emission_color=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
+- Material: `material(preset, base_color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission_weight=0..1, coat_weight=0..1, emission_color=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed"|"grain", scale=4, image="art.svg", project="auto")`; frosted glass: `tex="grain", scale=3000, amount=0.03` (keep it subtle; the soft sheen comes from roughness); `bump=0` drops a texture's bump
 - Presets: `studio_clay`, `brushed_aluminum`, `brushed_steel`, `titanium`, `chrome`, `gold`, `copper`, `matte_black`, `matte_white`, `matte_plastic`, `glossy_ceramic`, `car_paint`, `rubber`, `oak_wood`, `walnut`, `marble`, `concrete`, `checker`, `clear_glass`, `frosted_glass`, `emissive_cyan`, `emissive_warm`, `emissive_magenta`, `fabric`
 - Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!). Each `at` is a copy's bottom-center, like `from_pos`: `at=[(x,y,0)]` stands it on the ground.
 - Give copies stable names and an explicit pivot with `inst(_bolt, names=["left","right"], at=[(-1,0,0),(1,0,0)], pivot="origin")`. Each name must be unique and unused. The default pivot is `"bottom"`. Use `"center"` for the bounding box center or `"origin"` to retain the prototype coordinate system. Copies can be referenced by name for animation and edits.
 - Use `rig = empty(pos=(0,0,1))` and `arm = box(1,0.2,0.2) | parent(rig)` for a transform-only parent. `pivot()` is an alias. Static measurements include parent transforms and use vertex bounds on rotation.
-- In a persistent session, `set_material(left, "gold", roughness=0.18)` rebinds just one object, preserving geometry, parent, visibility and animation. The material arguments follow `mat()`. Plain repeated primitives with matching literal parameters and compatible placement operations share mesh storage automatically. Rotations baked with `| rot(...)` keep separate geometry. Use named instances to share those meshes too.
+- `set_material(left, "gold", roughness=0.18)` rebinds one object (arguments as `mat()`), keeping geometry, parent and animation. Repeated identical primitives share mesh storage; `| rot(...)` bakes separate geometry (use named instances to share).
 
 ### Lighting, Environment & Camera
 - `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid"|"sky", strength=1.2)`
 - HDRI world: `env("studio_softbox", hdri="studio.hdr", strength=1.0, rotation=90)`: an equirectangular Radiance `.hdr` lights the scene and is the background (the preset is ignored); `rotation=` turns it about Z in degrees (Blender Mapping node `Rotation Z`). A missing or non-`.hdr` file (e.g. `.exr`) is an error: convert it to `.hdr`.
 - `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
 - `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`; a light declared again under its id replaces it, as an object does
-- Real sun for a place and time: `light_sun("sun", lat=29.9792, lon=31.1342, date="2026-12-21", time="16:40", utc=2)` (NOAA solar position; scene +X is east, +Y north; `north=30` if geographic north is turned 30° counter-clockwise from +Y). Colour and energy come from the air unless you give them: a high sun ≈ 4.5 W/m², near sunset deep orange and 2-4 stops darker (expose for it: `--exposure` about -0.5 into the sun, +1..+2 for a lit subject). Without `utc=` the time is local mean solar time (warning); a sun below the horizon is an error that names that day's sunrise and sunset.
-- Physical sky: `env("sky", turbidity=1.2, ground=#8a7a66)` follows the scene's sun light (`sun="id"` if there are several), Rayleigh + Mie + ozone with multiple scattering (matches Blender's Multiple Scattering Sky Texture), baked into the world map for every engine; `turbidity` 1.2 very clean (default, ≈ Blender's `aerosol_density=1`) .. 2 clear .. 3 light haze .. 10 very hazy (more aerosol: bigger, brighter glow and a redder, dimmer sun); `strength=` scales sky and auto sun together. The sun disc shows to the camera (added after the trace; the sun light does all the sun's lighting).
-- Haze: `visibility=12000` (metres to 2 % contrast) fades distant surfaces into the horizon colour; `env("sky")` brings its own air's haze (`visibility=0`: none). `ground_fog=40, fog_height=4` adds low fog (visibility at the ground, height in m). Any `env(...)`, still renders; `fog=` is the slower path-traced volume.
-- **Prefer `light_rig(subject)` to guessing positions and watts** for product / studio shots: `light_rig(vase, roles="key,fill,rim", side="right", type="area", key=3, temp=5600)` places role lights around the subject as the camera sees it (key 40° to camera-right and 35° up; fill and rim on the other side; `roles="all"` adds back and top) at `dist=3` subject radii, power from `key=` irradiance in W/m² (3 ≈ Blender's Sun at strength 3), softness from fixed angular sizes. It resolves after the whole script (final subject size, auto-framed camera), so it follows scale and camera changes; lights are `rig_key`, `rig_fill`, ...; calling it again replaces them (`id="other"` for a second rig). Metal subjects usually want `roles="all"` (the top light).
-- Place one light by what it does (resolved after the script, from the camera): `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera's ray toward `ball` hits it (or on a point `(x,y,z)` as the camera sees it); `direct=obj` sits on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the caster's shadow on the point. `irradiance=` sets the power from the distance; errors name the line (no camera, ray misses, light blocked by another object).
+- Real sun: `light_sun("sun", lat=29.9792, lon=31.1342, date="2026-12-21", time="16:40", utc=2)` (NOAA position; +X east, +Y north, `north=` turns it); colour and energy follow the air unless given (sunset: orange, 2-4 stops darker; expose with `--exposure`); a sun below the horizon is an error naming sunrise and sunset.
+- Physical sky: `env("sky", turbidity=1.2, ground=#8a7a66)` follows the sun light (`sun="id"` if several), matches Blender's Multiple Scattering Sky; `turbidity` 1.2 clean .. 3 light haze .. 10 very hazy; `strength=` scales sky and sun.
+- Haze: `visibility=12000` (metres to 2 % contrast) fades distance; `ground_fog=40, fog_height=4` adds low fog; `fog=` is the slower path-traced volume.
+- Outside `shot`, prefer `light_rig(subject, roles="key,fill,rim", side="right", key=3, temp=5600)` to guessing positions and watts: role lights around the subject as the camera sees it (`roles="all"` adds back and top, good for metal), `dist=3` radii, `key=` irradiance in W/m²; resolved after the script; lights `rig_key`, ...; calling it again replaces them.
+- Place one light by what it does: `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera sees `ball` (or a point); `direct=obj` on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the shadow there.
 - Units (as Cycles): area `energy` is watts from one face, irradiance on its axis `E = P/(π d²)` while small against `d` (`irradiance=` / `key=` use the exact rectangle formula); point/spot `E = P/(4π d²)`; sun `energy` is W/m². Area lights are invisible to camera rays (seen only in reflections).
-- Lens and film look on path-traced stills and MP4: `look()` (restrained: a little vignetting, halation and grain) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1, 0 = off; `look("none")` turns it off). Lens first (chromatic aberration, vignetting), then film (warm halation around highlights, fine mid-tone grain that changes every frame); applied to the finished picture, so every renderer gives the same result. Studio previews, `--cycles` / `--eevee` and `.blend` don't carry it.
+- Ray visibility (Cycles' Object > Visibility): `ray_visibility("strip", "glossy")` = only reflections see it (a sweep line that lights nothing, casts no shadow); `ray_visibility("fill", glossy=false)` lights without a highlight; types `camera diffuse glossy transmission shadow`, objects and lights; exported to `.blend`.
+- Pin the integrator for a film: `render_settings(clamp_indirect=30, filter_glossy=1)` (NeoBlender and the `.blend` use the same values).
+- One line-up copy differs: `restyle("back__shot1", coat_roughness=0.03, color=#2a2b2e)` (any `material()` keyword; applied after the shot makes its copies `part__shotN`).
+- Lens and film look on path-traced stills and MP4: `look()` (restrained) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1; `look("none")` off); applied to the finished picture; not in studio previews, `--cycles` or `.blend`.
 - `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center); with no `cam(...)` at all the scene is shot as `cam("main", frame="all")`
 
 ### Animation & Articulated Rigs (FK + IK)

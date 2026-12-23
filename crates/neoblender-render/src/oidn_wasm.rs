@@ -61,7 +61,7 @@ pub(crate) fn denoise_scaled(
     _albedo: Option<&[[f32; 3]]>,
     _normal: Option<&[[f32; 3]]>,
     _spp: u32,
-    _gpu_ok: bool,
+    _policy: crate::pathtracer::OidnDevice,
     _quality: bool,
     _input_scale: Option<f32>,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {

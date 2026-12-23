@@ -25,6 +25,7 @@ mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
 mod readback;
+mod studio_shots;
 mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
@@ -33,8 +34,7 @@ use neoblender_export::export_by_extension;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    render_video_mp4_on_device, AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions,
-    ViewTransform,
+    AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions, ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;
@@ -349,6 +349,10 @@ const VALUE_FLAGS: &[&str] = &[
     "--glb-camera-specs",
     "--region",
     "--over",
+    "--quality",
+    "--shots",
+    "--presets",
+    "--lights",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
@@ -396,6 +400,37 @@ fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
         "ms":st.compile_ms, "editable_booleans":st.editable_booleans,"boolean_fallbacks":st.boolean_fallbacks})
 }
 
+// Slice after evaluation so camera paths, lights and timeline-dependent
+// scene construction still use the complete source timeline. A slice
+// starts a new render (fresh history, sample phase zero).
+fn movie_window<'a, T>(frames: &'a [T], window: Option<&str>) -> Result<&'a [T], String> {
+    let Some(spec) = window else {
+        return Ok(frames);
+    };
+    let invalid = || {
+        format!(
+            "NB_MP4_FRAME_RANGE expects inclusive zero-based START:END within {} frames",
+            frames.len()
+        )
+    };
+    let (first, last) = spec.split_once(':').ok_or_else(invalid)?;
+    let first: usize = first.parse().map_err(|_| invalid())?;
+    let last: usize = last.parse().map_err(|_| invalid())?;
+    if first > last || last >= frames.len() {
+        return Err(invalid());
+    }
+    Ok(&frames[first..=last])
+}
+
+fn movie_sampling(samples: Option<u32>) -> Result<(u32, neoblender_render::video::VideoSampling), String> {
+    use neoblender_render::video::VideoSampling;
+    match samples {
+        Some(0) => Err("Path-traced video requires at least one sample per pixel".into()),
+        Some(n) => Ok((n, VideoSampling::Full)),
+        None => Ok((neoblender_render::PREVIEW_SPP, VideoSampling::Preview)),
+    }
+}
+
 fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode, wall_ms: f64) -> serde_json::Value {
     let spp = match mode {
         VideoMode::Studio => None,
@@ -404,6 +439,17 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
     // Only incremental GPU sessions return command timestamps. Zero on
     // an unprofiled backend would incorrectly suggest the work was free.
     let metal = st.gpu_pipeline_slots > 0;
+    // A request is not a measurement. Mixed, cached and adaptive movies
+    // have no uniform per-frame fresh sample count.
+    let uniform_spp = spp.filter(|_| {
+        metal
+            && st.frames_rendered > 0
+            && st.full_spp_frames == st.frames_rendered
+            && st.sample_reuse_frames == 0
+            && st.static_reuse_frames == 0
+            && st.single_frame_gpu_frames == 0
+            && st.cpu_frames == 0
+    });
     let timing = serde_json::json!({
         "wall_ms": wall_ms,
         "stages_may_overlap": true,
@@ -418,6 +464,8 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
         "nn_overlap_window_ms": metal.then_some(st.nn_overlap_window_ms),
         "readback_cpu_ms": st.readback_cpu_ms,
         "temporal_cpu_ms": st.temporal_ms,
+        "filter_host_ms": st.filter_host_ms,
+        "reproject_host_ms": st.reproject_host_ms,
         "tone_post_host_ms": st.tone_ms,
         "render_cpu_ms": st.render_cpu_ms,
         "single_frame_gpu_host_ms": st.single_frame_gpu_ms,
@@ -426,6 +474,18 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
     });
     serde_json::json!({
         "width": width, "height": height, "frames": st.frames_rendered, "requested_spp": spp,
+        "uniform_spp": uniform_spp, "full_spp_frames": st.full_spp_frames,
+        "sample_reuse_frames": st.sample_reuse_frames,
+        "temporal_guide_spp": st.temporal_guide_spp, "temporal_guide_divisor": st.temporal_guide_divisor,
+        "temporal_history_pixels": st.temporal_history_pixels,
+        "temporal_min_history_pixels": st.temporal_min_history_pixels,
+        "temporal_observation_paths": st.temporal_observation_paths,
+        "temporal_guide_paths": st.temporal_guide_paths,
+        "temporal_repair_paths": st.temporal_repair_paths,
+        "temporal_motion_frames": st.temporal_motion_frames, "temporal_focus_pixels": st.temporal_focus_pixels,
+        "temporal_base_spp": st.temporal_base_spp, "temporal_detail_spp": st.temporal_detail_spp,
+        "denoiser": st.denoiser, "temporal_keys": st.temporal_keys, "temporal_interiors": st.temporal_interiors,
+        "temporal_repaired_pixels": st.temporal_repaired_pixels, "temporal_repair_spp": st.temporal_repair_spp,
         "gpu": st.used_gpu || st.single_frame_gpu_frames > 0,
         // Retain the original host counters for neoblender-cli-v1 consumers.
         "trace_ms": st.trace_ms, "temporal_ms": st.temporal_ms, "ms": wall_ms,
@@ -479,6 +539,12 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut no_denoise = false;
     let mut look = ViewTransform::AgX;
     let mut exposure = 0.0f32;
+    let mut look_given = false;
+    let mut exposure_given = false;
+    let mut quality: Option<String> = None;
+    let mut shots_out: Option<String> = None;
+    let mut lights_out: Option<String> = None;
+    let mut shot_presets = String::from("all");
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
     let mut guard = false;
@@ -588,12 +654,38 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 i += 1;
             }
             "--look" | "--view-transform" if i + 1 < args.len() => {
-                look = ViewTransform::from_str_loose(&args[i + 1])
-                    .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", args[i + 1]))?;
+                look = ViewTransform::from_str_loose(&args[i + 1]).ok_or_else(|| {
+                    format!(
+                        "unknown view transform '{}' (agx|agx-punchy|neutral|standard|aces-three)",
+                        args[i + 1]
+                    )
+                })?;
+                look_given = true;
                 i += 2;
             }
             "--exposure" if i + 1 < args.len() => {
                 exposure = parse_value(&args[i], &args[i + 1])?;
+                exposure_given = true;
+                i += 2;
+            }
+            "--shots" if i + 1 < args.len() => {
+                shots_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--lights" if i + 1 < args.len() => {
+                lights_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--presets" if i + 1 < args.len() => {
+                shot_presets = args[i + 1].clone();
+                i += 2;
+            }
+            "--quality" if i + 1 < args.len() => {
+                let q = args[i + 1].to_ascii_lowercase();
+                if neoblender_render::quality_samples(&q).is_none() {
+                    return Err(format!("--quality expects draft|preview|final, got `{}`", args[i + 1]));
+                }
+                quality = Some(q);
                 i += 2;
             }
             "--device" if i + 1 < args.len() => {
@@ -703,6 +795,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
+    let mut script_src: Option<String> = None;
     let (summary, _) = if let Some(scene) = ir {
         session.scene = scene;
         session.observe_delta()
@@ -718,7 +811,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
         };
 
-        session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?
+        let r = session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?;
+        script_src = Some(src);
+        r
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     // Watchers get the scene as soon as it is built, then each path-traced / Cycles / EEVEE still once it is
@@ -793,6 +888,25 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if guard {
         neoblender_dsl::require_expect(expectation.as_ref())?;
     }
+    // The scene's own grade (e.g. from shot(...)) unless the command line chose a view or an exposure.
+    if let Some(g) = &session.scene.environment.grade {
+        if !look_given {
+            if let Some(v) = g.view.as_deref().and_then(ViewTransform::from_str_loose) {
+                look = v;
+            }
+        }
+        if !exposure_given {
+            if let Some(e) = g.exposure {
+                exposure = e;
+            }
+        }
+    }
+    if samples.is_none() {
+        samples = quality.as_deref().and_then(neoblender_render::quality_samples);
+    }
+    studio_shots::prefer_core_for(&session.scene);
+    // The scene's pinned clamp / glossy filter, before any render reads the integrator switches.
+    neoblender_render::apply_render_settings(&session.scene);
     for out_str in &outs {
         let p = Path::new(out_str);
         // The scene handed to a mesh exporter, read back against the written file below.
@@ -1015,6 +1129,87 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     }
 
+    if let Some(ref p) = shots_out {
+        let t = Instant::now();
+        let presets = studio_shots::parse_presets(&shot_presets)?;
+        let cols = if presets.len() > 4 { 3 } else { 2 };
+        let spp = samples.unwrap_or_else(|| neoblender_render::quality_samples("draft").unwrap_or(4));
+        let (cw, ch) = ((width / 2).max(64), (height / 2).max(36));
+        let (sheet, cells) = studio_shots::contact_sheet(&session, &presets, cw, ch, spp, cols)?;
+        sheet.save_png(Path::new(p))?;
+        let order: Vec<serde_json::Value> = cells
+            .iter()
+            .map(|c| serde_json::json!({"preset": c.preset, "ms": c.ms}))
+            .collect();
+        artifact(
+            Path::new(p),
+            "shots",
+            serde_json::json!({"cells": order, "cell": [cw, ch], "cols": cols, "spp": spp, "ms": t.elapsed().as_secs_f64() * 1000.0}),
+        );
+        if !json_out {
+            let names: Vec<&str> = cells.iter().map(|c| c.preset.as_str()).collect();
+            println!(
+                "SHOTS {p}: {} ({}x{} each, {} spp) in {:.0}ms; pick one: shot(\"<preset>\", subject=...)",
+                names.join(", "),
+                cw,
+                ch,
+                spp,
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    if let Some(ref p) = lights_out {
+        let t = Instant::now();
+        let spp = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
+        let (cw, ch) = ((width / 2).max(64), (height / 2).max(36));
+        let opts = PathTraceOptions {
+            width: cw,
+            height: ch,
+            samples: spp,
+            denoise: !no_denoise,
+            view: look,
+            exposure,
+            device,
+            ..PathTraceOptions::default()
+        };
+        // The capture: the script again with every light of each shot on (dormant ones too, such as the top-lit
+        // balance's overhead), so every balance relights from the one trace.
+        let (capture, specs) = match &script_src {
+            Some(src) => {
+                let mut cap = SceneSession::new();
+                cap.set_shot_capture(true);
+                cap.eval_script(src, true).map_err(|e| format!("DSL: {e}"))?;
+                let specs = cap.shot_specs();
+                (cap.scene, specs)
+            }
+            None => (session.scene.clone(), Vec::new()),
+        };
+        let (sheet, cells, capture_ms) = studio_shots::light_sheet(&capture, &specs, eval_frame_num, &opts, 3)?;
+        sheet.save_png(Path::new(p))?;
+        let list: Vec<serde_json::Value> = cells
+            .iter()
+            .map(|c| serde_json::json!({"label": c.label, "balance": c.balance, "gains": c.gains}))
+            .collect();
+        artifact(
+            Path::new(p),
+            "lights",
+            serde_json::json!({"cells": list, "cell": [cw, ch], "spp": spp, "capture_ms": capture_ms, "ms": t.elapsed().as_secs_f64() * 1000.0}),
+        );
+        if !json_out {
+            let names: Vec<&str> = cells.iter().map(|c| c.balance).collect();
+            println!(
+                "LIGHTS {p}: {} from one trace ({}x{} each, {} spp) in {:.0}ms (capture {:.0}ms); keep one with shot(..., balance=\"<name>\")",
+                names.join(", "),
+                cw,
+                ch,
+                spp,
+                t.elapsed().as_secs_f64() * 1000.0,
+                capture_ms
+            );
+        }
+    }
+
     if let Some(ref p) = svg_out {
         let t = Instant::now();
         let ev = evaluate_frame(&session.scene, eval_frame_num);
@@ -1029,9 +1224,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if let Some(ref p) = mp4_out {
         let t = Instant::now();
         let frames = mcp::sample_timeline_frames(&session.scene, None);
+        let frames = movie_window(&frames, neoblender_ir::envvar::var("MP4_FRAME_RANGE").ok().as_deref())?;
+        let (movie_spp, sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
         let mode = if mp4_pathtrace {
             VideoMode::PathTrace {
-                samples: pt_samples.min(64),
+                samples: movie_spp,
                 denoise: !no_denoise,
             }
         } else {
@@ -1043,15 +1240,19 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             temporal_stability: !no_temporal,
         };
         let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
-        let st = render_video_mp4_on_device(
+        // Path-traced frames use the same view transform and exposure as a still of the scene (a shot's grade).
+        let st = neoblender_render::video::render_video_mp4_with_sampling(
             &session.scene,
-            &frames,
+            frames,
             Some(&eval_fn),
             width,
             height,
             mode,
             vopts,
             device,
+            look,
+            exposure,
+            sampling,
             Path::new(p),
         )?;
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -1364,6 +1565,44 @@ USAGE:
 #[cfg(test)]
 mod video_tests {
     use super::*;
+
+    #[test]
+    fn movie_windows_use_original_positions_and_are_inclusive() {
+        let f = [10, 11, 12, 13];
+        assert_eq!(movie_window(&f, None).unwrap(), &f);
+        assert_eq!(movie_window(&f, Some("1:2")).unwrap(), &[11, 12]);
+        assert_eq!(movie_window(&f, Some("3:3")).unwrap(), &[13]);
+        for input in ["0", "3:2", "0:4", "1:1:2", "-1:2", "0:"] {
+            assert!(movie_window(&f, Some(input)).is_err());
+        }
+    }
+
+    #[test]
+    fn video_requests_keep_the_explicit_spp_and_label_mixed_budgets() {
+        use neoblender_render::video::VideoSampling;
+        assert!(movie_sampling(Some(0)).is_err());
+        assert_eq!(movie_sampling(None).unwrap().1, VideoSampling::Preview);
+        for n in [1, 12, 64, 65, 128, 256, 1024] {
+            assert_eq!(movie_sampling(Some(n)).unwrap(), (n, VideoSampling::Full));
+        }
+        let mode = VideoMode::PathTrace {
+            samples: 256,
+            denoise: true,
+        };
+        let mut st = AnimRenderStats {
+            gpu_pipeline_slots: 1,
+            frames_rendered: 2,
+            full_spp_frames: 2,
+            ..Default::default()
+        };
+        assert_eq!(video_details(&st, 16, 16, mode, 1.)["uniform_spp"], 256);
+        st.full_spp_frames = 1;
+        st.sample_reuse_frames = 1;
+        let data = video_details(&st, 16, 16, mode, 1.);
+        assert_eq!(data["requested_spp"], 256);
+        assert_eq!(data["sample_reuse_frames"], 1);
+        assert!(data["uniform_spp"].is_null());
+    }
 
     #[test]
     fn video_timings_distinguish_command_timestamps_and_host_waits() {

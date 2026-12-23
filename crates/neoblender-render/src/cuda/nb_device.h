@@ -1166,27 +1166,22 @@ NB_INLINE bool sample_closure(const Closure &c, float3 wi, float4 u, float3 &wo,
 // ------------------------------------------------------------------------------------------------
 
 NB_INLINE float2 dir_to_uv(float3 d) {
-    float len = fmaxf(length(d), 1e-12f);
     float u = 0.5f - atan2f(d.y, d.x) / TAU_F;
-    float v = 1.0f - acosf(clampf(d.z / len, -1.0f, 1.0f)) / PI_F;
+    float v = 1.0f - atan2f(sqrtf(d.x * d.x + d.y * d.y), d.z) / PI_F;
     return make_float2(u - floorf(u), v);
-}
-NB_INLINE float3 uv_to_dir(float u, float v) {
-    float phi = (0.5f - u) * TAU_F;
-    float theta = (1.0f - v) * PI_F;
-    float st = sinf(theta);
-    return f3(st * cosf(phi), st * sinf(phi), cosf(theta));
 }
 NB_INLINE bool env_black() { return PP().env_strength <= 0.0f || PP().env_total <= 0.0f; }
 NB_INLINE float3 env_texel(int i, int j) {
     int w = (int)PP().env_w, h = (int)PP().env_h;
     int ii = ((i % w) + w) % w;
-    int jj = min(max(j, 0), h - 1);
+    int jj = PP().env_solid == 2u ? ((j % h) + h) % h : min(max(j, 0), h - 1);
     return ENV_PX((uint32_t)(jj * w + ii));
 }
 NB_INLINE float3 env_eval(float3 d) {
-    if (PP().env_solid != 0u) return v3(PP().env_solid_color) * PP().env_strength;
+    if (PP().env_solid == 1u) return v3(PP().env_solid_color) * PP().env_strength;
     float2 uv = dir_to_uv(d);
+    uv.x -= PP().env_solid_color[3];
+    uv.x -= floorf(uv.x);
     float x = uv.x * (float)PP().env_w - 0.5f;
     float y = (1.0f - uv.y) * (float)PP().env_h - 0.5f;
     float x0 = floorf(x), y0 = floorf(y);
@@ -1207,26 +1202,24 @@ NB_INLINE uint32_t find_cdf(uint32_t n, float u) {
     return min(lo, n > 0 ? n - 1 : 0u);
 }
 NB_INLINE float env_pdf_texel(uint32_t i, uint32_t j) {
-    uint32_t w = PP().env_w, h = PP().env_h;
-    float theta = ((float)j + 0.5f) / (float)h * PI_F;
-    float st = sinf(theta);
-    if (st <= 0.0f || PP().env_total <= 0.0f) return 0.0f;
+    uint32_t w = PP().env_w;
     float3 px = ENV_PX(j * w + i);
     float lum = fmaxf(0.2126f * px.x + 0.7152f * px.y + 0.0722f * px.z, 0.0f) + 1e-6f;
-    float p_uv = lum * st / PP().env_total * (float)(w * h);
-    return p_uv / (2.0f * PI_F * PI_F * st);
+    return lum / PP().env_total; // exact solid-angle integral from EnvMap::sampling_integral
 }
 NB_INLINE float env_pdf(float3 d) {
     if (env_black()) return 0.0f;
-    if (PP().env_solid != 0u) return 1.0f / (4.0f * PI_F);
+    if (PP().env_solid == 1u) return 1.0f / (4.0f * PI_F);
     float2 uv = dir_to_uv(d);
+    uv.x -= PP().env_solid_color[3];
+    uv.x -= floorf(uv.x);
     uint32_t i = min((uint32_t)(uv.x * (float)PP().env_w), PP().env_w - 1);
     uint32_t j = min((uint32_t)((1.0f - uv.y) * (float)PP().env_h), PP().env_h - 1);
     return env_pdf_texel(i, j);
 }
 NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf) {
     if (env_black()) return false;
-    if (PP().env_solid != 0u) {
+    if (PP().env_solid == 1u) {
         float z = 1.0f - 2.0f * u1;
         float r = sqrtf(fmaxf(1.0f - z * z, 0.0f));
         float phi = TAU_F * u2;
@@ -1251,14 +1244,22 @@ NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf)
         float denom = 1.0f - e.prob;
         fx = denom > 0.0f ? clampf((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
     }
+    // Invert the Mapping rotation for source-to-world sampling.
+    fx += PP().env_solid_color[3] * (float)w;
     uint32_t j = k / w;
     uint32_t i = k - j * w;
-    float fy = u2;
-    float u = ((float)i + fx) / (float)w;
-    float v = 1.0f - ((float)j + fy) / (float)h;
-    d = uv_to_dir(u, v);
-    pdf = env_pdf_texel(i, j);
-    if (pdf <= 0.0f) return false;
+    // Linearly sample z using sin²(theta/2) from the nearer pole, as in EnvMap::sample.
+    bool south = j >= h - j;
+    uint32_t row = south ? h - 1u - j : j;
+    float fy = south ? 1.0f - u2 : u2;
+    float delta = 0.5f * PI_F / (float)h;
+    float a = sinf((float)row * delta), b = sinf((float)(row + 1u) * delta);
+    float q = clampf(a * a + fy * (b * b - a * a), 0.0f, 1.0f);
+    float r = 2.0f * sqrtf(q * (1.0f - q));
+    float z = (1.0f - 2.0f * q) * (south ? -1.0f : 1.0f);
+    float phi = (0.5f - ((float)i + fx) / (float)w) * TAU_F;
+    d = f3(r * cosf(phi), r * sinf(phi), z);
+    pdf = env_pdf(d);
     le = env_eval(d);
     return true;
 }
@@ -1633,7 +1634,7 @@ NB_INLINE bool sample_vol_distance(float3 o, float3 d, float t_geo, float u0, fl
     const NbParams &P = PP();
     float3 sigma_t = v3(P.fog_color_density) * P.fog_color_density[3];
     float d_guide = avg3(sigma_t);
-    if (d_guide <= 1e-6f) return false;
+    if (d_guide <= 0.f) return false;
     float tr_guide = isfinite(t_geo) ? expf(-d_guide * t_geo) : 0.0f;
     float c_exp = 1.0f - tr_guide;
     if (c_exp <= 1e-7f) return false;
@@ -1646,7 +1647,7 @@ NB_INLINE bool sample_vol_distance(float3 o, float3 d, float t_geo, float u0, fl
     float t_cap = isfinite(t_geo) ? (t_geo * (1.0f - 1e-5f)) : 1e9f;
     float t;
     if (n_fin == 0u || u0 < 0.5f) {
-        t = clampf(-logf(fmaxf(1.0f - u1 * c_exp, 1e-7f)) / d_guide, 1e-6f, t_cap);
+        t = clampf(-logf(fmaxf(1.0f - u1 * c_exp, 1e-7f)) / d_guide, fminf(1e-6f, t_cap), t_cap);
     } else {
         uint32_t pick = min((uint32_t)(((u0 - 0.5f) * 2.0f) * (float)n_fin), n_fin - 1u);
         uint32_t idx = 0u;
@@ -1664,7 +1665,7 @@ NB_INLINE bool sample_vol_distance(float3 o, float3 d, float t_geo, float u0, fl
         float big_d = sqrtf(d_sq);
         float ta = atan2f(-delta, big_d);
         float tb = isfinite(t_geo) ? atan2f(t_geo - delta, big_d) : (0.5f * PI_F);
-        t = clampf(delta + big_d * tanf(ta + u1 * (tb - ta)), 1e-6f, t_cap);
+        t = clampf(delta + big_d * tanf(ta + u1 * (tb - ta)), fminf(1e-6f, t_cap), t_cap);
     }
     float p_exp = d_guide * expf(-d_guide * t) / c_exp;
     float pdf_t;
@@ -1738,7 +1739,7 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
     float t_geo = h.hit ? h.t : NB_INF;
 
     float3 sigma_t = FC_HAS_VOLUME ? (v3(P.fog_color_density) * P.fog_color_density[3]) : f3(0.0f);
-    bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+    bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
     if (!st.camera_ray) {
         for (uint32_t li = 0; li < P.n_lights; li++) {

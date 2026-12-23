@@ -351,6 +351,7 @@ fn init() -> Result<Net, String> {
     for name in ["ae_bins", "ae_reduce", "input_process"]
         .iter()
         .chain(CONV_KERNELS.iter())
+        .chain(["smooth_glints"].iter())
     {
         let f = lib
             .newFunctionWithName(&NSString::from_str(name))
@@ -515,6 +516,8 @@ struct Plan {
     scale: Buffer,
     /// f32 RGB output (image size)
     out: Buffer,
+    /// Video only. Read adjacent network predictions without aliasing the destination.
+    glints: Option<Buffer>,
     /// f32 RGB staging for CPU-side inputs (color, albedo, normal), allocated on first use
     staging: Option<[Buffer; 3]>,
     /// activation buffers still need their one-time zero fill
@@ -559,6 +562,7 @@ impl Plan {
             scale: shared(16)?,
             out: shared(w * h * 12)?,
             staging: None,
+            glints: None,
             fresh: true,
             bytes: (act_bytes(lv[0], 80, tm)
                 + act_bytes(lv[1], 128, tm)
@@ -589,6 +593,8 @@ pub(crate) struct Inputs<'a> {
     /// Fixed input scale instead of the autoexposure measured on these pixels (a region of a frame is denoised
     /// with the frame's value, `crate::region`).
     pub scale: Option<f32>,
+    /// Enable the video-only pass for raw float4 sums with a luminance second moment.
+    pub smooth_glints: bool,
 }
 
 struct Enc<'a> {
@@ -641,6 +647,23 @@ impl Enc<'_> {
         }
     }
 
+    fn filter_glints(
+        &self,
+        prediction: &Buffer,
+        sums: &ProtocolObject<dyn MTLBuffer>,
+        normals: &ProtocolObject<dyn MTLBuffer>,
+        output: &Buffer,
+        ip: &InParams,
+    ) {
+        self.run(
+            3 + CONV_KERNELS.len(),
+            &[(prediction, 0, 0), (sums, 0, 1), (normals, 0, 2), (output, 0, 3)],
+            &[(as_bytes(ip), 4)],
+            ((ip.w as usize).div_ceil(8), (ip.h as usize).div_ceil(8), 1),
+            (8, 8),
+        );
+    }
+
     fn finish(self) {
         self.enc.endEncoding();
         if let Some(p) = self.profile {
@@ -653,6 +676,7 @@ impl Enc<'_> {
                 let name = ["ae_bins", "ae_reduce", "input_process"]
                     .iter()
                     .chain(CONV_KERNELS.iter())
+                    .chain(["smooth_glints"].iter())
                     .nth(*pso)
                     .unwrap();
                 eprintln!("  {name:<18} {ms:7.3} ms");
@@ -669,6 +693,16 @@ fn as_bytes<T: Copy>(v: &T) -> &[u8] {
 impl Net {
     /// Encode the whole denoiser into `cb`; the result lands in `plan.out` (f32 RGB, image size).
     fn encode(&self, cb: &CmdBuf, plan: &mut Plan, inp: &Inputs) -> Result<(), String> {
+        if inp.smooth_glints && plan.glints.is_none() {
+            debug_assert!(inp.stride == 4 && inp.inv > 0.);
+            let bytes = plan.w * plan.h * 12;
+            plan.glints = Some(
+                self.dev
+                    .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
+                    .ok_or("glint buffer alloc")?,
+            );
+            plan.bytes += bytes;
+        }
         if plan.fresh {
             let blit = cb.blitCommandEncoder().ok_or("blit encoder")?;
             for b in plan.activations() {
@@ -682,7 +716,7 @@ impl Net {
                 );
             }
             blit.endEncoding();
-            plan.fresh = false;
+            // Only a successfully completed command establishes zero borders.
         }
         let profile = neoblender_ir::envvar::var_os("NN_PROFILE").map(|_| std::cell::RefCell::new(Vec::new()));
         let enc = Enc {
@@ -802,7 +836,11 @@ impl Net {
         conv(&plan.d2[0], None, &plan.d2[1], 1);
         conv(&plan.d2[1], Some(&plan.inp), &plan.l0[0], 0); // dec_conv1a
         conv(&plan.l0[0], None, &plan.l0[1], 0);
-        conv(&plan.l0[1], None, &plan.out, 0); // dec_conv0 + output transform
+        let glints = plan.glints.as_ref().filter(|_| inp.smooth_glints);
+        conv(&plan.l0[1], None, glints.unwrap_or(&plan.out), 0); // dec_conv0 + output transform
+        if let Some(prediction) = glints {
+            enc.filter_glints(prediction, inp.color, inp.normal, &plan.out, &ip);
+        }
         enc.finish();
         Ok(())
     }
@@ -913,10 +951,13 @@ pub(crate) fn denoise_scaled(
         stride: 3,
         inv: 1.0,
         scale,
+        smooth_glints: false,
     };
     net.encode(&cb, plan, &inputs)?;
     cb.commit();
-    let gpu_ms = check(&cb)?;
+    let result = check(&cb);
+    plan.fresh = result.is_err();
+    let gpu_ms = result?;
     Ok((read_rgb(&plan.out, n), gpu_ms, read_scale(plan)))
 }
 
@@ -939,6 +980,15 @@ pub(crate) struct Pending {
     plans: Plans,
     cb: Retained<CmdBuf>,
     n: usize,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // An error in a preceding operation can drop the plan before
+        // wait_profiled. Never give another caller an in-flight plan.
+        self.cb.waitUntilCompleted();
+        self.plans.last_mut().unwrap().fresh = self.cb.status() != MTLCommandBufferStatus::Completed;
+    }
 }
 
 impl Pending {
@@ -1107,9 +1157,13 @@ impl AnimPending {
 
 impl Drop for AnimPending {
     fn drop(&mut self) {
-        if let Some(plan) = self.plan.take() {
+        if let Some(mut plan) = self.plan.take() {
             // Also safe on cancellation/early channel close.
             self.cb.waitUntilCompleted();
+            if self.cb.status() != MTLCommandBufferStatus::Completed {
+                return;
+            }
+            plan.fresh = false;
             if let Ok(mut cache) = self.net.anim_plans.lock() {
                 while !cache.is_empty()
                     && (cache.len() >= 2 || cache.iter().map(|p| p.bytes).sum::<usize>() + plan.bytes > MAX_PLAN_BYTES)
@@ -1189,6 +1243,65 @@ mod tests {
     }
 
     #[test]
+    fn thin_reflections_need_direction_and_noisy_paths() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let net = net().unwrap();
+        let (w, h) = (85, 47);
+        let mut prediction = vec![[0.1f32; 3]; w * h];
+        let mut sums = vec![[6.4f32, 6.4, 6.4, 0.64]; w * h];
+        let mut normals = vec![[0.0f32, 0., 64., 64.]; w * h];
+        // Identical dotted vertical predictions. Only the first has rare
+        // path contributions. Simulate a depth break on its right side.
+        for y in 0..h {
+            normals[y * w + 1][3] *= 2.;
+            prediction[y * w + 2] = [0.15, 0.12, 0.4];
+            if y % 4 == 0 {
+                for x in [0, 40] {
+                    let i = y * w + x;
+                    prediction[i] = [0.4; 3];
+                    sums[i] = [64., 64., 64., if x == 0 { 3500. } else { 64. }];
+                }
+            }
+        }
+        // A single bright observation is not evidence of a line.
+        let point = 17 * w + 63;
+        prediction[point] = [0.5; 3];
+        sums[point] = [64., 64., 64., 3500.];
+        let input = buf_with(net.dev, &prediction).unwrap();
+        let sums = buf_with(net.dev, &sums).unwrap();
+        let normals = buf_with(net.dev, &normals).unwrap();
+        let output = buf_with(net.dev, &vec![[0f32; 3]; w * h]).unwrap();
+        let cb = net.queue.commandBuffer().unwrap();
+        let enc = Enc {
+            enc: cb.computeCommandEncoder().unwrap(),
+            net,
+            profile: None,
+        };
+        let ip = InParams {
+            w: w as i32,
+            h: h as i32,
+            nw: 0,
+            nh: 0,
+            stride: 4,
+            inv: 1. / 64.,
+            norm_scale: 1.,
+            rcp_norm: 1.,
+        };
+        enc.filter_glints(&input, &sums, &normals, &output, &ip);
+        enc.finish();
+        cb.commit();
+        check(&cb).unwrap();
+        let filtered = read_rgb(&output, w * h);
+        for y in 0..h {
+            let i = y * w;
+            assert!((0.115..0.27).contains(&filtered[i][0]), "row {y}: {:?}", filtered[i]);
+            assert_eq!(filtered[i + 1..i + w], prediction[i + 1..i + w]);
+        }
+    }
+
+    #[test]
     fn separate_animation_queue_waits_for_producer_event() {
         if crate::metal_pt::device_name().is_none() {
             return;
@@ -1215,6 +1328,7 @@ mod tests {
             stride: 3,
             inv: 1.0,
             scale: None,
+            smooth_glints: false,
         };
         // Submit consumer before producer; the event must make it wait for
         // all three buffer writes, not read the earlier zero image.

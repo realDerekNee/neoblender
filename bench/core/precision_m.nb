@@ -1,0 +1,5 @@
+units("m")
+env("dark_studio", strength=0)
+p = plane(2.8,2.8) | mat("matte_white",color=#bbbbbb,roughness=1,ior=1)
+light_sun("sun",dir=(0,0,-1),energy=2.5,angle=0,color=#ffffff)
+cam("diag",pos=(0.1829,-0.4035,0.3348), target=(0,0.003,0),lens=118)

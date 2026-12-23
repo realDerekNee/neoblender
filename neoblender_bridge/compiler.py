@@ -124,7 +124,16 @@ def configure_cycles_device(scene: bpy.types.Scene, prefer_gpu: bool = True) -> 
     return device_label
 
 
-def configure_render_look(scene: bpy.types.Scene) -> None:
+def volume_transport(scene_dict: dict, external: bool) -> dict:
+    """An explicit Cycles zero wins. Never reset evaluated RNA on an external base."""
+    settings = dict(scene_dict.get("cycles") or {})
+    if not external and "volume_bounces" not in settings:
+        env = scene_dict.get("environment") or {}
+        settings["volume_bounces"] = int(env.get("volume_bounces", 0))
+    return settings
+
+
+def configure_render_look(scene: bpy.types.Scene, cycles=None, preserve=False) -> None:
     """Pin the settings NeoBlender's path tracer mirrors (Blender 5.x defaults, set explicitly so a
     .blend renders the same regardless of the user's startup file)."""
     settings = {
@@ -139,9 +148,16 @@ def configure_render_look(scene: bpy.types.Scene) -> None:
         "blur_glossy": 1.0,
         "caustics_reflective": True,
         "caustics_refractive": True,
+        "use_light_tree": True,
         "pixel_filter_type": "BLACKMAN_HARRIS",
         "filter_width": 1.5,
     }
+    # Preserve evaluated RNA (including animated values) on external bases.
+    # Only an explicit property in the incoming IR overrides an authored one.
+    if preserve:
+        settings = {k: cycles[k] for k in settings if cycles and k in cycles}
+    elif cycles:
+        settings.update({k: cycles[k] for k in settings if k in cycles})
     cyc = getattr(scene, "cycles", None)
     if cyc is not None:
         for k, v in settings.items():
@@ -596,6 +612,7 @@ def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
             proc=proc,
             base_color=base_color,
             roughness=roughness,
+            bump_strength=spec.get("bump_strength"),
         )
 
     return mat
@@ -717,6 +734,7 @@ def _attach_procedural_nodes(
     proc: Dict[str, Any],
     base_color: List[float],
     roughness: float,
+    bump_strength: Optional[float] = None,
 ) -> None:
     nodes = nt.nodes
     links = nt.links
@@ -750,12 +768,41 @@ def _attach_procedural_nodes(
         links.new(noise_fac, fac_in)
         links.new(res_out, bsdf.inputs["Base Color"])
 
-        bump = nodes.new("ShaderNodeBump")
-        bump.location = (-160, -140)
-        bump.inputs["Strength"].default_value = 0.14
-        bump.inputs["Distance"].default_value = 0.01
-        links.new(noise_fac, bump.inputs["Height"])
-        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        # The material's bump_strength overrides the texture's own (0: the grain stays in the colour only).
+        strength = 0.14 if bump_strength is None else min(float(bump_strength), 1.0)
+        if strength > 0.0:
+            bump = nodes.new("ShaderNodeBump")
+            bump.location = (-160, -140)
+            bump.inputs["Strength"].default_value = strength
+            bump.inputs["Distance"].default_value = 0.01
+            links.new(noise_fac, bump.inputs["Height"])
+            links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    elif proc_type == "grain":
+        # Cells of 1/scale with a random value each (Cycles White Noise on the snapped coordinate): the base colour
+        # times 1 + amount * (2 r - 1). Same statistics as NeoBlender's grain; the per-cell values differ.
+        scale = float(proc.get("scale", 4000.0))
+        amount = float(proc.get("amount", 0.05))
+        coord = nodes.new("ShaderNodeTexCoord")
+        mul = nodes.new("ShaderNodeVectorMath")
+        mul.operation = "SCALE"
+        mul.inputs["Scale"].default_value = scale
+        links.new(coord.outputs["Object"], mul.inputs[0])
+        snap = nodes.new("ShaderNodeVectorMath")
+        snap.operation = "FLOOR"
+        links.new(mul.outputs["Vector"], snap.inputs[0])
+        white = nodes.new("ShaderNodeTexWhiteNoise")
+        white.noise_dimensions = "3D"
+        links.new(snap.outputs["Vector"], white.inputs["Vector"])
+        fac = nodes.new("ShaderNodeMapRange")
+        fac.inputs["To Min"].default_value = 1.0 - amount
+        fac.inputs["To Max"].default_value = 1.0 + amount
+        links.new(_socket(white.outputs, "Value"), fac.inputs["Value"])
+        tint = nodes.new("ShaderNodeVectorMath")
+        tint.operation = "SCALE"
+        tint.inputs[0].default_value = tuple(base_color[:3])
+        links.new(fac.outputs["Result"], tint.inputs["Scale"])
+        links.new(tint.outputs["Vector"], bsdf.inputs["Base Color"])
 
     elif proc_type == "checker":
         scale = float(proc.get("scale", 2.0))
@@ -937,6 +984,156 @@ def _build_capture_compositor(scene, env):
     out=nodes.new("NodeGroupOutput");links.new(image,out.inputs["Image"])
 
 
+def _plume_volume(scene, env, box):
+    """Use the exact cell-centered density samples of the native marcher."""
+    import hashlib
+    import openvdb
+    from pathlib import Path
+
+    grid_shape = (160, 104, 96)
+    density = np.asarray(box["voxels"], dtype=np.uint8)
+    data = density.reshape(grid_shape[::-1]).transpose(2, 1, 0)
+    folder = Path(os.environ.get("NB_VOLUME_CACHE", ".neoblender-volumes")).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(density.tobytes())
+    key.update(json.dumps([grid_shape, box["size"], box["center"]]).encode())
+    path = folder / (key.hexdigest() + ".vdb")
+    if not path.is_file():
+        grid = openvdb.FloatGrid()
+        grid.name = "density"
+        grid.gridClass = openvdb.GridClass.FOG_VOLUME
+        grid.copyFromArray(np.ascontiguousarray(data, dtype=np.float32) / 255.0)
+        step = np.asarray(box["size"]) / grid_shape
+        matrix = np.diag([*step, 1.0])
+        matrix[3, :3] = box["center"] - step * (np.asarray(grid_shape) - 1) * 0.5
+        grid.transform = openvdb.createLinearTransform(matrix=matrix.tolist())
+        staging = path.with_suffix(f".{os.getpid()}.vdb")
+        openvdb.write(str(staging), grids=[grid])
+        staging.replace(path)
+    volume = bpy.data.volumes.new("Advected smoke")
+    volume.filepath = str(path)
+    obj = bpy.data.objects.new("Advected smoke", volume)
+    scene.collection.objects.link(obj)
+    volume.grids.load()
+    if "density" not in volume.grids:
+        raise RuntimeError(f"Missing density in {path}")
+    mat = bpy.data.materials.new("Smoke")
+    volume.materials.append(mat)
+    tree = _ensure_node_tree(mat)
+    tree.nodes.clear()
+    vol = tree.nodes.new("ShaderNodeVolumeScatter")
+    vol.inputs["Color"].default_value = _rgba(env["fog_color"])
+    vol.inputs["Anisotropy"].default_value = env.get("fog_anisotropy", 0)
+    mul = tree.nodes.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    mul.inputs[1].default_value = env["fog_density"]
+    info = tree.nodes.new("ShaderNodeVolumeInfo")
+    tree.links.new(info.outputs["Density"], mul.inputs[0])
+    tree.links.new(mul.outputs[0], vol.inputs["Density"])
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+
+
+def _local_volume(scene, env, box):
+    """Compile the bounded density field as a Cycles volume, without a surface."""
+    if box.get("voxels"):
+        return _plume_volume(scene, env, box)
+    mesh = bpy.data.meshes.new("Fog domain")
+    verts = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
+    faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4),
+             (2, 6, 7, 3), (1, 3, 7, 5), (0, 4, 6, 2)]
+    def geometry(boundary):
+        positions = np.asarray(boundary["positions"])
+        local = 2 * (positions - box["center"]) / box["size"]
+        return local.tolist(), boundary["indices"]
+
+    if box.get("boundary"):
+        verts, faces = geometry(box["boundary"])
+    liquid = box.get("liquid")
+    if liquid:
+        # Inward winding for the cavity displaces the outer fog.
+        interfaces = liquid.get("interfaces") or {}
+        if interfaces:
+            wall, triangles = geometry(interfaces["shell"])
+        else:
+            offset = 2 * (np.asarray(liquid["shell_center"]) - box["center"]) / box["size"]
+            scale = np.asarray(liquid["shell_size"]) / box["size"]
+            wall = [tuple(offset + scale * pt) for pt in verts]
+            triangles = faces
+        count = len(verts)
+        verts += wall
+        faces += [tuple(i + count for i in reversed(face)) for face in triangles]
+        sigma = max(liquid["scatter"])
+        color = [c / sigma if sigma else 0 for c in liquid["scatter"]]
+        _local_volume(scene, dict(fog_density=sigma, fog_color=color,
+                                  fog_anisotropy=liquid["g"]),
+                      dict(size=liquid["size"], center=liquid["center"],
+                           smoke_scale=0, absorb=liquid["absorb"], boundary=interfaces.get("liquid")))
+    mesh.from_pydata(verts, [], faces)
+    obj = bpy.data.objects.new("Fog domain", mesh)
+    scene.collection.objects.link(obj)
+    obj.location = box["center"]
+    obj.scale = [x * 0.5 for x in box["size"]]
+    obj.display_type = 'WIRE'
+    mat = bpy.data.materials.new("Fog medium")
+    mesh.materials.append(mat)
+    tree = _ensure_node_tree(mat)
+    nodes = tree.nodes
+    nodes.clear()
+    vol = nodes.new("ShaderNodeVolumeScatter")
+    vol.inputs["Color"].default_value = _rgba(env.get("fog_color", [0.85, 0.90, 0.96]))
+    vol.inputs["Anisotropy"].default_value = env.get("fog_anisotropy", 0)
+    density = env["fog_density"]
+    vol.inputs["Density"].default_value = density
+    out = nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    if box.get("absorb") and max(box["absorb"]) > 0:
+        absorb = nodes.new("ShaderNodeVolumeAbsorption")
+        strength = max(box["absorb"])
+        absorb.inputs["Density"].default_value = strength
+        absorb.inputs["Color"].default_value = _rgba([1 - v/strength for v in box["absorb"]])
+        add = nodes.new("ShaderNodeAddShader")
+        tree.links.new(vol.outputs["Volume"], add.inputs[0])
+        tree.links.new(absorb.outputs["Volume"], add.inputs[1])
+        tree.links.new(add.outputs[0], out.inputs["Volume"])
+    freq = box["smoke_scale"]
+    if freq <= 0:
+        return
+
+    def op(kind, a, b=None, *, vector=False, clamp=False):
+        node = nodes.new("ShaderNodeVectorMath" if vector else "ShaderNodeMath")
+        node.operation = kind
+        if clamp:
+            node.use_clamp = True
+        for i, value in enumerate((a, b)):
+            if isinstance(value, bpy.types.NodeSocket):
+                tree.links.new(value, node.inputs[i])
+            elif value is not None:
+                node.inputs[i].default_value = value
+        return node.outputs["Value"] if kind == "DOT_PRODUCT" else node.outputs[0]
+
+    offset = op("SUBTRACT", nodes.new("ShaderNodeNewGeometry").outputs["Position"], box["center"], vector=True)
+    q = op("MULTIPLY", offset, (freq,)*3, vector=True)
+    phase = box["phase"]
+    wave = None
+    for axis, speed, warp in [((-5.1, 8.3, 6.4), 1, 0), ((4.7, 2.8, -4.3), -1, 0.48),
+                              ((2.2, -1.7, 3.6), 0.7, 0.68), ((-0.85, 1.4, 0.8), -0.6, 0.92),
+                              ((0.35, 0.32, 1.9), 1, 1.45)]:
+        arg = op("ADD", op("DOT_PRODUCT", q, axis, vector=True), speed * phase)
+        if wave is not None:
+            arg = op("ADD", arg, op("MULTIPLY", warp, wave))
+        wave = op("SINE", arg)
+    wave = op("MULTIPLY", 0.5, op("ADD", wave, 1))
+    size = op("MULTIPLY", offset, [2/x for x in box["size"]], vector=True)
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    tree.links.new(op("ABSOLUTE", size, vector=True), split.inputs[0])
+    x, y, z = split.outputs
+    dist = op("MAXIMUM", op("MAXIMUM", x, y), z)
+    edge = op("MULTIPLY", 3, op("SUBTRACT", 1, dist), clamp=True)
+    rho = op("MULTIPLY", op("MULTIPLY", wave, wave), op("MULTIPLY", density, edge))
+    tree.links.new(rho, vol.inputs["Density"])
+
+
 def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
     world = scene.world
     if world is None:
@@ -979,7 +1176,9 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
 
     # Homogeneous world volume scattering (matches NeoBlender's volumetric path tracer)
     fog_density = float(env.get("fog_density", 0.0))
-    if fog_density > 0.0:
+    if env.get("fog_box") and (fog_density > 0.0 or env["fog_box"].get("liquid")):
+        _local_volume(scene, env, env["fog_box"])
+    elif fog_density > 0.0:
         vol = nodes.new("ShaderNodeVolumeScatter")
         vol.location = (260, -180)
         fog_color = env.get("fog_color", [0.85, 0.90, 0.96])
@@ -1861,6 +2060,17 @@ def compile_scene(
     for lspec in lights_spec:
         _build_light(scene, lspec)
 
+    # 7b. Ray visibility (Cycles' Object > Visibility > Ray Visibility) by object or light id.
+    for vid, vis in (scene_dict.get("ray_visibility") or {}).items():
+        vobj = bpy.data.objects.get(vid)
+        if vobj is None:
+            continue
+        # NeoBlender's lights are never seen by the camera (as `_build_light` leaves them): keep that.
+        rays = ("diffuse", "glossy", "transmission", "shadow") if vobj.type == "LIGHT" else (
+            "camera", "diffuse", "glossy", "transmission", "shadow")
+        for ray in rays:
+            setattr(vobj, "visible_" + ray, bool(vis.get(ray, True)))
+
     # 8. World Environment
     _build_environment(scene, scene_dict.get("environment") or {})
     _build_capture_compositor(scene, scene_dict.get("environment") or {})
@@ -1915,7 +2125,14 @@ def compile_scene(
     _lap("depsgraph")
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
-    configure_render_look(scene)
+    configure_render_look(scene, volume_transport(scene_dict, bool(external_blends)), preserve=bool(external_blends))
+    # The scene's pinned integrator settings (render_settings), the same values NeoBlender renders with.
+    pinned = scene_dict.get("render_settings") or {}
+    if not external_blends and not scene_dict.get("cycles") and getattr(scene, "cycles", None) is not None:
+        if pinned.get("clamp_indirect") is not None:
+            scene.cycles.sample_clamp_indirect = float(pinned["clamp_indirect"])
+        if pinned.get("filter_glossy") is not None:
+            scene.cycles.blur_glossy = float(pinned["filter_glossy"])
     captured=scene_dict.get("capture_display")
     if captured:
         # Current Blender OCIO includes Khronos PBR Neutral; ACES variants

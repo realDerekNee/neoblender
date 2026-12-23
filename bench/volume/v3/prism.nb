@@ -1,0 +1,6 @@
+# Parallel faces with a side reflector. The centre ray enters along -X,+Y.
+glass = box(2.4,1.22,1.81) | move(0.4,0,1.1) | mat("clear_glass",color=#ffffff,transmission=1,ior=1.5,roughness=0.035,alpha=0.25)
+cell = box(1.2,1,1.46) | move(0.57,0,1.1) | mat("clear_glass",color=#ffffff,transmission=1,ior=1.33,roughness=0.022,alpha=0.25)
+env("dark_studio",strength=0,fog=0.05,fog_size=(8,6,5),fog_center=(0,0,1.7),fog_color=#ffffff,volume_bounces=2,shell_mesh=glass,liquid_mesh=cell,liquid_scatter=(0.18,0.55,0.72),liquid_absorb=(2.2,0.73,0.34),liquid_g=0.25)
+light_area("raking",pos=(1.266,2.5,1.1),target=(0.14,0.5,1.1),size=(0.36,1.5),energy=106,color=#ffbc68)
+cam("macro",pos=(2,-5,1.1),target=(0,0,1.1),lens=108)

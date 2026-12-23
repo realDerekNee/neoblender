@@ -66,8 +66,13 @@ def jsonl(txt, prefix=""):
 
 
 def cycles(blend, args):
-    txt = sh([BLENDER, "-b", blend, "--python", CYC, "--", json.dumps(args)])
-    return jsonl(txt, "CYCLESJSON ")
+    # A script error exits non-zero (Blender's default is 0), and no result row is an error too: both raise with
+    # Blender's last lines, so a caller's retry runs it again.
+    txt = sh([BLENDER, "-b", "--python-exit-code", "1", blend, "--python", CYC, "--", json.dumps(args)])
+    rows = jsonl(txt, "CYCLESJSON ")
+    if not rows:
+        raise RuntimeError("no CYCLESJSON from Blender: " + "\n".join(txt.splitlines()[-8:]))
+    return rows
 
 
 def load(p):
@@ -322,6 +327,34 @@ def time_for(target, curves):
         t, _, n = max(allp, key=lambda x: x[1]) if allp else (0, 0, "-")
         return t, False, n, "max"
     return best
+
+
+def time_measured(target, curves):
+    """Fastest *measured* point reaching PSNR `target`, no interpolation: (ms, status, config, spp). status True: a
+    lower sample count of the same configuration was measured below the target, so this is where it crosses; None: the
+    configuration's cheapest point is already above it (the true crossing is no slower: an upper bound on the time);
+    False: no point reaches it (the best point's time: a lower bound)."""
+    best = None
+    for name, pts in curves.items():
+        pts = sorted(pts)
+        for i, (t, p, sp) in enumerate(pts):
+            if p >= target:
+                status = True if any(pp < target for _, pp, _ in pts[:i]) else None
+                if best is None or t < best[0]:
+                    best = (t, status, name, str(sp))
+                break
+    if best is None:
+        allp = [(t, p, n, sp) for n, pts in curves.items() for t, p, sp in pts]
+        t, _, n, sp = max(allp, key=lambda x: x[1]) if allp else (0, 0, "-", "-")
+        return t, False, n, str(sp)
+    return best
+
+
+def mark_ratio(nb_status, cyc_status):
+    """Bound on the speed-up Cycles/NeoBlender from both sides' measured crossings (see time_measured)."""
+    upper = cyc_status is None or nb_status is False
+    lower = nb_status is None or cyc_status is False
+    return "~" if upper and lower else ("≤ " if upper else ("≥ " if lower else ""))
 
 
 def outliers(img, ref, level=24):

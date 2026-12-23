@@ -5,8 +5,10 @@ use neoblender_kernel::*;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+mod images;
 mod placement;
 mod resources;
+mod shot;
 use placement::Support;
 
 #[derive(Debug, Clone)]
@@ -313,6 +315,8 @@ pub struct SceneSession {
     /// are in `scene.lights` from the call on and get their pose and power at the end of every `eval_script`, from
     /// the finished scene (so later objects, cameras and auto-framing count, and later turns move them along).
     managed_lights: Vec<ManagedLight>,
+    /// restyle(id, ...) calls, applied after the shots (their copies exist only then): (id, material keywords).
+    restyles: Vec<(String, HashMap<String, Value>)>,
     /// Line of the statement being evaluated, for errors raised when managed lights resolve after the script.
     line: usize,
     /// Sun lights placed by place and time (`light_sun(lat=, lon=, date=, time=)`), by id: their colour and energy
@@ -322,6 +326,9 @@ pub struct SceneSession {
     /// line of that `env` call, for errors raised after the script.
     sky_sun: Option<String>,
     sky_line: usize,
+    /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
+    /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
+    shot_capture: bool,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -348,6 +355,13 @@ enum ManagedLight {
         call: &'static str,
         placement: EffectPlacement,
         line: usize,
+    },
+    /// `shot(...)`: lights, backdrop and depth of field of a designed shot; `hidden` are the script's own floors it
+    /// hid at the last resolution (shown again before the next one).
+    Shot {
+        spec: Box<neoblender_kernel::shot::ShotSpec>,
+        line: usize,
+        hidden: Vec<String>,
     },
 }
 
@@ -398,11 +412,31 @@ impl SceneSession {
             expectations: Vec::new(),
             warnings: Vec::new(),
             managed_lights: Vec::new(),
+            restyles: Vec::new(),
             line: 0,
             geo_suns: BTreeMap::new(),
             sky_sun: None,
             sky_line: 0,
+            shot_capture: false,
         }
+    }
+
+    /// Light-sheet capture: shots evaluated after this put every preset light in at its own power (dormant ones
+    /// included, `balance=` ignored); [`Self::shot_specs`] with `neoblender_kernel::shot::balance_gains` gives each
+    /// balance's gains on that capture.
+    pub fn set_shot_capture(&mut self, on: bool) {
+        self.shot_capture = on;
+    }
+
+    /// The shots of the scene, in call order.
+    pub fn shot_specs(&self) -> Vec<neoblender_kernel::shot::ShotSpec> {
+        self.managed_lights
+            .iter()
+            .filter_map(|m| match m {
+                ManagedLight::Shot { spec, .. } => Some((**spec).clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Warnings collected since the last reset (e.g. what `load()` could not import), in order.
@@ -524,6 +558,7 @@ impl SceneSession {
         self.expectations.clear();
         self.warnings.clear();
         self.managed_lights.clear();
+        self.restyles.clear();
         self.geo_suns.clear();
         self.sky_sun = None;
         self.sky_line = 0;
@@ -639,6 +674,7 @@ impl SceneSession {
             let mut fresh = SceneSession::new();
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_summary = self.last_summary.clone();
+            fresh.shot_capture = self.shot_capture;
             std::mem::replace(self, fresh)
         } else if appearance {
             // None of these operations can touch geometry or helper variables. Retain those
@@ -667,6 +703,7 @@ impl SceneSession {
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
         if let Err(e) = self
             .resolve_managed_lights()
+            .and_then(|()| self.apply_restyles())
             .and_then(|()| self.settle_sun_and_sky())
             .and_then(|()| self.settle_expectations(declared_before))
             .and_then(|()| check(self))
@@ -751,14 +788,56 @@ impl SceneSession {
     /// Poses (and with `irradiance=` / `key=`, powers) every managed light from the finished scene: subject boxes and
     /// the camera at the timeline's start frame. Their lights already sit in `scene.lights` (placeholders from the
     /// call); each is the last light with its id.
+    /// Applies the script's restyle(id, ...) calls on the finished scene (after the shots made their copies).
+    fn apply_restyles(&mut self) -> Result<(), String> {
+        for (id, kw) in self.restyles.clone() {
+            let Some(mat) = self.scene.objects.get(&id).map(|o| o.material_id.clone()) else {
+                return Err(format!(
+                    "restyle(\"{id}\"): no object with that id (a shot's copies are named part__shot1, part__shot2, ...)"
+                ));
+            };
+            let args = EvalArgs {
+                pos: vec![Value::String(mat)],
+                kw,
+            };
+            let new_mat = self.material_binding(&args, false)?;
+            if let Some(o) = self.scene.objects.get_mut(&id) {
+                o.material_id = new_mat;
+            }
+        }
+        Ok(())
+    }
+
     fn resolve_managed_lights(&mut self) -> Result<(), String> {
         if self.managed_lights.is_empty() {
             return Ok(());
         }
-        let ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        let mut ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        // Shots first: their camera depth of field and backdrop are part of the scene the other lights see.
+        let shots: Vec<(usize, neoblender_kernel::shot::ShotSpec, usize, Vec<String>)> = self
+            .managed_lights
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| match m {
+                ManagedLight::Shot { spec, line, hidden } => Some((i, (**spec).clone(), *line, hidden.clone())),
+                _ => None,
+            })
+            .collect();
+        if !shots.is_empty() {
+            for (i, spec, line, hidden) in shots {
+                let now = self
+                    .resolve_one_shot(&ev, &spec, &hidden)
+                    .map_err(|e| format!("L{line}: shot(\"{}\"): {e}", spec.preset.name))?;
+                if let ManagedLight::Shot { hidden, .. } = &mut self.managed_lights[i] {
+                    *hidden = now;
+                }
+            }
+            ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        }
         let mut resolved: Vec<Light> = Vec::new();
         for m in &self.managed_lights {
             match m {
+                ManagedLight::Shot { .. } => {}
                 ManagedLight::Rig { spec, line } => resolved.extend(
                     resolve_light_rig(&self.scene, &ev, spec)
                         .map_err(|e| format!("L{line}: light_rig(id=\"{}\"): {e}", spec.id))?,
@@ -1069,6 +1148,15 @@ impl SceneSession {
                 let mine = own == id;
                 owned |= mine;
                 !mine
+            }
+            ManagedLight::Shot { spec, .. } => {
+                if let Some(l) = spec.preset.lights.iter().find(|l| spec.light_id(l.role) == id) {
+                    if !spec.dropped.iter().any(|d| d == l.role) {
+                        spec.dropped.push(l.role.to_string());
+                        owned = true;
+                    }
+                }
+                true
             }
         });
         if owned {
@@ -1752,6 +1840,32 @@ impl SceneSession {
         }
     }
 
+    // Boundaries are frozen in world coordinates at env() evaluation. For
+    // moving media, evaluate env() again after moving the source object.
+    fn volume_boundary(&self, value: &Value, name: &str) -> Result<Boundary, String> {
+        let mesh = match value {
+            Value::ObjectRef(id) | Value::String(id) => {
+                let object = self
+                    .scene
+                    .objects
+                    .get(id)
+                    .ok_or_else(|| format!("env: {name} object {id} not found"))?;
+                if !self.part_children(id).is_empty() || object.rig_attach.is_some() {
+                    return Err(format!("env: {name} requires a baked mesh"));
+                }
+                let mesh = self
+                    .scene
+                    .meshes
+                    .get(&object.mesh_id)
+                    .ok_or_else(|| format!("env: {name} needs a mesh"))?;
+                mesh.transformed(&self.scene.object_world(id))
+            }
+            Value::Mesh(m) => m.mesh.clone(),
+            _ => return Err(format!("env: {name} requires a mesh or object name")),
+        };
+        Boundary::new(mesh).map_err(|e| format!("env: {name}: {e}"))
+    }
+
     fn resolve_mesh_part(&self, val: Value, ctx: &str) -> Result<MeshPart, String> {
         match val {
             Value::Mesh(p) => Ok(p),
@@ -2288,7 +2402,172 @@ impl SceneSession {
                 let fog_anisotropy =
                     (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
                 let (sky, haze) = self.env_sky_and_haze(&a, preset, hdri_path.is_some())?;
+                let volume_bounces = a.f64_or(99, "volume_bounces", 0.)?;
+                if !(0.0..=4.0).contains(&volume_bounces) || volume_bounces.fract() != 0. {
+                    return Err("env: volume_bounces needs an integer from 0 to 4".into());
+                }
+                let fog_box = if let Some(v) = a.kw.get("fog_size") {
+                    let size = v.as_vec3("fog_size")?.map(|v| v as f32);
+                    let center =
+                        a.kw.get("fog_center")
+                            .map(|v| v.as_vec3("fog_center"))
+                            .transpose()?
+                            .unwrap_or_default()
+                            .map(|v| v as f32);
+                    let smoke_scale = a.f64_or(99, "smoke_scale", 0.0)? as f32;
+                    let phase = a.f64_or(99, "smoke_phase", 0.0)? as f32;
+                    if !size.iter().all(|&v| v.is_finite() && v > 0.0)
+                        || !center.iter().all(|v| v.is_finite())
+                        || !phase.is_finite()
+                        || !smoke_scale.is_finite()
+                        || smoke_scale < 0.0
+                        || !fog_density.is_finite()
+                        || fog_density < 0.0
+                    {
+                        return Err("env: local fog needs positive fog_size, finite parameters and nonnegative fog and smoke_scale".into());
+                    }
+                    let style = a.str_or(99, "smoke_style", "bands")?;
+                    let steps = a.f64_or(99, "smoke_steps", 24.)?;
+                    if !(4.0..=64.).contains(&steps) || steps.fract() != 0. {
+                        return Err("env: smoke_steps must be an integer in 4..64".into());
+                    }
+                    let mesh_volume = a.kw.contains_key("liquid_mesh");
+                    if mesh_volume
+                        && ["liquid_size", "liquid_center", "shell_size", "shell_center"]
+                            .iter()
+                            .any(|k| a.kw.contains_key(*k))
+                        || (!mesh_volume && a.kw.contains_key("shell_mesh"))
+                    {
+                        return Err("env: use liquid_mesh with an optional shell_mesh, or box dimensions".into());
+                    }
+                    let liquid = if mesh_volume || a.kw.contains_key("liquid_size") {
+                        let vec3 = |key: &str, default: [f32; 3]| -> Result<[f32; 3], String> {
+                            let v =
+                                a.kw.get(key)
+                                    .map(|v| v.as_vec3(key))
+                                    .transpose()?
+                                    .map(|v| v.map(|x| x as f32))
+                                    .unwrap_or(default);
+                            if !v.iter().all(|x| x.is_finite()) {
+                                return Err(format!("env: nonfinite {key}"));
+                            }
+                            Ok(v)
+                        };
+                        let (c, dim, sc, sd, interfaces) = if let Some(v) = a.kw.get("liquid_mesh") {
+                            let inside = self.volume_boundary(v, "liquid_mesh")?;
+                            let shell = match a.kw.get("shell_mesh") {
+                                Some(v) => self.volume_boundary(v, "shell_mesh")?,
+                                None => inside.clone(),
+                            };
+                            let pair = Interfaces::new(shell, inside)?;
+                            // Named objects participate in both surface and volume
+                            // intersection. Keep null boundaries clear of glass.
+                            let skin = |m: Boundary, key: &str, eps: f64| {
+                                if matches!(a.kw.get(key), Some(Value::ObjectRef(_) | Value::String(_))) {
+                                    m.offset(eps)
+                                } else {
+                                    Ok(m)
+                                }
+                            };
+                            let name = if a.kw.contains_key("shell_mesh") {
+                                "shell_mesh"
+                            } else {
+                                "liquid_mesh"
+                            };
+                            let shell = skin(pair.shell, name, 2e-5)?;
+                            let inside = skin(pair.liquid, "liquid_mesh", -2e-5)?;
+                            let (c, dim) = inside.bounds();
+                            let (sc, sd) = shell.bounds();
+                            (c, dim, sc, sd, Some(Box::new(Interfaces::new(shell, inside)?)))
+                        } else {
+                            let c = vec3("liquid_center", [0.; 3])?;
+                            let dim = vec3("liquid_size", [0.; 3])?;
+                            (c, dim, vec3("shell_center", c)?, vec3("shell_size", dim)?, None)
+                        };
+                        let scatter = vec3("liquid_scatter", [1.; 3])?;
+                        let absorb = vec3("liquid_absorb", [0.; 3])?;
+                        let g = a.f64_or(99, "liquid_g", 0.)? as f32;
+                        let ior = a.f64_or(99, "liquid_ior", 1.36)? as f32;
+                        let guide = if a.kw.contains_key("liquid_guide") {
+                            Some(vec3("liquid_guide", c)?)
+                        } else {
+                            None
+                        };
+                        if (0..3).any(|i| {
+                            dim[i] <= 0.
+                                || sd[i] < dim[i] + 2. * (sc[i] - c[i]).abs() - 1e-6
+                                || size[i] < sd[i] + 2. * (center[i] - sc[i]).abs() - 1e-6
+                                || scatter[i] < 0.
+                                || absorb[i] < 0.
+                        }) || !(-0.95..=0.95).contains(&g)
+                            || !(1.0..=3.0).contains(&ior)
+                            || smoke_scale != 0.
+                            || style != "bands"
+                        {
+                            return Err("env: liquid requires positive dimensions inside a clear shell inside homogeneous local fog, nonnegative scatter/absorption and a valid g and IOR".into());
+                        }
+                        Some(Liquid {
+                            interfaces,
+                            center: c,
+                            size: dim,
+                            shell_center: sc,
+                            shell_size: sd,
+                            scatter,
+                            absorb,
+                            g,
+                            guide,
+                            ior,
+                        })
+                    } else {
+                        if a.kw.keys().any(|k| k.starts_with("liquid_") || k.starts_with("shell_")) {
+                            return Err("env: liquid needs liquid_size or liquid_mesh".into());
+                        }
+                        None
+                    };
+                    let mut voxels = match style.as_str() {
+                        "bands" => Vec::new(),
+                        "plumes" if smoke_scale > 0. => neoblender_kernel::smoke::plumes(size, smoke_scale, phase),
+                        _ => return Err("env: smoke_style must be bands or plumes with positive smoke_scale".into()),
+                    };
+                    for (key, keep) in [("smoke_mesh", true), ("smoke_void", false)] {
+                        if let Some(value) = a.kw.get(key) {
+                            if voxels.is_empty() {
+                                return Err(format!("env: {key} needs smoke_style=plumes"));
+                            }
+                            let boundary = self.volume_boundary(value, key)?;
+                            neoblender_kernel::smoke::clip(&mut voxels, &boundary, center, size, keep);
+                        }
+                    }
+                    (fog_density > 0. || liquid.is_some()).then_some(FogBox {
+                        steps: if voxels.is_empty() { 0 } else { steps as u32 },
+                        voxels,
+                        liquid,
+                        center,
+                        size,
+                        smoke_scale,
+                        phase,
+                    })
+                } else {
+                    if a.kw.keys().any(|k| k.starts_with("liquid_") || k.starts_with("shell_"))
+                        || [
+                            "fog_center",
+                            "smoke_scale",
+                            "smoke_phase",
+                            "smoke_style",
+                            "smoke_steps",
+                            "smoke_mesh",
+                            "smoke_void",
+                        ]
+                        .iter()
+                        .any(|k| a.kw.contains_key(*k))
+                    {
+                        return Err("env: local fog needs fog_size=(width,depth,height)".into());
+                    }
+                    None
+                };
                 self.scene.environment = Environment {
+                    volume_bounces: volume_bounces as u32,
+                    fog_box,
                     preset,
                     strength,
                     bg_color,
@@ -2298,7 +2577,8 @@ impl SceneSession {
                     camera_background_map: None,
                     raster_fog: None,
                     raster_lighting: None,
-                    bloom: None,
+                    // A shot's grade (bloom, view, exposure) is not part of the world: `env(...)` keeps it.
+                    bloom: self.scene.environment.bloom.clone(),
                     fog_density: fog_density.max(0.0),
                     fog_color,
                     fog_anisotropy,
@@ -2306,6 +2586,7 @@ impl SceneSession {
                     haze,
                     // `look(...)` and `env(...)` are independent: either may come first.
                     look: self.scene.environment.look,
+                    grade: self.scene.environment.grade.clone(),
                 };
                 Ok(Value::Unit)
             }
@@ -2659,6 +2940,7 @@ impl SceneSession {
                 Ok(Value::Unit)
             }
             "light_rig" => self.light_rig(&a),
+            "shot" => self.shot(&a),
 
             // === Cameras (with Smart Auto-Framing!) ===
             "cam" | "camera" => {
@@ -3149,8 +3431,89 @@ impl SceneSession {
                 }
                 Ok(Value::Unit)
             }
+            "ray_visibility" | "rays" => {
+                // ray_visibility(id, "glossy") — only the named ray types see it (here: only reflections); or
+                // ray_visibility(id, diffuse=false, shadow=false) — switch single types off. Cycles' Ray Visibility.
+                let id = a.str_or(0, "id", "")?;
+                let is_light = self.scene.lights.iter().any(|l| l.id == id);
+                if !is_light && !self.scene.objects.contains_key(&id) {
+                    return Err(format!("ray_visibility(\"{id}\"): no object or light with that id"));
+                }
+                let mut bits = if a.pos.len() > 1 {
+                    let only = a.pos[1].as_str("rays")?;
+                    let mut b = 0u32;
+                    for w in only
+                        .split(|c: char| c == ',' || c.is_whitespace())
+                        .filter(|w| !w.is_empty())
+                    {
+                        let Some((_, bit)) = RayVisibility::NAMES.iter().find(|(n, _)| *n == w) else {
+                            return Err(format!(
+                                "ray_visibility: unknown ray type \"{w}\" (camera, diffuse, glossy, transmission, shadow)"
+                            ));
+                        };
+                        b |= bit;
+                    }
+                    b
+                } else {
+                    self.scene.visibility(&id).bits()
+                };
+                for (name, bit) in RayVisibility::NAMES {
+                    if a.kw.contains_key(name) {
+                        if a.bool_or(99, name, true)? {
+                            bits |= bit;
+                        } else {
+                            bits &= !bit;
+                        }
+                    }
+                }
+                let ids: Vec<String> = if is_light {
+                    vec![id.clone()]
+                } else {
+                    std::iter::once(id.clone()).chain(self.part_children(&id)).collect()
+                };
+                for oid in ids {
+                    if bits == RayVisibility::ALL {
+                        self.scene.ray_visibility.remove(&oid);
+                    } else {
+                        self.scene.ray_visibility.insert(oid, RayVisibility::from_bits(bits));
+                    }
+                }
+                Ok(Value::Unit)
+            }
+            "restyle" => {
+                // restyle("back__shot1", coat_roughness=0.035): this object only gets a copy of its material with these
+                // material() keywords, applied after the shots, so a line-up copy can differ from the others.
+                let id = a.str_or(0, "id", "")?;
+                if a.kw.is_empty() {
+                    return Err(format!(
+                        "restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"
+                    ));
+                }
+                self.restyles.push((id, a.kw.clone()));
+                Ok(Value::Unit)
+            }
+            "render_settings" => {
+                // render_settings(clamp_indirect=30, filter_glossy=1): pin the integrator for this scene (and its .blend).
+                for (k, v) in &a.kw {
+                    let x = v.as_f64(k)? as f32;
+                    if x < 0.0 {
+                        return Err(format!("render_settings({k}=...): use 0 (off) or a positive value"));
+                    }
+                    match k.as_str() {
+                        "clamp_indirect" => self.scene.render_settings.clamp_indirect = Some(x),
+                        "filter_glossy" => self.scene.render_settings.filter_glossy = Some(x),
+                        other => {
+                            return Err(format!(
+                                "render_settings: unknown setting \"{other}\" (clamp_indirect, filter_glossy)"
+                            ))
+                        }
+                    }
+                }
+                Ok(Value::Unit)
+            }
             "delete" => {
                 let id = a.str_or(0, "id", "")?;
+                self.scene.ray_visibility.remove(&id);
                 for oid in self.part_children(&id) {
                     self.scene.objects.remove(&oid);
                 }
@@ -3188,6 +3551,7 @@ impl SceneSession {
                     "light_point",
                     "light_spot",
                     "light_rig",
+                    "shot",
                     "look",
                     "cam",
                     "anim",
@@ -3206,6 +3570,9 @@ impl SceneSession {
                     "bone_limit",
                     "parent",
                     "hide",
+                    "ray_visibility",
+                    "render_settings",
+                    "restyle",
                     "delete",
                     "expect",
                 ];
@@ -3389,7 +3756,20 @@ impl SceneSession {
                     part.support = None;
                 }
             }
-            "mat" | "material" => part.material_id = self.material_binding(&a, true)?,
+            "mat" | "material" => {
+                part.material_id = self.material_binding(&a, true)?;
+                // A picture on the part (image=): UVs from the part's shape, unless a named textured material comes
+                // back onto a mesh that already has them.
+                let textured = self.scene.materials.get(&part.material_id).is_some_and(|m| {
+                    m.maps
+                        .as_ref()
+                        .is_some_and(|mp| mp.base_color.is_some() || mp.emissive.is_some())
+                });
+                if a.kw.contains_key("image") || (textured && part.mesh.uvs.len() != part.mesh.positions.len()) {
+                    let mode = a.str_or(99, "project", "auto")?;
+                    images::project_uvs(&mut part.mesh, &mode)?;
+                }
+            }
             "attach" => {
                 let spec = a.str_or(0, "bone", "")?;
                 let (rig_id, bone_name) = if let Some((r, b)) = spec.split_once('.') {

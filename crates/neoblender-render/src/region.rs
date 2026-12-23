@@ -122,7 +122,7 @@ pub fn margin_for(denoiser: &str, adaptive_checks: u32) -> u32 {
         .unwrap_or(match denoiser {
             "none" => 0,
             "atrous" => ATROUS_MARGIN,
-            "oidn-quality" => UNET_PREFILTER_MARGIN,
+            "oidn-quality" | "oidn-quality-metal" => UNET_PREFILTER_MARGIN,
             _ => UNET_MARGIN,
         });
     base + adaptive_checks
@@ -698,6 +698,7 @@ mod tests {
         assert_eq!((w.x, w.y, w.x + w.w, w.y + w.h), (0, 480, 803, 600));
         assert_eq!(margin_for("none", 3), 3);
         assert_eq!(margin_for("atrous", 0), ATROUS_MARGIN);
+        assert_eq!(margin_for("oidn-quality-metal", 1), UNET_PREFILTER_MARGIN + 1);
         assert_eq!(margin_for("oidn-quality", 1), UNET_PREFILTER_MARGIN + 1);
         assert_eq!(margin_for("metal-nn", 0), UNET_MARGIN);
     }

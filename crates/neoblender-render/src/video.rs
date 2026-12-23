@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 // primary surface alone is not proof that its indirect illumination or shadow
 // visibility is unchanged, so partial dynamic regions are deliberately excluded.
 #[cfg(target_os = "macos")]
-fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
+pub(crate) fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
     a.object_world == b.object_world
         && a.object_aabb == b.object_aabb
         && a.bone_world == b.bone_world
@@ -94,6 +94,49 @@ fn pathtrace_lookahead(mode: VideoMode, frames: usize) -> Option<usize> {
     Some(frames.div_ceil(4).clamp(8, 16))
 }
 
+pub(crate) fn render_stills(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    opts: &crate::PathTraceOptions,
+    stdin: &mut dyn Write,
+    anim_stats: &mut AnimRenderStats,
+) -> Result<(), String> {
+    frames.iter().try_for_each(|frame| {
+        let start = std::time::Instant::now();
+        let (image, st) = crate::render_pathtrace_with_stats(scene, frame, opts);
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        anim_stats.frames_rendered += 1;
+        anim_stats.denoiser = st.denoiser;
+        anim_stats.filter_host_ms += st.denoise_ms;
+        if st.device == "cpu" {
+            anim_stats.cpu_frames += 1;
+            anim_stats.render_cpu_ms += ms;
+        } else {
+            anim_stats.single_frame_gpu_frames += 1;
+            anim_stats.single_frame_gpu_ms += ms;
+        }
+        let write = std::time::Instant::now();
+        stdin
+            .write_all(&image.rgba)
+            .map_err(|e| format!("writing still frame: {e}"))?;
+        anim_stats.write_ms += write.elapsed().as_secs_f64() * 1e3;
+        Ok(())
+    })
+}
+// The film benchmark can keep one rolling window while the downstream
+// encoder uses exactly the same independent GOPs as the reference.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use crate::metal_post::transport::render as render_transport_rgba;
+#[cfg(target_os = "macos")]
+mod choose;
+#[cfg(target_os = "macos")]
+pub use choose::render_auto_rgba;
+#[cfg(target_os = "macos")]
+mod coverage;
+#[cfg(target_os = "macos")]
+pub use coverage::shot_coverage;
+
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
         "/opt/homebrew/bin/ffmpeg"
@@ -169,6 +212,88 @@ pub fn render_video_mp4_on_device(
     device: RenderDevice,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    render_video_mp4_with_display(
+        scene,
+        frames,
+        eval_at,
+        width,
+        height,
+        mode,
+        vopts,
+        device,
+        crate::ViewTransform::AgX,
+        0.,
+        out_path,
+    )
+}
+
+/// Like [`render_video_mp4_on_device`] with an explicit still-compatible
+/// display transform and exposure in stops for path-traced frames.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_mp4_with_display(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    device: RenderDevice,
+    view: crate::ViewTransform,
+    exposure: f32,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
+    render_video_mp4_with_sampling(
+        scene,
+        frames,
+        eval_at,
+        width,
+        height,
+        mode,
+        vopts,
+        device,
+        view,
+        exposure,
+        VideoSampling::Full,
+        out_path,
+    )
+}
+
+/// Whether the standard Metal movie can spend fewer new paths by borrowing
+/// raw radiance. This is independent of stabilizing the denoised output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoSampling {
+    Full,
+    Preview,
+}
+
+impl VideoSampling {
+    fn reuse(self, setting: Option<&str>) -> bool {
+        match setting {
+            Some(value) => value == "1",
+            None => self == Self::Preview,
+        }
+    }
+}
+
+/// Like [`render_video_mp4_with_display`], with an explicit preview policy.
+/// An explicit NB_ANIM_TEMPORAL_REUSE overrides the policy. The separate
+/// NB_VIDEO_DENOISE=temporal pass uses its own adaptive budgets.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_mp4_with_sampling(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    device: RenderDevice,
+    view: crate::ViewTransform,
+    exposure: f32,
+    sampling: VideoSampling,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
@@ -195,6 +320,59 @@ pub fn render_video_mp4_on_device(
         .map(|s| s.eq_ignore_ascii_case("gif"))
         .unwrap_or(false);
 
+    let path_traced = matches!(mode, VideoMode::PathTrace { .. });
+    // Ray visibility lives in the still renderer's per-object material copies: such scenes render frame by frame.
+    let stills = path_traced
+        && vopts.shutter <= 1e-4
+        && (neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("still") || !scene.ray_visibility.is_empty());
+    let temporal = cfg!(target_os = "macos")
+        && vopts.shutter <= 1e-4
+        && vopts.temporal_stability
+        && device.resolve() != RenderDevice::Cpu
+        && matches!(
+            mode,
+            VideoMode::PathTrace {
+                samples: 8..,
+                denoise: true
+            }
+        )
+        && !crate::pathtracer::denoise_disabled_by_env()
+        && neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("temporal");
+    let rgb = path_traced && neoblender_ir::envvar::var("VIDEO_RGB").map_or(stills || temporal, |v| v == "1");
+
+    #[cfg(target_os = "macos")]
+    let shot = match mode {
+        VideoMode::PathTrace { denoise: true, .. } if !is_gif && vopts.temporal_stability => {
+            crate::metal_post::shot::plan(scene, frames, width, height, vopts.shutter, device)?
+        }
+        _ => None,
+    };
+
+    #[cfg(target_os = "macos")]
+    let transport = match neoblender_ir::envvar::var("ANIM_TRANSPORT") {
+        Ok(spec)
+            if !is_gif
+                && shot.is_none()
+                && matches!(mode, VideoMode::PathTrace { denoise: true, .. })
+                && device.resolve() != RenderDevice::Cpu
+                && vopts.shutter == 0. =>
+        {
+            Some(spec)
+        }
+        Ok(_) => return Err("transport requires an isolated, denoised Metal video with zero shutter".into()),
+        Err(_) => None,
+    };
+    #[cfg(target_os = "macos")]
+    let shot_display = if shot.is_some() || transport.is_some() {
+        crate::metal_post::MetalPost::display_params(view, exposure)
+            .ok_or("selected experimental video path does not support this view transform")?
+    } else {
+        [1., 0., 0., 0.]
+    };
+    #[cfg(target_os = "macos")]
+    if (stills || temporal) && (shot.is_some() || transport.is_some()) {
+        return Err("select only one of NB_VIDEO_DENOISE, NB_ANIM_SHOT or NB_ANIM_TRANSPORT".into());
+    }
     let ffmpeg = find_ffmpeg();
     let size_arg = format!("{}x{}", width, height);
     let fps_arg = format!("{:.3}", fps);
@@ -221,6 +399,21 @@ pub fn render_video_mp4_on_device(
         cmd.args([
             "-vf",
             "split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer",
+        ]);
+    } else if rgb {
+        // Preserve the displayed RGB bytes, even on saturated one-pixel
+        // highlights. No 4:2:0 chroma resampling or limited-range roundtrip.
+        cmd.args([
+            "-c:v",
+            "libx264rgb",
+            "-pix_fmt",
+            "rgb24",
+            "-crf",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-movflags",
+            "+faststart",
         ]);
     } else {
         cmd.args([
@@ -298,6 +491,53 @@ pub fn render_video_mp4_on_device(
             }
             res
         }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if temporal => crate::pathtracer::video_temporal::render(
+            scene,
+            frames,
+            &crate::PathTraceOptions {
+                width,
+                height,
+                samples,
+                device,
+                view,
+                exposure,
+                ..Default::default()
+            },
+            &mut stdin,
+            &mut anim_stats,
+        ),
+        VideoMode::PathTrace { samples, denoise } if stills => {
+            let opts = crate::PathTraceOptions {
+                width,
+                height,
+                samples,
+                denoise,
+                device,
+                view,
+                exposure,
+                ..Default::default()
+            };
+            render_stills(scene, frames, &opts, &mut stdin, &mut anim_stats)
+        }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if transport.is_some() => {
+            crate::metal_post::transport::render_with_display(
+                scene,
+                frames,
+                [width, height],
+                samples,
+                transport.as_deref().unwrap(),
+                shot_display,
+                &mut stdin,
+                &mut anim_stats,
+            )
+        }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if shot.is_some() => {
+            let plan = shot.expect("checked shot plan");
+            plan.render(scene, frames, samples.max(1), shot_display, &mut stdin, &mut anim_stats)
+        }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
             let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
@@ -335,7 +575,9 @@ pub fn render_video_mp4_on_device(
                 pipeline && gpu_pipeline && frames.len() >= 2 && shutter <= 1e-4,
                 allow_zero_copy,
                 device,
-            );
+            )
+            .with_display(view, exposure)
+            .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
@@ -576,6 +818,64 @@ pub fn render_video_mp4_on_device(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_samples_are_independent_of_display_stabilization() {
+        assert!(!VideoSampling::Full.reuse(None));
+        assert!(VideoSampling::Preview.reuse(None));
+        for mode in [VideoSampling::Full, VideoSampling::Preview] {
+            assert!(!mode.reuse(Some("0")));
+            assert!(mode.reuse(Some("1")));
+            assert!(!mode.reuse(Some("invalid")));
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn repeating_a_frame_requires_identical_geometry_and_camera() {
+        let mut from = EvaluatedFrame::default();
+        from.frame = 179.;
+        let mut to = from.clone();
+        to.frame = 180.;
+        assert!(same_radiance_state(&from, &to));
+        to.camera_pos[0] += 1e-9;
+        assert!(!same_radiance_state(&from, &to));
+        to.camera_pos = from.camera_pos;
+        to.object_aabb.insert("emitter".into(), to.scene_aabb);
+        assert!(!same_radiance_state(&from, &to));
+    }
+
+    #[test]
+    fn only_filters_requiring_linear_guides_leave_the_fast_animation_queue() {
+        use crate::pathtracer::explicit_video_filter;
+        for value in ["Quality", "oidn", "ATROUS", "a-trous"] {
+            assert!(explicit_video_filter(Some(value)));
+        }
+        for value in [None, Some("metal-nn"), Some("default"), Some("0"), Some("off")] {
+            assert!(!explicit_video_filter(value));
+        }
+    }
+
+    #[test]
+    fn still_sequence_writes_the_displayed_bytes_once() {
+        let scene = neoblender_ir::Scene::default();
+        let frame = EvaluatedFrame::default();
+        let opts = crate::PathTraceOptions {
+            width: 12,
+            height: 10,
+            samples: 1,
+            denoise: false,
+            device: RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let (img, _) = crate::render_pathtrace_with_stats(&scene, &frame, &opts);
+        let mut stats = AnimRenderStats::default();
+        let mut buf = Vec::new();
+        render_stills(&scene, &[frame.clone(), frame], &opts, &mut buf, &mut stats).unwrap();
+        assert_eq!(buf, img.rgba.repeat(2));
+        assert_eq!(stats.frames_rendered, 2);
+        assert_eq!(stats.cpu_frames, 2);
+    }
 
     #[test]
     fn lookahead_is_bounded_only_for_pathtraced_movies() {

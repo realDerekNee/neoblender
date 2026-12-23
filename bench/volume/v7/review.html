@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>玻璃与雾 · 匿名对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#121417;color:#eef0f1;font:15px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}
+header,main{margin:auto;max-width:1664px;padding:14px 24px}header,nav,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #303435}b{font-size:21px}small,p{color:#abb1b7;margin:0}p{max-width:940px}
+button,select,textarea{background:#22262b;border:1px solid #484d54;border-radius:6px;color:inherit;font:inherit;padding:7px 14px}button,select{cursor:pointer}
+button[aria-pressed=true],.ok{background:#b7e7dc;color:#0f2220;border-color:transparent}button:disabled{opacity:.5;cursor:default}
+#film{display:grid;margin:12px 0;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}figure{margin:0}figcaption{font-weight:600;text-align:center;padding-bottom:5px}
+.frame{overflow:auto;display:block;background:#080a0e;text-align:center;max-height:67vh}img{display:block;margin:0 auto;image-rendering:pixelated}img.full{width:100%;image-rendering:auto}img.fill{max-width:100%}textarea{width:100%;margin-top:12px;resize:vertical}label{margin-right:10px}#status{color:#afd6ce}
+footer{display:flex;gap:12px;justify-content:end;align-items:center;margin-top:12px}a{color:inherit}nav{margin:12px 0}#zone{display:flex;gap:7px;flex-wrap:wrap}
+</style>
+<header><b>玻璃与雾　<small id="step"></small></b><div id="status"></div></header>
+<main><p>每组为同一机位，左右顺序独立打乱。一侧是 Cycles 2048 采样，一侧是 NeoBlender。先看两处局部，再看全图。请独立记录第一印象，拿不准时可选无法分辨。</p>
+<nav><div id="zone"><button>局部一 · 200%</button><button>局部二 · 200%</button><button>全图</button></div>
+<small>局部已按像素放大两倍，窄屏可左右滚动。浏览器缩放请设为 100%。</small></nav>
+<div id="film"><figure><figcaption>A</figcaption><div class="frame"><img alt="A"></div></figure><figure><figcaption>B</figcaption><div class="frame"><img alt="B"></div></figure></div>
+<div class="line"><label>哪侧是 Cycles　<select id="guess"><option value="">请选择</option><option>A</option><option>B</option><option>无法分辨</option></select></label>
+<label>更愿意用哪侧成片　<select id="prefer"><option value="">请选择</option><option>A</option><option>B</option><option>无偏好</option><option>两侧都需修改</option></select></label>
+<small>答案仅留在当前窗口，请在关闭前导出。</small></div>
+<textarea rows="2" id="notes" placeholder="选填　在哪个位置看出了差异，或凭什么作出判断"></textarea>
+<footer><button id="prev">上一组</button><button id="next">下一组</button><button class="ok" id="save">导出记录</button></footer>
+</main>
+<script>
+const count=GROUP_COUNT, pad=n=>String(n).padStart(2,'0'), $=id=>document.getElementById(id);
+let group=0,mode=0;
+const answers=Array.from({length:count},(_,i)=>({group:pad(i+1),guess:'',prefer:'',notes:''}));
+function progress(){$('status').textContent='已作答 '+answers.filter(a=>a.guess&&a.prefer).length+' / '+count}
+function display(){
+  $('step').textContent='第 '+pad(group+1)+' 组　/　'+pad(count);
+  [...$('zone').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
+  document.querySelectorAll('img').forEach(img=>{
+    img.className=mode===2?'full':'';
+    img.src=pad(group+1)+'/'+img.alt+'-'+['01','02','full'][mode]+'.png';
+    img.parentElement.scrollTo({left:0,top:0});
+  });
+  for(const id of ['guess','prefer','notes']) $(id).value=answers[group][id];
+  $('prev').disabled=group===0;$('next').disabled=group===count-1;progress();
+}
+[...$('zone').children].forEach((b,i)=>b.onclick=()=>{mode=i;display()});
+for (const id of ['guess','prefer','notes']) $(id).oninput=()=>{answers[group][id]=$(id).value;progress()};
+$('next').onclick=()=>{group++;mode=0;display()};$('prev').onclick=()=>{group--;mode=0;display()};
+const sides=[...document.querySelectorAll('.frame')];
+sides.forEach((el,i)=>el.onscroll=()=>{const other=sides[1-i];if(other.scrollLeft!==el.scrollLeft)other.scrollLeft=el.scrollLeft;if(other.scrollTop!==el.scrollTop)other.scrollTop=el.scrollTop});
+$('save').onclick=()=>{
+ const out=answers.map(a=>['第 '+a.group+' 组','判断 Cycles　'+(a.guess||'未答'),'成片偏好　'+(a.prefer||'未答'),a.notes].join('\n')).join('\n\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out],{type:'text/plain;charset=utf-8'}));a.download='盲看记录.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+};display();
+</script></html>

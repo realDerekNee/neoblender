@@ -2,6 +2,7 @@ use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct PackedTri {
     pub v0: [f32; 3],
     pub e1: [f32; 3],
@@ -161,6 +162,14 @@ fn half_area(bmin: [f32; 3], bmax: [f32; 3]) -> f32 {
 
 const SAH_BINS: usize = 12;
 
+// A 1e12 sentinel for parallel directions can truncate a long ray inside
+// a narrow slab. Saturate only reciprocals that would be infinite. This
+// preserves the sign of -0 and avoids zero times infinity at slab endpoints.
+#[inline]
+pub(crate) fn ray_inverse(d: [f32; 3]) -> [f32; 3] {
+    d.map(|x| x.recip().clamp(-f32::MAX, f32::MAX))
+}
+
 impl Bvh {
     pub fn empty() -> Self {
         Self {
@@ -170,6 +179,19 @@ impl Bvh {
     }
 
     pub fn build(raw_tris: Vec<PackedTri>) -> Self {
+        if crate::renderer_core_enabled() {
+            Self::build_core(raw_tris)
+        } else {
+            Self::build_impl::<false>(raw_tris)
+        }
+    }
+
+    /// Parallel triangle SAH and conservative bounds for the optional renderer.
+    pub fn build_core(raw_tris: Vec<PackedTri>) -> Self {
+        Self::build_impl::<true>(raw_tris)
+    }
+
+    fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>) -> Self {
         if raw_tris.is_empty() {
             return Self::empty();
         }
@@ -196,7 +218,10 @@ impl Bvh {
             tri_count: n as u32,
         });
 
-        Self::subdivide(0, 0, n, &mut prims, &mut nodes);
+        // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
+        // See THIRD_PARTY_NOTICES.md. A split owns disjoint slices, with one
+        // temporary node arena for the right child only when both jobs are large.
+        Self::subdivide::<CORE>(0, 0, &mut prims, &mut nodes, 0, n / 256 + 1000);
 
         // Reorder triangles into contiguous leaf order for cache locality
         let mut ordered = Vec::with_capacity(n);
@@ -207,13 +232,21 @@ impl Bvh {
         Self { nodes, tris: ordered }
     }
 
-    fn subdivide(node_idx: usize, start: usize, count: usize, prims: &mut [BuildPrim], nodes: &mut Vec<BvhNode>) {
+    fn subdivide<const CORE: bool>(
+        node_idx: usize,
+        start: usize,
+        prims: &mut [BuildPrim],
+        nodes: &mut Vec<BvhNode>,
+        depth: usize,
+        threshold: usize,
+    ) {
+        let count = prims.len();
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
         let mut cmin = [f32::INFINITY; 3];
         let mut cmax = [f32::NEG_INFINITY; 3];
 
-        for p in &prims[start..start + count] {
+        for p in prims.iter() {
             bmin = min3(bmin, p.bmin);
             bmax = max3(bmax, p.bmax);
             cmin = min3(cmin, p.centroid);
@@ -222,6 +255,16 @@ impl Bvh {
 
         nodes[node_idx].aabb_min = bmin;
         nodes[node_idx].aabb_max = bmax;
+        if CORE {
+            // A signed-zero component on a slab face would otherwise give
+            // t_far = 0 for rays entering the other axes at positive t.
+            // Pad the traversal bounds only, keeping SAH and leaf order stable.
+            for a in 0..3 {
+                let e = 4. * f32::EPSILON * bmin[a].abs().max(bmax[a].abs()).max(0.001);
+                nodes[node_idx].aabb_min[a] -= e;
+                nodes[node_idx].aabb_max[a] += e;
+            }
+        }
 
         if count <= 2 {
             nodes[node_idx].left_or_first = start as u32;
@@ -235,16 +278,31 @@ impl Bvh {
         let mut best_axis = 0usize;
         let mut best_split_pos = 0.0f32;
 
+        // Fuse the three binning passes on large nodes. Small nodes often
+        // have a degenerate axis, so keep the cheap scalar path for them.
+        let fused = CORE && count >= 128;
+        let mut all = [[Bin::EMPTY; SAH_BINS]; 3];
+        if fused {
+            let scales: [f32; 3] = std::array::from_fn(|a| SAH_BINS as f32 / (cmax[a] - cmin[a]).max(1e-6));
+            for p in prims.iter() {
+                for a in 0..3 {
+                    let b = (((p.centroid[a] - cmin[a]) * scales[a]) as usize).min(SAH_BINS - 1);
+                    all[a][b].grow(p.bmin, p.bmax);
+                }
+            }
+        }
         for axis in 0..3 {
             let extent = cmax[axis] - cmin[axis];
             if extent < 1e-6 {
                 continue;
             }
-            let mut bins = [Bin::EMPTY; SAH_BINS];
-            let scale = (SAH_BINS as f32) / extent;
-            for p in &prims[start..start + count] {
-                let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
-                bins[b].grow(p.bmin, p.bmax);
+            let bins = &mut all[axis];
+            if !fused {
+                let scale = (SAH_BINS as f32) / extent;
+                for p in prims.iter() {
+                    let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
+                    bins[b].grow(p.bmin, p.bmax);
+                }
             }
 
             let mut left_area = [0.0f32; SAH_BINS - 1];
@@ -283,8 +341,10 @@ impl Bvh {
             return;
         }
 
-        let mid = if best_cost.is_finite() {
-            let slice = &mut prims[start..start + count];
+        // After 28 arbitrary cuts force balanced halves. u32 triangle counts
+        // need at most 32 more levels, below the binary stack's 64 slots.
+        let mid = if best_cost.is_finite() && (!CORE || depth < 28) {
+            let slice = &mut *prims;
             let mut i = 0usize;
             let mut j = count;
             while i < j {
@@ -321,8 +381,28 @@ impl Bvh {
         nodes[node_idx].left_or_first = left_idx as u32;
         nodes[node_idx].tri_count = 0;
 
-        Self::subdivide(left_idx, start, left_count, prims, nodes);
-        Self::subdivide(left_idx + 1, mid, right_count, prims, nodes);
+        let (left, right) = prims.split_at_mut(left_count);
+        if CORE && left_count.min(right_count) > threshold {
+            let mut more = Vec::with_capacity(right_count * 2);
+            more.push(dummy);
+            rayon::join(
+                || Self::subdivide::<CORE>(left_idx, start, left, nodes, depth + 1, threshold),
+                || Self::subdivide::<CORE>(0, mid, right, &mut more, depth + 1, threshold),
+            );
+            // The right root's sibling slot is already reserved. Only interior
+            // pointers refer to the local arena. Leaf offsets are global.
+            let shift = (nodes.len() - 1) as u32;
+            for node in &mut more {
+                if node.tri_count == 0 {
+                    node.left_or_first += shift;
+                }
+            }
+            nodes[left_idx + 1] = more[0];
+            nodes.extend_from_slice(&more[1..]);
+        } else {
+            Self::subdivide::<CORE>(left_idx, start, left, nodes, depth + 1, threshold);
+            Self::subdivide::<CORE>(left_idx + 1, mid, right, nodes, depth + 1, threshold);
+        }
     }
 
     /// Build BVH, material palette, and object ID table from a `Scene` and `EvaluatedFrame`.
@@ -337,23 +417,7 @@ impl Bvh {
         if self.nodes.is_empty() {
             return None;
         }
-        let inv_dir = [
-            if dir[0].abs() > 1e-12 {
-                1.0 / dir[0]
-            } else {
-                1e12f32.copysign(dir[0])
-            },
-            if dir[1].abs() > 1e-12 {
-                1.0 / dir[1]
-            } else {
-                1e12f32.copysign(dir[1])
-            },
-            if dir[2].abs() > 1e-12 {
-                1.0 / dir[2]
-            } else {
-                1e12f32.copysign(dir[2])
-            },
-        ];
+        let inv_dir = ray_inverse(dir);
 
         if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
             return None;
@@ -430,23 +494,7 @@ impl Bvh {
         if self.nodes.is_empty() {
             return false;
         }
-        let inv_dir = [
-            if dir[0].abs() > 1e-12 {
-                1.0 / dir[0]
-            } else {
-                1e12f32.copysign(dir[0])
-            },
-            if dir[1].abs() > 1e-12 {
-                1.0 / dir[1]
-            } else {
-                1e12f32.copysign(dir[1])
-            },
-            if dir[2].abs() > 1e-12 {
-                1.0 / dir[2]
-            } else {
-                1e12f32.copysign(dir[2])
-            },
-        ];
+        let inv_dir = ray_inverse(dir);
 
         if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
             return false;
@@ -512,23 +560,7 @@ impl Bvh {
         if self.nodes.is_empty() {
             return [1.0, 1.0, 1.0];
         }
-        let inv_dir = [
-            if dir[0].abs() > 1e-12 {
-                1.0 / dir[0]
-            } else {
-                1e12f32.copysign(dir[0])
-            },
-            if dir[1].abs() > 1e-12 {
-                1.0 / dir[1]
-            } else {
-                1e12f32.copysign(dir[1])
-            },
-            if dir[2].abs() > 1e-12 {
-                1.0 / dir[2]
-            } else {
-                1e12f32.copysign(dir[2])
-            },
-        ];
+        let inv_dir = ray_inverse(dir);
 
         if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
             return [1.0, 1.0, 1.0];
@@ -671,6 +703,10 @@ pub(crate) fn intersect_tri(
 
 /// Flatten all visible meshes in `scene` transformed by `frame.object_world` (plus optional LBS skinning).
 pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    flatten_still(scene, frame, crate::renderer_core_enabled())
+}
+
+fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let mut materials = Vec::with_capacity(scene.materials.len() + 1);
     let mut mat_map: HashMap<&str, u32> = HashMap::with_capacity(scene.materials.len() + 1);
     materials.push(Material::default());
@@ -679,18 +715,76 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
         materials.push(mat.clone());
         mat_map.insert(name.as_str(), idx);
     }
+    // Objects with restricted ray visibility get their own copy of the material carrying the hidden ray types
+    // (`Material::ray_hidden`), so the renderers can tell, per triangle, which rays pass through it.
+    let mut hidden_map: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut material_of = |id: &str, material_id: &str, materials: &mut Vec<Material>| -> u32 {
+        let base = mat_map.get(material_id).copied().unwrap_or(0);
+        let hidden = !scene.visibility(id).bits() & neoblender_ir::RayVisibility::ALL;
+        if hidden == 0 {
+            return base;
+        }
+        *hidden_map.entry((base, hidden)).or_insert_with(|| {
+            let mut m = materials[base as usize].clone();
+            m.ray_hidden = hidden;
+            materials.push(m);
+            materials.len() as u32 - 1
+        })
+    };
 
     let mut total_tris = 0usize;
+    let mut max_tris = 0usize;
     for obj in scene.objects.values() {
         if obj.visible {
             if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
                 total_tris += mesh.indices.len();
+                max_tris = max_tris.max(mesh.indices.len());
             }
         }
     }
 
     let mut tris = Vec::with_capacity(total_tris);
     let mut obj_ids = Vec::with_capacity(scene.objects.len());
+
+    // Use the incremental renderer's object-local extractor on independent
+    // meshes. Preserve the BTreeMap order even when a worker removes degenerate
+    // faces: mesh-light and texture lookup tables depend on primitive indices.
+    // Bound temporary triangle vectors to ~18 MiB in addition to the final film
+    // geometry. Avoid a copy for scenes dominated by a single large mesh.
+    const BATCH: usize = 131_072;
+    if core && total_tris >= 8192 && max_tris <= BATCH && max_tris <= total_tris / 2 {
+        use rayon::prelude::*;
+        let mut batch = Vec::new();
+        let emit = |batch: &[(usize, &str, u32)], tris: &mut Vec<PackedTri>| {
+            let groups: Vec<_> = batch
+                .par_iter()
+                .map(|&(i, id, mat)| flatten_single_object(scene, frame, id, mat, i as u32, None))
+                .collect();
+            for part in groups {
+                tris.extend_from_slice(&part);
+            }
+        };
+        let mut count = 0;
+        for (id, obj) in &scene.objects {
+            if !obj.visible {
+                continue;
+            }
+            let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+                continue;
+            };
+            if count + mesh.indices.len() > BATCH || batch.len() >= 4096 {
+                emit(&batch, &mut tris);
+                batch.clear();
+                count = 0;
+            }
+            count += mesh.indices.len();
+            let mat = material_of(id, &obj.material_id, &mut materials);
+            batch.push((obj_ids.len(), id.as_str(), mat));
+            obj_ids.push(id.clone());
+        }
+        emit(&batch, &mut tris);
+        return (tris, materials, obj_ids);
+    }
 
     for (id, obj) in &scene.objects {
         if !obj.visible {
@@ -702,7 +796,7 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
         let obj_idx = obj_ids.len() as u32;
         obj_ids.push(id.clone());
 
-        let mat_idx = mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0);
+        let mat_idx = material_of(id, &obj.material_id, &mut materials);
         let world = frame
             .object_world
             .get(id)
@@ -1667,6 +1761,25 @@ impl IncrementalSceneTris {
         }
     }
 
+    /// Keep the resident snapshot on rigid holds. Refitting a different
+    /// slot to an identical pose can change which nearly tied triangle
+    /// is visited, even when the adjacent frame has no optical motion.
+    /// The camera, samples, temporal history and post still advance.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn resident_rigid_pose(&self, scene: &Scene, frame: &EvaluatedFrame) -> bool {
+        self.slots.iter().all(|slot| {
+            !slot.is_skinned
+                && scene.objects.get(&slot.id).is_some_and(|obj| {
+                    frame
+                        .object_world
+                        .get(&slot.id)
+                        .copied()
+                        .unwrap_or_else(|| obj.transform.to_mat4())
+                        == slot.last_world
+                })
+        })
+    }
+
     /// Adjacent output frames can live in different geometry slots. They
     /// share canonical topology, even when a dormant slot skipped a long run.
     #[cfg(target_os = "macos")]
@@ -1995,5 +2108,51 @@ mod source_normal_tests {
         mesh.normals[1] = [0.0; 3];
         let (tris, _, _) = flatten_scene_tris(&scene_with(mesh, 0.0), &frame);
         assert!((tris[0].n1[2] - 1.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod core_flatten_tests {
+    use super::*;
+
+    #[test]
+    fn core_flatten_order_normals_and_degenerate_faces() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script("a = sphere(0.4,segs=32,rings=24) | mat(\"gold\")", true)
+            .unwrap();
+        let scene = &mut session.scene;
+        let a = scene.objects["a"].clone();
+        let mesh = scene.meshes.get_mut(&a.mesh_id).unwrap();
+        mesh.indices.push([0; 3]);
+        mesh.indices.push([u32::MAX; 3]);
+        for i in 0..110 {
+            let mut copy = a.clone();
+            copy.id = format!("replica_{i}");
+            if i % 3 == 0 {
+                copy.transform.scale[0] = -1.;
+            }
+            if i % 11 == 0 {
+                copy.visible = false;
+            }
+            if i % 15 == 0 {
+                copy.mesh_id = "missing".into();
+            }
+            copy.transform.translation[0] = i as f64 * 0.25;
+            scene.objects.insert(copy.id.clone(), copy);
+        }
+        for authored in [false, true] {
+            scene.meshes.get_mut(&a.mesh_id).unwrap().source_normals = authored;
+            let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+            let (t, m, ids) = flatten_still(scene, &frame, false);
+            let (p, materials, objects) = flatten_still(scene, &frame, true);
+            assert!(t.len() > 131072);
+            assert_eq!(ids, objects);
+            assert_eq!(m.len(), materials.len());
+            assert_eq!(t.len(), p.len());
+            for (i, (x, y)) in t.iter().zip(&p).enumerate() {
+                assert_eq!(x, y, "triangle {i}");
+            }
+        }
     }
 }

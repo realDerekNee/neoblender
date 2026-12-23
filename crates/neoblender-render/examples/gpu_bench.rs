@@ -39,6 +39,13 @@ fn main() {
     let src = std::fs::read_to_string(path).unwrap();
     let mut session = neoblender_dsl::SceneSession::new();
     session.eval_script(&src, true).unwrap();
+    // The benchmark DSL carries geometry. Attach the original .blend
+    // integrator settings separately, including explicit zero limits.
+    if let Ok(raw) = std::env::var("NB_BENCH_CYCLES") {
+        let cycles: neoblender_ir::CyclesSettings = serde_json::from_str(&raw).expect("expected Cycles settings JSON");
+        session.scene.cycles = Some(cycles);
+        eprintln!("bench-cycles: {}", serde_json::to_string(&cycles).unwrap());
+    }
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1e3;
     let scene = &session.scene;
     neoblender_render::prepare_persistent();
@@ -63,14 +70,34 @@ fn main() {
                 let mut trace = Vec::new();
                 let mut den = Vec::new();
                 let mut first = 0.0;
+                let mut first_trace = 0.0;
+                let mut first_den = 0.0;
                 let mut img = None;
                 let mut stats = None;
+                #[cfg(feature = "bench-linear")]
+                let capture = std::env::var("NB_BENCH_LINEAR").as_deref() == Ok("1");
                 for i in 0..runs.max(1) {
+                    #[cfg(feature = "bench-linear")]
+                    if capture && i + 1 == runs.max(1) {
+                        neoblender_render::pathtracer::arm_linear_capture();
+                    }
                     let t = Instant::now();
-                    let (im, st) = neoblender_render::render_pathtrace_with_stats(scene, &ev, &opts);
+                    let (im, st) = if device == neoblender_render::RenderDevice::Gpu
+                        && (std::env::var("BENCH_REQUIRE_GPU").as_deref() == Ok("1")
+                            || (cfg!(target_os = "macos") && spp >= 1024 && neoblender_render::renderer_core_enabled()))
+                    {
+                        neoblender_render::render_pathtrace_gpu_only(scene, &ev, &opts).unwrap_or_else(|e| {
+                            eprintln!("GPU benchmark failed before CPU fallback ({e})");
+                            std::process::exit(1);
+                        })
+                    } else {
+                        neoblender_render::render_pathtrace_with_stats(scene, &ev, &opts)
+                    };
                     let ms = t.elapsed().as_secs_f64() * 1e3;
                     if i == 0 {
                         first = ms;
+                        first_trace = st.trace_ms;
+                        first_den = st.denoise_ms;
                     } else {
                         times.push(ms);
                         trace.push(st.trace_ms);
@@ -78,6 +105,17 @@ fn main() {
                     }
                     img = Some(im);
                     stats = Some(st);
+                }
+                #[cfg(feature = "bench-linear")]
+                if capture {
+                    let rgb = neoblender_render::pathtracer::take_linear_capture().expect("missing final linear frame");
+                    assert_eq!(rgb.len(), w as usize * h as usize);
+                    let bytes: Vec<u8> = rgb.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                    std::fs::write(out.join(format!("{stem}_{spp}spp.f32")), bytes).unwrap();
+                    eprintln!(
+                        "BENCH_HOT {}",
+                        serde_json::json!({"ms":times,"trace":trace,"denoise":den,"seed":seed,"cap":spp})
+                    );
                 }
                 let st = stats.unwrap();
                 let png = out.join(format!("{stem}_{spp}spp.png"));
@@ -87,6 +125,7 @@ fn main() {
                     serde_json::json!({
                         "mode": "still", "scene": stem, "w": w, "h": h, "spp": spp, "denoise": denoise,
                         "device": st.device, "denoiser": st.denoiser, "first_ms": first,
+                        "first_trace_ms": first_trace, "first_denoise_ms": first_den,
                         "warm_ms": median(times), "trace_ms": median(trace), "denoise_ms": median(den),
                         "eval_ms": eval_ms, "png": png.to_string_lossy(),
                     })

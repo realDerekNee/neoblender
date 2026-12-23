@@ -210,6 +210,23 @@ pub(crate) struct LoadedMap {
     pub(crate) image: Arc<Image>,
 }
 impl LoadedMap {
+    pub(crate) fn at_hit(&self, t: &PackedTri, u: f32, v: f32) -> [f32; 4] {
+        self.sample(uv(t, u, v, self.spec.uv_set))
+    }
+
+    /// First moment of a tangent-space normal chart before normalization.
+    /// For unresolved, isotropic bump only. Length encodes cancellation.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub(crate) fn normal_moment(&self) -> [f32; 3] {
+        let mut sum = [0f64; 3];
+        for p in self.image.rgba.chunks_exact(4) {
+            for i in 0..3 {
+                sum[i] += 2. * linear(p[i], self.spec.srgb) as f64 - 1.;
+            }
+        }
+        sum.map(|v| (v / (self.image.rgba.len() / 4).max(1) as f64) as f32)
+    }
+
     pub(crate) fn load(spec: &ImageMap) -> Option<Self> {
         match load_image(&spec.path) {
             Ok(image) => Some(Self {
@@ -319,7 +336,7 @@ fn norm(a: [f32; 3]) -> [f32; 3] {
     }
 }
 fn sample(map: &Option<LoadedMap>, t: &PackedTri, u: f32, v: f32) -> [f32; 4] {
-    map.as_ref().map_or([1.; 4], |m| m.sample(uv(t, u, v, m.spec.uv_set)))
+    map.as_ref().map_or([1.; 4], |m| m.at_hit(t, u, v))
 }
 fn tri_uvs(t: &PackedTri, set: u32) -> [[f32; 2]; 3] {
     if set == 1 {

@@ -1,5 +1,8 @@
 //! Experimental animation postprocess: identical temporal reprojection and
 //! exact AgX LUT, but evaluated in one Metal dispatch on a dedicated queue.
+pub(crate) mod shot;
+pub(crate) mod transport;
+
 use crate::metal_pt::{device_queue, AnimFrameGpu};
 use crate::{temporal::CameraFrame, ImageBuffer};
 use objc2::rc::Retained;
@@ -36,6 +39,7 @@ struct Params {
     flags: [u32; 4],
     gamut: [[f32; 4]; 3],
     logs: [f32; 4],
+    display: [f32; 4],
 }
 
 pub(crate) struct MetalPost {
@@ -48,6 +52,7 @@ pub(crate) struct MetalPost {
     lut: Buffer,
     gamut: [[f32; 4]; 3],
     logs: [f32; 4],
+    display: [f32; 4],
     current: [Buffer; 4],
     previous: [Buffer; 4],
     out: Buffer,
@@ -128,12 +133,32 @@ impl MetalPost {
             lut,
             gamut,
             logs,
+            display: [1., 0., 0., 0.],
             current: frames()?,
             previous: frames()?,
             out: mk(npx * 12)?,
             rgba: mk(npx * 4)?,
             prev_cam: None,
         })
+    }
+    /// Unsupported transforms fall back to the shared CPU display function.
+    /// Punchy is registered by the optional studio look module.
+    pub(crate) fn set_display(&mut self, view: crate::ViewTransform, exposure: f32) -> bool {
+        let Some(display) = Self::display_params(view, exposure) else {
+            return false;
+        };
+        self.display = display;
+        true
+    }
+
+    pub(crate) fn display_params(view: crate::ViewTransform, exposure: f32) -> Option<[f32; 4]> {
+        let mode = match view {
+            crate::ViewTransform::AgX => 0.,
+            crate::ViewTransform::Neutral => 1.,
+            v if Some(v) == crate::ViewTransform::from_str_loose("agx-punchy") => 2.,
+            _ => return None,
+        };
+        Some([exposure.exp2(), mode, 0., 0.])
     }
     pub(crate) fn render(&mut self, frame: &AnimFrameGpu, cam: CameraFrame) -> Result<ImageBuffer, String> {
         let npx = self.width as usize * self.height as usize;
@@ -148,14 +173,37 @@ impl MetalPost {
         copy(&self.current[1], &frame.albedo);
         copy(&self.current[2], &frame.normal);
         copy(&self.current[3], &frame.depth);
+        self.submit_frame(cam, true, 0.)
+    }
+
+    /// The bidirectional filter already resolved the HDR frame. Avoid a
+    /// second temporal blend, uploading guides or another history rotation.
+    pub(crate) fn display_only(
+        &mut self,
+        hdr: &[[f32; 3]],
+        cam: CameraFrame,
+        vignette: f32,
+    ) -> Result<ImageBuffer, String> {
+        if hdr.len() != self.width as usize * self.height as usize {
+            return Err("invalid display size".into());
+        }
+        copy(&self.current[0], hdr);
+        self.submit_frame(cam, false, vignette)
+    }
+
+    fn submit_frame(&mut self, cam: CameraFrame, temporal: bool, vignette: f32) -> Result<ImageBuffer, String> {
+        let npx = self.width as usize * self.height as usize;
         let prev = self.prev_cam.unwrap_or(cam);
+        let mut display = self.display;
+        display[2] = vignette;
         let p = Params {
             current: cam.into(),
             previous: prev.into(),
             size: [self.width, self.height, self.lut_size, self.prev_cam.is_some() as u32],
-            flags: [(prev == cam) as u32, 1, 0, 0],
+            flags: [(prev == cam) as u32, temporal as u32, 0, 0],
             gamut: self.gamut,
             logs: self.logs,
+            display,
         };
         let cb = self.queue.commandBuffer().ok_or("post command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("post encoder")?;
@@ -202,6 +250,9 @@ impl MetalPost {
                 npx * 4,
             )
         };
+        if !temporal {
+            return Ok(image);
+        }
         std::mem::swap(&mut self.out, &mut self.previous[0]);
         for i in 1..4 {
             std::mem::swap(&mut self.current[i], &mut self.previous[i]);
@@ -244,6 +295,7 @@ impl MetalPost {
             ],
             gamut: self.gamut,
             logs,
+            display: self.display,
         };
         if rgba_dst.length() < npx * if stage_dump { 12 } else { 4 } {
             return Err("undersized animation post buffer".into());
@@ -376,9 +428,19 @@ mod tests {
                 frame.normal.clone(),
                 frame.depth.clone(),
             );
+            let (view, exposure) = match t {
+                1 => (ViewTransform::Neutral, 0.7),
+                2 => (ViewTransform::AgX, -1.5),
+                3 => (
+                    ViewTransform::from_str_loose("agx-punchy").unwrap_or(ViewTransform::Neutral),
+                    -0.4,
+                ),
+                _ => (ViewTransform::AgX, 0.),
+            };
+            assert!(gpu.set_display(view, exposure));
             let result = gpu.render(&frame, cam).expect("Metal postprocess dispatch");
             for (i, pixel) in result.rgba.chunks_exact(4).enumerate() {
-                let reference = display_rgba8(expected[i], ViewTransform::AgX, 0.);
+                let reference = display_rgba8(expected[i], view, exposure);
                 for (a, b) in pixel.iter().zip(reference) {
                     assert!(a.abs_diff(b) <= 1, "frame {t}, pixel {i}: {pixel:?} vs {reference:?}");
                 }

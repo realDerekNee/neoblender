@@ -47,8 +47,75 @@ def retry(fn, what, tries=3):
             time.sleep(10)
 
 
+def metal_run(cmd, env=None):
+    """Report the actual fault first: retry() prints only the first line."""
+    def fault(text):
+        for line in text.splitlines():
+            if "nb: Metal retry " in line or "GPU benchmark failed before CPU fallback" in line:
+                return line.strip()
+        return None
+
+    try:
+        text = nv.sh(cmd, env)
+    except RuntimeError as exc:
+        reason = fault(str(exc))
+        if reason:
+            raise RuntimeError(reason) from exc
+        raise
+    reason = fault(text)
+    if reason:
+        raise RuntimeError(reason)
+    try:
+        rows = nv.jsonl(text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("malformed Metal benchmark result") from exc
+    if not rows:
+        raise RuntimeError("empty Metal benchmark result")
+    for row in rows:
+        if row.get("device") != "metal":
+            raise RuntimeError(f"expected Metal, got {row.get('device')} at {row.get('spp')} spp")
+    if len(cmd) >= 6 and cmd[1] == "still":
+        expected = [(int(cmd[3]), int(cmd[4]), int(n)) for n in str(cmd[5]).split(",")]
+        actual = [(r.get("w"), r.get("h"), r.get("spp")) for r in rows]
+        if actual != expected:
+            raise RuntimeError(f"wrong Metal sweep rows: {actual}, wanted {expected}")
+    return text
+
+
+def cycles_rows(cmd):
+    """A Blender run's CYCLESJSON rows; none (a script error, e.g. rejected chunks after a GPU reset) raises with
+    Blender's last lines, so `retry` runs it again (finished chunks are kept)."""
+    text = nv.sh(cmd)
+    rows = nv.jsonl(text, "CYCLESJSON ")
+    if not rows:
+        raise RuntimeError("no CYCLESJSON from Blender: " + "\n".join(text.splitlines()[-8:]))
+    return rows
+
+
+def metal_image(row, w, h):
+    return (row.get("device") == "metal" and row.get("w") == w and row.get("h") == h
+            and isinstance(row.get("png"), str) and Path(row["png"]).is_file())
+
+
+def raw_reference(row, w, h, spp):
+    return row.get("spp") == spp and row.get("denoise") is False and metal_image(row, w, h)
+
+
+def validate_cached_metal(scene, record):
+    """A report-only invocation must not re-admit stale CPU fallbacks."""
+    ref = record["ref"]
+    w, h = ref["w"], ref["h"]
+    if not raw_reference(record["nbref"], w, h, ref["spp"]):
+        raise RuntimeError(f"{scene}: need a matching raw Metal reference, rerun nbref")
+    for key, rows in record.items():
+        if key.startswith("nb_") and isinstance(rows, list):
+            for row in rows:
+                if not metal_image(row, w, h):
+                    raise RuntimeError(f"{scene}: invalid cached Metal image in {key} at {row.get('spp')} spp")
+
+
 def nb_env(env, den, adaptive="0"):
-    e = dict(env, NB_ADAPTIVE=adaptive)
+    e = dict(env, NB_ADAPTIVE=adaptive, BENCH_DEVICE="gpu", BENCH_REQUIRE_GPU="1")
     e.pop("HB_DENOISER", None)
     e.pop("NB_DENOISER", None)
     if den != "auto":
@@ -107,17 +174,18 @@ def main():
             png = out / "ref" / f"{s}_cycles_{a.ref_spp}spp.png"
             job = dict(out=str(png), w=W, h=H, spp=a.ref_spp, chunk=a.ref_chunk, device=a.cyc_device,
                        work=str(out / "ref_chunks" / s), pause_file=str(out / "PAUSE"))
-            r = retry(lambda: nv.jsonl(nv.sh([nv.BLENDER, "-b", out / "blend" / f"{s}.blend", "--python",
-                                              ROOT / "bench" / "cycles_ref_chunked.py", "--", json.dumps(job)]),
-                                       "CYCLESJSON "), f"ref {s}", tries=6)
+            r = retry(lambda: cycles_rows([nv.BLENDER, "-b", "--python-exit-code", "1", out / "blend" / f"{s}.blend",
+                                           "--python", ROOT / "bench" / "cycles_ref_chunked.py", "--",
+                                           json.dumps(job)]), f"ref {s}", tries=6)
             res.setdefault(s, {})["ref"] = r[0]
             print("ref", s, round(r[0]["first_ms"]), flush=True)
             save()
     if "nbref" in stages:
         for s in scenes:
-            if res.get(s, {}).get("nbref", {}).get("spp") == a.ref_spp and "redo" not in stages:
+            prior = res.get(s, {}).get("nbref", {})
+            if raw_reference(prior, W, H, a.ref_spp) and "redo" not in stages:
                 continue
-            txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
+            txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
                                       dict(nb_env(env, "auto"), DENOISE="0")), f"nbref {s}")
             res.setdefault(s, {})["nbref"] = nv.jsonl(txt)[0]
             print("nbref", s, round(res[s]["nbref"]["first_ms"]), flush=True)
@@ -127,7 +195,7 @@ def main():
             key = f"nb_{den}"
             (out / key).mkdir(exist_ok=True)
             for s in scenes:
-                txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key],
+                txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key],
                                           nb_env(env, den)), f"{key} {s}")
                 res.setdefault(s, {})[key] = nv.jsonl(txt)
                 print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
@@ -138,7 +206,7 @@ def main():
                 key = f"nb_{den}_a{thr}"
                 (out / key).mkdir(exist_ok=True)
                 for s in scenes:
-                    txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
+                    txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
                                               nb_env(env, den, thr)), f"{key} {s}")
                     res.setdefault(s, {})[key] = nv.jsonl(txt)
                     print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
@@ -184,6 +252,7 @@ def report(out, res, scenes, a):
         r = res.get(s, {})
         if "nbref" not in r or "ref" not in r:
             continue
+        validate_cached_metal(s, r)
         own_nb, own_cy = r["nbref"]["png"], r["ref"]["png"]
         nb_curves, cy_curves = {}, {}
         for k, v in r.items():
@@ -208,9 +277,12 @@ def report(out, res, scenes, a):
         for name, pts in sorted(cy_curves.items()):
             lines.append(f"| Cycles {name} | " + " · ".join(f"{sp}: {t:.0f} / {p:.2f}" for t, p, sp in pts) + " |")
         fixed = {q["spp"]: q for q in r.get(f"nb_{a.tier_config}", [])}
-        lines.append("\n| tier | target PSNR | NeoBlender ms (config, spp) | Cycles ms (config, spp) | speed-up | "
-                     "NB outlier px (fixed / chosen) |")
-        lines.append("|---|---:|---:|---:|---:|---:|")
+        lines.append("\nSpeed-ups below use only measured points that reach the target (no interpolation): ≤ / ≥ mark "
+                     "a bound where a side's cheapest measured point is already over the target or none reaches it. "
+                     "The log-time interpolated estimate is shown for reference.\n")
+        lines.append("| tier | target PSNR | NeoBlender ms (config, spp) | Cycles ms (config, spp) | speed-up (measured) | "
+                     "interpolated | NB outlier px (fixed / chosen) |")
+        lines.append("|---|---:|---:|---:|---:|---:|---:|")
         rows = []
         for tier in [int(x) for x in a.tiers.split(",")]:
             q = fixed.get(tier)
@@ -220,13 +292,20 @@ def report(out, res, scenes, a):
             tn, en, cn, sn = nv.time_for(target, nb_curves)
             tc, ec, cc, sc = nv.time_for(target, cy_curves)
             x = tc / tn if tn > 0 else 0
+            mtn, men, mcn, msn = nv.time_measured(target, nb_curves)
+            mtc, mec, mcc, msc = nv.time_measured(target, cy_curves)
+            mx = mtc / mtn if mtn > 0 else 0
+            mk = nv.mark_ratio(men, mec)
             chosen = next((qq for qq in r.get(f"nb_{cn}", []) if str(qq["spp"]) == sn.split("-")[-1]), q)
             o_fixed, o_chosen = nv.outliers(q["png"], own_nb), nv.outliers(chosen["png"], own_nb)
             rows.append(dict(tier=tier, target=round(target, 3), nb_ms=round(tn, 1), nb_cfg=cn, nb_spp=sn,
                              cyc_ms=round(tc, 1), cyc_cfg=cc, cyc_spp=sc, speedup=round(x, 2), cyc_exact=ec,
+                             measured=dict(nb_ms=round(mtn, 1), nb_cfg=mcn, nb_spp=msn, nb_status=men,
+                                           cyc_ms=round(mtc, 1), cyc_cfg=mcc, cyc_spp=msc, cyc_status=mec,
+                                           speedup=round(mx, 2), mark=mk.strip()),
                              outliers_fixed=o_fixed, outliers_chosen=o_chosen))
-            lines.append(f"| {tier} spp | {target:.2f} | {tn:.1f} ({cn}, {sn}) | {nv.mark_t(ec)}{tc:.0f} ({cc}, {sc}) | "
-                         f"{nv.mark_x(ec)}{x:.2f}× | {o_fixed} / {o_chosen} |")
+            lines.append(f"| {tier} spp | {target:.2f} | {mtn:.1f} ({mcn}, {msn}) | {mtc:.0f} ({mcc}, {msc}) | "
+                         f"{mk}{mx:.2f}× | {nv.mark_x(ec)}{x:.2f}× | {o_fixed} / {o_chosen} |")
         r["tiers"] = rows
         summary[s] = rows
         # Contact sheet: references + look difference; NB at the 16-spp tier vs Cycles same quality / same time.
@@ -253,11 +332,13 @@ def report(out, res, scenes, a):
                 nv.err_tile(cy_t["png"], own_cy, "Cycles (same time) error vs own ref", tw),
             ]
             nv.sheet(tiles, 3, out / "sheets" / f"{s}_compare.png")
-    lines.append("\n## Summary (speed-up at equal quality)\n")
+    lines.append("\n## Summary (speed-up at equal quality, measured points only; interpolated in brackets)\n")
     lines.append("| scene | " + " | ".join(f"{t} spp tier" for t in a.tiers.split(",")) + " |")
     lines.append("|---|" + "---:|" * len(a.tiers.split(",")) + "")
     for s, rows in summary.items():
-        lines.append(f"| {s} | " + " | ".join(f"{nv.mark_x(q['cyc_exact'])}{q['speedup']:.2f}×" for q in rows) + " |")
+        lines.append(f"| {s} | " + " | ".join(
+            f"{q['measured']['mark'] + ' ' if q['measured']['mark'] else ''}{q['measured']['speedup']:.2f}× "
+            f"({nv.mark_x(q['cyc_exact'])}{q['speedup']:.2f}×)" for q in rows) + " |")
     (out / "REPORT.md").write_text("\n".join(lines) + "\n")
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print("\n".join(lines[-(len(summary) + 3):]))

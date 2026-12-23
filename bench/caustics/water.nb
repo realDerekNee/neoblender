@@ -1,0 +1,9 @@
+# Original lathed tumbler, separate meniscus. The thin air clearance avoids coincident triangles.
+units("m")
+cup = revolve(profile=[(0,0.026),(0.46,0.026),(0.533,0.006),(0.572,0.006),(0.60,0.026),(0.607,0.069),(0.638,1.663),(0.636,1.676),(0.627,1.684),(0.615,1.684),(0.608,1.677),(0.606,1.663),(0.575,0.164),(0.571,0.14),(0.559,0.125),(0.51,0.119),(0,0.119)], segs=112) | material("clear_glass", alpha=1, base_color=#f3fcfa, roughness=0.012, transmission_weight=1, ior=1.51)
+water = revolve(profile=[(0,0.121),(0.51,0.121),(0.557,0.127),(0.569,0.141),(0.573,0.165),(0.594,1.211),(0.59,1.21),(0.579,1.198),(0.56,1.196),(0,1.196)], segs=112) | material("clear_glass", alpha=1, base_color=#f4fcff, roughness=0.007, transmission_weight=1, ior=1.333)
+table = plane(60,60) | move(0,0,0.0059) | material("matte_white", base_color=#d3c0a8, roughness=0.62, ior=1)
+env("solid", strength=0.12, color=#dce8ff)
+light_area("window", pos=(-3.4,2.2,3.55), target=(0,0,0.74), size=(0.90,0.76), energy=420, color=#ffe6c6)
+light_area("strip", pos=(1.8,0.9,1.8), target=(0,0,0.81), size=(0.26,2.1), energy=6, color=#cbe8ff)
+cam("hero", pos=(0.85,-5.19,3.56), target=(0.39,-0.1,0.70), lens=43)
