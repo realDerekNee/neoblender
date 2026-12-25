@@ -23,6 +23,19 @@ pub(crate) fn load_or_build<T>(
     if let Some(value) = cell.get() {
         return value;
     }
+    initialize(cell, load, build, save)
+}
+
+// The slow path can inline disk I/O and parallel integration, including
+// their stack frames. Keep that work out of every bounce after publication.
+#[cold]
+#[inline(never)]
+fn initialize<T>(
+    cell: &OnceLock<T>,
+    load: impl FnOnce() -> Option<T>,
+    build: impl FnOnce() -> T,
+    save: impl FnOnce(&T),
+) -> &T {
     if let Some(value) = load() {
         let _ = cell.set(value);
     } else if cell.set(build()).is_ok() {

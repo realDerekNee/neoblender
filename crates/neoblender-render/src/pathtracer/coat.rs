@@ -76,6 +76,7 @@ fn blocked_row(i: usize) -> [[f32; RES]; RES] {
 
 /// Packed as L[coat][roughness][sqrt(mu)][ior] then mean L[coat][roughness][ior].
 /// Independent of the product cache. Metal consumes the same float buffer.
+#[inline]
 pub(crate) fn data() -> &'static [f32] {
     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
     crate::lazy_table::cached_floats(&DATA, "coat", (RES + 1) * SLICE, || {

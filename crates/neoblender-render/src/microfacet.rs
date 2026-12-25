@@ -354,6 +354,7 @@ fn save_cached_tables(t: &Tables) {
     crate::lazy_table::save_floats(&crate::lazy_table::cache_path("base"), &data);
 }
 
+#[inline]
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     crate::lazy_table::load_or_build(&T, load_cached_tables, build_tables, save_cached_tables)
@@ -438,6 +439,7 @@ pub(crate) fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl
 /// Stored separately from the product LUT so that product kernels and the existing
 /// cache have exactly their previous layout. Packed as the two 3-D tables followed
 /// by their two cosine-weighted means, in the same order as glass_e.
+#[inline]
 pub(crate) fn reflection_tables() -> &'static [f32] {
     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
     crate::lazy_table::cached_floats(&DATA, "reflection", 2 * RES * RES * (RES + 1), || {

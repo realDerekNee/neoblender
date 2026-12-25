@@ -80,6 +80,7 @@ fn solve(r: usize) -> Matrix {
     result
 }
 
+#[inline]
 pub(crate) fn data() -> &'static [f32] {
     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
     crate::lazy_table::cached_floats(&DATA, "conductor", RES * RES * RES, || {

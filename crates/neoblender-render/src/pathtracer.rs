@@ -2071,8 +2071,6 @@ fn build_closure_for_ray(
     // Dielectric specular (specular IOR level 0.5, white tint)
     if caustics & 1 != 0 && (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
         let f0 = f0_from_ior(ior);
-        let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
-        let albedo = lerp(f0, 1.0, s);
         let em = if reciprocal {
             [1.; 3]
         } else {
@@ -2084,7 +2082,8 @@ fn build_closure_for_ray(
         let layer = if reciprocal {
             layer_reflection(alpha0, mu, ior)
         } else {
-            albedo * em[0] * t.e(alpha0, mu).0
+            let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
+            lerp(f0, 1.0, s) * em[0] * t.e(alpha0, mu).0
         };
         // Specular sampling uses the unoccluded proposal. Its albedo
         // and the remaining diffuse budget use the escaping fraction.
@@ -2290,8 +2289,9 @@ pub(crate) fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     if alpha == 0. {
         return fresnel_dielectric(mu, eta).0;
     }
-    let (e, ea) = tables().e(alpha, mu);
-    let s = tables().s_ior(alpha, mu, eta.max(1. / eta));
+    let t = tables();
+    let (e, ea) = t.e(alpha, mu);
+    let s = t.s_ior(alpha, mu, eta.max(1. / eta));
     let single = lerp(f0_from_ior(eta), 1., s);
     let multi = multi_tint(fresnel_dielectric_fss(eta), ea);
     lerp(multi, single, e).clamp(0., 1.)
