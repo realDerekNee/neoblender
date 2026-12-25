@@ -7,6 +7,7 @@
 pub mod glb;
 pub mod gltf_import;
 pub mod obj_stl;
+mod text_mesh;
 pub mod threemf;
 pub mod usda;
 

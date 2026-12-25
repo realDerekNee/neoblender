@@ -464,6 +464,7 @@ dependencies = [
  "base64 0.22.1",
  "crc32fast",
  "flate2",
+ "itoa",
  "neoblender-image",
  "neoblender-ir",
  "serde",
