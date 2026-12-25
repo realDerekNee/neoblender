@@ -2564,6 +2564,11 @@ fn enqueue_ideal_guides(
             .ok()
             .filter(|n| [1, 2, 4, 8, 16, 32].contains(n))
             .unwrap_or(1),
+        // A temporal frame can have multiple tiles and multiple frames in
+        // flight. Avoid sharing a compact work list and an indirect dispatch
+        // count across these submissions. The direct pass uses the same
+        // per-pixel samples and only traces guides for eligible first hits.
+        None if anim_temporal => 0,
         None => params.sample_count.min(4).next_power_of_two().min(4),
     };
     let compact = lanes != 0;
