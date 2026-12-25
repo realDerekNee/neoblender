@@ -134,6 +134,12 @@ with more `step()` calls or use `advance()` to finish that pass in one
 call. `advance(3)` advances three checkpoints, including the pending one.
 Denoising and encoding still run synchronously at a checkpoint.
 
+Width, height and sample counts must be positive 32-bit integers. Frame
+and exposure must be finite numbers. The wrapper rejects unsupported
+image sizes before rendering. Memory for scene assets, the film and
+post-processing must still fit in the WebAssembly instance. Invalid
+numeric CLI arguments with `--json` report `error.code = "ARGUMENT"`.
+
 ### Viewers with their own meshes
 
 After `await init()`, `createTracer()` returns a lower-level renderer for

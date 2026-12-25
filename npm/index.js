@@ -97,6 +97,19 @@ function uint(value, name, min = 0) {
   return value;
 }
 
+function frameNumber(frame) {
+  if (frame !== undefined && !Number.isFinite(frame)) throw new RangeError('frame must be finite');
+}
+
+// Reject wrapped JS inputs and films that cannot fit in WASM32 before
+// starting work. Scene assets, post effects and allocator overhead can
+// impose tighter limits than these minima.
+function rasterSize(width, height, bytesPerPixel) {
+  uint(width, 'width', 1);
+  uint(height, 'height', 1);
+  if (width * height * bytesPerPixel > 0xFFFFFFFF) throw new RangeError('image dimensions exceed WASM32 memory');
+}
+
 function previewFilter(denoise) {
   if (denoise === true) return 'atrous';
   if (denoise === false) return 'off';
@@ -198,7 +211,9 @@ export class Scene {
   /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `neoblender eval --lint -W width -H height`
    * prints. Framing is judged for a `width` x `height` picture. */
   lint({ width = 800, height = 600 } = {}) {
-    const l = JSON.parse(call(() => this._s.lintJson(width >>> 0, height >>> 0)));
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
+    const l = JSON.parse(call(() => this._s.lintJson(width, height)));
     return { clean: l.clean, text: l.text, cliText: l.cli_text, report: l.report };
   }
 
@@ -209,17 +224,23 @@ export class Scene {
 
   /** Studio preview PNG. `view`: quad (default) | iso | cam | front | right | left | back | top. */
   renderStudio({ width = 800, height = 600, view = 'quad', frame } = {}) {
-    return call(() => this._s.renderStudio(width >>> 0, height >>> 0, String(view), frame ?? undefined));
+    frameNumber(frame);
+    rasterSize(width, height, 8);
+    return call(() => this._s.renderStudio(width, height, String(view), frame));
   }
 
   /** 3x3 animation filmstrip PNG (cells of width/3 x height/3, at least 200x150). */
   renderFilmstrip({ width = 800, height = 600 } = {}) {
-    return call(() => this._s.renderFilmstrip(width >>> 0, height >>> 0));
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
+    rasterSize(3 * Math.max(Math.floor(width / 3), 200), 3 * Math.max(Math.floor(height / 3), 150), 8);
+    return call(() => this._s.renderFilmstrip(width, height));
   }
 
   /** Dimensioned 4-view technical drawing (SVG text). */
   blueprintSvg({ frame } = {}) {
-    return call(() => this._s.blueprintSvg(frame ?? undefined));
+    frameNumber(frame);
+    return call(() => this._s.blueprintSvg(frame));
   }
 
   /**
@@ -230,9 +251,16 @@ export class Scene {
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
     }
+    rasterSize(width, height, denoise ? 60 : 24);
+    frameNumber(frame);
+    uint(samples, 'samples', 1);
+    if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for renderPathtrace');
+    if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
+      throw new RangeError('exposure must be finite in f32');
+    }
     const t0 = performance.now();
     const png = call(() =>
-      this._s.renderPathtrace(width >>> 0, height >>> 0, samples >>> 0, frame ?? undefined, !!denoise, String(look), +exposure),
+      this._s.renderPathtrace(width, height, samples, frame, denoise, String(look), exposure),
     );
     const st = JSON.parse(wasm.lastPathtraceStats());
     return { png, stats: { total_ms: performance.now() - t0, denoiser: st.denoiser } };
@@ -244,11 +272,10 @@ export class Scene {
     if (typeof this._s.createPreview !== 'function') {
       throw new NeoBlenderError('This build does not include path tracing.', 'eval');
     }
-    uint(width, 'width', 1);
-    uint(height, 'height', 1);
+    rasterSize(width, height, denoise ? 96 : 24);
     uint(maxBounces, 'maxBounces');
     uint(seed, 'seed');
-    if (frame !== undefined && !Number.isFinite(frame)) throw new RangeError('frame must be finite');
+    frameNumber(frame);
     const mode = previewFilter(denoise);
     const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')));
     try {

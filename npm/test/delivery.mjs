@@ -18,6 +18,16 @@ try {
   const accepted = scene.glb();
   assert.throws(() => scene.eval(gap, edit), /2\.00 mm apart/);
   assert.throws(() => scene.eval('x = cube(1)', { requireExpect: true }), /no expect/);
+  for (const invalid of [0, -1, 1.5, Infinity, NaN, 2 ** 32]) {
+    assert.throws(() => scene.renderStudio({ width: invalid }), RangeError);
+    assert.throws(() => scene.renderFilmstrip({ height: invalid }), RangeError);
+    assert.throws(() => scene.renderPathtrace({ samples: invalid }), RangeError);
+  }
+  assert.throws(() => scene.renderStudio({ frame: NaN }), RangeError);
+  assert.throws(() => scene.renderFilmstrip({ width: 1, height: 0xFFFFFFFF }), RangeError);
+  assert.throws(() => scene.renderPathtrace({ exposure: 1e120 }), RangeError);
+  assert.throws(() => scene.renderPathtrace({ width: 65536, height: 65536 }), RangeError);
+  assert.throws(() => scene.renderPathtrace({ denoise: 'false' }), TypeError);
   assert.deepEqual(scene.glb(), accepted);
 } finally {
   scene.free();
@@ -38,6 +48,14 @@ try {
     const r = run(input);
     assert.equal(r.status, 1, r.stderr);
     assert.equal(JSON.parse(r.stdout).error.code, 'EXPECT');
+    assert.equal(readFileSync(out, 'utf8'), 'kept');
+  }
+  for (const args of [['-W', '9px'], ['-H', '-1'], ['-s', '1.2'], ['--frame', 'NaN'], ['--exposure', '1e80'],
+    ['--render', join(dir, 'large.png'), '-W', '65536', '-H', '65536']]) {
+    const r = spawnSync(process.execPath, [cli, 'eval', '-', '--out', out, '--json', ...args],
+      { input: plate, encoding: 'utf8' });
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(JSON.parse(r.stdout).error.code, 'ARGUMENT');
     assert.equal(readFileSync(out, 'utf8'), 'kept');
   }
   const ok = run(plate);
