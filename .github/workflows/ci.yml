@@ -45,8 +45,9 @@ jobs:
           toolchain: stable
       - name: Build and test Metal renderer
         run: |
-          cargo test --release -p neoblender-render tests::gpu_matches_cpu
-          cargo test --release -p neoblender-render metal_nn::tests
+          # Successful tests can still skip their device assertions on a VM.
+          cargo test --release -p neoblender-render tests::gpu_matches_cpu -- --show-output
+          cargo test --release -p neoblender-render metal_nn::tests -- --show-output
 
   test-linux:
     name: Core tests & CLI (Linux x86_64)
@@ -63,6 +64,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run unit and integration tests (core crates)
         run: cargo test --release --workspace --exclude neoblender-bridge
+      - name: Verify material energy and glass transport in a fresh process
+        env:
+          NB_PHYSICS_REFERENCE: "1"
+        run: cargo test --release --workspace --exclude neoblender-bridge --lib pathtracer::physics_reference_tests -- --ignored --test-threads=1
       - name: Build release CLI binary
         run: cargo build --release -p neoblender-cli --bin neoblender
       - name: Verify incremental placement, protected outputs and GLB animation

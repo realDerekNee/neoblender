@@ -361,7 +361,12 @@ mod tests {
     #[test]
     fn gpu_matches_cpu_animation_postprocess() {
         // Exact LUT is optional on machines without Blender installed.
-        if !crate::tonemap::agx_is_exact() || device_queue().is_err() {
+        if !crate::tonemap::agx_is_exact() {
+            eprintln!("Skipping Metal postprocess comparison without the exact AgX LUT");
+            return;
+        }
+        if let Err(reason) = device_queue() {
+            eprintln!("Skipping Metal postprocess comparison without a device queue ({reason})");
             return;
         }
         let (w, h) = (32, 24);

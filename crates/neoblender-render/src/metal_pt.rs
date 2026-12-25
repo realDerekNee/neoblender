@@ -2965,7 +2965,13 @@ pub(crate) fn queue_ptr() -> Option<*mut c_void> {
 
 /// Name of the Metal device if the GPU backend is usable on this machine.
 pub fn device_name() -> Option<String> {
-    gpu().ok().map(|g| g.name.clone())
+    let device = gpu();
+    #[cfg(test)]
+    match &device {
+        Ok(g) => eprintln!("Metal ray tracing available on {}", g.name),
+        Err(reason) => eprintln!("Metal ray tracing unavailable, skipping device checks ({reason})"),
+    }
+    device.ok().map(|g| g.name.clone())
 }
 
 // Opt-in product preset. No sampler or denoiser changes. Compilation and
