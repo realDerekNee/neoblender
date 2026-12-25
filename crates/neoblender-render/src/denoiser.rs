@@ -11,12 +11,46 @@ pub struct DenoiseBuffers {
     pub depth: Vec<f32>,
 }
 
+// LightMix holds its guide planes for the next edit. Borrow them through
+// the complete filter pipeline without making two full-frame copies.
+pub(crate) struct Planes<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub color: &'a [[f32; 3]],
+    pub albedo: &'a [[f32; 3]],
+    pub normal: &'a [[f32; 3]],
+    pub depth: &'a [f32],
+}
+
+impl DenoiseBuffers {
+    fn planes(&self) -> Planes<'_> {
+        Planes {
+            width: self.width,
+            height: self.height,
+            color: &self.color,
+            albedo: &self.albedo,
+            normal: &self.normal,
+            depth: &self.depth,
+        }
+    }
+}
+
+impl Planes<'_> {
+    pub(crate) fn atrous(&self, passes: usize) -> Vec<[f32; 3]> {
+        denoise(self, passes, None)
+    }
+
+    pub(crate) fn guided(&self, samples: u32) -> Vec<[f32; 3]> {
+        denoise(self, 3, Some(samples.max(1)))
+    }
+}
+
 /// Multi-pass Edge-Aware A-Trous Wavelet / Joint Bilateral Denoiser (step sizes 1, 2, 4, 8...).
 ///
 /// Preserves sharp silhouette boundaries, normal creases, and albedo texture edges while
 /// aggressively smoothing Monte Carlo illumination noise across smooth surfaces.
 pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> {
-    denoise(buffers, passes, None)
+    buffers.planes().atrous(passes)
 }
 
 /// Sample-aware A-Trous preview for averaged CPU or worker films.
@@ -25,15 +59,15 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
 /// guide selects the ordinary three-pass filter. Supply the number of
 /// samples per pixel, not the number of passes through the renderer.
 pub fn denoise_guided(buffers: &DenoiseBuffers, samples: u32) -> Vec<[f32; 3]> {
-    denoise(buffers, 3, Some(samples.max(1)))
+    buffers.planes().guided(samples)
 }
 
-fn denoise(buffers: &DenoiseBuffers, passes: usize, guided_spp: Option<u32>) -> Vec<[f32; 3]> {
+fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<[f32; 3]> {
     let w = buffers.width as usize;
     let h = buffers.height as usize;
     let total = buffers.color.len();
     if total == 0 || w.checked_mul(h) != Some(total) {
-        return buffers.color.clone();
+        return buffers.color.to_vec();
     }
     let num_passes = passes.clamp(1, 5);
 
@@ -43,7 +77,7 @@ fn denoise(buffers: &DenoiseBuffers, passes: usize, guided_spp: Option<u32>) -> 
     let has_normal = buffers.normal.len() == total;
     let has_depth = buffers.depth.len() == total;
     let guided = guided_spp.filter(|_| has_normal && has_albedo);
-    let mut ping = sanitize_and_despike(&buffers.color, w, h);
+    let mut ping = sanitize_and_despike(buffers.color, w, h);
     // Background classification is unchanged across passes. Cache it
     // once instead of evaluating every normal for every 5x5 neighborhood.
     let geometry: Vec<bool> = if has_normal {
@@ -64,7 +98,7 @@ fn denoise(buffers: &DenoiseBuffers, passes: usize, guided_spp: Option<u32>) -> 
     };
     if has_albedo {
         ping.par_iter_mut()
-            .zip(&buffers.albedo)
+            .zip(buffers.albedo)
             .enumerate()
             .for_each(|(i, (c, a))| {
                 if !has_normal || geometry[i] {
@@ -146,7 +180,7 @@ fn normal_weight<const GUIDED: bool>(a: [f32; 3], b: [f32; 3], pass: usize) -> f
 }
 
 fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDED: bool>(
-    buffers: &DenoiseBuffers,
+    buffers: &Planes<'_>,
     mut ping: Vec<[f32; 3]>,
     geometry: &[bool],
     num_passes: usize,
