@@ -67,6 +67,16 @@ static REGISTERED: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new(
 /// Register an in-memory texture under `path` (replacing an earlier one). `rgba` must hold
 /// `width * height * 4` bytes; returns an error otherwise.
 pub fn register_image(path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
+    let image = rgba_image(path, width, height, rgba)?;
+    REGISTERED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "texture registry lock")?
+        .insert(path.to_owned(), image);
+    Ok(())
+}
+
+fn rgba_image(path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<Arc<Image>, String> {
     if width == 0 || height == 0 || width as u64 * height as u64 > MAX_TEXELS {
         return Err(format!("{path}: invalid texture size {width}x{height}"));
     }
@@ -77,13 +87,7 @@ pub fn register_image(path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Res
             rgba.len()
         ));
     }
-    let image = Arc::new(Image { width, height, rgba });
-    REGISTERED
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .map_err(|_| "texture registry lock")?
-        .insert(path.to_owned(), image);
-    Ok(())
+    Ok(Arc::new(Image { width, height, rgba }))
 }
 
 /// Drop every registered in-memory texture.
@@ -101,6 +105,9 @@ fn load_image(path: &str) -> Result<Arc<Image>, String> {
         .and_then(|m| m.lock().ok().and_then(|m| m.get(path).cloned()))
     {
         return Ok(image);
+    }
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        return Err(format!("no registered pixels for {path}"));
     }
     let enabled = neoblender_ir::envvar::var("TEXTURE_CACHE").as_deref() != Ok("0");
     load_file(path, enabled.then_some(&IMAGES))
@@ -131,12 +138,18 @@ fn load_file(path: &str, cache: Option<&Mutex<FileCache>>) -> Result<Arc<Image>,
 
 /// Share one snapshot per path while preparing a scene, including missing
 /// maps. Several materials and the camera can use different samplers on it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TextureLoader {
     images: HashMap<String, Option<Arc<Image>>>,
 }
 
 impl TextureLoader {
+    pub(crate) fn add_image(&mut self, path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
+        let image = rgba_image(path, width, height, rgba)?;
+        self.images.insert(path.to_owned(), Some(image));
+        Ok(())
+    }
+
     pub(crate) fn load(&mut self, spec: &ImageMap) -> Option<LoadedMap> {
         let image = self.images.entry(spec.path.clone()).or_insert_with(|| {
             load_image(&spec.path)

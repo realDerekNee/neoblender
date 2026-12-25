@@ -78,6 +78,26 @@ export class NeoBlenderError extends Error {
   kind: 'eval' | 'panic';
 }
 
+/** A progressive CPU view with its own image and environment names.
+ * Call prepare after edits, restart the running sums and free the view when done.
+ */
+export interface Tracer {
+  addImage(path: string, width: number, height: number, rgba: Uint8Array | number[]): void;
+  addHdr(path: string, width: number, height: number, rgb: Float32Array | number[]): void;
+  addMesh(id: string, positions: Float32Array | number[], normals: Float32Array | number[],
+    uvs: Float32Array | number[], uv1: Float32Array | number[], indices: Uint32Array | number[],
+    material: string): void;
+  setWorld(json: string): void;
+  /** Returns the number of triangles in the prepared view. */
+  prepare(maxBounces: number): number;
+  /** Nine float sums per pixel in rows [y0, y1). Radiance, albedo and normal each use three. */
+  render(camera: Float32Array | number[], width: number, height: number, y0: number, y1: number,
+    spp: number, seed: number, sampleBase: number): Float32Array;
+  free(): void;
+}
+/** Requires init() and the pathtrace feature. */
+export function createTracer(): Tracer;
+
 export class Scene {
   constructor();
   eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean }): EvalInfo;

@@ -142,7 +142,12 @@ impl EnvMap {
         Self::from_preset(env, w, h)
     }
 
-    fn rotation(degrees: f32) -> f32 {
+    pub(crate) fn from_registered(path: &str, w: usize, h: usize, rgb: Vec<[f32; 3]>) -> Result<Self, String> {
+        check_registered(path, w, h, &rgb)?;
+        Ok(Self::finish(w, h, rgb, 1., None))
+    }
+
+    pub(crate) fn rotation(degrees: f32) -> f32 {
         if degrees.is_finite() {
             (degrees % 360.0) / 360.0
         } else {
@@ -622,14 +627,22 @@ static REGISTERED_HDR: std::sync::OnceLock<HdrRegistry> = std::sync::OnceLock::n
 /// under `path`, so an `Environment::hdri_path` equal to `path` reads it instead of a file. For
 /// WebAssembly viewers, which decode their HDRI themselves.
 pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result<(), String> {
-    if w == 0 || h == 0 || w.checked_mul(h) != Some(px.len()) {
-        return Err(format!("{path}: expected {}x{} pixels, got {}", w, h, px.len()));
-    }
+    check_registered(path, w, h, &px)?;
     REGISTERED_HDR
         .get_or_init(Default::default)
         .lock()
         .map_err(|_| "hdr registry lock")?
         .insert(path.to_owned(), std::sync::Arc::new((w, h, px)));
+    Ok(())
+}
+
+fn check_registered(path: &str, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(), String> {
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(px.len()) {
+        return Err(format!("{path}: expected {w}x{h} pixels, got {}", px.len()));
+    }
+    if !px.as_flattened().iter().all(|v| v.is_finite()) {
+        return Err(format!("{path}: non-finite HDR pixel"));
+    }
     Ok(())
 }
 

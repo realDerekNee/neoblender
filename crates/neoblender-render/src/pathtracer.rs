@@ -5429,6 +5429,76 @@ pub struct ProgressiveCamera {
 /// Above this many triangles [`Progressive`] skips coincident-contact pairing (see `contact_pair`).
 pub const PROGRESSIVE_CONTACT_LIMIT: usize = 150_000;
 
+/// A viewer's own registered images. Two views may use the same names
+/// without sharing mutable state. Dropping the view releases its assets.
+#[derive(Default)]
+pub struct ProgressiveAssets {
+    textures: TextureLoader,
+    worlds: std::collections::HashMap<String, Arc<EnvMap>>,
+}
+
+impl ProgressiveAssets {
+    /// Register a top-to-bottom RGBA8 texture in this view.
+    pub fn add_image(&mut self, path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
+        self.textures.add_image(path, width, height, rgba)
+    }
+
+    /// Register an equirectangular world. Its sampling table depends on
+    /// the source pixels alone and can outlive lighting edits.
+    pub fn add_hdr(&mut self, path: &str, width: usize, height: usize, rgb: Vec<[f32; 3]>) -> Result<(), String> {
+        let map = EnvMap::from_registered(path, width, height, rgb)?;
+        self.worlds.insert(path.to_owned(), Arc::new(map));
+        Ok(())
+    }
+
+    fn world(&mut self, env: &neoblender_ir::Environment) -> Arc<EnvMap> {
+        let Some(map) = env.hdri_path.as_ref().and_then(|p| self.worlds.get_mut(p)) else {
+            return cached_env_map(env);
+        };
+        let strength = env.strength.max(0.);
+        let rotation = EnvMap::rotation(env.hdri_rotation_deg);
+        if map.strength.to_bits() != strength.to_bits() || map.rotation_turns.to_bits() != rotation.to_bits() {
+            let current = Arc::make_mut(map);
+            current.strength = strength;
+            current.rotation_turns = rotation;
+        }
+        map.clone()
+    }
+}
+
+/// Geometry, material assignments and traversal data of a progressive
+/// view. The underlying meshes and object transforms remain fixed while
+/// the viewer changes lamps, world settings, images and bounce depth.
+pub struct ProgressiveGeometry {
+    tree: crate::bvh::CpuBvh,
+    wide: OnceLock<Arc<Bvh4>>,
+    contacts: OnceLock<Arc<crate::contact_pair::ContactPairs>>,
+    materials: Vec<Material>,
+    obj_inv: Vec<[[f32; 4]; 3]>,
+    obj_tex: Vec<[f32; 6]>,
+}
+
+impl ProgressiveGeometry {
+    /// Snapshot all geometry and material specifications for this frame.
+    pub fn new(scene: &Scene, frame: &EvaluatedFrame) -> Self {
+        let (tree, materials, ids) = Bvh::from_scene(scene, frame);
+        Self {
+            tree: tree.into(),
+            wide: OnceLock::new(),
+            contacts: OnceLock::new(),
+            materials,
+            obj_inv: object_inverses(scene, frame, &ids),
+            obj_tex: object_texspaces(scene, &ids),
+        }
+    }
+
+    /// Apply the lighting and render settings of `scene` to this snapshot.
+    /// Create a new snapshot for mesh, transform or material definition edits.
+    pub fn prepare(self, scene: &Scene, max_bounces: u32, assets: &mut ProgressiveAssets) -> Progressive {
+        Progressive::from_geometry(self, scene, max_bounces, assets)
+    }
+}
+
 pub struct Progressive {
     ctx: Ctx<'static>,
     tris: usize,
@@ -5451,26 +5521,54 @@ impl Progressive {
     }
 
     pub fn new(scene: &Scene, frame: &EvaluatedFrame, max_bounces: u32) -> Self {
-        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        ProgressiveGeometry::new(scene, frame).prepare(scene, max_bounces, &mut ProgressiveAssets::default())
+    }
+
+    /// Release the current images and lighting while retaining geometry
+    /// for the next preparation. The contact table depends on the stored
+    /// material definitions, not texture pixels or lights.
+    pub fn into_geometry(self) -> ProgressiveGeometry {
+        let ctx = self.ctx;
+        ProgressiveGeometry {
+            tree: ctx.cpu_bvh.into_inner().expect("progressive CPU tree"),
+            wide: ctx.bvh4,
+            contacts: ctx.contacts,
+            materials: ctx.mats.into_iter().map(|mi| mi.m).collect(),
+            obj_inv: ctx.obj_inv,
+            obj_tex: ctx.obj_tex,
+        }
+    }
+
+    fn from_geometry(
+        geometry: ProgressiveGeometry,
+        scene: &Scene,
+        max_bounces: u32,
+        assets: &mut ProgressiveAssets,
+    ) -> Self {
+        let ProgressiveGeometry {
+            tree,
+            wide,
+            contacts,
+            materials,
+            obj_inv,
+            obj_tex,
+        } = geometry;
+        let bvh = tree.tree();
         let radius = bvh
             .nodes
             .first()
             .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
-        let mut textures = TextureLoader::default();
+        let mut textures = assets.textures.clone();
         let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
-        let obj_inv = object_inverses(scene, frame, &obj_ids);
-        let obj_tex = object_texspaces(scene, &obj_ids);
-        let env = cached_env_map(&scene.environment);
+        let env = assets.world(&scene.environment);
         let lights = build_lights(scene, &bvh.tris, radius, &mats, &env);
         let _ = tables();
         let tris = bvh.tris.len();
-        let cpu_bvh = OnceLock::new();
-        let _ = cpu_bvh.set(bvh.into());
         let ctx = Ctx {
             tris: Vec::new(),
-            cpu_bvh,
-            bvh4: OnceLock::new(),
-            contacts: OnceLock::new(),
+            cpu_bvh: OnceLock::from(tree),
+            bvh4: wide,
+            contacts,
             mats,
             obj_inv,
             obj_tex,
@@ -5522,7 +5620,7 @@ impl Progressive {
         // Build the 4-wide BVH and the contact pairs now, so the first pass is not the slow one. Exact
         // coincident-contact resolution costs seconds per worker on large scenes in WebAssembly (OGIVE,
         // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
-        if tris > PROGRESSIVE_CONTACT_LIMIT {
+        if tris > PROGRESSIVE_CONTACT_LIMIT && ctx.contacts.get().is_none() {
             let _ = ctx.bvh4();
             let _ = ctx
                 .contacts

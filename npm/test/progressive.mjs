@@ -1,0 +1,112 @@
+// Run against the built package. Exercise two live views in one WebAssembly instance.
+import assert from 'node:assert/strict';
+import { createTracer, evaluate, features, init } from '../index.js';
+
+await init();
+await assert.rejects(evaluate('x = load("asset.glb")'), /local file.*addMesh/);
+await assert.rejects(evaluate('env(hdri="studio.hdr")'), /local file.*addHdr/);
+await assert.rejects(evaluate('x = box(1,1,1) | material("paper", image="label.svg")'), /local file.*addImage/);
+if (!features().includes('pathtrace')) {
+  assert.throws(createTracer, /does not include path tracing/);
+  console.log('Path tracing disabled in this build');
+  process.exit(0);
+}
+
+const sky = 'mem:world';
+const image = 'mem:label';
+const camera = [0, 0, 3, 0, 0, -1, 1, 0, 0, 0, 1, 0, 0.38, 0.29, 0, 1];
+const render = (t, lo = 0, hi = 6) => t.render(camera, 8, 6, lo, hi, 2, 42, 0);
+const world = (strength = 1) => JSON.stringify({
+  environment: { preset: 'solid', strength, hdri_path: sky, bg_color: [0, 0, 0] },
+});
+const material = JSON.stringify({
+  name: 'paper', base_color: [1, 1, 1], metallic: 0, roughness: 1, ior: 1.5,
+  transmission: 0, clearcoat: 0, clearcoat_roughness: 0, emission: [0, 0, 0],
+  emission_strength: 0, alpha: 1,
+  maps: { base_color: { path: image, transform: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    wrap_s: 1000, wrap_t: 1000, flip_y: false, srgb: true } },
+});
+const floor = (t, scale = 3) => {
+  const s = scale;
+  t.addMesh('floor', [-s, -s, 0, s, -s, 0, s, s, 0, -s, s, 0],
+    [], [0, 0, 1, 0, 1, 1, 0, 1], [], [0, 1, 2, 0, 2, 3], material);
+};
+// White dielectric reflection contributes slightly to every albedo channel.
+function assertTint(sums, channel) {
+  for (let c = 0; c < 3; c++) {
+    const value = sums[3 + c];
+    assert.ok(c === channel ? value > 1.9 : value >= 0 && value < 0.1);
+  }
+}
+const a = createTracer();
+const b = createTracer();
+const fresh = createTracer();
+
+try {
+  // Two Tracers may use identical asset paths, even if both register
+  // their images before either view is prepared.
+  a.addHdr(sky, 1, 1, [1, 0, 0]);
+  b.addHdr(sky, 1, 1, [0, 0, 1]);
+  for (const t of [a, b]) {
+    t.setWorld(world());
+    assert.equal(t.prepare(3), 0);
+  }
+  const skyB = render(b);
+  assert.deepEqual([...render(a).slice(0, 3)], [2, 0, 0]);
+  assert.deepEqual([...skyB.slice(0, 3)], [0, 0, 2]);
+  a.addHdr(sky, 1, 1, [0, 1, 0]);
+  assert.throws(() => render(a), /prepare/);
+  a.prepare(3);
+  assert.deepEqual([...render(a).slice(0, 3)], [0, 2, 0]);
+  b.prepare(3);
+  assert.deepEqual(render(b), skyB);
+
+  a.addImage(image, 1, 1, [255, 0, 0, 255]);
+  b.addImage(image, 1, 1, [0, 0, 255, 255]);
+  for (const t of [a, b]) {
+    floor(t);
+    t.addHdr(sky, 1, 1, [1, 1, 1]);
+    assert.equal(t.prepare(4), 2);
+  }
+  assertTint(render(a), 0);
+  const unchanged = render(b);
+  assertTint(unchanged, 2);
+
+  // Invalid writes must leave a previously prepared frame usable.
+  assert.throws(() => b.addHdr(sky, 1, 1, [1, 1, 1, 2]), /RGB/);
+  assert.throws(() => b.addHdr(sky, 1, 1, [1, NaN, 1]), /non-finite/);
+  assert.throws(() => b.addImage(image, 1, 1, [255]), /RGBA/);
+  assert.throws(() => b.setWorld('[]'), /JSON object/);
+  assert.throws(() => b.setWorld('{"environment":42}'), /world.environment/);
+  assert.throws(() => b.addMesh('floor', [1, 1, 1, 1], [], [], [], [], material), /invalid mesh/);
+  assert.throws(() => b.addMesh('floor', [1, NaN, 1], [], [], [], [], material), /non-finite/);
+  assert.throws(() => b.render(camera, 0xFFFFFFFF, 8, 0, 8, 1, 42, 0), /dimensions/);
+  assert.throws(() => b.render(camera, 8, 6, 0, 6, 2, 42, 0xFFFFFFFF), /sample range/);
+  assert.throws(() => b.render([...camera.slice(0, 15), NaN], 8, 6, 0, 6, 2, 42, 0), /camera/);
+  assert.deepEqual(render(b), unchanged);
+
+  a.addImage(image, 1, 1, [0, 255, 0, 255]);
+  assert.throws(() => render(a), /prepare/);
+  a.setWorld(world(0.3));
+  a.addHdr(sky, 1, 1, [1, 0.9, 0.6]);
+  assert.equal(a.prepare(5), 2);
+  const green = render(a);
+  assertTint(green, 1);
+  assert.deepEqual([...render(a, 0, 2), ...render(a, 2, 6)], [...green]);
+  fresh.addImage(image, 1, 1, [0, 255, 0, 255]);
+  fresh.setWorld(world(0.3));
+  fresh.addHdr(sky, 1, 1, [1, 0.9, 0.6]);
+  floor(fresh);
+  fresh.prepare(5);
+  assert.deepEqual(render(fresh), green);
+  floor(a, 0.15);
+  assert.throws(() => render(a), /prepare/);
+  a.prepare(5);
+  assert.notDeepEqual(render(a), green);
+  assert.deepEqual(render(b), unchanged);
+} finally {
+  a.free();
+  b.free();
+  fresh.free();
+}
+console.log('Progressive views isolate images and refresh lighting, geometry and row bands');

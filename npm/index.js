@@ -81,6 +81,15 @@ export function features() {
   return JSON.parse(wasm.features());
 }
 
+/** A progressive CPU view. Call prepare() after edits and free() when done. */
+export function createTracer() {
+  requireInit();
+  if (typeof wasm.Tracer !== 'function') {
+    throw new NeoBlenderError('This build does not include path tracing.', 'eval');
+  }
+  return call(() => new wasm.Tracer());
+}
+
 /** One modeling session. `eval()` replaces the scene by default (like `neoblender eval`); `{reset:false}` edits it. */
 export class Scene {
   constructor() {
