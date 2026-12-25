@@ -4416,25 +4416,31 @@ fn trace_path<const SPLIT: bool>(
         }
 
         let Some(h) = hit else {
-            let le = if camera_ray {
-                if let (Some(map), Some((fwd, right, up, hw, hh))) = (&ctx.camera_background_map, ctx.camera_basis) {
-                    let k = dot(d, fwd).max(1e-6);
-                    let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
-                    [v[0], v[1], v[2]]
+            let (le, w) = if let Some(e) = ctx.lights.env_entry.filter(|_| !camera_ray && mis_pdf > 0.) {
+                let (le, pdf) = ctx.env.eval_pdf(d);
+                (
+                    le,
+                    power_heuristic(mis_pdf, pdf * light_sel_pdf(&ctx.lights, mis_origin, e)),
+                )
+            } else {
+                let le = if camera_ray {
+                    if let (Some(map), Some((fwd, right, up, hw, hh))) = (&ctx.camera_background_map, ctx.camera_basis)
+                    {
+                        let k = dot(d, fwd).max(1e-6);
+                        let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
+                        [v[0], v[1], v[2]]
+                    } else {
+                        ctx.camera_background.unwrap_or_else(|| ctx.env.eval(d))
+                    }
                 } else {
-                    ctx.camera_background.unwrap_or_else(|| ctx.env.eval(d))
-                }
-            } else {
-                ctx.env.eval(d)
-            };
-            let w = if mis_pdf < 0. && ctx.lights.env_entry.is_some() {
-                0.
-            } else if camera_ray || mis_pdf <= 0.0 {
-                1.0
-            } else if let Some(e) = ctx.lights.env_entry {
-                power_heuristic(mis_pdf, ctx.env.pdf(d) * light_sel_pdf(&ctx.lights, mis_origin, e))
-            } else {
-                1.0
+                    ctx.env.eval(d)
+                };
+                let w = if mis_pdf < 0. && ctx.lights.env_entry.is_some() {
+                    0.
+                } else {
+                    1.
+                };
+                (le, w)
             };
             add_path_contribution::<SPLIT>(
                 ctx.transport,

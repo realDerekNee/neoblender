@@ -89,6 +89,9 @@ pub struct EnvMap {
     /// Flat 2D Vose alias table of length `width * height` for O(1) importance sampling.
     pub(crate) alias: Vec<AliasEntry>,
     pub(crate) total: f32,
+    // Sines at half-angle row boundaries, measured from the nearer pole.
+    // The alias sampler needs two of these and the PDF needs the first step.
+    row_sin: Vec<f32>,
     // Cycles Environment Texture with linear interpolation repeats in both
     // axes. Baked analytic presets still clamp at the poles.
     repeat_v: bool,
@@ -114,6 +117,11 @@ pub fn uv_to_dir(u: f32, v: f32) -> [f32; 3] {
 }
 
 impl EnvMap {
+    fn row_sines(h: usize) -> Vec<f32> {
+        let step = PI * 0.5 / h as f32;
+        (0..=h.div_ceil(2)).map(|i| (i as f32 * step).sin()).collect()
+    }
+
     /// Bake (or load) the environment for `env`.
     pub fn from_environment(env: &Environment) -> Self {
         Self::from_environment_sized(env, DEFAULT_ENV_W, DEFAULT_ENV_H)
@@ -235,6 +243,7 @@ impl EnvMap {
             solid: None,
             alias,
             total,
+            row_sin: Self::row_sines(h),
             repeat_v: false,
         })
     }
@@ -313,6 +322,7 @@ impl EnvMap {
             solid,
             alias,
             total: total as f32,
+            row_sin: Self::row_sines(h),
             repeat_v: solid.is_none(),
         }
     }
@@ -334,17 +344,19 @@ impl EnvMap {
         self.strength <= 0.0 || self.total <= 0.0
     }
 
+    // Almost every lookup has both taps in the interior. Only the seam
+    // and the poles need wrapping (or clamping for a baked sky).
     #[inline]
-    fn texel(&self, i: isize, j: isize) -> [f32; 3] {
-        let w = self.width as isize;
-        let h = self.height as isize;
-        let ii = i.rem_euclid(w) as usize;
-        let jj = if self.repeat_v {
-            j.rem_euclid(h)
+    fn taps(i: isize, n: usize, repeat: bool) -> (usize, usize) {
+        if (i as usize) < n - 1 {
+            (i as usize, i as usize + 1)
+        } else if repeat {
+            let a = i.rem_euclid(n as isize) as usize;
+            (a, if a + 1 == n { 0 } else { a + 1 })
         } else {
-            j.clamp(0, h - 1)
-        } as usize;
-        self.pixels[jj * self.width + ii]
+            let a = if i < 0 { 0 } else { n - 1 };
+            (a, a)
+        }
     }
 
     #[inline]
@@ -360,18 +372,23 @@ impl EnvMap {
         if let Some(c) = self.solid {
             return [c[0] * self.strength, c[1] * self.strength, c[2] * self.strength];
         }
-        let (u, v) = self.texture_uv(d);
+        self.eval_uv(self.texture_uv(d))
+    }
+
+    #[inline]
+    fn eval_uv(&self, (u, v): (f32, f32)) -> [f32; 3] {
         let x = u * self.width as f32 - 0.5;
         let y = (1.0 - v) * self.height as f32 - 0.5;
         let x0 = x.floor();
         let y0 = y.floor();
         let fx = x - x0;
         let fy = y - y0;
-        let (i0, j0) = (x0 as isize, y0 as isize);
-        let a = self.texel(i0, j0);
-        let b = self.texel(i0 + 1, j0);
-        let c = self.texel(i0, j0 + 1);
-        let e = self.texel(i0 + 1, j0 + 1);
+        let (i0, i1) = Self::taps(x0 as isize, self.width, true);
+        let (j0, j1) = Self::taps(y0 as isize, self.height, self.repeat_v);
+        let a = self.pixels[j0 * self.width + i0];
+        let b = self.pixels[j0 * self.width + i1];
+        let c = self.pixels[j1 * self.width + i0];
+        let e = self.pixels[j1 * self.width + i1];
         let s = self.strength;
         let mut out = [0.0f32; 3];
         for k in 0..3 {
@@ -428,22 +445,22 @@ impl EnvMap {
         let south = j >= h - j;
         let row = if south { h - 1 - j } else { j };
         let fy = if south { 1.0 - u2 } else { u2 };
-        let step = PI * 0.5 / h as f32;
-        let a = (row as f32 * step).sin();
-        let b = ((row + 1) as f32 * step).sin();
+        let a = self.row_sin[row];
+        let b = self.row_sin[row + 1];
         let q = (a * a + fy * (b * b - a * a)).clamp(0., 1.);
         let r = 2.0 * (q * (1.0 - q)).sqrt();
         let z = (1.0 - 2.0 * q) * if south { -1.0 } else { 1.0 };
         let phi = (0.5 - (i as f32 + fx) / w as f32) * TAU;
         let d = [r * phi.cos(), r * phi.sin(), z];
-        Some((d, self.eval(d), self.pdf(d)))
+        let (le, pdf) = self.eval_pdf(d);
+        Some((d, le, pdf))
     }
 
     /// The exact area of row j's texel is 4π/w · sin(π/2h) · sin((j+1/2)π/h).
     /// The last sine is already in each alias weight and cancels in the solid-angle PDF.
     #[inline]
     pub(crate) fn sampling_integral(&self) -> f32 {
-        self.total * (4.0 * PI / self.width as f32) * (0.5 * PI / self.height as f32).sin()
+        self.total * (4.0 * PI / self.width as f32) * self.row_sin[1]
     }
 
     #[inline]
@@ -462,7 +479,23 @@ impl EnvMap {
         if self.solid.is_some() {
             return 1.0 / (4.0 * PI);
         }
-        let (u, v) = self.texture_uv(d);
+        self.pdf_uv(self.texture_uv(d))
+    }
+
+    /// Evaluate both terms of the same MIS query in source space. In
+    /// particular, compute the PDF at the direction after round-off,
+    /// which can land on a different texel at a boundary.
+    #[inline]
+    pub(crate) fn eval_pdf(&self, d: [f32; 3]) -> ([f32; 3], f32) {
+        if self.solid.is_some() || self.is_black() {
+            return (self.eval(d), self.pdf(d));
+        }
+        let uv = self.texture_uv(d);
+        (self.eval_uv(uv), self.pdf_uv(uv))
+    }
+
+    #[inline]
+    fn pdf_uv(&self, (u, v): (f32, f32)) -> f32 {
         let i = ((u * self.width as f32) as usize).min(self.width - 1);
         let j = (((1.0 - v) * self.height as f32) as usize).min(self.height - 1);
         self.pdf_texel(i, j)
@@ -816,6 +849,51 @@ mod tests {
             }
             assert!((second / (n * 128) as f64 - 1. / 3.).abs() < 3e-5);
         }
+    }
+
+    #[test]
+    fn paired_world_queries_preserve_seams_poles_and_pdf() {
+        for (w, h) in [(1, 1), (3, 2), (5, 9), (16, 8), (513, 127)] {
+            let px = (0..w * h).map(|k| [(k % 7) as f32, (k % 3) as f32, 0.5]).collect();
+            let mut map = EnvMap::finish(w, h, px, 1.25, None);
+            let step = 0.5 * PI / h as f32;
+            assert_eq!(map.sampling_integral(), map.total * (4. * PI / w as f32) * step.sin());
+            for j in 0..h {
+                let row = j.min(h - 1 - j);
+                for r in [row, row + 1] {
+                    assert_eq!(map.row_sin[r].to_bits(), (r as f32 * step).sin().to_bits());
+                }
+            }
+            for repeat in [false, true] {
+                map.repeat_v = repeat;
+                for n in [w, h] {
+                    for i in -2..=n as isize + 1 {
+                        let tap = |k: isize| {
+                            if repeat {
+                                k.rem_euclid(n as isize) as usize
+                            } else {
+                                k.clamp(0, n as isize - 1) as usize
+                            }
+                        };
+                        assert_eq!(EnvMap::taps(i, n, repeat), (tap(i), tap(i + 1)));
+                    }
+                }
+                for rotation in [0., -0.25, 0.007, 0.9999] {
+                    map.rotation_turns = rotation;
+                    for u1 in [0., 0.031, 0.5, 0.9999999, 1.] {
+                        for u2 in [0., 0.1, 0.51, 0.9999999, 1.] {
+                            let (d, le, pdf) = map.sample(u1, u2).unwrap();
+                            assert_eq!(le.map(f32::to_bits), map.eval(d).map(f32::to_bits));
+                            assert_eq!(pdf.to_bits(), map.pdf(d).to_bits());
+                        }
+                    }
+                }
+            }
+            map.strength = 0.;
+            assert_eq!(map.eval_pdf([0., 0., 1.]), ([0.; 3], 0.));
+        }
+        let solid = EnvMap::finish(1, 1, vec![[0.5; 3]], 2., Some([0.5; 3]));
+        assert_eq!(solid.eval_pdf([0., 0., -1.]), ([1.; 3], 1. / (4. * PI)));
     }
 
     #[test]
