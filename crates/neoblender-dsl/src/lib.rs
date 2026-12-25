@@ -398,6 +398,62 @@ rig("arm") {
     }
 
     #[test]
+    fn binding_a_multi_material_asset_preserves_both_parts_through_edits_and_glb() {
+        let dir = std::env::temp_dir().join(format!("nb_dsl_rig_{}", std::process::id()));
+        let path = write_two_material_gltf(&dir);
+        let p = path.to_string_lossy().replace('\\', "/");
+        for binding in [r#"skin("arm")"#, r#"attach("arm.pivot")"#] {
+            let mut s = SceneSession::new();
+            let src = format!(
+                r#"rig("arm") {{
+                bone("pivot",head=(0,0,0),tail=(0,0,1))
+            }}
+            car=load("{p}") | move(1,0,0) | {binding}
+            pose("arm","pivot",0..10,to=(0,90,0),ease="linear")"#
+            );
+            s.eval_script(&src, true).unwrap();
+            for edit in ["", "car = car | move(0.3, 0, 0)"] {
+                if !edit.is_empty() {
+                    s.eval_script(edit, false).unwrap();
+                }
+                assert!(s.warnings().is_empty(), "{:?}", s.warnings());
+                let scene = &s.scene;
+                assert_eq!(scene.objects.len(), 2);
+                let ev = evaluate_frame(scene, 10.);
+                let delta = ev.bone_world[&("arm".into(), "pivot".into())].0;
+                for (id, mat) in [("car", "car/paint"), ("car_body_glass", "car/glass")] {
+                    let obj = &scene.objects[id];
+                    assert_eq!(obj.material_id, mat);
+                    let mesh = &scene.meshes[&obj.mesh_id];
+                    let world = neoblender_kernel::world_mesh(scene, &ev, id).unwrap();
+                    assert_eq!(world.positions, mesh.transformed(&delta).positions);
+                    assert_eq!(ev.object_aabb[id].min, world.aabb().min);
+                }
+                let glb = neoblender_export::export_glb_bytes(scene).unwrap();
+                let end = 20 + u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+                let data: serde_json::Value = serde_json::from_slice(&glb[20..end]).unwrap();
+                let meshes = data["meshes"].as_array().unwrap();
+                assert_eq!(meshes.len(), 2);
+                assert_ne!(
+                    meshes[0]["primitives"][0]["material"],
+                    meshes[1]["primitives"][0]["material"]
+                );
+                let smooth = binding.starts_with("skin");
+                for m in meshes {
+                    assert_eq!(m["primitives"][0]["attributes"]["WEIGHTS_0"].is_number(), smooth);
+                }
+                let skins = data["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|n| n["skin"].is_number())
+                    .count();
+                assert_eq!(skins, if smooth { 2 } else { 0 });
+            }
+        }
+    }
+
+    #[test]
     fn load_keeps_gltf_materials_parts_and_mat_override() {
         let dir = std::env::temp_dir().join(format!("nb_dsl_load_{}", std::process::id()));
         let path = write_two_material_gltf(&dir);

@@ -1,7 +1,7 @@
 use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
 use crate::measure::{triangle_closest_points, TriBounds};
-use neoblender_ir::TopologyStats;
+use neoblender_ir::MeshPose;
 use neoblender_ir::{
     Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4, PartLint, Scene,
     TemporalIssue, TriMesh, Units, Vec3,
@@ -29,7 +29,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
     };
 
     // 1. Per-part topology & ground checks
-    // Mesh topology is local. All instances share one result for this check.
+    // Rigid instances share local topology. Deformation can collapse faces.
     let mut topology = HashMap::new();
     let mut bounds = Vec::new();
     let mut bounded = Vec::new();
@@ -40,20 +40,40 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
             continue;
         };
-        let (stats, oriented) = topology
-            .entry(obj.mesh_id.as_str())
-            .or_insert_with(|| mesh.topology_with_orientation())
-            .clone();
-        let bb = if let (Some(&b), Some(world)) = (f0.object_aabb.get(id), f0.object_world.get(id)) {
+        let pose = MeshPose::at_frame(scene, &f0, obj, mesh);
+        if let Some(a) = &obj.rig_attach {
+            let rig = &a.rig_id;
+            match &a.bone_name {
+                Some(bone) if !f0.bone_world.contains_key(&(rig.clone(), bone.clone())) => {
+                    report.warnings.push(format!(
+                        "RIG[{id}]: missing bone '{rig}.{bone}', rigid attachment has no effect"
+                    ));
+                }
+                None if !pose.skinned() => {
+                    report
+                        .warnings
+                        .push(format!("RIG[{id}]: skin '{rig}' has no usable bones or vertex weights"));
+                }
+                _ => {}
+            }
+        }
+        let (stats, oriented) = if pose.skinned() {
+            pose.surface().topology_with_orientation()
+        } else {
+            topology
+                .entry(obj.mesh_id.as_str())
+                .or_insert_with(|| mesh.topology_with_orientation())
+                .clone()
+        };
+        let bb = if let Some(&b) = f0.object_aabb.get(id) {
             bounds.push(b);
             bounded.push(Part {
                 id,
                 material: &obj.material_id,
-                mesh,
-                world,
                 closed: stats.watertight,
                 oriented,
-                cuboid: oriented && is_world_box(mesh, world, b),
+                cuboid: oriented && !pose.skinned() && is_world_box(mesh, pose.object_world(), b),
+                pose,
             });
             b
         } else {
@@ -66,6 +86,20 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             aabb_max: bb.max.to_array(),
             floating_gap_m: floating_gap(&bb, u).map(|g| g * to_m),
         });
+    }
+
+    for track in &scene.animations {
+        let rig = &track.target_id;
+        let bone = match &track.channel {
+            neoblender_ir::AnimChannel::BoneRotDeg { bone } => bone,
+            neoblender_ir::AnimChannel::IkTarget { tip_bone, .. } => tip_bone,
+            _ => continue,
+        };
+        if !f0.bone_world.contains_key(&(rig.clone(), bone.clone())) {
+            report
+                .warnings
+                .push(format!("RIG[{rig}.{bone}]: animation targets a missing bone"));
+        }
     }
 
     // 2. AABB proximity proposes candidates. Mesh surfaces decide the gap.
@@ -149,10 +183,11 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             relation,
         });
     });
-    drop(prepared);
-    if let Some(w) = camera_inside(scene, &f0, &topology) {
+    if let Some(w) = camera_inside(scene, &f0, &bounded, &bounds, &prepared) {
         report.warnings.push(w);
     }
+
+    drop(prepared);
 
     // 3. Camera Framing Analysis
     if !report.parts.is_empty() {
@@ -215,8 +250,7 @@ pub fn floating_gap(bb: &Aabb, units: Units) -> Option<f64> {
 struct Part<'a> {
     id: &'a str,
     material: &'a str,
-    mesh: &'a TriMesh,
-    world: &'a Mat4,
+    pose: MeshPose<'a>,
     closed: bool,
     oriented: bool,
     cuboid: bool,
@@ -226,10 +260,8 @@ impl Part<'_> {
     fn reaches(&self, target: Aabb, lower: f64, touching: f64) -> bool {
         // Only referenced vertices prove anything. Limit the work here:
         // missing this fast path just delegates to the two-tree query.
-        self.mesh.indices.iter().take(8).flatten().any(|&i| {
-            let p = self
-                .world
-                .transform_point(Vec3::from_array(self.mesh.positions[i as usize]));
+        self.pose.source().indices.iter().take(8).flatten().any(|&i| {
+            let p = self.pose.position(i as usize);
             crate::bvh::aabb_dist_sq(&target, p).sqrt() <= lower.max(touching)
         })
     }
@@ -276,10 +308,14 @@ struct ContactMesh {
 }
 
 impl ContactMesh {
+    #[cfg(test)]
     fn new(m: &TriMesh, world: &Mat4, oriented: bool) -> Self {
-        let mesh = crate::measure::world_surface(m, world);
+        Self::from_pose(&MeshPose::rigid(m, *world), oriented)
+    }
+    fn from_pose(pose: &MeshPose<'_>, oriented: bool) -> Self {
+        let mesh = pose.surface();
         let tree = MeshBvh::build(&mesh);
-        let oriented = oriented && mesh.indices.len() >= 64 && stable_transform(world);
+        let oriented = oriented && mesh.indices.len() >= 64 && stable_transform(pose.object_world());
         Self {
             mesh,
             tree,
@@ -387,7 +423,7 @@ impl ContactMesh {
         if let Some(ready) = cached {
             return ready.clone();
         }
-        let prepared = Rc::new(Self::new(part.mesh, part.world, part.oriented));
+        let prepared = Rc::new(Self::from_pose(&part.pose, part.oriented));
         let bytes = std::mem::size_of::<Self>()
             + prepared.mesh.positions.capacity() * std::mem::size_of::<[f64; 3]>()
             + prepared.mesh.indices.capacity() * std::mem::size_of::<[u32; 3]>()
@@ -524,10 +560,12 @@ fn coplanar_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
 fn camera_inside(
     scene: &Scene,
     frame: &EvaluatedFrame,
-    topology: &HashMap<&str, (TopologyStats, bool)>,
+    parts: &[Part<'_>],
+    bounds: &[Aabb],
+    prepared: &[Option<Rc<ContactMesh>>],
 ) -> Option<String> {
     let eye = Vec3::from_array(frame.camera_pos);
-    for (id, bb) in &frame.object_aabb {
+    for ((part, bb), cached) in parts.iter().zip(bounds).zip(prepared) {
         if !(eye.x >= bb.min.x
             && eye.x <= bb.max.x
             && eye.y >= bb.min.y
@@ -537,17 +575,18 @@ fn camera_inside(
         {
             continue;
         }
-        let obj = scene.objects.get(id)?;
-        if !obj.visible {
+        if !part.closed {
             continue;
         }
-        let (Some(m), Some(w)) = (scene.meshes.get(&obj.mesh_id), frame.object_world.get(id)) else {
-            continue;
+        let id = part.id;
+        let surface;
+        let mesh = if let Some(cached) = cached {
+            &cached.mesh
+        } else {
+            surface = part.pose.surface();
+            &surface
         };
-        if !topology[obj.mesh_id.as_str()].0.watertight {
-            continue;
-        }
-        if MeshBvh::winding_number(&m.transformed(w), eye) > 0.5 {
+        if MeshBvh::winding_number(mesh, eye) > 0.5 {
             return Some(format!(
                 "CAMERA_INSIDE[{id}]: camera '{}' is inside '{id}' (the picture shows its inside or black); move the camera out or frame with cam(frame=...)",
                 scene.active_camera().id
@@ -613,36 +652,13 @@ fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> P
     out
 }
 
-/// The object's vertices in world space at `frame`, for meshes that move rigidly (not skinned to a rig).
-fn rigid_world_vertices<'a>(
-    scene: &'a Scene,
-    frame: &EvaluatedFrame,
-    id: &str,
-) -> Option<impl Iterator<Item = Vec3> + 'a> {
-    let obj = scene.objects.get(id)?;
-    let mesh = scene.meshes.get(&obj.mesh_id)?;
-    let skinned = obj
-        .rig_attach
-        .as_ref()
-        .is_some_and(|a| a.bone_name.is_none() && mesh.skin_joints.len() == mesh.positions.len());
-    if skinned || mesh.positions.is_empty() {
-        return None;
-    }
-    let world = *frame.object_world.get(id)?;
-    Some(
-        mesh.positions
-            .iter()
-            .map(move |p| world.transform_point(Vec3::from_array(*p))),
-    )
-}
-
 /// Which objects the active camera clips or has behind it at `frame`, for a picture of `aspect` (width / height;
 /// anything not positive and finite counts as 16 / 9).
 pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> CameraFramingReport {
     let cam = scene.active_camera();
     let eye = Vec3::from_array(frame.camera_pos);
     let target = Vec3::from_array(frame.camera_target);
-    let up = Vec3::from_array(cam.up);
+    let up = Vec3::from_array(cam.up_at(frame.frame));
     let aspect = if aspect.is_finite() && aspect > 0.0 {
         aspect
     } else {
@@ -675,8 +691,10 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64
         // rotated part's box is looser still): when they leave the frame, decide on the vertices themselves.
         let mut seen = project_points(&vp, near, aabb_corners(bb).into_iter());
         if seen.behind || seen.clip {
-            if let Some(points) = rigid_world_vertices(scene, frame, id) {
-                seen = project_points(&vp, near, points);
+            if let Ok(pose) = crate::measure::mesh_pose(scene, frame, id) {
+                if !pose.source().positions.is_empty() {
+                    seen = project_points(&vp, near, pose.vertices());
+                }
             }
         }
         min_x = min_x.min(seen.lo[0]);

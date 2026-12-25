@@ -13,8 +13,8 @@
 use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
 use neoblender_ir::{
-    Aabb, CheckProfile, CheckReport, Mat4, MeshAnalysis, ObjectCheck, Ray, Scene, SceneObject, TriMesh, UvStats, Vec3,
-    WallThickness,
+    Aabb, CheckProfile, CheckReport, Mat4, MeshAnalysis, MeshPose, ObjectCheck, Ray, Scene, SceneObject, TriMesh,
+    UvStats, Vec3, WallThickness,
 };
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
@@ -518,9 +518,15 @@ pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObj
         .objects
         .values()
         .filter(|o| o.visible && scene.meshes.contains_key(&o.mesh_id) && keep(o))
+        .map(|o| (o, MeshPose::at_frame(scene, &ev, o, &scene.meshes[&o.mesh_id])))
         .collect();
-    // Instances share a mesh: analyse each mesh once.
-    let mesh_ids: BTreeSet<&str> = objects.iter().map(|o| o.mesh_id.as_str()).collect();
+    // Rigid instances share topology. Skinning can collapse faces,
+    // change volume and alter thickness even for the same rest mesh.
+    let mesh_ids: BTreeSet<&str> = objects
+        .iter()
+        .filter(|(_, p)| !p.skinned())
+        .map(|(o, _)| o.mesh_id.as_str())
+        .collect();
     let analyses: HashMap<&str, MeshAnalysis> = mesh_ids
         .par_iter()
         .map(|&id| (id, analyze_mesh(&scene.meshes[id])))
@@ -539,14 +545,18 @@ pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObj
         errors: 0,
         warnings: 0,
     };
-    for obj in objects {
-        let mesh = &scene.meshes[&obj.mesh_id];
-        let an = analyses[obj.mesh_id.as_str()].clone();
-        let world = ev
-            .object_world
-            .get(&obj.id)
-            .copied()
-            .unwrap_or_else(|| obj.transform.to_mat4());
+    for (obj, pose) in objects {
+        let mesh = pose.source();
+        let world = *pose.object_world();
+        let deformed = pose.skinned().then(|| {
+            let mut surface = pose.surface();
+            surface.uvs = mesh.uvs.clone();
+            surface
+        });
+        let an = match &deformed {
+            Some(surface) => analyze_mesh(surface),
+            None => analyses[obj.mesh_id.as_str()].clone(),
+        };
         let cols = [0, 1, 2].map(|k| Vec3::new(world.cols[k][0], world.cols[k][1], world.cols[k][2]));
         let det = cols[0].dot(cols[1].cross(cols[2]));
         let mut scale = cols.map(|c| c.length());
@@ -559,7 +569,7 @@ pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObj
             .copied()
             .unwrap_or_else(|| mesh.aabb().transform(&world));
         let size = if bb.is_valid() { bb.size().to_array() } else { [0.0; 3] };
-        let volume = an.signed_volume.abs() * det.abs();
+        let volume = an.signed_volume.abs() * if deformed.is_some() { 1. } else { det.abs() };
 
         let (mut err, mut warn, mut info) = (Vec::new(), Vec::new(), Vec::new());
         // NeoBlender (TriMesh::transform), glTF and the 3MF exporter reverse the winding under a mirroring
@@ -664,12 +674,16 @@ pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObj
                 let cm3 = volume * (to_mm / 10.0).powi(3);
                 volume_cm3 = Some(cm3);
                 info.push(format!("{cm3:.2} cm3"));
-                let g = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
-                    .map(|(i, j)| (cols[i].dot(cols[j]) * 1e9).round() as i64);
-                let w = wall_cache
-                    .entry((obj.mesh_id.clone(), g))
-                    .or_insert_with(|| wall_thickness(&mesh.transformed(&linear_part(&world))));
-                if let Some((min, p5, samples)) = *w {
+                let w = if let Some(surface) = &deformed {
+                    wall_thickness(surface)
+                } else {
+                    let g = [(0, 0), (1, 1), (2, 2), (0, 1), (0, 2), (1, 2)]
+                        .map(|(i, j)| (cols[i].dot(cols[j]) * 1e9).round() as i64);
+                    *wall_cache
+                        .entry((obj.mesh_id.clone(), g))
+                        .or_insert_with(|| wall_thickness(&MeshPose::rigid(mesh, linear_part(&world)).surface()))
+                };
+                if let Some((min, p5, samples)) = w {
                     let t = WallThickness {
                         min_mm: min * to_mm,
                         p5_mm: p5 * to_mm,

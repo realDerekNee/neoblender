@@ -24,40 +24,23 @@ fn unknown_object(scene: &Scene, id: &str) -> String {
     format!("measure: no object '{id}' (objects: {})", names.join(", "))
 }
 
-/// The same world positions and winding as a full transformed mesh.
-/// Spatial queries have no use for textures, skin weights or normals.
-pub(crate) fn world_surface(mesh: &TriMesh, world: &neoblender_ir::Mat4) -> TriMesh {
-    let mut surface = TriMesh {
-        positions: mesh.positions.clone(),
-        indices: mesh.indices.clone(),
-        ..TriMesh::default()
-    };
-    surface.transform(world);
-    surface
-}
-
-pub(crate) fn mesh_and_world<'s>(
+pub(crate) fn mesh_pose<'s>(
     scene: &'s Scene,
     ev: &EvaluatedFrame,
     id: &str,
-) -> Result<(&'s TriMesh, neoblender_ir::Mat4), String> {
+) -> Result<neoblender_ir::MeshPose<'s>, String> {
     let obj = scene.objects.get(id).ok_or_else(|| unknown_object(scene, id))?;
     let mesh = scene
         .meshes
         .get(&obj.mesh_id)
         .ok_or_else(|| format!("measure: object '{id}' has no mesh"))?;
-    let world = ev
-        .object_world
-        .get(id)
-        .copied()
-        .unwrap_or_else(|| obj.transform.to_mat4());
-    Ok((mesh, world))
+    Ok(neoblender_ir::MeshPose::at_frame(scene, ev, obj, mesh))
 }
 
-/// The object's mesh in world space at the evaluated frame.
+/// The object's mesh in world space at the evaluated frame. Skinning
+/// is baked into positions and shading normals are regenerated for it.
 pub fn world_mesh(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<TriMesh, String> {
-    let (mesh, world) = mesh_and_world(scene, ev, id)?;
-    Ok(mesh.transformed(&world))
+    Ok(mesh_pose(scene, ev, id)?.baked())
 }
 
 fn tri(m: &TriMesh, t: usize) -> [Vec3; 3] {
@@ -299,8 +282,7 @@ pub(crate) struct MeasuredSurface {
 
 impl MeasuredSurface {
     pub(crate) fn new(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<Self, String> {
-        let (source, world) = mesh_and_world(scene, ev, id)?;
-        let mesh = world_surface(source, &world);
+        let mesh = mesh_pose(scene, ev, id)?.surface();
         let tree = MeshBvh::build(&mesh);
         let faces = TriBounds::of(&mesh);
         let closed = mesh.is_watertight();
@@ -470,8 +452,7 @@ pub fn measure_ray(scene: &Scene, ev: &EvaluatedFrame, origin: [f64; 3], dir: [f
         if t_enter > t_max {
             break;
         }
-        let (source, world) = mesh_and_world(scene, ev, id)?;
-        let m = world_surface(source, &world);
+        let m = mesh_pose(scene, ev, id)?.surface();
         if let Some(h) = MeshBvh::build(&m).raycast(&m, &ray, 0.0, t_max) {
             t_max = h.t;
             best = Some(RayHitMeasure {
