@@ -2885,12 +2885,17 @@ fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
 
 impl Ctx<'_> {
     fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
-        let _ = self.bvh4();
         self.contacts.get_or_init(|| {
-            crate::contact_pair::build(self.cpu_tris(), |i| {
-                let m = &self.mats[i as usize].m;
-                m.transmission > WEIGHT_CUTOFF && m.thickness != Some(0.)
-            })
+            // Contacts must use the BVH's final triangle order. With no
+            // solid dielectric, skip both per-triangle partner lists.
+            let _ = self.bvh4();
+            let tris = self.cpu_tris();
+            let solid = |mi: &MatInfo| mi.m.transmission > WEIGHT_CUTOFF && mi.m.thickness != Some(0.);
+            if self.mats.iter().any(solid) {
+                crate::contact_pair::build(tris, |i| solid(&self.mats[i as usize]))
+            } else {
+                crate::contact_pair::ContactPairs::none(tris.len())
+            }
         })
     }
 
@@ -3657,6 +3662,29 @@ fn specular_guide(
 #[cfg(test)]
 mod guide_tests {
     use super::*;
+
+    #[test]
+    fn only_solid_dielectrics_need_cpu_contact_lists() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script("a = sphere(0.4, segs=12, rings=6) | mat(\"studio_clay\")", true)
+            .unwrap();
+        let scene = &mut session.scene;
+        let id = scene.objects["a"].material_id.clone();
+        for (transmission, thickness, need_pairs) in [(0., None, false), (1., Some(0.), false), (1., None, true)] {
+            let m = scene.materials.get_mut(&id).unwrap();
+            m.transmission = transmission;
+            m.thickness = thickness;
+            let preview = Progressive::new(scene, &EvaluatedFrame::default(), 3);
+            let pairs = preview.ctx.contact_pairs();
+            assert!(preview.ctx.bvh4.get().is_some());
+            assert!(preview.triangles() > 0);
+            assert_eq!(pairs.flags, vec![0.; preview.triangles()]);
+            let n = if need_pairs { preview.triangles() } else { 0 };
+            assert_eq!(pairs.partners.len(), n);
+            assert_eq!(pairs.near_partners.len(), n);
+        }
+    }
 
     #[test]
     fn mesh_emitter_uses_alpha_coverage_once() {
@@ -5503,6 +5531,7 @@ impl Progressive {
         // coincident-contact resolution costs seconds per worker on large scenes in WebAssembly (OGIVE,
         // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
         if tris > PROGRESSIVE_CONTACT_LIMIT {
+            let _ = ctx.bvh4();
             let _ = ctx.contacts.set(crate::contact_pair::ContactPairs::none(tris));
         }
         let _ = ctx.contact_pairs();
