@@ -23,6 +23,7 @@ pub(super) struct Shader<'a> {
     cam: &'a ViewCamera,
     env: &'a Environment,
     lights: Vec<StudioLight>,
+    contact: &'a super::contact::Contact,
 }
 
 impl<'a> Shader<'a> {
@@ -33,6 +34,7 @@ impl<'a> Shader<'a> {
         tris: &'a [PackedTri],
         materials: &'a [Material],
         bindings: &'a Bindings,
+        contact: &'a super::contact::Contact,
     ) -> Self {
         Self {
             screen,
@@ -42,6 +44,7 @@ impl<'a> Shader<'a> {
             bindings,
             env: &scene.environment,
             lights: build_studio_lights(scene, cam),
+            contact,
         }
     }
     #[inline(always)]
@@ -243,6 +246,12 @@ impl<'a> Shader<'a> {
             col[0] = col[0] * (1.0 - t_amt) + glass_col[0] * t_amt;
             col[1] = col[1] * (1.0 - t_amt) + glass_col[1] * t_amt;
             col[2] = col[2] * (1.0 - t_amt) + glass_col[2] * t_amt;
+        }
+
+        // Only the upward surface of the chosen support receives contact.
+        if self.contact.receives(source) {
+            let value = self.contact.factor(wp[0], wp[1]);
+            col = col.map(|c| c * value);
         }
 
         // Emissive contribution

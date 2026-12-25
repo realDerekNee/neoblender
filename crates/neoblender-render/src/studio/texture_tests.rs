@@ -72,6 +72,7 @@ fn center(scene: &Scene, materials: &[Material], tris: &[PackedTri]) -> [u8; 4] 
         "",
         &opts,
         &StudioResources::default(),
+        &std::sync::OnceLock::new(),
     );
     let i = (32 * 65 + 32) * 4;
     img.rgba[i..i + 4].try_into().unwrap()

@@ -139,6 +139,7 @@ mod tests {
                 "",
                 &opts,
                 &StudioResources::default(),
+                &std::sync::OnceLock::new(),
             )
             .rgba
         };
