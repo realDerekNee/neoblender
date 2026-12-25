@@ -86,6 +86,9 @@ tracks. `lint.report.parts[].stats` gives closed-mesh Euler characteristic,
 genus, boundary/non-manifold edges and volume. A single connected closed
 plate with four nonintersecting through-holes has genus 4; do not interpret
 genus this way for disconnected or open meshes. Inspect a top view as well.
+For contact, inspect `lint.report.contacts` (up to 2.5 mm) and `NEAR_GAP` (up to 25 mm).
+An `INSIDE` warning reports sampled enclosure with separated surfaces. Verify
+intentional nesting and clearances with `neoblender measure scene.nb --between a b --json`.
 `lint.report.framing` gives projected coverage and clipping for the picture size
 being rendered (`-W`/`-H`, default 800x600; MCP 512x512). Do not infer
 success from a script alone: check the real artifacts.

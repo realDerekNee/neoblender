@@ -163,7 +163,8 @@ pub fn triangle_closest_points(t: [Vec3; 3], u: [Vec3; 3]) -> (f64, Vec3, Vec3) 
 }
 
 /// Per-triangle data for cheap lower bounds on the distance between two triangles.
-struct TriBounds {
+#[derive(Clone, Copy)]
+pub(crate) struct TriBounds {
     /// Centroid and the farthest vertex's distance from it.
     center: Vec3,
     radius: f64,
@@ -173,27 +174,26 @@ struct TriBounds {
 }
 
 impl TriBounds {
-    fn of(m: &TriMesh) -> Vec<TriBounds> {
-        (0..m.indices.len())
-            .map(|t| {
-                let [a, b, c] = tri(m, t);
-                let center = (a + b + c) / 3.0;
-                let radius = [a, b, c].iter().map(|&p| (p - center).length()).fold(0.0, f64::max);
-                let n = (b - a).cross(c - a);
-                let len = n.length();
-                let normal = if len > 0.0 && len.is_finite() {
-                    n / len
-                } else {
-                    Vec3::ZERO
-                };
-                TriBounds {
-                    center,
-                    radius,
-                    normal,
-                    offset: normal.dot(a),
-                }
-            })
-            .collect()
+    pub(crate) fn of(m: &TriMesh) -> Vec<Self> {
+        (0..m.indices.len()).map(|i| Self::from_triangle(tri(m, i))).collect()
+    }
+
+    pub(crate) fn from_triangle([a, b, c]: [Vec3; 3]) -> Self {
+        let center = (a + b + c) / 3.0;
+        let radius = [a, b, c].iter().map(|&p| (p - center).length()).fold(0.0, f64::max);
+        let n = (b - a).cross(c - a);
+        let len = n.length();
+        let normal = if len > 0.0 && len.is_finite() {
+            n / len
+        } else {
+            Vec3::ZERO
+        };
+        TriBounds {
+            center,
+            radius,
+            normal,
+            offset: normal.dot(a),
+        }
     }
 
     /// Lower bound on the distance between this triangle (vertices `t`) and `other` (vertices `u`), cheapest
@@ -201,7 +201,7 @@ impl TriBounds {
     /// it lies on one side (and of `t` from the other's plane); the distance from the smaller triangle's centroid
     /// to the other triangle, less its radius. Stops as soon as the bound reaches `enough`.
     #[inline]
-    fn lower(&self, t: &[Vec3; 3], other: &TriBounds, u: &[Vec3; 3], enough: f64) -> f64 {
+    pub(crate) fn lower(&self, t: &[Vec3; 3], other: &TriBounds, u: &[Vec3; 3], enough: f64) -> f64 {
         let mut lower = (self.center - other.center).length() - self.radius - other.radius;
         if lower >= enough {
             return lower;

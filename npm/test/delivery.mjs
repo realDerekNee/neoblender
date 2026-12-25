@@ -29,6 +29,16 @@ try {
   assert.throws(() => scene.renderPathtrace({ width: 65536, height: 65536 }), RangeError);
   assert.throws(() => scene.renderPathtrace({ denoise: 'false' }), TypeError);
   assert.deepEqual(scene.glb(), accepted);
+
+  // Loose bounding boxes alone cannot prove contact.
+  scene.eval('units("m")\na=torus(.4,.09,32,16)\nb=sphere(.1,32,16)');
+  assert.deepEqual(scene.lint().report.contacts, []);
+  scene.eval('units("mm")\na=box(20,20,20)\nb=box(4,4,4)');
+  const nested = scene.lint();
+  assert.match(nested.text, /INSIDE\[b -> a\]/);
+  assert.doesNotMatch(nested.text, /INTERSECT\[/);
+  assert.equal(nested.report.contacts[0].relation.status, 'NEAR_GAP');
+  assert.equal(nested.report.contacts[0].relation.gap_m, 0.008);
 } finally {
   scene.free();
 }
