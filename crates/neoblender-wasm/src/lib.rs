@@ -441,6 +441,19 @@ impl Preview {
         self.inner.advance(samples).map_err(|e| JsError::new(&e))
     }
 
+    /// Re-resolve the current sample sums with a different filter.
+    #[wasm_bindgen(js_name = setFilter)]
+    pub fn set_filter(&mut self, mode: &str) -> Result<(), JsError> {
+        use neoblender_render::PreviewFilter;
+        let filter = match mode {
+            "off" => PreviewFilter::Off,
+            "atrous" => PreviewFilter::Atrous,
+            "guided" => PreviewFilter::Guided,
+            _ => return Err(JsError::new("unknown preview filter")),
+        };
+        self.inner.set_filter(filter).map_err(|e| JsError::new(&e))
+    }
+
     /// Row-major, top-left RGBA8. Display changes leave the film untouched.
     pub fn rgba(&mut self, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
         Ok(self.image(look, exposure)?.rgba)
@@ -781,7 +794,50 @@ pub fn resolve_sums(
     look: &str,
     exposure: f32,
 ) -> Result<Vec<u8>, JsError> {
-    use neoblender_render::{denoise_atrous, tonemap::display_rgba8, DenoiseBuffers, ViewTransform};
+    use neoblender_render::PreviewFilter;
+    let mode = if denoise {
+        PreviewFilter::Atrous
+    } else {
+        PreviewFilter::Off
+    };
+    resolve_filtered(sums, width, height, samples, mode, look, exposure)
+}
+
+/// Sample-aware resolve of a complete film collected by workers.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen(js_name = resolveGuidedSums)]
+pub fn resolve_guided_sums(
+    sums: Box<[f32]>,
+    width: u32,
+    height: u32,
+    samples: u32,
+    look: &str,
+    exposure: f32,
+) -> Result<Vec<u8>, JsError> {
+    resolve_filtered(
+        sums,
+        width,
+        height,
+        samples,
+        neoblender_render::PreviewFilter::Guided,
+        look,
+        exposure,
+    )
+}
+
+#[cfg(feature = "pathtrace")]
+fn resolve_filtered(
+    sums: Box<[f32]>,
+    width: u32,
+    height: u32,
+    samples: u32,
+    mode: neoblender_render::PreviewFilter,
+    look: &str,
+    exposure: f32,
+) -> Result<Vec<u8>, JsError> {
+    use neoblender_render::{
+        denoise_atrous, denoise_guided, tonemap::display_rgba8, DenoiseBuffers, PreviewFilter, ViewTransform,
+    };
     let count = u64::from(width) * u64::from(height);
     if count == 0 || count.checked_mul(9) != Some(sums.len() as u64) {
         return Err(JsError::new("expected nine sums per pixel"));
@@ -794,7 +850,7 @@ pub fn resolve_sums(
     let inv = 1.0 / samples as f32;
     let avg = |p: &[f32], i: usize| [p[i] * inv, p[i + 1] * inv, p[i + 2] * inv];
     let mut out = Vec::with_capacity(count * 4);
-    if !denoise {
+    if mode == PreviewFilter::Off {
         for p in sums.chunks_exact(9) {
             out.extend_from_slice(&display_rgba8(avg(p, 0), view, exposure));
         }
@@ -813,7 +869,12 @@ pub fn resolve_sums(
             guides.normal.push(avg(p, 6));
         }
         drop(sums);
-        for rgb in denoise_atrous(&guides, 4) {
+        let filtered = if mode == PreviewFilter::Guided {
+            denoise_guided(&guides, samples)
+        } else {
+            denoise_atrous(&guides, 4)
+        };
+        for rgb in filtered {
             out.extend_from_slice(&display_rgba8(rgb, view, exposure));
         }
     }

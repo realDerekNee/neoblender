@@ -48,6 +48,16 @@ const rgb = new Float32Array([2, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 2, 0, 1, 1, 0, 0,
 assert.deepEqual([...resolveSums(rgb, { width: 2, height: 1, samples: 2, look: 'standard' })],
   [255, 0, 0, 255, 0, 188, 255, 255]);
 
+// The center has the same albedo and orientation as its neighbors,
+// but received no radiance. A real normal crease must still be respected.
+const flat = new Float32Array(9 * 9 * 9);
+for (let i = 0; i < 81; i++) flat.set([1, 1, 1, 1, 1, 1, 0, 0, 1], i * 9);
+flat.fill(0, 40 * 9, 40 * 9 + 3);
+const filter = { width: 9, height: 9, samples: 1, denoise: 'guided', look: 'standard' };
+assert.ok(resolveSums(flat, filter)[40 * 4] > 210);
+flat[40 * 9 + 8] = -1;
+assert.equal(resolveSums(flat, filter)[40 * 4], 0);
+
 const sky = 'mem:world';
 const image = 'mem:label';
 const camera = [0, 0, 3, 0, 0, -1, 1, 0, 0, 0, 1, 0, 0.38, 0.29, 0, 1];

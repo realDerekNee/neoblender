@@ -1,6 +1,14 @@
 //! Progressive rendering of one evaluated frame from its authored camera.
 use super::*;
 
+/// Display filter for a progressive film. Changing it preserves all samples.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewFilter {
+    Off,
+    Atrous,
+    Guided,
+}
+
 /// A fixed-camera CPU still that accumulates additional samples on demand.
 /// Unlike [`Progressive`], this owns its film and can return a display
 /// image, including the scene's atmosphere, bloom and lens settings.
@@ -14,6 +22,7 @@ pub struct CpuPreview {
     bloom: Option<neoblender_ir::BloomSettings>,
     look: Option<neoblender_ir::LookSettings>,
     mode: CpuGuideMode,
+    filter: PreviewFilter,
     ideal: Vec<[f32; 4]>,
     color: Vec<[f32; 3]>,
     guides: CpuGuidePlanes,
@@ -74,6 +83,11 @@ impl CpuPreview {
             bloom: scene.environment.bloom.clone(),
             look: scene.environment.look,
             mode,
+            filter: if denoise {
+                PreviewFilter::Atrous
+            } else {
+                PreviewFilter::Off
+            },
             ideal,
             color: vec![[0.; 3]; count as usize],
             guides: CpuGuidePlanes::new(count as usize, mode),
@@ -84,6 +98,20 @@ impl CpuPreview {
     /// Samples accumulated per pixel.
     pub fn samples(&self) -> u32 {
         self.opts.samples
+    }
+
+    /// Change the display filter without tracing or modifying the film.
+    /// Create a preview with denoising enabled to collect the guides needed
+    /// to switch between all three modes.
+    pub fn set_filter(&mut self, filter: PreviewFilter) -> Result<(), String> {
+        if filter != PreviewFilter::Off && !self.opts.denoise {
+            return Err("filter needs a preview created with denoising enabled and dimensions at least 4x4".into());
+        }
+        if self.filter != filter {
+            self.filter = filter;
+            self.resolved = None;
+        }
+        Ok(())
     }
 
     /// Append a consecutive range of sample indices and return the total.
@@ -133,7 +161,7 @@ impl CpuPreview {
         let inv = 1. / samples;
         let average = |sums: &[[f32; 3]]| sums.iter().map(|&rgb| scale(rgb, inv)).collect::<Vec<_>>();
         let mut hdr = average(&self.color);
-        if self.opts.denoise {
+        if self.filter != PreviewFilter::Off {
             let mut albedo = average(&self.guides.albedo);
             let mut normal = average(&self.guides.normal);
             if !self.ideal.is_empty() {
@@ -157,7 +185,11 @@ impl CpuPreview {
                 normal,
                 depth: Vec::new(),
             };
-            hdr = denoise_atrous(&buffers, 4);
+            hdr = if self.filter == PreviewFilter::Guided {
+                denoise_guided(&buffers, self.samples())
+            } else {
+                denoise_atrous(&buffers, 4)
+            };
         }
         if let Some(post) = &self.post {
             post.apply(&mut hdr);
@@ -222,6 +254,7 @@ mod tests {
         let (w, h) = (43, 27);
         let mut p = CpuPreview::new(&scene, &frame, w, h, 12, 42, false).unwrap();
         assert!(p.guides.albedo.is_empty() && p.guides.normal.is_empty());
+        assert!(p.set_filter(PreviewFilter::Guided).is_err());
         assert!(p.image(ViewTransform::AgX, 0.).is_err());
         assert!(p.advance(0).is_err());
         assert!(CpuPreview::new(&scene, &frame, 0, h, 12, 42, false).is_err());
@@ -269,9 +302,21 @@ mod tests {
         let mut b = view();
         drop(scene);
         a.advance(2).unwrap();
-        a.image(ViewTransform::Standard, 0.5).unwrap();
+        let old = a.image(ViewTransform::Standard, 0.5).unwrap();
+        a.set_filter(PreviewFilter::Guided).unwrap();
+        assert!(a.resolved.is_none());
+        let clean = a.image(ViewTransform::Standard, 0.5).unwrap();
+        assert_ne!(clean.rgba, old.rgba);
+        a.set_filter(PreviewFilter::Guided).unwrap();
+        assert!(a.resolved.is_some());
+        a.set_filter(PreviewFilter::Off).unwrap();
+        assert_ne!(a.image(ViewTransform::Standard, 0.5).unwrap().rgba, clean.rgba);
+        a.set_filter(PreviewFilter::Atrous).unwrap();
+        assert_eq!(a.image(ViewTransform::Standard, 0.5).unwrap().rgba, old.rgba);
+        a.set_filter(PreviewFilter::Guided).unwrap();
         a.advance(5).unwrap();
         b.advance(7).unwrap();
+        b.set_filter(PreviewFilter::Guided).unwrap();
         let img = |p: &mut CpuPreview| p.image(ViewTransform::AgX, 0.).unwrap().rgba;
         assert_eq!(img(&mut a), img(&mut b));
         assert_eq!(a.color, b.color);

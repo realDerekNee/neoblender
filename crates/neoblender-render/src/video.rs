@@ -848,7 +848,7 @@ mod tests {
     #[test]
     fn only_filters_requiring_linear_guides_leave_the_fast_animation_queue() {
         use crate::pathtracer::explicit_video_filter;
-        for value in ["Quality", "oidn", "ATROUS", "a-trous"] {
+        for value in ["Quality", "oidn", "ATROUS", "a-trous", "Guided"] {
             assert!(explicit_video_filter(Some(value)));
         }
         for value in [None, Some("metal-nn"), Some("default"), Some("0"), Some("off")] {
