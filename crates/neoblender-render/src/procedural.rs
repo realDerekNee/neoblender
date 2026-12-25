@@ -63,39 +63,46 @@ fn fade(t: f32) -> f32 {
 }
 
 /// 3D Perlin gradient noise roughly in [-1, 1].
+#[inline]
 pub fn noise3(x: f32, y: f32, z: f32) -> f32 {
-    let ix = x.floor() as i32;
-    let iy = y.floor() as i32;
-    let iz = z.floor() as i32;
-    let fx = x - ix as f32;
-    let fy = y - iy as f32;
-    let fz = z - iz as f32;
+    let (bx, by, bz) = (x.floor(), y.floor(), z.floor());
+    let (ix, iy, iz) = (bx as i32, by as i32, bz as i32);
+    // Subtract the actual floor even when the integer used for hashing
+    // saturates. The interpolation weights must remain bounded.
+    let (fx, fy, fz) = (x - bx, y - by, z - bz);
 
     let u = fade(fx);
     let v = fade(fy);
     let w = fade(fz);
 
+    let jx = ix.wrapping_add(1);
+    let jy = iy.wrapping_add(1);
     let n000 = grad3(ix, iy, iz, fx, fy, fz);
-    let n100 = grad3(ix + 1, iy, iz, fx - 1.0, fy, fz);
-    let n010 = grad3(ix, iy + 1, iz, fx, fy - 1.0, fz);
-    let n110 = grad3(ix + 1, iy + 1, iz, fx - 1.0, fy - 1.0, fz);
-    let n001 = grad3(ix, iy, iz + 1, fx, fy, fz - 1.0);
-    let n101 = grad3(ix + 1, iy, iz + 1, fx - 1.0, fy, fz - 1.0);
-    let n011 = grad3(ix, iy + 1, iz + 1, fx, fy - 1.0, fz - 1.0);
-    let n111 = grad3(ix + 1, iy + 1, iz + 1, fx - 1.0, fy - 1.0, fz - 1.0);
-
+    let n100 = grad3(jx, iy, iz, fx - 1.0, fy, fz);
+    let n010 = grad3(ix, jy, iz, fx, fy - 1.0, fz);
+    let n110 = grad3(jx, jy, iz, fx - 1.0, fy - 1.0, fz);
     let nx00 = n000 + u * (n100 - n000);
     let nx10 = n010 + u * (n110 - n010);
+    let nxy0 = nx00 + v * (nx10 - nx00);
+
+    // On a lattice plane (in particular a floor at z = 0), the upper
+    // four gradients have exactly zero weight, including at every octave.
+    if fz == 0.0 {
+        return nxy0;
+    }
+    let jz = iz.wrapping_add(1);
+    let n001 = grad3(ix, iy, jz, fx, fy, fz - 1.0);
+    let n101 = grad3(jx, iy, jz, fx - 1.0, fy, fz - 1.0);
+    let n011 = grad3(ix, jy, jz, fx, fy - 1.0, fz - 1.0);
+    let n111 = grad3(jx, jy, jz, fx - 1.0, fy - 1.0, fz - 1.0);
     let nx01 = n001 + u * (n101 - n001);
     let nx11 = n011 + u * (n111 - n011);
-
-    let nxy0 = nx00 + v * (nx10 - nx00);
     let nxy1 = nx01 + v * (nx11 - nx01);
-
     nxy0 + w * (nxy1 - nxy0)
 }
 
 /// 3D fractional Brownian motion normalized into [0, 1].
+#[inline]
 pub fn fbm3(x: f32, y: f32, z: f32, octaves: u32) -> f32 {
     let mut sum = 0.0f32;
     let mut amp = 0.5f32;
@@ -111,6 +118,7 @@ pub fn fbm3(x: f32, y: f32, z: f32, octaves: u32) -> f32 {
 }
 
 /// 3D turbulence (sum of |noise| octaves) roughly in [0, 1].
+#[inline]
 fn turbulence3(x: f32, y: f32, z: f32, octaves: u32) -> f32 {
     let mut sum = 0.0f32;
     let mut amp = 0.5f32;
@@ -151,7 +159,7 @@ pub fn eval_material_albedo(mat: &Material, world_pos: Vec3, uv: [f64; 2]) -> [f
             let ix = (px * s + 1.3e-4).floor() as i64;
             let iy = (py * s + 1.3e-4).floor() as i64;
             let iz = (pz * s + 1.3e-4).floor() as i64;
-            if ((ix + iy + iz) & 1) == 0 {
+            if ((ix ^ iy ^ iz) & 1) == 0 {
                 mat.base_color
             } else {
                 color2
@@ -448,4 +456,59 @@ pub fn eval_environment(env: &Environment, dir: Vec3) -> [f32; 3] {
     };
 
     [raw[0] * strength, raw[1] * strength, raw[2] * strength]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reference_noise(x: f32, y: f32, z: f32) -> f32 {
+        let [ix, iy, iz] = [x, y, z].map(|v| v.floor() as i32);
+        let [dx, dy, dz] = [x, y, z].map(|v| v - v.floor());
+        let mix = |a: f32, b: f32, t: f32| a + fade(t) * (b - a);
+        let row = |j: i32, k: i32| {
+            let corner = |i: i32| grad3(ix + i, iy + j, iz + k, dx - i as f32, dy - j as f32, dz - k as f32);
+            mix(corner(0), corner(1), dx)
+        };
+        let layer = |k| mix(row(0, k), row(1, k), dy);
+        mix(layer(0), layer(1), dz)
+    }
+
+    #[test]
+    fn lattice_and_interior_noise_match_all_eight_gradients() {
+        let mut seed = 711u32;
+        let mut value = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed as i32 as f32 / 8388608.
+        };
+        for i in 0..10000 {
+            let (x, y, z) = (value(), value(), value());
+            for height in [0., z, z.floor(), z.ceil()] {
+                assert_eq!(
+                    noise3(x, y, height),
+                    reference_noise(x, y, height),
+                    "point {i} at z={height}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn large_coordinates_do_not_overflow_lattice_neighbors_or_checker_parity() {
+        let mat = Material {
+            base_color: [1.; 3],
+            procedural: ProceduralTex::Checker {
+                scale: 1.,
+                color2: [0.; 3],
+            },
+            ..Material::default()
+        };
+        for v in [2147483648., -2147483648., f32::MAX, -f32::MAX] {
+            assert_eq!(noise3(v, v, v), 0.);
+            assert!(noise3(v, 0.215, 0.341).is_finite());
+            let p = Vec3::new(v as f64, v as f64, 0.);
+            assert_eq!(eval_material_albedo(&mat, p, [0.; 2]), [1.; 3]);
+            assert_eq!(eval_material_albedo(&mat, p + Vec3::Z, [0.; 2]), [0.; 3]);
+        }
+    }
 }

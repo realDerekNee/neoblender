@@ -1,4 +1,4 @@
-use crate::bvh::{flatten_scene_tris, resolve_camera, resolve_scene_aabb, PackedTri};
+use crate::bvh::{flatten_scene_tris, resolve_camera, resolve_scene_aabb, FrameBatch, PackedTri};
 use crate::image::{hdr_to_rgba8, ImageBuffer};
 use crate::procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 use neoblender_ir::{Aabb, EvaluatedFrame, LightKind, Mat4, Material, Scene, Vec3};
@@ -257,6 +257,33 @@ fn lerp_clip_vert(a: &ClipVert, b: &ClipVert, t: f32) -> ClipVert {
     }
 }
 
+/// Most faces project without clipping. Keep just the winding on those
+/// faces and read the mesh attributes only for pixels that survive depth
+/// testing. Both pieces of a cut face refer to the same input triangle.
+#[derive(Clone, Copy)]
+enum FaceOrder {
+    Forward,
+    Reversed,
+    Clipped(u16),
+}
+
+#[derive(Clone, Copy)]
+struct Attributes {
+    pos: [[f32; 3]; 3],
+    nrm: [[f32; 3]; 3],
+    uv: [[f32; 2]; 3],
+}
+
+struct ClippedFace {
+    attrs: Attributes,
+    orig_bary: [[f32; 3]; 3],
+}
+
+struct ProjectedChunk {
+    faces: Vec<ScreenTri>,
+    clipped: Vec<ClippedFace>,
+}
+
 /// Screen-space triangle ready for tile binning and deferred shading.
 #[derive(Clone, Copy)]
 struct ScreenTri {
@@ -265,12 +292,8 @@ struct ScreenTri {
     sz: [f32; 3],
     inv_w: [f32; 3],
     lin_z: [f32; 3],
-    pos: [[f32; 3]; 3],
-    nrm: [[f32; 3]; 3],
-    uv: [[f32; 2]; 3],
-    orig_bary: [[f32; 3]; 3],
-    mat_idx: u32,
-    obj_idx: u32,
+    source: u32,
+    order: FaceOrder,
     inv_area: f32,
     min_x: i32,
     max_x: i32,
@@ -278,8 +301,50 @@ struct ScreenTri {
     max_y: i32,
 }
 
+impl ScreenTri {
+    #[inline]
+    fn clipped<'a>(&self, projected: &'a Projected, i: u16) -> &'a ClippedFace {
+        &projected.0[self.source as usize / Projected::CHUNK].clipped[i as usize]
+    }
+
+    #[inline(always)]
+    fn attributes(&self, projected: &Projected, tri: &PackedTri) -> Attributes {
+        if let FaceOrder::Clipped(i) = self.order {
+            return self.clipped(projected, i).attrs;
+        }
+        let mut attrs = Attributes {
+            pos: [
+                tri.v0,
+                std::array::from_fn(|k| tri.v0[k] + tri.e1[k]),
+                std::array::from_fn(|k| tri.v0[k] + tri.e2[k]),
+            ],
+            nrm: [tri.n0, tri.n1, tri.n2],
+            uv: [tri.uv0, tri.uv1, tri.uv2],
+        };
+        if matches!(self.order, FaceOrder::Reversed) {
+            attrs.pos.swap(1, 2);
+            attrs.nrm.swap(1, 2);
+            attrs.uv.swap(1, 2);
+        }
+        attrs
+    }
+
+    #[inline]
+    fn bary(&self, projected: &Projected, b0: f32, b1: f32) -> [f32; 3] {
+        let b2 = 1.0 - b0 - b1;
+        match self.order {
+            FaceOrder::Forward => [b0, b1, b2],
+            FaceOrder::Reversed => [b0, b2, b1],
+            FaceOrder::Clipped(i) => {
+                let orig = &self.clipped(projected, i).orig_bary;
+                std::array::from_fn(|k| b0 * orig[0][k] + b1 * orig[1][k] + b2 * orig[2][k])
+            }
+        }
+    }
+}
+
 #[inline]
-fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut Vec<ScreenTri>) {
+fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut ProjectedChunk) {
     let p0 = tri.v0;
     let p1 = [p0[0] + tri.e1[0], p0[1] + tri.e1[1], p0[2] + tri.e1[2]];
     let p2 = [p0[0] + tri.e2[0], p0[1] + tri.e2[1], p0[2] + tri.e2[2]];
@@ -323,7 +388,7 @@ fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut
         return;
     }
 
-    let push_tri = |a: ClipVert, b: ClipVert, c: ClipVert, dst: &mut Vec<ScreenTri>| {
+    let push_tri = |a: ClipVert, b: ClipVert, c: ClipVert, dst: &mut ProjectedChunk| {
         let mut verts = [a, b, c];
         let mut sx = [0.0f32; 3];
         let mut sy = [0.0f32; 3];
@@ -358,7 +423,8 @@ fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut
             return;
         }
         // Normalize winding to positive screen-space area (double-sided rendering)
-        if area < 0.0 {
+        let reversed = area < 0.0;
+        if reversed {
             area = -area;
             verts.swap(1, 2);
             sx.swap(1, 2);
@@ -375,18 +441,35 @@ fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut
             return;
         }
 
-        dst.push(ScreenTri {
+        let order = if in0 && in1 && in2 {
+            if reversed {
+                FaceOrder::Reversed
+            } else {
+                FaceOrder::Forward
+            }
+        } else {
+            // Each input chunk can yield at most twice as many faces.
+            const _: () = assert!(Projected::STRIDE <= u16::MAX as usize);
+            let i = dst.clipped.len() as u16;
+            dst.clipped.push(ClippedFace {
+                attrs: Attributes {
+                    pos: verts.map(|v| v.pos),
+                    nrm: verts.map(|v| v.nrm),
+                    uv: verts.map(|v| v.uv),
+                },
+                orig_bary: verts.map(|v| v.orig_bary),
+            });
+            FaceOrder::Clipped(i)
+        };
+
+        dst.faces.push(ScreenTri {
             sx,
             sy,
             sz,
             inv_w,
             lin_z: [verts[0].lin_z, verts[1].lin_z, verts[2].lin_z],
-            pos: [verts[0].pos, verts[1].pos, verts[2].pos],
-            nrm: [verts[0].nrm, verts[1].nrm, verts[2].nrm],
-            uv: [verts[0].uv, verts[1].uv, verts[2].uv],
-            orig_bary: [verts[0].orig_bary, verts[1].orig_bary, verts[2].orig_bary],
-            mat_idx: tri.mat_idx,
-            obj_idx: tri.obj_idx,
+            source,
+            order,
             inv_area: 1.0 / area,
             min_x,
             max_x,
@@ -436,29 +519,33 @@ fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut
 // Clipping can produce zero, one, or two faces. Give each input chunk
 // an independent index range so projecting in parallel never requires a
 // second copy of the (large) screen triangles or a change in draw order.
-struct Projected(Vec<Vec<ScreenTri>>);
+struct Projected(Vec<ProjectedChunk>);
 
 impl Projected {
     const CHUNK: usize = 2048;
     const STRIDE: usize = 2 * Self::CHUNK;
 
     fn new(tris: &[PackedTri], cam: &ViewCamera, w: u32, h: u32) -> Self {
-        let project = |chunk: &[PackedTri]| {
-            let mut out = Vec::with_capacity(chunk.len());
-            for tri in chunk {
-                clip_project_tri(tri, cam, w as f32, h as f32, &mut out);
+        let project = |(i, chunk): (usize, &[PackedTri])| {
+            let mut out = ProjectedChunk {
+                faces: Vec::with_capacity(chunk.len()),
+                clipped: Vec::new(),
+            };
+            for (j, tri) in chunk.iter().enumerate() {
+                clip_project_tri((i * Self::CHUNK + j) as u32, tri, cam, w as f32, h as f32, &mut out);
             }
-            debug_assert!(out.len() <= Self::STRIDE);
+            debug_assert!(out.faces.len() <= Self::STRIDE);
             out
         };
         // Reserve u32::MAX for an empty pixel.
         assert!(tris.len() <= u32::MAX as usize / 2);
-        Self(tris.par_chunks(Self::CHUNK).map(project).collect())
+        Self(tris.par_chunks(Self::CHUNK).enumerate().map(project).collect())
     }
 
     fn ordered(&self) -> impl Iterator<Item = (u32, &ScreenTri)> {
         self.0.iter().enumerate().flat_map(|(i, chunk)| {
             chunk
+                .faces
                 .iter()
                 .enumerate()
                 .map(move |(j, st)| ((i * Self::STRIDE + j) as u32, st))
@@ -467,7 +554,7 @@ impl Projected {
 
     #[inline]
     fn get(&self, index: u32) -> &ScreenTri {
-        &self.0[index as usize / Self::STRIDE][index as usize % Self::STRIDE]
+        &self.0[index as usize / Self::STRIDE].faces[index as usize % Self::STRIDE]
     }
 }
 
@@ -724,6 +811,56 @@ fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) 
     casters
 }
 
+/// The eight rotated taps consist of quarter-turns of two seeds. Keep
+/// their original order, including all per-tap rounding and edge clamps.
+#[inline]
+fn ao_pattern(x: usize, y: usize, radius: f32) -> [i32; 4] {
+    let ign = (52.982918 * (0.06711056 * x as f32 + 0.00583715 * y as f32).fract()).fract() * std::f32::consts::TAU;
+    let (s, c) = ign.sin_cos();
+    let inner = radius * 0.55;
+    [
+        (c * inner).round() as i32,
+        (s * inner).round() as i32,
+        ((0.707 * c - 0.707 * s) * radius).round() as i32,
+        ((0.707 * s + 0.707 * c) * radius).round() as i32,
+    ]
+}
+
+#[inline]
+fn ao_deltas([x, y, u, v]: [i32; 4]) -> [(i32, i32); 8] {
+    [(x, y), (-x, -y), (-y, x), (y, -x), (u, v), (-v, u), (v, -u), (-u, -v)]
+}
+
+fn ao_radius(w: u32, h: u32) -> f32 {
+    (w.min(h) as f32 * 0.024).clamp(3.0, 14.0)
+}
+
+/// Only for a sequence of views with identical dimensions. The depth
+/// samples still come from each view. One reusable pattern takes 4 bytes
+/// per pixel and is skipped for frames that would cost more than 16 MiB.
+#[derive(Default)]
+pub(crate) struct AoPattern {
+    offsets: Vec<[i8; 4]>,
+}
+
+impl AoPattern {
+    pub(crate) fn prepare(&mut self, w: u32, h: u32) {
+        if !self.offsets.is_empty() || w == 0 || h == 0 || u64::from(w) * u64::from(h) > 4_194_304 {
+            return;
+        }
+        let radius = ao_radius(w, h);
+        self.offsets.resize((w * h) as usize, [0; 4]);
+        self.offsets
+            .par_chunks_mut(w as usize)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, seed) in row.iter_mut().enumerate() {
+                    *seed = ao_pattern(x, y, radius).map(|v| v as i8);
+                }
+            });
+    }
+}
+
 fn render_single_view(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -733,6 +870,7 @@ fn render_single_view(
     cam: &ViewCamera,
     label: &str,
     opts: &StudioOptions,
+    ao: &AoPattern,
 ) -> ImageBuffer {
     let w = opts.width.max(1);
     let h = opts.height.max(1);
@@ -926,12 +1064,14 @@ fn render_single_view(
                     let b1 = gp.b1;
                     let b2 = 1.0 - b0 - b1;
 
+                    let source = &tris[st.source as usize];
+                    let attrs = st.attributes(&screen_tris, source);
                     let pz = b0 * st.lin_z[0] + b1 * st.lin_z[1] + b2 * st.lin_z[2];
 
                     let wp = [
-                        b0 * st.pos[0][0] + b1 * st.pos[1][0] + b2 * st.pos[2][0],
-                        b0 * st.pos[0][1] + b1 * st.pos[1][1] + b2 * st.pos[2][1],
-                        b0 * st.pos[0][2] + b1 * st.pos[1][2] + b2 * st.pos[2][2],
+                        b0 * attrs.pos[0][0] + b1 * attrs.pos[1][0] + b2 * attrs.pos[2][0],
+                        b0 * attrs.pos[0][1] + b1 * attrs.pos[1][1] + b2 * attrs.pos[2][1],
+                        b0 * attrs.pos[0][2] + b1 * attrs.pos[1][2] + b2 * attrs.pos[2][2],
                     ];
                     let wp_v3 = Vec3::new(wp[0] as f64, wp[1] as f64, wp[2] as f64);
 
@@ -946,23 +1086,29 @@ fn render_single_view(
                     };
 
                     let mut n = norm3([
-                        b0 * st.nrm[0][0] + b1 * st.nrm[1][0] + b2 * st.nrm[2][0],
-                        b0 * st.nrm[0][1] + b1 * st.nrm[1][1] + b2 * st.nrm[2][1],
-                        b0 * st.nrm[0][2] + b1 * st.nrm[1][2] + b2 * st.nrm[2][2],
+                        b0 * attrs.nrm[0][0] + b1 * attrs.nrm[1][0] + b2 * attrs.nrm[2][0],
+                        b0 * attrs.nrm[0][1] + b1 * attrs.nrm[1][1] + b2 * attrs.nrm[2][1],
+                        b0 * attrs.nrm[0][2] + b1 * attrs.nrm[1][2] + b2 * attrs.nrm[2][2],
                     ]);
                     if dot3(n, view_dir) < 0.0 {
                         n = [-n[0], -n[1], -n[2]];
                     }
 
-                    let uv = [
-                        (b0 * st.uv[0][0] + b1 * st.uv[1][0] + b2 * st.uv[2][0]) as f64,
-                        (b0 * st.uv[0][1] + b1 * st.uv[1][1] + b2 * st.uv[2][1]) as f64,
-                    ];
+                    let mat = &materials[source.mat_idx as usize];
+                    let (albedo, rough) = if matches!(mat.procedural, neoblender_ir::ProceduralTex::None) {
+                        (mat.base_color, mat.roughness.clamp(0.02, 1.0))
+                    } else {
+                        let uv = [
+                            (b0 * attrs.uv[0][0] + b1 * attrs.uv[1][0] + b2 * attrs.uv[2][0]) as f64,
+                            (b0 * attrs.uv[0][1] + b1 * attrs.uv[1][1] + b2 * attrs.uv[2][1]) as f64,
+                        ];
 
-                    let mat = &materials[st.mat_idx as usize];
-                    let albedo = eval_material_albedo(mat, wp_v3, uv);
-                    let rough = eval_material_roughness(mat, wp_v3, uv);
-                    let metallic = mat.metallic.clamp(0.0, 1.0);
+                        (
+                            eval_material_albedo(mat, wp_v3, uv),
+                            eval_material_roughness(mat, wp_v3, uv),
+                        )
+                    };
+                    let metallic = mat.metallic.clamp(0., 1.);
                     let clearcoat = mat.clearcoat.clamp(0.0, 1.0);
                     let ndotv = dot3(n, view_dir).clamp(0.02, 1.0);
 
@@ -976,9 +1122,13 @@ fn render_single_view(
                     // Direct studio key / fill / rim lighting
                     let mut col = [0.0f32; 3];
                     for l in &studio_lights {
-                        let ndotl = dot3(n, l.dir).max(0.0);
+                        let cosine = dot3(n, l.dir);
+                        if cosine <= -0.12 {
+                            continue;
+                        }
+                        let ndotl = cosine.max(0.0);
                         // Gentle wrap diffuse for smooth clay legibility on grazing turns
-                        let wrap_diff = ((dot3(n, l.dir) + 0.12) / 1.12).max(0.0);
+                        let wrap_diff = ((cosine + 0.12) / 1.12).max(0.0);
                         let h_vec = norm3([view_dir[0] + l.dir[0], view_dir[1] + l.dir[1], view_dir[2] + l.dir[2]]);
                         let ndoth = dot3(n, h_vec).max(0.0);
                         let vdoth = dot3(view_dir, h_vec).max(0.0);
@@ -1074,7 +1224,7 @@ fn render_single_view(
                     r_col[px] = col;
                     r_dep[px] = pz;
                     r_nrm[px] = n;
-                    r_obj[px] = st.obj_idx;
+                    r_obj[px] = source.obj_idx;
                 } else {
                     // Ground grid + soft contact shadow plane on background pixels
                     let (ro, rd) = cam.pixel_ray(ndc_x, ndc_y);
@@ -1147,17 +1297,8 @@ fn render_single_view(
     let wire = opts.wireframe.then_some((gbuf, screen_tris));
 
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
-    const SSAO_OFFSETS: [(f32, f32); 8] = [
-        (1.0, 0.0),
-        (-1.0, 0.0),
-        (0.0, 1.0),
-        (0.0, -1.0),
-        (0.707, 0.707),
-        (-0.707, 0.707),
-        (0.707, -0.707),
-        (-0.707, -0.707),
-    ];
-    let ssao_radius = (w.min(h) as f32 * 0.024).clamp(3.0, 14.0);
+    let ssao_radius = ao_radius(w, h);
+    debug_assert!(ao.offsets.is_empty() || ao.offsets.len() == total);
     let ssao_range = (diag as f32 * 0.14).max(0.05);
     let ssao_bias = (diag as f32 * 0.004).max(0.002);
     let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
@@ -1182,19 +1323,20 @@ fn render_single_view(
                 // SSAO-lite from depth buffer
                 if opts.ssao && !emissive_mask[idx] {
                     let xi = x as i32;
-                    // Interleaved gradient noise rotation angle per pixel
-                    let ign = ((52.982918 * ((0.06711056 * x as f32 + 0.00583715 * y as f32).fract())).fract())
-                        * std::f32::consts::TAU;
-                    let (sin_a, cos_a) = ign.sin_cos();
-
+                    let seed = match ao.offsets.get(idx) {
+                        Some(s) => s.map(i32::from),
+                        None => ao_pattern(x, y, ssao_radius),
+                    };
+                    let taps = ao_deltas(seed);
                     let mut occ = 0.0f32;
-                    for (k, &(ox, oy)) in SSAO_OFFSETS.iter().enumerate() {
-                        let rad = ssao_radius * if k < 4 { 0.55 } else { 1.0 };
-                        let rx = (ox * cos_a - oy * sin_a) * rad;
-                        let ry = (ox * sin_a + oy * cos_a) * rad;
-                        let sx = (xi + rx.round() as i32).clamp(0, wu as i32 - 1) as usize;
-                        let sy = (yi + ry.round() as i32).clamp(0, hu as i32 - 1) as usize;
-                        let sidx = sy * wu + sx;
+                    for (dx, dy) in taps {
+                        let sidx = if x >= 14 && y >= 14 && x + 14 < wu && y + 14 < hu {
+                            (yi + dy) as usize * wu + (xi + dx) as usize
+                        } else {
+                            let sx = (xi + dx).clamp(0, wu as i32 - 1) as usize;
+                            let sy = (yi + dy).clamp(0, hu as i32 - 1) as usize;
+                            sy * wu + sx
+                        };
                         if obj_id_buf[sidx] != u32::MAX {
                             let dz = z0 - lin_depth[sidx];
                             if dz > ssao_bias && dz < ssao_range {
@@ -1242,11 +1384,10 @@ fn render_single_view(
                 // Wireframe overlay via same-triangle screen-space barycentric derivatives
                 if let Some((gbuf, screen_tris)) = &wire {
                     let my_tri = gbuf[idx].tri_idx;
-                    let orig = &screen_tris.get(my_tri).orig_bary;
+                    let face = screen_tris.get(my_tri);
                     let bary = |i: usize| -> [f32; 3] {
                         let GPixel { b0, b1, .. } = gbuf[i];
-                        let b2 = 1.0 - b0 - b1;
-                        std::array::from_fn(|k| b0 * orig[0][k] + b1 * orig[1][k] + b2 * orig[2][k])
+                        face.bary(screen_tris, b0, b1)
                     };
                     let wb = bary(idx);
                     let wb_x = if x + 1 < wu && gbuf[idx + 1].tri_idx == my_tri {
@@ -1350,7 +1491,7 @@ fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
 /// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
 pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
     let (tris, materials, _) = flatten_scene_tris(scene, frame);
-    render_prepared(scene, frame, opts, &tris, &materials)
+    render_prepared(scene, frame, opts, &tris, &materials, &AoPattern::default())
 }
 
 /// Render a view using the current pose's flattened mesh and materials.
@@ -1360,6 +1501,7 @@ pub(crate) fn render_prepared(
     opts: &StudioOptions,
     tris: &[PackedTri],
     materials: &[Material],
+    ao: &AoPattern,
 ) -> ImageBuffer {
     let w = opts.width.max(2);
     let h = opts.height.max(2);
@@ -1399,7 +1541,17 @@ pub(crate) fn render_prepared(
                     show_labels: opts.show_labels,
                     ssao: opts.ssao,
                 };
-                let buf = render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, &sub_opts);
+                let buf = render_single_view(
+                    scene,
+                    frame,
+                    tris,
+                    materials,
+                    &scene_aabb,
+                    &cam,
+                    label,
+                    &sub_opts,
+                    &AoPattern::default(),
+                );
                 (ox, oy, buf)
             })
             .collect();
@@ -1417,7 +1569,7 @@ pub(crate) fn render_prepared(
     } else {
         let aspect = w as f64 / h as f64;
         let (cam, label) = build_view_camera(scene, frame, opts.view, &scene_aabb, aspect, None);
-        render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, opts)
+        render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, opts, ao)
     }
 }
 
@@ -1552,15 +1704,32 @@ pub fn render_filmstrip(
             .iter()
             .all(|&(i, _, _)| frames[i].object_world == first.object_world && frames[i].bone_world == first.bone_world);
     let shared = fixed_pose.then(|| flatten_scene_tris(scene, first));
-    let render = |(i, view, cam): (usize, StudioView, ViewCamera)| {
+    let partial = if fixed_pose {
+        None
+    } else {
+        FrameBatch::prepare(scene, views.iter().map(|&(i, _, _)| &frames[i]))
+    };
+    let hold = fixed_pose
+        && views[1..].iter().all(|&(i, view, cam)| {
+            view == views[0].1 && cam == views[0].2 && frames[i].object_aabb == first.object_aabb
+        });
+    let mut ao = AoPattern::default();
+    if !hold && views.len() >= 3 {
+        ao.prepare(cell_w, cell_h);
+    }
+    let render = |slot: usize| {
+        let (i, view, cam) = views[slot];
         let fr = &frames[i];
         let owned;
-        let (tris, materials, _) = match &shared {
-            Some(geometry) => geometry,
-            None => {
-                owned = flatten_scene_tris(scene, fr);
-                &owned
-            }
+        let updated;
+        let (tris, materials) = if let Some((t, m, _)) = &shared {
+            (t.as_slice(), m.as_slice())
+        } else if let Some(parts) = &partial {
+            updated = parts.geometry(slot);
+            (updated.0.as_ref(), updated.1)
+        } else {
+            owned = flatten_scene_tris(scene, fr);
+            (owned.0.as_slice(), owned.1.as_slice())
         };
         let opts = StudioOptions {
             width: cell_w,
@@ -1571,20 +1740,16 @@ pub fn render_filmstrip(
             show_labels: false,
             ssao: true,
         };
-        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts)
+        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts, &ao)
     };
-    let hold = fixed_pose
-        && views[1..].iter().all(|&(i, view, cam)| {
-            view == views[0].1 && cam == views[0].2 && frames[i].object_aabb == first.object_aabb
-        });
-    let still = hold.then(|| render(views[0]));
+    let still = hold.then(|| render(0));
     let rendered_cells: Vec<(usize, ImageBuffer)> = views
         .par_iter()
         .enumerate()
         .map(|(cell_idx, &spec)| {
             let (frame_idx, _, cam) = spec;
             let fr = &frames[frame_idx];
-            let mut img = still.clone().unwrap_or_else(|| render(spec));
+            let mut img = still.clone().unwrap_or_else(|| render(cell_idx));
 
             // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
             if show_trails && frame_idx > 0 {
@@ -1657,6 +1822,108 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cached_ao_seeds_include_borders_and_skip_large_frames() {
+        let mut offsets = AoPattern::default();
+        offsets.prepare(4096, 2048);
+        assert!(offsets.offsets.is_empty());
+        let (w, h) = (613, 609);
+        offsets.prepare(w, h);
+        assert_eq!(offsets.offsets.len(), (w * h) as usize);
+        for (i, seed) in offsets.offsets.iter().enumerate() {
+            assert_eq!(
+                seed.map(i32::from),
+                ao_pattern(i % w as usize, i / w as usize, ao_radius(w, h))
+            );
+            assert!(seed.iter().all(|v| v.abs() <= 14));
+        }
+    }
+
+    #[test]
+    fn compressed_ao_pattern_preserves_all_rotations_and_rounding() {
+        const SSAO_OFFSETS: [(f32, f32); 8] = [
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (0.707, 0.707),
+            (-0.707, 0.707),
+            (0.707, -0.707),
+            (-0.707, -0.707),
+        ];
+
+        for w in [31, 127, 191, 256, 287, 417, 512, 583, 599, 4096] {
+            let r = (w as f32 * 0.024).clamp(3., 14.);
+            for y in (0..w).step_by(17) {
+                for x in (0..w).step_by(13) {
+                    let ign = ((52.982918 * ((0.06711056 * x as f32 + 0.00583715 * y as f32).fract())).fract())
+                        * std::f32::consts::TAU;
+                    let (s, c) = ign.sin_cos();
+                    let expected = std::array::from_fn(|i| {
+                        let (ox, oy) = SSAO_OFFSETS[i];
+                        let rad = r * if i < 4 { 0.55 } else { 1. };
+                        (
+                            ((ox * c - oy * s) * rad).round() as i32,
+                            ((ox * s + oy * c) * rad).round() as i32,
+                        )
+                    });
+                    assert_eq!(ao_deltas(ao_pattern(x, y, r)), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn deferred_attributes_follow_winding_and_clipped_barycentrics() {
+        let cam = ViewCamera::build_persp(Vec3::ZERO, -Vec3::Z, Vec3::Y, std::f64::consts::FRAC_PI_2, 1., 1., 8.);
+        let face = PackedTri {
+            v0: [0., 0.3, -2.],
+            e1: [-0.8, -0.7, 0.],
+            e2: [0.8, -0.7, 0.],
+            n0: [1., 0., 0.],
+            n1: [0., 1., 0.],
+            n2: [0., 0., 1.],
+            uv0: [0., 0.],
+            uv1: [1., 0.],
+            uv2: [0., 1.],
+            ..Default::default()
+        };
+        let mut reverse = face;
+        std::mem::swap(&mut reverse.e1, &mut reverse.e2);
+        let mut clipped = face;
+        clipped.v0[2] = -0.5;
+        clipped.e1[2] = -1.5;
+        clipped.e2[2] = -1.5;
+        let tris = [face, reverse, clipped];
+        let projection = Projected::new(&tris, &cam, 101, 101);
+        let mut counts = [0; 3];
+        for (_, screen) in projection.ordered() {
+            counts[match screen.order {
+                FaceOrder::Forward => 0,
+                FaceOrder::Reversed => 1,
+                FaceOrder::Clipped(_) => 2,
+            }] += 1;
+            let tri = &tris[screen.source as usize];
+            let attrs = screen.attributes(&projection, tri);
+            for (a, b) in [(1., 0.), (0., 1.), (0., 0.), (0.125, 0.375)] {
+                let source = screen.bary(&projection, a, b);
+                let at = |u: f32, v: f32, w: f32| a * u + b * v + (1. - a - b) * w;
+                for k in 0..3 {
+                    let pos = at(attrs.pos[0][k], attrs.pos[1][k], attrs.pos[2][k]);
+                    let expected = tri.v0[k] + source[1] * tri.e1[k] + source[2] * tri.e2[k];
+                    assert!((pos - expected).abs() < 1e-6);
+                    assert_eq!(at(attrs.nrm[0][k], attrs.nrm[1][k], attrs.nrm[2][k]), source[k]);
+                }
+                for k in 0..2 {
+                    assert_eq!(at(attrs.uv[0][k], attrs.uv[1][k], attrs.uv[2][k]), source[k + 1]);
+                }
+            }
+        }
+        assert_eq!(counts, [1, 1, 2]);
+        assert_eq!(projection.0[0].clipped.len(), 2);
+        assert!(std::mem::size_of::<ScreenTri>() <= 96);
+    }
+
+    #[test]
     fn projection_keeps_split_faces_ordered_across_empty_chunks() {
         let cam = ViewCamera::build_persp(Vec3::ZERO, -Vec3::Z, Vec3::Y, std::f64::consts::FRAC_PI_2, 1., 1., 8.);
         let split = PackedTri {
@@ -1674,7 +1941,8 @@ mod tests {
         let mut ids = Vec::new();
         for (id, st) in projected.ordered() {
             assert!(std::ptr::eq(projected.get(id), st));
-            ids.push(st.obj_idx);
+            assert!(matches!(st.order, FaceOrder::Clipped(_)));
+            ids.push(input[st.source as usize].obj_idx);
         }
         let expected: Vec<_> = (0..Projected::CHUNK)
             .chain([Projected::CHUNK * 2])

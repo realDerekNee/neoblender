@@ -1,0 +1,177 @@
+//! Reuse exact world-space triangle ranges within a short batch of poses.
+//! This has the same rounding and crease decisions as independent stills,
+//! even when a moving object changes winding or loses degenerate faces.
+use super::{append_mesh, flatten_scene_tris, EvaluatedFrame, Material, PackedTri, Scene};
+use std::{borrow::Cow, collections::BTreeSet, ops::Range};
+
+struct Change<'a> {
+    id: &'a str,
+    object: &'a neoblender_ir::SceneObject,
+    mesh: &'a neoblender_ir::TriMesh,
+    index: u32,
+    material: u32,
+    range: Range<usize>,
+}
+
+pub(crate) struct FrameBatch<'a> {
+    scene: &'a Scene,
+    frames: Vec<&'a EvaluatedFrame>,
+    base: Vec<PackedTri>,
+    materials: Vec<Material>,
+    changed: Vec<Change<'a>>,
+}
+
+impl<'a> FrameBatch<'a> {
+    pub(crate) fn prepare(scene: &'a Scene, frames: impl ExactSizeIterator<Item = &'a EvaluatedFrame>) -> Option<Self> {
+        if frames.len() < 3 || scene.objects.len() < 2 {
+            return None;
+        }
+        let frames: Vec<_> = frames.collect();
+        let first = frames[0];
+        let limit = (scene.objects.len() / 2).min(256);
+        let mut dirty = BTreeSet::new();
+        for &fr in &frames[1..] {
+            if fr.bone_world != first.bone_world || fr.object_world.len() != first.object_world.len() {
+                return None;
+            }
+            for ((key, world), (k, v)) in first.object_world.iter().zip(&fr.object_world) {
+                if key != k {
+                    return None;
+                }
+                if world != v {
+                    dirty.insert(key.as_str());
+                    if dirty.len() > limit {
+                        return None;
+                    }
+                }
+            }
+        }
+        let mut total = 0;
+        let mut changed = Vec::new();
+        let mut moving = 0;
+        let mut idx = 0;
+        for (id, object) in &scene.objects {
+            if !object.visible {
+                continue;
+            }
+            let Some(mesh) = scene.meshes.get(&object.mesh_id) else {
+                continue;
+            };
+            total += mesh.indices.len();
+            if dirty.contains(id.as_str()) {
+                moving += mesh.indices.len();
+                changed.push(Change {
+                    id,
+                    object,
+                    mesh,
+                    index: idx,
+                    material: 0,
+                    range: 0..0,
+                });
+            }
+            idx += 1;
+        }
+        if total < 4096 || moving > total / 2 {
+            return None;
+        }
+        let (base, materials, _) = flatten_scene_tris(scene, first);
+        for job in &mut changed {
+            let start = base.partition_point(|t| t.obj_idx < job.index);
+            let end = base.partition_point(|t| t.obj_idx <= job.index);
+            // No reference face means no known material slot. A zero-scale
+            // object could become visible later, so use full extraction.
+            job.material = base.get(start..end)?.first()?.mat_idx;
+            job.range = start..end;
+        }
+        Some(Self {
+            scene,
+            frames,
+            base,
+            materials,
+            changed,
+        })
+    }
+
+    pub(crate) fn geometry(&self, i: usize) -> (Cow<'_, [PackedTri]>, &[Material]) {
+        let frame = self.frames[i];
+        if i == 0 || self.changed.is_empty() {
+            return (Cow::Borrowed(&self.base), &self.materials);
+        }
+        let mut out = Vec::with_capacity(self.base.len());
+        let mut start = 0;
+        for job in &self.changed {
+            out.extend_from_slice(&self.base[start..job.range.start]);
+            append_mesh(
+                self.scene,
+                frame,
+                job.id,
+                job.object,
+                job.mesh,
+                job.material,
+                job.index,
+                None,
+                &mut out,
+            );
+            start = job.range.end;
+        }
+        out.extend_from_slice(&self.base[start..]);
+        (Cow::Owned(out), &self.materials)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neoblender_ir::{Mat4, RayVisibility, Vec3};
+
+    #[test]
+    fn changing_mesh_lengths_and_mirrors_match_independent_frames() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(
+                "a=box(1,1,1)|mat(\"gold\")\nb=sphere(2,64,48)\nc=cyl(1,2,48)|mat(\"gold\")\nd=box(1,2,3)",
+                true,
+            )
+            .unwrap();
+        let scene = &mut session.scene;
+        scene.ray_visibility.insert(
+            "c".into(),
+            RayVisibility {
+                shadow: false,
+                ..Default::default()
+            },
+        );
+        let original = neoblender_kernel::evaluate_frame(scene, 0.);
+        let mut frames = vec![original.clone(); 5];
+        for (i, s) in [1., 0., -1., 2.7, 1.].into_iter().enumerate() {
+            let f = &mut frames[i];
+            f.object_world.insert("a".into(), Mat4::from_scale(Vec3::new(s, s, s)));
+            f.object_world.insert(
+                "c".into(),
+                Mat4::from_translation(Vec3::new((i % 3) as f64 - 1., 0., 0.))
+                    .mul(&Mat4::from_scale(Vec3::new(1., 1., s))),
+            );
+        }
+        let batch = FrameBatch::prepare(scene, frames.iter()).unwrap();
+        assert_eq!(batch.changed.len(), 2);
+        for (i, fr) in frames.iter().enumerate() {
+            let (tris, mats) = batch.geometry(i);
+            let (expected, styles, _) = flatten_scene_tris(scene, fr);
+            assert_eq!(mats, styles);
+            assert_eq!(tris.len(), expected.len());
+            for (j, (x, y)) in tris.iter().zip(expected.iter()).enumerate() {
+                assert_eq!(x, y, "frame {i} face {j}");
+            }
+        }
+        frames.swap(0, 1);
+        assert!(FrameBatch::prepare(scene, frames.iter()).is_none());
+        frames.swap(0, 1);
+        frames[1]
+            .bone_world
+            .insert(("rig".into(), "joint".into()), (Mat4::IDENTITY, [0.; 3], [1.; 3]));
+        assert!(FrameBatch::prepare(scene, frames.iter()).is_none());
+        frames[1].bone_world.clear();
+        frames[1].object_world.remove("c");
+        assert!(FrameBatch::prepare(scene, frames.iter()).is_none());
+    }
+}

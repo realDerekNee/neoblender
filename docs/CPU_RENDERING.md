@@ -158,6 +158,10 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   in source order. Workers solve independent vertex fans and scatter their
   results back to the original corners. The edge storage of each worker
   covers just its range of neighbors.
+  Native runs with multiple workers can also prepare independent objects
+  in parallel once there are at least 8,192 triangles. Groups return in
+  object order, including meshes with rejected faces. Temporary triangle
+  arrays hold up to 131,072 faces per batch (about 18 MiB).
 - The default native builder partitions large meshes in parallel. Left and
   right children share one preallocated node array. After they finish, their
   descendants are packed in the original depth-first order. At 16,384
@@ -269,8 +273,9 @@ filtering so the kernel can use neighbors across the boundaries.
 
 Studio projects independent groups of triangles in parallel. Rasterization
 preserves primitive order and the 32 × 32 tile origins for depth ties and
-edge coverage. Each worker can write its row bands directly. Only wireframe
-views read original triangle coordinates after shading. The ground plane
+edge coverage. Each worker can write its row bands directly. Projected
+faces reference their source vertices by index and winding. Faces cut
+by the near plane also carry interpolated attributes. The ground plane
 uses a bounded XY grid for soft shadows, with a direct loop on small or
 heavily overlapping scenes.
 
@@ -278,6 +283,17 @@ Within one filmstrip, camera-only animation can share the transformed mesh.
 If the resolved camera, object and bone poses, and object bounds also stay
 fixed, the sheet can reuse the shaded cell. Frame badges and motion trails
 are applied individually. Camera roll is part of the comparison.
+
+For larger assemblies with only a few moving objects, a sheet or short
+batch of movie frames can also reuse unchanged ranges of world-space
+triangles. Moving objects are evaluated from their original meshes and
+transforms, even if their scale changes sign. Bone motion, missing object
+transforms or a moving object without reference faces cause the batch
+to use independent extractions.
+For filmstrips and Studio movies with several distinct views at the same
+resolution, the eight ambient occlusion offsets can share two rotation
+seeds per pixel. This uses up to 16 MiB per sequence. Depth is sampled
+from each new view. Larger frames compute the offsets on demand.
 
 A-Trous filters use the available guides and share clamped tap positions
 across rows. A fully sky-classified frame still receives highlight cleanup.
