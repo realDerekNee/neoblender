@@ -12,6 +12,9 @@ use std::f32::consts::{PI, TAU};
 use std::io::Write;
 use std::path::Path;
 
+mod resident;
+pub(crate) use resident::cached_env_map;
+
 /// Single entry in an O(1) Vose alias table (8 bytes, GPU-friendly alignment).
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -76,6 +79,7 @@ pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
     out
 }
 
+#[derive(Clone)]
 pub struct EnvMap {
     pub width: usize,
     pub height: usize,
@@ -128,26 +132,34 @@ impl EnvMap {
     }
 
     pub fn from_environment_sized(env: &Environment, w: usize, h: usize) -> Self {
-        let strength = env.strength.max(0.0);
-        if env.preset == EnvPreset::Solid && env.hdri_path.is_none() {
-            return Self::finish(1, 1, vec![env.bg_color], strength, Some(env.bg_color));
-        }
         if let Some(p) = &env.hdri_path {
             match read_hdr(Path::new(p)) {
-                Ok((iw, ih, px)) => {
-                    // Rotating texels here would filter twice for non-integral column shifts.
-                    let mut map = Self::finish(iw, ih, px, strength, None);
-                    if env.hdri_rotation_deg.is_finite() {
-                        map.rotation_turns = (env.hdri_rotation_deg % 360.0) / 360.0;
-                    }
-                    return map;
-                }
-                // Not silent: the DSL rejects unreadable HDRIs up front; scenes from other sources say so here.
-                Err(e) => eprintln!(
-                    "neoblender: HDRI '{p}' could not be read ({e}); lighting with the {:?} preset instead",
-                    env.preset
-                ),
+                Ok(data) => return Self::from_hdr(env, data),
+                Err(e) => report_missing_hdr(env, p, &e),
             }
+        }
+        Self::from_preset(env, w, h)
+    }
+
+    fn rotation(degrees: f32) -> f32 {
+        if degrees.is_finite() {
+            (degrees % 360.0) / 360.0
+        } else {
+            0.
+        }
+    }
+
+    fn from_hdr(env: &Environment, (w, h, pixels): HdrImage) -> Self {
+        // Keep texels in source space. Baking a fractional shift would filter twice.
+        let mut map = Self::finish(w, h, pixels, env.strength.max(0.), None);
+        map.rotation_turns = Self::rotation(env.hdri_rotation_deg);
+        map
+    }
+
+    fn from_preset(env: &Environment, w: usize, h: usize) -> Self {
+        let strength = env.strength.max(0.0);
+        if env.preset == EnvPreset::Solid {
+            return Self::finish(1, 1, vec![env.bg_color], strength, Some(env.bg_color));
         }
         if env.preset == EnvPreset::Sky {
             return Self::bake_sky(&env.sky.clone().unwrap_or_default(), w, h, strength);
@@ -607,14 +619,15 @@ fn rotate_columns(w: usize, h: usize, px: &[[f32; 3]], turns: f64) -> Vec<[f32; 
     out
 }
 
-type HdrRegistry = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<(usize, usize, Vec<[f32; 3]>)>>>;
+type HdrImage = (usize, usize, Vec<[f32; 3]>);
+type HdrRegistry = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<HdrImage>>>;
 static REGISTERED_HDR: std::sync::OnceLock<HdrRegistry> = std::sync::OnceLock::new();
 
 /// Register an in-memory linear equirectangular world map (rows top to bottom, +Z up as in a `.hdr`)
 /// under `path`, so an `Environment::hdri_path` equal to `path` reads it instead of a file. For
 /// WebAssembly viewers, which decode their HDRI themselves.
 pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result<(), String> {
-    if w == 0 || h == 0 || px.len() != w * h {
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(px.len()) {
         return Err(format!("{path}: expected {}x{} pixels, got {}", w, h, px.len()));
     }
     REGISTERED_HDR
@@ -625,18 +638,26 @@ pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result
     Ok(())
 }
 
+fn registered_hdr(path: &str) -> Option<std::sync::Arc<HdrImage>> {
+    REGISTERED_HDR.get()?.lock().ok()?.get(path).cloned()
+}
+
+fn report_missing_hdr(env: &Environment, p: &str, error: &str) {
+    eprintln!(
+        "neoblender: HDRI '{p}' could not be read ({error}); lighting with the {:?} preset instead",
+        env.preset
+    );
+}
+
 /// Minimal Radiance `.hdr` reader (flat + new-style RLE, `-Y H +X W` orientation).
 pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
-    if let Some(m) = REGISTERED_HDR.get() {
-        if let Some(e) = m
-            .lock()
-            .ok()
-            .and_then(|m| m.get(path.to_string_lossy().as_ref()).cloned())
-        {
-            return Ok((e.0, e.1, e.2.clone()));
-        }
+    if let Some(image) = registered_hdr(&path.to_string_lossy()) {
+        return Ok((*image).clone());
     }
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    decode_hdr(&std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+fn decode_hdr(data: &[u8]) -> Result<HdrImage, String> {
     let mut pos = 0usize;
     let mut line = || -> Option<String> {
         let start = pos;

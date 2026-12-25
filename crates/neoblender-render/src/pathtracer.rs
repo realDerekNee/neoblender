@@ -17,7 +17,7 @@ use crate::bvh4::Bvh4;
 use crate::clock::Instant;
 use crate::cycles_tex::{eval_height, graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
-use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
+use crate::envmap::{build_alias_table, cached_env_map, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
     energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_alpha, ggx_d_aniso, ggx_d_at,
@@ -2860,43 +2860,6 @@ pub(crate) struct Ctx<'a> {
     pub(crate) fog_color: [f32; 3],
     pub(crate) fog_anisotropy: f32,
     _p: std::marker::PhantomData<&'a ()>,
-}
-
-/// World map for `env`, reused while the environment stays the same (baking the analytic sky + its
-/// sampling CDFs is 2-10 ms, and agents re-render the same world many times).
-fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
-    use std::sync::{Arc, Mutex};
-    static CACHE: Mutex<Option<(String, Arc<EnvMap>)>> = Mutex::new(None);
-    // A relative HDRI path names a different file per working directory (resident processes serve many),
-    // so key on the resolved file as well as its size and modification time.
-    let stamp = env.hdri_path.as_ref().and_then(|p| {
-        let m = std::fs::metadata(p).ok()?;
-        Some((std::fs::canonicalize(p).ok(), m.len(), m.modified().ok()))
-    });
-    let key = format!("{env:?}|{stamp:?}");
-    if let Ok(c) = CACHE.lock() {
-        if let Some((k, m)) = c.as_ref() {
-            if *k == key {
-                return m.clone();
-            }
-        }
-    }
-    // A raster AmbientLight illuminates diffuse surfaces only; it isn't an
-    // environment map and must not appear in metallic or dielectric reflections.
-    let m = if env.raster_lighting.is_some()
-        && matches!(env.preset, neoblender_ir::EnvPreset::Solid)
-        && env.hdri_path.is_none()
-    {
-        let mut world = env.clone();
-        world.bg_color = [0.; 3];
-        Arc::new(EnvMap::from_environment(&world))
-    } else {
-        Arc::new(EnvMap::from_environment(env))
-    };
-    if let Ok(mut c) = CACHE.lock() {
-        *c = Some((key, m.clone()));
-    }
-    m
 }
 
 impl Ctx<'_> {
