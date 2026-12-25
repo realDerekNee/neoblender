@@ -57,6 +57,20 @@ try {
   ]) assert.throws(() => a.addImage(...args));
   assert.throws(() => a.eval(source.replace('"art"', '"missing"')), /missing.*addImage/);
   assert.deepEqual(a.glb(), first);
+  const studioOpts = { width: 85, height: 55, view: 'cam' };
+  const studioRed = a.renderStudio(studioOpts);
+  const studioBlue = b.renderStudio(studioOpts);
+  const middle = png => {
+    const { width, height, rgba } = decodePng(png);
+    const i = (Math.floor(height / 2) * width + Math.floor(width / 2)) * 4;
+    return rgba.slice(i, i + 4);
+  };
+  const r = middle(studioRed), u = middle(studioBlue);
+  assert(r[0] > r[2] + 20 && u[2] > u[0] + 20);
+  const quadRed = a.renderStudio({ width: 131, height: 97 });
+  const sheetRed = a.renderFilmstrip({ width: 600, height: 450 });
+  assert.notDeepEqual(quadRed, b.renderStudio({ width: 131, height: 97 }));
+  assert.notDeepEqual(sheetRed, b.renderFilmstrip({ width: 600, height: 450 }));
   const opts = { width: 32, height: 18, samples: 3, denoise: false };
   const tracing = features().includes('pathtrace');
   let frame;
@@ -69,11 +83,14 @@ try {
   }
   a.addImage('art', 1, 1, blue);
   assert.deepEqual(a.glb(), second);
+  assert.deepEqual(a.renderStudio(studioOpts), studioBlue);
   if (tracing) assert.deepEqual(a.renderPathtrace(opts).png, b.renderPathtrace(opts).png);
   a.eval('');
   a.clearImages();
   assert.throws(() => a.eval(source), /addImage/);
   a.rollback('red');
+  assert.deepEqual(a.renderStudio(studioOpts), studioRed);
+  assert.deepEqual(a.renderFilmstrip({ width: 600, height: 450 }), sheetRed);
   assert.deepEqual(a.glb(), first);
   if (tracing) assert.deepEqual(a.renderPathtrace(opts).png, frame);
   a.free();
@@ -91,6 +108,28 @@ try {
   b.free();
   preview?.free();
   mix?.free();
+}
+
+const cutout = new Scene();
+try {
+  const front = source.replace('project="flat"', 'alpha_mode="mask", project="flat"');
+  const options = { width: 79, height: 57, view: 'cam' };
+  cutout.addImage('art', 1, 1, red);
+  cutout.eval(front);
+  const full = cutout.renderStudio(options);
+  cutout.addImage('art', 1, 1, rgba(255, 0, 0, 0));
+  const hole = cutout.renderStudio(options);
+  assert.notDeepEqual(full, hole);
+  cutout.addImage('art', 1, 1, rgba(255, 0, 0, 64));
+  assert.deepEqual(cutout.renderStudio(options), hole);
+  cutout.eval(front.replace('"mask"', '"blend"'));
+  const partial = cutout.renderStudio(options);
+  assert.notDeepEqual(partial, full);
+  assert.notDeepEqual(partial, hole);
+  cutout.eval(front.replace('"mask"', '"opaque"'));
+  assert.deepEqual(cutout.renderStudio(options), full);
+} finally {
+  cutout.free();
 }
 
 const packed = new Scene();

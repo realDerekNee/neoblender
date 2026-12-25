@@ -94,8 +94,11 @@ The name matches the script exactly and has no network or filesystem meaning.
 R, roughness in G and metallic in B. The separate `roughness_map`,
 `metallic_map` and `ao_map` use the same channels. `alpha_map` uses G,
 `alpha_cutoff=0.5` makes a cutout, and `normal_map` takes OpenGL normals.
-The path tracer computes occlusion. GLB includes the occlusion map for raster viewers.
-Use the path tracer or progressive preview to evaluate texture appearance.
+Both builds display image materials in `renderStudio` and `renderFilmstrip`.
+Studio applies occlusion maps to ambient light and reflections. Masked
+pixels reveal the surface behind them. Blend mode composites up to eight
+fractional layers per pixel in linear light. A new render sees replacement
+images. The path tracer computes occlusion and handles deeper transparency.
 
 Each scene owns its names. Uploading a replacement changes subsequent renders
 and exports. Existing previews, LightMix captures and named snapshots retain
