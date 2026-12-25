@@ -588,6 +588,7 @@ fn parse_mtl(text: &str, dir: &Path, defs: &mut HashMap<String, Material>, warni
     struct MtlExtra {
         ns: Option<f32>,
         pr: Option<f32>,
+        pm: Option<f32>,
         ke: Option<[f32; 3]>,
         maps: neoblender_ir::MaterialMaps,
         any_map: bool,
@@ -597,8 +598,12 @@ fn parse_mtl(text: &str, dir: &Path, defs: &mut HashMap<String, Material>, warni
         m.roughness = match (x.pr, x.ns) {
             (Some(r), _) => r.clamp(0.0, 1.0),
             (None, Some(ns)) => 1.0 - (ns.clamp(0.0, 1000.0) / 1000.0).sqrt(),
+            _ if x.maps.roughness.is_some() => 1.0,
             _ => 0.5,
         };
+        // Factors multiply textures. An omitted Pm must not zero a metal
+        // map, while an explicit Pm of zero remains meaningful.
+        m.metallic = x.pm.unwrap_or(if x.maps.metallic.is_some() { 1. } else { 0. });
         if let Some(ke) = x.ke {
             m.emission = ke;
             m.emission_strength = if ke.iter().any(|&c| c > 0.0) { 1.0 } else { 0.0 };
@@ -621,7 +626,6 @@ fn parse_mtl(text: &str, dir: &Path, defs: &mut HashMap<String, Material>, warni
             let mut m = Material::preset("studio_clay");
             m.name = rest.to_string();
             m.base_color = [0.8, 0.8, 0.8];
-            m.metallic = 0.0;
             m.ior = 1.5;
             m.clearcoat = 0.0;
             cur = Some((rest.to_string(), m, MtlExtra::default()));
@@ -633,7 +637,7 @@ fn parse_mtl(text: &str, dir: &Path, defs: &mut HashMap<String, Material>, warni
             "Kd" if f.len() >= 3 => m.base_color = [f[0], f[1], f[2]],
             "Ns" if !f.is_empty() => x.ns = Some(f[0]),
             "Pr" if !f.is_empty() => x.pr = Some(f[0]),
-            "Pm" if !f.is_empty() => m.metallic = f[0].clamp(0.0, 1.0),
+            "Pm" if !f.is_empty() => x.pm = Some(f[0].clamp(0.0, 1.0)),
             "d" if !f.is_empty() => m.alpha = f[0].clamp(0.0, 1.0),
             "Tr" if !f.is_empty() => m.alpha = (1.0 - f[0]).clamp(0.0, 1.0),
             "Ke" if f.len() >= 3 => x.ke = Some([f[0], f[1], f[2]]),
@@ -643,11 +647,8 @@ fn parse_mtl(text: &str, dir: &Path, defs: &mut HashMap<String, Material>, warni
                 let (file, opts) = mtl_map_args(rest);
                 // Windows-authored MTL files often use backslashes.
                 let file = file.replace('\\', "/");
-                let res = crate::gltf_import::resolve_relative(dir, &file).and_then(|p| {
-                    let head = std::fs::read(&p).map_err(|e| format!("cannot be read ({e})"))?;
-                    crate::gltf_import::image_kind(&head[..head.len().min(16)])?;
-                    Ok(std::fs::canonicalize(&p).unwrap_or(p))
-                });
+                let res =
+                    crate::gltf_import::resolve_relative(dir, &file).and_then(crate::gltf_import::checked_image_path);
                 let path = match res {
                     Ok(p) => p.to_string_lossy().into_owned(),
                     Err(e) => {

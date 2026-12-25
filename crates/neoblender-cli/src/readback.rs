@@ -4,7 +4,8 @@
 //!
 //! Compared per object (glTF node / OBJ object name = object id): presence (missing, extra, arriving without
 //! triangles), triangle count, world bounds (within 1 % of the object's largest side, at least 1 mm), material
-//! (name, base color, metallic, roughness; transmission for glTF) and, for glTF, which texture slots hold an image.
+//! (name, base color, metallic, roughness, transmission for glTF), texture slot presence and the pixels
+//! of channel-packed glTF textures.
 //! Bounds off by one factor on every object are one *units* finding; bounds that match once axes are swapped or
 //! flipped are an *up-axis* finding (several objects alike) or a *facing* / *mirrored* finding (one object). A file
 //! the importer cannot read is a finding, never a failed export. `.stl` holds one merged mesh, so only its total
@@ -81,6 +82,7 @@ pub(crate) struct MatDesc {
     pub transmission: Option<f64>,
     /// Texture slots holding an image (glTF names).
     pub textures: Vec<&'static str>,
+    pub packed_issues: Vec<&'static str>,
 }
 
 /// One side of the comparison: its mesh objects, plus (file side) the names of nodes without triangles.
@@ -365,7 +367,7 @@ fn scene_material(scene: &Scene, obj: &SceneObject, format: Format) -> Option<Ma
     let mut textures = Vec::new();
     if let (true, Some(mp)) = (glb, maps) {
         let slots = [
-            (mp.base_color.is_some(), "baseColorTexture"),
+            (mp.base_color.is_some() || mp.alpha.is_some(), "baseColorTexture"),
             (
                 mp.roughness.is_some() || mp.metallic.is_some(),
                 "metallicRoughnessTexture",
@@ -387,6 +389,7 @@ fn scene_material(scene: &Scene, obj: &SceneObject, format: Format) -> Option<Ma
         roughness: (!(glb && graph_roughness)).then(|| clamp01(m.roughness)),
         transmission: glb.then(|| clamp01(m.transmission)),
         textures,
+        packed_issues: Vec::new(),
     })
 }
 
@@ -414,6 +417,7 @@ fn file_material(m: &Material, format: Format) -> MatDesc {
         roughness: Some(m.roughness as f64),
         transmission: glb.then_some(m.transmission as f64),
         textures,
+        packed_issues: Vec::new(),
     }
 }
 
@@ -641,6 +645,7 @@ fn describe_file(
         import_asset(path)?
     };
     let mut desc = Desc::default();
+    let mut packed_checks = BTreeMap::new();
     for node in &asset.nodes {
         if node.tris.is_empty() {
             desc.empty_nodes.push(node.name.clone());
@@ -662,8 +667,24 @@ fn describe_file(
             .first()
             .and_then(|(part, _)| asset.parts.get(*part))
             .and_then(|p| p.material)
-            .and_then(|m| asset.materials.get(m))
-            .map(|m| file_material(m, format));
+            .and_then(|slot| {
+                let imported = asset.materials.get(slot)?;
+                let mut desc = file_material(imported, format);
+                if format == Format::Glb {
+                    let source = scene
+                        .objects
+                        .get(&node.name)
+                        .and_then(|obj| scene.materials.get_key_value(&obj.material_id))
+                        .filter(|(_, src)| src.maps.is_some());
+                    if let Some((id, src)) = source {
+                        desc.packed_issues = packed_checks
+                            .entry((id, slot))
+                            .or_insert_with(|| neoblender_export::glb::packed_texture_issues(src, imported))
+                            .clone();
+                    }
+                }
+                Some(desc)
+            });
         desc.objects.push(ObjDesc {
             name: node.name.clone(),
             tris,
@@ -964,6 +985,13 @@ pub(crate) fn compare(expected: &Desc, actual: &Desc, rules: &Rules) -> Vec<Find
                     .filter(|s| !am.textures.contains(s))
                     .map(|s| slot_label(s))
                     .collect();
+                if !am.packed_issues.is_empty() {
+                    out.push(Finding::of(
+                        "texture",
+                        &e.name,
+                        format!("material {}: {}", em.name, am.packed_issues.join(", ")),
+                    ));
+                }
                 if !lost.is_empty() {
                     out.push(Finding::of(
                         "texture",
@@ -1165,6 +1193,7 @@ mod tests {
             roughness: Some(0.4),
             transmission: Some(0.0),
             textures: vec!["baseColorTexture"],
+            packed_issues: Vec::new(),
         }
     }
 
@@ -1455,6 +1484,65 @@ mod tests {
             );
             assert_eq!(rb.lines("f").len(), 1);
         }
+    }
+
+    #[test]
+    fn readback_checks_packed_channels_even_when_both_slots_are_present() {
+        use neoblender_ir::{ImageMap, MaterialMaps};
+        let mut scene = eval("tile = plane(2,2) | mat(\"matte_white\", roughness=.27)\n");
+        let id = scene.objects["tile"].material_id.clone();
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../neoblender-export/testdata/solid_8x8.jpg");
+        let map = ImageMap {
+            path: path.to_string_lossy().into_owned(),
+            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            flip_y: false,
+            srgb: false,
+            nearest: true,
+            wrap_s: 1001,
+            wrap_t: 1001,
+            channel: 0,
+            uv_set: 0,
+        };
+        scene.materials.get_mut(&id).unwrap().maps = Some(MaterialMaps {
+            alpha: Some(map.clone()),
+            roughness: Some(map.clone()),
+            transparent: true,
+            ..MaterialMaps::default()
+        });
+        let p = temp("packing.glb");
+        let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        std::fs::write(&p, &bytes).unwrap();
+        let clean = read_back(&scene, &p).unwrap();
+        assert!(clean.clean, "{:?}", clean.findings);
+        let broken = tamper(&bytes, |j| {
+            let m = j["materials"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|m| m["alphaMode"] == "BLEND")
+                .unwrap();
+            m["alphaMode"] = Value::from("OPAQUE");
+            let pbr = &mut m["pbrMetallicRoughness"];
+            let index = pbr["baseColorTexture"]["index"].clone();
+            pbr["baseColorTexture"]["index"] = pbr["metallicRoughnessTexture"]["index"].clone();
+            pbr["metallicRoughnessTexture"]["index"] = index;
+        });
+        std::fs::write(&p, broken).unwrap();
+        let broken = read_back(&scene, &p).unwrap();
+        assert_eq!(kinds(&broken.findings), ["texture"], "{:?}", broken.findings);
+        let text = &broken.findings[0].text;
+        for word in ["alpha blending", "alpha pixels", "metallic pixels"] {
+            assert!(text.contains(word), "{text}");
+        }
+        // One texture slot remains present when GLB cannot represent two
+        // UV sets. Report the lost channel even with a valid image in it.
+        scene.materials.get_mut(&id).unwrap().maps.as_mut().unwrap().metallic = Some(ImageMap { uv_set: 1, ..map });
+        std::fs::write(&p, neoblender_export::export_glb_bytes(&scene).unwrap()).unwrap();
+        let mismatch = read_back(&scene, &p).unwrap();
+        assert!(mismatch
+            .findings
+            .iter()
+            .any(|f| f.kind == "texture" && f.text.contains("metallic map omitted")));
     }
 
     #[test]
