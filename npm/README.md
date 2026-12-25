@@ -122,6 +122,29 @@ client-supplied geometry. It accepts the following calls.
   by `spp` and divide the accumulated sums by the total sample count.
 - `free()` releases the view and its assets.
 
+Use `resolveSums` once per complete image to convert the linear sums to
+top-down RGBA8. Set `samples` to the cumulative count **per pixel**. When
+workers render different rows, concatenate their bands in row order.
+When workers render different samples for the same rows, add their sums
+element by element. Use the same total sample count on every row.
+
+```js
+import { resolveSums } from 'neoblender';
+
+// With a prepared tracer and the camera described above
+const sums = tracer.render(camera, width, height, 0, height, 4, 42, 0);
+const pixels = resolveSums(sums, { width, height, samples: 4, denoise: true });
+const image = new ImageData(new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length), width, height);
+context.putImageData(image, 0, 0);
+```
+
+The function leaves the sums intact for further passes. It defaults to AgX
+with zero exposure and accepts the same `look` and `exposure` options as
+`Preview.rgba`. Optional denoising uses four A-Trous passes with the averaged
+albedo and normal guides. Resolve the entire frame to avoid seams at row
+boundaries. Camera effects from a scripted scene are available through
+`Scene.createPreview`.
+
 For views above 150,000 triangles the low-level tracer skips exact
 coincident glass contact pairing. The fixed-scene preview follows the still
 renderer for contacts. Both APIs require `features().includes('pathtrace')`.

@@ -714,11 +714,14 @@ impl Tracer {
 /// Edge-aware A-Trous denoise of an averaged image with its albedo and normal guides (RGB float triples,
 /// `width * height` each). Returns the denoised RGB.
 #[cfg(feature = "pathtrace")]
-#[wasm_bindgen(js_name = denoise)]
 pub fn denoise(color: &[f32], albedo: &[f32], normal: &[f32], width: u32, height: u32, passes: u32) -> Vec<f32> {
-    let n = (width * height) as usize;
+    let n = u64::from(width) * u64::from(height);
+    if n > isize::MAX as u64 / 12 {
+        return Vec::new();
+    }
+    let n = n as usize;
     let tri = |v: &[f32]| -> Vec<[f32; 3]> {
-        let mut o: Vec<[f32; 3]> = v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        let mut o: Vec<[f32; 3]> = v.chunks_exact(3).take(n).map(|c| [c[0], c[1], c[2]]).collect();
         o.resize(n, [0.0; 3]);
         o
     };
@@ -728,12 +731,93 @@ pub fn denoise(color: &[f32], albedo: &[f32], normal: &[f32], width: u32, height
         color: tri(color),
         albedo: tri(albedo),
         normal: tri(normal),
-        depth: vec![0.0; n],
+        depth: Vec::new(),
     };
-    neoblender_render::denoise_atrous(&buffers, passes.max(1) as usize)
-        .into_iter()
-        .flatten()
-        .collect()
+    neoblender_render::denoise_atrous(&buffers, passes as usize).into_flattened()
+}
+
+/// Denoise the three packed guide planes already copied into WebAssembly
+/// by wasm-bindgen. Reuse those allocations and the filter's result.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen(js_name = denoise)]
+pub fn denoise_pixels(
+    color: Box<[f32]>,
+    albedo: Box<[f32]>,
+    normal: Box<[f32]>,
+    width: u32,
+    height: u32,
+    passes: u32,
+) -> Result<Vec<f32>, JsError> {
+    let count = u64::from(width) * u64::from(height);
+    let plane = |v: Box<[f32]>| -> Result<Vec<[f32; 3]>, JsError> {
+        if count == 0 || count.checked_mul(3) != Some(v.len() as u64) {
+            return Err(JsError::new("expected one RGB triple per pixel for each denoise plane"));
+        }
+        let pixels: Box<[[f32; 3]]> =
+            bytemuck::allocation::try_cast_slice_box(v).map_err(|_| JsError::new("incomplete RGB triple"))?;
+        Ok(pixels.into_vec())
+    };
+    let buffers = neoblender_render::DenoiseBuffers {
+        width,
+        height,
+        color: plane(color)?,
+        albedo: plane(albedo)?,
+        normal: plane(normal)?,
+        depth: Vec::new(),
+    };
+    Ok(neoblender_render::denoise_atrous(&buffers, passes as usize).into_flattened())
+}
+
+/// Display complete row-band sums without sending three deinterleaved
+/// float planes back and forth across the JavaScript boundary.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen(js_name = resolveSums)]
+pub fn resolve_sums(
+    sums: Box<[f32]>,
+    width: u32,
+    height: u32,
+    samples: u32,
+    denoise: bool,
+    look: &str,
+    exposure: f32,
+) -> Result<Vec<u8>, JsError> {
+    use neoblender_render::{denoise_atrous, tonemap::display_rgba8, DenoiseBuffers, ViewTransform};
+    let count = u64::from(width) * u64::from(height);
+    if count == 0 || count.checked_mul(9) != Some(sums.len() as u64) {
+        return Err(JsError::new("expected nine sums per pixel"));
+    }
+    if samples == 0 || !exposure.is_finite() {
+        return Err(JsError::new("expected positive samples and finite exposure"));
+    }
+    let view = ViewTransform::from_str_loose(look).ok_or_else(|| JsError::new("unknown view transform"))?;
+    let count = count as usize;
+    let inv = 1.0 / samples as f32;
+    let avg = |p: &[f32], i: usize| [p[i] * inv, p[i + 1] * inv, p[i + 2] * inv];
+    let mut out = Vec::with_capacity(count * 4);
+    if !denoise {
+        for p in sums.chunks_exact(9) {
+            out.extend_from_slice(&display_rgba8(avg(p, 0), view, exposure));
+        }
+    } else {
+        let mut guides = DenoiseBuffers {
+            width,
+            height,
+            color: Vec::with_capacity(count),
+            albedo: Vec::with_capacity(count),
+            normal: Vec::with_capacity(count),
+            depth: Vec::new(),
+        };
+        for p in sums.chunks_exact(9) {
+            guides.color.push(avg(p, 0));
+            guides.albedo.push(avg(p, 3));
+            guides.normal.push(avg(p, 6));
+        }
+        drop(sums);
+        for rgb in denoise_atrous(&guides, 4) {
+            out.extend_from_slice(&display_rgba8(rgb, view, exposure));
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(all(test, feature = "pathtrace"))]

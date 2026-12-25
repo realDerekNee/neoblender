@@ -1,6 +1,7 @@
 // Run against the built package. Exercise two live views in one WebAssembly instance.
 import assert from 'node:assert/strict';
-import { createTracer, evaluate, features, init } from '../index.js';
+import * as raw from '../pkg/neoblender_wasm.js';
+import { createTracer, evaluate, features, init, resolveSums } from '../index.js';
 
 await init();
 await assert.rejects(evaluate('x = load("asset.glb")'), /local file.*addMesh/);
@@ -8,9 +9,44 @@ await assert.rejects(evaluate('env(hdri="studio.hdr")'), /local file.*addHdr/);
 await assert.rejects(evaluate('x = box(1,1,1) | material("paper", image="label.svg")'), /local file.*addImage/);
 if (!features().includes('pathtrace')) {
   assert.throws(createTracer, /does not include path tracing/);
+  assert.throws(resolveSums, /does not include path tracing/);
   console.log('Path tracing disabled in this build');
   process.exit(0);
 }
+
+// Displaying the same sums again must preserve both the float data and
+// future sample ranges. Check the guide plane packing against a separate
+// three-array invocation of the raw A-Trous binding.
+function checkResolve(sums) {
+  const size = { width: 8, height: 6, samples: 2, look: 'standard' };
+  const snapshot = sums.slice();
+  const scaled = sums.map(x => x * 2);
+  const planes = [0, 3, 6].map(offset => Float32Array.from({ length: 48 * 3 }, (_, i) =>
+    sums[9 * Math.floor(i / 3) + offset + i % 3] * 0.5));
+  const filtered = raw.denoise(...planes, 8, 6, 4);
+  const reference = sums.slice();
+  for (let i = 0; i < 48; i++) reference.set(filtered.subarray(i * 3, i * 3 + 3), i * 9);
+  const expected = resolveSums(reference, { ...size, samples: 1 });
+  assert.deepEqual(resolveSums(sums, { ...size, denoise: true }), expected);
+  const image = resolveSums(sums, size);
+  assert.ok(image instanceof Uint8Array);
+  assert.equal(image.length, 48 * 4);
+  assert.deepEqual(image, resolveSums(scaled, { ...size, samples: 4 }));
+  assert.notDeepEqual(image, resolveSums(sums, { ...size, exposure: -2 }));
+  assert.deepEqual(sums, snapshot);
+  for (const bad of [{ width: 0 }, { width: 3 }, { samples: 0 }, { samples: 0.5 }, { samples: 2 ** 32 },
+    { look: 'missing' }, { exposure: NaN }, { denoise: 1 }]) {
+    assert.throws(() => resolveSums(sums, { ...size, ...bad }));
+  }
+  assert.throws(() => resolveSums([...sums], size), /Float32Array/);
+  assert.throws(() => raw.resolveSums(sums, 0xFFFFFFFF, 0xFFFFFFFF, 1, false, 'standard', 0), /nine sums/);
+  assert.throws(() => raw.denoise(...planes, 0xFFFFFFFF, 0xFFFFFFFF, 1), /RGB triple/);
+  assert.throws(() => raw.denoise(planes[0], planes[1], planes[2].subarray(1), 8, 6, 4), /RGB triple/);
+  assert.deepEqual(resolveSums(sums, size), image);
+}
+const rgb = new Float32Array([2, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 2, 0, 1, 1, 0, 0, 1]);
+assert.deepEqual([...resolveSums(rgb, { width: 2, height: 1, samples: 2, look: 'standard' })],
+  [255, 0, 0, 255, 0, 188, 255, 255]);
 
 const sky = 'mem:world';
 const image = 'mem:label';
@@ -92,6 +128,7 @@ try {
   assert.equal(a.prepare(5), 2);
   const green = render(a);
   assertTint(green, 1);
+  checkResolve(green);
   assert.deepEqual([...render(a, 0, 2), ...render(a, 2, 6)], [...green]);
   fresh.addImage(image, 1, 1, [0, 255, 0, 255]);
   fresh.setWorld(world(0.3));

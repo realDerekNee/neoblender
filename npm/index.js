@@ -97,6 +97,22 @@ function uint(value, name, min = 0) {
   return value;
 }
 
+/** Display a complete frame from createTracer() sums. Neither input nor tracer is changed. */
+export function resolveSums(sums, { width, height, samples, denoise = false, look = 'agx', exposure = 0 } = {}) {
+  requireInit();
+  if (typeof wasm.resolveSums !== 'function') {
+    throw new NeoBlenderError('This build does not include path tracing.', 'eval');
+  }
+  uint(width, 'width', 1);
+  uint(height, 'height', 1);
+  uint(samples, 'samples', 1);
+  if (!(sums instanceof Float32Array)) throw new TypeError('sums must be a Float32Array');
+  if (sums.length !== width * height * 9) throw new RangeError('expected nine sums per pixel');
+  if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean');
+  if (!Number.isFinite(exposure)) throw new TypeError('exposure must be finite');
+  return call(() => wasm.resolveSums(sums, width, height, samples, denoise, String(look), exposure));
+}
+
 class Preview {
   constructor(inner) {
     this._preview = inner;

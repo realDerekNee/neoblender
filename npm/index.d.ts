@@ -127,6 +127,16 @@ export interface Tracer {
 /** Requires init() and the pathtrace feature. */
 export function createTracer(): Tracer;
 
+/** Convert a complete frame of Tracer.render sums to top-down RGBA8.
+ * All pixels must have the same cumulative sample count. Defaults to raw AgX.
+ */
+export function resolveSums(sums: Float32Array, options: DisplayOptions & {
+  width: number;
+  height: number;
+  samples: number;
+  denoise?: boolean;
+}): Uint8Array;
+
 export class Scene {
   constructor();
   eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean }): EvalInfo;
