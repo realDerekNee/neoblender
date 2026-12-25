@@ -282,6 +282,16 @@ fn resolve_object_world(
     world
 }
 
+// DSL callers get a line error on invalid intervals. A raw IR scene can
+// bypass those checks. Leave an invalid axis unconstrained in that case.
+fn apply_limits(v: &mut [f64], lo: &[f64; 3], hi: &[f64; 3]) {
+    for i in 0..3 {
+        if lo[i].is_finite() && hi[i].is_finite() && lo[i] <= hi[i] {
+            v[i] = v[i].clamp(lo[i], hi[i]);
+        }
+    }
+}
+
 /// Apply object-level animation constraints (`LookAt`, `CopyLocation`, `CopyRotation`, `LimitLocation`).
 fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTreeMap<String, Mat4>) {
     for c in constraints {
@@ -358,9 +368,7 @@ fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTree
                     continue;
                 };
                 let mut m = om;
-                m.cols[3][0] = m.cols[3][0].clamp(min[0], max[0]);
-                m.cols[3][1] = m.cols[3][1].clamp(min[1], max[1]);
-                m.cols[3][2] = m.cols[3][2].clamp(min[2], max[2]);
+                apply_limits(&mut m.cols[3][..3], min, max);
                 object_world.insert(object_id.clone(), m);
             }
             Constraint::BoneLimitRotation { .. } | Constraint::IkPoleTarget { .. } => {}
@@ -408,9 +416,7 @@ fn solve_rig(
             .copied()
             .unwrap_or([0.0; 3]);
         if let Some(&(lo, hi)) = bone_limits.get(&(rig.id.clone(), b.name.clone())) {
-            deg[0] = deg[0].clamp(lo[0], hi[0]);
-            deg[1] = deg[1].clamp(lo[1], hi[1]);
-            deg[2] = deg[2].clamp(lo[2], hi[2]);
+            apply_limits(&mut deg, &lo, &hi);
         }
         let local_rot = Quat::from_euler_xyz_deg(deg);
 
@@ -519,7 +525,9 @@ fn auto_pole_angle(
     chain: u32,
 ) -> f64 {
     let mut bones = vec![tip];
-    while chain == 0 || bones.len() < chain as usize {
+    // Raw IRs can bypass the DSL's acyclic hierarchy check. Never walk
+    // more ancestors than there are bones or more than the solver uses.
+    while bones.len() < parent.len().min(256) && (chain == 0 || bones.len() < chain as usize) {
         match parent[*bones.last().unwrap()] {
             Some(p) => bones.push(p),
             None => break,
@@ -616,7 +624,7 @@ fn build_ik_trees(parent: &[Option<usize>], targets: &[IkChainTarget]) -> Vec<Ik
         while let Some(b) = cur {
             in_chain[b] = true;
             chain.push(b);
-            if chain.len() == t.chain as usize || chain.len() > 255 {
+            if chain.len() == t.chain as usize || chain.len() >= parent.len().min(256) {
                 break;
             }
             cur = parent[b];

@@ -97,6 +97,37 @@ file can still look different between texel centers after resampling. See
 
 ## Deliver motion and editable geometry
 
+### Check a posed part
+
+Use `attach("arm.pivot")` for a rigid part and `skin("arm")` to blend up to four joints.
+Both retain the separate materials of an imported asset. Declare parent bones before their
+children to inherit each parent's tail as the child's head. With an explicit head, a parent
+may appear later in the same rig block. Redefining the rig refreshes automatic weights.
+Duplicate names, parent cycles, missing parents and inverted location or rotation limits
+reject the edit. The lint report flags missing attachment and animation targets as `RIG`.
+
+```text
+units("m")
+timeline(fps=24,frames=10)
+rig("arm") {
+  bone("pivot",head=(0,0,0),tail=(0,0,1))
+}
+pin = box(.2,.2,.2) | move(0,0,1) | skin("arm") | mat("gold")
+stop = box(.2,.2,.2) | move(1.2,0,0) | mat("steel")
+pose("arm","pivot",0..10,from=(0,0,0),to=(0,90,0),ease="linear")
+cam("c",pos=(1,-3,0),target=(1,0,0),lens=120)
+expect("apart",pin,stop,frame=0)
+expect("touch",pin,stop,frame=10)
+expect("in_frame",pin,frame=10)
+```
+
+At frame 10, `measure hinge.nb --frame 10 --between pin stop --ray 1,-3,0 0,1,0` reports
+contact and the first ray hit on the pin at 2.9 m. Bounds, rays, closest points, solid
+checks and framing use the same deformed vertices as the renderer. Fractional frames
+are supported. The projection follows camera roll.
+
+### Keep animation in GLB
+
 Native DSL, MCP and WASM bake IK into glTF joint rotations on a copy for export. Static scenes
 can be borrowed directly. The live session retains the original targets. Explicit bpy exports
 keep Blender's action and baking conventions. Native CLI and MCP inspect animation accessors

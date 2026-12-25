@@ -8,6 +8,7 @@ use std::path::Path;
 mod images;
 mod placement;
 mod resources;
+mod rigs;
 mod shot;
 use placement::Support;
 
@@ -1590,18 +1591,15 @@ impl SceneSession {
                     }
                 }
 
-                self.scene.rigs.insert(
-                    id.clone(),
-                    Rig {
-                        id: id.clone(),
-                        origin: Transform {
-                            translation: pos,
-                            rotation_deg: rot,
-                            scale: [1.0; 3],
-                        },
-                        bones,
+                self.register_rig(Rig {
+                    id: id.clone(),
+                    origin: Transform {
+                        translation: pos,
+                        rotation_deg: rot,
+                        scale: [1.0; 3],
                     },
-                );
+                    bones,
+                })?;
                 self.vars.insert(id.clone(), Value::ObjectRef(id.clone()));
                 Ok(())
             }
@@ -3346,6 +3344,7 @@ impl SceneSession {
                     a.kw.get("max")
                         .ok_or("limit_loc requires max=(x,y,z)")?
                         .as_vec3("max")?;
+                rigs::check_limits("limit_loc", min, max)?;
                 self.scene
                     .constraints
                     .push(neoblender_ir::Constraint::LimitLocation { object_id, min, max });
@@ -3362,6 +3361,7 @@ impl SceneSession {
                     a.kw.get("max")
                         .ok_or("bone_limit requires max=(rx,ry,rz)")?
                         .as_vec3("max")?;
+                rigs::check_limits("bone_limit", min_deg, max_deg)?;
                 self.scene
                     .constraints
                     .push(neoblender_ir::Constraint::BoneLimitRotation {

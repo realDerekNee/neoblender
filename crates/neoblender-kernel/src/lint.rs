@@ -41,6 +41,22 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             continue;
         };
         let pose = MeshPose::at_frame(scene, &f0, obj, mesh);
+        if let Some(a) = &obj.rig_attach {
+            let rig = &a.rig_id;
+            match &a.bone_name {
+                Some(bone) if !f0.bone_world.contains_key(&(rig.clone(), bone.clone())) => {
+                    report.warnings.push(format!(
+                        "RIG[{id}]: missing bone '{rig}.{bone}', rigid attachment has no effect"
+                    ));
+                }
+                None if !pose.skinned() => {
+                    report
+                        .warnings
+                        .push(format!("RIG[{id}]: skin '{rig}' has no usable bones or vertex weights"));
+                }
+                _ => {}
+            }
+        }
         let (stats, oriented) = if pose.skinned() {
             pose.surface().topology_with_orientation()
         } else {
@@ -70,6 +86,20 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             aabb_max: bb.max.to_array(),
             floating_gap_m: floating_gap(&bb, u).map(|g| g * to_m),
         });
+    }
+
+    for track in &scene.animations {
+        let rig = &track.target_id;
+        let bone = match &track.channel {
+            neoblender_ir::AnimChannel::BoneRotDeg { bone } => bone,
+            neoblender_ir::AnimChannel::IkTarget { tip_bone, .. } => tip_bone,
+            _ => continue,
+        };
+        if !f0.bone_world.contains_key(&(rig.clone(), bone.clone())) {
+            report
+                .warnings
+                .push(format!("RIG[{rig}.{bone}]: animation targets a missing bone"));
+        }
     }
 
     // 2. AABB proximity proposes candidates. Mesh surfaces decide the gap.

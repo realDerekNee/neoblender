@@ -43,6 +43,10 @@ expect("apart",pin,stop,frame=0)
 expect("touch",pin,stop,frame=10)
 expect("in_frame",pin,frame=10)`;
   assert.equal(scene.eval(hinge, { requireExpect: true }).expect.passed, 3);
+  const posed = scene.glb();
+  assert.throws(() => scene.eval('rig("a") { bone("b",parent="b",head=(0,0,0)) }'), /cycle/);
+  assert.throws(() => scene.eval('limit_loc(pin,min=(0,1,0),max=(0,0,0))', edit), /y limits/);
+  assert.deepEqual(scene.glb(), posed);
 
   // Loose bounding boxes alone cannot prove contact.
   scene.eval('units("m")\na=torus(.4,.09,32,16)\nb=sphere(.1,32,16)');

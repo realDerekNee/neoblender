@@ -146,3 +146,139 @@ fn animated_roll_is_shared_by_framing_and_expectations() {
         assert_eq!(coverage.clipped_objects.is_empty(), i == 0);
     }
 }
+
+#[test]
+fn binding_before_a_rig_and_editing_its_rest_pose_refreshes_weights() {
+    let before = HINGE
+        .replace(
+            "rig(\"arm\") {",
+            "pin = box(.2,.2,.2) | move(0,0,1) | skin(\"arm\")\nrig(\"arm\") {",
+        )
+        .replace("pin = box(.2,.2,.2) | move(0,0,1) | skin(\"arm\") | mat(\"gold\")", "");
+    let mut s = scene(&before);
+    assert_eq!(s.verify_expectations(None).unwrap().passed, 3);
+    let id = s.scene.objects["pin"].mesh_id.clone();
+    assert!(s.scene.meshes[&id].skin_joints.iter().all(|j| j[0] == 0));
+    let edit = r#"rig("arm") {
+        bone("far",head=(100,0,0),tail=(100,0,1))
+        bone("pivot",head=(0,0,0),tail=(0,0,1))
+    }"#;
+    s.eval_script(edit, false).unwrap();
+    assert!(s.scene.meshes[&id].skin_joints.iter().all(|j| j[0] == 1));
+    assert_eq!(s.verify_expectations(None).unwrap().passed, 3);
+}
+
+#[test]
+fn invalid_hierarchies_and_limits_are_rejected_atomically() {
+    let mut s = scene(HINGE);
+    for (src, error) in [
+        (
+            r#"rig("bad") {
+            bone("a",parent="b",head=(0,0,0))
+            bone("b",parent="a",head=(0,0,1))
+        }"#,
+            "cycle",
+        ),
+        (
+            r#"rig("bad") {
+            bone("a",parent="a",head=(0,0,0))
+        }"#,
+            "cycle",
+        ),
+        (
+            r#"rig("bad") {
+            bone("a",parent="typo",head=(0,0,0))
+        }"#,
+            "typo",
+        ),
+        (
+            r#"rig("bad") {
+            bone("a")
+            bone("a")
+        }"#,
+            "duplicate bone",
+        ),
+        (r#"bone_limit("arm","pivot",min=(0,1,0),max=(5,-5,1))"#, "y limits"),
+        (r#"limit_loc(pin,min=(0,0,2),max=(0,0,0))"#, "z limits"),
+    ] {
+        for reset in [false, true] {
+            let err = s.eval_script(src, reset).unwrap_err();
+            assert!(err.contains(error), "{err}");
+            assert!(!s.scene.rigs.contains_key("bad"));
+            assert_eq!(s.verify_expectations(None).unwrap().passed, 3);
+        }
+    }
+}
+
+#[test]
+fn explicit_forward_parent_is_resolved_before_forward_kinematics() {
+    let s = scene(
+        r#"rig("arm") {
+        bone("child",parent="pivot",head=(0,0,1),tail=(0,0,2))
+        bone("pivot",head=(0,0,0),tail=(0,0,1))
+    }
+    pose("arm","pivot",0..10,to=(0,90,0))"#,
+    );
+    let ev = evaluate_frame(&s.scene, 10.);
+    let (_, head, tail) = ev.bone_world[&("arm".into(), "child".into())];
+    assert!((Vec3::from_array(head) - Vec3::X).length() < 1e-10);
+    assert!((Vec3::from_array(tail) - Vec3::X * 2.).length() < 1e-10);
+}
+
+#[test]
+fn dangling_rig_references_are_visible_to_lint() {
+    let mut s = scene(
+        r#"rig("arm") {
+        bone("base")
+    }
+    stuck=box(1,1,1) | attach("arm.wrong")
+    loose=box(1,1,1) | move(3,0,0) | skin("typo")
+    pose("arm","absent",0..10,to=(0,20,0))"#,
+    );
+    let lint = s.lint(false, 1.);
+    for bad in ["arm.wrong", "typo", "arm.absent"] {
+        assert!(lint.warnings.iter().any(|w| w.contains(bad)), "{:?}", lint.warnings);
+    }
+    s.eval_script(
+        r#"rig("arm") {
+        bone("base")
+        bone("wrong")
+        bone("absent")
+    }
+    rig("typo") {
+        bone("base")
+    }"#,
+        false,
+    )
+    .unwrap();
+    assert!(!s.lint(false, 1.).warnings.iter().any(|w| w.starts_with("RIG[")));
+}
+
+#[test]
+fn raw_ir_with_invalid_limits_and_cyclic_poles_is_bounded() {
+    use neoblender_ir::Constraint;
+    let mut s = scene(
+        r#"rig("arm") {
+        bone("base")
+    }
+    piece=box(1,1,1) | attach("arm.base")
+    ik("arm",tip="base",0..10,target=(1,0,0),pole=(0,1,0))"#,
+    );
+    s.scene.rigs.get_mut("arm").unwrap().bones[0].parent = Some("base".into());
+    s.scene.constraints.push(Constraint::LimitLocation {
+        object_id: "piece".into(),
+        min: [2., 1., 0.],
+        max: [-2., 1., 0.],
+    });
+    s.scene.constraints.push(Constraint::BoneLimitRotation {
+        rig_id: "arm".into(),
+        bone: "base".into(),
+        min_deg: [0., 0., 2.],
+        max_deg: [1., 1., 1.],
+    });
+    let angles = neoblender_kernel::ik_pole_angles(&s.scene);
+    assert!(angles[&("arm".into(), "base".into())].is_finite());
+    let ev = evaluate_frame(&s.scene, 10.);
+    assert_eq!(ev.object_world["piece"].cols[3][1], 1.);
+    assert!(ev.object_aabb["piece"].is_valid());
+}
