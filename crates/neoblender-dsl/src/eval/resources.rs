@@ -1,5 +1,5 @@
 //! Share the assets of independently named parts without sharing their transforms or edits.
-use super::{unknown_with_hint, EvalArgs, Expr, MeshPart, SceneSession, Stmt, Value};
+use super::{images, unknown_with_hint, EvalArgs, Expr, MeshPart, SceneSession, Stmt, Value};
 use neoblender_ir::{Material, ProceduralTex, TriMesh, Vec3};
 use std::collections::HashMap;
 
@@ -20,7 +20,8 @@ pub(super) fn appearance_only(stmts: &[Stmt]) -> bool {
         matches!(s, Stmt::Expr { expr: Expr::Call { name, args, .. }, .. }
             if matches!(name.as_str(), "set_material" | "cam" | "camera" | "light_sun" |
                 "light_area" | "light_point" | "light_spot" | "light_rig" | "look" | "env")
-                && args.iter().all(|a| pure(&a.value)))
+                && args.iter().all(|a| pure(&a.value))
+                && (name != "set_material" || !args.iter().any(|a| a.name.as_deref().is_some_and(images::changes_uvs))))
     })
 }
 
@@ -31,6 +32,7 @@ struct Recipe {
     kind: String,
     args: Vec<(Option<String>, u64)>,
     ground: bool,
+    projection: Option<images::Projection>,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -40,11 +42,13 @@ pub(super) struct Resources {
     // Narrow candidates by color and surface properties, always verify the entire Material.
     custom: HashMap<(String, [u32; 3], u32, u32), Vec<String>>,
     aliases: HashMap<String, String>,
+    pictures: images::Pictures,
 }
 
 impl Resources {
     pub(super) fn finish(&mut self) {
         self.primitives.clear();
+        self.pictures.finish();
     }
 
     pub(super) fn forget_mesh(&mut self, key: &str) {
@@ -137,10 +141,24 @@ impl SceneSession {
             let Expr::Number(n) = a.value else { return Ok(false) };
             numbers.push((a.name.clone(), n.to_bits()));
         }
+        // Bind pictures once, even on a hit. These primitives all start with box UVs.
+        // Moving the primitive does not change the local projection. An explicit later
+        // projection replaces an earlier one, while a plain colour keeps its coordinates.
+        let mut material = None;
+        let mut projection = None;
+        for (op, raw) in steps.iter().rev() {
+            if matches!(*op, "mat" | "material") {
+                let a = self.eval_args(raw)?;
+                let id = self.material_binding(&a, true)?;
+                projection = images::projection(&self.scene.materials[&id], &a, true)?.or(projection);
+                material = Some(id);
+            }
+        }
         let key = Recipe {
             kind: name.clone(),
             args: numbers,
             ground,
+            projection,
         };
         let cached = self.resources.primitives.get(&key).cloned();
         let mut part = if cached.is_some() {
@@ -151,8 +169,14 @@ impl SceneSession {
             };
             p
         };
+        if let Some(id) = material {
+            part.material_id = id;
+        }
         let mut shift = Vec3::ZERO;
         for (op, args) in steps.into_iter().rev() {
+            if matches!(op, "mat" | "material") {
+                continue;
+            }
             if matches!(op, "move" | "translate") {
                 shift = shift + Vec3::from_array(self.eval_args(args)?.translation()?);
             } else if op != "ground" || cached.is_none() {
@@ -165,6 +189,9 @@ impl SceneSession {
         let (mesh_id, pivot) = if let Some(cached) = cached {
             cached
         } else {
+            if let Some(projection) = projection {
+                part.mesh.uvs = images::projected_uvs(&part.mesh, projection);
+            }
             let bb = part.mesh.aabb();
             let pivot = if bb.is_valid() {
                 Vec3::new(bb.center().x, bb.center().y, bb.min.z)
@@ -238,14 +265,45 @@ impl SceneSession {
             return Err("use set_material(object, \"preset\", ...)".into());
         }
         let id = args.pos.remove(0).as_str("set_material object")?;
-        let material = self.material_binding(&args, false)?;
+        self.rebind_material(&id, &args)?;
+        Ok(Value::Unit)
+    }
+
+    pub(super) fn rebind_material(&mut self, id: &str, args: &EvalArgs) -> Result<(), String> {
+        let material = self.material_binding(args, false)?;
         let obj = self
             .scene
             .objects
-            .get_mut(&id)
+            .get(id)
             .ok_or_else(|| format!("set_material: object '{id}' not found"))?;
-        obj.material_id = material;
-        Ok(Value::Unit)
+        // A named material alone keeps the target's coordinates, including imported UVs.
+        // Explicit pictures and projections can change those coordinates. Detach only
+        // the selected instance, and only if the computed coordinates actually differ.
+        if args.kw.keys().any(|k| images::changes_uvs(k)) {
+            let key = obj.mesh_id.clone();
+            let mesh = self
+                .scene
+                .meshes
+                .get(&key)
+                .ok_or_else(|| format!("no mesh on '{id}'"))?;
+            let has_uvs = mesh.uvs.len() == mesh.positions.len();
+            if let Some(mode) = images::projection(&self.scene.materials[&material], args, has_uvs)? {
+                let uvs = images::projected_uvs(mesh, mode);
+                if uvs != mesh.uvs {
+                    if self.scene.objects.values().any(|o| o.id != id && o.mesh_id == key) {
+                        let mut copy = mesh.clone();
+                        copy.uvs = uvs;
+                        let private = self.store_mesh(id, copy);
+                        self.scene.objects.get_mut(id).unwrap().mesh_id = private;
+                    } else {
+                        self.resources.forget_mesh(&key);
+                        self.scene.meshes.get_mut(&key).unwrap().uvs = uvs;
+                    }
+                }
+            }
+        }
+        self.scene.objects.get_mut(id).unwrap().material_id = material;
+        Ok(())
     }
 
     pub(super) fn material_binding(&mut self, a: &EvalArgs, keep_alias: bool) -> Result<String, String> {
@@ -307,10 +365,7 @@ impl SceneSession {
             mat.alpha = v.as_f64("alpha")? as f32;
             customized = true;
         }
-        if let Some(v) = a.kw.get("image") {
-            super::images::attach_image(&mut mat, &v.as_str("image")?)?;
-            customized = true;
-        }
+        customized |= self.resources.pictures.bind(&mut mat, a)?;
         if let Some(tv) = a.kw.get("tex") {
             let tname = tv.as_str("tex")?;
             let sc = a.f64_or(99, "scale", 4.0)? as f32;

@@ -468,7 +468,7 @@ fn percent_decode(s: &str) -> Vec<u8> {
 
 /// Peek at just the header when importing external references. MTL files
 /// may mention the same large texture in multiple material slots.
-pub(crate) fn checked_image_path(path: PathBuf) -> Result<PathBuf, String> {
+pub fn checked_image_path(path: PathBuf) -> Result<PathBuf, String> {
     use std::io::Read;
     let mut header = Vec::with_capacity(16);
     std::fs::File::open(&path)
