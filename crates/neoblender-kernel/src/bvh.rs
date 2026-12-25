@@ -381,6 +381,17 @@ impl MeshBvh {
     /// Fast O(log N) inside/outside classification via BVH ray-parity, automatically falling back
     /// to exact Generalized Winding Number whenever the ray grazes a triangle, edge, or vertex.
     pub fn classify_inside_fast(&self, mesh: &TriMesh, p: Vec3) -> f64 {
+        self.crossings::<false>(mesh, p)
+    }
+
+    /// Signed crossings preserve nesting and inward shells. Only for
+    /// closed oriented surfaces certified by topology_with_orientation,
+    /// with the point away from the surface. Otherwise integrate directly.
+    pub(crate) fn oriented_winding(&self, mesh: &TriMesh, p: Vec3) -> f64 {
+        self.crossings::<true>(mesh, p)
+    }
+
+    fn crossings<const SIGNED: bool>(&self, mesh: &TriMesh, p: Vec3) -> f64 {
         if self.nodes.is_empty() {
             return 0.0;
         }
@@ -393,7 +404,7 @@ impl MeshBvh {
         let ray = Ray::new(p, dir);
         let mut stack = [0u32; 64];
         let mut sp = 1usize;
-        let mut hits = 0u32;
+        let mut hits = 0i64;
         let mut hit_ts: [f64; 32] = [0.0; 32];
         let mut n_ts = 0usize;
 
@@ -415,6 +426,9 @@ impl MeshBvh {
                     let e2 = v2 - v0;
                     let h = ray.dir.cross(e2);
                     let a = e1.dot(h);
+                    if SIGNED && (!a.is_finite() || a.abs() < 1e-12) {
+                        return Self::winding_number(mesh, p);
+                    }
                     if a.abs() < 1e-12 {
                         continue;
                     }
@@ -451,15 +465,20 @@ impl MeshBvh {
                         hit_ts[n_ts] = t;
                         n_ts += 1;
                     }
-                    hits += 1;
+                    // a is -normal.dot(dir): an outward crossing adds one.
+                    hits += if SIGNED && a > 0.0 { -1 } else { 1 };
                 }
             } else if sp + 2 <= stack.len() {
                 stack[sp] = node.left;
                 stack[sp + 1] = node.right;
                 sp += 2;
+            } else {
+                return Self::winding_number(mesh, p);
             }
         }
-        if hits & 1 == 1 {
+        if SIGNED {
+            hits as f64
+        } else if hits & 1 == 1 {
             1.0
         } else {
             0.0
@@ -750,6 +769,48 @@ mod tests {
         });
         assert_eq!(seen, (0..9).map(|j| (0, j)).collect::<Vec<_>>());
         assert_eq!(MeshBvh::build(&TriMesh::default()).overlapping_pairs(&bvh), vec![]);
+    }
+
+    #[test]
+    fn signed_crossings_match_solid_angles_for_nested_inverted_and_mirrored_shells() {
+        use neoblender_ir::Mat4;
+        let outer = make_sphere(1., 24, 12);
+        let inner = make_sphere(0.45, 14, 8);
+        let mut seed = 95u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as f64 / u32::MAX as f64 * 2.4 - 1.2
+        };
+        for (reverse_outer, reverse_inner, reflected, expected) in [
+            (false, false, false, 2.),
+            (false, true, false, 0.),
+            (true, true, false, -2.),
+            (false, false, true, 2.),
+        ] {
+            let shell = |m: &TriMesh, reverse: bool| {
+                let mut s = m.clone();
+                if reverse {
+                    for face in &mut s.indices {
+                        face.swap(0, 1);
+                    }
+                }
+                s
+            };
+            let mut m = shell(&outer, reverse_outer);
+            m.merge(&shell(&inner, reverse_inner));
+            if reflected {
+                m.transform(&Mat4::from_scale(Vec3::new(-0.7, 1.5, 1.1)));
+            }
+            assert!(m.topology_with_orientation().1);
+            let tree = MeshBvh::build(&m);
+            assert!((tree.oriented_winding(&m, Vec3::ZERO) - expected).abs() < 1e-9);
+            for _ in 0..512 {
+                let p = Vec3::new(random(), random(), random());
+                let expected = MeshBvh::winding_number(&m, p);
+                let actual = tree.oriented_winding(&m, p);
+                assert!((expected - actual).abs() < 1e-9, "{p:?} {actual} {expected}");
+            }
+        }
     }
 
     #[test]

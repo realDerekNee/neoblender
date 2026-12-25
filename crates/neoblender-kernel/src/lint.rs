@@ -38,13 +38,13 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
             continue;
         };
-        let stats = topology
+        let (stats, oriented) = topology
             .entry(obj.mesh_id.as_str())
-            .or_insert_with(|| mesh.topology_stats())
+            .or_insert_with(|| mesh.topology_with_orientation())
             .clone();
         let bb = if let (Some(&b), Some(world)) = (f0.object_aabb.get(id), f0.object_world.get(id)) {
             bounds.push(b);
-            bounded.push((id.as_str(), obj.material_id.as_str(), mesh, world));
+            bounded.push((id.as_str(), obj.material_id.as_str(), mesh, world, oriented));
             b
         } else {
             mesh.aabb()
@@ -67,8 +67,8 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
     let mut budget = 32 << 20;
     let mut prepared = vec![None; bounded.len()];
     MeshBvh::nearby_boxes(&bounds, meters(u, 0.025), |i, j, sd| {
-        let (ida, mata, ma, wa) = bounded[i];
-        let (idb, matb, mb, wb) = bounded[j];
+        let (ida, mata, ma, wa, oriented_a) = bounded[i];
+        let (idb, matb, mb, wb, oriented_b) = bounded[j];
         let penetration = sd < -deep;
         let check_area = sd <= touching && mata != matb;
         let mut relation = if sd <= touching {
@@ -77,8 +77,8 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             ContactRelation::NearGap { gap_m: sd * to_m }
         };
         if penetration || check_area {
-            let a = ContactMesh::prepare(ma, wa, &mut prepared[i], &mut budget);
-            let b = ContactMesh::prepare(mb, wb, &mut prepared[j], &mut budget);
+            let a = ContactMesh::prepare(ma, wa, oriented_a, &mut prepared[i], &mut budget);
+            let b = ContactMesh::prepare(mb, wb, oriented_b, &mut prepared[j], &mut budget);
             let (intersects, area) = check_pair(&a, &b, penetration, check_area, deep, tol);
             if intersects {
                 relation = ContactRelation::Intersecting { depth_m: -sd * to_m };
@@ -166,10 +166,11 @@ pub fn floating_gap(bb: &Aabb, units: Units) -> Option<f64> {
 struct ContactMesh {
     mesh: TriMesh,
     tree: MeshBvh,
+    oriented: bool,
 }
 
 impl ContactMesh {
-    fn new(m: &TriMesh, world: &Mat4) -> Self {
+    fn new(m: &TriMesh, world: &Mat4, oriented: bool) -> Self {
         let mut mesh = TriMesh {
             positions: m.positions.clone(),
             indices: m.indices.clone(),
@@ -177,7 +178,8 @@ impl ContactMesh {
         };
         mesh.transform(world);
         let tree = MeshBvh::build(&mesh);
-        Self { mesh, tree }
+        let oriented = oriented && mesh.indices.len() >= 64 && stable_transform(world);
+        Self { mesh, tree, oriented }
     }
 
     fn triangle(&self, t: usize) -> [Vec3; 3] {
@@ -186,16 +188,41 @@ impl ContactMesh {
 
     fn contains_center(&self, tri: [Vec3; 3], eps: f64) -> bool {
         let center = (tri[0] + tri[1] + tri[2]) / 3.0;
-        self.tree.closest_distance(&self.mesh, center) > eps && MeshBvh::winding_number(&self.mesh, center) > 0.65
+        let bb = self.tree.bounds();
+        if self.oriented
+            && !(center.x > bb.min.x
+                && center.x < bb.max.x
+                && center.y > bb.min.y
+                && center.y < bb.max.y
+                && center.z > bb.min.z
+                && center.z < bb.max.z)
+        {
+            return false;
+        }
+        if self.tree.closest_distance(&self.mesh, center) <= eps {
+            return false;
+        }
+        let winding = if self.oriented {
+            self.tree.oriented_winding(&self.mesh, center)
+        } else {
+            MeshBvh::winding_number(&self.mesh, center)
+        };
+        winding > 0.65
     }
 
     /// Reuse a transformed mesh only for this frame. Charge its actual
     /// allocated storage, including the BVH's reserved traversal nodes.
-    fn prepare(m: &TriMesh, world: &Mat4, cached: &mut Option<Rc<Self>>, budget: &mut usize) -> Rc<Self> {
+    fn prepare(
+        m: &TriMesh,
+        world: &Mat4,
+        oriented: bool,
+        cached: &mut Option<Rc<Self>>,
+        budget: &mut usize,
+    ) -> Rc<Self> {
         if let Some(ready) = cached {
             return ready.clone();
         }
-        let prepared = Rc::new(Self::new(m, world));
+        let prepared = Rc::new(Self::new(m, world, oriented));
         let bytes = std::mem::size_of::<Self>()
             + prepared.mesh.positions.capacity() * std::mem::size_of::<[f64; 3]>()
             + prepared.mesh.indices.capacity() * std::mem::size_of::<[u32; 3]>()
@@ -206,6 +233,17 @@ impl ContactMesh {
         }
         prepared
     }
+}
+
+/// A singular or near-collapsed world transform can turn an otherwise
+/// valid solid into a flat shell. Use the general test in those cases.
+fn stable_transform(world: &Mat4) -> bool {
+    let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| world.transform_vector(axis));
+    let scale = x.length().max(y.length()).max(z.length());
+    let volume = x.dot(y.cross(z)).abs();
+    volume.is_finite()
+        && volume > 1e-10 * scale * scale * scale
+        && world.cols.iter().map(|col| col[3]).eq([0., 0., 0., 1.])
 }
 
 /// Check penetration and same-facing flush surfaces in one traversal.
@@ -222,13 +260,23 @@ fn check_pair(
     let mut intersects = false;
     let mut area = 0.0;
     let mut seen = 0usize;
+    // One face often overlaps dozens of neighbors. The centroid test
+    // depends only on that face and the other mesh, not the other face.
+    let mut tested_a = [usize::MAX; 64];
+    let mut tested_b = [usize::MAX; 64];
+    let should_test = |ids: &mut [usize; 64], id: usize| {
+        let slot = &mut ids[id % 64];
+        std::mem::replace(slot, id) != id
+    };
     a.tree.visit_overlaps(&b.tree, |ta, tb| {
         let pa = a.triangle(ta);
         let pb = b.triangle(tb);
         seen += 1;
         if penetration && !intersects && seen <= 4096 {
             // A thin leg piercing a slab may have no centroid inside it.
-            intersects = (seen <= 64 && (b.contains_center(pa, eps) || a.contains_center(pb, eps)))
+            intersects = (seen <= 64
+                && ((should_test(&mut tested_a, ta) && b.contains_center(pa, eps))
+                    || (should_test(&mut tested_b, tb) && a.contains_center(pb, eps))))
                 || edge_pierces(pa, pb, eps)
                 || edge_pierces(pb, pa, eps);
         }
@@ -303,7 +351,11 @@ fn coplanar_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
 
 /// A warning when the active camera's eye is inside a closed, outward-facing object (its winding number there is
 /// about 1; an inward-facing room shell gives about -1 and passes).
-fn camera_inside(scene: &Scene, frame: &EvaluatedFrame, topology: &HashMap<&str, TopologyStats>) -> Option<String> {
+fn camera_inside(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    topology: &HashMap<&str, (TopologyStats, bool)>,
+) -> Option<String> {
     let eye = Vec3::from_array(frame.camera_pos);
     for (id, bb) in &frame.object_aabb {
         if !(eye.x >= bb.min.x
@@ -322,7 +374,7 @@ fn camera_inside(scene: &Scene, frame: &EvaluatedFrame, topology: &HashMap<&str,
         let (Some(m), Some(w)) = (scene.meshes.get(&obj.mesh_id), frame.object_world.get(id)) else {
             continue;
         };
-        if !topology[obj.mesh_id.as_str()].watertight {
+        if !topology[obj.mesh_id.as_str()].0.watertight {
             continue;
         }
         if MeshBvh::winding_number(&m.transformed(w), eye) > 0.5 {
@@ -516,6 +568,30 @@ mod ordinary_scene_tests {
 
     fn tri(p: [[f64; 3]; 3]) -> [Vec3; 3] {
         p.map(Vec3::from_array)
+    }
+
+    #[test]
+    fn contact_probes_respect_orientation_collapse_and_distance() {
+        let mut m = crate::primitives::make_sphere(1., 24, 12);
+        let prepare = |mesh: &TriMesh, scale: Vec3| {
+            ContactMesh::new(mesh, &Mat4::from_scale(scale), mesh.topology_with_orientation().1)
+        };
+        let unit = Vec3::new(1., 1., 1.);
+        let a = prepare(&m, unit);
+        assert!(a.oriented);
+        assert!(a.contains_center([Vec3::ZERO; 3], 0.01));
+        assert!(!a.contains_center([Vec3::Z * 0.9999; 3], 0.01));
+        assert!(!a.contains_center([Vec3::Z * 1.2; 3], 0.01));
+        assert!(prepare(&m, Vec3::new(-1., 2., 1.)).contains_center([Vec3::ZERO; 3], 0.01));
+        assert!(!prepare(&m, Vec3::new(1., 1., 1e-15)).oriented);
+        for tri in &mut m.indices {
+            tri.swap(0, 1);
+        }
+        assert!(!prepare(&m, unit).contains_center([Vec3::ZERO; 3], 0.01));
+        m.indices[0].swap(0, 1);
+        assert!(!prepare(&m, unit).oriented);
+        m.indices.pop();
+        assert!(!prepare(&m, unit).oriented);
     }
 
     #[test]
