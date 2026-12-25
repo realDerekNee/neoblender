@@ -213,6 +213,8 @@ export class Scene {
   createPreview(options?: PreviewOptions): Preview;
   /** Frozen light groups and display effects. Explicitly free after the last edit. */
   captureLightMix(options?: LightMixOptions): LightMix;
+  listSnapshots(): string[];
+  deleteSnapshot(name: string): boolean;
   snapshot(name: string): void;
   rollback(name: string): void;
   free(): void;

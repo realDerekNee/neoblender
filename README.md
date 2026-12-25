@@ -180,9 +180,9 @@ curl -s -X POST localhost:8765/render -d '{"mode":"pathtrace","width":640,"heigh
 neoblender daemon start
 ```
 
-The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff, one part's topology/contact/framing, export checks, measurements, comparison with a reference picture), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback). All the commands above were run on a Mac mini M4 Pro for this page.
+The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff, one part's topology/contact/framing, export checks, measurements, comparison with a reference picture), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback / list / drop / reset). All the commands above were run on a Mac mini M4 Pro for this page.
 
-For repeated edits, use the same MCP, HTTP or npm session and send only the changed DSL with `reset: false`. The first edit measures geometry. Subsequent edits reuse unchanged mesh bounds and topology while checking the current pose, camera and contacts. A snapshot can be restored multiple times. Read the next delta to see what the restore changed.
+For repeated edits, use the same MCP, HTTP or npm session and send only the changed DSL with `reset: false`. The first edit measures geometry. Subsequent edits reuse unchanged mesh bounds and topology while checking the current pose, camera and contacts. Snapshots share unchanged geometry and can be restored multiple times. Read the next delta to see what the restore changed. Use `nb_tx` with `{"action":"drop","name":"v1"}` to release a saved version while keeping the live scene.
 
 ## Benchmarks
 

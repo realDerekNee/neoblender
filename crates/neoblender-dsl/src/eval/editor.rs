@@ -16,11 +16,16 @@ pub struct EditorSession {
     // After a rollback the reusable measurements come from the snapshot,
     // while diffs still have to compare against the last observed edit.
     current: Option<Arc<SceneObservation>>,
+    versions: Option<Arc<super::snapshot::Assets>>,
 }
 
 impl From<SceneSession> for EditorSession {
     fn from(session: SceneSession) -> Self {
-        Self { session, current: None }
+        Self {
+            session,
+            current: None,
+            versions: None,
+        }
     }
 }
 
@@ -35,6 +40,7 @@ impl Deref for EditorSession {
 impl DerefMut for EditorSession {
     fn deref_mut(&mut self) -> &mut SceneSession {
         self.current = None;
+        self.versions = None;
         &mut self.session
     }
 }
@@ -50,17 +56,27 @@ impl EditorSession {
 
     /// Save a snapshot without invalidating the unchanged scene.
     pub fn snapshot(&mut self, name: &str) {
-        self.session.snapshot(name);
-        if let Some(observation) = &self.current {
-            self.session.snapshots.get_mut(name).unwrap().last_observation = Arc::new(observation.measurements_only());
-        }
+        self.session
+            .snapshot_editor(name, self.current.as_deref(), &mut self.versions);
     }
 
     /// Reuse the measurements of the restored mesh versions without consuming their delta.
     pub fn rollback(&mut self, name: &str) -> Result<(), String> {
-        self.session.rollback(name)?;
-        self.current = Some(self.session.snapshots[name].last_observation.clone());
+        self.current = Some(self.session.restore_snapshot(name, &mut self.versions)?);
         Ok(())
+    }
+
+    /// Release a named version and its unshared buffers. Keep the live scene.
+    pub fn remove_snapshot(&mut self, name: &str) -> bool {
+        let removed = self.session.remove_snapshot(name);
+        if removed {
+            if self.session.snapshots.is_empty() {
+                self.versions = None;
+            } else if let Some(active) = self.versions.as_mut().and_then(Arc::get_mut) {
+                active.prune();
+            }
+        }
+        removed
     }
 
     /// Read the current static summary without consuming the pending delta.
@@ -122,7 +138,13 @@ impl EditorSession {
         } else {
             &*previous
         };
-        let result = self.session.apply_edit(src, reset_scene, check, Some(cache));
+        let mut versions = self.versions.take();
+        let tracking = super::snapshot::Tracking {
+            previous: cache,
+            versions: &mut versions,
+        };
+        let result = self.session.apply_edit(src, reset_scene, check, Some(tracking));
+        self.versions = versions;
         // A rejected edit restores the exact buffers from the last observation.
         self.current = Some(if result.is_ok() {
             self.session.last_observation.clone()

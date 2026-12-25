@@ -16,6 +16,17 @@ try {
   const edit = { reset: false, requireExpect: true };
   assert.equal(scene.eval('plate = plate | scale(1,1,2)', edit).expect.passed, 1);
   const accepted = scene.glb();
+  scene.snapshot('warm');
+  scene.snapshot('base');
+  assert.deepEqual(scene.listSnapshots(), ['base', 'warm']);
+  assert.equal(scene.deleteSnapshot('warm'), true);
+  assert.equal(scene.deleteSnapshot('warm'), false);
+  assert.deepEqual(scene.listSnapshots(), ['base']);
+  assert.throws(() => scene.rollback('warm'), /not found/);
+  scene.rollback('base');
+  assert.equal(scene.deleteSnapshot('base'), true);
+  assert.deepEqual(scene.listSnapshots(), []);
+  assert.deepEqual(scene.glb(), accepted);
   assert.throws(() => scene.eval(gap, edit), /2\.00 mm apart/);
   assert.throws(() => scene.eval('x = cube(1)', { requireExpect: true }), /no expect/);
   for (const invalid of [0, -1, 1.5, Infinity, NaN, 2 ** 32]) {

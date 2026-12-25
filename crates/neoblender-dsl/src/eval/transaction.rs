@@ -52,6 +52,12 @@ fn restore<T>(live: &mut BTreeMap<String, T>, old: Previous<T>) {
 
 impl SceneSession {
     pub(super) fn begin_edit(&mut self) -> Self {
+        let before = self.copy_metadata();
+        self.edits.0 = Some(Box::default());
+        before
+    }
+
+    pub(super) fn copy_metadata(&mut self) -> Self {
         let meshes = std::mem::take(&mut self.scene.meshes);
         let booleans = std::mem::take(&mut self.scene.editable_booleans);
         let vars = std::mem::take(&mut self.vars);
@@ -59,7 +65,6 @@ impl SceneSession {
         self.scene.meshes = meshes;
         self.scene.editable_booleans = booleans;
         self.vars = vars;
-        self.edits.0 = Some(Box::default());
         before
     }
 
@@ -149,6 +154,25 @@ impl SceneSession {
 }
 
 impl EditLog {
+    pub(super) fn invalidate_versions(&self, versions: &mut std::sync::Arc<super::snapshot::Assets>) {
+        let Some(log) = &self.0 else { return };
+        for id in log.meshes.keys().chain(log.uvs.keys()).chain(log.skin.keys()) {
+            if versions.meshes.contains_key(id) {
+                std::sync::Arc::make_mut(versions).meshes.remove(id);
+            }
+        }
+        for id in log.booleans.keys() {
+            if versions.booleans.contains_key(id) {
+                std::sync::Arc::make_mut(versions).booleans.remove(id);
+            }
+        }
+        for id in log.vars.keys() {
+            if versions.vars.contains_key(id) {
+                std::sync::Arc::make_mut(versions).vars.remove(id);
+            }
+        }
+    }
+
     pub(super) fn into_mesh_changes(self) -> std::collections::HashSet<String> {
         let Some(log) = self.0 else { return Default::default() };
         log.meshes

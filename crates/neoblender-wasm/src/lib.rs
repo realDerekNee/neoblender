@@ -562,6 +562,16 @@ impl Session {
         Ok(Preview { inner })
     }
 
+    #[wasm_bindgen(js_name = listSnapshots)]
+    pub fn list_snapshots(&self) -> Vec<String> {
+        self.core.session.list_snapshots()
+    }
+
+    #[wasm_bindgen(js_name = deleteSnapshot)]
+    pub fn delete_snapshot(&mut self, name: &str) -> bool {
+        self.core.session.remove_snapshot(name)
+    }
+
     pub fn snapshot(&mut self, name: &str) {
         self.core.session.snapshot(name);
     }
