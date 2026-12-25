@@ -433,6 +433,44 @@ fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut
     }
 }
 
+// Clipping can produce zero, one, or two faces. Give each input chunk
+// an independent index range so projecting in parallel never requires a
+// second copy of the (large) screen triangles or a change in draw order.
+struct Projected(Vec<Vec<ScreenTri>>);
+
+impl Projected {
+    const CHUNK: usize = 2048;
+    const STRIDE: usize = 2 * Self::CHUNK;
+
+    fn new(tris: &[PackedTri], cam: &ViewCamera, w: u32, h: u32) -> Self {
+        let project = |chunk: &[PackedTri]| {
+            let mut out = Vec::with_capacity(chunk.len());
+            for tri in chunk {
+                clip_project_tri(tri, cam, w as f32, h as f32, &mut out);
+            }
+            debug_assert!(out.len() <= Self::STRIDE);
+            out
+        };
+        // Reserve u32::MAX for an empty pixel.
+        assert!(tris.len() <= u32::MAX as usize / 2);
+        Self(tris.par_chunks(Self::CHUNK).map(project).collect())
+    }
+
+    fn ordered(&self) -> impl Iterator<Item = (u32, &ScreenTri)> {
+        self.0.iter().enumerate().flat_map(|(i, chunk)| {
+            chunk
+                .iter()
+                .enumerate()
+                .map(move |(j, st)| ((i * Self::STRIDE + j) as u32, st))
+        })
+    }
+
+    #[inline]
+    fn get(&self, index: u32) -> &ScreenTri {
+        &self.0[index as usize / Self::STRIDE][index as usize % Self::STRIDE]
+    }
+}
+
 #[derive(Clone, Copy)]
 struct GPixel {
     z_ndc: f32,
@@ -703,10 +741,7 @@ fn render_single_view(
     let total = wu * hu;
 
     // 1. Project & near-clip triangles
-    let mut screen_tris = Vec::with_capacity(tris.len());
-    for tri in tris {
-        clip_project_tri(tri, cam, w as f32, h as f32, &mut screen_tris);
-    }
+    let screen_tris = Projected::new(tris, cam, w, h);
 
     // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
     const TILE: usize = 32;
@@ -715,7 +750,7 @@ fn render_single_view(
     let num_tiles = tiles_x * tiles_y;
 
     let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
-    for (ti, st) in screen_tris.iter().enumerate() {
+    for (ti, st) in screen_tris.ordered() {
         let tx0 = (st.min_x as usize) / TILE;
         let tx1 = (st.max_x as usize) / TILE;
         let ty0 = (st.min_y as usize) / TILE;
@@ -723,7 +758,7 @@ fn render_single_view(
         for ty in ty0..=ty1 {
             let row_off = ty * tiles_x;
             for tx in tx0..=tx1 {
-                tile_bins[row_off + tx].push(ti as u32);
+                tile_bins[row_off + tx].push(ti);
             }
         }
     }
@@ -743,7 +778,7 @@ fn render_single_view(
                 let tw = TILE.min(wu - x0);
 
                 for &tri_u32 in bin {
-                    let st = &screen_tris[tri_u32 as usize];
+                    let st = screen_tris.get(tri_u32);
                     let bx0 = (st.min_x as usize).max(x0);
                     let bx1 = (st.max_x as usize).min(x0 + tw - 1);
                     let by0 = (st.min_y as usize).max(y0);
@@ -886,7 +921,7 @@ fn render_single_view(
                 let gp = gbuf[py * wu + px];
 
                 if gp.tri_idx != u32::MAX {
-                    let st = &screen_tris[gp.tri_idx as usize];
+                    let st = screen_tris.get(gp.tri_idx);
                     let b0 = gp.b0;
                     let b1 = gp.b1;
                     let b2 = 1.0 - b0 - b1;
@@ -1207,7 +1242,7 @@ fn render_single_view(
                 // Wireframe overlay via same-triangle screen-space barycentric derivatives
                 if let Some((gbuf, screen_tris)) = &wire {
                     let my_tri = gbuf[idx].tri_idx;
-                    let orig = &screen_tris[my_tri as usize].orig_bary;
+                    let orig = &screen_tris.get(my_tri).orig_bary;
                     let bary = |i: usize| -> [f32; 3] {
                         let GPixel { b0, b1, .. } = gbuf[i];
                         let b2 = 1.0 - b0 - b1;
@@ -1609,6 +1644,33 @@ pub fn render_filmstrip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn projection_keeps_split_faces_ordered_across_empty_chunks() {
+        let cam = ViewCamera::build_persp(Vec3::ZERO, -Vec3::Z, Vec3::Y, std::f64::consts::FRAC_PI_2, 1., 1., 8.);
+        let split = PackedTri {
+            v0: [0., 0.3, -0.5],
+            e1: [-0.8, -0.7, -1.5],
+            e2: [0.8, -0.7, -1.5],
+            ..Default::default()
+        };
+        let mut input = vec![split; 2 * Projected::CHUNK + 1];
+        input[Projected::CHUNK..2 * Projected::CHUNK].fill(PackedTri::default());
+        for (i, tri) in input.iter_mut().enumerate() {
+            tri.obj_idx = i as u32;
+        }
+        let projected = Projected::new(&input, &cam, 101, 101);
+        let mut ids = Vec::new();
+        for (id, st) in projected.ordered() {
+            assert!(std::ptr::eq(projected.get(id), st));
+            ids.push(st.obj_idx);
+        }
+        let expected: Vec<_> = (0..Projected::CHUNK)
+            .chain([Projected::CHUNK * 2])
+            .flat_map(|i| [i as u32; 2])
+            .collect();
+        assert_eq!(ids, expected);
+    }
 
     #[test]
     fn ground_bins_match_brute_force_at_cell_edges_and_outside_bounds() {
