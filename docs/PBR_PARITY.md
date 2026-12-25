@@ -229,16 +229,15 @@ before the source display transform. Uniform HDR test pins this gain.
 
 ### Guide budget and temporal reuse
 
-* Default independent coherent guide pass still starts only from a center hit
-  on an ideal material. It retains 16–32 samples for physical glass and opaque
-  mirrors; for high-alpha blended first hits (transparent probability >= .5),
-  use 3/4 of that sample budget, at least 8. `NB_GUIDE_MODE=full` restores the
-  full old sequence. q01 12/32 spp and q02 12 spp default PNGs are byte-identical
-  to R8 on this M4 Max; turntable base 12 spp changes by -0.04 dB vs Cycles.
-  `NB_GUIDE_COMPACT=2|4|8|16|32` is a separate full-sequence experiment: compact
-  center-hit pixel queue via SIMD prefix/atomic, parallel guide samples per
-  subgroup, shuffle reduction. Quality matched, but timing fluctuated; not
-  default. Do not use integrated/dominant for physical glass by default.
+* The independent specular guide pass starts from an ideal center hit.
+  The default kernel visits pixels directly in tiles of up to 32,768 pixels.
+  It uses eight samples for transmission without blended transparency, two
+  otherwise, and one for blended temporal guides by default. It preserves
+  accumulated sample counts and depth. Color-only stills skip this pass unless
+  a caller requests guide data. The compact queue (`NB_GUIDE_COMPACT`) is
+  experimental. Keep it unset. We have observed missing guide tiles in
+  animations and a Metal command error during a still using compact dispatch
+  on an M4 Pro. The underlying device failure remains under investigation.
 * `NB_ANIM_HISTORY=N` is an **opt-in approximate** render-time reuse mode, not
   the existing postprocess temporal filter. Only complete crisp denoised
   resident frames, no volumetrics, no textured scene, no camera shutter

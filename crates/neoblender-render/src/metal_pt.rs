@@ -2512,6 +2512,33 @@ fn guide_tiles_partition_windows_with_a_fixed_ray_cap() {
     assert_eq!(guide_tiles(1280, 720).count(), 29);
 }
 
+// The direct kernel computes the same center hit and guide samples without
+// a shared work list or an indirect dispatch. Keep it as the default for
+// every frame. Missing guide tiles have occurred with compact dispatch, even
+// when radiance matched exactly. Its packed indices also reserve bit 31.
+fn compact_guide_lanes(setting: Option<&str>, width: u32, height: u32) -> u32 {
+    if u64::from(width) * u64::from(height) > 1 << 31 {
+        return 0;
+    }
+    match setting.and_then(|v| v.parse::<u32>().ok()) {
+        Some(lanes @ (1 | 2 | 4 | 8 | 16 | 32)) => lanes,
+        _ => 0,
+    }
+}
+
+#[test]
+fn compact_guides_require_explicit_subgroups_and_representable_indices() {
+    for setting in [None, Some("0"), Some(""), Some("3"), Some("64"), Some("auto")] {
+        assert_eq!(compact_guide_lanes(setting, 320, 192), 0);
+    }
+    for lanes in [1, 2, 4, 8, 16, 32] {
+        let arg = lanes.to_string();
+        assert_eq!(compact_guide_lanes(Some(&arg), 321, 181), lanes);
+        assert_eq!(compact_guide_lanes(Some(&arg), 65536, 32768), lanes);
+        assert_eq!(compact_guide_lanes(Some(&arg), 65536, 32769), 0);
+    }
+}
+
 /// Enqueue the auxiliary pass behind radiance accumulation on the same queue.
 /// The pass updates only guide RGB; alpha (sample count) and depth remain unchanged.
 #[allow(clippy::too_many_arguments)]
@@ -2557,20 +2584,11 @@ fn enqueue_ideal_guides(
             }
         }
     };
-    let lanes = match neoblender_ir::envvar::var("GUIDE_COMPACT").ok().as_deref() {
-        Some("0") => 0u32,
-        Some(v) => v
-            .parse::<u32>()
-            .ok()
-            .filter(|n| [1, 2, 4, 8, 16, 32].contains(n))
-            .unwrap_or(1),
-        // A temporal frame can have multiple tiles and multiple frames in
-        // flight. Avoid sharing a compact work list and an indirect dispatch
-        // count across these submissions. The direct pass uses the same
-        // per-pixel samples and only traces guides for eligible first hits.
-        None if anim_temporal => 0,
-        None => params.sample_count.min(4).next_power_of_two().min(4),
-    };
+    let lanes = compact_guide_lanes(
+        neoblender_ir::envvar::var("GUIDE_COMPACT").ok().as_deref(),
+        params.width,
+        params.height,
+    );
     let compact = lanes != 0;
     let pso = (if compact { &g.compact_guide_psos } else { &g.guide_psos })[has_transparent as usize]
         .get_or_init(|| {
