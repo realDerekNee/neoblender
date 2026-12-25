@@ -55,9 +55,9 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
 
 /// Sample-aware A-Trous preview for averaged CPU or worker films.
 ///
-/// Uses three wavelet scales and both albedo and normal guides. A missing
-/// guide selects the ordinary three-pass filter. Supply the number of
-/// samples per pixel, not the number of passes through the renderer.
+/// Uses local illumination variance, three wavelet scales and both
+/// albedo and normal guides. A missing guide selects the ordinary
+/// three-pass filter. Supply the number of samples per pixel.
 pub fn denoise_guided(buffers: &DenoiseBuffers, samples: u32) -> Vec<[f32; 3]> {
     buffers.planes().guided(samples)
 }
@@ -78,18 +78,18 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
     let has_depth = buffers.depth.len() == total;
     let guided = guided_spp.filter(|_| has_normal && has_albedo);
     let mut ping = sanitize_and_despike(buffers.color, w, h);
-    // Background classification is unchanged across passes. Cache it
-    // once instead of evaluating every normal for every 5x5 neighborhood.
-    let geometry: Vec<bool> = if has_normal {
+    // Classify background once. Zero stays background for every pass.
+    // After demodulation, reuse the same byte for the noise estimate.
+    let mut geometry: Vec<u8> = if has_normal {
         // A normal averaged over multiple surfaces may be short. Retain
         // mixed silhouettes in guided mode, but leave sky pixels alone.
         let min_len2 = if guided.is_some() { 0.01 } else { 0.25 };
         let mask: Vec<_> = buffers
             .normal
             .iter()
-            .map(|n| n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > min_len2)
+            .map(|n| u8::from(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > min_len2))
             .collect();
-        if !mask.iter().any(|&v| v) {
+        if !mask.contains(&1) {
             return ping;
         }
         mask
@@ -101,7 +101,7 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
             .zip(buffers.albedo)
             .enumerate()
             .for_each(|(i, (c, a))| {
-                if !has_normal || geometry[i] {
+                if !has_normal || geometry[i] != 0 {
                     *c = [c[0] / a[0].max(0.08), c[1] / a[1].max(0.08), c[2] / a[2].max(0.08)];
                 }
             });
@@ -109,6 +109,7 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
     // The plane layout is fixed for all taps and all passes. Depth and
     // albedo edge weights apply only when we also have a normal guide.
     ping = if let Some(spp) = guided {
+        estimate_noise(&ping, &mut geometry, w, h, spp);
         if has_depth {
             filter::<true, true, true, true>(buffers, ping, &geometry, 3, spp)
         } else {
@@ -130,7 +131,7 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
             .zip(buffers.albedo.par_iter())
             .enumerate()
             .for_each(|(i, (c, a))| {
-                if !has_normal || geometry[i] {
+                if !has_normal || geometry[i] != 0 {
                     c[0] *= a[0].max(0.08);
                     c[1] *= a[1].max(0.08);
                     c[2] *= a[2].max(0.08);
@@ -152,6 +153,43 @@ fn distance2(a: [f32; 3], b: [f32; 3]) -> f32 {
 #[inline]
 fn luminance(c: [f32; 3]) -> f32 {
     0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+// The mixed second difference of a 2x2 patch cancels a linear light
+// ramp. Its variance is four times the variance of independent noise.
+// Combine the four patches around the pixel to distinguish noisy indirect
+// light from a smooth gradient. Normalize by local energy and compensate
+// for sample averaging. Codes 1..=255 share the existing geometry mask.
+fn estimate_noise(src: &[[f32; 3]], mask: &mut [u8], w: usize, h: usize, spp: u32) {
+    if w < 3 || h < 3 {
+        return;
+    }
+    mask.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        if y == 0 || y + 1 == h {
+            return;
+        }
+        for x in 1..w - 1 {
+            if row[x] == 0 {
+                continue;
+            }
+            let i = y * w + x;
+            let center = luminance(src[i]);
+            let sides = [i - 1, i - w, i + 1, i + w].map(|j| luminance(src[j]));
+            let mut variance = 0.;
+            let mut signal = 0.;
+            for (k, j) in [i - w - 1, i - w + 1, i + w + 1, i + w - 1].into_iter().enumerate() {
+                let opposite = luminance(src[j]);
+                let edge = sides[k] + sides[(k + 1) % 4];
+                let diagonal = center + opposite;
+                let mean = (diagonal + edge) * 0.25;
+                variance += (diagonal - edge).powi(2) * 0.25;
+                signal += mean * mean + 0.02;
+            }
+            let energy = variance * spp as f32;
+            let noise = energy / (energy + 1.5 * signal);
+            row[x] = 1 + (noise * 254. + 0.5) as u8;
+        }
+    });
 }
 
 // For averaged, non-unit normals a dot product alone rejects even two
@@ -182,7 +220,7 @@ fn normal_weight<const GUIDED: bool>(a: [f32; 3], b: [f32; 3], pass: usize) -> f
 fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDED: bool>(
     buffers: &Planes<'_>,
     mut ping: Vec<[f32; 3]>,
-    geometry: &[bool],
+    geometry: &[u8],
     num_passes: usize,
     spp: u32,
 ) -> Vec<[f32; 3]> {
@@ -199,9 +237,11 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
         let sigma_c = 1.45f32 / (1.0 + 0.55 * pass as f32);
         let inv_sigma_c2 = 1.0 / (sigma_c * sigma_c);
         // Narrow color tolerance as the variance of the mean falls.
-        // The coarse scales assume the finer passes already reduced noise.
+        // The coarser passes operate on cleaner input. Fall off faster
+        // than 1/spp as the neighborhood signal becomes more reliable.
         let guided_sigma2 = if GUIDED {
-            [50.0, 5.4, 1.5][pass] / (spp as f32 + [0., 3., 10.][pass])
+            let s = spp as f32;
+            [170., 11.25, 3.][pass] / ((s + [0., 3., 10.][pass]) * (s + 2.).sqrt())
         } else {
             0.
         };
@@ -221,7 +261,7 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                 let idx = y * w + x;
                 let c0 = src[idx];
 
-                if NORMAL && !geometry[idx] {
+                if NORMAL && geometry[idx] == 0 {
                     out_row[x] = c0;
                     continue;
                 }
@@ -229,7 +269,14 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                 let z0 = if DEPTH { buffers.depth[idx] } else { 0.0 };
                 let a0 = if ALBEDO { buffers.albedo[idx] } else { [1.0, 1.0, 1.0] };
 
-                // Scale color tolerance relative to local luminance so highlights stay crisp
+                // The local estimate scales variance between 0.6 and 3.2
+                // times the base level. This restores structure on clean
+                // gradients without sharpening noisy indirect lighting.
+                let guided_sigma2 = if GUIDED {
+                    guided_sigma2 * (0.6 + (geometry[idx] - 1) as f32 * (2.6 / 254.))
+                } else {
+                    0.
+                };
                 let lum0 = luminance(c0);
                 let lum_scale = 1.0 / (0.15 + lum0 * lum0);
 
@@ -249,7 +296,7 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                         }
 
                         if NORMAL {
-                            if !geometry[sidx] {
+                            if geometry[sidx] == 0 {
                                 continue;
                             }
                             let n1 = buffers.normal[sidx];
@@ -287,8 +334,12 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                         let w_c = if GUIDED {
                             // Symmetric tolerance lets a dark, undersampled
                             // center borrow light from a brighter neighbor.
-                            let mean = (lum0 + luminance(c1)) * 0.5;
-                            let tol = (0.015 + mean * mean) * guided_sigma2 * 2.;
+                            let lum1 = luminance(c1);
+                            let mean = (lum0 + lum1) * 0.5;
+                            // Blend the squared arithmetic and geometric
+                            // means so a bright reflection alone cannot
+                            // open the full tolerance in a nearby shadow.
+                            let tol = (0.04 + mean * mean + lum0 * lum1) * guided_sigma2;
                             (tol / (tol + dist_c2)).powi(2)
                         } else {
                             (-(dist_c2 * lum_scale) * inv_sigma_c2).exp()
@@ -420,6 +471,44 @@ mod tests {
             albedo: vec![[0.4, 0.6, 0.8]; n],
             normal: vec![[0., 0., 1.]; n],
             depth: vec![],
+        }
+    }
+
+    #[test]
+    fn noise_estimate_rejects_linear_ramps_and_keeps_background_excluded() {
+        let mut mask = vec![1; 49];
+        mask[24] = 0;
+        let ramp = (0..49)
+            .map(|i| [(i % 7 + 2 * (i / 7)) as f32 * 0.0625; 3])
+            .collect::<Vec<_>>();
+        let clean = mask.clone();
+        estimate_noise(&ramp, &mut mask, 7, 7, 4);
+        assert_eq!(mask, clean);
+        let noisy = (0..49).map(|i| [(i % 2) as f32; 3]).collect::<Vec<_>>();
+        estimate_noise(&noisy, &mut mask, 7, 7, 4);
+        assert_eq!(mask[24], 0);
+        assert_eq!(mask[0], 1);
+        assert!(mask[25] > 128);
+        let low = mask[25];
+        estimate_noise(&noisy, &mut mask, 7, 7, 32);
+        assert!(mask[25] > low);
+        assert_eq!(mask[24], 0);
+    }
+
+    #[test]
+    fn guided_filter_keeps_constant_colours_and_isolates_disjoint_normals() {
+        let mut b = image(35, 21);
+        for y in 0..21 {
+            for x in 0..17 {
+                b.color[y * 35 + x] = [0.06, 0.1, 0.02];
+                b.normal[y * 35 + x] = [0., 0., -1.];
+            }
+        }
+        for spp in [1, 8, 32, 4096] {
+            let filtered = denoise_guided(&b, spp);
+            for (observed, original) in filtered.iter().zip(&b.color) {
+                assert!(distance2(*observed, *original) < 1e-10);
+            }
         }
     }
 
