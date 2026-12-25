@@ -1,0 +1,129 @@
+# CPU still rendering and regression checks
+
+The CPU path tracer can run in a resident process or in a fresh CLI process.
+The two timings answer different questions. Measure both when changing
+scene preparation, shader tables or denoising.
+
+## Rendering a still
+
+```sh
+cargo build --locked --release -p neoblender-cli --bin neoblender
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu NEOBLENDER_DAEMON=0 \
+  target/release/neoblender eval examples/02_studio_product_turntable.nb \
+  --device cpu --pathtrace product.png -W 640 -H 384 -s 12 --json
+```
+
+`NB_DISABLE_METAL=1` takes effect at process startup. On macOS it covers
+warm-up, device probes and OIDN as well as tracing. Use `--no-denoise`
+to request a color-only image. Explicit guide consumers such as
+`NB_DUMP_AOV` still receive albedo and normals. The optional adaptive
+sampler uses the actual number of samples accepted at each pixel.
+
+## What is reused
+
+- The mesh extractor writes directly into triangle storage. It transforms
+  authored normals once per vertex. For smooth meshes it groups adjacent
+  faces in input order, then counts shared edges in each fan. Boundaries,
+  non-manifold edges and sharp creases split the fan. Skinning and negative
+  scales still use the evaluated transform.
+- Native CPU stills can retain one binary BVH layout. Before reuse, every
+  position and edge component must match bit for bit in input order,
+  together with the builder mode. Reordering always reads the new normals,
+  UV sets, object indices and material assignments. Transforms that change
+  geometry trigger a rebuild. The entry is bounded by a conservative 32 MiB
+  estimate for positions, permutation and nodes. Meshes below 256 triangles,
+  oversized meshes and WebAssembly bypass it. Set `NB_CPU_BVH_CACHE=0` to
+  compare with unconditional construction. `NB_DEBUG=1` logs a hit.
+- A scene without solid transmitting materials only needs zero contact
+  flags. Dense glass scenes query a spatial index for coincident and nearby
+  triangles. Candidates return to the original sweep order before any
+  partner list is consumed. Preparing the tables before tracing lets
+  their parallel work use the full worker pool.
+- The GGX tables are deterministic. A process first checks its versioned
+  cache in `NB_CACHE_DIR` (or the platform default), including byte length,
+  CRC and finite values. Invalid or unavailable entries are rebuilt.
+  Atomic publication keeps concurrent readers from seeing partial data.
+  Cache files are optional. Reuse them between processes to measure a
+  normal restart, or use a fresh directory to measure initial setup.
+- Standard specular denoising uses the same filtered sample offsets and
+  lens coordinates across pixels. The pattern is selected once per frame.
+  Raw stills without guide consumers omit the guide planes and their
+  auxiliary rays. Contact checks and the beauty sample sequence remain active.
+
+## Comparing revisions
+
+In each checkout, build both binaries with the same Rust toolchain and
+features. The example is named `gpu_bench` and supports explicit CPU mode.
+
+```sh
+cargo build --locked --release -p neoblender-cli --bin neoblender
+cargo build --locked --release -p neoblender-render \
+  --example gpu_bench --features bench-linear,huge-scenes
+```
+
+Run from the checkout containing the comparison tool. Supply two release
+directories and a new output directory. Keep other rendering jobs idle.
+
+```sh
+python3 bench/cpu_still_ab.py --base ../baseline/target/release \
+  --candidate target/release --out bench/outputs/cpu-preview \
+  --width 320 --height 192 --spp 8 --rounds 8 --repeats 4
+```
+
+By default the four numbered examples run in each mode. Repeat
+`--scene path/to/file.nb` to select specific inputs. Resolve embedded
+asset paths relative to the repository root, or use absolute paths.
+Use `--modes hot-raw cli-denoised` to select only those two tests.
+
+Each arm uses its own cache. The script fixes the CPU backend, OIDN
+device and adaptive setting, disables the daemon, rotates the scenes
+and reverses arm order on alternate rounds. The priming pair is recorded
+as trial −1. The hot timing uses the median between the first frame and
+a final instrumented capture. CLI timing spans process startup to exit,
+including evaluation and PNG output. `runs.json` includes binary and input
+hashes, per-run values, denoiser identity, per-arm output cardinalities,
+median latency, paired wins and speedup. Check that denoiser names match
+before comparing denoised timings.
+
+For a change that should preserve output, add `--require-identical`. It
+checks PNG bytes and, in hot mode, finite linear RGB bytes. The intrinsic
+roughness correction deliberately changes CPU shading relative to
+`7f38fe83`. For this comparison use the parity and physics tests instead
+of expecting identical images. Compare pure performance changes against
+a revision that already includes the shading correction.
+
+## Reference measurements
+
+Apple M4 Pro, 64 GB, macOS 27, Rust 1.96 release builds, 320 × 192,
+8 spp, adaptive sampling off. Times in milliseconds compare `7f38fe83`
+to `22824805` using separate primed caches, eight alternating pairs per
+scene and four timed frames per hot invocation. CLI measurements include
+PNG output. Both denoised arms reported CPU OIDN.
+
+| Example | Hot raw, old → new | CLI raw, old → new | CLI denoised, old → new |
+| --- | ---: | ---: | ---: |
+| Precision flange | 64.65 → 36.32 | 100.53 → 56.76 | 110.71 → 68.29 |
+| Product turntable | 149.85 → 76.74 | 233.01 → 88.75 | 254.63 → 117.18 |
+| Robot arm | 64.92 → 37.32 | 120.57 → 46.50 | 128.64 → 58.38 |
+| Pavilion | 75.04 → 41.94 | 125.08 → 51.93 | 139.62 → 63.85 |
+
+Each arm was deterministic over the measured runs. The two arms produce
+different pixels due to the intrinsic roughness correction. In a separate
+comparison against the same stored Metal outputs, the median 64 spp
+linear RGB RMSE went from 0.03131 to 0.01755 over nine seeds. This measures
+CPU/Metal agreement for the parity fixture. It does not measure Cycles
+accuracy or establish a general rendering speedup on other hardware.
+
+## Checks without a GPU
+
+```sh
+export NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu NEOBLENDER_DAEMON=0
+cargo test --locked --release --workspace --exclude neoblender-bridge -- --test-threads=1
+NB_PHYSICS_REFERENCE=1 cargo test --locked --release -p neoblender-render \
+  --lib pathtracer::physics_reference_tests -- --ignored --test-threads=1
+```
+
+Device-dependent tests may return early in this mode. A passing run
+establishes CPU regression coverage. Hardware validation remains separate.
+See [PBR parity](PBR_PARITY.md) for device-specific guide behavior and
+current limitations.

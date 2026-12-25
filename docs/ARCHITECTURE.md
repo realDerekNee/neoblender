@@ -52,6 +52,8 @@ the renderer and OIDN off Metal, including device probes and warm-up.
 This is useful for shared displays and CPU-only validation. GPU-only
 requests still require a compatible device. Restart a resident process to
 change the setting. `neoblender doctor` reports the opt-out.
+See [CPU still rendering](CPU_RENDERING.md) for the layout cache, guide
+allocation and a paired release benchmark.
 
 `crates/neoblender-render/src/pathtracer.rs` prepares the scene once (triangles, materials, light-selection CDFs,
 baked world map with its sampling CDFs, multiscatter-GGX metal and dielectric glass tables, camera). The CPU
