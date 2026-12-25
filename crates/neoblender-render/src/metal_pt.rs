@@ -3688,11 +3688,29 @@ impl StillBuffers {
     }
 }
 
-/// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
-/// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
-/// behind the trace on the same queue, straight from the accumulation buffers.
-/// Path-trace the pixels of `win` (the whole frame, or a region of it) and optionally denoise them with the Metal
-/// UNet (`nn`), at the input scale `nn_scale` when given.
+/// Callers that only consume color can skip ideal-specular retracing and
+/// two full-resolution readbacks. A failed neural pass still needs guides.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StillOutputs {
+    Color,
+    Guides,
+    MetalNn,
+}
+
+impl StillOutputs {
+    pub(crate) fn new(guides: bool, nn: bool) -> Self {
+        if nn {
+            Self::MetalNn
+        } else if guides || neoblender_ir::envvar::var_os("DUMP_AOV").is_some() {
+            Self::Guides
+        } else {
+            Self::Color
+        }
+    }
+}
+
+/// Trace the selected pixels. With MetalNn, run the denoiser on the same
+/// queue directly from the accumulation buffers, at nn_scale if supplied.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     ctx: &Ctx,
@@ -3700,7 +3718,7 @@ pub(crate) fn render(
     win: crate::pathtracer::Window,
     spp: u32,
     seed: u32,
-    nn: bool,
+    outputs: StillOutputs,
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
@@ -3708,7 +3726,7 @@ pub(crate) fn render(
 ) -> Result<GpuImage, String> {
     let core = plan.is_some() || crate::renderer_core_enabled();
     let mut progress = ReferenceProgress::new(
-        core && spp >= 1024 && plan.is_none() && adaptive.is_none() && !nn,
+        core && spp >= 1024 && plan.is_none() && adaptive.is_none() && outputs != StillOutputs::MetalNn,
         win.w as usize * win.h as usize,
     );
     loop {
@@ -3721,7 +3739,7 @@ pub(crate) fn render(
                     win,
                     spp,
                     seed,
-                    nn,
+                    outputs,
                     nn_scale,
                     adaptive,
                     plan,
@@ -3752,7 +3770,7 @@ fn render_attempt(
     win: crate::pathtracer::Window,
     spp: u32,
     seed: u32,
-    nn: bool,
+    outputs: StillOutputs,
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
@@ -3760,6 +3778,8 @@ fn render_attempt(
     attempt: &Attempt,
     progress: &mut ReferenceProgress,
 ) -> Result<Option<GpuImage>, String> {
+    let nn = outputs == StillOutputs::MetalNn;
+    let guides = outputs != StillOutputs::Color || plan.is_some();
     // Buffers, dispatches and the denoiser cover the window; batch sizes follow the whole frame, so every pixel
     // accumulates its samples in the same groups as in a full render.
     let (w, h) = (win.w, win.h);
@@ -6801,7 +6821,7 @@ fn render_attempt(
         *resident = sc_guard;
         return Ok(None);
     }
-    let has_guides = !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let has_guides = guides && !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
     let mut guide_commands = 0;
     if has_guides {
         for tile in guide_tiles(params.width, params.height) {
@@ -7049,8 +7069,8 @@ fn render_attempt(
                 vec![]
             },
             color: read(&acc_c),
-            albedo: read(&acc_a),
-            normal: read(&acc_n),
+            albedo: if guides { read(&acc_a) } else { Vec::new() },
+            normal: if guides { read(&acc_n) } else { Vec::new() },
             denoised,
             denoise_ms,
             denoise_scale,

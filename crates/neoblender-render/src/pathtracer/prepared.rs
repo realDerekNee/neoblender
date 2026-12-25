@@ -954,7 +954,7 @@ impl<'a> PreparedMetalStill<'a> {
             win,
             spp,
             seed as u32 ^ (seed >> 32) as u32,
-            nn,
+            crate::metal_pt::StillOutputs::new(denoise, nn),
             opts.denoise_scale,
             crate::adaptive::Adaptive::for_still(spp, denoise),
             None,

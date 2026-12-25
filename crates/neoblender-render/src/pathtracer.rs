@@ -5179,7 +5179,19 @@ fn try_trace(
                 neoblender_ir::envvar::var("CORE_LOW_AUX").as_deref() == Ok("1"),
             ) == OidnDevice::PreferMetalBalancedGuides)
             .then(|| crate::oidn::prepare_glass_plan(w as usize, h as usize));
-        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None, None) {
+        let outputs = crate::metal_pt::StillOutputs::new(denoise, nn);
+        match crate::metal_pt::render(
+            &ctx,
+            &cam,
+            win,
+            spp,
+            seed,
+            outputs,
+            opts.denoise_scale,
+            adaptive,
+            None,
+            None,
+        ) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
                     hdr: v,
@@ -5286,7 +5298,20 @@ fn try_trace(
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
-                &ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, adaptive,
+                &ctx,
+                win,
+                spp,
+                seed,
+                eye_f,
+                fwd_f,
+                right_f,
+                up_f,
+                half_w,
+                half_h,
+                aperture,
+                focus,
+                adaptive,
+                denoise || neoblender_ir::envvar::var_os("DUMP_AOV").is_some(),
             )
         }
     };
@@ -5743,6 +5768,7 @@ fn render_cpu(
     aperture: f32,
     focus: f32,
     adaptive: Option<crate::adaptive::Adaptive>,
+    guides: bool,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     // Load once before launching pixel jobs. Otherwise an empty cache can
     // start the same parallel build on many Rayon workers at first hit.
@@ -5770,6 +5796,7 @@ fn render_cpu(
         }
     }
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
+    let ideal = guides && ctx.mats.iter().any(wants_ideal_guide);
     if let Some(a) = adaptive.filter(|_| split.is_none()) {
         let cam = CpuCam {
             w: win.film_w,
@@ -5784,7 +5811,7 @@ fn render_cpu(
             aperture,
             focus,
         };
-        return render_cpu_adaptive(ctx, &cam, spp, seed, ctx.mats.iter().any(wants_ideal_guide), a);
+        return render_cpu_adaptive(ctx, &cam, spp, seed, ideal, a);
     }
     if let Some(path) = split {
         render_cpu_impl::<true>(
@@ -5801,11 +5828,11 @@ fn render_cpu(
             aperture,
             focus,
             Some(path),
-            None,
+            ideal,
         )
     } else {
         render_cpu_impl::<false>(
-            ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, adaptive,
+            ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, ideal,
         )
     }
 }
@@ -5825,7 +5852,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     aperture: f32,
     focus: f32,
     split_path: Option<std::ffi::OsString>,
-    adaptive: Option<crate::adaptive::Adaptive>,
+    ideal: bool,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
     let (w, h) = (win.w, win.h);
@@ -5844,7 +5871,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     });
     let inv_spp = 1.0 / spp as f32;
     let hdr = cpu_hdr_guide(ctx);
-    let has_ideal_guide = !hdr && ctx.mats.iter().any(wants_ideal_guide);
+    let has_ideal_guide = !hdr && ideal;
     let cam = CpuCam {
         w: win.film_w,
         h: win.film_h,
@@ -5862,9 +5889,6 @@ fn render_cpu_impl<const SPLIT: bool>(
         && ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
         && !physics_unclamped()
         && spp >= 16;
-    if let (Some(a), false) = (adaptive, SPLIT) {
-        return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
-    }
     let mesh = ctx
         .fog_box
         .as_ref()
@@ -6986,7 +7010,7 @@ pub(crate) fn capture_hdr(
         win,
         spp,
         seed,
-        nn,
+        crate::metal_pt::StillOutputs::new(true, nn),
         opts.denoise_scale,
         adaptive,
         Some(&plan),
