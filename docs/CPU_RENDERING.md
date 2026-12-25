@@ -79,6 +79,27 @@ A rejected request leaves the session intact. This estimate excludes
 scratch buffers, other objects, snapshots and rendering. Actual memory
 requirements can be higher. Use instances for repeated, separate objects.
 
+### Copying an imported assembly
+
+```text
+_badge = load("badge.glb")
+inst(_badge, at=[(-1,0,0),(1,0,0)], names=["left","right"], pivot="origin")
+```
+
+Each copy has a root and one child for every additional material part.
+All roots share the first mesh, and each set of matching children shares
+its own mesh. The pivot comes from the entire assembly. Moving the root
+moves the parts together. An explicit `inst(..., mat="gold")` combines them
+under that material. Use `set_material` for a single named part. Automatic
+names cannot replace an existing object or variable. The size estimate
+above also applies to the object records created by one `inst` call.
+
+`array_linear`, `array_radial` and `mirror` duplicate geometry in each
+part and keep both texture coordinate sets. They are suitable for
+modeling the result as one assembly. The commands do not weld seams.
+Imported meshes remain static. A scene rig can bind the finished geometry
+with `skin` or `attach`. An `inst` call does not copy animation tracks or rigs.
+
 ## Observing scene edits
 
 The last successful evaluation or delta observation is the baseline.
