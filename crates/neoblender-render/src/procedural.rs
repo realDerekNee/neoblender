@@ -251,7 +251,12 @@ fn softbox_panel(
     edge_softness: f32,
 ) -> f32 {
     let d_dot_c = dir[0] * center[0] + dir[1] * center[1] + dir[2] * center[2];
-    if d_dot_c <= 0.1 {
+    // In the panel basis, a direction reaching even the feathered
+    // corners must satisfy cos²(theta) >= 1 / (1 + u_max² + v_max²).
+    // The dimensions are constant per preset. Leave a generous margin
+    // for rounding of the normalized direction and panel axes.
+    let corner_sq = 1. + (half_u + edge_softness).powi(2) + (half_v + edge_softness).powi(2);
+    if d_dot_c < (0.9999 / corner_sq.sqrt()).max(0.1) {
         return 0.0;
     }
     // Project direction onto tangent plane at distance 1 along center
@@ -472,6 +477,30 @@ mod tests {
         };
         let layer = |k| mix(row(0, k), row(1, k), dy);
         mix(layer(0), layer(1), dz)
+    }
+
+    #[test]
+    fn panel_culling_preserves_corners_and_the_entire_soft_edge() {
+        for (axis, u, v, edge) in [
+            ([0., 0., 1.], 0.42, 0.28, 0.06),
+            ([0.82, -0.45, 0.34], 0.18, 0.62, 0.05),
+            ([-0.15, 0.78, 0.6], 0.56, 0.14, 0.04),
+        ] {
+            let (c, x, y) = panel_basis(axis);
+            let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            for i in -80..=80 {
+                for j in -80..=80 {
+                    let a = i as f32 * (u + edge) / 64.;
+                    let b = j as f32 * (v + edge) / 64.;
+                    let dir = norm3(std::array::from_fn(|k| c[k] + a * x[k] + b * y[k]));
+                    let inv = 1. / dot(dir, c);
+                    let mx = 1. - smoothstep(u - edge, u + edge, (dot(dir, x) * inv).abs());
+                    let my = 1. - smoothstep(v - edge, v + edge, (dot(dir, y) * inv).abs());
+                    assert_eq!(softbox_panel(dir, c, x, y, u, v, edge), mx * my);
+                    assert_eq!(softbox_panel(dir.map(|d| -d), c, x, y, u, v, edge), 0.);
+                }
+            }
+        }
     }
 
     #[test]
