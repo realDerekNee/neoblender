@@ -3015,6 +3015,31 @@ fn principled_tangent(ctx: &Ctx, obj_idx: u32, p: [f32; 3], n: [f32; 3]) -> Opti
     Some(cross(n, scale(c, 1.0 / l)))
 }
 
+fn procedural_shading(
+    mi: &MatInfo,
+    inv: &[[f32; 4]; 3],
+    p: [f32; 3],
+    n: &mut [f32; 3],
+    eps: f32,
+    bump_on: bool,
+) -> ([f32; 3], f32) {
+    let co = xform_point(inv, p);
+    let hc = if let (Some((strength, distance)), true) = (mi.bump, bump_on) {
+        let (tt, bb) = make_frame(*n);
+        let x = add(co, xform_dir(inv, scale(tt, eps)));
+        let y = add(co, xform_dir(inv, scale(bb, eps)));
+        let [hc, hx, hy] = crate::cycles_tex::heights(&mi.m.procedural, [co, x, y]);
+        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+        let nb = normalize(sub(*n, scale(grad, distance)));
+        *n = normalize(add(scale(nb, strength), scale(*n, 1.0 - strength)));
+        hc
+    } else {
+        eval_height(&mi.m.procedural, co)
+    };
+    let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
+    (ts.albedo, ts.roughness)
+}
+
 /// Captured bpy noise graph at a hit: returns the Principled roughness and applies the Bump
 /// node to `n` like the procedural presets (Cycles bump: heights at P + filter_width * dP).
 #[allow(clippy::too_many_arguments)]
@@ -3032,17 +3057,20 @@ fn noise_graph_shading(
         return unlinked_rough;
     };
     let co = xform_point(inv, p);
-    let hc = noise_graph_fac(g, co);
-    if let (Some(b), true) = (g.bump, bump_on) {
+    let hc = if let (Some(b), true) = (g.bump, bump_on) {
         let eps = (b.filter_width * path_len * ctx.pixel_spread).max(1e-5);
         let (tt, bb) = make_frame(*n);
-        let hx = noise_graph_fac(g, add(co, xform_dir(inv, scale(tt, eps))));
-        let hy = noise_graph_fac(g, add(co, xform_dir(inv, scale(bb, eps))));
+        let x = add(co, xform_dir(inv, scale(tt, eps)));
+        let y = add(co, xform_dir(inv, scale(bb, eps)));
+        let [hc, hx, hy] = crate::cycles_tex::graph_samples(g, [co, x, y]);
         let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
         let nb = normalize(sub(*n, scale(grad, b.distance)));
         let s = b.strength.max(0.0);
         *n = normalize(add(scale(nb, s), scale(*n, 1.0 - s)));
-    }
+        hc
+    } else {
+        noise_graph_fac(g, co)
+    };
     noise_graph_roughness(g, hc, unlinked_rough)
 }
 
@@ -3494,20 +3522,14 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                 let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
                 let mut n = tri.interpolate_normal(h.u, h.v);
                 let (base, rough) = if mi.has_proc {
-                    let inv = &ctx.obj_inv[tri.obj_idx as usize];
-                    let co = xform_point(inv, p);
-                    let hc = eval_height(&mi.m.procedural, co);
-                    let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
-                    if let Some((strength, distance)) = mi.bump {
-                        let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
-                        let (tt, bb) = make_frame(n);
-                        let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
-                        let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
-                        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
-                        let nb = normalize(sub(n, scale(grad, distance)));
-                        n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
-                    }
-                    (ts.albedo, ts.roughness)
+                    procedural_shading(
+                        mi,
+                        &ctx.obj_inv[tri.obj_idx as usize],
+                        p,
+                        &mut n,
+                        (0.1 * path_len * ctx.pixel_spread).max(1e-5),
+                        true,
+                    )
                 } else if let Some(g) = &mi.m.graph {
                     let r = noise_graph_shading(ctx, g, tri.obj_idx, p, &mut n, path_len, true, mi.m.roughness);
                     (mi.m.base_color, r)
@@ -4466,20 +4488,14 @@ fn trace_path<const SPLIT: bool>(
         // (min_ray_pdf < 1, same signal Cycles uses for filter-glossy): it cannot be resolved in indirect
         // light and costs two extra texture-graph evaluations per hit.
         let (base, rough) = if mi.has_proc {
-            let co = xform_point(&ctx.obj_inv[tri.obj_idx as usize], p);
-            let hc = eval_height(&mi.m.procedural, co);
-            let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
-            if let (Some((strength, distance)), true) = (mi.bump, min_ray_pdf >= 1.0) {
-                let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
-                let (tt, bb) = make_frame(n);
-                let inv = &ctx.obj_inv[tri.obj_idx as usize];
-                let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
-                let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
-                let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
-                let nb = normalize(sub(n, scale(grad, distance)));
-                n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
-            }
-            (ts.albedo, ts.roughness)
+            procedural_shading(
+                mi,
+                &ctx.obj_inv[tri.obj_idx as usize],
+                p,
+                &mut n,
+                (0.1 * path_len * ctx.pixel_spread).max(1e-5),
+                min_ray_pdf >= 1.0,
+            )
         } else if let Some(g) = &mi.m.graph {
             let r = noise_graph_shading(
                 ctx,

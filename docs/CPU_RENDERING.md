@@ -58,6 +58,9 @@ within the requested rectangle. Liquid pilot passes and the optional
   sweep order on every backend. Metal also keeps ordered near-face lists for
   barycentric culling. Preparing the tables before tracing lets their parallel
   work use the full worker pool.
+- Procedural bump mapping evaluates the center and both tangent offsets
+  together. At each octave, points in the same noise cell share corner
+  hashes. Their gradients and interpolation weights remain independent.
 - The GGX tables are deterministic. A process first checks its versioned
   cache in `NB_CACHE_DIR` (or the platform default), including byte length,
   CRC and finite values. Invalid or unavailable entries are rebuilt.

@@ -85,26 +85,34 @@ fn grad3_bits(h: u32, x: f32, y: f32, z: f32) -> f32 {
     f32::from_bits(u.to_bits() ^ ((h & 1) << 31)) + f32::from_bits(v.to_bits() ^ ((h & 2) << 30))
 }
 
-/// Cycles `perlin_3d`. On aarch64 the 8 corner hashes and gradients run as two NEON vectors (like Cycles'
-/// own SSE path); elsewhere as 8 lanes LLVM may vectorize. Bit-identical to the scalar port (tested).
-#[inline]
-fn perlin_3d(x: f32, y: f32, z: f32) -> f32 {
-    let (xi, fx) = floor_frac(x);
-    let (yi, fy) = floor_frac(y);
-    let (zi, fz) = floor_frac(z);
+#[inline(always)]
+fn lattice(p: [f32; 3]) -> ([u32; 3], [f32; 3]) {
+    let f = p.map(floor_frac);
+    (f.map(|(i, _)| i as u32), f.map(|(_, x)| x))
+}
+
+#[inline(always)]
+fn interpolate(hashes: [u32; 8], [fx, fy, fz]: [f32; 3]) -> f32 {
     let u = fade(fx);
     let v = fade(fy);
     let w = fade(fz);
-    let (x0, y0, z0) = (xi as u32, yi as u32, zi as u32);
-    let g = corner_grads(x0, y0, z0, fx, fy, fz);
+    let g = corner_grads(hashes, fx, fy, fz);
     let a = bi_mix(g[0], g[1], g[2], g[3], u, v);
     let b = bi_mix(g[4], g[5], g[6], g[7], u, v);
     (1.0 - w) * a + w * b
 }
 
+/// Cycles `perlin_3d`. On aarch64 the 8 corner hashes and gradients run as two NEON vectors (like Cycles'
+/// own SSE path); elsewhere as 8 lanes LLVM may vectorize. Bit-identical to the scalar port (tested).
+#[inline]
+fn perlin_3d(x: f32, y: f32, z: f32) -> f32 {
+    let (cell, frac) = lattice([x, y, z]);
+    interpolate(corner_hashes(cell), frac)
+}
+
 #[cfg(target_arch = "aarch64")]
 #[inline(always)]
-fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8] {
+fn corner_hashes([x0, y0, z0]: [u32; 3]) -> [u32; 8] {
     use std::arch::aarch64::*;
     // SAFETY: NEON is part of the aarch64 baseline; all loads/stores are from local arrays.
     unsafe {
@@ -135,6 +143,35 @@ fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8
             c = vsubq_u32(c, rot!(b, 24));
             c
         }
+        let (x1, y1, z1) = (x0.wrapping_add(1), y0.wrapping_add(1), z0.wrapping_add(1));
+        let kx = vld1q_u32([x0, x1, x0, x1].as_ptr());
+        let ky = vld1q_u32([y0, y0, y1, y1].as_ptr());
+        let mut hashes = [0; 8];
+        vst1q_u32(hashes.as_mut_ptr(), hash4(kx, ky, vdupq_n_u32(z0)));
+        vst1q_u32(hashes.as_mut_ptr().add(4), hash4(kx, ky, vdupq_n_u32(z1)));
+        hashes
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline(always)]
+fn corner_hashes([x0, y0, z0]: [u32; 3]) -> [u32; 8] {
+    std::array::from_fn(|k| {
+        let k = k as u32;
+        hash_uint3(
+            x0.wrapping_add(k & 1),
+            y0.wrapping_add((k >> 1) & 1),
+            z0.wrapping_add(k >> 2),
+        )
+    })
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn corner_grads(hashes: [u32; 8], fx: f32, fy: f32, fz: f32) -> [f32; 8] {
+    use std::arch::aarch64::*;
+    // SAFETY: NEON is part of the aarch64 baseline; all loads/stores are from local arrays.
+    unsafe {
         #[inline(always)]
         unsafe fn grad4(h: uint32x4_t, x: float32x4_t, y: float32x4_t, z: float32x4_t) -> float32x4_t {
             let h = vandq_u32(h, vdupq_n_u32(15));
@@ -148,13 +185,10 @@ fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8
             let v = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(v), sv));
             vaddq_f32(u, v)
         }
-        let (x1, y1, z1) = (x0.wrapping_add(1), y0.wrapping_add(1), z0.wrapping_add(1));
-        let kx = vld1q_u32([x0, x1, x0, x1].as_ptr());
-        let ky = vld1q_u32([y0, y0, y1, y1].as_ptr());
         let px = vld1q_f32([fx, fx - 1.0, fx, fx - 1.0].as_ptr());
         let py = vld1q_f32([fy, fy, fy - 1.0, fy - 1.0].as_ptr());
-        let ga = grad4(hash4(kx, ky, vdupq_n_u32(z0)), px, py, vdupq_n_f32(fz));
-        let gb = grad4(hash4(kx, ky, vdupq_n_u32(z1)), px, py, vdupq_n_f32(fz - 1.0));
+        let ga = grad4(vld1q_u32(hashes.as_ptr()), px, py, vdupq_n_f32(fz));
+        let gb = grad4(vld1q_u32(hashes.as_ptr().add(4)), px, py, vdupq_n_f32(fz - 1.0));
         let mut out = [0.0f32; 8];
         vst1q_f32(out.as_mut_ptr(), ga);
         vst1q_f32(out.as_mut_ptr().add(4), gb);
@@ -164,19 +198,13 @@ fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8
 
 #[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
-fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8] {
+fn corner_grads(hashes: [u32; 8], fx: f32, fy: f32, fz: f32) -> [f32; 8] {
     let mut g = [0.0f32; 8];
     for (k, gk) in g.iter_mut().enumerate() {
-        let kk = k as u32;
-        let h = hash_uint3(
-            x0.wrapping_add(kk & 1),
-            y0.wrapping_add((kk >> 1) & 1),
-            z0.wrapping_add(kk >> 2),
-        );
         let px = if k & 1 != 0 { fx - 1.0 } else { fx };
         let py = if k & 2 != 0 { fy - 1.0 } else { fy };
         let pz = if k & 4 != 0 { fz - 1.0 } else { fz };
-        *gk = grad3_bits(h, px, py, pz);
+        *gk = grad3_bits(hashes[k], px, py, pz);
     }
     g
 }
@@ -217,33 +245,59 @@ pub fn snoise_3d(p: [f32; 3]) -> f32 {
     0.9820 * if r.is_finite() { r } else { 0.0 }
 }
 
+// Center and tangent offsets of a bump sample often fall in the same
+// lattice cell. Share only the integer corner hashes, checking the cell
+// again at each octave. Gradients and interpolation stay point-specific.
+#[inline(always)]
+fn octave<const N: usize>(points: [[f32; 3]; N], fscale: f32) -> [f32; N] {
+    let scaled = points.map(|p| p.map(|v| fscale * v));
+    if N == 1 {
+        return scaled.map(snoise_3d);
+    }
+    let (center, _) = lattice(scaled[0]);
+    let hashes = corner_hashes(center);
+    scaled.map(|p| {
+        let (cell, frac) = lattice(p);
+        let h = if cell == center { hashes } else { corner_hashes(cell) };
+        let r = interpolate(h, frac);
+        0.9820 * if r.is_finite() { r } else { 0.0 }
+    })
+}
+
 /// Cycles fBM (`noise_fbm`), 3D.
 pub fn noise_fbm(p: [f32; 3], detail: f32, roughness: f32, lacunarity: f32, normalize: bool) -> f32 {
+    fbm([p], detail, roughness, lacunarity, normalize)[0]
+}
+
+fn fbm<const N: usize>(p: [[f32; 3]; N], detail: f32, roughness: f32, lacunarity: f32, normalize: bool) -> [f32; N] {
     let mut fscale = 1.0f32;
     let mut amp = 1.0f32;
     let mut maxamp = 0.0f32;
-    let mut sum = 0.0f32;
-    let n = detail as i32;
-    for _ in 0..=n {
-        let t = snoise_3d([fscale * p[0], fscale * p[1], fscale * p[2]]);
-        sum += t * amp;
+    let mut sum = [0.0f32; N];
+    for _ in 0..=detail as i32 {
+        let noise = octave(p, fscale);
+        for i in 0..N {
+            sum[i] += noise[i] * amp;
+        }
         maxamp += amp;
         amp *= roughness;
         fscale *= lacunarity;
     }
     let rmd = detail - detail.floor();
     if rmd != 0.0 {
-        let t = snoise_3d([fscale * p[0], fscale * p[1], fscale * p[2]]);
-        let sum2 = sum + t * amp;
-        if normalize {
-            let a = 0.5 * sum / maxamp + 0.5;
-            let b = 0.5 * sum2 / (maxamp + amp) + 0.5;
-            (1.0 - rmd) * a + rmd * b
-        } else {
-            (1.0 - rmd) * sum + rmd * sum2
-        }
+        let noise = octave(p, fscale);
+        std::array::from_fn(|i| {
+            let sum2 = sum[i] + noise[i] * amp;
+            if normalize {
+                let a = 0.5 * sum[i] / maxamp + 0.5;
+                let b = 0.5 * sum2 / (maxamp + amp) + 0.5;
+                (1.0 - rmd) * a + rmd * b
+            } else {
+                (1.0 - rmd) * sum[i] + rmd * sum2
+            }
+        })
     } else if normalize {
-        0.5 * sum / maxamp + 0.5
+        sum.map(|s| 0.5 * s / maxamp + 0.5)
     } else {
         sum
     }
@@ -252,8 +306,18 @@ pub fn noise_fbm(p: [f32; 3], detail: f32, roughness: f32, lacunarity: f32, norm
 /// Noise Texture node (3D, fBM, normalize on, distortion 0): `Fac` output.
 #[inline]
 pub fn tex_noise_fac(co: [f32; 3], scale: f32, detail: f32, roughness: f32, lacunarity: f32) -> f32 {
-    let p = [co[0] * scale, co[1] * scale, co[2] * scale];
-    noise_fbm(p, detail.clamp(0.0, 15.0), roughness.max(0.0), lacunarity, true)
+    noise_samples([co], scale, detail, roughness, lacunarity)[0]
+}
+
+fn noise_samples<const N: usize>(
+    co: [[f32; 3]; N],
+    scale: f32,
+    detail: f32,
+    roughness: f32,
+    lacunarity: f32,
+) -> [f32; N] {
+    let p = co.map(|co| co.map(|v| v * scale));
+    fbm(p, detail.clamp(0.0, 15.0), roughness.max(0.0), lacunarity, true)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -278,12 +342,20 @@ pub fn svm_wave_sin(
     droughness: f32,
     phase: f32,
 ) -> f32 {
-    let p = [
-        (p_in[0] + 0.000001) * 0.999999,
-        (p_in[1] + 0.000001) * 0.999999,
-        (p_in[2] + 0.000001) * 0.999999,
-    ];
-    let mut n = match kind {
+    wave_samples(kind, [p_in], distortion, detail, dscale, droughness, phase)[0]
+}
+
+fn wave_samples<const N: usize>(
+    kind: WaveKind,
+    points: [[f32; 3]; N],
+    distortion: f32,
+    detail: f32,
+    dscale: f32,
+    droughness: f32,
+    phase: f32,
+) -> [f32; N] {
+    let p = points.map(|p| p.map(|x| (x + 0.000001) * 0.999999));
+    let mut n = p.map(|p| match kind {
         WaveKind::BandsX => p[0] * 20.0,
         WaveKind::BandsY => p[1] * 20.0,
         WaveKind::BandsZ => p[2] * 20.0,
@@ -292,13 +364,18 @@ pub fn svm_wave_sin(
         WaveKind::RingsY => (p[0] * p[0] + p[2] * p[2]).sqrt() * 20.0,
         WaveKind::RingsZ => (p[0] * p[0] + p[1] * p[1]).sqrt() * 20.0,
         WaveKind::RingsSpherical => (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() * 20.0,
-    };
-    n += phase;
-    if distortion != 0.0 {
-        let q = [p[0] * dscale, p[1] * dscale, p[2] * dscale];
-        n += distortion * (noise_fbm(q, detail.clamp(0.0, 15.0), droughness.clamp(0.0, 1.0), 2.0, true) * 2.0 - 1.0);
+    });
+    for v in &mut n {
+        *v += phase;
     }
-    0.5 + 0.5 * (n - std::f32::consts::FRAC_PI_2).sin()
+    if distortion != 0.0 {
+        let q = p.map(|p| p.map(|v| v * dscale));
+        let noise = fbm(q, detail.clamp(0.0, 15.0), droughness.clamp(0.0, 1.0), 2.0, true);
+        for i in 0..N {
+            n[i] += distortion * (noise[i] * 2.0 - 1.0);
+        }
+    }
+    n.map(|v| 0.5 + 0.5 * (v - std::f32::consts::FRAC_PI_2).sin())
 }
 
 /// Checker Texture node (Cycles `svm_checker`), input already multiplied by `scale`. Returns 1.0 for Color1.
@@ -380,31 +457,34 @@ pub fn material_bump(m: &neoblender_ir::Material) -> Option<(f32, f32)> {
 /// Height (the value wired into the Bump node) at object-space point `co`.
 #[inline]
 pub fn eval_height(proc: &ProceduralTex, co: [f32; 3]) -> f32 {
+    heights(proc, [co])[0]
+}
+
+pub(crate) fn heights<const N: usize>(proc: &ProceduralTex, co: [[f32; 3]; N]) -> [f32; N] {
     match *proc {
-        ProceduralTex::None => 0.0,
-        ProceduralTex::Noise { scale, detail, .. } => tex_noise_fac(co, scale, detail, 0.55, 2.0),
-        ProceduralTex::Checker { scale, .. } => svm_checker([co[0] * scale, co[1] * scale, co[2] * scale]),
+        ProceduralTex::None => [0.; N],
+        ProceduralTex::Noise { scale, detail, .. } => noise_samples(co, scale, detail, 0.55, 2.0),
+        ProceduralTex::Checker { scale, .. } => co.map(|p| svm_checker(p.map(|x| x * scale))),
         ProceduralTex::WoodGrain { scale, ring_scale, .. } => wood_fac(co, scale, ring_scale),
         ProceduralTex::Marble { scale, .. } => marble_fac(co, scale),
         ProceduralTex::BrushedMetal { scale, .. } => brushed_fac(co, scale),
-        ProceduralTex::Grain { scale, .. } => grain_fac(co, scale),
+        ProceduralTex::Grain { scale, .. } => co.map(|p| grain_fac(p, scale)),
     }
 }
 
 #[inline]
-fn wood_fac(co: [f32; 3], scale: f32, ring_scale: f32) -> f32 {
-    // Mapping scale (1, 1, 0.22) -> Wave RINGS/Z, SIN
+fn wood_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, ring_scale: f32) -> [f32; N] {
     let s = scale.max(0.1);
-    let m = [co[0] * s, co[1] * s, co[2] * 0.22 * s];
-    svm_wave_sin(WaveKind::RingsZ, m, (ring_scale * 0.45).max(1.0), 4.5, 2.0, 0.55, 0.0)
+    let m = co.map(|p| [p[0] * s, p[1] * s, p[2] * 0.22 * s]);
+    wave_samples(WaveKind::RingsZ, m, (ring_scale * 0.45).max(1.0), 4.5, 2.0, 0.55, 0.0)
 }
 
 #[inline]
-fn marble_fac(co: [f32; 3], scale: f32) -> f32 {
+fn marble_fac<const N: usize>(co: [[f32; 3]; N], scale: f32) -> [f32; N] {
     let s = scale.max(0.1);
-    svm_wave_sin(
+    wave_samples(
         WaveKind::BandsDiagonal,
-        [co[0] * s, co[1] * s, co[2] * s],
+        co.map(|p| p.map(|v| v * s)),
         8.5,
         6.0,
         2.0,
@@ -414,18 +494,21 @@ fn marble_fac(co: [f32; 3], scale: f32) -> f32 {
 }
 
 #[inline]
-fn brushed_fac(co: [f32; 3], scale: f32) -> f32 {
-    // Mapping scale (s, max(1, 0.08 s), s) -> Noise scale 1, detail 8, roughness 0.65
-    let m = [co[0] * scale, co[1] * (scale * 0.08).max(1.0), co[2] * scale];
-    tex_noise_fac(m, 1.0, 8.0, 0.65, 2.0)
+fn brushed_fac<const N: usize>(co: [[f32; 3]; N], scale: f32) -> [f32; N] {
+    let m = co.map(|p| [p[0] * scale, p[1] * (scale * 0.08).max(1.0), p[2] * scale]);
+    noise_samples(m, 1.0, 8.0, 0.65, 2.0)
 }
 
 /// Noise `Fac` of a captured bpy node graph at object-space `co` (Texture Coordinate Object ->
 /// Mapping Point (scale, location) -> Noise Texture 3D fBM).
 #[inline]
 pub fn noise_graph_fac(g: &neoblender_ir::NoiseGraph, co: [f32; 3]) -> f32 {
-    let v = std::array::from_fn(|i| co[i] * g.mapping_scale[i] + g.mapping_location[i]);
-    tex_noise_fac(v, g.noise_scale, g.detail, g.roughness, g.lacunarity)
+    graph_samples(g, [co])[0]
+}
+
+pub(crate) fn graph_samples<const N: usize>(g: &neoblender_ir::NoiseGraph, points: [[f32; 3]; N]) -> [f32; N] {
+    let coords = points.map(|p| std::array::from_fn(|i| p[i] * g.mapping_scale[i] + g.mapping_location[i]));
+    noise_samples(coords, g.noise_scale, g.detail, g.roughness, g.lacunarity)
 }
 
 /// Principled roughness from the graph's noise `Fac` (Map Range FLOAT/LINEAR or direct link).
@@ -548,6 +631,62 @@ mod tests {
     }
 
     #[test]
+    fn bump_samples_match_independent_evaluations_across_cell_boundaries() {
+        let color2 = [0.1, 0.2, 0.3];
+        let cases = [
+            ProceduralTex::None,
+            ProceduralTex::Noise {
+                scale: 2.25,
+                detail: 4.5,
+                color2,
+            },
+            ProceduralTex::WoodGrain {
+                scale: 3.,
+                ring_scale: 15.,
+                color2,
+            },
+            ProceduralTex::Marble { scale: 2., color2 },
+            ProceduralTex::BrushedMetal {
+                scale: 72.,
+                strength: 0.13,
+            },
+            ProceduralTex::Checker { scale: 5., color2 },
+            ProceduralTex::Grain {
+                scale: 20.,
+                amount: 0.1,
+            },
+        ];
+        let graph = neoblender_ir::NoiseGraph {
+            mapping_location: [0.23, 1., -0.7],
+            mapping_scale: [-1.5, 0.18, 1.],
+            noise_scale: 2.5,
+            detail: 5.65,
+            roughness: 0.4,
+            lacunarity: 1.98,
+            roughness_map: None,
+            roughness_direct: true,
+            bump: None,
+        };
+        for i in -32..=32 {
+            let x = i as f32 / 8.;
+            for d in [0., 1e-5, 0.04, 0.9, 12.5] {
+                let points = [[x, 0.5, -1.], [x - d, 0.5 + d, -1.], [x, 0.5, -1. - d]];
+                let expected = points.map(|p| noise_graph_fac(&graph, p).to_bits());
+                assert_eq!(graph_samples(&graph, points).map(f32::to_bits), expected);
+                for proc in &cases {
+                    let single = points.map(|p| eval_height(proc, p).to_bits());
+                    assert_eq!(heights(proc, points).map(f32::to_bits), single);
+                }
+                for (detail, norm) in [(0., true), (3.75, false), (7.25, true), (15., true)] {
+                    let want = points.map(|p| noise_fbm(p, detail, 0.56, 1.97, norm).to_bits());
+                    let got = fbm(points, detail, 0.56, 1.97, norm).map(f32::to_bits);
+                    assert_eq!(got, want);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn hash_matches_cycles_reference_values() {
         // hash_uint3(0,0,0) from Cycles (lookup3 with init 0xdeadbeef + 25)
         let h = hash_uint3(0, 0, 0);
@@ -597,9 +736,9 @@ mod blender_parity_dump {
                     let co = [x, y, zoff];
                     let v = match *c {
                         "noise" => tex_noise_fac(co, 8.0, 4.0, 0.55, 2.0),
-                        "brushed" => brushed_fac(co, 35.0),
-                        "rings" => wood_fac(co, 6.0, 14.0),
-                        "bands" => marble_fac(co, 4.0),
+                        "brushed" => brushed_fac([co], 35.0)[0],
+                        "rings" => wood_fac([co], 6.0, 14.0)[0],
+                        "bands" => marble_fac([co], 4.0)[0],
                         _ => svm_checker([co[0] * 2.0, co[1] * 2.0, co[2] * 2.0]),
                     };
                     vals.push(format!("{:.6}", v));
