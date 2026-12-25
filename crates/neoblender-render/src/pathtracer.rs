@@ -3908,8 +3908,15 @@ mod guide_tests {
             for si in 0..8192 {
                 let mut sample = Sampler::new(0, 0, 0x2dc842a9, si);
                 let mut split = GlassSplitSample::default();
-                sum +=
-                    trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split, false).l[0] as f64;
+                sum += trace_path::<false>(
+                    &ctx,
+                    [0., 0., 0.5],
+                    [0., 0., -1.],
+                    &mut sample,
+                    &mut split,
+                    CpuGuideMode::Off,
+                )
+                .l[0] as f64;
             }
             sum / 8192.
         };
@@ -4084,8 +4091,9 @@ fn trace_path<const SPLIT: bool>(
     mut d: [f32; 3],
     s: &mut Sampler,
     split: &mut GlassSplitSample,
-    hdr: bool,
+    guides: CpuGuideMode,
 ) -> PathOut {
+    let hdr = guides == CpuGuideMode::Hdr;
     let mut out = PathOut {
         sharp_caustics: ctx.sharp_caustics,
         l: [0.0; 3],
@@ -4110,7 +4118,7 @@ fn trace_path<const SPLIT: bool>(
     let mut contact_source = None;
     let mut terminate_next = false;
     let mut diffuse_ray = false;
-    let mut aov_open = true;
+    let mut aov_open = guides != CpuGuideMode::Off;
     let mut aov_tp = [1.0f32; 3];
     let mut path_len = 0.0f32;
     let mut raster_depth = None;
@@ -5549,7 +5557,7 @@ impl Progressive {
                 for si in sample_base..sample_base.saturating_add(spp) {
                     let (mut s, o, d) = c.ray(px, py as usize, seed, si);
                     let mut split = GlassSplitSample::default();
-                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, false);
+                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, CpuGuideMode::Standard);
                     if p.l.iter().all(|v| v.is_finite()) {
                         sc = add(sc, p.l);
                     }
@@ -5563,6 +5571,100 @@ impl Progressive {
             }
         }
         out
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CpuGuideMode {
+    Off,
+    Standard,
+    Hdr,
+}
+
+struct CpuGuidePlanes {
+    albedo: Vec<[f32; 3]>,
+    normal: Vec<[f32; 3]>,
+}
+
+type CpuGuideRow<'a> = (&'a mut [[f32; 3]], &'a mut [[f32; 3]]);
+
+impl CpuGuidePlanes {
+    fn new(pixels: usize, mode: CpuGuideMode) -> Self {
+        let n = if mode == CpuGuideMode::Off { 0 } else { pixels };
+        Self {
+            albedo: vec![[0.; 3]; n],
+            normal: vec![[0.; 3]; n],
+        }
+    }
+
+    // Zipping against a zero-length plane would also drop all radiance
+    // rows. Emit one empty option per scanline for a color-only render.
+    fn rows(&mut self, width: usize, height: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideRow<'_>>> {
+        use rayon::iter::Either;
+        if self.albedo.is_empty() {
+            Either::Left((0..height).into_par_iter().map(|_| None))
+        } else {
+            Either::Right(
+                self.albedo
+                    .par_chunks_mut(width)
+                    .zip(self.normal.par_chunks_mut(width))
+                    .map(Some),
+            )
+        }
+    }
+}
+
+#[test]
+fn cpu_raw_window_keeps_radiance_without_guide_storage() {
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r##"
+env("studio_softbox")
+floor = plane(5, 5) | mat("checker")
+ball = sphere(0.5, segs=16, rings=10) | ground() | mat("clear_glass", roughness=0.02)
+cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_focus=3.0)
+"##,
+            true,
+        )
+        .unwrap();
+    let scene = &session.scene;
+    let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+    let opts = PathTraceOptions {
+        width: 45,
+        height: 39,
+        device: RenderDevice::Cpu,
+        ..Default::default()
+    };
+    let (ctx, cam, aperture, focus) = prepare_still(scene, &frame, &opts, true, true, |_, _| {});
+    let win = Window::new(
+        45,
+        39,
+        Some(PixelRect {
+            x: 5,
+            y: 8,
+            w: 33,
+            h: 21,
+        }),
+    );
+    for (spp, adaptive) in [
+        (4, None),
+        (37, Some(crate::adaptive::Adaptive::new(37, 0.02, 4).unwrap())),
+    ] {
+        let render = |guides| {
+            render_cpu(
+                &ctx, win, spp, 77, cam.eye, cam.fwd, cam.right, cam.up, cam.half_w, cam.half_h, aperture, focus,
+                adaptive, guides,
+            )
+        };
+        let (rgb, a, n) = render(false);
+        assert_eq!(rgb.len(), 33 * 21);
+        assert_eq!((a.capacity(), n.capacity()), (0, 0));
+        let (guided, a, n) = render(true);
+        assert_eq!((a.len(), n.len()), (rgb.len(), rgb.len()));
+        assert!(a.iter().flatten().any(|v| *v > 0.));
+        assert!(n.iter().flatten().any(|v| *v != 0.));
+        assert!(rgb == guided, "guide selection changed radiance at {spp} spp");
     }
 }
 
@@ -5665,21 +5767,21 @@ fn render_cpu_adaptive(
     cam: &CpuCam,
     spp: u32,
     seed: u32,
+    mode: CpuGuideMode,
     has_ideal_guide: bool,
     a: crate::adaptive::Adaptive,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    let hdr = cpu_hdr_guide(ctx);
-    let has_ideal_guide = has_ideal_guide && !hdr;
     #[derive(Clone, Copy, Default)]
     struct Px {
         c: [f32; 3],
         half: [f32; 3],
-        a: [f32; 3],
-        n: [f32; 3],
         count: u32,
     }
     let (wu, hu) = (cam.win.w as usize, cam.win.h as usize);
     let (x0, y0) = (cam.win.x as usize, cam.win.y as usize);
+    // Keep guide sums in their final planes, outside the convergence
+    // state. This also avoids allocating either plane for raw renders.
+    let mut planes = CpuGuidePlanes::new(wu * hu, mode);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
     let mut done = 0u32;
@@ -5687,21 +5789,24 @@ fn render_cpu_adaptive(
         let stop = a.next_stop(done, spp);
         px.par_chunks_mut(wu)
             .zip(active.par_chunks(wu))
+            .zip(planes.rows(wu, hu))
             .enumerate()
-            .for_each(|(py, (row, act))| {
+            .for_each(|(py, ((row, act), mut guides))| {
                 for (x, p) in row.iter_mut().enumerate() {
                     if !act[x] {
                         continue;
                     }
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
-                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), hdr);
+                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), mode);
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
                             p.half = add(p.half, r.l);
                         }
-                        p.a = add(p.a, r.albedo);
-                        p.n = add(p.n, r.normal);
+                        if let Some((a, n)) = guides.as_mut() {
+                            a[x] = add(a[x], r.albedo);
+                            n[x] = add(n[x], r.normal);
+                        }
                     }
                     p.count = stop;
                 }
@@ -5730,30 +5835,28 @@ fn render_cpu_adaptive(
         }
     }
     let mut color = vec![[0.0f32; 3]; wu * hu];
-    let mut albedo = vec![[0.0f32; 3]; wu * hu];
-    let mut normal = vec![[0.0f32; 3]; wu * hu];
     color
         .par_chunks_mut(wu)
-        .zip(albedo.par_chunks_mut(wu))
-        .zip(normal.par_chunks_mut(wu))
+        .zip(planes.rows(wu, hu))
         .enumerate()
-        .for_each(|(py, ((rc, ra), rn))| {
+        .for_each(|(py, (rc, mut guides))| {
             for x in 0..wu {
                 let p = &px[py * wu + x];
                 let n = p.count.max(1) as f32;
-                let (mut sa, mut sn) = (p.a, p.n);
-                if has_ideal_guide {
-                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, spp, n) {
-                        sa = ga;
-                        sn = gn;
-                    }
-                }
                 rc[x] = scale(p.c, 1.0 / n);
-                ra[x] = scale(sa, 1.0 / n);
-                rn[x] = scale(sn, 1.0 / n);
+                if let Some((ra, rn)) = guides.as_mut() {
+                    if has_ideal_guide {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, spp, n) {
+                            ra[x] = ga;
+                            rn[x] = gn;
+                        }
+                    }
+                    ra[x] = scale(ra[x], 1.0 / n);
+                    rn[x] = scale(rn[x], 1.0 / n);
+                }
             }
         });
-    (color, albedo, normal)
+    (color, planes.albedo, planes.normal)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5799,82 +5902,14 @@ fn render_cpu(
         }
     }
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
-    let ideal = guides && ctx.mats.iter().any(wants_ideal_guide);
-    if let Some(a) = adaptive.filter(|_| split.is_none()) {
-        let cam = CpuCam {
-            w: win.film_w,
-            h: win.film_h,
-            win,
-            eye: eye_f,
-            fwd: fwd_f,
-            right: right_f,
-            up: up_f,
-            half_w,
-            half_h,
-            aperture,
-            focus,
-        };
-        return render_cpu_adaptive(ctx, &cam, spp, seed, ideal, a);
-    }
-    if let Some(path) = split {
-        render_cpu_impl::<true>(
-            ctx,
-            win,
-            spp,
-            seed,
-            eye_f,
-            fwd_f,
-            right_f,
-            up_f,
-            half_w,
-            half_h,
-            aperture,
-            focus,
-            Some(path),
-            ideal,
-        )
+    let mode = if !guides {
+        CpuGuideMode::Off
+    } else if cpu_hdr_guide(ctx) {
+        CpuGuideMode::Hdr
     } else {
-        render_cpu_impl::<false>(
-            ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, ideal,
-        )
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_cpu_impl<const SPLIT: bool>(
-    ctx: &Ctx,
-    win: Window,
-    spp: u32,
-    seed: u32,
-    eye_f: [f32; 3],
-    fwd_f: [f32; 3],
-    right_f: [f32; 3],
-    up_f: [f32; 3],
-    half_w: f32,
-    half_h: f32,
-    aperture: f32,
-    focus: f32,
-    split_path: Option<std::ffi::OsString>,
-    ideal: bool,
-) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
-    let (w, h) = (win.w, win.h);
-    let (x0, y0) = (win.x as usize, win.y as usize);
-    let wu = w as usize;
-    let npx = wu * h as usize;
-    let mut color = vec![[0.0f32; 3]; npx];
-    let mut albedo = vec![[0.0f32; 3]; npx];
-    let mut normal = vec![[0.0f32; 3]; npx];
-    // The optional diagnostic allocates three component estimators. Rows are
-    // exclusive to rayon workers; the normal CPU renderer allocates none.
-    let split_rows = SPLIT.then(|| {
-        (0..h)
-            .map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu]))
-            .collect::<Vec<_>>()
-    });
-    let inv_spp = 1.0 / spp as f32;
-    let hdr = cpu_hdr_guide(ctx);
-    let has_ideal_guide = !hdr && ideal;
+        CpuGuideMode::Standard
+    };
+    let ideal = mode == CpuGuideMode::Standard && ctx.mats.iter().any(wants_ideal_guide);
     let cam = CpuCam {
         w: win.film_w,
         h: win.film_h,
@@ -5888,6 +5923,41 @@ fn render_cpu_impl<const SPLIT: bool>(
         aperture,
         focus,
     };
+    if let Some(a) = adaptive.filter(|_| split.is_none()) {
+        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, ideal, a);
+    }
+    if let Some(path) = split {
+        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, ideal)
+    } else {
+        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, ideal)
+    }
+}
+
+fn render_cpu_impl<const SPLIT: bool>(
+    ctx: &Ctx,
+    cam: &CpuCam,
+    spp: u32,
+    seed: u32,
+    split_path: Option<std::ffi::OsString>,
+    mode: CpuGuideMode,
+    has_ideal_guide: bool,
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    let win = cam.win;
+    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
+    let (w, h) = (win.w, win.h);
+    let (x0, y0) = (win.x as usize, win.y as usize);
+    let wu = w as usize;
+    let npx = wu * h as usize;
+    let mut color = vec![[0.0f32; 3]; npx];
+    let mut planes = CpuGuidePlanes::new(npx, mode);
+    // The optional diagnostic allocates three component estimators. Rows are
+    // exclusive to rayon workers; the normal CPU renderer allocates none.
+    let split_rows = SPLIT.then(|| {
+        (0..h)
+            .map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu]))
+            .collect::<Vec<_>>()
+    });
+    let inv_spp = 1.0 / spp as f32;
     let primary = ctx.volume_bounces > 0
         && ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
         && !physics_unclamped()
@@ -5910,16 +5980,14 @@ fn render_cpu_impl<const SPLIT: bool>(
         };
         color
             .par_chunks_mut(wu)
-            .zip(albedo.par_chunks_mut(wu))
-            .zip(normal.par_chunks_mut(wu))
+            .zip(planes.rows(wu, h as usize))
             .zip(history.par_chunks_mut(stride))
             .enumerate()
-            .for_each(|(py, (((rc, ra), rn), history_row))| {
+            .for_each(|(py, ((rc, mut guides), history_row))| {
                 let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
                 for px in 0..wu {
                     let mut sc = rc[px];
-                    let mut sa = ra[px];
-                    let mut sn = rn[px];
+                    let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
                     for si in start..end {
                         let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
@@ -5927,27 +5995,31 @@ fn render_cpu_impl<const SPLIT: bool>(
                         if primary {
                             path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[py * wu + px] });
                         }
-                        let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, hdr);
+                        let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode);
                         if primary && end < spp {
                             history_row[px].record(&path_split.primary, r.l);
                         }
                         sc = add(sc, r.l);
-                        sa = add(sa, r.albedo);
-                        sn = add(sn, r.normal);
+                        if guides.is_some() {
+                            sa = add(sa, r.albedo);
+                            sn = add(sn, r.normal);
+                        }
                         if SPLIT {
                             stats.add(&r, &path_split);
                         }
                     }
                     if end == spp && has_ideal_guide {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, x0 + px, y0 + py, spp, spp as f32) {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + px, y0 + py, spp, spp as f32) {
                             sa = ga;
                             sn = gn;
                         }
                     }
                     let inv_spp = if end == spp { inv_spp } else { 1. };
                     rc[px] = scale(sc, inv_spp);
-                    ra[px] = scale(sa, inv_spp);
-                    rn[px] = scale(sn, inv_spp);
+                    if let Some((ra, rn)) = guides.as_mut() {
+                        ra[px] = scale(sa, inv_spp);
+                        rn[px] = scale(sn, inv_spp);
+                    }
                     if let Some(row) = split_row.as_mut() {
                         if end == spp {
                             stats.finish(spp);
@@ -5991,7 +6063,7 @@ fn render_cpu_impl<const SPLIT: bool>(
             eprintln!("nb: NB_GLASS_SPLIT: {e}");
         }
     }
-    (color, albedo, normal)
+    (color, planes.albedo, planes.normal)
 }
 
 /// Start initialising the Metal path tracer (device, shader, tables) on a background thread, so the first
@@ -6768,12 +6840,22 @@ fn finish_render(
     post: Option<&crate::haze::CameraPost>,
     accumulator: Option<&mut FilmMean>,
 ) -> (ImageBuffer, PathTraceStats) {
+    // Only the volume refinement below needs an independent noisy film.
+    // Hand ownership to finish_hdr in the common case so the raw path can
+    // postprocess the traced radiance in place.
+    let refine = fog.filter(|_| spp >= 64 && crate::renderer_core_enabled());
+    let mut noisy = color;
+    let input = if refine.is_some() {
+        std::borrow::Cow::Borrowed(noisy.as_slice())
+    } else {
+        std::borrow::Cow::Owned(std::mem::take(&mut noisy))
+    };
     let (mut final_hdr, mut stats) = finish_hdr(
         Output::Still,
         opts,
         win,
         spp,
-        color.as_slice().into(),
+        input,
         albedo.into(),
         normal.into(),
         pre_denoised,
@@ -6782,9 +6864,7 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
-    if let Some(medium) =
-        fog.filter(|_| crate::renderer_core_enabled() && stats.denoiser.starts_with("oidn-quality") && spp >= 64)
-    {
+    if let Some(medium) = refine.filter(|_| stats.denoiser.starts_with("oidn-quality")) {
         let start = Instant::now();
         let (base, counts) = volume_focus.unwrap_or((spp, Vec::new()));
         #[cfg(test)]
@@ -6796,7 +6876,7 @@ fn finish_render(
                 .collect();
             std::fs::write(format!("{path}.clean"), bytes).unwrap();
         }
-        volume::refine(&mut final_hdr, &color, medium, base, w as usize, &counts);
+        volume::refine(&mut final_hdr, &noisy, medium, base, w as usize, &counts);
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
     }
     if let Some(post) = post {
