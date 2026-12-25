@@ -556,12 +556,94 @@ fn ggx_spec(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32) -> f32 {
     (d * gv * gl) / (4.0 * ndotv * ndotl).max(1e-4)
 }
 
+#[derive(Clone, Copy)]
 struct ShadowCaster {
     cx: f32,
     cy: f32,
     rx: f32,
     ry: f32,
-    height_above: f32,
+    attenuation: f32,
+}
+
+/// Soft contact shadows are evaluated on the ground, in world XY. Tile
+/// this plane independently of the camera. Keep insertion order in each
+/// cell because multiplying the shadow factors is rounding sensitive.
+struct GroundShadows {
+    casters: Vec<ShadowCaster>,
+    bins: Vec<Vec<ShadowCaster>>,
+    origin: [f64; 2],
+    scale: [f64; 2],
+    side: usize,
+}
+
+impl GroundShadows {
+    fn new(casters: Vec<ShadowCaster>, bounds: &Aabb) -> Self {
+        let side = ((casters.len() as f64).sqrt() as usize).min(64);
+        let size = bounds.size();
+        let mut grid = Self {
+            casters,
+            bins: Vec::new(),
+            origin: [bounds.min.x, bounds.min.y],
+            scale: [side as f64 / size.x.max(0.01), side as f64 / size.y.max(0.01)],
+            side,
+        };
+        if side < 5 || !bounds.is_valid() {
+            return grid;
+        }
+
+        let mut bins = vec![Vec::new(); side * side];
+        let mut budget = grid.casters.len().saturating_mul(12);
+        for &sc in &grid.casters {
+            // Contributions require a squared elliptical distance < 2.5.
+            // Two radii conservatively cover that support including f32 rounding.
+            let x0 = grid.cell(0, f64::from(sc.cx) - 2.0 * f64::from(sc.rx));
+            let x1 = grid.cell(0, f64::from(sc.cx) + 2.0 * f64::from(sc.rx));
+            let y0 = grid.cell(1, f64::from(sc.cy) - 2.0 * f64::from(sc.ry));
+            let y1 = grid.cell(1, f64::from(sc.cy) + 2.0 * f64::from(sc.ry));
+            // Large, stacked or non-finite casters can fill every bin.
+            // Bound storage and retain the direct loop for those scenes.
+            if x0 > x1 || y0 > y1 || !sc.rx.is_finite() || !sc.ry.is_finite() {
+                return grid;
+            }
+            let cells = (x1 - x0 + 1) * (y1 - y0 + 1);
+            if cells > budget {
+                return grid;
+            }
+            budget -= cells;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    bins[y * side + x].push(sc);
+                }
+            }
+        }
+        grid.bins = bins;
+        grid
+    }
+
+    #[inline]
+    fn cell(&self, axis: usize, x: f64) -> usize {
+        (((x - self.origin[axis]) * self.scale[axis]) as usize).min(self.side - 1)
+    }
+
+    #[inline]
+    fn factor(&self, x: f32, y: f32) -> f32 {
+        let casters = if self.bins.is_empty() {
+            &self.casters
+        } else {
+            &self.bins[self.cell(1, y as f64) * self.side + self.cell(0, x as f64)]
+        };
+        let mut shadow = 1.0f32;
+        for sc in casters {
+            let ux = (x - sc.cx) / sc.rx;
+            let uy = (y - sc.cy) / sc.ry;
+            let r2 = ux * ux + uy * uy;
+            if r2 < 2.5 {
+                let s = (-r2 * 1.45).exp() * 0.52 * sc.attenuation;
+                shadow *= 1.0 - s;
+            }
+        }
+        shadow
+    }
 }
 
 fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) -> Vec<ShadowCaster> {
@@ -590,12 +672,14 @@ fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) 
                 continue;
             }
             let c = aabb.center();
+            let height_above = (aabb.min.z - ground_z).max(0.0) as f32;
+            let expand = 1.0 + height_above * 0.35;
             casters.push(ShadowCaster {
                 cx: c.x as f32,
                 cy: c.y as f32,
-                rx: (sz.x as f32 * 0.55).max(0.08),
-                ry: (sz.y as f32 * 0.55).max(0.08),
-                height_above: (aabb.min.z - ground_z).max(0.0) as f32,
+                rx: (sz.x as f32 * 0.55).max(0.08) * expand,
+                ry: (sz.y as f32 * 0.55).max(0.08) * expand,
+                attenuation: 1.0 / (1.0 + height_above * 1.4),
             });
         }
     }
@@ -739,7 +823,6 @@ fn render_single_view(
     } else {
         scene_aabb.min.z
     };
-    let shadow_casters = collect_shadow_casters(scene, frame, ground_z);
     let diag = scene_aabb.diagonal().max(0.5);
     let scene_center = scene_aabb.center();
 
@@ -755,6 +838,14 @@ fn render_single_view(
     };
     let grid_fade_radius = (diag * 3.2).max(3.5);
     let show_floor_plane = !cam.is_ortho || cam.forward.z.abs() > 0.25;
+    let shadows = GroundShadows::new(
+        if show_floor_plane {
+            collect_shadow_casters(scene, frame, ground_z)
+        } else {
+            Vec::new()
+        },
+        scene_aabb,
+    );
 
     let mut hdr_col = vec![[0.0f32; 3]; total];
     let mut lin_depth = vec![0.0f32; total];
@@ -965,18 +1056,7 @@ fn render_single_view(
                                 let mut fl = [bg[0] + 0.022 * fade, bg[1] + 0.024 * fade, bg[2] + 0.028 * fade];
 
                                 // Soft ambient contact shadow beneath objects
-                                let mut shadow = 1.0f32;
-                                for sc in &shadow_casters {
-                                    let expand = 1.0 + sc.height_above * 0.35;
-                                    let ux = (gx as f32 - sc.cx) / (sc.rx * expand);
-                                    let uy = (gy as f32 - sc.cy) / (sc.ry * expand);
-                                    let r2 = ux * ux + uy * uy;
-                                    if r2 < 2.5 {
-                                        let h_atten = 1.0 / (1.0 + sc.height_above * 1.4);
-                                        let s = (-r2 * 1.45).exp() * 0.52 * h_atten;
-                                        shadow *= 1.0 - s;
-                                    }
-                                }
+                                let shadow = shadows.factor(gx as f32, gy as f32);
                                 fl[0] *= shadow;
                                 fl[1] *= shadow;
                                 fl[2] *= shadow;
@@ -1524,4 +1604,49 @@ pub fn render_filmstrip(
     sheet.draw_rect(0, 0, total_w, total_h, border, false);
 
     sheet
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ground_bins_match_brute_force_at_cell_edges_and_outside_bounds() {
+        let bounds = Aabb {
+            min: Vec3::new(-5., -5., 0.),
+            max: Vec3::new(5., 5., 1.),
+        };
+        let casters: Vec<_> = (0..100)
+            .map(|i| ShadowCaster {
+                cx: (i % 10) as f32 - 4.75,
+                cy: (i / 10) as f32 - 4.6,
+                rx: 0.48,
+                ry: 0.33 + 0.04 * (i % 4) as f32,
+                attenuation: 1.0 / (1.0 + i as f32 * 0.01),
+            })
+            .collect();
+        let indexed = GroundShadows::new(casters.clone(), &bounds);
+        let direct = GroundShadows::new(casters, &Aabb::EMPTY);
+        assert_eq!(indexed.bins.len(), 100);
+        assert!(direct.bins.is_empty());
+        for ix in -24..=24 {
+            for iy in -24..=24 {
+                let x = ix as f32 * 0.25;
+                for x in [x.next_down(), x, x.next_up()] {
+                    let y = iy as f32 * 0.25;
+                    assert_eq!(indexed.factor(x, y), direct.factor(x, y), "{x} {y}");
+                }
+            }
+        }
+        let huge = ShadowCaster {
+            cx: 0.,
+            cy: 0.,
+            rx: 12.,
+            ry: 12.,
+            attenuation: 0.1,
+        };
+        let stacked = GroundShadows::new(vec![huge; 100], &bounds);
+        assert!(stacked.bins.is_empty());
+        assert!(stacked.factor(0., 0.) < 1.);
+    }
 }
