@@ -110,6 +110,21 @@ impl SceneSummary {
         }
     }
 
+    /// Update spatial fields for a requested still. Keep edit identity and
+    /// the session's model-based delta independent of the playhead.
+    pub fn set_frame_bounds(&mut self, ev: &crate::EvaluatedFrame) {
+        for (id, obj) in &mut self.objects {
+            if let Some(bb) = ev.object_aabb.get(id) {
+                obj.pos = bb.center().to_array();
+                obj.size = bb.size().to_array();
+            }
+        }
+        if ev.scene_aabb.is_valid() {
+            self.bounds_min = ev.scene_aabb.min.to_array();
+            self.bounds_max = ev.scene_aabb.max.to_array();
+        }
+    }
+
     pub fn to_compact_text(&self) -> String {
         let mut out = format!(
             "SCENE: objs={} meshes={} tris={} rigs={} tracks={} frames={}..{}@{}fps bounds=({:.2},{:.2},{:.2})..({:.2},{:.2},{:.2})\n",

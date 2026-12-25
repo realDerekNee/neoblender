@@ -1,57 +1,31 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
     Aabb, AnimChannel, AnimTrack, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, MeshPose, Quat, Rig,
-    Scene, TriMesh, Vec3,
+    Scene, SceneObject, Transform, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
 pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
-    // 1. Gather per-object animated TRS overrides
-    let mut trs_override: HashMap<&str, ([f64; 3], [f64; 3], [f64; 3])> = HashMap::new();
-    for (id, obj) in &scene.objects {
-        trs_override.insert(
-            id.as_str(),
-            (
-                obj.transform.translation,
-                obj.transform.rotation_deg,
-                obj.transform.scale,
-            ),
-        );
-    }
-
-    let mut cam = scene.active_camera();
-    let mut bone_rot_overrides: HashMap<(String, String), [f64; 3]> = HashMap::new();
-    let mut ik_targets: BTreeMap<(String, String), ([f64; 3], u32)> = BTreeMap::new();
+    // Base transforms already live on the objects. Store only animated
+    // overrides, avoiding a second map of every static part.
+    let mut trs_override = HashMap::new();
+    let mut bone_rot_overrides = HashMap::new();
+    let mut ik_targets = BTreeMap::new();
 
     for track in &scene.animations {
+        if matches!(track.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget) {
+            continue;
+        }
         let Some(val) = track.sample(frame) else { continue };
         match &track.channel {
-            AnimChannel::Translation => {
-                if let Some(entry) = trs_override.get_mut(track.target_id.as_str()) {
-                    entry.0 = val;
-                }
+            AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
+                let id = track.target_id.as_str();
+                let Some(obj) = scene.objects.get(id) else { continue };
+                let t = trs_override.entry(id).or_insert(obj.transform);
+                apply_trs(t, &track.channel, val);
             }
-            AnimChannel::RotationDeg => {
-                if let Some(entry) = trs_override.get_mut(track.target_id.as_str()) {
-                    entry.1 = val;
-                }
-            }
-            AnimChannel::Scale => {
-                if let Some(entry) = trs_override.get_mut(track.target_id.as_str()) {
-                    entry.2 = val;
-                }
-            }
-            AnimChannel::CameraPos => {
-                if track.target_id == cam.id || track.target_id == "main" {
-                    cam.position = val;
-                }
-            }
-            AnimChannel::CameraTarget => {
-                if track.target_id == cam.id || track.target_id == "main" {
-                    cam.target = val;
-                }
-            }
+            AnimChannel::CameraPos | AnimChannel::CameraTarget => {}
             AnimChannel::BoneRotDeg { bone } => {
                 bone_rot_overrides.insert((track.target_id.clone(), bone.clone()), val);
             }
@@ -90,8 +64,7 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
 
     // 3. Evaluate hierarchical object world matrices (resolve parents recursively with cycle guard)
     let mut object_world: BTreeMap<String, Mat4> = BTreeMap::new();
-    let obj_ids: Vec<String> = scene.objects.keys().cloned().collect();
-    for id in &obj_ids {
+    for id in scene.objects.keys() {
         resolve_object_world(id, scene, &trs_override, &bone_world, &mut object_world, 0);
     }
 
@@ -130,15 +103,7 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         }
     }
 
-    // 5. Resolve camera auto-framing if specified and not overridden by animated CameraPos
-    let has_anim_cam = scene
-        .animations
-        .iter()
-        .any(|t| matches!(t.channel, AnimChannel::CameraPos) && (t.target_id == cam.id || t.target_id == "main"));
-    if !has_anim_cam {
-        auto_frame_camera(scene, &mut cam, &object_aabb, scene_aabb);
-    }
-
+    let cam = active_pose(scene, frame, &object_aabb, scene_aabb);
     EvaluatedFrame {
         frame,
         object_world,
@@ -147,6 +112,183 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         camera_pos: cam.position,
         camera_target: cam.target,
         scene_aabb,
+    }
+}
+
+fn active_pose(scene: &Scene, frame: f64, bounds: &BTreeMap<String, Aabb>, scene_bounds: Aabb) -> Camera {
+    let mut camera = scene.active_camera();
+    let mut positioned = false;
+    for track in &scene.animations {
+        if track.target_id != camera.id && track.target_id != "main" {
+            continue;
+        }
+        match track.channel {
+            AnimChannel::CameraPos => {
+                positioned = true;
+                if let Some(v) = track.sample(frame) {
+                    camera.position = v;
+                }
+            }
+            AnimChannel::CameraTarget => {
+                if let Some(v) = track.sample(frame) {
+                    camera.target = v;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !positioned {
+        auto_frame_camera(scene, &mut camera, bounds, scene_bounds);
+    }
+
+    camera
+}
+
+fn apply_trs(t: &mut Transform, channel: &AnimChannel, value: [f64; 3]) {
+    match channel {
+        AnimChannel::Translation => t.translation = value,
+        AnimChannel::RotationDeg => t.rotation_deg = value,
+        AnimChannel::Scale => t.scale = value,
+        _ => unreachable!("object transform channel"),
+    }
+}
+
+/// A sequence of read-only samples. The scene cannot be edited while the
+/// evaluator is alive. At most one frame is retained, independent of the
+/// number of keys. A hierarchy, skin or constraint affected by a moving
+/// object always goes through the full solver.
+pub struct FrameSampler<'s> {
+    scene: &'s Scene,
+    current: Option<EvaluatedFrame>,
+    plan: std::cell::OnceCell<Option<IndependentTracks<'s>>>,
+}
+
+struct IndependentTracks<'s> {
+    fixed: Aabb,
+    moving: Vec<MovingPart<'s>>,
+}
+
+struct MovingPart<'s> {
+    id: &'s str,
+    obj: &'s SceneObject,
+    bounds: Option<Aabb>,
+    tracks: Vec<&'s AnimTrack>,
+}
+
+impl<'s> IndependentTracks<'s> {
+    fn prepare(scene: &'s Scene, first: &EvaluatedFrame) -> Option<Self> {
+        if scene.animations.is_empty() {
+            return Some(Self {
+                fixed: first.scene_aabb,
+                moving: Vec::new(),
+            });
+        }
+        // Track order matters when a single channel occurs more than once.
+        let mut affected: BTreeMap<&str, Vec<&AnimTrack>> = BTreeMap::new();
+        for track in &scene.animations {
+            match track.channel {
+                AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
+                    affected.entry(&track.target_id).or_default().push(track);
+                }
+                AnimChannel::CameraPos | AnimChannel::CameraTarget => {}
+                _ => return None,
+            }
+        }
+        if !affected.is_empty()
+            && (!scene.constraints.is_empty()
+                || scene
+                    .objects
+                    .values()
+                    .any(|o| o.parent.as_ref().is_some_and(|id| affected.contains_key(id.as_str()))))
+        {
+            return None;
+        }
+        let fixed = first
+            .object_aabb
+            .iter()
+            .filter(|(id, _)| !affected.contains_key(id.as_str()))
+            .fold(Aabb::EMPTY, |a, (_, b)| a.merge(b));
+        let mut moving = Vec::with_capacity(affected.len());
+        for (id, tracks) in affected {
+            let obj = scene.objects.get(id)?;
+            if obj.parent.is_some() || obj.rig_attach.is_some() {
+                return None;
+            }
+            let bounds = scene
+                .meshes
+                .get(&obj.mesh_id)
+                .filter(|_| obj.visible)
+                .map(TriMesh::aabb);
+            moving.push(MovingPart {
+                id,
+                obj,
+                bounds,
+                tracks,
+            });
+        }
+        Some(Self { fixed, moving })
+    }
+    fn update(&self, scene: &Scene, ev: &mut EvaluatedFrame, f: f64) {
+        ev.frame = f;
+        if scene.animations.is_empty() {
+            return;
+        }
+        ev.scene_aabb = self.fixed;
+        for &MovingPart {
+            id,
+            obj,
+            bounds,
+            ref tracks,
+        } in &self.moving
+        {
+            let mut t = obj.transform;
+            for track in tracks {
+                if let Some(v) = track.sample(f) {
+                    apply_trs(&mut t, &track.channel, v)
+                }
+            }
+            let m = t.to_mat4();
+            *ev.object_world.get_mut(id).unwrap() = m;
+            if let Some(bb) = bounds {
+                let b = bb.transform(&m);
+                if b.is_valid() {
+                    ev.scene_aabb = ev.scene_aabb.merge(&b);
+                    if let Some(prev) = ev.object_aabb.get_mut(id) {
+                        *prev = b;
+                    } else {
+                        ev.object_aabb.insert(id.to_string(), b);
+                    }
+                } else {
+                    ev.object_aabb.remove(id);
+                }
+            }
+        }
+        let camera = active_pose(scene, f, &ev.object_aabb, ev.scene_aabb);
+        ev.camera_pos = camera.position;
+        ev.camera_target = camera.target;
+    }
+}
+
+impl<'s> FrameSampler<'s> {
+    pub fn new(scene: &'s Scene) -> Self {
+        Self {
+            scene,
+            current: None,
+            plan: std::cell::OnceCell::new(),
+        }
+    }
+    pub fn sample(&mut self, frame: f64) -> &EvaluatedFrame {
+        let current = self.current.get_or_insert_with(|| evaluate_frame(self.scene, frame));
+        if current.frame != frame {
+            match self
+                .plan
+                .get_or_init(|| IndependentTracks::prepare(self.scene, current))
+            {
+                Some(plan) => plan.update(self.scene, current, frame),
+                None => *current = evaluate_frame(self.scene, frame),
+            }
+        }
+        current
     }
 }
 
@@ -240,7 +382,7 @@ pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option
 fn resolve_object_world(
     id: &str,
     scene: &Scene,
-    trs: &HashMap<&str, ([f64; 3], [f64; 3], [f64; 3])>,
+    trs: &HashMap<&str, Transform>,
     bone_world: &BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>,
     out: &mut BTreeMap<String, Mat4>,
     depth: usize,
@@ -254,12 +396,7 @@ fn resolve_object_world(
     let Some(obj) = scene.objects.get(id) else {
         return Mat4::IDENTITY;
     };
-    let (t, r, s) = trs.get(id).copied().unwrap_or((
-        obj.transform.translation,
-        obj.transform.rotation_deg,
-        obj.transform.scale,
-    ));
-    let local = Mat4::from_trs(Vec3::from_array(t), Quat::from_euler_xyz_deg(r), Vec3::from_array(s));
+    let local = trs.get(id).unwrap_or(&obj.transform).to_mat4();
 
     let world = if let Some(attach) = &obj.rig_attach {
         if let Some(bname) = &attach.bone_name {
