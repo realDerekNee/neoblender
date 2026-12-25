@@ -462,9 +462,19 @@ dependencies = [
  "base64 0.22.1",
  "crc32fast",
  "flate2",
+ "neoblender-image",
  "neoblender-ir",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "neoblender-image"
+version = "0.1.0"
+dependencies = [
+ "jpeg-decoder",
+ "neoblender-ir",
+ "png 0.17.16",
 ]
 
 [[package]]
@@ -494,9 +504,9 @@ dependencies = [
  "crc32fast",
  "dispatch2",
  "flate2",
- "jpeg-decoder",
  "libc",
  "neoblender-dsl",
+ "neoblender-image",
  "neoblender-ir",
  "neoblender-kernel",
  "objc2",

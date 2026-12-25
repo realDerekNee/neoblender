@@ -18,6 +18,7 @@ AI Agent (Fused 5-Tool MCP / CLI / HTTP API, about 1,200 schema tokens)
 │  • neoblender-dsl:     Declarative Pipe + Scene + Timeline language  │
 │                Content-addressed DAG cache & O(1) snapshots  │
 │  • neoblender-ir:      Compact Scene/Mesh/Material/Rig/Anim IR       │
+│  • neoblender-image:   Shared PNG/JPEG decoding and texture sampling  │
 │  • neoblender-kernel:  Double-precision watertight meshes, BVH CSG,  │
 │                semantic selectors, modifiers, relational     │
 │                placement, FK + Blender-legacy IK, spatial &  │

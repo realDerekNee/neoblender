@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 neoblender-ir = { path = "../neoblender-ir" }
+neoblender-image = { path = "../neoblender-image" }
 rayon.workspace = true
 flate2.workspace = true
 adler2 = "2"
@@ -13,13 +14,10 @@ crc32fast = "1.5"
 bytemuck = { version = "1", features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
-png = "0.17"
-# Baseline + progressive JPEG for imported glTF / OBJ textures; pure Rust, no default features (no extra deps).
-jpeg-decoder = { version = "0.3", default-features = false }
 
-# Only for examples/gpu_bench.rs (scene scripts in, renders out), which builds without the Blender bridge, so it
-# also runs on Windows.
 [dev-dependencies]
+png = "0.17"
+# The portable benchmark reads scene scripts without the Blender bridge.
 neoblender-dsl = { path = "../neoblender-dsl" }
 neoblender-kernel = { path = "../neoblender-kernel" }
 

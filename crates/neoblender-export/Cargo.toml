@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 neoblender-ir = { path = "../neoblender-ir" }
+neoblender-image = { path = "../neoblender-image" }
 serde.workspace = true
 serde_json.workspace = true
 flate2.workspace = true
