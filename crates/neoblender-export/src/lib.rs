@@ -21,7 +21,6 @@ pub use threemf::export_3mf;
 pub use usda::export_usda;
 
 use neoblender_ir::{EvaluatedFrame, Mat4, MeshPose, Scene, SceneObject, TriMesh};
-use std::collections::HashSet;
 use std::path::Path;
 
 /// Resolve only the current object. Keep the rest mesh shared, even in
@@ -35,27 +34,7 @@ fn mesh_pose<'m>(scene: &Scene, frame: Option<&EvaluatedFrame>, obj: &SceneObjec
 
 /// Resolve the full world-space transformation matrix of a `SceneObject`, following its `parent` chain safely.
 pub(crate) fn object_world_matrix(scene: &Scene, id: &str) -> Mat4 {
-    let mut chain: Vec<Mat4> = Vec::new();
-    let mut cur = Some(id);
-    let mut visited: HashSet<&str> = HashSet::new();
-
-    while let Some(cid) = cur {
-        if !visited.insert(cid) {
-            break;
-        }
-        if let Some(obj) = scene.objects.get(cid) {
-            chain.push(obj.transform.to_mat4());
-            cur = obj.parent.as_deref();
-        } else {
-            break;
-        }
-    }
-
-    let mut world = Mat4::IDENTITY;
-    for m in chain.into_iter().rev() {
-        world = world.mul(&m);
-    }
-    world
+    scene.object_world(id)
 }
 
 /// Unified mesh importer dispatching `.glb` / `.gltf`, `.obj`, and `.stl` by file extension (one merged mesh,
@@ -392,6 +371,7 @@ mod tests {
         let byte_size = export_glb(&scene, &glb_path).expect("export_glb");
         let raw = std::fs::read(&glb_path).unwrap();
         assert_eq!(byte_size, raw.len());
+        assert_eq!(raw, export_glb_bytes(&scene).unwrap());
 
         let (gltf, _bin) = parse_glb_json_and_bin(&raw);
         // Verify O(V) instancing: 5 nodes share 1 glTF mesh!

@@ -63,6 +63,7 @@ impl SceneSummary {
         let mut scene_box = Aabb::EMPTY;
         // Shared meshes (instances) need topology and content hashing only once per observation.
         let mut mesh_cache = BTreeMap::new();
+        let mut rest = None;
 
         for (id, obj) in &scene.objects {
             if !obj.visible {
@@ -74,7 +75,7 @@ impl SceneSummary {
                     .or_insert_with(|| mesh_info(&obj.mesh_id, mesh));
                 let triangles = mesh.indices.len();
                 let world = if obj.parent.is_some() {
-                    scene.object_world(id)
+                    rest.get_or_insert_with(|| scene.rest_worlds())[id]
                 } else {
                     obj.transform.to_mat4()
                 };
