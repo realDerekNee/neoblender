@@ -147,12 +147,23 @@ impl Layout {
         }
         // The builder reads exactly these nine floats. Compare every bit,
         // including signed zero, before using the cached permutation.
-        if !self.positions.iter().zip(raw).all(|(p, t)| *p == position(t)) {
-            return None;
-        }
+        let same = |(p, t): (&Position, &PackedTri)| *p == position(t);
+        let gather = |&i: &u32| raw[i as usize];
+        let tris = if raw.len() >= 32768 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            if !self.positions.par_iter().zip(raw).with_min_len(4096).all(same) {
+                return None;
+            }
+            self.order.par_iter().with_min_len(4096).map(gather).collect()
+        } else {
+            if !self.positions.iter().zip(raw).all(same) {
+                return None;
+            }
+            self.order.iter().map(gather).collect()
+        };
         Some(Bvh {
             nodes: self.nodes.clone(),
-            tris: self.order.iter().map(|&i| raw[i as usize]).collect(),
+            tris,
         })
     }
 }
@@ -295,6 +306,48 @@ mod tests {
             verify(&cache, &raw[1..], core, Some(false));
             verify(&cache, &raw, core, Some(false));
         }
+    }
+
+    #[test]
+    fn parallel_sah_and_cached_reorder_match_the_serial_tree() {
+        // Include tied centroids, a large straddling face and a partial last chunk.
+        let mut raw: Vec<_> = (0..35)
+            .flat_map(|layer| {
+                let mut m = mesh();
+                for t in &mut m {
+                    t.v0[2] = (layer / 2) as f32 * 0.4;
+                    t.obj_idx += layer * 1024;
+                }
+                m
+            })
+            .collect();
+        raw.truncate(raw.len() - 17);
+        raw[11].e1[0] = 120.;
+        let mut original_order = Vec::new();
+        let before = Bvh::build_at_threshold::<false>(raw.clone(), Some(&mut original_order), usize::MAX);
+        let mut parallel_order = Vec::new();
+        let after = Bvh::build_at_threshold::<false>(raw.clone(), Some(&mut parallel_order), 1024);
+        assert_eq!(original_order, parallel_order);
+        assert!(before.tris == after.tris);
+        assert_eq!(after.tris.len(), raw.len());
+        assert!(after
+            .tris
+            .iter()
+            .zip(&parallel_order)
+            .all(|(t, &i)| *t == raw[i as usize]));
+        assert_eq!(before.nodes.len(), after.nodes.len());
+        for (a, b) in before.nodes.iter().zip(&after.nodes) {
+            assert_eq!(a.left_or_first, b.left_or_first);
+            assert_eq!(a.tri_count, b.tri_count);
+            assert_eq!(a.aabb_min.map(f32::to_bits), b.aabb_min.map(f32::to_bits));
+            assert_eq!(a.aabb_max.map(f32::to_bits), b.aabb_max.map(f32::to_bits));
+        }
+        let cache = Cache(Mutex::new(None));
+        verify(&cache, &raw, false, Some(false));
+        raw.last_mut().unwrap().mat_idx = 4;
+        verify(&cache, &raw, false, Some(true));
+        raw.last_mut().unwrap().e2[2] = 0.25;
+        verify(&cache, &raw, false, Some(false));
     }
 
     fn pair() -> Vec<PackedTri> {

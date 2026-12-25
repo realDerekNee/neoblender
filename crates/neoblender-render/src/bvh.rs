@@ -173,6 +173,28 @@ pub(crate) fn ray_inverse(d: [f32; 3]) -> [f32; 3] {
     d.map(|x| x.recip().clamp(-f32::MAX, f32::MAX))
 }
 
+// The partition only swaps primitives, so the source IDs form a permutation.
+// Replace visited entries with their own index. Save the one value that
+// would otherwise be overwritten as each cycle closes.
+fn reorder_in_place(data: &mut [PackedTri], source: &mut [u32]) {
+    for i in 0..data.len() {
+        if source[i] as usize == i {
+            continue;
+        }
+        let saved = data[i];
+        let mut dest = i;
+        loop {
+            let from = std::mem::replace(&mut source[dest], dest as u32) as usize;
+            if from == i {
+                data[dest] = saved;
+                break;
+            }
+            data[dest] = data[from];
+            dest = from;
+        }
+    }
+}
+
 impl Bvh {
     pub fn empty() -> Self {
         Self {
@@ -195,57 +217,96 @@ impl Bvh {
     }
 
     fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>, order: Option<&mut Vec<u32>>) -> Self {
+        let n = raw_tris.len();
+        let threshold = if CORE {
+            n / 256 + 1000
+        } else if cfg!(target_arch = "wasm32") || n < 8192 || rayon::current_num_threads() == 1 {
+            usize::MAX
+        } else {
+            n / 64 + 1024
+        };
+        Self::build_at_threshold::<CORE>(raw_tris, order, threshold)
+    }
+
+    fn build_at_threshold<const CORE: bool>(
+        raw_tris: Vec<PackedTri>,
+        order: Option<&mut Vec<u32>>,
+        threshold: usize,
+    ) -> Self {
         if raw_tris.is_empty() {
             return Self::empty();
         }
         let n = raw_tris.len();
-        let mut prims: Vec<BuildPrim> = raw_tris
-            .iter()
-            .enumerate()
-            .map(|(i, t)| {
-                let (bmin, bmax) = t.aabb();
-                BuildPrim {
-                    tri_idx: i as u32,
-                    bmin,
-                    bmax,
-                    centroid: t.centroid(),
-                }
-            })
-            .collect();
+        let init = |(i, t): (usize, &PackedTri)| {
+            let (bmin, bmax) = t.aabb();
+            BuildPrim {
+                tri_idx: i as u32,
+                bmin,
+                bmax,
+                centroid: t.centroid(),
+            }
+        };
+        let mut prims: Vec<BuildPrim> = if n >= 32768 && threshold < n {
+            use rayon::prelude::*;
+            raw_tris.par_iter().enumerate().with_min_len(4096).map(init).collect()
+        } else {
+            raw_tris.iter().enumerate().map(init).collect()
+        };
 
-        let mut nodes = Vec::with_capacity(n * 2);
-        nodes.push(BvhNode {
+        // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
+        // See THIRD_PARTY_NOTICES.md. A binary tree with n primitives has at
+        // most 2n - 1 nodes. Share one arena across every parallel subtree.
+        let dummy = BvhNode {
             aabb_min: [0.0; 3],
             left_or_first: 0,
             aabb_max: [0.0; 3],
-            tri_count: n as u32,
-        });
-
-        // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
-        // See THIRD_PARTY_NOTICES.md. A split owns disjoint slices, with one
-        // temporary node arena for the right child only when both jobs are large.
-        Self::subdivide::<CORE>(0, 0, &mut prims, &mut nodes, 0, n / 256 + 1000);
-
-        if let Some(order) = order {
-            order.extend(prims.iter().map(|p| p.tri_idx));
+            tri_count: 0,
+        };
+        let mut nodes = vec![dummy; n * 2 - 1];
+        let (root, rest) = nodes.split_first_mut().unwrap();
+        let len = 1 + Self::subdivide::<CORE>(root, 0, &mut prims, rest, 1, 0, threshold);
+        nodes.truncate(len);
+        // Discard empty arena space before gathering the packed triangle array.
+        if !cfg!(target_arch = "wasm32") && nodes.capacity() - len >= 4096 {
+            nodes.shrink_to_fit();
         }
-        // Reorder triangles into contiguous leaf order for cache locality
-        let mut ordered = Vec::with_capacity(n);
-        for p in &prims {
-            ordered.push(raw_tris[p.tri_idx as usize]);
-        }
+
+        // Follow permutation cycles for large default builds. The opt-in
+        // speed kernel trades temporary storage for a parallel gather.
+        let ordered = if !CORE && n >= 16384 {
+            let mut indices: Vec<_> = prims.iter().map(|p| p.tri_idx).collect();
+            drop(prims);
+            if let Some(saved) = order {
+                saved.extend_from_slice(&indices);
+            }
+            let mut data = raw_tris;
+            reorder_in_place(&mut data, &mut indices);
+            data
+        } else {
+            if let Some(saved) = order {
+                saved.extend(prims.iter().map(|p| p.tri_idx));
+            }
+            let gather = |p: &BuildPrim| raw_tris[p.tri_idx as usize];
+            if CORE && n >= 32768 {
+                use rayon::prelude::*;
+                prims.par_iter().with_min_len(4096).map(gather).collect()
+            } else {
+                prims.iter().map(gather).collect()
+            }
+        };
 
         Self { nodes, tris: ordered }
     }
 
     fn subdivide<const CORE: bool>(
-        node_idx: usize,
+        node: &mut BvhNode,
         start: usize,
         prims: &mut [BuildPrim],
-        nodes: &mut Vec<BvhNode>,
+        nodes: &mut [BvhNode],
+        base: usize,
         depth: usize,
         threshold: usize,
-    ) {
+    ) -> usize {
         let count = prims.len();
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
@@ -259,23 +320,23 @@ impl Bvh {
             cmax = max3(cmax, p.centroid);
         }
 
-        nodes[node_idx].aabb_min = bmin;
-        nodes[node_idx].aabb_max = bmax;
+        node.aabb_min = bmin;
+        node.aabb_max = bmax;
         if CORE {
             // A signed-zero component on a slab face would otherwise give
             // t_far = 0 for rays entering the other axes at positive t.
             // Pad the traversal bounds only, keeping SAH and leaf order stable.
             for a in 0..3 {
                 let e = 4. * f32::EPSILON * bmin[a].abs().max(bmax[a].abs()).max(0.001);
-                nodes[node_idx].aabb_min[a] -= e;
-                nodes[node_idx].aabb_max[a] += e;
+                node.aabb_min[a] -= e;
+                node.aabb_max[a] += e;
             }
         }
 
         if count <= 2 {
-            nodes[node_idx].left_or_first = start as u32;
-            nodes[node_idx].tri_count = count as u32;
-            return;
+            node.left_or_first = start as u32;
+            node.tri_count = count as u32;
+            return 0;
         }
 
         let parent_area = half_area(bmin, bmax).max(1e-12);
@@ -286,7 +347,7 @@ impl Bvh {
 
         // Fuse the three binning passes on large nodes. Small nodes often
         // have a degenerate axis, so keep the cheap scalar path for them.
-        let fused = CORE && count >= 128;
+        let fused = count >= 128;
         let mut all = [[Bin::EMPTY; SAH_BINS]; 3];
         if fused {
             let scales: [f32; 3] = std::array::from_fn(|a| SAH_BINS as f32 / (cmax[a] - cmin[a]).max(1e-6));
@@ -342,9 +403,9 @@ impl Bvh {
         }
 
         if best_cost >= leaf_cost && count <= 4 {
-            nodes[node_idx].left_or_first = start as u32;
-            nodes[node_idx].tri_count = count as u32;
-            return;
+            node.left_or_first = start as u32;
+            node.tri_count = count as u32;
+            return 0;
         }
 
         // After 28 arbitrary cuts force balanced halves. u32 triangle counts
@@ -374,41 +435,37 @@ impl Bvh {
         let left_count = mid - start;
         let right_count = count - left_count;
 
-        let left_idx = nodes.len();
-        let dummy = BvhNode {
-            aabb_min: [0.0; 3],
-            left_or_first: 0,
-            aabb_max: [0.0; 3],
-            tri_count: 0,
-        };
-        nodes.push(dummy);
-        nodes.push(dummy);
-
-        nodes[node_idx].left_or_first = left_idx as u32;
-        nodes[node_idx].tri_count = 0;
-
+        node.left_or_first = base as u32;
+        node.tri_count = 0;
+        let ([l, r], tail) = nodes.split_first_chunk_mut::<2>().unwrap();
         let (left, right) = prims.split_at_mut(left_count);
-        if CORE && left_count.min(right_count) > threshold {
-            let mut more = Vec::with_capacity(right_count * 2);
-            more.push(dummy);
-            rayon::join(
-                || Self::subdivide::<CORE>(left_idx, start, left, nodes, depth + 1, threshold),
-                || Self::subdivide::<CORE>(0, mid, right, &mut more, depth + 1, threshold),
+        let first = base + 2;
+        // Descendants are always packed in serial depth-first order. Give
+        // each job its worst-case capacity, then close the gap once both
+        // have finished. Leaf offsets already index the global primitive array.
+        let (a, b) = if left_count.min(right_count) > threshold {
+            let reserve = 2 * (left_count - 1);
+            let (lo, hi) = tail.split_at_mut(reserve);
+            let (a, b) = rayon::join(
+                || Self::subdivide::<CORE>(l, start, left, lo, first, depth + 1, threshold),
+                || Self::subdivide::<CORE>(r, mid, right, hi, first + reserve, depth + 1, threshold),
             );
-            // The right root's sibling slot is already reserved. Only interior
-            // pointers refer to the local arena. Leaf offsets are global.
-            let shift = (nodes.len() - 1) as u32;
-            for node in &mut more {
-                if node.tri_count == 0 {
-                    node.left_or_first += shift;
+            if reserve > a {
+                let delta = (reserve - a) as u32;
+                for n in std::iter::once(r).chain(&mut hi[..b]) {
+                    if n.tri_count == 0 {
+                        n.left_or_first -= delta;
+                    }
                 }
+                tail.copy_within(reserve..reserve + b, a);
             }
-            nodes[left_idx + 1] = more[0];
-            nodes.extend_from_slice(&more[1..]);
+            (a, b)
         } else {
-            Self::subdivide::<CORE>(left_idx, start, left, nodes, depth + 1, threshold);
-            Self::subdivide::<CORE>(left_idx + 1, mid, right, nodes, depth + 1, threshold);
-        }
+            let a = Self::subdivide::<CORE>(l, start, left, tail, first, depth + 1, threshold);
+            let b = Self::subdivide::<CORE>(r, mid, right, &mut tail[a..], first + a, depth + 1, threshold);
+            (a, b)
+        };
+        2 + a + b
     }
 
     /// Build BVH, material palette, and object ID table from a `Scene` and `EvaluatedFrame`.

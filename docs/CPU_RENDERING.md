@@ -26,6 +26,12 @@ sampler uses the actual number of samples accepted at each pixel.
   faces in input order, then counts shared edges in each fan. Boundaries,
   non-manifold edges and sharp creases split the fan. Skinning and negative
   scales still use the evaluated transform.
+- The default native builder partitions large meshes in parallel. Left and
+  right children share one preallocated node array. After they finish, their
+  descendants are packed in the original depth-first order. At 16,384
+  triangles and above the default builder permutes triangle records in place.
+  The opt-in `NB_RENDER_CORE=1` path retains a separate output array and uses
+  a parallel gather on large meshes.
 - Native CPU stills can retain one binary BVH layout. Before reuse, every
   position and edge component must match bit for bit in input order,
   together with the builder mode. Reordering always reads the new normals,
