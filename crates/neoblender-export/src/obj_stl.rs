@@ -509,22 +509,19 @@ fn compact_in_face_order(mesh: &TriMesh) -> bool {
     next as usize == mesh.positions.len()
 }
 
-/// Wavefront `.obj` with its `.mtl` materials: one part per `usemtl` material. MTL `Kd`, `Ns` (roughness
-/// `1 - sqrt(Ns / 1000)`, Blender's rule) or PBR `Pr` / `Pm`, `d` / `Tr`, `Ke`, `Ni` and the maps `map_Kd`,
-/// `map_Bump` / `bump` / `norm` (tangent-space normal map, `-bm` scale), `map_Pr`, `map_Pm`, `map_Ke`, `map_d`
-/// with `-s` / `-o` / `-clamp` are mapped; OBJ UVs are v-up, so maps use `flip_y`. Faces with `vn` normals keep
-/// them as authored normals. Coordinates are taken as they are (NeoBlender Z-up), like [`import_obj`].
-pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
-    let obj = parse_obj(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+/// Read the material libraries referenced by an OBJ relative to the
+/// object file. Inspection and import use identical map and path rules.
+pub fn load_obj_materials<'a>(
+    path: &Path,
+    libraries: impl IntoIterator<Item = &'a str>,
+) -> (HashMap<String, Material>, Vec<String>) {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string();
     let mut warnings = Vec::new();
     let mut defs: HashMap<String, Material> = HashMap::new();
-    for lib in &obj.mtllibs {
+    for lib in libraries {
         let res = crate::gltf_import::resolve_relative(dir, lib)
             .and_then(|p| std::fs::read_to_string(&p).map_err(|e| e.to_string()).map(|t| (p, t)));
         match res {
@@ -538,6 +535,19 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
             Err(e) => warnings.push(format!("mtllib '{lib}': {e}; its materials are not imported")),
         }
     }
+    (defs, warnings)
+}
+
+/// Wavefront `.obj` with its `.mtl` materials: one part per `usemtl` material. MTL `Kd`, `Ns` (roughness
+/// `1 - sqrt(Ns / 1000)`, Blender's rule) or PBR `Pr` / `Pm`, `d` / `Tr`, `Ke`, `Ni` and the maps `map_Kd`,
+/// `map_Bump` / `bump` / `norm` (tangent-space normal map, `-bm` scale), `map_Pr`, `map_Pm`, `map_Ke`, `map_d`
+/// with `-s` / `-o` / `-clamp` are mapped; OBJ UVs are v-up, so maps use `flip_y`. Faces with `vn` normals keep
+/// them as authored normals. Coordinates are taken as they are (NeoBlender Z-up), like [`import_obj`].
+pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
+    let obj = parse_obj(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string();
+    let (defs, mut warnings) = load_obj_materials(path, obj.mtllibs.iter().map(String::as_str));
     let mut mesh = obj.mesh;
     if obj.authored_normals {
         mesh.source_normals = true;
