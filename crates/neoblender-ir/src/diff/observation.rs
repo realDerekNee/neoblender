@@ -7,7 +7,16 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+#[derive(Debug)]
+struct MeasuredMesh {
+    stats: MeshSummary,
+    key: u64,
+    // Lint is optional. Never walk all faces for area and volume on a
+    // summary-only request. Skinned surfaces always bypass this value.
+    topology: OnceLock<(crate::TopologyStats, bool)>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Surface {
@@ -34,7 +43,7 @@ struct Entry {
 pub struct SceneObservation {
     entries: Vec<Entry>,
     geometry: BTreeMap<String, Arc<Geometry>>,
-    measured: Arc<BTreeMap<String, (MeshSummary, u64)>>,
+    measured: Arc<BTreeMap<String, Arc<MeasuredMesh>>>,
     surfaces: Vec<Surface>,
     timeline: Timeline,
     tracks: Vec<AnimTrack>,
@@ -61,6 +70,35 @@ impl SceneObservation {
     /// are retained for exact topology reuse on the following observation.
     pub fn next(&self, scene: &Scene) -> (SceneSummary, Self) {
         Self::collect(scene, (!self.entries.is_empty()).then_some(self), None)
+    }
+
+    /// Local, undeformed bounds for the mesh version captured by [`Self::next_tracked`].
+    pub fn local_bounds(&self, id: &str) -> Option<crate::Aabb> {
+        self.measured.get(id).map(|entry| entry.stats.bounds)
+    }
+
+    /// Compute rigid topology lazily, only for the exact mesh version captured by
+    /// [`Self::next_tracked`]. The caller must supply that version of the mesh.
+    pub fn rigid_topology(&self, id: &str, mesh: &TriMesh) -> Option<(crate::TopologyStats, bool)> {
+        let entry = self.measured.get(id)?;
+        Some(entry.topology.get_or_init(|| mesh.topology_with_orientation()).clone())
+    }
+
+    /// Compute a fresh static summary for a scene with exactly these mesh versions.
+    /// A mesh not previously observed is measured directly.
+    pub fn tracked_summary(&self, scene: &Scene) -> SceneSummary {
+        SceneSummary::collect(
+            scene,
+            |id, mesh| {
+                (
+                    self.measured
+                        .get(id)
+                        .map_or_else(|| MeshSummary::new(mesh), |m| m.stats),
+                    (),
+                )
+            },
+            |_, _, _, _| {},
+        )
     }
 
     /// Retain just the measurements for a snapshot. Does not keep materials,
@@ -100,16 +138,21 @@ impl SceneObservation {
                     let value = previous
                         .and_then(|p| p.measured.get(id))
                         .filter(|_| !dirty(id))
-                        .copied()
+                        .cloned()
                         .unwrap_or_else(|| {
                             let shape = shape_key(
                                 bytemuck::cast_slice(&mesh.positions),
                                 bytemuck::cast_slice(&mesh.indices),
                             );
-                            (MeshSummary::new(mesh), mesh_key(mesh, shape))
+                            Arc::new(MeasuredMesh {
+                                stats: MeshSummary::new(mesh),
+                                key: mesh_key(mesh, shape),
+                                topology: OnceLock::new(),
+                            })
                         });
+                    let fields = (value.stats, value.key);
                     measured.insert(id.to_owned(), value);
-                    return value;
+                    return fields;
                 }
                 let prior = previous.and_then(|p| p.geometry.get(id));
                 let (stats, shape, saved) = Geometry::measure(mesh, prior, &mut budget);

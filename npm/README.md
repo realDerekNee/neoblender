@@ -82,6 +82,11 @@ keyframes, rigs and constraints. Optional `camera_changed`, `lights_changed`,
 flags even if no individual object changed. The compact summary's `hash`
 remains a rounded geometry and local-transform hint.
 
+To edit a large model, keep the same `Scene` and pass `{reset: false}`.
+The session reuses unchanged mesh measurements, including after a rollback.
+The first lint computes rigid topology. Later checks still evaluate the
+current pose, deformed surfaces, contacts and framing.
+
 ## Use named images without file access
 
 Supply top-down, unpremultiplied RGBA8 pixels before evaluating a script.

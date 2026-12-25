@@ -553,7 +553,17 @@ impl SceneSession {
 
     /// Session lint at an evaluated frame from the current scene.
     pub fn lint_at(&self, ev: &EvaluatedFrame, check_temporal: bool, aspect: f64) -> LintReport {
-        let mut report = analyze_frame_lint(&self.scene, ev, check_temporal, aspect);
+        self.lint_measured(ev, check_temporal, aspect, None)
+    }
+
+    fn lint_measured(
+        &self,
+        ev: &EvaluatedFrame,
+        check_temporal: bool,
+        aspect: f64,
+        measured: Option<&SceneObservation>,
+    ) -> LintReport {
+        let mut report = analyze_frame_lint_measured(&self.scene, ev, check_temporal, aspect, measured);
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {

@@ -182,3 +182,80 @@ fn snapshot_measurements_follow_restored_geometry_while_deltas_follow_the_reader
     assert_eq!(e.summary().objects["block"].size[0], 8.);
     assert_eq!(e.observe_delta().1.modified, ["block"]);
 }
+
+fn match_frame_and_lint(e: &EditorSession, f: f64) {
+    let plain: &SceneSession = e;
+    let expected = neoblender_kernel::evaluate_frame(&e.scene, f);
+    let measured = e.evaluate_frame(f);
+    assert_eq!(measured.object_world, expected.object_world);
+    assert_eq!(measured.object_aabb, expected.object_aabb);
+    assert_eq!(measured.scene_aabb, expected.scene_aabb);
+    assert_eq!(measured.camera_pos, expected.camera_pos);
+    assert_eq!(measured.camera_target, expected.camera_target);
+    let report = plain.lint_at(&expected, true, 1.5);
+    for _ in 0..2 {
+        let cached = e.lint_at(&measured, true, 1.5);
+        assert_eq!(to_value(&report).unwrap(), to_value(cached).unwrap());
+        for part in &report.parts {
+            assert_eq!(
+                to_value(e.part_topology(&part.id, &measured).unwrap()).unwrap(),
+                to_value(&part.stats).unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn measured_lint_tracks_moving_instances_host_edits_and_restores() {
+    let mut e = EditorSession::new();
+    e.eval_script(
+        r#"
+       table = box(4,3,0.1) | ground()
+       inst(sphere(0.3,24,12),names=["a","b"],at=[(-1,0,0.1),(1,0,0.1)])
+       turntable(a,0..20)
+       anim(b,0..20,move=(1,0,-1))
+       cam("main",pos=(0,-4,1),frame="all")
+    "#,
+        true,
+    )
+    .unwrap();
+    for f in [0., 4.25, 20.] {
+        match_frame_and_lint(&e, f);
+    }
+    e.snapshot("start");
+    e.eval_script("a=cube(0.5)\ncopy_loc(b,a,offset=(1,0,0))", false)
+        .unwrap();
+    match_frame_and_lint(&e, 7.);
+    e.rollback("start").unwrap();
+    match_frame_and_lint(&e, 12.);
+    let key = e.scene.objects["a"].mesh_id.clone();
+    e.scene.meshes.get_mut(&key).unwrap().indices.pop();
+    match_frame_and_lint(&e, 10.);
+    e.observe_delta();
+    match_frame_and_lint(&e, 10.);
+    assert!(!e.part_topology("a", &e.evaluate_frame(10.)).unwrap().watertight);
+}
+
+#[test]
+fn skinned_topology_stays_pose_specific_when_mesh_data_is_unchanged() {
+    let mut e = EditorSession::new();
+    e.eval_script(
+        r#"
+       rig("arm") {
+          bone("fixed",head=(0,0,0),tail=(0,0,1))
+          bone("free",head=(1,0,0),tail=(1,0,1))
+       }
+       body = box(1,0.1,1) | move(0.5,0,0.5) | skin("arm")
+       pose("arm","free",0..10,from=(0,0,0),to=(0,80,0))
+    "#,
+        true,
+    )
+    .unwrap();
+    let mut areas = Vec::new();
+    for f in [0., 5., 10., 0.] {
+        match_frame_and_lint(&e, f);
+        areas.push(e.part_topology("body", &e.evaluate_frame(f)).unwrap().surface_area);
+    }
+    assert!((areas[0] - areas[2]).abs() > 0.001);
+    assert_eq!(areas[0], areas[3]);
+}

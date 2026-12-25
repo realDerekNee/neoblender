@@ -1,6 +1,6 @@
 //! Observe long-lived scenes without rereading constant vertex buffers on every edit.
 use super::SceneSession;
-use neoblender_ir::{SceneDiff, SceneObservation, SceneSummary};
+use neoblender_ir::{EvaluatedFrame, LintReport, MeshPose, SceneDiff, SceneObservation, SceneSummary, TopologyStats};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -66,9 +66,42 @@ impl EditorSession {
     /// Read the current static summary without consuming the pending delta.
     pub fn summary(&self) -> SceneSummary {
         match &self.current {
-            Some(measured) => measured.next_tracked(&self.scene, |_| false).0,
+            Some(measured) => measured.tracked_summary(&self.scene),
             None => SceneSummary::from_scene(&self.scene),
         }
+    }
+
+    /// Evaluate a frame with local bounds for this exact mesh revision.
+    pub fn evaluate_frame(&self, frame: f64) -> EvaluatedFrame {
+        neoblender_kernel::evaluate_frame_measured(&self.scene, frame, self.current.as_deref())
+    }
+
+    /// See [`SceneSession::lint`].
+    pub fn lint(&self, check_temporal: bool, aspect: f64) -> LintReport {
+        let ev = self.evaluate_frame(self.scene.timeline.start_frame as f64);
+        self.lint_at(&ev, check_temporal, aspect)
+    }
+
+    /// See [`SceneSession::lint_at`].
+    pub fn lint_at(&self, ev: &EvaluatedFrame, check_temporal: bool, aspect: f64) -> LintReport {
+        self.session
+            .lint_measured(ev, check_temporal, aspect, self.current.as_deref())
+    }
+
+    /// The same part topology used in the frame's lint report. Rigid transforms
+    /// preserve local topology, but a skin can collapse or stretch faces.
+    pub fn part_topology(&self, id: &str, ev: &EvaluatedFrame) -> Option<TopologyStats> {
+        let object = self.scene.objects.get(id)?;
+        let mesh = self.scene.meshes.get(&object.mesh_id)?;
+        let pose = MeshPose::at_frame(&self.scene, ev, object, mesh);
+        Some(if pose.skinned() {
+            pose.surface().topology_stats()
+        } else {
+            self.current
+                .as_ref()
+                .and_then(|m| m.rigid_topology(&object.mesh_id, mesh))
+                .map_or_else(|| mesh.topology_stats(), |(stats, _)| stats)
+        })
     }
 
     /// See [`SceneSession::eval_script`].

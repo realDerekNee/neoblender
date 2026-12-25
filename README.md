@@ -182,6 +182,8 @@ neoblender daemon start
 
 The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff, one part's topology/contact/framing, export checks, measurements, comparison with a reference picture), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback). All the commands above were run on a Mac mini M4 Pro for this page.
 
+For repeated edits, use the same MCP, HTTP or npm session and send only the changed DSL with `reset: false`. The first edit measures geometry. Subsequent edits reuse unchanged mesh bounds and topology while checking the current pose, camera and contacts. A snapshot can be restored multiple times. Read the next delta to see what the restore changed.
+
 ## Benchmarks
 
 ### Selected scenes from one build

@@ -359,7 +359,7 @@ fn dispatch_tool(
             let cached = std::cell::OnceCell::new();
             let current = || {
                 pose.as_ref().unwrap_or_else(|| {
-                    cached.get_or_init(|| evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64))
+                    cached.get_or_init(|| session.evaluate_frame(session.scene.timeline.start_frame as f64))
                 })
             };
             let mut text = if reset {
@@ -511,17 +511,14 @@ fn dispatch_tool(
             }
             let text = match mode {
                 "full" => {
-                    let mut s = neoblender_ir::SceneSummary::from_scene(&session.scene);
+                    let mut s = session.summary();
                     if let Some(f) = frame {
-                        s.set_frame_bounds(&evaluate_frame(&session.scene, f));
+                        s.set_frame_bounds(&session.evaluate_frame(f));
                     }
                     s.to_compact_text()
                 }
                 "lint" => {
-                    let ev = evaluate_frame(
-                        &session.scene,
-                        frame.unwrap_or(session.scene.timeline.start_frame as f64),
-                    );
+                    let ev = session.evaluate_frame(frame.unwrap_or(session.scene.timeline.start_frame as f64));
                     let lint = session.lint_at(&ev, true, MCP_PICTURE_ASPECT);
                     let t = lint.to_compact_text();
                     if t.is_empty() {
@@ -536,14 +533,14 @@ fn dispatch_tool(
                         .and_then(|v| v.as_str())
                         .ok_or("mode=part requires 'part'")?;
                     let fr = frame.unwrap_or(session.scene.timeline.start_frame as f64);
-                    let ev = evaluate_frame(&session.scene, fr);
+                    let ev = session.evaluate_frame(fr);
                     let obj = session
                         .scene
                         .objects
                         .get(pid)
                         .ok_or_else(|| format!("object '{}' not found", pid))?;
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
-                    let st = mesh.topology_stats();
+                    let st = session.part_topology(pid, &ev).ok_or("mesh missing")?;
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
                     let placement = if let Some((support, center)) = session.placement_support(pid) {
                         format!(" follows={support} axes={}", if center { "xyz" } else { "z" })
@@ -626,7 +623,7 @@ fn dispatch_tool(
                 "delta" => {
                     let (mut curr, diff) = session.observe_delta();
                     if let Some(f) = frame {
-                        curr.set_frame_bounds(&evaluate_frame(&session.scene, f));
+                        curr.set_frame_bounds(&session.evaluate_frame(f));
                     }
                     diff.to_compact_text(&curr)
                 }
@@ -706,7 +703,7 @@ fn dispatch_tool(
 
             match mode {
                 "svg" => {
-                    let ev = evaluate_frame(&session.scene, frame);
+                    let ev = session.evaluate_frame(frame);
                     let svg = render_blueprint_svg(&session.scene, &ev, w.max(800), h.max(600));
                     if let Some(p) = out_path {
                         std::fs::write(p, &svg).map_err(|e| format!("write svg: {}", e))?;
@@ -803,7 +800,7 @@ fn dispatch_tool(
                     }
                 }
                 "pathtrace" => {
-                    let ev = evaluate_frame(&session.scene, frame);
+                    let ev = session.evaluate_frame(frame);
                     if let Some(r) = args.get("region") {
                         // [x, y, w, h]: re-render that part of the last render at `out` and lay it in.
                         let p = out_path.ok_or("region re-renders part of the image at 'out': give 'out'")?;
@@ -1029,6 +1026,39 @@ mod tests {
 
     fn call(session: &mut EditorSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
         dispatch_tool(session, &mut None, &mut None, name, &args)
+    }
+
+    #[test]
+    fn observe_part_reports_the_deformed_surface_at_the_requested_frame() {
+        let mut session = EditorSession::new();
+        let src = r#"
+            rig("arm") {
+                bone("fixed",head=(0,0,0),tail=(0,0,1))
+                bone("free",head=(1,0,0),tail=(1,0,1))
+            }
+            body=box(1,0.1,1)|move(0.5,0,0.5)|skin("arm")
+            pose("arm","free",0..10,from=(0,0,0),to=(0,80,0))
+        "#;
+        call(&mut session, "nb_eval", json!({"code":src})).unwrap();
+        let mut area = vec![];
+        for frame in [0., 10., 0.] {
+            let parts = call(
+                &mut session,
+                "nb_observe",
+                json!({"mode":"part","part":"body","frame":frame}),
+            )
+            .unwrap();
+            let pose = evaluate_frame(&session.scene, frame);
+            let lint = neoblender_kernel::analyze_frame_lint(&session.scene, &pose, false, 1.);
+            let st = &lint.parts[0].stats;
+            assert!(parts[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("vol={:.5} area={:.5}", st.volume, st.surface_area)));
+            area.push(st.surface_area);
+        }
+        assert_ne!(area[0], area[1]);
+        assert_eq!(area[0], area[2]);
     }
 
     #[test]

@@ -1,12 +1,18 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
     Aabb, AnimChannel, AnimTrack, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, MeshPose, Quat, Rig,
-    Scene, SceneObject, Transform, TriMesh, Vec3,
+    Scene, SceneObject, SceneObservation, Transform, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
 pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
+    evaluate_frame_measured(scene, frame, None)
+}
+
+/// Evaluate a frame with optional local bounds from the same mesh versions.
+/// Only rigid bounds may be reused. Skinning and all world transforms are dynamic.
+pub fn evaluate_frame_measured(scene: &Scene, frame: f64, measured: Option<&SceneObservation>) -> EvaluatedFrame {
     // Base transforms already live on the objects. Store only animated
     // overrides, avoiding a second map of every static part.
     let mut trs_override = HashMap::new();
@@ -96,6 +102,8 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
                     aabb.expand_point(p);
                 }
                 aabb
+            } else if let Some(local) = measured.and_then(|m| m.local_bounds(&obj.mesh_id)) {
+                local.transform(wmat)
             } else if scene.objects.len() == 1 || mesh.positions.len() < 32 {
                 mesh.aabb().transform(wmat)
             } else {
@@ -168,6 +176,7 @@ fn apply_trs(t: &mut Transform, channel: &AnimChannel, value: [f64; 3]) {
 pub struct FrameSampler<'s> {
     scene: &'s Scene,
     current: Option<EvaluatedFrame>,
+    measured: Option<&'s SceneObservation>,
     plan: std::cell::OnceCell<Option<IndependentTracks<'s>>>,
 }
 
@@ -184,7 +193,7 @@ struct MovingPart<'s> {
 }
 
 impl<'s> IndependentTracks<'s> {
-    fn prepare(scene: &'s Scene, first: &EvaluatedFrame) -> Option<Self> {
+    fn prepare(scene: &'s Scene, first: &EvaluatedFrame, measured: Option<&SceneObservation>) -> Option<Self> {
         if scene.animations.is_empty() {
             return Some(Self {
                 fixed: first.scene_aabb,
@@ -222,11 +231,11 @@ impl<'s> IndependentTracks<'s> {
             if obj.parent.is_some() || obj.rig_attach.is_some() {
                 return None;
             }
-            let bounds = scene
-                .meshes
-                .get(&obj.mesh_id)
-                .filter(|_| obj.visible)
-                .map(TriMesh::aabb);
+            let bounds = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible).map(|mesh| {
+                measured
+                    .and_then(|m| m.local_bounds(&obj.mesh_id))
+                    .unwrap_or_else(|| mesh.aabb())
+            });
             moving.push(MovingPart {
                 id,
                 obj,
@@ -279,21 +288,28 @@ impl<'s> IndependentTracks<'s> {
 
 impl<'s> FrameSampler<'s> {
     pub fn new(scene: &'s Scene) -> Self {
+        Self::with_measurements(scene, None)
+    }
+
+    pub(crate) fn with_measurements(scene: &'s Scene, measured: Option<&'s SceneObservation>) -> Self {
         Self {
             scene,
+            measured,
             current: None,
             plan: std::cell::OnceCell::new(),
         }
     }
     pub fn sample(&mut self, frame: f64) -> &EvaluatedFrame {
-        let current = self.current.get_or_insert_with(|| evaluate_frame(self.scene, frame));
+        let current = self
+            .current
+            .get_or_insert_with(|| evaluate_frame_measured(self.scene, frame, self.measured));
         if current.frame != frame {
             match self
                 .plan
-                .get_or_init(|| IndependentTracks::prepare(self.scene, current))
+                .get_or_init(|| IndependentTracks::prepare(self.scene, current, self.measured))
             {
                 Some(plan) => plan.update(self.scene, current, frame),
-                None => *current = evaluate_frame(self.scene, frame),
+                None => *current = evaluate_frame_measured(self.scene, frame, self.measured),
             }
         }
         current

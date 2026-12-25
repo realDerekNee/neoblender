@@ -1,6 +1,5 @@
 use crate::{mcp::render_preview_sampled, requests};
 use neoblender_dsl::EditorSession;
-use neoblender_kernel::evaluate_frame;
 use neoblender_render::{render_pathtrace, PathTraceOptions};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
@@ -98,10 +97,7 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
             let studio_samples = requests::studio_samples(args, mode != "pathtrace")?;
             let png = if mode == "pathtrace" {
                 let denoise = requests::flag(args, "denoise", true)?;
-                let ev = evaluate_frame(
-                    &session.scene,
-                    frame.unwrap_or(session.scene.timeline.start_frame as f64),
-                );
+                let ev = session.evaluate_frame(frame.unwrap_or(session.scene.timeline.start_frame as f64));
                 render_pathtrace(
                     &session.scene,
                     &ev,
