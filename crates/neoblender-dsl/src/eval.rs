@@ -623,7 +623,12 @@ impl SceneSession {
         check: impl FnOnce(&Self) -> Result<(), String>,
     ) -> Result<(SceneSummary, SceneDiff), String> {
         let stmts = parse(src)?;
-        let appearance = !reset_scene && resources::appearance_only(&stmts);
+        let appearance = !reset_scene
+            && resources::appearance_only(&stmts)
+            && !self
+                .restyles
+                .iter()
+                .any(|(_, kw)| kw.keys().any(|k| images::changes_uvs(k)));
         let prev = SceneSummary::from_scene(&self.scene);
         let before = if reset_scene {
             // Nothing to copy: move the old state out and start from an empty one.
@@ -756,10 +761,7 @@ impl SceneSession {
                 pos: vec![Value::String(mat)],
                 kw,
             };
-            let new_mat = self.material_binding(&args, false)?;
-            if let Some(o) = self.scene.objects.get_mut(&id) {
-                o.material_id = new_mat;
-            }
+            self.rebind_material(&id, &args)?;
         }
         Ok(())
     }
@@ -3714,16 +3716,9 @@ impl SceneSession {
             }
             "mat" | "material" => {
                 part.material_id = self.material_binding(&a, true)?;
-                // A picture on the part (image=): UVs from the part's shape, unless a named textured material comes
-                // back onto a mesh that already has them.
-                let textured = self.scene.materials.get(&part.material_id).is_some_and(|m| {
-                    m.maps
-                        .as_ref()
-                        .is_some_and(|mp| mp.base_color.is_some() || mp.emissive.is_some())
-                });
-                if a.kw.contains_key("image") || (textured && part.mesh.uvs.len() != part.mesh.positions.len()) {
-                    let mode = a.str_or(99, "project", "auto")?;
-                    images::project_uvs(&mut part.mesh, &mode)?;
+                let has_uvs = part.mesh.uvs.len() == part.mesh.positions.len();
+                if let Some(projection) = images::projection(&self.scene.materials[&part.material_id], &a, has_uvs)? {
+                    part.mesh.uvs = images::projected_uvs(&part.mesh, projection);
                 }
             }
             "attach" => {

@@ -98,3 +98,73 @@ fn an_unknown_picture_format_is_explained() {
         .unwrap_err();
     assert!(e.contains("image="), "{e}");
 }
+
+#[test]
+fn repeated_primitives_share_only_matching_picture_projections() {
+    let dir = std::env::temp_dir().join(format!("nb-img-share-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let art = svg(&dir, "art.svg");
+    let mut s = eval(&format!(
+        r#"
+        panel = box(2, 0.05, 3)
+        paper = box(2, 0.05, 3) | mat("print", image="{art}", project="flat")
+        sleeve = box(2, 0.05, 3) | mat("print", image="{art}", project="wrap")
+        print2 = box(2, 0.05, 3) | move(4,0,0) | mat("print_1", project="front")
+        raw = box(2, 0.05, 3) | mat("print_1", project="uv")
+    "#
+    ));
+    let id = |name: &str| s.scene.objects[name].mesh_id.clone();
+    assert_ne!(id("panel"), id("paper"));
+    assert_ne!(id("paper"), id("sleeve"));
+    assert_eq!(id("paper"), id("print2"));
+    assert_eq!(id("raw"), id("panel"));
+    let mesh = &s.scene.meshes[&id("paper")];
+    for (p, uv) in mesh.positions.iter().zip(&mesh.uvs) {
+        assert!((uv[0] - (p[0] + 1.0) / 2.0).abs() < 1e-12 && (uv[1] - (3.0 - p[2]) / 3.0).abs() < 1e-12);
+    }
+    let old = serde_json::to_value(&s.scene).unwrap();
+    let bad = format!("a=box(2,0.05,3)\nb=box(2,0.05,3)|mat(\"paper\",image=\"{art}\",project=\"typo\")");
+    assert!(s.eval_script(&bad, true).unwrap_err().contains("typo"));
+    assert_eq!(serde_json::to_value(&s.scene).unwrap(), old);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn picture_edit_detaches_one_instance_and_rolls_back_coordinates_and_material() {
+    let dir = std::env::temp_dir().join(format!("nb-img-edit-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let art = svg(&dir, "art.svg");
+    let mut s = eval(
+        r#"
+        _p = box(2, 0.05, 3)
+        inst(_p, at=[(0,0,0),(1,2,3)], names=["left","right"])
+        hide("right")
+    "#,
+    );
+    let old = serde_json::to_value(&s.scene).unwrap();
+    let edit = format!(r#"set_material("right","paper",image="{art}",project="flat")"#);
+    assert!(s.eval_script_checked(&edit, false, |_| Err("reject".into())).is_err());
+    assert_eq!(serde_json::to_value(&s.scene).unwrap(), old);
+    let (summary, _) = s.eval_script(&edit, false).unwrap();
+    let left = &s.scene.objects["left"];
+    let right = &s.scene.objects["right"];
+    assert!(!right.visible);
+    assert_ne!(right.mesh_id, left.mesh_id);
+    assert_eq!(
+        serde_json::to_value(&s.scene.meshes[&left.mesh_id]).unwrap(),
+        old["meshes"][&left.mesh_id]
+    );
+    let a = &s.scene.meshes[&left.mesh_id];
+    let b = &s.scene.meshes[&right.mesh_id];
+    assert_eq!(a.positions, b.positions);
+    assert_ne!(a.uvs, b.uvs);
+    assert_eq!(
+        serde_json::to_value(right).unwrap()["transform"],
+        old["objects"]["right"]["transform"]
+    );
+    assert_eq!(
+        serde_json::to_value(summary).unwrap(),
+        serde_json::to_value(neoblender_ir::SceneSummary::from_scene(&s.scene)).unwrap()
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
