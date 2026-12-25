@@ -467,8 +467,7 @@ impl TriMesh {
         let n_verts = self.positions.len();
         let pos = |i: usize| Vec3::from_array(self.positions[i]);
         let mut tri_geo = Vec::with_capacity(self.indices.len());
-        let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
-        for (ti, t) in self.indices.iter().enumerate() {
+        for t in &self.indices {
             let [a, b, c] = t.map(|i| i as usize);
             if a >= n_verts || b >= n_verts || c >= n_verts {
                 tri_geo.push(Vec3::ZERO);
@@ -481,9 +480,6 @@ impl TriMesh {
                 continue;
             }
             tri_geo.push(n / l);
-            for v in [a, b, c] {
-                vert_tris[v].push(ti);
-            }
         }
         let mut corners: Vec<[[f64; 3]; 3]> = tri_geo.iter().map(|g| [g.to_array(); 3]).collect();
         let angle = self.smooth_angle_deg;
@@ -492,52 +488,23 @@ impl TriMesh {
         }
         let all_smooth = angle >= 179.9;
         let cos_sharp = angle.clamp(0.0, 180.0).to_radians().cos();
-        let slot = |ti: usize, v: usize| self.indices[ti].iter().position(|&x| x as usize == v).unwrap_or(0);
-        let mut parent = Vec::new();
-        for (v, ts) in vert_tris.iter().enumerate() {
-            let k = ts.len();
-            if k == 0 {
+        use crate::smoothing::{corner, incident_faces, SmoothFans};
+        let (offsets, faces) = incident_faces(n_verts, &self.indices, |t| tri_geo[t] != Vec3::ZERO);
+        let mut work = SmoothFans::new(0, n_verts);
+        let mut acc = Vec::new();
+        for (v, span) in offsets.windows(2).enumerate() {
+            let ts = &faces[span[0]..span[1]];
+            if ts.is_empty() {
                 continue;
             }
-            parent.clear();
-            parent.extend(0..k);
-            fn find(p: &mut [usize], mut i: usize) -> usize {
-                while p[i] != i {
-                    p[i] = p[p[i]];
-                    i = p[i];
-                }
-                i
-            }
-            let others: Vec<[usize; 2]> = ts
-                .iter()
-                .map(|&t| {
-                    let s = slot(t, v);
-                    let tri = self.indices[t];
-                    [tri[(s + 1) % 3] as usize, tri[(s + 2) % 3] as usize]
-                })
-                .collect();
-            for i in 0..k {
-                for &x in &others[i] {
-                    let sharing: Vec<usize> = (0..k).filter(|&j| others[j].contains(&x)).collect();
-                    if sharing.len() != 2 {
-                        continue;
-                    }
-                    let j = if sharing[0] == i { sharing[1] } else { sharing[0] };
-                    if j < i {
-                        continue;
-                    }
-                    if all_smooth || tri_geo[ts[i]].dot(tri_geo[ts[j]]) >= cos_sharp {
-                        let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
-                        if ri != rj {
-                            parent[ri] = rj;
-                        }
-                    }
-                }
-            }
-            let mut acc = vec![Vec3::ZERO; k];
-            for i in 0..k {
-                let t = ts[i];
-                let [o1, o2] = others[i];
+            let roots = work.groups(v, ts, &self.indices, |a, b| {
+                all_smooth || tri_geo[a].dot(tri_geo[b]) >= cos_sharp
+            });
+            acc.clear();
+            acc.resize(ts.len(), Vec3::ZERO);
+            for (&t, &root) in ts.iter().zip(roots) {
+                let t = t as usize;
+                let (_, [o1, o2]) = corner(self.indices[t], v);
                 let (d1, d2) = (pos(o1) - pos(v), pos(o2) - pos(v));
                 let (l1, l2) = (d1.length(), d2.length());
                 let w = if l1 > 0.0 && l2 > 0.0 {
@@ -545,14 +512,13 @@ impl TriMesh {
                 } else {
                     0.0
                 };
-                let r = find(&mut parent, i);
-                acc[r] += tri_geo[t] * w;
+                acc[root] += tri_geo[t] * w;
             }
-            for i in 0..k {
-                let t = ts[i];
-                let s = acc[find(&mut parent, i)];
+            for (&t, &root) in ts.iter().zip(roots) {
+                let t = t as usize;
+                let s = acc[root];
                 let l = s.length();
-                corners[t][slot(t, v)] = if l > 1e-12 {
+                corners[t][corner(self.indices[t], v).0] = if l > 1e-12 {
                     (s / l).to_array()
                 } else {
                     tri_geo[t].to_array()
@@ -570,7 +536,11 @@ impl TriMesh {
             return (self.clone(), (0..self.positions.len() as u32).collect());
         }
         let corners = self.corner_normals();
-        let mut map: HashMap<(u32, [i64; 3]), u32> = HashMap::with_capacity(self.positions.len());
+        // The common case is a single normal, or just a few at a
+        // crease. Bound the local search at high-valence vertices.
+        let mut head = vec![u32::MAX; self.positions.len()];
+        let mut links: Vec<([i32; 3], u32)> = Vec::with_capacity(self.positions.len());
+        let mut overflow = HashMap::new();
         let mut src = Vec::with_capacity(self.positions.len());
         let mut normals = Vec::with_capacity(self.positions.len());
         let mut indices = Vec::with_capacity(self.indices.len());
@@ -578,12 +548,35 @@ impl TriMesh {
             let mut out = [0u32; 3];
             for k in 0..3 {
                 let n = corners[t][k];
-                let key = (tri[k], n.map(|x| (x * 1e6).round() as i64));
-                out[k] = *map.entry(key).or_insert_with(|| {
+                let key = n.map(|x| (x * 1e6).round() as i32);
+                let first = &mut head[tri[k] as usize];
+                let mut slot = *first;
+                let mut depth = 0;
+                while slot != u32::MAX && depth < 8 {
+                    let (normal, next) = links[slot as usize];
+                    if key == normal {
+                        break;
+                    }
+                    slot = next;
+                    depth += 1;
+                }
+                if depth == 8 {
+                    let extra = overflow.entry((tri[k], key)).or_insert(u32::MAX);
+                    slot = *extra;
+                    if slot == u32::MAX {
+                        *extra = src.len() as u32;
+                    }
+                }
+                if slot == u32::MAX {
+                    slot = src.len() as u32;
                     src.push(tri[k]);
                     normals.push(n);
-                    (src.len() - 1) as u32
-                });
+                    links.push((key, *first));
+                    if depth < 8 {
+                        *first = slot;
+                    }
+                }
+                out[k] = slot;
             }
             indices.push(out);
         }
@@ -680,6 +673,51 @@ mod corner_normal_tests {
         }
         assert_eq!(parts[2].indices[0], [0, 1, 2]);
         assert_eq!(parts.iter().map(|p| p.indices.len()).collect::<Vec<_>>(), indices);
+    }
+
+    #[test]
+    fn smooth_fans_use_corner_angles_skip_bad_faces_and_leave_boundaries_sharp() {
+        let mesh = TriMesh {
+            positions: vec![
+                [0., 0., 0.],
+                [1., 0., 0.],
+                [0., 100., 0.],
+                [0., 0., 1.],
+                [-1., 0., 0.],
+                [0., -1., 0.],
+            ],
+            indices: vec![[0, 1, 2], [1, 0, 3], [0, 4, 5], [0, 0, 1], [1, 0, 99]],
+            smooth_angle_deg: 180.,
+            ..Default::default()
+        };
+        let n = mesh.corner_normals();
+        let expected = Vec3::new(0., 1., 1.).normalized();
+        // The two corners have equal angles despite a 100:1 area ratio.
+        assert!((Vec3::from_array(n[0][0]) - expected).length() < 1e-12);
+        assert_eq!(n[0][0], n[1][1]);
+        assert_eq!(n[2][0], [0., 0., 1.]);
+        assert_eq!(n[3], [[0.; 3]; 3]);
+        assert_eq!(n[4], [[0.; 3]; 3]);
+    }
+
+    #[test]
+    fn split_reuses_late_normal_variants_in_first_use_order() {
+        let mut mesh = TriMesh::default();
+        mesh.positions.extend([[0., 0., 0.], [1., 0., 0.]]);
+        for k in 0..24u32 {
+            mesh.positions.push([0., 1., (k as f64 - 12.) / 12.]);
+            mesh.indices.push([0, 1, k + 2]);
+        }
+        mesh.indices.extend_from_within(..);
+        let (out, src) = mesh.with_split_corner_normals();
+        assert_eq!(out.positions.len(), 72);
+        assert_eq!(&out.indices[..24], &out.indices[24..]);
+        assert_eq!(src, mesh.indices[..24].iter().flatten().copied().collect::<Vec<_>>());
+        for (tri, n) in out.indices.iter().zip(mesh.corner_normals()) {
+            for (&v, expected) in tri.iter().zip(n) {
+                assert_eq!(out.normals[v as usize], expected);
+            }
+        }
     }
 
     #[test]

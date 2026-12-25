@@ -18,6 +18,7 @@ pub mod math;
 pub mod mesh;
 pub mod scene;
 pub mod sky;
+pub mod smoothing;
 
 pub use anim::*;
 pub use boundary::*;
