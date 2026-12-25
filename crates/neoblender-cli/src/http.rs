@@ -1,4 +1,4 @@
-use crate::{mcp::render_preview_png, requests};
+use crate::{mcp::render_preview_png_opts, requests};
 use neoblender_dsl::SceneSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{render_pathtrace, PathTraceOptions};
@@ -72,9 +72,16 @@ fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response
     match path {
         "/eval" => {
             let edit = requests::evaluate(session, args, true)?;
-            let lint = session.lint(true, w as f64 / h as f64);
+            let aspect = w as f64 / h as f64;
+            let lint = match &edit.pose {
+                Some(ev) => session.lint_at(ev, true, aspect),
+                None => session.lint(true, aspect),
+            };
             let mut resp = json!({"ok": true, "summary": edit.summary, "diff": edit.diff,
                 "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text(), "warnings": session.warnings()});
+            if let Some(ev) = &edit.pose {
+                resp["frame"] = json!(ev.frame);
+            }
             if let Some(rep) = edit.expectation {
                 resp["expect_text"] = json!(rep.to_compact_text());
                 resp["expect"] = json!(rep);
@@ -82,6 +89,7 @@ fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response
             Ok(("200 OK", "application/json", resp.to_string().into_bytes()))
         }
         "/render" => {
+            let frame = requests::frame(args)?;
             let mode = match args.get("mode") {
                 Some(v) => v.as_str().ok_or("mode must be a string")?,
                 None => "quad",
@@ -89,7 +97,10 @@ fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response
             let samples = requests::number(args, "samples")?.unwrap_or(neoblender_render::PREVIEW_SPP);
             let png = if mode == "pathtrace" {
                 let denoise = requests::flag(args, "denoise", true)?;
-                let ev = evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
+                let ev = evaluate_frame(
+                    &session.scene,
+                    frame.unwrap_or(session.scene.timeline.start_frame as f64),
+                );
                 render_pathtrace(
                     &session.scene,
                     &ev,
@@ -103,7 +114,14 @@ fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response
                 )
                 .encode_png()
             } else {
-                render_preview_png(&session.scene, mode, w, h)?
+                render_preview_png_opts(
+                    &session.scene,
+                    mode,
+                    w,
+                    h,
+                    frame,
+                    requests::flag(args, "wireframe", false)?,
+                )?
             };
             Ok(("200 OK", "image/png", png))
         }
@@ -222,6 +240,39 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn requested_frame_is_shared_by_http_checks_and_stills() {
+        let mut s = SceneSession::new();
+        let model = include_str!("../tests/fixtures/hinge.nb");
+        let req = json!({"code":model,"require_expect":true,"frame":10.});
+        let output = post(&mut s, "/eval", &req).unwrap();
+        let value: Value = serde_json::from_slice(&output.2).unwrap();
+        assert_eq!(value["expect"]["passed"], 3);
+        assert_eq!(value["summary"]["objects"]["pin"]["pos"][0], 1.);
+        assert_eq!(value["frame"], 10.);
+        for bad in [json!(null), json!("1"), json!(true)] {
+            assert!(post(&mut s, "/eval", &json!({"code":"","frame":bad})).is_err());
+            assert!(post(&mut s, "/render", &json!({"frame":bad})).is_err());
+        }
+        let failed = json!({"code":"discard=cube(1)","require_expect":true,"frame":0.,"reset":false});
+        assert!(post(&mut s, "/eval", &failed).unwrap_err().contains("EXPECT"));
+        assert!(!s.scene.objects.contains_key("discard") && s.scene.objects.contains_key("pin"));
+        for mode in ["cam", "pathtrace"] {
+            let mut render = |f: f64| {
+                post(
+                    &mut s,
+                    "/render",
+                    &json!({"mode":mode,"frame":f,"width":56,"height":32,"samples":1,"denoise":false}),
+                )
+                .unwrap()
+                .2
+            };
+            let (first, last) = (render(0.), render(10.));
+            assert_ne!(first, last);
+            assert_eq!(first, render(0.));
+        }
+    }
 
     #[test]
     fn incomplete_requests_do_not_reach_the_evaluator() {

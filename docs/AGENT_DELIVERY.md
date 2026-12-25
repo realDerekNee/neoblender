@@ -34,7 +34,7 @@ overhangs and holes can make a bounding-box placement miss the intended contact.
 
 ### Check the space between parts
 
-`lint.report.contacts` uses the surface gap of each candidate at the timeline start.
+`lint.report.contacts` uses the surface gap at the selected frame (default timeline start).
 Gaps up to 2.5 mm count as contact. A larger gap up to 25 mm appears as `NEAR_GAP`.
 A loose ring around an axle can have overlapping bounds and no contact. All JSON
 fields ending in `_m` use meters regardless of the modeling units.
@@ -69,9 +69,34 @@ malformed body or a failed guard returns HTTP 400, and an oversized body
 returns 413. An explicit empty script with reset enabled clears the scene.
 Use `GET /observe` to check the current scene. `POST /render` accepts a
 boolean `denoise` for path tracing.
-Checks run at the timeline start or at their declared frame. The guard covers only declared
+Checks default to the timeline start. The guard covers only declared
 expectations. Lint, later I/O errors and post-export read-back are separate. Check the exit
 status, artifact list and `artifacts[].readback.clean` in native CLI JSON.
+
+### Deliver a specific pose
+
+In this [hinge example](../crates/neoblender-cli/tests/fixtures/hinge.nb) a pin
+swings into a stop at frame 10. The first check always tests clearance at frame
+0. The other two checks test contact and camera framing at the requested frame.
+
+```sh
+neoblender eval crates/neoblender-cli/tests/fixtures/hinge.nb --frame 10 \
+  --require-expect --lint --out closed.stl --render closed.png --view cam --json
+```
+
+Frame 10 passes all three checks. Using `--frame 0` rejects the command before
+either file changes. Pass a finite number, including fractional frames, as
+`frame` to MCP `nb_eval`, HTTP `POST /eval`, JavaScript `evaluate` or
+`Scene.eval`. Pass it again on separate lint and rendering calls. It applies
+to that request only. The returned bounds, spatial lint, still preview and
+unqualified checks use that pose. An explicit `expect(..., frame=...)` always
+wins. Temporal lint still samples the timeline.
+
+For native CLI and MCP deliveries, `--frame` or `frame` also poses static
+OBJ, binary STL and 3MF geometry, including skinning. The live viewer receives
+the matching geometry and camera metadata. GLB and USDA retain animation.
+Filmstrips and video use the timeline. Omitting the frame preserves the
+default behavior of each exporter.
 
 ### Load large assets
 

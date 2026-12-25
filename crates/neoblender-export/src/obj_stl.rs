@@ -1,9 +1,9 @@
-use neoblender_ir::{Material, Scene, TriMesh, Vec3};
+use neoblender_ir::{EvaluatedFrame, Material, Scene, TriMesh, Vec3};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as FmtWrite;
 use std::path::Path;
 
-use crate::object_world_matrix;
+use crate::mesh_pose;
 
 fn sanitize_mtl_name(name: &str) -> String {
     let s: String = name
@@ -21,13 +21,6 @@ fn sanitize_mtl_name(name: &str) -> String {
     } else {
         s
     }
-}
-
-fn mat4_det3(m: &neoblender_ir::Mat4) -> f64 {
-    let c0 = Vec3::new(m.cols[0][0], m.cols[0][1], m.cols[0][2]);
-    let c1 = Vec3::new(m.cols[1][0], m.cols[1][1], m.cols[1][2]);
-    let c2 = Vec3::new(m.cols[2][0], m.cols[2][1], m.cols[2][2]);
-    c0.dot(c1.cross(c2))
 }
 
 fn write_mtl(mats: &BTreeMap<String, Material>, mtl_path: &Path) -> Result<(), String> {
@@ -87,6 +80,10 @@ fn write_mtl(mats: &BTreeMap<String, Material>, mtl_path: &Path) -> Result<(), S
 
 /// Export world-transformed visible objects to Wavefront `.obj` plus companion `.mtl`.
 pub fn export_obj(scene: &Scene, out_path: &Path) -> Result<(), String> {
+    export_obj_at(scene, out_path, None)
+}
+
+pub(crate) fn export_obj_at(scene: &Scene, out_path: &Path, frame: Option<&EvaluatedFrame>) -> Result<(), String> {
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -126,15 +123,24 @@ pub fn export_obj(scene: &Scene, out_path: &Path) -> Result<(), String> {
             _ => continue,
         };
 
-        let world = object_world_matrix(scene, id);
-        let mut mesh = raw_mesh.clone();
-        if mesh.normals.len() != mesh.positions.len() {
-            mesh.compute_normals(mesh.smooth_angle_deg.max(30.0));
-        }
-        if mesh.uvs.len() != mesh.positions.len() {
-            mesh.compute_box_uvs();
-        }
-        mesh.transform(&world);
+        let pose = mesh_pose(scene, frame, obj, raw_mesh);
+        let mesh = if pose.skinned() {
+            let mut baked = pose.baked();
+            if baked.uvs.len() != baked.positions.len() {
+                baked.compute_box_uvs();
+            }
+            baked
+        } else {
+            let mut mesh = raw_mesh.clone();
+            if mesh.normals.len() != mesh.positions.len() {
+                mesh.compute_normals(mesh.smooth_angle_deg.max(30.0));
+            }
+            if mesh.uvs.len() != mesh.positions.len() {
+                mesh.compute_box_uvs();
+            }
+            mesh.transform(pose.object_world());
+            mesh
+        };
 
         let _ = writeln!(obj_text, "\no {}", sanitize_mtl_name(id));
         if !obj.material_id.is_empty() {
@@ -754,6 +760,10 @@ fn mtl_map_args(rest: &str) -> (String, MtlMapOpts) {
 
 /// Export visible scene geometry to Binary `.stl` with exact geometric face normals.
 pub fn export_stl(scene: &Scene, out_path: &Path) -> Result<(), String> {
+    export_stl_at(scene, out_path, None)
+}
+
+pub(crate) fn export_stl_at(scene: &Scene, out_path: &Path, frame: Option<&EvaluatedFrame>) -> Result<(), String> {
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
@@ -761,50 +771,64 @@ pub fn export_stl(scene: &Scene, out_path: &Path) -> Result<(), String> {
         }
     }
 
-    // Collect all world-space triangles first so we know exact triangle count
-    let mut tris: Vec<([f32; 3], [f32; 3], [f32; 3], [f32; 3])> = Vec::new();
-
-    for (id, obj) in &scene.objects {
-        if !obj.visible {
-            continue;
-        }
-        let mesh = match scene.meshes.get(&obj.mesh_id) {
-            Some(m) if !m.positions.is_empty() && !m.indices.is_empty() => m,
-            _ => continue,
-        };
-
-        let world = object_world_matrix(scene, id);
-        let flip = mat4_det3(&world) < 0.0;
-
-        for &[ia, ib, ic] in &mesh.indices {
-            let (i1, i2) = if flip { (ic, ib) } else { (ib, ic) };
-            let a = world.transform_point(Vec3::from_array(mesh.positions[ia as usize]));
-            let b = world.transform_point(Vec3::from_array(mesh.positions[i1 as usize]));
-            let c = world.transform_point(Vec3::from_array(mesh.positions[i2 as usize]));
-            let n = (b - a).cross(c - a).normalized();
-            tris.push((n.to_f32_array(), a.to_f32_array(), b.to_f32_array(), c.to_f32_array()));
-        }
-    }
-
-    let mut bytes = Vec::with_capacity(84 + tris.len() * 50);
-    // 80-byte binary STL header (must not start with "solid ")
-    let mut header = [0u8; 80];
+    use std::io::Write;
+    let visible = || {
+        scene.objects.values().filter_map(|obj| {
+            let mesh = scene.meshes.get(&obj.mesh_id)?;
+            (obj.visible && !mesh.positions.is_empty() && !mesh.indices.is_empty()).then_some((obj, mesh))
+        })
+    };
+    let count = visible()
+        .try_fold(0u32, |n, (_, mesh)| {
+            n.checked_add(u32::try_from(mesh.indices.len()).ok()?)
+        })
+        .ok_or("STL exceeds the 32-bit triangle count")?;
+    let error = |e: std::io::Error| format!("Failed to write STL {}: {}", out_path.display(), e);
+    let mut writer = std::fs::File::create(out_path).map_err(error)?;
+    let mut buffer = vec![0u8; (count as usize).min(8192) * 50];
+    let mut used = 0;
+    let mut header = [0u8; 84];
     let label = b"NeoBlender Binary STL";
     header[..label.len()].copy_from_slice(label);
-    bytes.extend_from_slice(&header);
-    bytes.extend_from_slice(&(tris.len() as u32).to_le_bytes());
+    header[80..].copy_from_slice(&count.to_le_bytes());
+    writer.write_all(&header).map_err(error)?;
 
-    for (n, a, b, c) in tris {
-        for v in [n, a, b, c] {
-            for comp in v {
-                let s = if comp.is_finite() { comp } else { 0.0 };
-                bytes.extend_from_slice(&s.to_le_bytes());
-            }
+    // Write records directly instead of retaining all triangles and a second
+    // packed copy. Reuse transformed vertices when there is enough sharing.
+    let mut vertices = Vec::new();
+    for (obj, mesh) in visible() {
+        let pose = mesh_pose(scene, frame, obj, mesh);
+        let flip = pose.object_world().reverses_winding();
+        vertices.clear();
+        if mesh.positions.len() < mesh.indices.len().saturating_mul(2) {
+            vertices.extend(pose.vertices());
         }
-        bytes.extend_from_slice(&0u16.to_le_bytes());
+        let point = |i: u32| {
+            if vertices.is_empty() {
+                pose.position(i as usize)
+            } else {
+                vertices[i as usize]
+            }
+        };
+        for &[ia, ib, ic] in &mesh.indices {
+            if used == buffer.len() {
+                writer.write_all(&buffer).map_err(error)?;
+                used = 0;
+            }
+            let (ib, ic) = if flip { (ic, ib) } else { (ib, ic) };
+            let (a, b, c) = (point(ia), point(ib), point(ic));
+            let n = (b - a).cross(c - a).normalized();
+            let record = &mut buffer[used..used + 50];
+            for (bytes, v) in record.chunks_exact_mut(12).zip([n, a, b, c]) {
+                for (dst, value) in bytes.chunks_exact_mut(4).zip(v.to_f32_array()) {
+                    dst.copy_from_slice(&if value.is_finite() { value } else { 0. }.to_le_bytes());
+                }
+            }
+            used += 50;
+        }
     }
-
-    std::fs::write(out_path, &bytes).map_err(|e| format!("Failed to write STL {}: {}", out_path.display(), e))
+    writer.write_all(&buffer[..used]).map_err(error)?;
+    writer.flush().map_err(error)
 }
 
 fn parse_ascii_stl(text: &str) -> Result<TriMesh, String> {

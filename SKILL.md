@@ -110,6 +110,11 @@ neoblender eval out/quick.nb --json --pathtrace out/render.png -W 320 -H 240 -s 
 neoblender eval out/quick.nb --json --mp4 out/animation.mp4 --mp4-pathtrace -W 320 -H 240 -s 4
 ```
 
+For a single pose, use `eval --frame 10 --require-expect` or pass `frame: 10`
+to `nb_eval`. It sets bounds, spatial lint, checks without an explicit frame,
+stills and native OBJ/STL/3MF export for this call. Checks with their own
+`frame=` keep that frame. GLB and USDA keep the animation.
+
 The `frames=` endpoint is **inclusive**: frames=12 gives frames 0..12 (13
 frames). `--mp4` without `--mp4-pathtrace` uses studio preview, not a path
 traced movie. Validate the decoded frame count with

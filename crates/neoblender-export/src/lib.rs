@@ -19,9 +19,18 @@ pub use obj_stl::{export_obj, export_stl, import_obj, import_stl};
 pub use threemf::export_3mf;
 pub use usda::export_usda;
 
-use neoblender_ir::{Mat4, Scene, TriMesh};
+use neoblender_ir::{EvaluatedFrame, Mat4, MeshPose, Scene, SceneObject, TriMesh};
 use std::collections::HashSet;
 use std::path::Path;
+
+/// Resolve only the current object. Keep the rest mesh shared, even in
+/// a large assembly with many instances or several output formats.
+fn mesh_pose<'m>(scene: &Scene, frame: Option<&EvaluatedFrame>, obj: &SceneObject, mesh: &'m TriMesh) -> MeshPose<'m> {
+    match frame {
+        Some(ev) => MeshPose::at_frame(scene, ev, obj, mesh),
+        None => MeshPose::rigid(mesh, object_world_matrix(scene, &obj.id)),
+    }
+}
 
 /// Resolve the full world-space transformation matrix of a `SceneObject`, following its `parent` chain safely.
 pub(crate) fn object_world_matrix(scene: &Scene, id: &str) -> Mat4 {
@@ -106,6 +115,16 @@ pub fn import_asset(path: &Path) -> Result<ImportedAsset, String> {
 
 /// Unified scene exporter dispatching `.glb`, `.obj`, `.stl`, `.3mf`, and `.usda` by file extension.
 pub fn export_by_extension(scene: &Scene, out_path: &Path) -> Result<String, String> {
+    export_by_extension_at(scene, out_path, None)
+}
+
+/// Apply a requested frame only to the static mesh formats (OBJ, STL and 3MF).
+/// Animated formats keep their full timeline. None preserves the rest-pose export.
+pub fn export_by_extension_at(
+    scene: &Scene,
+    out_path: &Path,
+    frame: Option<&EvaluatedFrame>,
+) -> Result<String, String> {
     let ext = out_path
         .extension()
         .and_then(|e| e.to_str())
@@ -118,15 +137,15 @@ pub fn export_by_extension(scene: &Scene, out_path: &Path) -> Result<String, Str
             Ok(format!("Exported GLB ({} bytes) to {}", size, out_path.display()))
         }
         "obj" => {
-            export_obj(scene, out_path)?;
+            obj_stl::export_obj_at(scene, out_path, frame)?;
             Ok(format!("Exported OBJ to {}", out_path.display()))
         }
         "stl" => {
-            export_stl(scene, out_path)?;
+            obj_stl::export_stl_at(scene, out_path, frame)?;
             Ok(format!("Exported STL to {}", out_path.display()))
         }
         "3mf" => {
-            export_3mf(scene, out_path)?;
+            threemf::export_3mf_at(scene, out_path, frame)?;
             Ok(format!("Exported 3MF to {}", out_path.display()))
         }
         "usda" | "usd" => {

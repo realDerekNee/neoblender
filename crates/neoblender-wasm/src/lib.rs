@@ -99,14 +99,35 @@ pub mod core {
         }
 
         pub fn eval_checked(&mut self, src: &str, reset: bool, guard: bool) -> Result<String, String> {
+            self.eval_checked_at(src, reset, guard, None)
+        }
+
+        pub fn eval_checked_at(
+            &mut self,
+            src: &str,
+            reset: bool,
+            guard: bool,
+            frame: Option<f64>,
+        ) -> Result<String, String> {
+            if frame.is_some_and(|f| !f.is_finite()) {
+                return Err("frame must be finite".into());
+            }
             let mut expectation = None;
-            let (summary, diff) = self.session.eval_script_checked(src, reset, |pending| {
-                expectation = pending.verify_expectations(None);
+            let mut pose = None;
+            let (mut summary, diff) = self.session.eval_script_checked(src, reset, |pending| {
+                pose = frame.map(|f| evaluate_frame(&pending.scene, f));
+                expectation = match &pose {
+                    Some(ev) => pending.verify_at(ev),
+                    None => pending.verify_expectations(None),
+                };
                 if guard {
                     neoblender_dsl::require_expect(expectation.as_ref())?;
                 }
                 Ok(())
             })?;
+            if let Some(ev) = pose {
+                summary.set_frame_bounds(&ev);
+            }
             let mut out = json!({
                 "summary": summary,
                 "delta": diff,
@@ -139,9 +160,14 @@ pub mod core {
 
         /// `{"clean", "text", "cli_text", "report"}`; `cli_text` is the CLI's `--lint` line(s) for the same size.
         pub fn lint_json(&self, width: Option<u32>, height: Option<u32>) -> String {
+            self.lint_at(width, height, None)
+        }
+
+        pub fn lint_at(&self, width: Option<u32>, height: Option<u32>, frame: Option<f64>) -> String {
             // Framing for a width x height picture; without one, the CLI's default 800 x 600 (as `cli_text`).
             let (w, h) = (width.unwrap_or(800).max(1), height.unwrap_or(600).max(1));
-            let lint = self.session.lint(true, w as f64 / h as f64);
+            let pose = evaluate_frame(&self.session.scene, self.frame_or_start(frame));
+            let lint = self.session.lint_at(&pose, true, w as f64 / h as f64);
             let text = lint.to_compact_text();
             let cli_text = if text.is_empty() {
                 "LINT: CLEAN".to_string()
@@ -314,6 +340,14 @@ impl Session {
         self.core.eval_checked(src, reset, true).map_err(|e| JsError::new(&e))
     }
 
+    /// Select the still used for summary bounds and checks without a declared frame.
+    #[wasm_bindgen(js_name = evalAt)]
+    pub fn eval_at(&mut self, src: &str, reset: bool, guard: bool, frame: f64) -> Result<String, JsError> {
+        self.core
+            .eval_checked_at(src, reset, guard, Some(frame))
+            .map_err(|e| JsError::new(&e))
+    }
+
     #[wasm_bindgen(js_name = summaryJson)]
     pub fn summary_json(&self) -> String {
         self.core.summary_json()
@@ -331,8 +365,11 @@ impl Session {
 
     /// Lint JSON; framing is judged for a `width` x `height` picture (default 800 x 600, the CLI's).
     #[wasm_bindgen(js_name = lintJson)]
-    pub fn lint_json(&self, width: Option<u32>, height: Option<u32>) -> String {
-        self.core.lint_json(width, height)
+    pub fn lint_json(&self, width: Option<u32>, height: Option<u32>, frame: Option<f64>) -> Result<String, JsError> {
+        if frame.is_some_and(|f| !f.is_finite()) {
+            return Err(JsError::new("frame must be finite"));
+        }
+        Ok(self.core.lint_at(width, height, frame))
     }
 
     /// Binary glTF of the scene (byte-identical to `neoblender eval --out x.glb`).

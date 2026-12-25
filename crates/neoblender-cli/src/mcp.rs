@@ -227,6 +227,7 @@ pub fn tool_schemas() -> Value {
                 "properties": {
                     "code": { "type": "string", "description": "NeoBlender DSL source" },
                     "reset": { "type": "boolean", "description": "Clear first (default false)" },
+                    "frame": { "type": "number", "description": "Still frame for preview, bounds, lint, unpinned checks and OBJ/STL/3MF" },
                     "require_expect": { "type": "boolean", "description": "Roll back if expect() fails or is absent" },
                     "lint": { "type": "boolean", "description": "Topology, contacts, framing and motion (default on)" },
                     "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad shows front/right/top/camera" },
@@ -332,7 +333,17 @@ fn dispatch_tool(
         "nb_eval" | "hb_eval" => {
             let t0 = Instant::now();
             let do_lint = crate::requests::flag(args, "lint", true)?;
+            let preview = args
+                .get("preview")
+                .or_else(|| args.get("render"))
+                .map(|v| v.as_str().ok_or("preview must be a string"))
+                .transpose()?;
+            if let Some(mode) = preview {
+                preview_view(mode)?;
+            }
+            let wire = crate::requests::flag(args, "wireframe", false)?;
             let crate::requests::Edit {
+                pose,
                 summary,
                 diff,
                 expectation,
@@ -341,6 +352,13 @@ fn dispatch_tool(
                 format!("{e}\nSCENE UNCHANGED: nothing from this call was applied; fix and resend the whole script.")
             })?;
             *capture = None;
+            let frame = pose.as_ref().map(|e| e.frame);
+            let cached = std::cell::OnceCell::new();
+            let current = || {
+                pose.as_ref().unwrap_or_else(|| {
+                    cached.get_or_init(|| evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64))
+                })
+            };
             let mut text = if reset {
                 summary.to_compact_text()
             } else {
@@ -357,7 +375,7 @@ fn dispatch_tool(
 
             if do_lint {
                 // Framing for MCP's own pictures (previews and renders default to 512 x 512).
-                let lint = session.lint(true, MCP_PICTURE_ASPECT);
+                let lint = session.lint_at(current(), true, MCP_PICTURE_ASPECT);
                 let ltxt = lint.to_compact_text();
                 if !ltxt.is_empty() {
                     text.push_str("\nLINT:\n");
@@ -383,8 +401,7 @@ fn dispatch_tool(
                         match ext.as_str() {
                             "blend" => {
                                 let b = ensure_bridge(bridge)?;
-                                let bs =
-                                    blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
+                                let bs = prepare_scene_for_blender(&session.scene, current(), 4.0 / 3.0);
                                 let st = b.compile_to_blend(&bs, p)?;
                                 text.push_str(&format!(
                                     "EXPORT[{}]: native .blend ({} objs, {:.1}ms)\n",
@@ -393,14 +410,12 @@ fn dispatch_tool(
                                 text.push_str(&crate::blend_notes(&st));
                             }
                             "svg" => {
-                                let ev = evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
-                                let svg = render_blueprint_svg(&session.scene, &ev, 1200, 900);
+                                let svg = render_blueprint_svg(&session.scene, current(), 1200, 900);
                                 std::fs::write(p, svg).map_err(|e| format!("write svg: {}", e))?;
                                 text.push_str(&format!("EXPORT[{}]: svg blueprint\n", p_str));
                             }
                             "png" => {
-                                let ev = evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
-                                let img = render_studio(&session.scene, &ev, &StudioOptions::default());
+                                let img = render_studio(&session.scene, current(), &StudioOptions::default());
                                 img.save_png(p)?;
                                 text.push_str(&format!("EXPORT[{}]: studio quad png\n", p_str));
                             }
@@ -410,10 +425,12 @@ fn dispatch_tool(
                                 text.push_str(&format!("EXPORT[{}]: {} frames video\n", p_str, frames.len()));
                             }
                             _ => {
-                                let (info, prepared) = crate::export_native(&session.scene, p)?;
+                                let (info, prepared) = crate::export_native(&session.scene, p, pose.as_ref())?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
                                 // .glb / .obj / .stl read back: lines only when the file differs from the scene.
-                                if let Some(rb) = crate::readback::read_back_from(&prepared, &session.scene, p) {
+                                if let Some(rb) =
+                                    crate::readback::read_back_from(&prepared, &session.scene, p, pose.as_ref())
+                                {
                                     for line in rb.lines(p_str) {
                                         text.push_str(&line);
                                         text.push('\n');
@@ -429,13 +446,8 @@ fn dispatch_tool(
             let mut content = vec![json!({ "type": "text", "text": text })];
 
             // `render` was the documented name in older SKILL.md text; accept both.
-            if let Some(prev) = args
-                .get("preview")
-                .or_else(|| args.get("render"))
-                .and_then(|v| v.as_str())
-            {
-                let wire = args.get("wireframe").and_then(|v| v.as_bool()).unwrap_or(false);
-                let png = render_preview_png_opts(&session.scene, prev, 512, 512, None, wire)?;
+            if let Some(prev) = preview {
+                let png = render_preview_png_opts(&session.scene, prev, 512, 512, frame, wire)?;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                 content.push(json!({ "type": "image", "data": b64, "mimeType": "image/png" }));
             }
@@ -443,6 +455,7 @@ fn dispatch_tool(
         }
 
         "nb_observe" | "hb_observe" => {
+            let frame = crate::requests::frame(args)?;
             let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("delta");
             if mode == "compare" {
                 let reference = args
@@ -477,7 +490,7 @@ fn dispatch_tool(
                         .transpose()?,
                     cam: args.get("cam").and_then(|v| v.as_str()).map(str::to_string),
                     opts,
-                    frame: args.get("frame").and_then(|v| v.as_f64()),
+                    frame,
                 };
                 let (_, text, png, _) = crate::compare::run_compare(&session.scene, reference, &ask)?;
                 return Ok(vec![
@@ -486,9 +499,19 @@ fn dispatch_tool(
                 ]);
             }
             let text = match mode {
-                "full" => neoblender_ir::SceneSummary::from_scene(&session.scene).to_compact_text(),
+                "full" => {
+                    let mut s = neoblender_ir::SceneSummary::from_scene(&session.scene);
+                    if let Some(f) = frame {
+                        s.set_frame_bounds(&evaluate_frame(&session.scene, f));
+                    }
+                    s.to_compact_text()
+                }
                 "lint" => {
-                    let lint = session.lint(true, MCP_PICTURE_ASPECT);
+                    let ev = evaluate_frame(
+                        &session.scene,
+                        frame.unwrap_or(session.scene.timeline.start_frame as f64),
+                    );
+                    let lint = session.lint_at(&ev, true, MCP_PICTURE_ASPECT);
                     let t = lint.to_compact_text();
                     if t.is_empty() {
                         "LINT: CLEAN (0 issues)".into()
@@ -501,10 +524,7 @@ fn dispatch_tool(
                         .get("part")
                         .and_then(|v| v.as_str())
                         .ok_or("mode=part requires 'part'")?;
-                    let fr = args
-                        .get("frame")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(session.scene.timeline.start_frame as f64);
+                    let fr = frame.unwrap_or(session.scene.timeline.start_frame as f64);
                     let ev = evaluate_frame(&session.scene, fr);
                     let obj = session
                         .scene
@@ -528,7 +548,7 @@ fn dispatch_tool(
                         bb.size().x, bb.size().y, bb.size().z
                     )
                 }
-                "expect" => match session.verify_expectations(args.get("frame").and_then(|v| v.as_f64())) {
+                "expect" => match session.verify_expectations(frame) {
                     Some(rep) => rep.to_full_text(),
                     None => "EXPECT: none declared; add expect(...) lines to the script (see SKILL.md)".into(),
                 },
@@ -547,7 +567,7 @@ fn dispatch_tool(
                     let opts = neoblender_kernel::CheckOptions {
                         profile,
                         tri_budget: None,
-                        frame: args.get("frame").and_then(|v| v.as_f64()),
+                        frame,
                     };
                     let mut text = neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text();
                     if let Some(d) = device {
@@ -564,10 +584,7 @@ fn dispatch_tool(
                 }
                 "measure" => {
                     let scene = &session.scene;
-                    let fr = args
-                        .get("frame")
-                        .and_then(|v| v.as_f64())
-                        .unwrap_or(scene.timeline.start_frame as f64);
+                    let fr = frame.unwrap_or(scene.timeline.start_frame as f64);
                     let ev = evaluate_frame(scene, fr);
                     let vec3 = |key: &str| -> Result<Option<[f64; 3]>, String> {
                         let Some(v) = args.get(key) else { return Ok(None) };
@@ -596,7 +613,10 @@ fn dispatch_tool(
                     m.to_compact_text(scene.units)
                 }
                 _ => {
-                    let (curr, diff) = session.observe_delta();
+                    let (mut curr, diff) = session.observe_delta();
+                    if let Some(f) = frame {
+                        curr.set_frame_bounds(&evaluate_frame(&session.scene, f));
+                    }
                     diff.to_compact_text(&curr)
                 }
             };
@@ -641,15 +661,7 @@ fn dispatch_tool(
             let (view, exposure) = crate::studio_shots::display_settings(&session.scene, look, exposure)?;
             crate::studio_shots::prefer_core_for(&session.scene);
             neoblender_render::apply_render_settings(&session.scene);
-            let frame = args
-                .get("frame")
-                .map(|v| {
-                    v.as_f64()
-                        .filter(|x| x.is_finite())
-                        .ok_or("frame must be a finite number")
-                })
-                .transpose()?
-                .unwrap_or(session.scene.timeline.start_frame as f64);
+            let frame = crate::requests::frame(args)?.unwrap_or(session.scene.timeline.start_frame as f64);
             let denoise = crate::requests::flag(args, "denoise", true)?;
             let device = args
                 .get("device")
@@ -908,29 +920,9 @@ fn dispatch_tool(
     }
 }
 
-pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
-    render_preview_png_opts(scene, mode, w, h, None, false)
-}
-
-/// Studio preview or filmstrip as PNG bytes. `frame` defaults to the timeline start; an unknown `mode` is an error
-/// naming the valid ones (it used to fall back to quad silently).
-pub fn render_preview_png_opts(
-    scene: &neoblender_ir::Scene,
-    mode: &str,
-    w: u32,
-    h: u32,
-    frame: Option<f64>,
-    wireframe: bool,
-) -> Result<Vec<u8>, String> {
-    if mode == "filmstrip" {
-        let frames = sample_timeline_frames(scene, Some(9));
-        let cell_w = (w / 3).max(160);
-        let cell_h = (h / 3).max(120);
-        crate::requests::check_image(cell_w * 3, cell_h * 3)?;
-        let img = render_filmstrip(scene, &frames, 3, 3, cell_w, cell_h, true);
-        return Ok(img.encode_png());
-    }
-    let view = match mode {
+fn preview_view(mode: &str) -> Result<Option<StudioView>, String> {
+    Ok(Some(match mode {
+        "filmstrip" => return Ok(None),
         "quad" => StudioView::Quad,
         "iso" => StudioView::Iso,
         "cam" | "camera" => StudioView::Camera,
@@ -944,6 +936,26 @@ pub fn render_preview_png_opts(
                 "unknown preview '{other}'; use quad|iso|cam|front|right|left|back|top|filmstrip"
             ));
         }
+    }))
+}
+
+/// Studio preview or filmstrip as PNG bytes. `frame` defaults to the timeline start; an unknown `mode` is an error
+/// naming the valid ones (it used to fall back to quad silently).
+pub fn render_preview_png_opts(
+    scene: &neoblender_ir::Scene,
+    mode: &str,
+    w: u32,
+    h: u32,
+    frame: Option<f64>,
+    wireframe: bool,
+) -> Result<Vec<u8>, String> {
+    let Some(view) = preview_view(mode)? else {
+        let frames = sample_timeline_frames(scene, Some(9));
+        let cell_w = (w / 3).max(160);
+        let cell_h = (h / 3).max(120);
+        crate::requests::check_image(cell_w * 3, cell_h * 3)?;
+        let img = render_filmstrip(scene, &frames, 3, 3, cell_w, cell_h, true);
+        return Ok(img.encode_png());
     };
     let ev = evaluate_frame(scene, frame.unwrap_or(scene.timeline.start_frame as f64));
     let img = render_studio(
@@ -1182,6 +1194,42 @@ mod tests {
         }
         let schema = tool_schemas();
         assert_eq!(schema[1]["inputSchema"]["properties"]["device"]["type"], "string");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn selected_eval_pose_matches_observation_preview_and_static_output() {
+        let mut s = SceneSession::new();
+        let input = include_str!("../tests/fixtures/hinge.nb");
+        let dir = std::env::temp_dir().join(format!("nb-mcp-frame-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("part.stl");
+        let args = json!({"code":input,"frame":10,"require_expect":true,"preview":"cam","out":[out]});
+        let result = call(&mut s, "nb_eval", args).unwrap();
+        assert!(result[0]["text"].as_str().unwrap().contains("all 3 passed"));
+        assert!(!result[0]["text"].as_str().unwrap().contains("READBACK"));
+        let mesh = neoblender_export::import_mesh(&out).unwrap();
+        assert!((mesh.aabb().min.x - 0.9).abs() < 1e-5);
+        let still = call(&mut s, "nb_render", json!({"mode":"cam","frame":10})).unwrap();
+        assert_eq!(result.last().unwrap()["data"], still.last().unwrap()["data"]);
+        for invalid in [
+            json!({"frame":"10"}),
+            json!({"frame":null}),
+            json!({"preview":"typo"}),
+            json!({"wireframe":5}),
+        ] {
+            let mut bad = invalid;
+            bad["code"] = json!("discard=cube(1)");
+            bad["reset"] = json!(true);
+            assert!(call(&mut s, "nb_eval", bad).is_err());
+            assert!(s.scene.objects.contains_key("pin") && !s.scene.objects.contains_key("discard"));
+        }
+        assert!(call(&mut s, "nb_observe", json!({"mode":"measure","frame":"ten","a":"pin"})).is_err());
+        let held = std::fs::read(&out).unwrap();
+        let bad = json!({"code":"other=cube(1)","require_expect":true,"frame":0,"out":[out]});
+        assert!(call(&mut s, "nb_eval", bad).unwrap_err().contains("EXPECT"));
+        assert!(!s.scene.objects.contains_key("other"));
+        assert_eq!(std::fs::read(&out).unwrap(), held);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

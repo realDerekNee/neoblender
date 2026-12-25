@@ -10,6 +10,16 @@ pub(crate) fn flag(args: &Value, key: &str, default: bool) -> Result<bool, Strin
     }
 }
 
+pub(crate) fn frame(args: &Value) -> Result<Option<f64>, String> {
+    args.get("frame")
+        .map(|v| {
+            v.as_f64()
+                .filter(|f| f.is_finite())
+                .ok_or_else(|| "frame must be a finite number".to_owned())
+        })
+        .transpose()
+}
+
 pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
     args.get(key)
         .map(|v| {
@@ -39,6 +49,7 @@ pub(crate) fn size(args: &Value, defaults: (u32, u32)) -> Result<(u32, u32), Str
 
 pub(crate) struct Edit {
     pub reset: bool,
+    pub pose: Option<neoblender_ir::EvaluatedFrame>,
     pub summary: SceneSummary,
     pub diff: SceneDiff,
     pub expectation: Option<ExpectReport>,
@@ -53,15 +64,25 @@ pub(crate) fn evaluate(session: &mut SceneSession, args: &Value, reset_default: 
         .ok_or("missing 'code' string")?;
     let reset = flag(args, "reset", reset_default)?;
     let guard = flag(args, "require_expect", false)?;
+    let requested = frame(args)?;
+    let mut pose = None;
     let mut expectation = None;
-    let (summary, diff) = session.eval_script_checked(code, reset, |candidate| {
-        expectation = candidate.verify_expectations(None);
+    let (mut summary, diff) = session.eval_script_checked(code, reset, |candidate| {
+        pose = requested.map(|f| neoblender_kernel::evaluate_frame(&candidate.scene, f));
+        expectation = match &pose {
+            Some(ev) => candidate.verify_at(ev),
+            None => candidate.verify_expectations(None),
+        };
         if guard {
             neoblender_dsl::require_expect(expectation.as_ref())?;
         }
         Ok(())
     })?;
+    if let Some(ev) = &pose {
+        summary.set_frame_bounds(ev);
+    }
     Ok(Edit {
+        pose,
         reset,
         summary,
         diff,

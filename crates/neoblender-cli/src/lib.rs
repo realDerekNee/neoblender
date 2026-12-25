@@ -32,7 +32,7 @@ mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::SceneSession;
-use neoblender_export::export_by_extension;
+use neoblender_export::export_by_extension_at;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
@@ -393,13 +393,14 @@ fn eval_argument_error(flag: &str) -> String {
 fn export_native<'a>(
     scene: &'a neoblender_ir::Scene,
     path: &Path,
+    pose: Option<&neoblender_ir::EvaluatedFrame>,
 ) -> Result<(String, std::borrow::Cow<'a, neoblender_ir::Scene>), String> {
     let prepared = if readback::Format::of(path) == Some(readback::Format::Glb) {
         neoblender_kernel::scene_for_glb(scene)
     } else {
         std::borrow::Cow::Borrowed(scene)
     };
-    Ok((export_by_extension(&prepared, path)?, prepared))
+    Ok((export_by_extension_at(&prepared, path, pose)?, prepared))
 }
 
 fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
@@ -846,7 +847,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
     let mut script_src: Option<String> = None;
-    let (summary, _) = if let Some(scene) = ir {
+    let (mut summary, _) = if let Some(scene) = ir {
         session.scene = scene;
         session.observe_delta()
     } else {
@@ -866,6 +867,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         r
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
+    let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
+    let cached = std::cell::OnceCell::new();
+    let current = || cached.get_or_init(|| evaluate_frame(&session.scene, eval_frame_num));
+    let explicit = frame.map(|requested| {
+        let ev = current();
+        summary.set_frame_bounds(ev);
+        report_field("frame", serde_json::json!(requested));
+        ev
+    });
     // Watchers get the scene as soon as it is built, then each path-traced / Cycles / EEVEE still once it is
     // written (at the end of this command).
     let mut live_tap = live::LiveTap::from_env_cli();
@@ -874,7 +884,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             Some(p) if p != "-" => std::fs::read_to_string(p).unwrap_or_default(),
             _ => String::new(),
         };
-        let args = serde_json::json!({"code": code, "argv": args});
+        let args = serde_json::json!({"code": code, "argv": args,"frame":eval_frame_num});
         let t_call = live::now_ms() - t_eval.elapsed().as_secs_f64() * 1000.0;
         let text = summary.to_compact_text();
         tap.emit(
@@ -892,11 +902,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     // When the outputs (and so any still) started: a still's frame says how long it took.
     let t_outputs = live::now_ms();
-    let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
 
     if do_lint {
         // Framing for the picture this command renders (-W / -H, default 800 x 600).
-        let lint = session.lint(true, width as f64 / height.max(1) as f64);
+        let lint = session.lint_at(current(), true, width as f64 / height.max(1) as f64);
         let ltxt = lint.to_compact_text();
         report_field(
             "lint",
@@ -909,10 +918,14 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     }
 
-    // Declared `expect(...)` checks: verified whenever the script has some (at the timeline start or their own
-    // frame=). With --require-expect, refuse all outputs before the first write.
+    // A check's own frame takes priority over the requested output frame.
+    // With --require-expect, refuse all outputs before the first write.
     let t_expect = Instant::now();
-    let expectation = session.verify_expectations(None);
+    let expectation = if session.expectations().is_empty() {
+        None
+    } else {
+        session.verify_at(current())
+    };
     if let Some(rep) = &expectation {
         let text = rep.to_compact_text();
         let mut v = serde_json::json!(rep);
@@ -962,8 +975,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("blend")) {
             let b = BlenderBridge::discover(None)?;
             b.ensure_running()?;
-            let ev = evaluate_frame(&session.scene, eval_frame_num);
-            let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
+            let ev = current();
+            let bscene = prepare_scene_for_blender(&session.scene, ev, width as f64 / height.max(1) as f64);
             let st = b.compile_to_blend(&bscene, p)?;
             details = blend_details(&st);
             if !json_out {
@@ -998,7 +1011,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 exported = Some(std::borrow::Cow::Owned(mesh_scene));
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
             } else {
-                let (info, prepared) = export_native(&session.scene, p)?;
+                let (info, prepared) = export_native(&session.scene, p, explicit)?;
                 exported = Some(prepared);
                 info
             };
@@ -1008,7 +1021,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
         artifact(p, p.extension().and_then(|e| e.to_str()).unwrap_or("export"), details);
         // Read the written file back (.glb / .obj / .stl): silent when it matches the scene.
-        if let Some(rb) = exported.and_then(|s| readback::read_back_from(&s, &session.scene, p)) {
+        if let Some(rb) = exported.and_then(|s| readback::read_back_from(&s, &session.scene, p, explicit)) {
             artifact_field(p, "readback", rb.to_json(out_str));
             if !json_out {
                 for line in rb.lines(out_str) {
@@ -1020,10 +1033,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     if let Some(ref p) = studio_out {
         let t = Instant::now();
-        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let ev = current();
         let img = render_studio(
             &session.scene,
-            &ev,
+            ev,
             &StudioOptions {
                 width,
                 height,
@@ -1080,7 +1093,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let blender_samples = samples.unwrap_or(neoblender_render::BLENDER_SPP);
     if let (Some(p), Some(region)) = (&pathtrace_out, region) {
         let t = Instant::now();
-        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let ev = current();
         let opts = PathTraceOptions {
             width,
             height,
@@ -1093,7 +1106,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         };
         let r = neoblender_render::region::render_over(
             &session.scene,
-            &ev,
+            ev,
             &opts,
             region,
             Path::new(p),
@@ -1151,7 +1164,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     } else if let Some(ref p) = pathtrace_out {
         let samples = pt_samples;
         let t = Instant::now();
-        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let ev = current();
         let opts = PathTraceOptions {
             width,
             height,
@@ -1162,11 +1175,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             device,
             ..PathTraceOptions::default()
         };
-        let (img, st) = render_pathtrace_with_stats(&session.scene, &ev, &opts);
+        let (img, st) = render_pathtrace_with_stats(&session.scene, ev, &opts);
         let encode_start = Instant::now();
         img.save_png(Path::new(p))?;
         // What a later `--region` render over this picture must match (a small file in the cache).
-        neoblender_render::region::remember(&img, &session.scene, &ev, &opts, &st);
+        neoblender_render::region::remember(&img, &session.scene, ev, &opts, &st);
         artifact(
             Path::new(p),
             "pathtrace",
@@ -1277,8 +1290,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     if let Some(ref p) = svg_out {
         let t = Instant::now();
-        let ev = evaluate_frame(&session.scene, eval_frame_num);
-        let svg = render_blueprint_svg(&session.scene, &ev, 1200, 900);
+        let ev = current();
+        let svg = render_blueprint_svg(&session.scene, ev, 1200, 900);
         std::fs::write(p, svg).map_err(|e| format!("write svg: {}", e))?;
         artifact(Path::new(p), "svg", serde_json::json!({}));
         if !json_out {
@@ -1340,8 +1353,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if blend_out.is_some() || cycles_out.is_some() || eevee_out.is_some() {
         let b = BlenderBridge::discover(None)?;
         b.ensure_running()?;
-        let ev = evaluate_frame(&session.scene, eval_frame_num);
-        let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
+        let ev = current();
+        let bscene = prepare_scene_for_blender(&session.scene, ev, width as f64 / height.max(1) as f64);
         if let Some(ref p) = blend_out {
             let st = b.compile_to_blend(&bscene, Path::new(p))?;
             artifact(Path::new(p), "blend", blend_details(&st));
@@ -1407,7 +1420,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             let Some(photo) = live::photo_at(Path::new(p)) else {
                 continue;
             };
-            let args = serde_json::json!({"mode": mode, "width": width, "height": height, "samples": spp, "out": p});
+            let args = serde_json::json!({"mode": mode, "width": width, "height": height, "samples": spp, "out": p,"frame":eval_frame_num});
             tap.emit(
                 live::Call {
                     iface: "cli",
@@ -1591,6 +1604,8 @@ USAGE:
     --cycles <out.png>     Render via persistent Blender 5.x Cycles (Metal GPU / OIDN)
     --eevee <out.png>      Render via persistent Blender 5.x EEVEE
     --width N --height N --samples N --frame F --lint --json
+    --frame F              Pose for stills, bounds, lint, unpinned checks and OBJ/STL/3MF.
+                           A declared expect(..., frame=...) wins. GLB and USD retain animation.
     expect(...) lines in the script print EXPECT FAIL lines and a summary (--json: \"expect\");
     --require-expect       Refuse output if checks fail or none are declared (default: report only)
 
