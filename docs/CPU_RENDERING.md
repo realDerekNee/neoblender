@@ -19,26 +19,69 @@ to request a color-only image. Explicit guide consumers such as
 `NB_DUMP_AOV` still receive albedo and normals. The optional adaptive
 sampler uses the actual number of samples accepted at each pixel.
 
+For short, wide windows the CPU distributes spans of pixels across the
+worker pool. Film coordinates determine camera rays and sample sequences,
+including the last partial span. Adaptive convergence still uses neighbors
+within the requested rectangle. Liquid pilot passes and the optional
+`NB_GLASS_SPLIT` diagnostic retain their row-based history.
+
 ## What is reused
 
 - The mesh extractor writes directly into triangle storage. It transforms
   authored normals once per vertex. For smooth meshes it groups adjacent
   faces in input order, then counts shared edges in each fan. Boundaries,
   non-manifold edges and sharp creases split the fan. Skinning and negative
-  scales still use the evaluated transform.
+  scales still use the evaluated transform. Large native meshes distribute
+  vertex and face conversion across workers. Invalid faces are compacted
+  in source order. Workers solve independent vertex fans and scatter their
+  results back to the original corners. The edge storage of each worker
+  covers just its range of neighbors.
+- The default native builder partitions large meshes in parallel. Left and
+  right children share one preallocated node array. After they finish, their
+  descendants are packed in the original depth-first order. At 16,384
+  triangles and above the default builder permutes triangle records in place.
+  The opt-in `NB_RENDER_CORE=1` path retains a separate output array and uses
+  a parallel gather on large meshes.
 - Native CPU stills can retain one binary BVH layout. Before reuse, every
   position and edge component must match bit for bit in input order,
   together with the builder mode. Reordering always reads the new normals,
   UV sets, object indices and material assignments. Transforms that change
-  geometry trigger a rebuild. The entry is bounded by a conservative 32 MiB
-  estimate for positions, permutation and nodes. Meshes below 256 triangles,
-  oversized meshes and WebAssembly bypass it. Set `NB_CPU_BVH_CACHE=0` to
-  compare with unconditional construction. `NB_DEBUG=1` logs a hit.
+  geometry trigger a rebuild. Up to 32 MiB of retained data covers the
+  positions, permutation, binary nodes and, when space permits, the wide
+  traversal tree and dielectric contact tables. The size check uses the
+  actual number of nodes. The binary layout and wide tree share a single
+  array of triangle vertices and edges, stored in traversal order. Cache
+  validation uses the stored permutation to compare fresh input against
+  that array. Contact tables take priority when only one of the two fits.
+  Their key also checks each face's geometric
+  normal, object index and solid dielectric classification. Color or lighting
+  edits can reuse the tables. Switching a solid to a thin sheet refreshes
+  contact data. Meshes below 256 triangles, oversized meshes and WebAssembly
+  bypass reuse. Set `NB_CPU_BVH_CACHE=0` to compare with unconditional
+  construction. `NB_DEBUG=1` logs each type of cache hit separately.
 - A scene without solid transmitting materials only needs zero contact
-  flags. Dense glass scenes query a spatial index for coincident and nearby
-  triangles. Candidates return to the original sweep order before any
-  partner list is consumed. Preparing the tables before tracing lets
-  their parallel work use the full worker pool.
+  flags. For glass scenes the CPU queries the existing binary BVH and
+  allocates partner lists only if it finds exact contacts. CUDA and Metal
+  can build an independent spatial index. CPU and CUDA need only a flag for
+  nearby faces. Both check it in the same pass as exact matches. Exact
+  partner lists retain the original sweep order on every backend, including
+  ties. Metal also keeps ordered near-face lists for
+  barycentric culling. Preparing the tables before tracing lets their parallel
+  work use the full worker pool.
+- File-backed PNG and JPEG maps share a pixel snapshot per path while
+  preparing a scene. A new scene reads each file again and checks its bytes
+  before reusing decoded pixels, even when an older preview is still alive.
+  The process keeps up to 64 paths and 96 MiB of encoded files, paths and
+  decoded buffers combined. Larger entries bypass retention. Set
+  `NB_TEXTURE_CACHE=0` to turn off reuse between scenes. Explicitly
+  registered in-memory images still take precedence over files.
+  Occlusion, roughness and metallic slots sharing one image and sampler
+  use one filtered result per hit. The red, green and blue channels retain
+  their original meanings. Different UVs, transforms, color spaces or
+  wrap and filtering modes keep independent samples.
+- Procedural bump mapping evaluates the center and both tangent offsets
+  together. At each octave, points in the same noise cell share corner
+  hashes. Their gradients and interpolation weights remain independent.
 - The GGX tables are deterministic. A process first checks its versioned
   cache in `NB_CACHE_DIR` (or the platform default), including byte length,
   CRC and finite values. Invalid or unavailable entries are rebuilt.
@@ -121,6 +164,8 @@ export NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu NEOBLENDER_DAEMON=0
 cargo test --locked --release --workspace --exclude neoblender-bridge -- --test-threads=1
 NB_PHYSICS_REFERENCE=1 cargo test --locked --release -p neoblender-render \
   --lib pathtracer::physics_reference_tests -- --ignored --test-threads=1
+NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 cargo test --locked --release -p neoblender-render \
+  --lib pathtracer::cycles_directional_bsdf -- --ignored --test-threads=1
 ```
 
 Device-dependent tests may return early in this mode. A passing run

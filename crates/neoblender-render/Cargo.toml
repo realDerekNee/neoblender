@@ -8,6 +8,7 @@ neoblender-ir = { path = "../neoblender-ir" }
 rayon.workspace = true
 flate2.workspace = true
 adler2 = "2"
+arrayvec = "0.7"
 crc32fast = "1.5"
 serde_json.workspace = true
 png = "0.17"

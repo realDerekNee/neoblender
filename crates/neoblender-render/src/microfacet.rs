@@ -368,27 +368,32 @@ pub(crate) fn lerp_idx(x: f32) -> (usize, usize, f32) {
     (i0, i1, x - i0 as f32)
 }
 
+// Both the builder and disk reader validate the fixed table shapes. Expose those
+// lengths to the optimizer once per lookup, before interpolating up to eight taps.
 impl Tables {
     /// Single-scatter albedo E(alpha, mu) and its average E_avg(alpha).
-    #[inline]
+    #[inline(always)]
     pub fn e(&self, alpha: f32, mu: f32) -> (f32, f32) {
         let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
         let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
-        let g = |r: usize, y: usize| self.e[r * RES + y];
+        let e = self.e.first_chunk::<{ RES * RES }>().unwrap();
+        let avg = self.e_avg.first_chunk::<RES>().unwrap();
+        let g = |r: usize, y: usize| e[r * RES + y];
         let a = g(r0, y0) * (1.0 - ty) + g(r0, y1) * ty;
         let b = g(r1, y0) * (1.0 - ty) + g(r1, y1) * ty;
         let e = a * (1.0 - tr) + b * tr;
-        let ea = self.e_avg[r0] * (1.0 - tr) + self.e_avg[r1] * tr;
+        let ea = avg[r0] * (1.0 - tr) + avg[r1] * tr;
         (e, ea)
     }
 
     /// Cycles `ggx_gen_schlick_ior_s`: reflectance = mix(F0, 1, s).
-    #[inline]
+    #[inline(always)]
     pub fn s_ior(&self, alpha: f32, mu: f32, ior: f32) -> f32 {
         let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
         let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
         let (z0, z1, tz) = lerp_idx(((ior - 1.0) / (ior + 1.0)).abs().sqrt());
-        let g = |r: usize, y: usize, z: usize| self.s_ior[(r * RES + y) * RES + z];
+        let s = self.s_ior.first_chunk::<{ RES * RES * RES }>().unwrap();
+        let g = |r: usize, y: usize, z: usize| s[(r * RES + y) * RES + z];
         let mut acc = 0.0;
         for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
             for (y, wy) in [(y0, 1.0 - ty), (y1, ty)] {
@@ -414,7 +419,10 @@ impl Tables {
     }
 }
 
+#[inline]
 pub(crate) fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl_avg: &[f32]) -> (f32, f32) {
+    let tbl = tbl.first_chunk::<{ RES * RES * RES }>().unwrap();
+    let tbl_avg = tbl_avg.first_chunk::<{ RES * RES }>().unwrap();
     let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
     let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
     let (z0, z1, tz) = lerp_idx(((eta - 1.0) / (eta + 1.0)).abs().sqrt());
@@ -625,6 +633,58 @@ mod tests {
         let wi = [0.3f32, -0.2, 0.93];
         let (s1, s2) = (sample_vndf_aniso(wi, a, a, 0.3, 0.7), sample_vndf(wi, a, 0.3, 0.7));
         assert!(s1.iter().zip(s2).all(|(x, y)| (x - y).abs() < 1e-5));
+    }
+
+    #[test]
+    fn table_lookup_matches_flat_storage_at_knots_and_between_cells() {
+        let t = tables();
+        let axis = |x| {
+            let (a, b, f) = lerp_idx(x);
+            [(a, 1.0 - f), (b, f)]
+        };
+        for alpha in [0.0_f32, 0.03, 0.45, 1., 1.2] {
+            for mu in [0.0_f32, 0.17, 0.8, 1.] {
+                let r = axis(alpha.sqrt());
+                let y = axis(mu.sqrt());
+                let mut energy = 0.;
+                let mut mean = 0.;
+                for (i, wi) in r {
+                    mean += t.e_avg[i] * wi;
+                    energy += (t.e[i * RES + y[0].0] * y[0].1 + t.e[i * RES + y[1].0] * y[1].1) * wi;
+                }
+                assert_eq!(t.e(alpha, mu), (energy, mean));
+                for eta in [0.0_f32, 0.67, 1., 1.49, 2.3] {
+                    let z = axis(((eta - 1.) / (eta + 1.)).abs().sqrt());
+                    let interpolate = |data: &[f32]| {
+                        let mut sum = 0.;
+                        for (i, wi) in r {
+                            for (j, wj) in y {
+                                for (k, wk) in z {
+                                    sum += data[i * RES * RES + j * RES + k] * wi * wj * wk;
+                                }
+                            }
+                        }
+                        sum
+                    };
+                    assert_eq!(t.s_ior(alpha, mu, eta), interpolate(&t.s_ior));
+                    let (table, avg) = if eta >= 1. {
+                        (&t.glass_e, &t.glass_e_avg)
+                    } else {
+                        (&t.glass_e_inv, &t.glass_e_inv_avg)
+                    };
+                    let mut expected = 0.;
+                    for (i, wi) in r {
+                        for (k, wk) in z {
+                            expected += avg[i * RES + k] * wi * wk;
+                        }
+                    }
+                    assert_eq!(
+                        sample_glass_table(alpha, mu, eta, table, avg),
+                        (interpolate(table), expected)
+                    );
+                }
+            }
+        }
     }
 
     #[test]

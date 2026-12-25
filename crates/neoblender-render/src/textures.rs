@@ -4,8 +4,8 @@
 use crate::bvh::PackedTri;
 use neoblender_ir::{ImageMap, Material, MaterialMaps};
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 #[derive(Debug)]
@@ -14,8 +14,51 @@ pub(crate) struct Image {
     pub(crate) height: u32,
     pub(crate) rgba: Vec<u8>,
 }
-type ImageCache = Mutex<HashMap<String, Weak<Image>>>;
-static IMAGES: OnceLock<ImageCache> = OnceLock::new();
+
+// A render owns immutable pixels. A different render may reference the same
+// path after an in-place edit, even with unchanged size and timestamp. Retain
+// the encoded bytes for an exact check and charge both buffers to the budget.
+const IMAGE_CACHE_BYTES: usize = 96 << 20;
+const IMAGE_CACHE_ENTRIES: usize = 64;
+
+struct FileImage {
+    path: String,
+    source: Vec<u8>,
+    image: Arc<Image>,
+}
+
+impl FileImage {
+    fn size(&self) -> usize {
+        self.path.capacity() + self.source.capacity() + self.image.rgba.capacity()
+    }
+}
+
+#[derive(Default)]
+struct FileCache(VecDeque<Arc<FileImage>>);
+
+impl FileCache {
+    fn recent(&mut self, path: &str) -> Option<Arc<FileImage>> {
+        let i = self.0.iter().position(|e| e.path == path)?;
+        let entry = self.0.remove(i)?;
+        self.0.push_back(entry.clone());
+        Some(entry)
+    }
+
+    fn insert(&mut self, entry: FileImage, budget: usize) {
+        self.0.retain(|e| e.path != entry.path);
+        if entry.size() > budget {
+            return;
+        }
+        let mut size = self.0.iter().map(|e| e.size()).sum::<usize>() + entry.size();
+        while self.0.len() >= IMAGE_CACHE_ENTRIES || size > budget {
+            size -= self.0.pop_front().unwrap().size();
+        }
+        self.0.push_back(Arc::new(entry));
+    }
+}
+
+static IMAGES: Mutex<FileCache> = Mutex::new(FileCache(VecDeque::new()));
+
 /// Images handed over in memory (decoded RGBA8, rows top to bottom), looked up by the `ImageMap::path`
 /// they were registered under before any file is read. Browsers (WebAssembly) have no file system: a
 /// viewer decodes its textures itself and registers them here, e.g. as `mem:<key>`.
@@ -59,17 +102,84 @@ fn load_image(path: &str) -> Result<Arc<Image>, String> {
     {
         return Ok(image);
     }
-    let mut cache = IMAGES
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .map_err(|_| "texture cache lock")?;
-    if let Some(image) = cache.get(path).and_then(Weak::upgrade) {
-        return Ok(image);
+    let enabled = neoblender_ir::envvar::var("TEXTURE_CACHE").as_deref() != Ok("0");
+    load_file(path, enabled.then_some(&IMAGES))
+}
+
+fn load_file(path: &str, cache: Option<&Mutex<FileCache>>) -> Result<Arc<Image>, String> {
+    // Never serialize file I/O, byte comparison or decoding behind the global lock.
+    let source = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let cached = cache.and_then(|c| c.lock().ok()?.recent(path));
+    if let Some(hit) = cached {
+        if hit.source == source {
+            return Ok(hit.image.clone());
+        }
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let img = Arc::new(decode_image(&bytes).map_err(|e| format!("{path}: {e}"))?);
-    cache.insert(path.to_owned(), Arc::downgrade(&img));
-    Ok(img)
+    let image = Arc::new(decode_image(&source).map_err(|e| format!("{path}: {e}"))?);
+    if let Some(mut cache) = cache.and_then(|c| c.lock().ok()) {
+        cache.insert(
+            FileImage {
+                path: path.to_owned(),
+                source,
+                image: image.clone(),
+            },
+            IMAGE_CACHE_BYTES,
+        );
+    }
+    Ok(image)
+}
+
+/// Share one snapshot per path while preparing a scene, including missing
+/// maps. Several materials and the camera can use different samplers on it.
+#[derive(Default)]
+pub(crate) struct TextureLoader {
+    images: HashMap<String, Option<Arc<Image>>>,
+}
+
+impl TextureLoader {
+    pub(crate) fn load(&mut self, spec: &ImageMap) -> Option<LoadedMap> {
+        let image = self.images.entry(spec.path.clone()).or_insert_with(|| {
+            load_image(&spec.path)
+                .map_err(|e| eprintln!("neoblender texture: {e}"))
+                .ok()
+        });
+        Some(LoadedMap {
+            spec: spec.clone(),
+            image: image.clone()?,
+        })
+    }
+
+    pub(crate) fn maps(&mut self, s: &MaterialMaps) -> LoadedMaps {
+        let mut l = |o: &Option<ImageMap>| o.as_ref().and_then(|spec| self.load(spec));
+        let rough = l(&s.roughness);
+        let metallic = l(&s.metallic);
+        // glTF occlusion only scales indirect light, which the path tracer computes itself.
+        let ao = if s.ao_indirect_only { None } else { l(&s.ao) };
+        // Channel selection happens after interpolation. A single ORM texture
+        // can supply all three factors even if its channel metadata differs.
+        let packed = |other: &Option<LoadedMap>| {
+            rough
+                .as_ref()
+                .zip(other.as_ref())
+                .is_some_and(|(r, m)| r.same_sampler(m))
+        };
+        LoadedMaps {
+            metal_from_rough: packed(&metallic),
+            ao_from_rough: packed(&ao),
+            base: l(&s.base_color),
+            rough,
+            metallic,
+            emission: l(&s.emissive),
+            alpha: l(&s.alpha),
+            normal: l(&s.normal),
+            ao,
+            scale: s.normal_scale,
+            ao_strength: s.ao_strength,
+            alpha_test: s.alpha_test,
+            transparent: s.transparent,
+            unlit: s.unlit,
+        }
+    }
 }
 
 /// Largest decoded texture accepted (16384 x 16384 RGBA8 = 1 GiB): imported assets are untrusted input.
@@ -110,10 +220,18 @@ fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     let mut bytes = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut bytes).map_err(|e| e.to_string())?;
     let n = info.width as usize * info.height as usize;
-    let mut rgba = Vec::with_capacity(n * 4);
+    // In the common RGBA case the decoder has already filled the final buffer.
+    let mut rgba = Vec::with_capacity(if info.color_type == png::ColorType::Rgba {
+        0
+    } else {
+        n * 4
+    });
     let data = &bytes[..info.buffer_size()];
     match info.color_type {
-        png::ColorType::Rgba => rgba.extend_from_slice(data),
+        png::ColorType::Rgba => {
+            bytes.truncate(info.buffer_size());
+            rgba = bytes;
+        }
         png::ColorType::Rgb => {
             for p in data.chunks_exact(3) {
                 rgba.extend_from_slice(&[p[0], p[1], p[2], 255])
@@ -188,12 +306,14 @@ fn decode_jpeg(bytes: &[u8]) -> Result<Image, String> {
         rgba,
     })
 }
-fn linear(v: u8, srgb: bool) -> f32 {
+#[inline]
+fn linear_table(srgb: bool) -> &'static [f32; 256] {
+    static RAW: OnceLock<[f32; 256]> = OnceLock::new();
+    static SRGB: OnceLock<[f32; 256]> = OnceLock::new();
     if !srgb {
-        return v as f32 / 255.0;
+        return RAW.get_or_init(|| std::array::from_fn(|i| i as f32 / 255.));
     }
-    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
-    LUT.get_or_init(|| {
+    SRGB.get_or_init(|| {
         std::array::from_fn(|i| {
             let x = i as f32 / 255.;
             if x <= 0.04045 {
@@ -202,7 +322,7 @@ fn linear(v: u8, srgb: bool) -> f32 {
                 ((x + 0.055) / 1.055).powf(2.4)
             }
         })
-    })[v as usize]
+    })
 }
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedMap {
@@ -219,31 +339,36 @@ impl LoadedMap {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn normal_moment(&self) -> [f32; 3] {
         let mut sum = [0f64; 3];
+        let table = linear_table(self.spec.srgb);
         for p in self.image.rgba.chunks_exact(4) {
             for i in 0..3 {
-                sum[i] += 2. * linear(p[i], self.spec.srgb) as f64 - 1.;
+                sum[i] += 2. * table[p[i] as usize] as f64 - 1.;
             }
         }
         sum.map(|v| (v / (self.image.rgba.len() / 4).max(1) as f64) as f32)
     }
 
-    pub(crate) fn load(spec: &ImageMap) -> Option<Self> {
-        match load_image(&spec.path) {
-            Ok(image) => Some(Self {
-                spec: spec.clone(),
-                image,
-            }),
-            Err(e) => {
-                eprintln!("neoblender texture: {e}");
-                None
-            }
-        }
+    fn same_sampler(&self, other: &Self) -> bool {
+        let (a, b) = (&self.spec, &other.spec);
+        Arc::ptr_eq(&self.image, &other.image)
+            && a.transform == b.transform
+            && a.uv_set == b.uv_set
+            && a.srgb == b.srgb
+            && a.wrap_s == b.wrap_s
+            && a.wrap_t == b.wrap_t
+            && a.nearest == b.nearest
+            && a.flip_y == b.flip_y
     }
+
     fn transform(&self, uv: [f32; 2]) -> [f32; 2] {
         let m = self.spec.transform;
         [m[0] * uv[0] + m[3] * uv[1] + m[6], m[1] * uv[0] + m[4] * uv[1] + m[7]]
     }
+    #[inline]
     fn index(i: i64, n: u32, wrap: u32) -> usize {
+        if (i as u64) < n as u64 {
+            return i as usize;
+        }
         let n = n as i64;
         match wrap {
             1000 => i.rem_euclid(n) as usize,
@@ -258,39 +383,45 @@ impl LoadedMap {
             _ => i.clamp(0, n - 1) as usize,
         }
     }
-    fn texel(&self, x: i64, y: i64) -> [f32; 4] {
-        let i = (Self::index(y, self.image.height, self.spec.wrap_t) * self.image.width as usize
-            + Self::index(x, self.image.width, self.spec.wrap_s))
-            * 4;
+    #[inline]
+    fn texel(&self, x: usize, y: usize, table: &[f32; 256]) -> [f32; 4] {
+        let i = (y * self.image.width as usize + x) * 4;
         let p = &self.image.rgba[i..i + 4];
         [
-            linear(p[0], self.spec.srgb),
-            linear(p[1], self.spec.srgb),
-            linear(p[2], self.spec.srgb),
+            table[p[0] as usize],
+            table[p[1] as usize],
+            table[p[2] as usize],
             p[3] as f32 / 255.,
         ]
     }
+
     pub(crate) fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
         let [u, mut v] = self.transform(uv);
         if self.spec.flip_y {
             v = 1. - v;
         }
-        if !u.is_finite() || !v.is_finite() {
-            return [1.; 4];
-        }
         let x = u * self.image.width as f32 - 0.5;
         let y = v * self.image.height as f32 - 0.5;
+        if !x.is_finite() || !y.is_finite() {
+            return [1.; 4];
+        }
+        let table = linear_table(self.spec.srgb);
+        let col = |i| Self::index(i, self.image.width, self.spec.wrap_s);
+        let row = |i| Self::index(i, self.image.height, self.spec.wrap_t);
         if self.spec.nearest {
-            return self.texel((x + 0.5).floor() as i64, (y + 0.5).floor() as i64);
+            return self.texel(col((x + 0.5).floor() as i64), row((y + 0.5).floor() as i64), table);
         }
         let x0 = x.floor();
         let y0 = y.floor();
         let fx = x - x0;
         let fy = y - y0;
-        let a = self.texel(x0 as i64, y0 as i64);
-        let b = self.texel(x0 as i64 + 1, y0 as i64);
-        let c = self.texel(x0 as i64, y0 as i64 + 1);
-        let d = self.texel(x0 as i64 + 1, y0 as i64 + 1);
+        let (x0, y0) = (x0 as i64, y0 as i64);
+        let (left, right) = (col(x0), col(x0.saturating_add(1)));
+        let (top, bottom) = (row(y0), row(y0.saturating_add(1)));
+        let a = self.texel(left, top, table);
+        let b = self.texel(right, top, table);
+        let c = self.texel(left, bottom, table);
+        let d = self.texel(right, bottom, table);
         std::array::from_fn(|i| (a[i] * (1. - fx) + b[i] * fx) * (1. - fy) + (c[i] * (1. - fx) + d[i] * fx) * fy)
     }
 }
@@ -303,6 +434,8 @@ pub(crate) struct LoadedMaps {
     pub(crate) alpha: Option<LoadedMap>,
     pub(crate) normal: Option<LoadedMap>,
     pub(crate) ao: Option<LoadedMap>,
+    metal_from_rough: bool,
+    ao_from_rough: bool,
     pub(crate) scale: [f32; 2],
     pub(crate) ao_strength: f32,
     pub(crate) alpha_test: f32,
@@ -351,24 +484,6 @@ fn uv(t: &PackedTri, u: f32, v: f32, set: u32) -> [f32; 2] {
     std::array::from_fn(|i| w * a[i] + u * b[i] + v * c[i])
 }
 impl LoadedMaps {
-    pub(crate) fn load(s: &MaterialMaps) -> Self {
-        let l = |o: &Option<ImageMap>| o.as_ref().and_then(LoadedMap::load);
-        Self {
-            base: l(&s.base_color),
-            rough: l(&s.roughness),
-            metallic: l(&s.metallic),
-            emission: l(&s.emissive),
-            alpha: l(&s.alpha),
-            normal: l(&s.normal),
-            // glTF occlusion only scales indirect light, which the path tracer computes itself.
-            ao: if s.ao_indirect_only { None } else { l(&s.ao) },
-            scale: s.normal_scale,
-            ao_strength: s.ao_strength,
-            alpha_test: s.alpha_test,
-            transparent: s.transparent,
-            unlit: s.unlit,
-        }
-    }
     pub(crate) fn has_alpha(&self) -> bool {
         self.transparent || self.alpha_test > 0.
     }
@@ -390,10 +505,21 @@ impl LoadedMaps {
         let e = sample(&self.emission, t, u, v);
         // AO is a raster approximation to indirect occlusion, not a second
         // physical occluder. Preserve it as an albedo modulation for now.
-        let ao = 1. + (sample(&self.ao, t, u, v)[0] - 1.) * self.ao_strength.clamp(0., 1.);
+        let rough = sample(&self.rough, t, u, v);
+        let metal = if self.metal_from_rough {
+            rough
+        } else {
+            sample(&self.metallic, t, u, v)
+        };
+        let occlusion = if self.ao_from_rough {
+            rough
+        } else {
+            sample(&self.ao, t, u, v)
+        };
+        let ao = 1. + (occlusion[0] - 1.) * self.ao_strength.clamp(0., 1.);
         surf.base = std::array::from_fn(|i| surf.base[i] * b[i] * ao);
-        surf.rough *= sample(&self.rough, t, u, v)[1];
-        surf.metallic *= sample(&self.metallic, t, u, v)[2];
+        surf.rough *= rough[1];
+        surf.metallic *= metal[2];
         surf.emission = std::array::from_fn(|i| surf.emission[i] * if self.unlit { b[i] } else { e[i] });
         if let Some(map) = &self.normal {
             let n = surf.normal;
@@ -497,6 +623,97 @@ mod tests {
     }
 
     #[test]
+    fn file_edits_are_visible_while_an_old_preview_is_alive() {
+        // Simulate an asset tool replacing pixels in place and preserving the timestamp.
+        let mut a = fixture("solid_8x8.jpg");
+        let mut b = fixture("gray_8x8.jpg");
+        let size = a.len().max(b.len());
+        a.resize(size, 0);
+        b.resize(size, 0);
+        let path = std::env::temp_dir().join(format!("nb_tex_edit_{}.jpg", std::process::id()));
+        let key = path.to_str().unwrap();
+        std::fs::write(&path, &a).unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        let old = load_image(key).unwrap();
+        std::fs::write(&path, &b).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        let edited = load_image(key).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(&old.rgba[..4], &decode_image(&a).unwrap().rgba[..4]);
+        assert_eq!(&edited.rgba[..4], &decode_image(&b).unwrap().rgba[..4]);
+        assert!(!Arc::ptr_eq(&old, &edited));
+        assert!(load_image(key).is_err());
+    }
+
+    #[test]
+    fn unchanged_files_reuse_decoded_pixels_between_renders() {
+        let path = std::env::temp_dir().join(format!("nb_tex_reuse_{}.jpg", std::process::id()));
+        let key = path.to_str().unwrap();
+        std::fs::write(&path, fixture("solid_8x8.jpg")).unwrap();
+        let cache = Mutex::new(FileCache::default());
+        let previous = Arc::downgrade(&load_file(key, Some(&cache)).unwrap());
+        let next = load_file(key, Some(&cache)).unwrap();
+        let uncached = load_file(key, None).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!Arc::ptr_eq(&next, &uncached));
+        assert_eq!(next.rgba, uncached.rgba);
+        assert!(std::sync::Weak::ptr_eq(&previous, &Arc::downgrade(&next)));
+    }
+
+    #[test]
+    fn image_cache_accounts_for_both_buffers_and_evicts_the_least_recent() {
+        let entry = |key: &str| FileImage {
+            path: key.to_owned(),
+            source: vec![0; 16],
+            image: map(false, false, false).image,
+        };
+        let mut cache = FileCache::default();
+        let budget = entry("a").size() * 2;
+        cache.insert(entry("a"), budget);
+        cache.insert(entry("b"), budget);
+        let held = cache.recent("a").unwrap();
+        cache.insert(entry("c"), budget);
+        assert!(cache.recent("b").is_none());
+        assert!(cache.recent("a").is_some());
+        cache.insert(
+            FileImage {
+                source: vec![0; budget],
+                ..entry("a")
+            },
+            budget,
+        );
+        assert!(cache.recent("a").is_none());
+        assert!(cache.recent("c").is_some());
+        assert_eq!(held.image.rgba.len(), 16);
+        for i in 0..IMAGE_CACHE_ENTRIES + 3 {
+            cache.insert(entry(&i.to_string()), IMAGE_CACHE_BYTES);
+        }
+        assert_eq!(cache.0.len(), IMAGE_CACHE_ENTRIES);
+        assert!(cache.recent("0").is_none());
+    }
+
+    #[test]
+    fn a_scene_shares_a_snapshot_even_across_different_samplers() {
+        let path = std::env::temp_dir().join(format!("nb_tex_snapshot_{}.jpg", std::process::id()));
+        std::fs::write(&path, fixture("solid_8x8.jpg")).unwrap();
+        let mut spec = map(false, false, false).spec;
+        spec.path = path.to_str().unwrap().into();
+        let mut scene = TextureLoader::default();
+        let a = scene.load(&spec).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        spec.srgb = true;
+        let b = scene.load(&spec).unwrap();
+        assert!(Arc::ptr_eq(&a.image, &b.image));
+        assert_ne!(a.sample([0.; 2]), b.sample([0.; 2]));
+        assert!(TextureLoader::default().load(&spec).is_none());
+    }
+
+    #[test]
     fn gltf_occlusion_is_kept_but_not_applied() {
         let dir = std::env::temp_dir().join(format!("nb_ao_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -508,9 +725,95 @@ mod tests {
             ao: Some(spec),
             ..MaterialMaps::default()
         };
-        assert!(LoadedMaps::load(&maps).ao.is_some());
+        assert!(TextureLoader::default().maps(&maps).ao.is_some());
         maps.ao_indirect_only = true;
-        assert!(LoadedMaps::load(&maps).ao.is_none());
+        assert!(TextureLoader::default().maps(&maps).ao.is_none());
+    }
+
+    #[test]
+    fn packed_maps_require_identical_pixels_and_sampling_parameters() {
+        let a = map(false, false, false);
+        let mut loader = TextureLoader::default();
+        loader.images.insert(a.spec.path.clone(), Some(a.image.clone()));
+        loader
+            .images
+            .insert("different".into(), Some(map(false, false, false).image));
+        let maps = |metallic| MaterialMaps {
+            roughness: Some(ImageMap {
+                channel: 1,
+                ..a.spec.clone()
+            }),
+            metallic: Some(metallic),
+            ao: Some(a.spec.clone()),
+            ..MaterialMaps::default()
+        };
+        let mut b = a.spec.clone();
+        b.channel = 2;
+        let packed = loader.maps(&maps(b.clone()));
+        assert!(packed.metal_from_rough && packed.ao_from_rough);
+        for i in 0..8 {
+            let mut distinct = b.clone();
+            match i {
+                0 => distinct.path = "different".into(),
+                1 => distinct.transform[6] = 0.25,
+                2 => distinct.wrap_s = 1001,
+                3 => distinct.wrap_t = 1000,
+                4 => distinct.nearest = true,
+                5 => distinct.flip_y = true,
+                6 => distinct.uv_set = 1,
+                _ => distinct.srgb = true,
+            }
+            let m = loader.maps(&maps(distinct));
+            assert!(!m.metal_from_rough && m.ao_from_rough);
+        }
+        let mut indirect = maps(b);
+        indirect.ao_indirect_only = true;
+        let m = loader.maps(&indirect);
+        assert!(m.metal_from_rough && !m.ao_from_rough);
+        assert!(m.ao.is_none());
+    }
+
+    #[test]
+    fn sampler_matches_four_independent_taps_including_seams() {
+        let index = |x: i64, mode| match mode {
+            1000 => x.rem_euclid(2) as usize,
+            1002 => [0, 1, 1, 0][x.rem_euclid(4) as usize],
+            _ => x.clamp(0, 1) as usize,
+        };
+        for wrap in [1000, 1001, 1002] {
+            for srgb in [false, true] {
+                let mut m = map(srgb, true, false);
+                m.spec.wrap_s = wrap;
+                m.spec.wrap_t = wrap;
+                let tap = |x, y| {
+                    let offset = 4 * (index(y, wrap) * 2 + index(x, wrap));
+                    let table = linear_table(srgb);
+                    let p = &m.image.rgba[offset..];
+                    [
+                        table[p[0] as usize],
+                        table[p[1] as usize],
+                        table[p[2] as usize],
+                        p[3] as f32 / 255.,
+                    ]
+                };
+                for i in -26..=26 {
+                    for j in -18..=18 {
+                        let (u, v) = (i as f32 / 12., j as f32 / 8.);
+                        let (x, y) = (u * 2. - 0.5, (1. - v) * 2. - 0.5);
+                        let (fx, fy) = (x - x.floor(), y - y.floor());
+                        let (x, y) = (x.floor() as i64, y.floor() as i64);
+                        let (a, b, c, d) = (tap(x, y), tap(x + 1, y), tap(x, y + 1), tap(x + 1, y + 1));
+                        let expected = std::array::from_fn(|k| {
+                            (a[k] * (1. - fx) + b[k] * fx) * (1. - fy) + (c[k] * (1. - fx) + d[k] * fx) * fy
+                        });
+                        assert_eq!(m.sample([u, v]), expected);
+                    }
+                }
+                for x in [f32::MAX, f32::MIN, f32::NAN, f32::INFINITY, 1e30, -1e30] {
+                    assert!(m.sample([x, x]).iter().all(|v| v.is_finite()));
+                }
+            }
+        }
     }
 
     #[test]

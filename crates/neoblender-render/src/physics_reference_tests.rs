@@ -37,6 +37,40 @@ fn direction(mu: f32, phi: f32) -> [f32; 3] {
 }
 
 #[test]
+fn only_glass_transmits_in_a_layered_material() {
+    let mat = Material {
+        metallic: 0.25,
+        clearcoat: 0.6,
+        clearcoat_roughness: 0.3,
+        transmission: 0.45,
+        roughness: 0.4,
+        ior: 1.5,
+        ..Material::default()
+    };
+    let wi = [0., 0., 1.];
+    let wo = neg(wi);
+    let c = closure(&mat, wi);
+    assert_eq!(c.lobes.len(), MAX_LOBES);
+    let glass = c.lobes.iter().find(|l| l.kind == LobeKind::Glass).unwrap();
+    let (f, p) = compensated_lobe(&c, glass, wi, wo, true);
+    assert!(p > 0. && maxc(f) > 0.);
+    assert_eq!(eval_closure(&c, wi, wo), (f, glass.sw * p / c.sw_sum));
+    assert_eq!(
+        eval_closure_masked(&c, wi, wo, neoblender_ir::RayVisibility::TRANSMISSION),
+        ([0.; 3], 0.)
+    );
+    // A smooth normal may face away from an otherwise valid reflection.
+    for l in &c.lobes {
+        let tilted = Lobe {
+            n: normalize([1., 0., 0.1]),
+            ..*l
+        };
+        let away = normalize([-1., 0., 0.1]);
+        assert_eq!(compensated_lobe(&c, &tilted, wi, away, false), ([0.; 3], 0.));
+    }
+}
+
+#[test]
 fn glossy_filter_keeps_intrinsic_layer_energy() {
     let mat = Material {
         metallic: 0.35,
@@ -51,7 +85,7 @@ fn glossy_filter_keeps_intrinsic_layer_energy() {
     let wo = direction(0.3, 1.);
     let sharp = closure(&mat, wi);
     let blurred = closure_with_blur(&mat, wi, 0.45);
-    assert_eq!((sharp.n, blurred.n), (5, 5));
+    assert_eq!((sharp.lobes.len(), blurred.lobes.len()), (5, 5));
     for (a, b) in sharp.lobes.iter().zip(&blurred.lobes) {
         if a.kind != LobeKind::Diffuse {
             assert!(b.alpha > a.alpha);
@@ -126,7 +160,7 @@ fn physics_coat_preserves_substrate_interface() {
             ..Default::default()
         };
         let c = closure(&m, wi);
-        let lobes = &c.lobes[..c.n];
+        let lobes = c.lobes.as_slice();
         let coat = lobes.iter().find(|l| l.kind == LobeKind::Coat).unwrap();
         let spec = lobes.iter().find(|l| l.kind == LobeKind::Spec).unwrap();
         let diffuse = lobes.iter().find(|l| l.kind == LobeKind::Diffuse).unwrap();
@@ -385,7 +419,7 @@ fn physics_delta_coat_removes_only_its_reflected_mass() {
         let c = closure(&m, wi);
         let coat = fresnel_dielectric(mu, COAT_IOR).0;
         let spec = fresnel_dielectric(mu, m.ior).0;
-        assert_eq!(c.n, 3);
+        assert_eq!(c.lobes.len(), 3);
         assert!((c.lobes[0].sw - coat).abs() < 2e-6);
         assert!((c.lobes[1].sw - (1. - coat) * spec).abs() < 2e-6);
         assert!((c.lobes[2].weight[0] - (1. - coat) * (1. - spec)).abs() < 2e-6);

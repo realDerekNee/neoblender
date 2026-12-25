@@ -24,12 +24,12 @@ use crate::microfacet::{
     ggx_lambda, ggx_lambda_aniso, glass_energy_multiplier, sample_vndf, sample_vndf_aniso, tables,
 };
 use crate::sampler::Sampler;
-use crate::textures::{LoadedMaps, Surface};
+use crate::textures::{LoadedMaps, Surface, TextureLoader};
 use crate::tonemap::{display_rgba8, ViewTransform};
 use neoblender_ir::{EvaluatedFrame, LightKind, Material, ProceduralTex, Scene, Vec3};
 use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) mod transport;
 use transport::Transport;
@@ -1060,9 +1060,13 @@ fn build_light_table(
     let mut mesh = Vec::new();
     let mut tri_to_mesh = vec![u32::MAX; tris.len()];
     let mut emitter_maps = std::collections::HashMap::new();
-    for (i, tri) in tris.iter().enumerate() {
+    // Most scenes only have analytic lights. Keep one sentinel per
+    // triangle for device uploads, without streaming through a large mesh.
+    let skip_mesh = raster_emission || (mats.len() < tris.len() && mats.iter().all(|m| is_zero(m.emission)));
+    let candidates = if skip_mesh { &[][..] } else { tris };
+    for (i, tri) in candidates.iter().enumerate() {
         let m = &mats[tri.mat_idx as usize];
-        if raster_emission || is_zero(m.emission) {
+        if is_zero(m.emission) {
             continue;
         }
         if let Some(maps) = m.maps.as_ref().filter(|m| m.spatial_emission()) {
@@ -1778,6 +1782,17 @@ pub(crate) struct MatInfo {
 }
 
 impl MatInfo {
+    fn load(m: Material, textures: &mut TextureLoader) -> Self {
+        Self {
+            emission: scale(m.emission, m.emission_strength.max(0.0)),
+            transparency: (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+            bump: material_bump(&m),
+            has_proc: !matches!(m.procedural, ProceduralTex::None),
+            maps: m.maps.as_ref().map(|s| textures.maps(s)),
+            m,
+        }
+    }
+
     fn alpha_pass(&self, tri: &PackedTri, uv: Option<[f32; 2]>) -> f32 {
         match &self.maps {
             Some(m) if m.has_alpha() => uv.map_or(1.0, |[u, v]| m.transparency(&self.m, tri, u, v)),
@@ -1836,14 +1851,16 @@ const MAX_LOBES: usize = 5;
 
 struct Closure {
     directional: bool,
+    reciprocal: bool,
     caustics: u32,
-    lobes: [Lobe; MAX_LOBES],
-    n: usize,
+    // Initialize only active lobes. Most surfaces use one or two of the five slots.
+    lobes: arrayvec::ArrayVec<Lobe, MAX_LOBES>,
     sw_sum: f32,
     emission: [f32; 3],
     ng: [f32; 3],
 }
 
+#[cfg(test)]
 const EMPTY_LOBE: Lobe = Lobe {
     kind: LobeKind::Diffuse,
     n: [0.0, 0.0, 1.0],
@@ -1860,9 +1877,8 @@ const EMPTY_LOBE: Lobe = Lobe {
 
 impl Closure {
     fn push(&mut self, l: Lobe) {
-        if self.n < MAX_LOBES && l.sw > 0.0 {
-            self.lobes[self.n] = l;
-            self.n += 1;
+        if l.sw > 0.0 {
+            self.lobes.push(l);
             self.sw_sum += l.sw;
         }
     }
@@ -1908,9 +1924,9 @@ fn build_closure_for_ray(
     let t = tables();
     let mut c = Closure {
         directional,
+        reciprocal,
         caustics,
-        lobes: [EMPTY_LOBE; MAX_LOBES],
-        n: 0,
+        lobes: arrayvec::ArrayVec::new(),
         sw_sum: 0.0,
         emission: [0.0; 3],
         ng,
@@ -1933,6 +1949,10 @@ fn build_closure_for_ray(
         _ => None,
     };
 
+    // The coat and the substrate use the same adjusted shading normal.
+    let sn = ensure_valid_specular_reflection(ng, wi, n);
+    let mu = dot(wi, sn).max(0.0);
+
     // Coat
     let coat_w = if reciprocal {
         m.clearcoat.clamp(0., 1.)
@@ -1940,10 +1960,8 @@ fn build_closure_for_ray(
         m.clearcoat.max(0.)
     };
     if caustics & 1 != 0 && coat_w > WEIGHT_CUTOFF {
-        let cn = ensure_valid_specular_reflection(ng, wi, n);
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
         let ca = cr * cr;
-        let mu = dot(wi, cn).max(0.0);
         let f0 = f0_from_ior(COAT_IOR);
         let albedo = if reciprocal {
             layer_reflection(ca, mu, COAT_IOR)
@@ -1958,7 +1976,7 @@ fn build_closure_for_ray(
         let cw = scale(w, coat_w);
         c.push(Lobe {
             kind: LobeKind::Coat,
-            n: cn,
+            n: sn,
             alpha: blur_alpha(ca),
             intrinsic: ca,
             eta: COAT_IOR,
@@ -1983,8 +2001,6 @@ fn build_closure_for_ray(
         c.emission = mul(emission, w);
     }
 
-    let sn = ensure_valid_specular_reflection(ng, wi, n);
-    let mu = dot(wi, sn).max(0.0);
     let clamped_base = [
         base[0].clamp(0.0, 1.0),
         base[1].clamp(0.0, 1.0),
@@ -2132,7 +2148,7 @@ fn build_closure_for_ray(
         });
     }
     if caustics != 3 {
-        for l in &mut c.lobes[..c.n] {
+        for l in &mut c.lobes {
             let blocked = match l.kind {
                 LobeKind::Metal | LobeKind::Spec | LobeKind::Coat => caustics & 1 == 0,
                 LobeKind::Glass => caustics == 0,
@@ -2321,14 +2337,14 @@ pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if c.directional || !reciprocal_bsdf() {
+    if !c.reciprocal {
         return 1.;
     }
     if kind == LobeKind::Coat {
         return 1.;
     }
     // The packed order starts with coat when present.
-    let lobes = &c.lobes[..c.n];
+    let lobes = c.lobes.as_slice();
     let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
     let mut exit = 1.0_f32;
     if let Some(l) = coat {
@@ -2387,14 +2403,17 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
-    if l.kind == LobeKind::Glass && c.caustics & (if trans { 2 } else { 1 }) == 0 {
+    // Only glass has support below the geometric surface. On the
+    // reflection side the residual cosine lobe vanishes below the shading
+    // normal as well. Reject these directions before fetching any tables.
+    if (trans && l.kind != LobeKind::Glass)
+        || (!trans && dot(l.n, wo) < 0.)
+        || (l.kind == LobeKind::Glass && c.caustics & (if trans { 2 } else { 1 }) == 0)
+    {
         return ([0.; 3], 0.);
     }
     let (mut f, mut pdf) = eval_lobe_for_ray(c.directional, l, wi, wo, trans);
-    if c.directional {
-        return (f, pdf);
-    }
-    if !reciprocal_bsdf() {
+    if !c.reciprocal {
         return (f, pdf);
     }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
@@ -2433,7 +2452,7 @@ fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
-    for l in &c.lobes[..c.n] {
+    for l in &c.lobes {
         let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2456,10 +2475,7 @@ fn eval_closure_masked(c: &Closure, wi: [f32; 3], wo: [f32; 3], hidden: u32) -> 
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
-    for l in c.lobes[..c.n]
-        .iter()
-        .filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0)
-    {
+    for l in c.lobes.iter().filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0) {
         let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2483,9 +2499,9 @@ fn physics_matched_glass_uses_discrete_mass() {
     let wi = [0.6, 0., 0.8];
     let mut c = Closure {
         directional: false,
+        reciprocal: reciprocal_bsdf(),
         caustics: 3,
-        lobes: [EMPTY_LOBE; MAX_LOBES],
-        n: 0,
+        lobes: arrayvec::ArrayVec::new(),
         ng: n,
         sw_sum: 0.,
         emission: [0.; 3],
@@ -2550,9 +2566,9 @@ fn delta_glass_fresnel_mass_tir_and_tint() {
     let n = [0., 0., 1.];
     let mut c = Closure {
         directional: false,
+        reciprocal: reciprocal_bsdf(),
         caustics: 3,
-        lobes: [EMPTY_LOBE; MAX_LOBES],
-        n: 0,
+        lobes: arrayvec::ArrayVec::new(),
         sw_sum: 0.,
         emission: [0.; 3],
         ng: n,
@@ -2674,14 +2690,14 @@ fn sample_closure(
     u: [f32; 4],
     guide: Option<(&LightSet, [f32; 3])>,
 ) -> Option<([f32; 3], [f32; 3], f32, Label)> {
-    if c.n == 0 || c.sw_sum <= 0.0 {
+    if c.lobes.is_empty() || c.sw_sum <= 0.0 {
         return None;
     }
     // pick lobe
     let target = u[0] * c.sw_sum;
     let mut acc = 0.0;
-    let mut li = c.n - 1;
-    for (i, l) in c.lobes[..c.n].iter().enumerate() {
+    let mut li = c.lobes.len() - 1;
+    for (i, l) in c.lobes.iter().enumerate() {
         acc += l.sw;
         if target < acc {
             li = i;
@@ -2746,7 +2762,7 @@ fn sample_closure(
         None => make_frame(l.n),
     };
     let mut u = u;
-    let (loss, _) = if !c.directional && reciprocal_bsdf() {
+    let (loss, _) = if c.reciprocal {
         residual_energy(l, dot(l.n, wi).max(0.))
     } else {
         (0., 0.)
@@ -2815,9 +2831,9 @@ fn sample_closure(
 pub(crate) struct Ctx<'a> {
     pub(crate) tris: Vec<PackedTri>,
     /// Built only when running on CPU (skipped completely on Metal GPU renders).
-    cpu_bvh: OnceLock<Bvh>,
-    bvh4: OnceLock<Bvh4>,
-    contacts: OnceLock<crate::contact_pair::ContactPairs>,
+    cpu_bvh: OnceLock<crate::bvh::CpuBvh>,
+    bvh4: OnceLock<Arc<Bvh4>>,
+    contacts: OnceLock<Arc<crate::contact_pair::ContactPairs>>,
     pub(crate) mats: Vec<MatInfo>,
     pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
     /// Per object: Blender auto texture space (centre, 1 / (2 * half size)) for generated coordinates.
@@ -2888,13 +2904,13 @@ impl Ctx<'_> {
         self.contacts.get_or_init(|| {
             // Contacts must use the BVH's final triangle order. With no
             // solid dielectric, skip both per-triangle partner lists.
-            let _ = self.bvh4();
-            let tris = self.cpu_tris();
+            let bvh = self.cpu_tree();
+            self.bvh4.get_or_init(|| bvh.wide());
             let solid = |mi: &MatInfo| mi.m.transmission > WEIGHT_CUTOFF && mi.m.thickness != Some(0.);
             if self.mats.iter().any(solid) {
-                crate::contact_pair::build(tris, |i| solid(&self.mats[i as usize]))
+                bvh.contacts(|i| solid(&self.mats[i as usize]))
             } else {
-                crate::contact_pair::ContactPairs::none(tris.len())
+                Arc::new(crate::contact_pair::ContactPairs::none(bvh.tree().tris.len()))
             }
         })
     }
@@ -2927,16 +2943,18 @@ impl Ctx<'_> {
     }
 
     #[inline]
+    fn cpu_tree(&self) -> &crate::bvh::CpuBvh {
+        self.cpu_bvh.get_or_init(|| Bvh::build(self.tris.clone()).into())
+    }
+
+    #[inline]
     fn bvh4(&self) -> &Bvh4 {
-        self.bvh4.get_or_init(|| {
-            let b = self.cpu_bvh.get_or_init(|| Bvh::build(self.tris.clone()));
-            Bvh4::from_bvh(b)
-        })
+        self.bvh4.get_or_init(|| self.cpu_tree().wide())
     }
 
     #[inline]
     fn cpu_tris(&self) -> &[PackedTri] {
-        self.cpu_bvh.get().map_or(&self.tris, |b| &b.tris)
+        self.cpu_bvh.get().map_or(&self.tris, |b| &b.tree().tris)
     }
 }
 
@@ -3012,6 +3030,31 @@ fn principled_tangent(ctx: &Ctx, obj_idx: u32, p: [f32; 3], n: [f32; 3]) -> Opti
     Some(cross(n, scale(c, 1.0 / l)))
 }
 
+fn procedural_shading(
+    mi: &MatInfo,
+    inv: &[[f32; 4]; 3],
+    p: [f32; 3],
+    n: &mut [f32; 3],
+    eps: f32,
+    bump_on: bool,
+) -> ([f32; 3], f32) {
+    let co = xform_point(inv, p);
+    let hc = if let (Some((strength, distance)), true) = (mi.bump, bump_on) {
+        let (tt, bb) = make_frame(*n);
+        let x = add(co, xform_dir(inv, scale(tt, eps)));
+        let y = add(co, xform_dir(inv, scale(bb, eps)));
+        let [hc, hx, hy] = crate::cycles_tex::heights(&mi.m.procedural, [co, x, y]);
+        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+        let nb = normalize(sub(*n, scale(grad, distance)));
+        *n = normalize(add(scale(nb, strength), scale(*n, 1.0 - strength)));
+        hc
+    } else {
+        eval_height(&mi.m.procedural, co)
+    };
+    let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
+    (ts.albedo, ts.roughness)
+}
+
 /// Captured bpy noise graph at a hit: returns the Principled roughness and applies the Bump
 /// node to `n` like the procedural presets (Cycles bump: heights at P + filter_width * dP).
 #[allow(clippy::too_many_arguments)]
@@ -3029,17 +3072,20 @@ fn noise_graph_shading(
         return unlinked_rough;
     };
     let co = xform_point(inv, p);
-    let hc = noise_graph_fac(g, co);
-    if let (Some(b), true) = (g.bump, bump_on) {
+    let hc = if let (Some(b), true) = (g.bump, bump_on) {
         let eps = (b.filter_width * path_len * ctx.pixel_spread).max(1e-5);
         let (tt, bb) = make_frame(*n);
-        let hx = noise_graph_fac(g, add(co, xform_dir(inv, scale(tt, eps))));
-        let hy = noise_graph_fac(g, add(co, xform_dir(inv, scale(bb, eps))));
+        let x = add(co, xform_dir(inv, scale(tt, eps)));
+        let y = add(co, xform_dir(inv, scale(bb, eps)));
+        let [hc, hx, hy] = crate::cycles_tex::graph_samples(g, [co, x, y]);
         let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
         let nb = normalize(sub(*n, scale(grad, b.distance)));
         let s = b.strength.max(0.0);
         *n = normalize(add(scale(nb, s), scale(*n, 1.0 - s)));
-    }
+        hc
+    } else {
+        noise_graph_fac(g, co)
+    };
     noise_graph_roughness(g, hc, unlinked_rough)
 }
 
@@ -3491,20 +3537,14 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                 let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
                 let mut n = tri.interpolate_normal(h.u, h.v);
                 let (base, rough) = if mi.has_proc {
-                    let inv = &ctx.obj_inv[tri.obj_idx as usize];
-                    let co = xform_point(inv, p);
-                    let hc = eval_height(&mi.m.procedural, co);
-                    let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
-                    if let Some((strength, distance)) = mi.bump {
-                        let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
-                        let (tt, bb) = make_frame(n);
-                        let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
-                        let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
-                        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
-                        let nb = normalize(sub(n, scale(grad, distance)));
-                        n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
-                    }
-                    (ts.albedo, ts.roughness)
+                    procedural_shading(
+                        mi,
+                        &ctx.obj_inv[tri.obj_idx as usize],
+                        p,
+                        &mut n,
+                        (0.1 * path_len * ctx.pixel_spread).max(1e-5),
+                        true,
+                    )
                 } else if let Some(g) = &mi.m.graph {
                     let r = noise_graph_shading(ctx, g, tri.obj_idx, p, &mut n, path_len, true, mi.m.roughness);
                     (mi.m.base_color, r)
@@ -3540,7 +3580,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                 let mut spec_w = 0.0;
                 let mut glass_lobe = None;
                 let mut spec_lobe = None;
-                for l in &cl.lobes[..cl.n] {
+                for l in &cl.lobes {
                     if is_delta_guide(l) {
                         spec_alb = add(spec_alb, l.albedo);
                         spec_w += l.sw;
@@ -3656,14 +3696,14 @@ mod guide_tests {
     use super::*;
 
     #[test]
-    fn only_solid_dielectrics_need_cpu_contact_lists() {
+    fn isolated_surfaces_need_no_cpu_partner_lists() {
         let mut session = neoblender_dsl::SceneSession::new();
         session
             .eval_script("a = sphere(0.4, segs=12, rings=6) | mat(\"studio_clay\")", true)
             .unwrap();
         let scene = &mut session.scene;
         let id = scene.objects["a"].material_id.clone();
-        for (transmission, thickness, need_pairs) in [(0., None, false), (1., Some(0.), false), (1., None, true)] {
+        for (transmission, thickness) in [(0., None), (1., Some(0.)), (1., None)] {
             let m = scene.materials.get_mut(&id).unwrap();
             m.transmission = transmission;
             m.thickness = thickness;
@@ -3672,9 +3712,8 @@ mod guide_tests {
             assert!(preview.ctx.bvh4.get().is_some());
             assert!(preview.triangles() > 0);
             assert_eq!(pairs.flags, vec![0.; preview.triangles()]);
-            let n = if need_pairs { preview.triangles() } else { 0 };
-            assert_eq!(pairs.partners.len(), n);
-            assert_eq!(pairs.near_partners.len(), n);
+            assert!(pairs.partners.is_empty());
+            assert!(pairs.near_partners.is_empty());
         }
     }
 
@@ -3699,6 +3738,10 @@ mod guide_tests {
             mat_idx: 0,
             obj_idx: 0,
         };
+        let dark = MatInfo::load(Material::default(), &mut TextureLoader::default());
+        let lights = build_lights(&scene, &[tri; 8], 2., &[dark], &env);
+        assert!(lights.mesh.is_empty());
+        assert_eq!(lights.tri_to_mesh, vec![u32::MAX; 8]);
         let emission = [8., 4., 2.];
         for alpha in [1., 0.25, 0.] {
             let emitter = MatInfo {
@@ -3750,7 +3793,7 @@ mod guide_tests {
             mat_idx: 0,
             obj_idx: 0,
         };
-        let mut maps = LoadedMaps::load(&neoblender_ir::MaterialMaps::default());
+        let mut maps = TextureLoader::default().maps(&neoblender_ir::MaterialMaps::default());
         maps.emission = Some(crate::textures::LoadedMap {
             spec: neoblender_ir::ImageMap {
                 path: String::new(),
@@ -3896,7 +3939,7 @@ mod guide_tests {
             let lights = build_lights(&scene, &bvh.tris, 2., &mats, &env);
             let ctx = Ctx {
                 tris: Vec::new(),
-                cpu_bvh: OnceLock::from(bvh),
+                cpu_bvh: OnceLock::from(crate::bvh::CpuBvh::from(bvh)),
                 bvh4: OnceLock::new(),
                 contacts: OnceLock::new(),
                 mats,
@@ -4045,7 +4088,7 @@ mod guide_tests {
             let lights = build_lights(&scene, &bvh.tris, 2.0, &mats, &env);
             let ctx = Ctx {
                 tris: Vec::new(),
-                cpu_bvh: OnceLock::from(bvh),
+                cpu_bvh: OnceLock::from(crate::bvh::CpuBvh::from(bvh)),
                 bvh4: OnceLock::new(),
                 contacts: OnceLock::new(),
                 mats,
@@ -4463,20 +4506,14 @@ fn trace_path<const SPLIT: bool>(
         // (min_ray_pdf < 1, same signal Cycles uses for filter-glossy): it cannot be resolved in indirect
         // light and costs two extra texture-graph evaluations per hit.
         let (base, rough) = if mi.has_proc {
-            let co = xform_point(&ctx.obj_inv[tri.obj_idx as usize], p);
-            let hc = eval_height(&mi.m.procedural, co);
-            let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
-            if let (Some((strength, distance)), true) = (mi.bump, min_ray_pdf >= 1.0) {
-                let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
-                let (tt, bb) = make_frame(n);
-                let inv = &ctx.obj_inv[tri.obj_idx as usize];
-                let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
-                let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
-                let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
-                let nb = normalize(sub(n, scale(grad, distance)));
-                n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
-            }
-            (ts.albedo, ts.roughness)
+            procedural_shading(
+                mi,
+                &ctx.obj_inv[tri.obj_idx as usize],
+                p,
+                &mut n,
+                (0.1 * path_len * ctx.pixel_spread).max(1e-5),
+                min_ray_pdf >= 1.0,
+            )
         } else if let Some(g) = &mi.m.graph {
             let r = noise_graph_shading(
                 ctx,
@@ -4625,7 +4662,7 @@ fn trace_path<const SPLIT: bool>(
             let mut sum_w = 0.0f32;
             let mut nonspec_w = 0.0f32;
             let mut nsum = [0.0f32; 3];
-            for l in &cl.lobes[..cl.n] {
+            for l in &cl.lobes {
                 if !is_delta_guide(l) {
                     diff_alb = add(diff_alb, l.albedo);
                     nonspec_w += l.sw;
@@ -4653,7 +4690,7 @@ fn trace_path<const SPLIT: bool>(
             break;
         }
 
-        if cl.n == 0 {
+        if cl.lobes.is_empty() {
             break;
         }
 
@@ -4662,7 +4699,7 @@ fn trace_path<const SPLIT: bool>(
         let u_bsdf = s.next4();
 
         let delta = ctx.delta_glass
-            && cl.n == 1
+            && cl.lobes.len() == 1
             && cl.lobes[0].kind == LobeKind::Glass
             && cl.lobes[0].alpha == 0.
             && cl.lobes[0].eta != 1.;
@@ -5001,7 +5038,7 @@ fn prepare_still(
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
         let (raw, materials, obj_ids) = flatten_scene_tris(scene, frame);
         let bvh = Bvh::build_still(raw);
-        let radius = if let Some(root) = bvh.nodes.first() {
+        let radius = if let Some(root) = bvh.tree().nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
         } else {
             5.0
@@ -5017,30 +5054,14 @@ fn prepare_still(
     };
     lap("bvh", tp);
     let tp = Instant::now();
-    let mats: Vec<MatInfo> = materials
-        .into_iter()
-        .map(|m| {
-            let emission = scale(m.emission, m.emission_strength.max(0.0));
-            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = material_bump(&m);
-            let has_proc = !matches!(m.procedural, ProceduralTex::None);
-            let maps = m.maps.as_ref().map(LoadedMaps::load);
-            MatInfo {
-                m,
-                maps,
-                emission,
-                transparency,
-                bump,
-                has_proc,
-            }
-        })
-        .collect();
+    let mut textures = TextureLoader::default();
+    let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
     let obj_inv = object_inverses(scene, frame, &obj_ids);
     let obj_tex = object_texspaces(scene, &obj_ids);
     let env = cached_env_map(&scene.environment);
     lap("mats+env", tp);
     let tp = Instant::now();
-    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
+    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tree().tris[..]);
     let lights = build_light_table(scene, active_tris, scene_radius, &mats, &env, sample_emission_maps);
     let _ = tables();
     lap("lights+tables", tp);
@@ -5101,7 +5122,7 @@ fn prepare_still(
             .environment
             .camera_background_map
             .as_ref()
-            .and_then(crate::textures::LoadedMap::load),
+            .and_then(|spec| textures.load(spec)),
         camera_basis: Some((fwd_f, right_f, up_f, half_w, half_h)),
         raster_fog: scene.environment.raster_fog.clone(),
         raster_ambient: scene
@@ -5348,10 +5369,11 @@ fn try_trace(
             if ctx.cpu_bvh.get().is_none() {
                 let bvh = Bvh::build_still(std::mem::take(&mut ctx.tris));
                 let radius = bvh
+                    .tree()
                     .nodes
                     .first()
                     .map_or(5.0, |r| 0.5 * len(sub(r.aabb_max, r.aabb_min)).max(1.0));
-                ctx.lights = build_lights(scene, &bvh.tris, radius, &ctx.mats, &ctx.env);
+                ctx.lights = build_lights(scene, &bvh.tree().tris, radius, &ctx.mats, &ctx.env);
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
@@ -5378,7 +5400,7 @@ fn try_trace(
     let post = if post_wanted {
         let owned;
         let bvh = match ctx.cpu_bvh.get() {
-            Some(b) => b,
+            Some(b) => b.tree(),
             None => {
                 owned = Bvh::build(ctx.tris.clone());
                 &owned
@@ -5465,24 +5487,8 @@ impl Progressive {
             .nodes
             .first()
             .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
-        let mats: Vec<MatInfo> = materials
-            .into_iter()
-            .map(|m| {
-                let emission = scale(m.emission, m.emission_strength.max(0.0));
-                let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                let bump = material_bump(&m);
-                let has_proc = !matches!(m.procedural, ProceduralTex::None);
-                let maps = m.maps.as_ref().map(LoadedMaps::load);
-                MatInfo {
-                    m,
-                    maps,
-                    emission,
-                    transparency,
-                    bump,
-                    has_proc,
-                }
-            })
-            .collect();
+        let mut textures = TextureLoader::default();
+        let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
         let obj_inv = object_inverses(scene, frame, &obj_ids);
         let obj_tex = object_texspaces(scene, &obj_ids);
         let env = cached_env_map(&scene.environment);
@@ -5490,7 +5496,7 @@ impl Progressive {
         let _ = tables();
         let tris = bvh.tris.len();
         let cpu_bvh = OnceLock::new();
-        let _ = cpu_bvh.set(bvh);
+        let _ = cpu_bvh.set(bvh.into());
         let ctx = Ctx {
             tris: Vec::new(),
             cpu_bvh,
@@ -5512,7 +5518,7 @@ impl Progressive {
                 .environment
                 .camera_background_map
                 .as_ref()
-                .and_then(crate::textures::LoadedMap::load),
+                .and_then(|spec| textures.load(spec)),
             camera_basis: None,
             raster_fog: scene.environment.raster_fog.clone(),
             raster_ambient: scene
@@ -5549,7 +5555,9 @@ impl Progressive {
         // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
         if tris > PROGRESSIVE_CONTACT_LIMIT {
             let _ = ctx.bvh4();
-            let _ = ctx.contacts.set(crate::contact_pair::ContactPairs::none(tris));
+            let _ = ctx
+                .contacts
+                .set(Arc::new(crate::contact_pair::ContactPairs::none(tris)));
         }
         let _ = ctx.contact_pairs();
         Self { ctx, tris }
@@ -5633,7 +5641,7 @@ struct CpuGuidePlanes {
     normal: Vec<[f32; 3]>,
 }
 
-type CpuGuideRow<'a> = (&'a mut [[f32; 3]], &'a mut [[f32; 3]]);
+type CpuGuideChunk<'a> = (&'a mut [[f32; 3]], &'a mut [[f32; 3]]);
 
 impl CpuGuidePlanes {
     fn new(pixels: usize, mode: CpuGuideMode) -> Self {
@@ -5645,16 +5653,16 @@ impl CpuGuidePlanes {
     }
 
     // Zipping against a zero-length plane would also drop all radiance
-    // rows. Emit one empty option per scanline for a color-only render.
-    fn rows(&mut self, width: usize, height: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideRow<'_>>> {
+    // chunks. Emit one empty option per work item for a color-only render.
+    fn chunks(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideChunk<'_>>> {
         use rayon::iter::Either;
         if self.albedo.is_empty() {
-            Either::Left((0..height).into_par_iter().map(|_| None))
+            Either::Left((0..count).into_par_iter().map(|_| None))
         } else {
             Either::Right(
                 self.albedo
-                    .par_chunks_mut(width)
-                    .zip(self.normal.par_chunks_mut(width))
+                    .par_chunks_mut(span)
+                    .zip(self.normal.par_chunks_mut(span))
                     .map(Some),
             )
         }
@@ -5715,6 +5723,71 @@ cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_f
     }
 }
 
+#[test]
+fn cpu_spans_keep_film_coordinates_and_adaptive_guide_sums() {
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"
+env("studio_softbox")
+floor = plane(4, 4) | mat("checker")
+ball = sphere(0.5, segs=16, rings=12) | ground() | mat("gold", roughness=0.04)
+cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_focus=3)
+"#,
+            true,
+        )
+        .unwrap();
+    let scene = &session.scene;
+    let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+    let opts = PathTraceOptions {
+        width: 79,
+        height: 39,
+        device: RenderDevice::Cpu,
+        ..Default::default()
+    };
+    let (ctx, cam, aperture, focus) = prepare_still(scene, &frame, &opts, true, true, |_, _| {});
+    let render = |win, adaptive| {
+        let (c, a, n) = render_cpu(
+            &ctx,
+            win,
+            if adaptive { 37 } else { 3 },
+            77,
+            cam.eye,
+            cam.fwd,
+            cam.right,
+            cam.up,
+            cam.half_w,
+            cam.half_h,
+            aperture,
+            focus,
+            if adaptive {
+                crate::adaptive::Adaptive::new(37, 0.02, 4)
+            } else {
+                None
+            },
+            true,
+        );
+        [c, a, n]
+    };
+    let pool = |n| rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap();
+    let (one, many) = (pool(1), pool(4));
+    let full = one.install(|| render(Window::full(79, 39), false));
+    for (x, y, w, h) in [(7, 17, 67, 1), (11, 15, 61, 9), (2, 10, 3, 27), (67, 36, 20, 4)] {
+        let win = Window::new(79, 39, Some(PixelRect { x, y, w, h }));
+        let cropped = many.install(|| render(win, false));
+        for (source, part) in full.iter().zip(cropped) {
+            assert_eq!(part.len(), (win.w * win.h) as usize);
+            for (row, pixels) in part.chunks(win.w as usize).enumerate() {
+                let first = (row + win.y as usize) * 79 + win.x as usize;
+                assert_eq!(pixels, &source[first..first + pixels.len()]);
+            }
+        }
+        // Adaptive dilation is local to the crop. Compare the same region
+        // using different worker counts and therefore different span sizes.
+        assert!(one.install(|| render(win, true)) == many.install(|| render(win, true)));
+    }
+}
+
 fn wants_ideal_guide(m: &MatInfo) -> bool {
     m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5)
 }
@@ -5736,6 +5809,25 @@ struct CpuCam {
 }
 
 impl CpuCam {
+    // One task per scanline leaves most workers idle on short, wide
+    // windows. Split those into flat spans. A span may cross
+    // a row boundary, so derive the frame coordinates from the pixel index.
+    fn work_span(&self) -> usize {
+        let (w, h) = (self.win.w as usize, self.win.h as usize);
+        let jobs = rayon::current_num_threads() * 8;
+        if h >= jobs || w <= 8 {
+            w
+        } else {
+            (w * h).div_ceil(jobs).max(8).min(w)
+        }
+    }
+
+    #[inline]
+    fn frame_xy(&self, i: usize) -> (usize, usize) {
+        let width = self.win.w as usize;
+        (self.win.x as usize + i % width, self.win.y as usize + i / width)
+    }
+
     /// Camera direction through the film point (fx, fy) in pixels.
     #[inline]
     fn dir(&self, fx: f32, fy: f32) -> [f32; 3] {
@@ -5843,7 +5935,8 @@ fn render_cpu_adaptive(
         count: u32,
     }
     let (wu, hu) = (cam.win.w as usize, cam.win.h as usize);
-    let (x0, y0) = (cam.win.x as usize, cam.win.y as usize);
+    let span = cam.work_span();
+    let count = (wu * hu).div_ceil(span);
     // Keep guide sums in their final planes, outside the convergence
     // state. This also avoids allocating either plane for raw renders.
     let mut planes = CpuGuidePlanes::new(wu * hu, mode);
@@ -5852,17 +5945,18 @@ fn render_cpu_adaptive(
     let mut done = 0u32;
     while done < spp {
         let stop = a.next_stop(done, spp);
-        px.par_chunks_mut(wu)
-            .zip(active.par_chunks(wu))
-            .zip(planes.rows(wu, hu))
+        px.par_chunks_mut(span)
+            .zip(active.par_chunks(span))
+            .zip(planes.chunks(span, count))
             .enumerate()
-            .for_each(|(py, ((row, act), mut guides))| {
+            .for_each(|(chunk, ((row, act), mut guides))| {
                 for (x, p) in row.iter_mut().enumerate() {
                     if !act[x] {
                         continue;
                     }
+                    let (fx, fy) = cam.frame_xy(chunk * span + x);
                     for si in done..stop {
-                        let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
+                        let (mut s, o, d) = cam.ray(fx, fy, seed, si);
                         let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), mode);
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
@@ -5901,17 +5995,19 @@ fn render_cpu_adaptive(
     }
     let mut color = vec![[0.0f32; 3]; wu * hu];
     color
-        .par_chunks_mut(wu)
-        .zip(planes.rows(wu, hu))
+        .par_chunks_mut(span)
+        .zip(planes.chunks(span, count))
         .enumerate()
-        .for_each(|(py, (rc, mut guides))| {
-            for x in 0..wu {
-                let p = &px[py * wu + x];
+        .for_each(|(chunk, (rc, mut guides))| {
+            for x in 0..rc.len() {
+                let index = chunk * span + x;
+                let p = &px[index];
                 let n = p.count.max(1) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
                 if let Some((ra, rn)) = guides.as_mut() {
                     if !ideal.is_empty() {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, ideal, n) {
+                        let (fx, fy) = cam.frame_xy(index);
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, n) {
                             ra[x] = ga;
                             rn[x] = gn;
                         }
@@ -6011,9 +6107,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     ideal: &[[f32; 4]],
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let win = cam.win;
-    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
     let (w, h) = (win.w, win.h);
-    let (x0, y0) = (win.x as usize, win.y as usize);
     let wu = w as usize;
     let npx = wu * h as usize;
     let mut color = vec![[0.0f32; 3]; npx];
@@ -6036,8 +6130,11 @@ fn render_cpu_impl<const SPLIT: bool>(
         .and_then(|b| b.liquid.as_ref())
         .is_some_and(|l| l.interfaces.is_some());
     let step = volume::pilot_samples(mesh);
+    // The diagnostic and volume history own whole rows.
+    let span = if SPLIT || primary { wu } else { cam.work_span() };
+    let count = npx.div_ceil(span);
     let stride = if primary { wu } else { 1 };
-    let mut history = vec![volume::PrimaryHistory::default(); h as usize * stride];
+    let mut history = vec![volume::PrimaryHistory::default(); count * stride];
     let mut prior = vec![];
     let mut start = 0;
     while start < spp {
@@ -6047,21 +6144,23 @@ fn render_cpu_impl<const SPLIT: bool>(
             (2 * start).max(step).min(spp)
         };
         color
-            .par_chunks_mut(wu)
-            .zip(planes.rows(wu, h as usize))
+            .par_chunks_mut(span)
+            .zip(planes.chunks(span, count))
             .zip(history.par_chunks_mut(stride))
             .enumerate()
-            .for_each(|(py, ((rc, mut guides), history_row))| {
-                let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
-                for px in 0..wu {
+            .for_each(|(chunk, ((rc, mut guides), history_row))| {
+                let mut split_row = split_rows.as_ref().map(|rows| rows[chunk].lock().unwrap());
+                for px in 0..rc.len() {
+                    let index = chunk * span + px;
+                    let (fx, fy) = cam.frame_xy(index);
                     let mut sc = rc[px];
                     let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
                     for si in start..end {
-                        let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
+                        let (mut s, o, d) = cam.ray(fx, fy, seed, si);
                         let mut path_split = GlassSplitSample::default();
                         if primary {
-                            path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[py * wu + px] });
+                            path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[index] });
                         }
                         let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode);
                         if primary && end < spp {
@@ -6077,7 +6176,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                         }
                     }
                     if end == spp && !ideal.is_empty() {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + px, y0 + py, ideal, spp as f32) {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, spp as f32) {
                             sa = ga;
                             sn = gn;
                         }
@@ -7657,23 +7756,12 @@ impl AnimSequenceRenderer {
         let resident = device != RenderDevice::Cpu && !inc.tris.is_empty() && scene.environment.bloom.is_none();
         #[cfg(target_os = "macos")]
         let (gpu, secondary) = if resident {
+            let mut textures = TextureLoader::default();
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()
-                .map(|m| {
-                    let emission = scale(m.emission, m.emission_strength.max(0.0));
-                    let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                    let bump = material_bump(&m);
-                    let has_proc = !matches!(m.procedural, ProceduralTex::None);
-                    MatInfo {
-                        m: m.clone(),
-                        maps: m.maps.as_ref().map(LoadedMaps::load),
-                        emission,
-                        transparency,
-                        bump,
-                        has_proc,
-                    }
-                })
+                .cloned()
+                .map(|m| MatInfo::load(m, &mut textures))
                 .collect();
             let env = cached_env_map(&scene.environment);
             let radius = scene_radius_from_tris(&inc.tris);
@@ -7700,7 +7788,7 @@ impl AnimSequenceRenderer {
                     .environment
                     .camera_background_map
                     .as_ref()
-                    .and_then(crate::textures::LoadedMap::load),
+                    .and_then(|spec| textures.load(spec)),
                 camera_basis: None,
                 raster_fog: scene.environment.raster_fog.clone(),
                 raster_ambient: scene
@@ -8386,23 +8474,12 @@ impl AnimSequenceRenderer {
 /// incremental set, updated per frame by the session).
 #[cfg(feature = "cuda")]
 fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -> Ctx<'a> {
+    let mut textures = TextureLoader::default();
     let mats: Vec<MatInfo> = inc
         .materials
         .iter()
-        .map(|m| {
-            let emission = scale(m.emission, m.emission_strength.max(0.0));
-            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = material_bump(&m);
-            let has_proc = !matches!(m.procedural, ProceduralTex::None);
-            MatInfo {
-                m: m.clone(),
-                maps: m.maps.as_ref().map(LoadedMaps::load),
-                emission,
-                transparency,
-                bump,
-                has_proc,
-            }
-        })
+        .cloned()
+        .map(|m| MatInfo::load(m, &mut textures))
         .collect();
     let env = cached_env_map(&scene.environment);
     let radius = scene_radius_from_tris(&inc.tris);
@@ -8429,7 +8506,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .environment
             .camera_background_map
             .as_ref()
-            .and_then(crate::textures::LoadedMap::load),
+            .and_then(|spec| textures.load(spec)),
         // The NVIDIA kernels take the camera basis per frame from the launch parameters.
         camera_basis: None,
         raster_fog: scene.environment.raster_fog.clone(),
@@ -8702,9 +8779,9 @@ fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
         assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
         let mut c = Closure {
             directional: false,
+            reciprocal: reciprocal_bsdf(),
             caustics: 3,
-            lobes: [EMPTY_LOBE; MAX_LOBES],
-            n: 0,
+            lobes: arrayvec::ArrayVec::new(),
             ng: n,
             sw_sum: 0.,
             emission: [0.; 3],

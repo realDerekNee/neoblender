@@ -8,6 +8,7 @@
 
 use crate::bvh::{Bvh, PackedTri};
 use std::mem::MaybeUninit;
+use std::sync::Arc;
 
 const EMPTY: u32 = u32::MAX;
 // At most three pending siblings per level. Core builds cap binary depth at 60.
@@ -36,15 +37,36 @@ impl Node4 {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct TriV {
+pub(crate) struct TriV {
     v0: [f32; 3],
     e1: [f32; 3],
     e2: [f32; 3],
 }
 
+impl TriV {
+    pub(crate) fn collect(tris: &[PackedTri]) -> Arc<Vec<Self>> {
+        let vertex = |t: &PackedTri| Self {
+            v0: t.v0,
+            e1: t.e1,
+            e2: t.e2,
+        };
+        if !cfg!(target_arch = "wasm32") && tris.len() >= 32768 && rayon::current_num_threads() > 1 {
+            use rayon::prelude::*;
+            Arc::new(tris.par_iter().with_min_len(4096).map(vertex).collect())
+        } else {
+            Arc::new(tris.iter().map(vertex).collect())
+        }
+    }
+
+    #[inline]
+    pub(crate) fn matches(&self, t: &PackedTri) -> bool {
+        [self.v0, self.e1, self.e2].map(|v| v.map(f32::to_bits)) == [t.v0, t.e1, t.e2].map(|v| v.map(f32::to_bits))
+    }
+}
+
 pub(crate) struct Bvh4 {
     nodes: Vec<Node4>,
-    tv: Vec<TriV>,
+    tv: Arc<Vec<TriV>>,
     fast: bool,
 }
 
@@ -59,16 +81,21 @@ fn half_area(b: &crate::bvh::BvhNode) -> f32 {
 }
 
 impl Bvh4 {
+    // The vertex array is owned and budgeted by the binary layout.
+    pub(crate) fn index_bytes(&self) -> usize {
+        size_of::<Self>() + self.nodes.capacity() * size_of::<Node4>()
+    }
+
+    pub(crate) fn trim_nodes(&mut self) {
+        self.nodes.shrink_to_fit();
+    }
+
     pub(crate) fn from_bvh(b: &Bvh) -> Self {
-        let tv = b
-            .tris
-            .iter()
-            .map(|t| TriV {
-                v0: t.v0,
-                e1: t.e1,
-                e2: t.e2,
-            })
-            .collect();
+        Self::with_vertices(b, crate::renderer_core_enabled(), TriV::collect(&b.tris))
+    }
+
+    pub(crate) fn with_vertices(b: &Bvh, fast: bool, tv: Arc<Vec<TriV>>) -> Self {
+        debug_assert_eq!(tv.len(), b.tris.len());
         let mut nodes = Vec::with_capacity(b.nodes.len() / 2 + 1);
         if !b.nodes.is_empty() {
             if b.nodes[0].tri_count > 0 {
@@ -80,11 +107,7 @@ impl Bvh4 {
                 Self::collapse(b, 0, &mut nodes);
             }
         }
-        Self {
-            nodes,
-            tv,
-            fast: crate::renderer_core_enabled(),
-        }
+        Self { nodes, tv, fast }
     }
 
     fn set_slot(n: &mut Node4, slot: usize, bn: &crate::bvh::BvhNode, child: u32, count: u32) {
