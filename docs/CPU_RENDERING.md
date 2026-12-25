@@ -356,10 +356,25 @@ occlusion from the scene.
 Use `alpha_mode="mask"` for a sharp cutout. A masked pixel below the cutoff
 leaves depth unchanged. `alpha_mode="blend"` composites the nearest eight
 fractional layers in linear light over the nearest solid surface or the
-background. Equal-depth fragments use draw order. The approximate floor
-shadow still uses object bounds. Transmissive glass keeps its Studio
-reflection approximation. Use a path trace to judge refraction, shadows
-through cutouts and deeper stacks of transparent surfaces.
+background. Equal-depth fragments use draw order. Transmissive glass
+keeps its Studio reflection approximation. Use a path trace to judge
+refraction, light transport and deeper stacks of transparent surfaces.
+
+Studio projects the posed triangles onto a 144 × 144 ground map. The
+first eligible overhead light among the four Studio lights sets the
+direction, with a fixed fallback in world space. Height softens the
+contact, material opacity controls coverage, and objects with
+`ray_visibility(..., shadow=false)` do not cast shadows. The grid and
+an opaque horizontal floor near the bottom of the model can both
+receive shadows. Use a thin object named `floor` or `ground` or tagged
+`floor`. The topmost qualifying floor sets the height. A vertical
+backdrop or a floor on its own does not cover the whole grid in shadow.
+
+This is a soft contact cue. It takes the strongest contribution per
+cell and attenuates glass. Fine holes can disappear. Above 131,072
+scene triangles or 995,328 projected cell visits, Studio falls back
+to soft object bounds without per-texel opacity. Quad views, filmstrips
+and short movie batches can share a ground map at a fixed pose.
 
 Screen-space ambient occlusion measures how far neighbouring samples rise
 above the tangent plane at the shaded pixel. A sloping surface no longer
@@ -372,9 +387,7 @@ Studio projects independent groups of triangles in parallel. Rasterization
 preserves primitive order and the 32 × 32 tile origins for depth ties and
 edge coverage. Each worker can write its row bands directly. Projected
 faces reference their source vertices by index and winding. Faces cut
-by the near plane also carry interpolated attributes. The ground plane
-uses a bounded XY grid for soft shadows, with a direct loop on small or
-heavily overlapping scenes.
+by the near plane also carry interpolated attributes.
 
 Within one filmstrip, camera-only animation can share the transformed mesh.
 If the resolved camera, object and bone poses, and object bounds also stay
@@ -391,6 +404,9 @@ For filmstrips and Studio movies with several distinct views at the same
 resolution, the eight ambient occlusion offsets can share two rotation
 seeds per pixel. This uses up to 16 MiB per sequence. Depth is sampled
 from each new view. Larger frames compute the offsets on demand.
+All views can reuse the integer offsets for a range of rotation angles
+at each radius (4 KiB per requested radius, up to 1.8 MiB). Angles near
+a rounding boundary use the original per-pixel calculation.
 
 A-Trous filters use the available guides and share clamped tap positions
 across rows. A fully sky-classified frame still receives highlight cleanup.

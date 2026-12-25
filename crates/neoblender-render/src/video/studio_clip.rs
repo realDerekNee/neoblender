@@ -82,6 +82,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
     let limit = batch_size(scene, width, height);
     let mut previous: Option<(F, ImageBuffer)> = None;
     let mut geometry = None;
+    let mut contacts = std::sync::OnceLock::new();
     let mut resources = StudioResources::default();
     let mut batch = Vec::with_capacity(limit);
     let mut runs: Vec<(usize, usize)> = Vec::with_capacity(limit);
@@ -117,6 +118,13 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
         if !fixed || last.is_none_or(|old| !same_geometry(old, first)) {
             geometry = None;
         }
+        let same_supports = fixed
+            && runs
+                .iter()
+                .all(|&(i, _)| batch[i].borrow().object_aabb == first.object_aabb);
+        if !same_supports || geometry.is_none() || last.is_none_or(|f| f.object_aabb != first.object_aabb) {
+            contacts = std::sync::OnceLock::new();
+        }
         if fixed && !runs.is_empty() && geometry.is_none() {
             let (tris, materials, _) = flatten_scene_tris(scene, first);
             geometry = Some((tris, materials));
@@ -134,14 +142,16 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
             .enumerate()
             .map(|(slot, &(i, _))| {
                 let frame = batch[i].borrow();
+                let separate = std::sync::OnceLock::new();
+                let shadow = if same_supports { &contacts } else { &separate };
                 if let Some((tris, materials)) = &geometry {
-                    render_prepared(scene, frame, &opts, tris, materials, &resources)
+                    render_prepared(scene, frame, &opts, tris, materials, &resources, shadow)
                 } else if let Some(parts) = &partial {
                     let (tris, materials) = parts.geometry(slot);
-                    render_prepared(scene, frame, &opts, &tris, materials, &resources)
+                    render_prepared(scene, frame, &opts, &tris, materials, &resources, shadow)
                 } else {
                     let (tris, materials, _) = flatten_scene_tris(scene, frame);
-                    render_prepared(scene, frame, &opts, &tris, &materials, &resources)
+                    render_prepared(scene, frame, &opts, &tris, &materials, &resources, shadow)
                 }
             })
             .collect();

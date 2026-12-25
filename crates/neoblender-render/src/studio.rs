@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::f32::consts::PI;
 
 mod blend;
+mod contact;
+use std::sync::OnceLock;
 mod materials;
 mod occlusion;
 mod raster;
@@ -794,10 +796,20 @@ impl GroundShadows {
     }
 }
 
-fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) -> Vec<ShadowCaster> {
+fn collect_shadow_casters(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    ground_z: f64,
+    receivers: &[bool],
+) -> Vec<ShadowCaster> {
     let mut casters = Vec::new();
-    for (id, obj) in &scene.objects {
-        if !obj.visible {
+    for (idx, (id, obj)) in scene
+        .objects
+        .iter()
+        .filter(|(_, o)| o.visible && scene.meshes.contains_key(&o.mesh_id))
+        .enumerate()
+    {
+        if receivers.get(idx).copied().unwrap_or(false) || !scene.visibility(id).shadow {
             continue;
         }
         let ab = frame.object_aabb.get(id).copied().or_else(|| {
@@ -837,16 +849,74 @@ fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) 
 /// The eight rotated taps consist of quarter-turns of two seeds. Keep
 /// their original order, including all per-tap rounding and edge clamps.
 #[inline]
-fn ao_pattern(x: usize, y: usize, radius: f32) -> [i32; 4] {
-    let ign = (52.982918 * (0.06711056 * x as f32 + 0.00583715 * y as f32).fract()).fract() * std::f32::consts::TAU;
-    let (s, c) = ign.sin_cos();
+fn ao_turn(x: usize, y: usize) -> f32 {
+    (52.982918 * (0.06711056 * x as f32 + 0.00583715 * y as f32).fract()).fract()
+}
+
+#[inline]
+fn ao_seed(turn: f32, radius: f32) -> [f32; 4] {
+    let (s, c) = (turn * std::f32::consts::TAU).sin_cos();
     let inner = radius * 0.55;
     [
-        (c * inner).round() as i32,
-        (s * inner).round() as i32,
-        ((0.707 * c - 0.707 * s) * radius).round() as i32,
-        ((0.707 * s + 0.707 * c) * radius).round() as i32,
+        c * inner,
+        s * inner,
+        (0.707 * c - 0.707 * s) * radius,
+        (0.707 * s + 0.707 * c) * radius,
     ]
+}
+
+#[cfg(test)]
+fn ao_pattern(x: usize, y: usize, radius: f32) -> [i32; 4] {
+    ao_seed(ao_turn(x, y), radius).map(|f| f.round() as i32)
+}
+
+// A pixel needs integer offsets, not the direction itself. Within a
+// sector the maximum displacement of a tap from its centre is bounded
+// by the arc length. If that interval includes a half-integer, retain
+// the exact per-pixel calculation instead. All radii together use at
+// most 460 * 4 KiB, allocated only for dimensions actually requested.
+struct AoAngles {
+    radius: f32,
+    seeds: &'static [[i8; 4]],
+}
+
+impl AoAngles {
+    const SECTORS: usize = 1024;
+
+    fn new(w: u32, h: u32) -> Self {
+        type Seeds = OnceLock<Box<[[i8; 4]]>>;
+        static CACHE: [Seeds; 460] = [const { OnceLock::new() }; 460];
+        // The radius is constant outside 125..584.
+        let key = w.min(h).clamp(125, 584) as usize - 125;
+        let radius = ao_radius(w, h);
+        let seeds = CACHE[key].get_or_init(|| {
+            let arc = (std::f32::consts::PI / Self::SECTORS as f32 + 1.0e-5) * radius;
+            (0..Self::SECTORS)
+                .map(|i| {
+                    let center = (i as f32 + 0.5) / Self::SECTORS as f32;
+                    let raw = ao_seed(center, radius);
+                    let ints = raw.map(|v| v.round() as i8);
+                    if (0..4).any(|k| (raw[k] - ints[k] as f32).abs() + arc >= 0.5) {
+                        [i8::MIN; 4]
+                    } else {
+                        ints
+                    }
+                })
+                .collect()
+        });
+        Self { radius, seeds }
+    }
+
+    #[inline]
+    fn at(&self, x: usize, y: usize) -> [i32; 4] {
+        let turn = ao_turn(x, y);
+        let seed = self.seeds[(turn * Self::SECTORS as f32) as usize];
+        if seed[0] == i8::MIN {
+            ao_seed(turn, self.radius).map(|v| v.round() as i32)
+        } else {
+            seed.map(i32::from)
+        }
+    }
 }
 
 #[inline]
@@ -871,14 +941,14 @@ impl AoPattern {
         if !self.offsets.is_empty() || w == 0 || h == 0 || u64::from(w) * u64::from(h) > 4_194_304 {
             return;
         }
-        let radius = ao_radius(w, h);
+        let angles = AoAngles::new(w, h);
         self.offsets.resize((w * h) as usize, [0; 4]);
         self.offsets
             .par_chunks_mut(w as usize)
             .enumerate()
             .for_each(|(y, row)| {
                 for (x, seed) in row.iter_mut().enumerate() {
-                    *seed = ao_pattern(x, y, radius).map(|v| v as i8);
+                    *seed = angles.at(x, y).map(|v| v as i8);
                 }
             });
     }
@@ -894,6 +964,7 @@ fn render_single_view(
     label: &str,
     opts: &StudioOptions,
     resources: &StudioResources,
+    contact: &OnceLock<contact::Contact>,
 ) -> ImageBuffer {
     let w = opts.width.max(1);
     let h = opts.height.max(1);
@@ -901,88 +972,94 @@ fn render_single_view(
     let hu = h as usize;
     let total = wu * hu;
 
-    // 1. Project & near-clip triangles
-    let screen_tris = Projected::new(tris, cam, w, h);
+    // One footprint per pose, shared between cameras.
+    let bindings = resources.bindings(scene, materials);
+    let make_contact =
+        || contact.get_or_init(|| contact::Contact::new(scene, frame, scene_aabb, tris, materials, bindings));
+    let rasterize = || {
+        let screen_tris = Projected::new(tris, cam, w, h);
 
-    // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
-    let tiles_x = (wu + TILE - 1) / TILE;
-    let tiles_y = (hu + TILE - 1) / TILE;
-    let num_tiles = tiles_x * tiles_y;
+        // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
+        let tiles_x = (wu + TILE - 1) / TILE;
+        let tiles_y = (hu + TILE - 1) / TILE;
+        let num_tiles = tiles_x * tiles_y;
 
-    let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
-    for (ti, st) in screen_tris.ordered() {
-        let tx0 = (st.min_x as usize) / TILE;
-        let tx1 = (st.max_x as usize) / TILE;
-        let ty0 = (st.min_y as usize) / TILE;
-        let ty1 = (st.max_y as usize) / TILE;
-        for ty in ty0..=ty1 {
-            let row_off = ty * tiles_x;
-            for tx in tx0..=tx1 {
-                tile_bins[row_off + tx].push(ti);
+        let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
+        for (ti, st) in screen_tris.ordered() {
+            let tx0 = (st.min_x as usize) / TILE;
+            let tx1 = (st.max_x as usize) / TILE;
+            let ty0 = (st.min_y as usize) / TILE;
+            let ty1 = (st.max_y as usize) / TILE;
+            for ty in ty0..=ty1 {
+                let row_off = ty * tiles_x;
+                for tx in tx0..=tx1 {
+                    tile_bins[row_off + tx].push(ti);
+                }
             }
         }
-    }
 
-    // 3. Each worker owns complete horizontal bands, so rasterize straight
-    // into the final G-buffer. Keep the 32x32 edge-function origins and
-    // primitive order intact (both affect depth ties along shared edges).
-    let mut gbuf = vec![GPixel::default(); total];
-    let bindings = resources.bindings(scene, materials);
-    let shader = shading::Shader::new(scene, cam, &screen_tris, tris, materials, bindings);
-    let overlays: Vec<_> = gbuf
-        .par_chunks_mut(wu * TILE)
-        .zip(tile_bins.par_chunks(tiles_x))
-        .enumerate()
-        .map_init(blend::Scratch::default, |scratch, (ty, (band, bins))| {
-            let mut overlay = blend::Overlay::default();
-            let y0 = ty * TILE;
-            let th = TILE.min(hu - y0);
-            for (tx, bin) in bins.iter().enumerate() {
-                let x0 = tx * TILE;
-                let tw = TILE.min(wu - x0);
-                let mut tile = raster::Tile {
-                    band,
-                    x0,
-                    y0,
-                    tw,
-                    th,
-                    wu,
-                };
-                for &id in bin {
-                    let st = screen_tris.get(id);
-                    let coverage = if bindings.alpha {
-                        bindings.coverage(&tris[st.source as usize], materials)
-                    } else {
-                        None
+        // 3. Each worker owns complete horizontal bands, so rasterize straight
+        // into the final G-buffer. Keep the 32x32 edge-function origins and
+        // primitive order intact (both affect depth ties along shared edges).
+        let mut gbuf = vec![GPixel::default(); total];
+        let overlay_shader = bindings
+            .alpha
+            .then(|| shading::Shader::new(scene, cam, &screen_tris, tris, materials, bindings, make_contact()));
+        let overlays: Vec<_> = gbuf
+            .par_chunks_mut(wu * TILE)
+            .zip(tile_bins.par_chunks(tiles_x))
+            .enumerate()
+            .map_init(blend::Scratch::default, |scratch, (ty, (band, bins))| {
+                let mut overlay = blend::Overlay::default();
+                let y0 = ty * TILE;
+                let th = TILE.min(hu - y0);
+                for (tx, bin) in bins.iter().enumerate() {
+                    let x0 = tx * TILE;
+                    let tw = TILE.min(wu - x0);
+                    let mut tile = raster::Tile {
+                        band,
+                        x0,
+                        y0,
+                        tw,
+                        th,
+                        wu,
                     };
-                    if let Some(alpha) = coverage {
-                        tile.draw(st, id, |slot, hit, i| {
-                            let opacity = alpha.opacity(st.bary(&screen_tris, hit.b0, hit.b1));
-                            if opacity >= 1. {
-                                *slot = hit;
-                            } else if opacity > 0. {
-                                scratch.add(i, hit, opacity);
-                            }
-                        });
-                    } else {
-                        tile.draw(st, id, |slot, hit, _| *slot = hit);
+                    for &id in bin {
+                        let st = screen_tris.get(id);
+                        let coverage = if bindings.alpha {
+                            bindings.coverage(&tris[st.source as usize], materials)
+                        } else {
+                            None
+                        };
+                        if let Some(alpha) = coverage {
+                            tile.draw(st, id, |slot, hit, i| {
+                                let opacity = alpha.opacity(st.bary(&screen_tris, hit.b0, hit.b1));
+                                if opacity >= 1. {
+                                    *slot = hit;
+                                } else if opacity > 0. {
+                                    scratch.add(i, hit, opacity);
+                                }
+                            });
+                        } else {
+                            tile.draw(st, id, |slot, hit, _| *slot = hit);
+                        }
+                    }
+                    if let Some(shader) = &overlay_shader {
+                        scratch.resolve(band, &mut overlay, shader, [x0, y0], [wu, hu], opts.wireframe);
                     }
                 }
-                if bindings.alpha {
-                    scratch.resolve(band, &mut overlay, &shader, [x0, y0], [wu, hu], opts.wireframe);
-                }
-            }
-            overlay
-        })
-        .collect();
-    drop(tile_bins);
+                overlay
+            })
+            .collect();
+        (screen_tris, gbuf, overlays)
+    };
+    // Build the contact map alongside camera-space visibility. Alpha
+    // layers can need the map early, before the opaque lighting pass.
+    let ((screen_tris, mut gbuf, overlays), shadows) = rayon::join(rasterize, make_contact);
+    let shader = shading::Shader::new(scene, cam, &screen_tris, tris, materials, bindings, shadows);
 
     // 4. Deferred shading pass -> linear HDR color, linear depth, world normal, object ID, wireframe edge factor
-    let ground_z = if scene_aabb.min.z >= -0.05 && scene_aabb.min.z <= 0.15 {
-        0.0
-    } else {
-        scene_aabb.min.z
-    };
+    let ground_z = shadows.z;
     let diag = scene_aabb.diagonal().max(0.5);
     let scene_center = scene_aabb.center();
 
@@ -998,15 +1075,6 @@ fn render_single_view(
     };
     let grid_fade_radius = (diag * 3.2).max(3.5);
     let show_floor_plane = !cam.is_ortho || cam.forward.z.abs() > 0.25;
-    let shadows = GroundShadows::new(
-        if show_floor_plane {
-            collect_shadow_casters(scene, frame, ground_z)
-        } else {
-            Vec::new()
-        },
-        scene_aabb,
-    );
-
     let mut hdr_col = vec![[0.0f32; 3]; total];
     let mut lin_depth = vec![0.0f32; total];
     let mut world_nrm = vec![[0.0f32; 3]; total];
@@ -1122,7 +1190,7 @@ fn render_single_view(
     });
 
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
-    let ssao_radius = ao_radius(w, h);
+    let angles = AoAngles::new(w, h);
     let ao = &resources.ao;
     debug_assert!(ao.offsets.is_empty() || ao.offsets.len() == total);
     let projection = occlusion::Projection::new(cam, w, h);
@@ -1154,7 +1222,7 @@ fn render_single_view(
                     let xi = x as i32;
                     let seed = match ao.offsets.get(idx) {
                         Some(s) => s.map(i32::from),
-                        None => ao_pattern(x, y, ssao_radius),
+                        None => angles.at(x, y),
                     };
                     let plane = projection.plane(n0, xi, yi);
                     let taps = ao_deltas(seed);
@@ -1334,7 +1402,15 @@ fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
 /// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
 pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
     let (tris, materials, _) = flatten_scene_tris(scene, frame);
-    render_prepared(scene, frame, opts, &tris, &materials, &StudioResources::default())
+    render_prepared(
+        scene,
+        frame,
+        opts,
+        &tris,
+        &materials,
+        &StudioResources::default(),
+        &OnceLock::new(),
+    )
 }
 
 /// Render a view using the current pose's flattened mesh and materials.
@@ -1345,11 +1421,11 @@ pub(crate) fn render_prepared(
     tris: &[PackedTri],
     materials: &[Material],
     resources: &StudioResources,
+    contact: &OnceLock<contact::Contact>,
 ) -> ImageBuffer {
     let w = opts.width.max(2);
     let h = opts.height.max(2);
     let scene_aabb = resolve_scene_aabb(scene, frame);
-
     if opts.view == StudioView::Quad {
         let qw = w / 2;
         let qh = h / 2;
@@ -1394,6 +1470,7 @@ pub(crate) fn render_prepared(
                     label,
                     &sub_opts,
                     resources,
+                    contact,
                 );
                 (ox, oy, buf)
             })
@@ -1412,7 +1489,18 @@ pub(crate) fn render_prepared(
     } else {
         let aspect = w as f64 / h as f64;
         let (cam, label) = build_view_camera(scene, frame, opts.view, &scene_aabb, aspect, None);
-        render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, opts, resources)
+        render_single_view(
+            scene,
+            frame,
+            tris,
+            materials,
+            &scene_aabb,
+            &cam,
+            label,
+            opts,
+            resources,
+            contact,
+        )
     }
 }
 
@@ -1560,6 +1648,11 @@ pub fn render_filmstrip(
     if !hold && views.len() >= 3 {
         resources.prepare(cell_w, cell_h);
     }
+    let same_supports = fixed_pose
+        && views[1..]
+            .iter()
+            .all(|&(i, _, _)| frames[i].object_aabb == first.object_aabb);
+    let shared_contact = OnceLock::new();
     let render = |slot: usize| {
         let (i, view, cam) = views[slot];
         let fr = &frames[i];
@@ -1583,7 +1676,19 @@ pub fn render_filmstrip(
             show_labels: false,
             ssao: true,
         };
-        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts, &resources)
+        let contact = OnceLock::new();
+        render_single_view(
+            scene,
+            fr,
+            tris,
+            materials,
+            &global_aabb,
+            &cam,
+            "",
+            &opts,
+            &resources,
+            if same_supports { &shared_contact } else { &contact },
+        )
     };
     let still = hold.then(|| render(0));
     let rendered_cells: Vec<(usize, ImageBuffer)> = views
@@ -1663,6 +1768,19 @@ pub fn render_filmstrip(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn angular_lookup_matches_direct_offsets_at_every_radius() {
+        for h in 123..=586 {
+            let table = AoAngles::new(8192, h);
+            let r = ao_radius(8192, h);
+            for j in 0..4096 {
+                let x = (j * 127) % 8192;
+                let y = (j * 43 + h as usize) % h as usize;
+                assert_eq!(table.at(x, y), ao_pattern(x, y, r));
+            }
+        }
+    }
 
     #[test]
     fn cached_ao_seeds_include_borders_and_skip_large_frames() {
