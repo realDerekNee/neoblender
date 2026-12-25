@@ -968,6 +968,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A shading-only edit must agree with a fresh acceleration structure,
+    /// even when a previous session used a different transparency class.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_scene_edits_keep_only_compatible_buffers() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let opts = PathTraceOptions {
+            width: 113,
+            height: 73,
+            samples: 8,
+            seed: 62,
+            denoise: false,
+            device: RenderDevice::Gpu,
+            ..Default::default()
+        };
+        let render = |scene: &Scene| {
+            let frame = evaluate_static(scene, 0., &BTreeMap::new());
+            let (image, stats) = crate::render_pathtrace_gpu_only(scene, &frame, &opts).unwrap();
+            assert_eq!(stats.device, "metal");
+            image.rgba
+        };
+        let scene = build_rich_test_scene();
+        let original = render(&scene);
+        let mut lit = scene.clone();
+        lit.lights[0].energy *= 0.15;
+        let mut painted = lit.clone();
+        let gold = painted.materials.get_mut("gold_mat").unwrap();
+        gold.base_color = [0.1, 0.33, 0.79];
+        gold.roughness = 0.46;
+        let mut masked = painted.clone();
+        masked.materials.get_mut("glass_mat").unwrap().alpha = 1.;
+        let mut moved = scene.clone();
+        moved.objects.get_mut("wood_cube").unwrap().transform.translation[1] += 1.;
+        let mut previous = original.clone();
+        for next in [&lit, &painted, &masked, &scene] {
+            let edited = render(next);
+            assert!(edited != previous);
+            // Force a geometry miss, then compare the same edit with a cold build.
+            render(&moved);
+            assert!(edited == render(next));
+            previous = edited;
+        }
+        assert!(previous == original);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn gpu_matches_cpu_strip_and_whole_film_sample_order() {

@@ -1642,6 +1642,7 @@ struct SceneGpuCache {
 
 struct ShadingBuffers {
     key: u128,
+    material_key: u128,
     b_mats: Buffer,
     b_objinv: Buffer,
     b_lights: Buffer,
@@ -4274,11 +4275,14 @@ fn render_attempt(
         l.d[0] = (std::f32::consts::TAU * (1. - l.a[3])).recip();
         l.d[1] = if sun_mode.as_deref() == Ok("mis") { 0. } else { 1. };
     }
+    // Light edits need fresh selection tables, but not another material
+    // pass. Include the per-scene switch that controls layer preparation.
+    let material_key = fnv1a_128(&[slice_bytes(&mats), &ctx.transport.directional.to_le_bytes()]);
     let shading_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
         slice_bytes(&[ls.mesh_radius, ls.mesh_power, ls.env_irrad]),
-        slice_bytes(&mats),
+        &material_key.to_le_bytes(),
         slice_bytes(&objinv),
         slice_bytes(&lights),
         slice_bytes(&meshl),
@@ -4287,10 +4291,15 @@ fn render_attempt(
         slice_bytes(alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
-    let upload_shading = || -> Result<ShadingBuffers, String> {
+    let upload_shading = |previous: Option<&ShadingBuffers>| -> Result<ShadingBuffers, String> {
+        let b_mats = match previous.filter(|p| p.material_key == material_key) {
+            Some(p) => p.b_mats.clone(),
+            None => material_buffer(g, &mats, ctx, true)?,
+        };
         Ok(ShadingBuffers {
             key: shading_key,
-            b_mats: material_buffer(g, &mats, ctx, true)?,
+            material_key,
+            b_mats,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: if di != 0 {
@@ -4312,9 +4321,11 @@ fn render_attempt(
     if let Some(sc) = sc_guard.as_mut().filter(|sc| sc.key == scene_key) {
         if sc.shading.key == shading_key {
             cache_hit = true;
-        } else if core {
-            // Allocate first: a failed refresh must leave the previous snapshot intact.
-            sc.shading = upload_shading()?;
+        } else {
+            // Every pipeline includes AS membership and contact classes in
+            // scene_key. Ordinary stills can keep their AS too. No rendered
+            // pixels, guide histories or per-frame textures live here.
+            sc.shading = upload_shading(Some(&sc.shading))?;
             cache_hit = true;
             if dbg {
                 eprintln!("nb: reused Metal AS, updated shading");
@@ -4526,7 +4537,7 @@ fn render_attempt(
             } else {
                 buf_with(dev, &tri_v).ok_or("buffer")?
             },
-            shading: upload_shading()?,
+            shading: upload_shading(sc_guard.as_ref().map(|old| &old.shading))?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             has_transparent,
