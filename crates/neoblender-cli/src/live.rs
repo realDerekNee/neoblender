@@ -19,7 +19,7 @@ use neoblender_kernel::evaluate_frame;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::collections::HashSet;
-use std::hash::{Hash, Hasher};
+use std::hash::{BuildHasher, Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
@@ -41,6 +41,8 @@ const MAX_PHOTO: u64 = 12 * 1024 * 1024;
 /// room's limit; one mesh beyond OMIT_EST is not sent at all (watchers get its outline, and a notice says why).
 const SPLIT_EST: usize = 12 << 20;
 const OMIT_EST: usize = 72 << 20;
+/// The worker stamps each incoming frame with an extra eight bytes.
+const ROOM_FRAME: usize = (30 << 20) - 8;
 /// How many meshes a CLI room remembers having (in its cache file), so later calls do not send them again.
 const SENT_KEEP: usize = 200_000;
 
@@ -75,14 +77,14 @@ pub struct LiveTap {
     tx: Option<SyncSender<Job>>,
     /// A CLI room's cache file and its room, rewritten with the meshes the room has once a call has fully left.
     persist: Option<RoomCache>,
-    /// False once any frame failed to leave: then nothing is remembered as sent.
+    /// Cleared on a failed delivery. The next call resends the current meshes.
     ok: Arc<AtomicBool>,
     /// Meshes too large to stream that the user has been told about.
     told: HashSet<u64>,
     /// The page anyone can watch this session on, when it streams to a shared room.
     view: Option<String>,
-    /// mesh id → (cheap fingerprint, content hash): unchanged meshes are not hashed again on every call.
-    hashes: HashMap<String, (u64, u64)>,
+    /// A raw relay and a compressed room must not reuse each other's geometry IDs.
+    raw: bool,
     worker: Option<JoinHandle<()>>,
     sent: HashSet<u64>,
     seq: u64,
@@ -163,9 +165,10 @@ impl LiveTap {
         let (tx, rx) = sync_channel::<Job>(QUEUE);
         let ok = Arc::new(AtomicBool::new(true));
         let ok2 = ok.clone();
+        let raw = std::env::var("NEOBLENDER_LIVE_RAW").is_ok_and(|v| v == "1");
         let worker = std::thread::Builder::new()
             .name("neoblender-live".into())
-            .spawn(move || send_loop(sink, rx, ok2))
+            .spawn(move || send_loop(sink, rx, ok2, raw))
             .ok()?;
         let source = std::env::var("NEOBLENDER_LIVE_SOURCE").unwrap_or_else(|_| agent_from_env().to_string());
         Some(LiveTap {
@@ -176,7 +179,7 @@ impl LiveTap {
             view,
             worker: Some(worker),
             sent,
-            hashes: HashMap::new(),
+            raw,
             seq: 0,
             source,
         })
@@ -242,20 +245,16 @@ impl LiveTap {
 
     fn job(&mut self, call: &Call, scene: &Scene, t_built: f64) -> Job {
         self.seq += 1;
+        if !self.ok.swap(true, Ordering::Relaxed) {
+            self.sent.clear();
+        }
         let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
         let mut mesh_hash = std::collections::BTreeMap::new();
         let mut meshes = Vec::new();
         let mut omitted: Vec<Value> = Vec::new();
         for (id, m) in &scene.meshes {
-            let fp = fingerprint(m);
-            let h = match self.hashes.get(id) {
-                Some((f, h)) if *f == fp => *h,
-                _ => {
-                    let h = hash_mesh(m);
-                    self.hashes.insert(id.clone(), (fp, h));
-                    h
-                }
-            };
+            let normals = authored_normals(m);
+            let h = hash_mesh(m, normals, self.raw);
             mesh_hash.insert(id.as_str(), h);
             if self.sent.contains(&h) {
                 continue;
@@ -275,25 +274,11 @@ impl LiveTap {
                 continue;
             }
             self.sent.insert(h);
-            let has_n = m.normals.len() == m.positions.len() && !m.normals.is_empty();
             meshes.push(MeshJob {
                 hash: h,
-                positions: m
-                    .positions
-                    .iter()
-                    .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
-                    .collect(),
-                // Normals derived from the smooth-angle rule are rebuilt by the viewer; authored ones travel.
-                normals: if has_n && m.source_normals {
-                    Some(
-                        m.normals
-                            .iter()
-                            .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
-                            .collect(),
-                    )
-                } else {
-                    None
-                },
+                positions: m.positions.iter().map(wire_vec).collect(),
+                // Derived normals are rebuilt from the smoothing rule in the viewer.
+                normals: normals.map(|ns| ns.iter().map(wire_vec).collect()),
                 indices: m.indices.clone(),
                 smooth: m.smooth_angle_deg,
             });
@@ -377,18 +362,18 @@ impl LiveTap {
     }
 }
 
-/// A rough upper bound on a mesh's encoded size (16-bit vertices, varint triangles, before deflate).
+/// Estimate for grouping. Enforce the room limit on the actual encoded bytes.
 fn est_bytes(vertices: usize, triangles: usize) -> usize {
     vertices * 6 + triangles * 6
 }
 
-fn bounds(p: &[[f64; 3]]) -> ([f64; 3], [f64; 3]) {
+fn bounds<T: Copy + Into<f64>>(p: &[[T; 3]]) -> ([f64; 3], [f64; 3]) {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for v in p {
         for k in 0..3 {
-            lo[k] = lo[k].min(v[k]);
-            hi[k] = hi[k].max(v[k]);
+            lo[k] = lo[k].min(v[k].into());
+            hi[k] = hi[k].max(v[k].into());
         }
     }
     (lo, hi)
@@ -398,7 +383,13 @@ fn bounds(p: &[[f64; 3]]) -> ([f64; 3], [f64; 3]) {
 /// (`kind: "meshes"`, no step), then the call with the rest. Viewers keep meshes by hash, so the order is all
 /// that matters.
 fn split(mut job: Job) -> Vec<Job> {
-    let est = |m: &MeshJob| est_bytes(m.positions.len(), m.indices.len());
+    let est = |m: &MeshJob| {
+        if m.normals.is_some() {
+            m.positions.len() * 24 + m.indices.len() * 12
+        } else {
+            est_bytes(m.positions.len(), m.indices.len())
+        }
+    };
     if job.meshes.iter().map(est).sum::<usize>() <= SPLIT_EST {
         return vec![job];
     }
@@ -444,17 +435,17 @@ impl Drop for LiveTap {
     }
 }
 
-/// The picture a render call wrote to its `out` file, for watchers: path-traced, Cycles and EEVEE stills only
+/// The picture a render call wrote to its `out` file, for watchers: path-traced, relit, Cycles and EEVEE stills
 /// (viewport previews stay the agent's own glances). Read after the call; `None` when there is none.
 pub fn photo_file(args: &Value) -> Option<Vec<u8>> {
     let mode = args.get("mode").and_then(|m| m.as_str())?;
-    if !matches!(mode, "pathtrace" | "cycles" | "eevee") {
+    if !matches!(mode, "pathtrace" | "relight" | "cycles" | "eevee") {
         return None;
     }
     photo_at(Path::new(args.get("out").and_then(|o| o.as_str())?))
 }
 
-/// A PNG or JPEG still on disk, if it is one and not huge.
+/// A PNG or JPEG still on disk within the size budget.
 pub fn photo_at(path: &Path) -> Option<Vec<u8>> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     if !matches!(ext.as_str(), "png" | "jpg" | "jpeg") || std::fs::metadata(path).ok()?.len() > MAX_PHOTO {
@@ -463,32 +454,41 @@ pub fn photo_at(path: &Path) -> Option<Vec<u8>> {
     std::fs::read(path).ok()
 }
 
+/// Plain f32/u32 data and welded u16 coordinates have the wire layout
+/// already on little-endian hosts.
+fn append_triples<T: bytemuck::Pod>(out: &mut Vec<u8>, rows: &[[T; 3]]) {
+    let bytes: &[u8] = bytemuck::cast_slice(rows);
+    #[cfg(target_endian = "little")]
+    out.extend_from_slice(bytes);
+    #[cfg(target_endian = "big")]
+    for word in bytes.chunks_exact(std::mem::size_of::<T>()) {
+        out.extend(word.iter().rev().copied());
+    }
+}
+
 /// Mesh section, compressed: vertices welded and quantised to 16 bits in the mesh's box, triangles as
 /// zigzag-delta varints, the whole section deflated. Normals are rebuilt by the viewer from `smooth`
 /// (authored normals travel as f32). `NEOBLENDER_LIVE_RAW=1`: the plain f32/u32 layout instead.
 fn encode(mut job: Job, raw: bool) -> Vec<u8> {
+    encode_frame(&mut job, raw)
+}
+
+fn encode_frame(job: &mut Job, raw: bool) -> Vec<u8> {
     let mut section: Vec<u8> = Vec::new();
-    let mut metas = Vec::new();
+    let mut metas = Vec::with_capacity(job.meshes.len());
     for m in &job.meshes {
+        // Varints may end on any byte. Float32Array and Uint32Array views
+        // into the next mesh require four-byte alignment after inflation.
+        while section.len() % 4 != 0 {
+            section.push(0);
+        }
         let off = section.len();
         if raw || m.normals.is_some() {
-            for p in &m.positions {
-                for c in p {
-                    section.extend_from_slice(&c.to_le_bytes());
-                }
-            }
+            append_triples(&mut section, &m.positions);
             if let Some(ns) = &m.normals {
-                for p in ns {
-                    for c in p {
-                        section.extend_from_slice(&c.to_le_bytes());
-                    }
-                }
+                append_triples(&mut section, ns);
             }
-            for t in &m.indices {
-                for i in t {
-                    section.extend_from_slice(&i.to_le_bytes());
-                }
-            }
+            append_triples(&mut section, &m.indices);
             metas.push(json!({"h": format!("{:016x}", m.hash), "off": off, "nv": m.positions.len(), "nt": m.indices.len(), "n": m.normals.is_some(), "smooth": m.smooth}));
             continue;
         }
@@ -512,7 +512,7 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
             }
             o
         };
-        let mut index_of: HashMap<[u16; 3], u32> = HashMap::with_capacity(m.positions.len());
+        let mut index_of = HashMap::with_capacity_and_hasher(m.positions.len(), foldhash::fast::RandomState::default());
         let mut verts: Vec<[u16; 3]> = Vec::with_capacity(m.positions.len());
         let remap: Vec<u32> = m
             .positions
@@ -525,11 +525,7 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
                 })
             })
             .collect();
-        for v in &verts {
-            for c in v {
-                section.extend_from_slice(&c.to_le_bytes());
-            }
-        }
+        append_triples(&mut section, &verts);
         let mut prev: i64 = 0;
         for t in &m.indices {
             for &i in t {
@@ -556,7 +552,10 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
         section
     } else {
         use std::io::Write as _;
-        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
+        // Large mesh blocks are latency-sensitive. The shorter match
+        // search keeps the same lossless format with similar wire sizes.
+        let level = if section.len() >= 64 << 10 { 5 } else { 6 };
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(level));
         let _ = enc.write_all(&section);
         let z = enc.finish().unwrap_or_default();
         job.header["z"] = json!({"len": z.len(), "raw": section.len()});
@@ -605,25 +604,6 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
     out
 }
 
-/// Cheap: counts plus a spread of samples. Equal fingerprints reuse the cached content hash.
-fn fingerprint(m: &neoblender_ir::TriMesh) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    m.positions.len().hash(&mut h);
-    m.indices.len().hash(&mut h);
-    m.normals.len().hash(&mut h);
-    let n = m.positions.len();
-    for k in 0..64.min(n) {
-        for c in &m.positions[k * n / 64.min(n).max(1)] {
-            c.to_bits().hash(&mut h);
-        }
-    }
-    let t = m.indices.len();
-    for k in 0..32.min(t) {
-        m.indices[k * t / 32.min(t).max(1)].hash(&mut h);
-    }
-    h.finish()
-}
-
 /// Long results keep their head and their tail: expect() results and timings come last.
 fn clip(s: &str) -> String {
     if s.len() <= TEXT_LIMIT {
@@ -653,27 +633,41 @@ fn clip_args(v: &Value) -> Value {
     }
 }
 
-fn hash_mesh(m: &neoblender_ir::TriMesh) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    m.positions.len().hash(&mut h);
-    for p in &m.positions {
-        for c in p {
-            c.to_bits().hash(&mut h);
+fn wire_vec(p: &[f64; 3]) -> [f32; 3] {
+    p.map(|c| c as f32)
+}
+
+fn authored_normals(m: &neoblender_ir::TriMesh) -> Option<&[[f64; 3]]> {
+    (m.source_normals && m.normals.len() == m.positions.len() && !m.normals.is_empty()).then_some(m.normals.as_slice())
+}
+
+/// Any coordinate, index, authored normal or crease edit can change the
+/// viewer's geometry even with identical counts and bounds. Hash the full
+/// inputs to the wire encoder, without allocating a second mesh for a hit.
+fn hash_mesh(m: &neoblender_ir::TriMesh, normals: Option<&[[f64; 3]]>, raw: bool) -> u64 {
+    fn vectors(h: &mut impl Hasher, src: &[[f64; 3]]) {
+        let mut buf = [[0f32; 3]; 256];
+        for chunk in src.chunks(buf.len()) {
+            for (dst, p) in buf.iter_mut().zip(chunk) {
+                *dst = wire_vec(p);
+            }
+            h.write(bytemuck::cast_slice(&buf[..chunk.len()]));
         }
     }
-    for t in &m.indices {
-        t.hash(&mut h);
+    let mut h = foldhash::fast::FixedState::default().build_hasher();
+    h.write_u64(m.positions.len() as u64);
+    h.write_u64(m.indices.len() as u64);
+    h.write_u64(m.smooth_angle_deg.to_bits());
+    h.write_u8((normals.is_some() as u8) | ((raw as u8) << 1));
+    vectors(&mut h, &m.positions);
+    if let Some(ns) = normals {
+        vectors(&mut h, ns);
     }
-    for p in &m.normals {
-        for c in p {
-            c.to_bits().hash(&mut h);
-        }
-    }
+    h.write(bytemuck::cast_slice(&m.indices));
     h.finish()
 }
 
-fn send_loop(sink: Sink, rx: Receiver<Job>, ok: Arc<AtomicBool>) {
-    let raw = std::env::var("NEOBLENDER_LIVE_RAW").is_ok_and(|v| v == "1");
+fn send_loop(sink: Sink, rx: Receiver<Job>, ok: Arc<AtomicBool>, raw: bool) {
     let mut told = false;
     while let Ok(job) = rx.recv() {
         match &sink {
@@ -686,10 +680,10 @@ fn send_loop(sink: Sink, rx: Receiver<Job>, ok: Arc<AtomicBool>) {
                 // Whatever queued up meanwhile goes in the same request (u32 LE length + frame each): a burst of
                 // calls costs one HTTPS round trip, not one per call.
                 let mut body = Vec::new();
-                append(&mut body, &encode(job, raw));
+                append_room(&mut body, job, raw, ROOM_FRAME, &ok);
                 while body.len() < 8 << 20 {
                     match rx.try_recv() {
-                        Ok(job) => append(&mut body, &encode(job, raw)),
+                        Ok(job) => append_room(&mut body, job, raw, ROOM_FRAME, &ok),
                         Err(_) => break,
                     }
                 }
@@ -709,6 +703,40 @@ fn send_loop(sink: Sink, rx: Receiver<Job>, ok: Arc<AtomicBool>) {
                     Err(_) => ok.store(false, Ordering::Relaxed),
                 }
             }
+        }
+    }
+}
+
+/// The room silently skips oversize frames even when the HTTP request
+/// succeeds. Check after compression on the worker thread. Retry just
+/// the affected job, preserving mesh-before-call order and the still.
+fn append_room(body: &mut Vec<u8>, mut job: Job, raw: bool, limit: usize, ok: &AtomicBool) {
+    loop {
+        let frame = encode_frame(&mut job, raw);
+        if frame.len() <= limit {
+            append(body, &frame);
+            return;
+        }
+        drop(frame);
+        if job.meshes.len() > 1 || (!job.meshes.is_empty() && job.header["kind"] == "call") {
+            let tail = job.meshes.split_off(job.meshes.len().div_ceil(2));
+            let first = Job {
+                header: json!({"kind":"meshes","source":job.header["source"],"seq":job.header["seq"],"t_emit": now_ms()}),
+                meshes: std::mem::replace(&mut job.meshes, tail),
+                image: None,
+            };
+            append_room(body, first, raw, limit, ok);
+        } else if let Some(m) = job.meshes.pop() {
+            let (lo, hi) = bounds(&m.positions);
+            let id = format!("{:016x}", m.hash);
+            job.header["omitted"] = json!([{"h":id,"nt":m.indices.len(),"min":lo,"max":hi}]);
+            eprintln!("NeoBlender live: compressed mesh {id} exceeds the room limit. Sending its outline.");
+        } else if job.image.take().is_some() {
+            eprintln!("NeoBlender live: omitting a still that exceeds the room limit.");
+        } else {
+            eprintln!("NeoBlender live: scene description exceeds the room limit.");
+            ok.store(false, Ordering::Relaxed);
+            return;
         }
     }
 }
@@ -856,9 +884,23 @@ fn post(addr: &str, body: &[u8]) -> std::io::Result<()> {
     );
     s.write_all(head.as_bytes())?;
     s.write_all(body)?;
-    let mut buf = [0u8; 64];
-    let _ = s.read(&mut buf);
-    Ok(())
+    check_relay_status(s)
+}
+
+// A successful write alone does not mean the relay accepted the frame.
+fn check_relay_status(response: impl Read) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader};
+    let mut status = String::new();
+    BufReader::new(response.take(1024)).read_line(&mut status)?;
+    let mut fields = status.split_ascii_whitespace();
+    if status.ends_with('\n')
+        && matches!(fields.next(), Some("HTTP/1.0" | "HTTP/1.1"))
+        && matches!(fields.next().and_then(|code| code.parse::<u16>().ok()), Some(200..=299))
+    {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("live relay did not acknowledge the frame"))
+    }
 }
 
 /// Decode an 8-bit RGB/RGBA (or grey) PNG and re-encode it as a progressive JPEG.
@@ -907,6 +949,178 @@ mod tests {
             indices: vec![[0, 0, 0]; tris],
             smooth: 30.0,
         }
+    }
+
+    fn tap() -> LiveTap {
+        LiveTap {
+            tx: None,
+            persist: None,
+            ok: Arc::new(AtomicBool::new(true)),
+            told: HashSet::new(),
+            view: None,
+            raw: false,
+            worker: None,
+            sent: HashSet::new(),
+            seq: 0,
+            source: "test".into(),
+        }
+    }
+
+    fn call() -> Call<'static> {
+        Call {
+            iface: "test",
+            tool: "eval",
+            args: &Value::Null,
+            ok: true,
+            text: "",
+            t_call: 0.,
+            image: None,
+        }
+    }
+
+    #[test]
+    fn same_size_edits_send_only_the_changed_mesh() {
+        let mut scene = Scene::new();
+        let m = neoblender_ir::TriMesh {
+            positions: (0..128).map(|i| [i as f64, 1., 2.]).collect(),
+            normals: vec![[0., 0., 1.]; 128],
+            source_normals: true,
+            indices: (0..64).map(|i| [i, i + 1, i + 2]).collect(),
+            ..Default::default()
+        };
+        scene.meshes.insert("part".into(), m.clone());
+        scene.meshes.insert("other".into(), m);
+        let mut tap = tap();
+        let mut ids = HashSet::new();
+        for edit in 0..6 {
+            let mesh = scene.meshes.get_mut("part").unwrap();
+            match edit {
+                1 => mesh.positions[1][0] = 1.5,
+                2 => mesh.indices[1].swap(0, 1),
+                3 => mesh.normals[1] = [0., 1., 0.],
+                4 => mesh.source_normals = false,
+                5 => mesh.smooth_angle_deg = 75.,
+                _ => {}
+            }
+            let j = tap.job(&call(), &scene, 0.);
+            assert_eq!(j.meshes.len(), 1);
+            assert!(ids.insert(j.meshes[0].hash));
+            assert_eq!(j.meshes[0].normals.is_some(), edit < 4);
+            assert!(tap.job(&call(), &scene, 0.).meshes.is_empty());
+        }
+        // A change below wire precision or to derived normals travels as
+        // the same geometry. Raw and quantized encodings stay distinct.
+        let mesh = scene.meshes.get_mut("part").unwrap();
+        mesh.positions[1][0] += 1e-12;
+        mesh.normals[7] = [1., 0., 0.];
+        assert!(tap.job(&call(), &scene, 0.).meshes.is_empty());
+        tap.raw = true;
+        assert_eq!(tap.job(&call(), &scene, 0.).meshes.len(), 2);
+    }
+
+    #[test]
+    fn lost_delivery_invalidates_live_geometry_for_the_next_call() {
+        let mut scene = Scene::new();
+        scene.meshes.insert("a".into(), neoblender_ir::TriMesh::default());
+        let mut tap = tap();
+        let (tx, rx) = sync_channel(1);
+        tap.tx = Some(tx);
+        tap.emit(call(), &scene);
+        assert_eq!(rx.try_recv().unwrap().meshes.len(), 1);
+        tap.ok.store(false, Ordering::Relaxed);
+        tap.emit(call(), &scene);
+        assert_eq!(rx.try_recv().unwrap().meshes.len(), 1);
+        tap.emit(call(), &scene);
+        tap.emit(call(), &scene); // full queue
+        assert!(rx.try_recv().unwrap().meshes.is_empty());
+        tap.emit(call(), &scene);
+        assert_eq!(rx.try_recv().unwrap().meshes.len(), 1);
+        for status in ["HTTP/1.1 200 OK\r\n", "HTTP/1.0 204 No Content\r\n"] {
+            check_relay_status(status.as_bytes()).unwrap();
+        }
+        for status in ["", "HTTP/1.1 200", "HTTP/1.1 503 Busy\r\n", "invalid\r\n"] {
+            assert!(check_relay_status(status.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn authored_normals_are_aligned_after_odd_length_varints() {
+        let mut first = mesh(1, 3, 1);
+        first.positions = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]];
+        first.indices[0] = [0, 1, 2];
+        let mut second = mesh(2, 3, 1);
+        second.positions = first.positions.clone();
+        second.normals = Some(vec![[0., 0., 1.]; 3]);
+        second.indices[0] = [2, 1, 0];
+        let bytes = encode(
+            Job {
+                header: json!({"kind":"call"}),
+                meshes: vec![first, second],
+                image: None,
+            },
+            false,
+        );
+        let n = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let h: Value = serde_json::from_reader(flate2::read::DeflateDecoder::new(&bytes[8..8 + n])).unwrap();
+        assert_eq!(h["meshes"][0]["len"], 21);
+        assert_eq!(h["meshes"][1]["off"], 24);
+        let mut section = Vec::new();
+        flate2::read::DeflateDecoder::new(&bytes[8 + n..])
+            .read_to_end(&mut section)
+            .unwrap();
+        assert_eq!(&section[21..24], &[0; 3]);
+        assert_eq!(&section[36..40], &1f32.to_le_bytes());
+        assert_eq!(&section[68..72], &1f32.to_le_bytes());
+        assert_eq!(&section[96..100], &2u32.to_le_bytes());
+    }
+
+    #[test]
+    fn room_limits_use_actual_encoded_lengths_and_never_lose_the_call() {
+        let job = |meshes| Job {
+            header: json!({"kind":"call", "seq":42, "source":"test"}),
+            meshes,
+            image: Some(vec![1; 48]),
+        };
+        let ok = AtomicBool::new(true);
+        let frames = |job| {
+            let mut body = Vec::new();
+            append_room(&mut body, job, true, 550, &ok);
+            let mut bytes = body.as_slice();
+            let mut frames = Vec::<Value>::new();
+            while !bytes.is_empty() {
+                let len = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+                assert!(len <= 550);
+                let frame = &bytes[4..4 + len];
+                assert_eq!(&frame[..4], b"NBL1");
+                let hn = u32::from_le_bytes(frame[4..8].try_into().unwrap()) as usize;
+                frames.push(serde_json::from_slice(&frame[8..8 + hn]).unwrap());
+                bytes = &bytes[4 + len..];
+            }
+            frames
+        };
+        let split = frames(job(vec![mesh(1, 12, 10), mesh(2, 12, 10), mesh(3, 12, 10)]));
+        assert!(split.len() >= 3);
+        assert!(split[..split.len() - 1]
+            .iter()
+            .all(|h| h["kind"] == "meshes" && h["seq"] == 42));
+        assert_eq!(split.last().unwrap()["kind"], "call");
+        assert_eq!(split.last().unwrap()["image"]["len"], 48);
+        let ids: Vec<_> = split
+            .iter()
+            .flat_map(|h| h["meshes"].as_array().unwrap())
+            .map(|m| m["h"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["0000000000000001", "0000000000000002", "0000000000000003"]);
+        let oversized = frames(job(vec![mesh(5, 150, 70)]));
+        assert_eq!(oversized.len(), 2);
+        assert_eq!(oversized[0]["omitted"][0]["nt"], 70);
+        assert_eq!(oversized[1]["kind"], "call");
+        assert_eq!(oversized[1]["image"]["len"], 48);
+        assert!(ok.load(Ordering::Relaxed));
+        let mut huge = job(Vec::new());
+        huge.header["args"] = json!("x".repeat(1024));
+        assert!(frames(huge).is_empty());
+        assert!(!ok.load(Ordering::Relaxed));
     }
 
     #[test]
