@@ -3387,17 +3387,9 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
 }
 
 // Follow ideal (zero microfacet roughness) guide rays independently of noisy
-// radiance paths. Shared stratified alpha/Fresnel decisions retain the expected
-// mixture while making the refracted contours coherent between neighboring
-// pixels. No light sampling, Russian roulette, or indirect glossy blur is used.
-fn specular_guide(
-    ctx: &Ctx,
-    o0: [f32; 3],
-    d0: [f32; 3],
-    first: Option<Hit>,
-    _s: Sampler,
-    path_len0: f32,
-) -> ([f32; 3], [f32; 3]) {
+// radiance paths. Deterministic alpha and Fresnel branches retain coherent
+// contours. No light sampling, Russian roulette, or indirect glossy blur.
+fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> ([f32; 3], [f32; 3]) {
     struct Branch {
         o: [f32; 3],
         d: [f32; 3],
@@ -3416,7 +3408,7 @@ fn specular_guide(
     let mut skip = u32::MAX;
     let mut contact: Option<u32> = None;
     let mut step = 0u32;
-    let mut path_len = path_len0;
+    let mut path_len = 0.;
     let mut hit = first;
     let mut have_hit = true;
     let mut budget = 0u32;
@@ -3958,6 +3950,39 @@ mod guide_tests {
     // straight-through background. The red rough-metal target must terminate
     // the guide at roughness 0.12; the old alpha threshold passed through it.
     #[test]
+    fn ideal_samples_are_coherent_and_only_for_standard_guides() {
+        let mut mats = [MatInfo {
+            m: Material {
+                transmission: 1.,
+                roughness: 0.01,
+                ..Material::default()
+            },
+            emission: [0.; 3],
+            transparency: 0.,
+            bump: None,
+            has_proc: false,
+            maps: None,
+        }];
+        for mode in [CpuGuideMode::Off, CpuGuideMode::Hdr] {
+            assert!(ideal_guide_samples(&mats, mode).is_empty());
+        }
+        let glass = ideal_guide_samples(&mats, CpuGuideMode::Standard);
+        assert_eq!(glass.len(), 8);
+        for (si, offsets) in glass.iter().enumerate() {
+            let [x, y, u, v] = Sampler::new(0, 0, 0x41f236a9, si as u32).next4();
+            assert_eq!(*offsets, [filter_offset(x), filter_offset(y), u, v]);
+        }
+        mats[0].transparency = 0.3;
+        assert_eq!(ideal_guide_samples(&mats, CpuGuideMode::Standard), glass[..2]);
+        mats[0].transparency = 0.;
+        mats[0].m.transmission = 0.;
+        mats[0].m.metallic = 1.;
+        assert_eq!(ideal_guide_samples(&mats, CpuGuideMode::Standard), glass[..2]);
+        mats[0].m.roughness = 0.5;
+        assert!(ideal_guide_samples(&mats, CpuGuideMode::Standard).is_empty());
+    }
+
+    #[test]
     fn ideal_glass_and_mirror_guide_hit_rough_surface() {
         fn tri(z: f32, x: f32, r: f32, mat: u32, normal: [f32; 3]) -> PackedTri {
             PackedTri {
@@ -4050,16 +4075,8 @@ mod guide_tests {
             };
             let o = [-0.75, 0.0, 1.0];
             let d = [0.6, 0.0, -0.8];
-            let mut alb = [0.0; 3];
-            let mut nrm = [0.0; 3];
-            for si in 0..32 {
-                let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
-                let (a, n) = specular_guide(&ctx, o, d, first, Sampler::new(0, 0, 0x2dc842a9, si), 0.0);
-                alb = add(alb, a);
-                nrm = add(nrm, n);
-            }
-            alb = scale(alb, 1.0 / 32.0);
-            nrm = scale(nrm, 1.0 / 32.0);
+            let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
+            let (alb, nrm) = specular_guide(&ctx, o, d, first);
             assert!(alb[0] > 0.65 && alb[1] < 0.2, "glass={glass}: {alb:?}");
             assert!(nrm[2] * if glass { 1.0 } else { -1.0 } > 0.8, "glass={glass}: {nrm:?}");
         }
@@ -5757,36 +5774,54 @@ impl CpuCam {
     }
 }
 
-/// Recompute the guide AOVs of pixels whose center ray sees smooth glass or mirror. Camera samples and ideal-path
-/// choices are coherent between pixels, while the original path trace and direct (non-specular) guides remain
-/// unchanged. Returns the albedo and normal sums scaled to `n` samples (`spp` picks the guide sample count).
-fn cpu_ideal_guide(ctx: &Ctx, cam: &CpuCam, px: usize, py: usize, _spp: u32, n: f32) -> Option<([f32; 3], [f32; 3])> {
+// All pixels use the same lens samples and subpixel offsets. Choose the
+// pattern once per render, including for scenes with many alpha textures.
+fn ideal_guide_samples(mats: &[MatInfo], mode: CpuGuideMode) -> Vec<[f32; 4]> {
+    if mode != CpuGuideMode::Standard || !mats.iter().any(wants_ideal_guide) {
+        return Vec::new();
+    }
+    let has_transm = mats.iter().any(|m| m.m.transmission > 1e-5);
+    let has_transp = mats
+        .iter()
+        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
+    let count = if !has_transm || has_transp { 2 } else { 8 };
+    (0..count)
+        .map(|si| {
+            let [x, y, u, v] = Sampler::new(0, 0, 0x41f236a9, si).next4();
+            [filter_offset(x), filter_offset(y), u, v]
+        })
+        .collect()
+}
+
+/// Recompute the guide AOVs of pixels whose center ray sees smooth glass or mirror.
+/// Return the albedo and normal sums scaled to the pixel's actual sample count.
+fn cpu_ideal_guide(
+    ctx: &Ctx,
+    cam: &CpuCam,
+    px: usize,
+    py: usize,
+    samples: &[[f32; 4]],
+    n: f32,
+) -> Option<([f32; 3], [f32; 3])> {
     let dir = cam.dir(px as f32 + 0.5, py as f32 + 0.5);
     let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX)?;
     let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
     if !wants_ideal_guide(mi) {
         return None;
     }
-    let has_transp = ctx
-        .mats
-        .iter()
-        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
-    let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
-    let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
     let mut sa = [0.0f32; 3];
     let mut sn = [0.0f32; 3];
-    for si in 0..guide_spp {
-        let uc = Sampler::new(0, 0, 0x41f236a9, si).next4();
-        let fx = px as f32 + 0.5 + filter_offset(uc[0]);
-        let fy = py as f32 + 0.5 + filter_offset(uc[1]);
-        let (o, d) = cam.lens(cam.dir(fx, fy), uc[2], uc[3]);
+    for &[dx, dy, u, v] in samples {
+        let fx = px as f32 + 0.5 + dx;
+        let fy = py as f32 + 0.5 + dy;
+        let (o, d) = cam.lens(cam.dir(fx, fy), u, v);
         let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
-        let sampler = Sampler::new(0, 0, 0x2dc842a9, si);
-        let (a, nn) = specular_guide(ctx, o, d, first, sampler, 0.0);
+        let (a, nn) = specular_guide(ctx, o, d, first);
         sa = add(sa, a);
         sn = add(sn, nn);
     }
-    Some((scale(sa, n / guide_spp as f32), scale(sn, n / guide_spp as f32)))
+    let weight = n / samples.len() as f32;
+    Some((scale(sa, weight), scale(sn, weight)))
 }
 
 /// CPU still render with adaptive sampling (crate::adaptive): every active pixel takes the samples up to the next
@@ -5798,7 +5833,7 @@ fn render_cpu_adaptive(
     spp: u32,
     seed: u32,
     mode: CpuGuideMode,
-    has_ideal_guide: bool,
+    ideal: &[[f32; 4]],
     a: crate::adaptive::Adaptive,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     #[derive(Clone, Copy, Default)]
@@ -5875,8 +5910,8 @@ fn render_cpu_adaptive(
                 let n = p.count.max(1) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
                 if let Some((ra, rn)) = guides.as_mut() {
-                    if has_ideal_guide {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, spp, n) {
+                    if !ideal.is_empty() {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, ideal, n) {
                             ra[x] = ga;
                             rn[x] = gn;
                         }
@@ -5939,7 +5974,7 @@ fn render_cpu(
     } else {
         CpuGuideMode::Standard
     };
-    let ideal = mode == CpuGuideMode::Standard && ctx.mats.iter().any(wants_ideal_guide);
+    let ideal = ideal_guide_samples(&ctx.mats, mode);
     let cam = CpuCam {
         w: win.film_w,
         h: win.film_h,
@@ -5954,12 +5989,12 @@ fn render_cpu(
         focus,
     };
     if let Some(a) = adaptive.filter(|_| split.is_none()) {
-        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, ideal, a);
+        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, &ideal, a);
     }
     if let Some(path) = split {
-        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, ideal)
+        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, &ideal)
     } else {
-        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, ideal)
+        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, &ideal)
     }
 }
 
@@ -5970,7 +6005,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     seed: u32,
     split_path: Option<std::ffi::OsString>,
     mode: CpuGuideMode,
-    has_ideal_guide: bool,
+    ideal: &[[f32; 4]],
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let win = cam.win;
     // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
@@ -6038,8 +6073,8 @@ fn render_cpu_impl<const SPLIT: bool>(
                             stats.add(&r, &path_split);
                         }
                     }
-                    if end == spp && has_ideal_guide {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + px, y0 + py, spp, spp as f32) {
+                    if end == spp && !ideal.is_empty() {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + px, y0 + py, ideal, spp as f32) {
                             sa = ga;
                             sn = gn;
                         }
