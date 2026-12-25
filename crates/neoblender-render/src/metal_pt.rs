@@ -2227,10 +2227,20 @@ pub(crate) fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T])
     }
 }
 
+/// Process-wide opt-out for shared displays and offline validation. Like the
+/// device and denoiser caches, this is fixed at first use.
+pub(crate) fn disabled() -> bool {
+    static DISABLED: OnceLock<bool> = OnceLock::new();
+    *DISABLED.get_or_init(|| neoblender_ir::envvar::var("DISABLE_METAL").as_deref() == Ok("1"))
+}
+
 /// `MTLCreateSystemDefaultDevice()`, with Metal (and the Foundation classes the bindings use) loaded here on first
 /// GPU use instead of being linked: the `hb` binary is linked with `-dead_strip_dylibs`, so CLI calls that never
 /// touch the GPU don't load Metal/Foundation/CoreFoundation at process start (~0.6 ms of every call on an M6).
 pub(crate) fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
+    if disabled() {
+        return None;
+    }
     extern "C" {
         fn dlopen(filename: *const std::ffi::c_char, flag: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
@@ -2520,10 +2530,10 @@ fn compact_guide_lanes(setting: Option<&str>, width: u32, height: u32) -> u32 {
     if u64::from(width) * u64::from(height) > 1 << 31 {
         return 0;
     }
-    match setting.and_then(|v| v.parse::<u32>().ok()) {
-        Some(lanes @ (1 | 2 | 4 | 8 | 16 | 32)) => lanes,
-        _ => 0,
-    }
+    setting
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|lanes| lanes.is_power_of_two() && *lanes <= 32)
+        .unwrap_or_default()
 }
 
 #[test]

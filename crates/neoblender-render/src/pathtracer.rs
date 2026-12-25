@@ -5150,7 +5150,7 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
-    if device != RenderDevice::Cpu {
+    if device != RenderDevice::Cpu && !crate::metal_pt::disabled() {
         let cam = crate::metal_pt::Camera {
             eye: eye_f,
             fwd: fwd_f,
@@ -6013,7 +6013,7 @@ pub fn prewarm_gpu_for_still(denoise: bool, samples: u32, pixels: usize) {
         });
     }
     #[cfg(target_os = "macos")]
-    if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
+    if RenderDevice::Auto.resolve() != RenderDevice::Cpu && !crate::metal_pt::disabled() {
         std::thread::spawn(move || {
             let _ = crate::metal_pt::device_name();
             if denoise && !denoise_disabled_by_env() && pick_denoiser(true, samples, pixels, false) == Denoiser::MetalNn
@@ -6082,7 +6082,8 @@ pub fn gpu_device_name() -> Option<String> {
 /// Whether a GPU path tracer (Metal on macOS, OptiX with `--features cuda`) can run here. On macOS this is assumed
 /// (the Metal device is probed lazily, as before); the NVIDIA backend is initialised by this call.
 fn gpu_backend_available() -> bool {
-    if cfg!(target_os = "macos") {
+    #[cfg(target_os = "macos")]
+    if !crate::metal_pt::disabled() {
         return true;
     }
     #[cfg(feature = "cuda")]

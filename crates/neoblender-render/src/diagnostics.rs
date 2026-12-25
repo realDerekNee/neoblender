@@ -17,7 +17,9 @@ pub fn diagnostics(warm: bool) -> Value {
     #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_mut))]
     let mut gpu = json!({ "backend": Value::Null, "name": Value::Null });
     #[cfg(target_os = "macos")]
-    if let Some(name) = crate::metal_pt::device_name() {
+    if crate::metal_pt::disabled() {
+        notes.push("NB_DISABLE_METAL=1 disables the Metal tracer and denoisers for this process".into());
+    } else if let Some(name) = crate::metal_pt::device_name() {
         gpu = json!({ "backend": "metal", "name": name });
         if warm {
             let t = std::time::Instant::now();
