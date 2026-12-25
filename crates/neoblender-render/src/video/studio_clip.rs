@@ -1,8 +1,10 @@
 //! Ordered, bounded studio video rendering. Only adjacent identical
 //! exposures may share pixels. A moving camera can still share geometry.
 use super::{encoder, same_radiance_state, AnimRenderStats, EvaluatedFrame, Scene, VideoMode};
-use crate::bvh::flatten_scene_tris;
-use crate::studio::{render_prepared, render_studio, StudioOptions, StudioView};
+use crate::bvh::{flatten_scene_tris, FrameBatch};
+#[cfg(test)]
+use crate::studio::render_studio;
+use crate::studio::{render_prepared, AoPattern, StudioOptions, StudioView};
 use crate::ImageBuffer;
 use rayon::prelude::*;
 use std::borrow::Borrow;
@@ -80,6 +82,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
     let limit = batch_size(scene, width, height);
     let mut previous: Option<(F, ImageBuffer)> = None;
     let mut geometry = None;
+    let mut ao = AoPattern::default();
     let mut batch = Vec::with_capacity(limit);
     let mut runs: Vec<(usize, usize)> = Vec::with_capacity(limit);
     loop {
@@ -118,13 +121,27 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
             let (tris, materials, _) = flatten_scene_tris(scene, first);
             geometry = Some((tris, materials));
         }
+        if runs.len() >= 3 {
+            ao.prepare(width, height);
+        }
+        let partial = if fixed {
+            None
+        } else {
+            FrameBatch::prepare(scene, runs.iter().map(|&(i, _)| batch[i].borrow()))
+        };
         let mut images: Vec<_> = runs
             .par_iter()
-            .map(|&(i, _)| {
+            .enumerate()
+            .map(|(slot, &(i, _))| {
                 let frame = batch[i].borrow();
-                match &geometry {
-                    Some((tris, materials)) => render_prepared(scene, frame, &opts, tris, materials),
-                    None => render_studio(scene, frame, &opts),
+                if let Some((tris, materials)) = &geometry {
+                    render_prepared(scene, frame, &opts, tris, materials, &ao)
+                } else if let Some(parts) = &partial {
+                    let (tris, materials) = parts.geometry(slot);
+                    render_prepared(scene, frame, &opts, &tris, materials, &ao)
+                } else {
+                    let (tris, materials, _) = flatten_scene_tris(scene, frame);
+                    render_prepared(scene, frame, &opts, &tris, &materials, &ao)
                 }
             })
             .collect();
