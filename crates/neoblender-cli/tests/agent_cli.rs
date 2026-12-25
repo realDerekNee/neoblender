@@ -86,6 +86,51 @@ fn dsl_errors_are_distinct_from_cli_flags() {
     }
 }
 #[test]
+fn studio_samples_are_independent_and_validated_before_any_export() {
+    let d = std::env::temp_dir().join(format!("nb-studio-samples-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("model.nb");
+    let dst = d.join("camera.png");
+    let sheet = d.join("sheet.png");
+    std::fs::write(&src, "part=cube(1)").unwrap();
+    std::fs::write(&dst, b"keep").unwrap();
+    let file = src.to_str().unwrap();
+    let png = dst.to_str().unwrap();
+    for bad in ["0", "2", "4.2", "16px", "32"] {
+        let issue = run(
+            &["eval", file, "--render", png, "--studio-samples", bad, "--json"],
+            false,
+        );
+        assert_eq!(issue["error"]["code"], "ARGUMENT");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"keep");
+    }
+    let issue = run(&["eval", file, "--studio-samples", "4", "--json"], false);
+    assert!(issue["error"]["message"].as_str().unwrap().contains("--render"));
+    let args = [
+        "eval", file, "--render", png, "--view", "iso", "-W", "95", "-H", "63", "--json",
+    ];
+    let default = run(&args, true);
+    assert_eq!(default["artifacts"][0]["details"]["studio_samples"], 1);
+    let one = std::fs::read(&dst).unwrap();
+    let mut options = args.to_vec();
+    options.extend([
+        "--studio-samples",
+        "4",
+        "--filmstrip",
+        sheet.to_str().unwrap(),
+        "-s",
+        "5",
+    ]);
+    let four = run(&options, true);
+    assert_ne!(std::fs::read(&dst).unwrap(), one);
+    for i in 0..2 {
+        assert_eq!(four["artifacts"][i]["details"]["studio_samples"], 4);
+    }
+    assert_eq!(four["artifacts"][1]["details"]["width"], 600);
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn json_reports_real_geometry_and_artifacts() {
     let d = std::env::temp_dir().join(format!("nb-agent-cli-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

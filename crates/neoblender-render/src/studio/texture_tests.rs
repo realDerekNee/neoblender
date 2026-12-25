@@ -1,4 +1,5 @@
 use super::*;
+use crate::image::hdr_to_rgba8;
 use neoblender_ir::{ImageMap, MaterialMaps};
 
 fn map(name: &str) -> ImageMap {
@@ -48,6 +49,10 @@ fn face(z: f32, slot: u32) -> PackedTri {
 }
 
 fn center(scene: &Scene, materials: &[Material], tris: &[PackedTri]) -> [u8; 4] {
+    sampled_center(scene, materials, tris, StudioSamples::One)
+}
+
+fn sampled_center(scene: &Scene, materials: &[Material], tris: &[PackedTri], samples: StudioSamples) -> [u8; 4] {
     let cam = ViewCamera::build_ortho(Vec3::new(0., 0., 4.), Vec3::ZERO, Vec3::Y, 1., 1., 0.1, 12.);
     let opts = StudioOptions {
         width: 65,
@@ -71,11 +76,51 @@ fn center(scene: &Scene, materials: &[Material], tris: &[PackedTri]) -> [u8; 4] 
         &cam,
         "",
         &opts,
-        &StudioResources::default(),
+        &StudioResources::with_samples(samples),
         &std::sync::OnceLock::new(),
     );
     let i = (32 * 65 + 32) * 4;
     img.rgba[i..i + 4].try_into().unwrap()
+}
+
+#[test]
+fn partial_coverage_is_averaged_in_linear_light_at_the_tile_boundary() {
+    let scene = Scene::default();
+    // Pixel 32 spans [-1/65, 1/65] on the X axis and starts the next
+    // tile. A vertical edge at x=0 covers its right half.
+    let mut front = face(1., 0);
+    front.v0[0] = 0.;
+    let back = face(0., 1);
+    for samples in [StudioSamples::Four, StudioSamples::Sixteen] {
+        for alpha in [1., 0.5] {
+            let mats = [unlit([4., 0., 0.], alpha), unlit([0., 1., 0.], 1.)];
+            let expected = hdr_to_rgba8([2. * alpha, 1. - 0.5 * alpha, 0.], 1.05);
+            for tris in [[front, back], [back, front]] {
+                assert_eq!(sampled_center(&scene, &mats, &tris, samples), expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn masked_texels_resolve_independently_on_a_single_face() {
+    let mut scene = Scene::default();
+    scene
+        .images
+        .insert("split", 2, 1, vec![255, 0, 0, 0, 255, 0, 0, 255])
+        .unwrap();
+    let mut mats = [unlit([1.; 3], 1.), unlit([0., 0., 1.], 1.)];
+    let spec = mats[0].maps.as_mut().unwrap();
+    spec.base_color = Some(map("split"));
+    spec.alpha_test = 0.5;
+    let mut face0 = face(1., 0);
+    face0.uv1[0] = 1.5;
+    for samples in [StudioSamples::Four, StudioSamples::Sixteen] {
+        assert_eq!(
+            sampled_center(&scene, &mats, &[face0, face(0., 1)], samples),
+            hdr_to_rgba8([0.5, 0., 0.5], 1.05)
+        );
+    }
 }
 
 #[test]

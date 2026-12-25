@@ -10,6 +10,7 @@ pub(super) struct Tile<'a> {
     pub tw: usize,
     pub th: usize,
     pub wu: usize,
+    pub sample: [f32; 2],
 }
 
 impl Tile<'_> {
@@ -22,6 +23,7 @@ impl Tile<'_> {
             tw,
             th,
             wu,
+            sample,
         } = self;
         let bx0 = (st.min_x as usize).max(x0);
         let bx1 = (st.max_x as usize).min(x0 + tw - 1);
@@ -40,8 +42,8 @@ impl Tile<'_> {
         let a2 = vy0 - vy1;
         let b2 = vx1 - vx0;
 
-        let start_x = bx0 as f32 + 0.5;
-        let start_y = by0 as f32 + 0.5;
+        let start_x = bx0 as f32 + sample[0];
+        let start_y = by0 as f32 + sample[1];
 
         // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
         // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)

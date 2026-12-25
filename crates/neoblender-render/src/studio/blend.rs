@@ -59,6 +59,7 @@ impl Scratch {
         origin: [usize; 2],
         size: [usize; 2],
         wire: bool,
+        sample: [f32; 2],
     ) {
         if self.touched.is_empty() {
             return;
@@ -72,7 +73,10 @@ impl Scratch {
             let i = (slot / TILE) * w + x;
             let opaque = band[i];
             let list = &mut self.pixels[slot];
-            let bg = backdrop((x as f64 + 0.5) * inv_w, (y as f64 + 0.5) * inv_h);
+            let bg = backdrop(
+                (x as f64 + sample[0] as f64) * inv_w,
+                (y as f64 + sample[1] as f64) * inv_h,
+            );
             let mut pixel = [0., 0., 0., 1.];
             for &Layer { hit, opacity } in list.iter() {
                 if (hit.z_ndc, hit.tri_idx) >= (opaque.z_ndc, opaque.tri_idx) {

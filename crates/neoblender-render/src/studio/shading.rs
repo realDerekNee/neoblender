@@ -20,7 +20,7 @@ pub(super) struct Shader<'a> {
     pub tris: &'a [PackedTri],
     pub materials: &'a [Material],
     pub bindings: &'a Bindings,
-    cam: &'a ViewCamera,
+    pub cam: &'a ViewCamera,
     env: &'a Environment,
     lights: Vec<StudioLight>,
     contact: &'a super::contact::Contact,

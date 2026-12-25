@@ -23,6 +23,11 @@ try {
     assert.throws(() => scene.renderFilmstrip({ height: invalid }), RangeError);
     assert.throws(() => scene.renderPathtrace({ samples: invalid }), RangeError);
   }
+  for (const samples of [0, 2, 8, 16.2, '4', null, NaN, 2 ** 32 + 4]) {
+    assert.throws(() => scene.renderStudio({ samples }), RangeError);
+    assert.throws(() => scene.renderFilmstrip({ samples }), RangeError);
+  }
+  assert.throws(() => scene.renderStudio({ samples: 16, width: 8192, height: 8192 }), RangeError);
   assert.throws(() => scene.renderStudio({ frame: NaN }), RangeError);
   assert.throws(() => scene.renderFilmstrip({ width: 1, height: 0xFFFFFFFF }), RangeError);
   assert.throws(() => scene.renderPathtrace({ exposure: 1e120 }), RangeError);
@@ -44,6 +49,14 @@ expect("touch",pin,stop,frame=10)
 expect("in_frame",pin,frame=10)`;
   assert.equal(scene.eval(hinge, { requireExpect: true }).expect.passed, 3);
   const posed = scene.glb();
+  const opts = { width: 143, height: 97, view: 'cam', frame: 2.5 };
+  const one = scene.renderStudio(opts);
+  assert.deepEqual(one, scene.renderStudio({ ...opts, samples: 1 }));
+  const four = scene.renderStudio({ ...opts, samples: 4 });
+  assert.notDeepEqual(one, four);
+  assert.notDeepEqual(four, scene.renderStudio({ ...opts, samples: 16 }));
+  assert.deepEqual(four, (await evaluate(hinge, { ...opts, studioSamples: 4, render: 'cam' })).render);
+  await assert.rejects(evaluate(hinge, { studioSamples: 4 }), /render or filmstrip/);
   assert.throws(() => scene.eval('rig("a") { bone("b",parent="b",head=(0,0,0)) }'), /cycle/);
   assert.throws(() => scene.eval('limit_loc(pin,min=(0,1,0),max=(0,0,0))', edit), /y limits/);
   assert.deepEqual(scene.glb(), posed);
@@ -98,6 +111,7 @@ try {
     assert.equal(readFileSync(out, 'utf8'), 'kept');
   }
   for (const args of [['-W', '9px'], ['-H', '-1'], ['-s', '1.2'], ['--frame', 'NaN'], ['--exposure', '1e80'],
+    ['--studio-samples', '4'], ['--studio-samples', '8', '--render', join(dir, 'bad.png')],
     ['--render', join(dir, 'large.png'), '-W', '65536', '-H', '65536']]) {
     const r = spawnSync(process.execPath, [cli, 'eval', '-', '--out', out, '--json', ...args],
       { input: plate, encoding: 'utf8' });
@@ -105,6 +119,12 @@ try {
     assert.equal(JSON.parse(r.stdout).error.code, 'ARGUMENT');
     assert.equal(readFileSync(out, 'utf8'), 'kept');
   }
+  const preview = join(dir, 'aa.png');
+  const aa = spawnSync(process.execPath, [cli, 'eval', '-', '--render', preview, '--studio-samples', '4',
+    '--view', 'iso', '-W', '109', '-H', '91'], { input: plate, encoding: 'utf8' });
+  assert.equal(aa.status, 0, aa.stderr);
+  const expected = await evaluate(plate, { render: 'iso', studioSamples: 4, width: 109, height: 91 });
+  assert.deepEqual(readFileSync(preview), Buffer.from(expected.render));
   const ok = run(plate);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).expect.passed, 1);

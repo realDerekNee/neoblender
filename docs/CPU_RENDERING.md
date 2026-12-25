@@ -347,6 +347,28 @@ filtering so the kernel can use neighbors across the boundaries.
 
 ## Studio previews and display output
 
+For a still or filmstrip, use `--studio-samples 4` to smooth silhouettes,
+small holes, texture edges and reflections. Use `16` for more demanding
+details. The default `1` samples the centre of each pixel. This setting
+is independent of path tracing `--samples` and does not apply to movies.
+
+```sh
+neoblender eval examples/01_precision_flange.nb --render part.png --view cam --studio-samples 4
+```
+
+The MCP tools `nb_eval` (with `preview`) and `nb_render` and the HTTP
+`/render` endpoint accept `studio_samples`. In Rust use
+`render_studio_sampled` or `render_filmstrip_sampled` with
+`StudioSamples::Four` or `StudioSamples::Sixteen`.
+
+The subpixel pattern is fixed across frames. Each sample tests visibility,
+interpolates the material, shades the surface and resolves transparency,
+occlusion and outlines. Samples share transformed geometry, tile lists and
+ground shadows. The renderer averages linear light before tone mapping.
+It draws labels and axes once at output size. More samples cost more CPU
+time. Both sampled modes store one extra 12-byte RGB sum per output pixel
+(about 24 MiB at 1920 × 1080), independent of sample count.
+
 Studio previews, filmstrips and Studio movies read base colour, emission,
 metallic, roughness, normal and occlusion images. They use the image's UV
 set, transform and sampling mode. Studio applies glTF occlusion to its

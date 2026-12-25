@@ -20,6 +20,7 @@ USAGE:
   neoblender eval <script.nb | -> [options]
     --out <file.glb>       Export binary glTF (repeatable; .obj/.stl/.3mf/.usda/.blend need native hb)
     --render <out.png>     CPU studio preview (--view quad|iso|cam|front|right|left|back|top)
+    --studio-samples N     Subpixel samples for --render and --filmstrip (1, 4 or 16, default 1)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint${
       features().includes('pathtrace')
@@ -56,7 +57,7 @@ function cmdEval(args) {
   let scriptPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
-  let width = 800, height = 600, samples = 12, frame;
+  let width = 800, height = 600, samples = 12, frame, studioSamples;
   let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
@@ -75,6 +76,10 @@ function cmdEval(args) {
     if ((a === '--out' || a === '-o') && hasVal) outs.push(args[++i]);
     else if ((a === '--render' || a === '--studio') && hasVal) studioOut = args[++i];
     else if (a === '--view' && hasVal) view = args[++i];
+    else if (a === '--studio-samples') {
+      studioSamples = num(args[++i], a);
+      if (![1, 4, 16].includes(studioSamples)) throw new RangeError('--studio-samples must be 1, 4 or 16');
+    }
     else if (a === '--filmstrip' && hasVal) filmstripOut = args[++i];
     else if ((a === '--draw' || a === '--svg') && hasVal) svgOut = args[++i];
     else if ((a === '--pathtrace' || a === '--pt') && hasVal) ptOut = args[++i];
@@ -102,9 +107,13 @@ function cmdEval(args) {
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
   }
   // Validate every requested output before the first export.
-  const pixelBytes = ptOut ? (noDenoise ? 24 : 60) : studioOut ? 8 : 0;
+  if (studioSamples !== undefined && !studioOut && !filmstripOut) {
+    throw new RangeError('--studio-samples requires --render or --filmstrip');
+  }
+  const studioBytes = (studioSamples ?? 1) === 1 ? 53 : 65;
+  const pixelBytes = Math.max(ptOut ? (noDenoise ? 24 : 60) : 0, studioOut ? studioBytes : 0);
   const cells = Math.max(200, Math.floor(width / 3)) * Math.max(150, Math.floor(height / 3));
-  if (width * height * pixelBytes > 0xFFFFFFFF || (filmstripOut && 9 * cells * 8 > 0xFFFFFFFF)) {
+  if (width * height * pixelBytes > 0xFFFFFFFF || (filmstripOut && cells * (9 * 8 + studioBytes) > 0xFFFFFFFF)) {
     throw new RangeError('image dimensions exceed WASM32 memory');
   }
   for (const o of outs) {
@@ -144,12 +153,12 @@ function cmdEval(args) {
   }
   if (studioOut) {
     const t = performance.now();
-    writeOut(studioOut, scene.renderStudio({ width, height, view, frame }));
+    writeOut(studioOut, scene.renderStudio({ width, height, view, frame, samples: studioSamples }));
     if (!json) console.log(`STUDIO ${studioOut}: ${width}x${height} in ${(performance.now() - t).toFixed(2)}ms`);
   }
   if (filmstripOut) {
     const t = performance.now();
-    const png = scene.renderFilmstrip({ width, height });
+    const png = scene.renderFilmstrip({ width, height, samples: studioSamples });
     writeOut(filmstripOut, png);
     const cw = Math.max(Math.floor(width / 3), 200), ch = Math.max(Math.floor(height / 3), 150);
     if (!json) {

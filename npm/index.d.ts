@@ -1,3 +1,5 @@
+/** Subpixel samples per Studio pixel. The default is 1. */
+export type StudioSamples = 1 | 4 | 16;
 export type StudioView = 'quad' | 'iso' | 'cam' | 'camera' | 'front' | 'right' | 'left' | 'back' | 'top';
 
 export interface ObjectSummary {
@@ -203,8 +205,8 @@ export class Scene {
   /** Framing is judged for a width x height picture (default 800 x 600, as the CLI). */
   lint(opts?: { width?: number; height?: number; frame?: number }): LintResult;
   glb(): Uint8Array;
-  renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number }): Uint8Array;
-  renderFilmstrip(opts?: { width?: number; height?: number }): Uint8Array;
+  renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number; samples?: StudioSamples }): Uint8Array;
+  renderFilmstrip(opts?: { width?: number; height?: number; samples?: StudioSamples }): Uint8Array;
   blueprintSvg(opts?: { frame?: number }): string;
   renderPathtrace(opts?: PathtraceOptions): { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
   /** A snapshot of one frame, independent of the lifetime of the scene. */
@@ -229,6 +231,7 @@ export interface EvaluateOptions {
   glb?: boolean;
   render?: boolean | StudioView;
   filmstrip?: boolean;
+  studioSamples?: StudioSamples;
   svg?: boolean;
   pathtrace?: boolean | Omit<PathtraceOptions, 'width' | 'height' | 'frame'>;
   width?: number;

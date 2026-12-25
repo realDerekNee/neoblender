@@ -14,13 +14,13 @@ pub(super) struct Projection {
 }
 
 impl Projection {
-    pub fn new(camera: &ViewCamera, w: u32, h: u32) -> Self {
+    pub fn new(camera: &ViewCamera, w: u32, h: u32, sample: [f32; 2]) -> Self {
         Self {
             step_x: (camera.right * (2. * camera.half_w / w as f64)).to_f32_array(),
             step_y: (camera.up * (-2. * camera.half_h / h as f64)).to_f32_array(),
             to_eye: (-camera.forward).to_f32_array(),
-            center_x: (w as f32 - 1.) * 0.5,
-            center_y: (h as f32 - 1.) * 0.5,
+            center_x: w as f32 * 0.5 - sample[0],
+            center_y: h as f32 * 0.5 - sample[1],
             ortho: camera.is_ortho,
         }
     }
@@ -74,22 +74,27 @@ mod tests {
             ViewCamera::build_persp(eye, Vec3::ZERO, up, 1.3, 153. / 101., 0.05, 100.),
             ViewCamera::build_ortho(eye, Vec3::ZERO, up, 3., 2., 0.02, 19.),
         ] {
-            let projection = Projection::new(&cam, 153, 101);
-            let point = |x: i32, y: i32, z: f64| {
-                let (o, d) = cam.pixel_ray((x as f64 + 0.5) * 2. / 153. - 1., 1. - (y as f64 + 0.5) * 2. / 101.);
-                o + d * (z / d.dot(cam.forward))
-            };
-            let n = Vec3::new(-0.4, 0.6, 0.1).normalized();
-            for x in (0..153).step_by(5) {
-                for y in (0..101).step_by(3) {
-                    let plane = projection.plane(n.to_f32_array(), x, y);
-                    let p = point(x, y, 6.25);
-                    for (dx, dy, z) in [(-14, 0, 5.75), (9, -7, 6.25), (-3, 9, 6.125), (8, 5, 7.)] {
-                        let sx = (x + dx).clamp(0, 152);
-                        let sy = (y + dy).clamp(0, 100);
-                        let exact = n.dot(point(sx, sy, z) - p);
-                        let estimate = plane.height(sx - x, sy - y, z as f32, 6.25 - z as f32);
-                        assert!((exact - estimate as f64).abs() < 1e-6);
+            for sample in [[0.5, 0.5], [0.03125, 0.90625], [0.875, 0.375]] {
+                let projection = Projection::new(&cam, 153, 101, sample);
+                let point = |x: i32, y: i32, z: f64| {
+                    let (o, d) = cam.pixel_ray(
+                        (x as f64 + sample[0] as f64) * 2. / 153. - 1.,
+                        1. - (y as f64 + sample[1] as f64) * 2. / 101.,
+                    );
+                    o + d * (z / d.dot(cam.forward))
+                };
+                let n = Vec3::new(-0.4, 0.6, 0.1).normalized();
+                for x in (0..153).step_by(5) {
+                    for y in (0..101).step_by(3) {
+                        let plane = projection.plane(n.to_f32_array(), x, y);
+                        let p = point(x, y, 6.25);
+                        for (dx, dy, z) in [(-14, 0, 5.75), (9, -7, 6.25), (-3, 9, 6.125), (8, 5, 7.)] {
+                            let sx = (x + dx).clamp(0, 152);
+                            let sy = (y + dy).clamp(0, 100);
+                            let exact = n.dot(point(sx, sy, z) - p);
+                            let estimate = plane.height(sx - x, sy - y, z as f32, 6.25 - z as f32);
+                            assert!((exact - estimate as f64).abs() < 1e-6);
+                        }
                     }
                 }
             }
