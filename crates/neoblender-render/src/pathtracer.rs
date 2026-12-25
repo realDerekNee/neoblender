@@ -29,7 +29,7 @@ use crate::tonemap::{display_rgba8, ViewTransform};
 use neoblender_ir::{EvaluatedFrame, LightKind, Material, ProceduralTex, Scene, Vec3};
 use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 pub(crate) mod transport;
 use transport::Transport;
@@ -2816,9 +2816,9 @@ fn sample_closure(
 pub(crate) struct Ctx<'a> {
     pub(crate) tris: Vec<PackedTri>,
     /// Built only when running on CPU (skipped completely on Metal GPU renders).
-    cpu_bvh: OnceLock<Bvh>,
-    bvh4: OnceLock<Bvh4>,
-    contacts: OnceLock<crate::contact_pair::ContactPairs>,
+    cpu_bvh: OnceLock<crate::bvh::CpuBvh>,
+    bvh4: OnceLock<Arc<Bvh4>>,
+    contacts: OnceLock<Arc<crate::contact_pair::ContactPairs>>,
     pub(crate) mats: Vec<MatInfo>,
     pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
     /// Per object: Blender auto texture space (centre, 1 / (2 * half size)) for generated coordinates.
@@ -2889,13 +2889,13 @@ impl Ctx<'_> {
         self.contacts.get_or_init(|| {
             // Contacts must use the BVH's final triangle order. With no
             // solid dielectric, skip both per-triangle partner lists.
-            let _ = self.bvh4();
-            let tris = self.cpu_tris();
+            let bvh = self.cpu_tree();
+            self.bvh4.get_or_init(|| bvh.wide());
             let solid = |mi: &MatInfo| mi.m.transmission > WEIGHT_CUTOFF && mi.m.thickness != Some(0.);
             if self.mats.iter().any(solid) {
-                crate::contact_pair::build(tris, |i| solid(&self.mats[i as usize]))
+                bvh.contacts(|i| solid(&self.mats[i as usize]))
             } else {
-                crate::contact_pair::ContactPairs::none(tris.len())
+                Arc::new(crate::contact_pair::ContactPairs::none(bvh.tree().tris.len()))
             }
         })
     }
@@ -2928,16 +2928,18 @@ impl Ctx<'_> {
     }
 
     #[inline]
+    fn cpu_tree(&self) -> &crate::bvh::CpuBvh {
+        self.cpu_bvh.get_or_init(|| Bvh::build(self.tris.clone()).into())
+    }
+
+    #[inline]
     fn bvh4(&self) -> &Bvh4 {
-        self.bvh4.get_or_init(|| {
-            let b = self.cpu_bvh.get_or_init(|| Bvh::build(self.tris.clone()));
-            Bvh4::from_bvh(b)
-        })
+        self.bvh4.get_or_init(|| self.cpu_tree().wide())
     }
 
     #[inline]
     fn cpu_tris(&self) -> &[PackedTri] {
-        self.cpu_bvh.get().map_or(&self.tris, |b| &b.tris)
+        self.cpu_bvh.get().map_or(&self.tris, |b| &b.tree().tris)
     }
 }
 
@@ -3897,7 +3899,7 @@ mod guide_tests {
             let lights = build_lights(&scene, &bvh.tris, 2., &mats, &env);
             let ctx = Ctx {
                 tris: Vec::new(),
-                cpu_bvh: OnceLock::from(bvh),
+                cpu_bvh: OnceLock::from(crate::bvh::CpuBvh::from(bvh)),
                 bvh4: OnceLock::new(),
                 contacts: OnceLock::new(),
                 mats,
@@ -4046,7 +4048,7 @@ mod guide_tests {
             let lights = build_lights(&scene, &bvh.tris, 2.0, &mats, &env);
             let ctx = Ctx {
                 tris: Vec::new(),
-                cpu_bvh: OnceLock::from(bvh),
+                cpu_bvh: OnceLock::from(crate::bvh::CpuBvh::from(bvh)),
                 bvh4: OnceLock::new(),
                 contacts: OnceLock::new(),
                 mats,
@@ -5002,7 +5004,7 @@ fn prepare_still(
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
         let (raw, materials, obj_ids) = flatten_scene_tris(scene, frame);
         let bvh = Bvh::build_still(raw);
-        let radius = if let Some(root) = bvh.nodes.first() {
+        let radius = if let Some(root) = bvh.tree().nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
         } else {
             5.0
@@ -5041,7 +5043,7 @@ fn prepare_still(
     let env = cached_env_map(&scene.environment);
     lap("mats+env", tp);
     let tp = Instant::now();
-    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
+    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tree().tris[..]);
     let lights = build_light_table(scene, active_tris, scene_radius, &mats, &env, sample_emission_maps);
     let _ = tables();
     lap("lights+tables", tp);
@@ -5349,10 +5351,11 @@ fn try_trace(
             if ctx.cpu_bvh.get().is_none() {
                 let bvh = Bvh::build_still(std::mem::take(&mut ctx.tris));
                 let radius = bvh
+                    .tree()
                     .nodes
                     .first()
                     .map_or(5.0, |r| 0.5 * len(sub(r.aabb_max, r.aabb_min)).max(1.0));
-                ctx.lights = build_lights(scene, &bvh.tris, radius, &ctx.mats, &ctx.env);
+                ctx.lights = build_lights(scene, &bvh.tree().tris, radius, &ctx.mats, &ctx.env);
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
@@ -5379,7 +5382,7 @@ fn try_trace(
     let post = if post_wanted {
         let owned;
         let bvh = match ctx.cpu_bvh.get() {
-            Some(b) => b,
+            Some(b) => b.tree(),
             None => {
                 owned = Bvh::build(ctx.tris.clone());
                 &owned
@@ -5491,7 +5494,7 @@ impl Progressive {
         let _ = tables();
         let tris = bvh.tris.len();
         let cpu_bvh = OnceLock::new();
-        let _ = cpu_bvh.set(bvh);
+        let _ = cpu_bvh.set(bvh.into());
         let ctx = Ctx {
             tris: Vec::new(),
             cpu_bvh,
@@ -5550,7 +5553,9 @@ impl Progressive {
         // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
         if tris > PROGRESSIVE_CONTACT_LIMIT {
             let _ = ctx.bvh4();
-            let _ = ctx.contacts.set(crate::contact_pair::ContactPairs::none(tris));
+            let _ = ctx
+                .contacts
+                .set(Arc::new(crate::contact_pair::ContactPairs::none(tris)));
         }
         let _ = ctx.contact_pairs();
         Self { ctx, tris }

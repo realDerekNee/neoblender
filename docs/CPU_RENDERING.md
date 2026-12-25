@@ -30,15 +30,22 @@ sampler uses the actual number of samples accepted at each pixel.
   position and edge component must match bit for bit in input order,
   together with the builder mode. Reordering always reads the new normals,
   UV sets, object indices and material assignments. Transforms that change
-  geometry trigger a rebuild. The entry is bounded by a conservative 32 MiB
-  estimate for positions, permutation and nodes. Meshes below 256 triangles,
-  oversized meshes and WebAssembly bypass it. Set `NB_CPU_BVH_CACHE=0` to
-  compare with unconditional construction. `NB_DEBUG=1` logs a hit.
+  geometry trigger a rebuild. Up to 32 MiB of retained data covers the
+  positions, permutation, binary nodes and, when space permits, the wide
+  traversal tree and dielectric contact tables. The latter take priority
+  when only one of the two fits. Their key also checks each face's geometric
+  normal, object index and solid dielectric classification. Color or lighting
+  edits can reuse the tables. Switching a solid to a thin sheet refreshes
+  contact data. Meshes below 256 triangles, oversized meshes and WebAssembly
+  bypass reuse. Set `NB_CPU_BVH_CACHE=0` to compare with unconditional
+  construction. `NB_DEBUG=1` logs each type of cache hit separately.
 - A scene without solid transmitting materials only needs zero contact
   flags. Dense glass scenes query a spatial index for coincident and nearby
-  triangles. Candidates return to the original sweep order before any
-  partner list is consumed. Preparing the tables before tracing lets
-  their parallel work use the full worker pool.
+  triangles. CPU and CUDA need only a flag for nearby faces. Both check it
+  in the same pass as exact matches. Exact partner lists retain the original
+  sweep order on every backend. Metal also keeps ordered near-face lists for
+  barycentric culling. Preparing the tables before tracing lets their parallel
+  work use the full worker pool.
 - The GGX tables are deterministic. A process first checks its versioned
   cache in `NB_CACHE_DIR` (or the platform default), including byte length,
   CRC and finite values. Invalid or unavailable entries are rebuilt.

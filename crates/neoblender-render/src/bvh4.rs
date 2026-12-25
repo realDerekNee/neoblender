@@ -59,7 +59,19 @@ fn half_area(b: &crate::bvh::BvhNode) -> f32 {
 }
 
 impl Bvh4 {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>() + self.nodes.capacity() * size_of::<Node4>() + self.tv.capacity() * size_of::<TriV>()
+    }
+
+    pub(crate) fn trim_nodes(&mut self) {
+        self.nodes.shrink_to_fit();
+    }
+
     pub(crate) fn from_bvh(b: &Bvh) -> Self {
+        Self::with_mode(b, crate::renderer_core_enabled())
+    }
+
+    pub(crate) fn with_mode(b: &Bvh, fast: bool) -> Self {
         let tv = b
             .tris
             .iter()
@@ -80,11 +92,7 @@ impl Bvh4 {
                 Self::collapse(b, 0, &mut nodes);
             }
         }
-        Self {
-            nodes,
-            tv,
-            fast: crate::renderer_core_enabled(),
-        }
+        Self { nodes, tv, fast }
     }
 
     fn set_slot(n: &mut Node4, slot: usize, bn: &crate::bvh::BvhNode, child: u32, count: u32) {

@@ -39,6 +39,18 @@ fn separated(v: &[[f32; 3]; 3], w: &[[f32; 3]; 3], n: [f32; 3], margin: f32) -> 
 }
 
 impl ContactPairs {
+    pub(crate) fn retained_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.flags.capacity() * size_of::<f32>()
+            + (self.partners.capacity() + self.near_partners.capacity()) * size_of::<Vec<u32>>()
+            + self
+                .partners
+                .iter()
+                .chain(&self.near_partners)
+                .map(|p| p.capacity() * size_of::<u32>())
+                .sum::<usize>()
+    }
+
     /// No contacts: every triangle separated (flag 0), no partners.
     pub(crate) fn none(tris: usize) -> Self {
         Self {

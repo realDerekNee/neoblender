@@ -2,6 +2,7 @@ use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
 use std::collections::HashMap;
 
 mod still;
+pub(crate) use still::CpuBvh;
 
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(test, derive(PartialEq))]

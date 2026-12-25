@@ -3,6 +3,8 @@
 //! provide normals, UVs, material indices and object indices for this render.
 
 use super::{Bvh, BvhNode, PackedTri};
+use crate::bvh4::Bvh4;
+use crate::contact_pair::{self, ContactPairs};
 use std::sync::{Arc, Mutex};
 
 type Position = [[u32; 3]; 3];
@@ -14,13 +16,128 @@ fn position(t: &PackedTri) -> Position {
 // Bound retained data even on a long-lived server. A binary tree with
 // nonempty leaves has fewer than twice as many nodes as primitives.
 const BYTES_PER_TRI: usize = size_of::<Position>() + size_of::<u32>() + 2 * size_of::<BvhNode>();
-const MAX_TRIANGLES: usize = (32 << 20) / BYTES_PER_TRI;
+// Include the strong and weak counters of up to four retained Arc allocations.
+const CAP: usize = (32 << 20) - 8 * size_of::<usize>();
+const MAX_TRIANGLES: usize = (CAP - size_of::<Layout>()) / BYTES_PER_TRI;
 
 struct Layout {
     core: bool,
     positions: Vec<Position>,
     order: Vec<u32>,
     nodes: Vec<BvhNode>,
+    budget: usize,
+    derived: Mutex<Derived>,
+}
+
+// These fields accompany the verified binary layout. They share its budget.
+// Only the wide tree uses positions alone. Contact flags additionally depend
+// on geometric normals, object membership, and *which faces* transmit.
+#[derive(Default)]
+struct Derived {
+    wide: Option<Arc<Bvh4>>,
+    contacts: Option<Arc<ContactSnapshot>>,
+}
+
+#[derive(PartialEq)]
+struct ContactKey {
+    normal: [u32; 3],
+    object: u32,
+    solid: bool,
+}
+
+struct ContactSnapshot {
+    keys: Vec<ContactKey>,
+    pairs: Arc<ContactPairs>,
+    bytes: usize,
+}
+
+/// Fresh shading data plus a handle to this geometry's private cache.
+/// A different render evicting the global entry cannot mix our two trees.
+pub(crate) struct CpuBvh {
+    tree: Bvh,
+    layout: Option<Arc<Layout>>,
+}
+
+impl From<Bvh> for CpuBvh {
+    fn from(tree: Bvh) -> Self {
+        Self { tree, layout: None }
+    }
+}
+
+impl CpuBvh {
+    pub(crate) fn tree(&self) -> &Bvh {
+        &self.tree
+    }
+
+    pub(crate) fn wide(&self) -> Arc<Bvh4> {
+        let Some(layout) = &self.layout else {
+            return Arc::new(Bvh4::from_bvh(&self.tree));
+        };
+        if let Some(wide) = layout.derived.lock().ok().and_then(|d| d.wide.clone()) {
+            if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!("nb: reused CPU BVH4 for {} triangles", self.tree.tris.len());
+            }
+            return wide;
+        }
+        let mut wide = Bvh4::with_mode(&self.tree, layout.core);
+        if wide.retained_bytes() > layout.budget {
+            wide.trim_nodes();
+        }
+        let wide = Arc::new(wide);
+        if let Ok(mut d) = layout.derived.lock() {
+            let used = d.contacts.as_ref().map_or(0, |c| c.bytes);
+            if wide.retained_bytes() <= layout.budget - used {
+                d.wide = Some(wide.clone());
+            }
+        }
+        wide
+    }
+
+    pub(crate) fn contacts(&self, solid: impl Fn(u32) -> bool) -> Arc<ContactPairs> {
+        let tris = &self.tree.tris;
+        let Some(layout) = &self.layout else {
+            return Arc::new(contact_pair::build(tris, solid));
+        };
+        let key = |t: &PackedTri| ContactKey {
+            normal: t.geo_n.map(f32::to_bits),
+            object: t.obj_idx,
+            solid: solid(t.mat_idx),
+        };
+        let previous = layout.derived.lock().ok().and_then(|d| d.contacts.clone());
+        if let Some(c) = previous {
+            if c.keys.iter().zip(tris).all(|(k, t)| *k == key(t)) {
+                if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                    eprintln!("nb: reused CPU contacts for {} triangles", tris.len());
+                }
+                return c.pairs.clone();
+            }
+        }
+        let pairs = Arc::new(contact_pair::build(tris, &solid));
+        let bytes = size_of::<ContactSnapshot>() + pairs.retained_bytes();
+        if bytes + tris.len() * size_of::<ContactKey>() <= layout.budget {
+            let keys: Vec<_> = tris.iter().map(key).collect();
+            let bytes = bytes + keys.capacity() * size_of::<ContactKey>();
+            if bytes <= layout.budget {
+                let snapshot = Arc::new(ContactSnapshot {
+                    keys,
+                    pairs: pairs.clone(),
+                    bytes,
+                });
+                if let Ok(mut d) = layout.derived.lock() {
+                    // A contact sweep costs more than collapsing the binary
+                    // tree. Keep it first when only one fits.
+                    if d.wide
+                        .as_ref()
+                        .is_some_and(|w| w.retained_bytes() > layout.budget - bytes)
+                    {
+                        d.wide = None;
+                    }
+                    d.contacts = Some(snapshot);
+                }
+            }
+        }
+        pairs
+    }
 }
 
 impl Layout {
@@ -43,47 +160,69 @@ impl Layout {
 struct Cache(Mutex<Option<Arc<Layout>>>);
 
 impl Cache {
-    fn build(&self, raw: Vec<PackedTri>, core: bool) -> (Bvh, bool) {
+    fn build(&self, raw: Vec<PackedTri>, core: bool) -> (CpuBvh, bool) {
         // A snapshot keeps the slow comparison and build outside the lock.
         let previous = self.0.lock().ok().and_then(|entry| entry.clone());
         if let Some(bvh) = previous.as_ref().and_then(|p| p.apply(&raw, core)) {
-            return (bvh, true);
+            return (
+                CpuBvh {
+                    tree: bvh,
+                    layout: previous,
+                },
+                true,
+            );
         }
         drop(previous);
-        let positions = raw.iter().map(position).collect();
+        let positions: Vec<_> = raw.iter().map(position).collect();
         let mut order = Vec::with_capacity(raw.len());
         let tree = if core {
             Bvh::build_impl::<true>(raw, Some(&mut order))
         } else {
             Bvh::build_impl::<false>(raw, Some(&mut order))
         };
+        let nodes = tree.nodes.clone();
+        let bytes = size_of::<Layout>()
+            + positions.capacity() * size_of::<Position>()
+            + order.capacity() * size_of::<u32>()
+            + nodes.capacity() * size_of::<BvhNode>();
+        if bytes > CAP {
+            return (tree.into(), false);
+        }
         let plan = Arc::new(Layout {
             core,
             positions,
             order,
-            nodes: tree.nodes.clone(),
+            nodes,
+            budget: CAP - bytes,
+            derived: Mutex::default(),
         });
         if let Ok(mut entry) = self.0.lock() {
-            *entry = Some(plan);
+            *entry = Some(plan.clone());
         }
-        (tree, false)
+        (
+            CpuBvh {
+                tree,
+                layout: Some(plan),
+            },
+            false,
+        )
     }
 }
 
 impl Bvh {
-    pub(crate) fn build_still(raw: Vec<PackedTri>) -> Self {
+    pub(crate) fn build_still(raw: Vec<PackedTri>) -> CpuBvh {
         static CACHE: Cache = Cache(Mutex::new(None));
         if cfg!(target_arch = "wasm32")
             || !(256..=MAX_TRIANGLES).contains(&raw.len())
             || neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() == Ok("0")
         {
-            return Self::build(raw);
+            return Self::build(raw).into();
         }
-        let (tree, reused) = CACHE.build(raw, crate::renderer_core_enabled());
+        let (built, reused) = CACHE.build(raw, crate::renderer_core_enabled());
         if reused && neoblender_ir::envvar::var_os("DEBUG").is_some() {
-            eprintln!("nb: reused CPU BVH layout for {} triangles", tree.tris.len());
+            eprintln!("nb: reused CPU BVH layout for {} triangles", built.tree.tris.len());
         }
-        tree
+        built
     }
 }
 
@@ -112,7 +251,8 @@ mod tests {
     }
 
     fn verify(cache: &Cache, raw: &[PackedTri], core: bool, hit: Option<bool>) {
-        let (tree, actual) = cache.build(raw.to_vec(), core);
+        let (built, actual) = cache.build(raw.to_vec(), core);
+        let tree = &built.tree;
         if let Some(hit) = hit {
             assert_eq!(actual, hit);
         }
@@ -155,6 +295,98 @@ mod tests {
             verify(&cache, &raw[1..], core, Some(false));
             verify(&cache, &raw, core, Some(false));
         }
+    }
+
+    fn pair() -> Vec<PackedTri> {
+        let mut raw = mesh();
+        // Isolate the two faces from coplanar neighbors that touch at an edge.
+        raw[0].v0[0] = -10.;
+        raw[1] = raw[0];
+        raw[1].geo_n = [0., 0., -1.];
+        raw[1].mat_idx = 1;
+        raw[1].obj_idx = 10001;
+        raw
+    }
+
+    #[test]
+    fn derived_cache_tracks_geometry_and_only_contact_inputs() {
+        let cache = Cache(Mutex::new(None));
+        let mut raw = pair();
+        let solid = |m: u32| m < 3;
+        let load = |r: &[PackedTri], mode| cache.build(r.to_vec(), mode).0;
+        let initial = load(&raw, false);
+        let wide = initial.wide();
+        let pairs = initial.contacts(solid);
+        assert!(pairs.flags.contains(&2.));
+
+        // Shading normals, UVs and a new glass tint must reach the shader.
+        // None change ray traversal or whether this is a solid dielectric.
+        raw[1].mat_idx = 2;
+        raw[1].n0[2] = -0.9;
+        raw[1].uv0[0] = 0.25;
+        let edited = load(&raw, false);
+        assert!(edited.tree.tris.contains(&raw[1]));
+        assert!(Arc::ptr_eq(&wide, &edited.wide()));
+        assert!(Arc::ptr_eq(&pairs, &edited.contacts(solid)));
+
+        let opaque = edited.contacts(|_| false);
+        assert!(!Arc::ptr_eq(&pairs, &opaque));
+        assert!(!opaque.flags.contains(&2.));
+        assert!(edited.contacts(solid).flags.contains(&2.));
+        raw[1].obj_idx = raw[0].obj_idx;
+        let same = load(&raw, false);
+        assert!(Arc::ptr_eq(&wide, &same.wide()));
+        assert!(!same.contacts(solid).flags.contains(&2.));
+        raw[1].obj_idx = 10001;
+        assert!(load(&raw, false).contacts(solid).flags.contains(&2.));
+        raw[1].geo_n[2] = 1.;
+        assert!(!load(&raw, false).contacts(solid).flags.contains(&2.));
+
+        raw[1].geo_n[2] = -1.;
+        raw[1].v0[2] = 1.;
+        let moved = load(&raw, false);
+        assert!(!Arc::ptr_eq(&wide, &moved.wide()));
+        assert!(!moved.contacts(solid).flags.contains(&2.));
+        assert!(!Arc::ptr_eq(&moved.wide(), &load(&raw, true).wide()));
+        // The initial render can finish after eviction.
+        assert!(initial.contacts(solid).flags.contains(&2.));
+    }
+
+    #[test]
+    fn derived_cache_respects_the_remaining_layout_budget() {
+        let cache = Cache(Mutex::new(None));
+        let mut built = cache.build(pair(), false).0;
+        // Detach the plan so this test alone can change its budget.
+        *cache.0.lock().unwrap() = None;
+        let budget = |b: &mut CpuBvh, bytes| Arc::get_mut(b.layout.as_mut().unwrap()).unwrap().budget = bytes;
+        let solid = |m| m == 1;
+        budget(&mut built, 0);
+        assert!(!Arc::ptr_eq(&built.wide(), &built.wide()));
+        assert!(!Arc::ptr_eq(&built.contacts(solid), &built.contacts(solid)));
+
+        let wide_size = built.wide().retained_bytes();
+        budget(&mut built, wide_size);
+        assert!(Arc::ptr_eq(&built.wide(), &built.wide()));
+        assert!(Arc::ptr_eq(&built.contacts(solid), &built.contacts(solid)));
+        assert!(!Arc::ptr_eq(&built.wide(), &built.wide()));
+    }
+
+    #[test]
+    fn competing_material_edits_do_not_mix_contact_tables() {
+        let cache = Cache(Mutex::new(None));
+        let original = cache.build(pair(), true).0;
+        std::thread::scope(|scope| {
+            for i in 0..4 {
+                let b = &original;
+                scope.spawn(move || {
+                    for j in 0..12 {
+                        let glass = (i + j) % 2 == 0;
+                        let got = b.contacts(|m| glass && m == 1);
+                        assert_eq!(got.flags.contains(&2.), glass);
+                    }
+                });
+            }
+        });
     }
 
     #[test]
