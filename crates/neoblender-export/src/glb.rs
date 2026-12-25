@@ -584,6 +584,7 @@ impl TextureWriter {
 
 fn build_material_json(
     mat: &Material,
+    unit_scale: f64,
     extensions_used: &mut BTreeSet<String>,
     tex: &mut TextureWriter,
     bin: &mut BinBuilder,
@@ -619,7 +620,12 @@ fn build_material_json(
             "alphaCutoff".to_string(),
             json!(sanitize_f32(maps.map_or(0.5, |mp| mp.alpha_test))),
         );
-    } else if mat.alpha < 0.99 || mat.transmission > 0.0 || maps.is_some_and(|mp| mp.transparent) {
+    } else if maps.is_some_and(|mp| mp.transparent)
+        || (mat.thickness.is_some() && mat.alpha < 1.0)
+        || (mat.thickness.is_none() && (mat.alpha < 0.99 || mat.transmission > 0.0))
+    {
+        // Imported KHR transmission is independent of alpha blending.
+        // Retain the legacy preview behavior for native glass presets.
         m.insert("alphaMode".to_string(), json!("BLEND"));
     }
 
@@ -775,6 +781,24 @@ fn build_material_json(
             json!({ "transmissionFactor": sanitize_f32(mat.transmission.clamp(0.0, 1.0)) }),
         );
         extensions_used.insert("KHR_materials_transmission".to_string());
+        // Preserve the optical depth when geometry is converted to meters.
+        // An absent volume already denotes a thin sheet in glTF. Keep
+        // authored attenuation controls even when the slab is thin or
+        // the attenuation distance is still infinite.
+        let distance = mat.attenuation_distance.filter(|d| *d > 0.0 && d.is_finite());
+        if let Some(t) = mat.thickness.filter(|t| {
+            t.is_finite() && *t >= 0.0 && (*t > 0.0 || distance.is_some() || mat.attenuation_color.is_some())
+        }) {
+            let mut volume = json!({ "thicknessFactor": f64::from(t) * unit_scale });
+            if let Some(d) = distance {
+                volume["attenuationDistance"] = json!(f64::from(d) * unit_scale);
+            }
+            if let Some(rgb) = mat.attenuation_color {
+                volume["attenuationColor"] = json!(rgb.map(|c| sanitize_f32(c.clamp(0.0, 1.0))));
+            }
+            exts.insert("KHR_materials_volume".into(), volume);
+            extensions_used.insert("KHR_materials_volume".into());
+        }
     }
 
     // KHR_materials_clearcoat
@@ -930,7 +954,13 @@ fn export_glb_bytes_with_camera_specs(
     let mut mat_id_to_idx: HashMap<String, usize> = HashMap::new();
     for (mat_id, mat) in &scene.materials {
         let idx = materials_json.len();
-        materials_json.push(build_material_json(mat, &mut extensions_used, &mut textures, &mut bin));
+        materials_json.push(build_material_json(
+            mat,
+            unit_scale,
+            &mut extensions_used,
+            &mut textures,
+            &mut bin,
+        ));
         mat_id_to_idx.insert(mat_id.clone(), idx);
     }
 
@@ -1185,6 +1215,7 @@ fn export_glb_bytes_with_camera_specs(
                 let idx = materials_json.len();
                 materials_json.push(build_material_json(
                     &fallback,
+                    unit_scale,
                     &mut extensions_used,
                     &mut textures,
                     &mut bin,

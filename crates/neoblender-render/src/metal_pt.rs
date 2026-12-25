@@ -36,16 +36,51 @@ const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_p
 /// command buffer stays far below the GPU watchdog (~100 ms on the slowest showcase scene).
 const PATHS_PER_DISPATCH: usize = 8_000_000;
 
+// Bit 0 selects the masked acceleration structure. The other bits must
+// distinguish all three cases in the geometry cache: both kinds of glass
+// need the transmission pipeline, only solid boundaries form contact pairs.
+const MASKED: u8 = 1;
+const SOLID_GLASS: u8 = 2;
+const THIN_SHEET: u8 = 4;
+
+fn surface_class(masked: bool, transmission: f32, thickness: Option<f32>) -> u8 {
+    let surface = if transmission <= 1e-5 {
+        0
+    } else if thickness == Some(0.) {
+        THIN_SHEET
+    } else {
+        SOLID_GLASS
+    };
+    u8::from(masked) | surface
+}
+
+fn surface_classes(ctx: &Ctx, mats: &[MatG]) -> Vec<u8> {
+    ctx.mats
+        .iter()
+        .zip(mats)
+        .map(|(mi, m)| {
+            surface_class(
+                m.flags & (8192 | 131072) != 0
+                    || mi.m.ray_hidden != 0
+                    || mi.transparency > 0.
+                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
+                m.p1[2],
+                mi.m.thickness,
+            )
+        })
+        .collect()
+}
+
 type ContactBuffers = (Vec<(f32, [f32; 3])>, Vec<u32>);
 
-fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> ContactBuffers {
-    contact_update(tris, mats, false).expect("initial contact buffers")
+fn paired_flags(tris: &[crate::bvh::PackedTri], classes: &[u8]) -> ContactBuffers {
+    contact_update(tris, classes, false).expect("initial contact buffers")
 }
 
 // If neither snapshot has an exact partner, the flags depend only on the
 // material ids. An incremental session never changes the material table.
-fn contact_update(tris: &[crate::bvh::PackedTri], mats: &[MatG], was_isolated: bool) -> Option<ContactBuffers> {
-    let glass = |i: u32| mats[i as usize].p1[2] > 1e-5;
+fn contact_update(tris: &[crate::bvh::PackedTri], classes: &[u8], was_isolated: bool) -> Option<ContactBuffers> {
+    let glass = |i: u32| classes[i as usize] & SOLID_GLASS != 0;
     if crate::contact_pair::isolated_dielectrics(tris, glass) {
         if was_isolated {
             if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
@@ -117,10 +152,10 @@ struct ContactCache {
     scale: f32,
 }
 impl ContactCache {
-    fn new(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Self {
+    fn new(tris: &[crate::bvh::PackedTri], classes: &[u8]) -> Self {
         let mut glass_bounds: Vec<_> = tris
             .iter()
-            .filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5)
+            .filter(|t| classes[t.mat_idx as usize] & SOLID_GLASS != 0)
             .map(|t| t.aabb())
             .collect();
         glass_bounds.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
@@ -175,7 +210,7 @@ impl ContactCache {
         &self,
         tris: &[crate::bvh::PackedTri],
         old: &[TriV],
-        mats: &[MatG],
+        classes: &[u8],
         dirty: &[std::ops::Range<usize>],
     ) -> bool {
         if self.glass_bounds.is_empty() {
@@ -189,7 +224,7 @@ impl ContactCache {
         for r in dirty {
             for i in r.clone() {
                 let t = &tris[i];
-                if mats[t.mat_idx as usize].p1[2] > 1e-5 {
+                if classes[t.mat_idx as usize] & SOLID_GLASS != 0 {
                     return true;
                 }
                 let (a, b) = t.aabb();
@@ -657,7 +692,10 @@ struct TexMatG {
     ids0: [u32; 4],
     ids1: [u32; 4],
     factors: [f32; 4],
+    // RGB transmittance on entry. w = 1 for a sheet, 0 for a solid.
+    slab: [f32; 4],
 }
+const _: () = assert!(std::mem::size_of::<TexMatG>() == 64);
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TexTriG {
@@ -677,6 +715,7 @@ struct TextureBuffers {
     desc: Buffer,
     mats: Buffer,
     uv: Buffer,
+    has_uv: bool,
     scene: Buffer,
 }
 // MatG.flags[24..=28] holds the five visibility bits. Bit 31 is a curve record.
@@ -684,6 +723,21 @@ struct TextureBuffers {
 const MATERIAL_TINTED_GLOSS: u32 = 1 << 29;
 const MATERIAL_NOISE_BUMP: u32 = 1 << 30;
 const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
+
+// The fused texture path resolves roughness and metallic at the hit
+// before deciding whether a captured sheet is smooth enough to pass straight.
+fn captured_glass(ctx: &Ctx) -> bool {
+    ctx.mats
+        .iter()
+        .any(|m| m.m.thickness.is_some() && m.m.transmission > 1e-5)
+}
+
+fn needs_texture_buffers(ctx: &Ctx) -> bool {
+    captured_glass(ctx)
+        || ctx.mats.iter().any(|m| m.maps.is_some())
+        || ctx.camera_background_map.is_some()
+        || ctx.raster_fog.is_some()
+}
 
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
@@ -736,6 +790,7 @@ fn texture_buffers(
             ids0: [u32::MAX; 4],
             ids1: [u32::MAX, u32::MAX, u32::MAX, 0],
             factors: [1., 1., 0., 0.],
+            slab: v4(mi.m.nominal_transmittance(), f32::from(mi.m.thickness == Some(0.))),
         };
         if let Some(m) = &mi.maps {
             tm.ids0 = [
@@ -775,8 +830,11 @@ fn texture_buffers(
         scene.fog = [fog.near, fog.far, fog.density, 1.];
         scene.fog_color = v4(fog.color, 0.);
     }
-    let uv: Vec<_> = ctx
-        .tris
+    // Plain slab data, raster fog and camera backgrounds are independent
+    // of the mesh UVs. Prepared exports can use UVs for procedural inputs.
+    let has_uv = levels.is_some() || ctx.mats.iter().any(|m| m.maps.is_some());
+    let triangles = if has_uv { &ctx.tris[..] } else { &[] };
+    let uv: Vec<_> = triangles
         .iter()
         .map(|t| {
             let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
@@ -792,6 +850,7 @@ fn texture_buffers(
         desc: buf_with(dev, &desc).ok_or("texture desc")?,
         mats: buf_with(dev, &mats).ok_or("texture mats")?,
         uv: buf_with(dev, &uv).ok_or("texture uv")?,
+        has_uv,
         scene: buf_with(dev, &[scene]).ok_or("texture scene")?,
     })
 }
@@ -1583,6 +1642,7 @@ struct SceneGpuCache {
 
 struct ShadingBuffers {
     key: u128,
+    material_key: u128,
     b_mats: Buffer,
     b_objinv: Buffer,
     b_lights: Buffer,
@@ -2167,10 +2227,20 @@ pub(crate) fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T])
     }
 }
 
+/// Process-wide opt-out for shared displays and offline validation. Like the
+/// device and denoiser caches, this is fixed at first use.
+pub(crate) fn disabled() -> bool {
+    static DISABLED: OnceLock<bool> = OnceLock::new();
+    *DISABLED.get_or_init(|| neoblender_ir::envvar::var("DISABLE_METAL").as_deref() == Ok("1"))
+}
+
 /// `MTLCreateSystemDefaultDevice()`, with Metal (and the Foundation classes the bindings use) loaded here on first
 /// GPU use instead of being linked: the `hb` binary is linked with `-dead_strip_dylibs`, so CLI calls that never
 /// touch the GPU don't load Metal/Foundation/CoreFoundation at process start (~0.6 ms of every call on an M6).
 pub(crate) fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
+    if disabled() {
+        return None;
+    }
     extern "C" {
         fn dlopen(filename: *const std::ffi::c_char, flag: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
@@ -2208,9 +2278,8 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     if crate::pathtracer::source().is_some() || material_specialization() || curve_specialization()
         || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || !crate::pathtracer::filter_glossy() || crate::pathtracer::physics_unclamped()
-        // R6 product shaders use the generic material layout by default.
-        // Specialised uploads must also compile the corresponding variant.
-        || layer_mean_enabled()
+        // Match the defaults baked into metal_pt.metal.
+        || !layer_mean_enabled() || fixed_reference_enabled()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
         || neoblender_ir::envvar::var_os("CLAMP_VALUE").is_some()
@@ -2453,6 +2522,33 @@ fn guide_tiles_partition_windows_with_a_fixed_ray_cap() {
     assert_eq!(guide_tiles(1280, 720).count(), 29);
 }
 
+// The direct kernel computes the same center hit and guide samples without
+// a shared work list or an indirect dispatch. Keep it as the default for
+// every frame. Missing guide tiles have occurred with compact dispatch, even
+// when radiance matched exactly. Its packed indices also reserve bit 31.
+fn compact_guide_lanes(setting: Option<&str>, width: u32, height: u32) -> u32 {
+    if u64::from(width) * u64::from(height) > 1 << 31 {
+        return 0;
+    }
+    setting
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|lanes| lanes.is_power_of_two() && *lanes <= 32)
+        .unwrap_or_default()
+}
+
+#[test]
+fn compact_guides_require_explicit_subgroups_and_representable_indices() {
+    for setting in [None, Some("0"), Some(""), Some("3"), Some("64"), Some("auto")] {
+        assert_eq!(compact_guide_lanes(setting, 320, 192), 0);
+    }
+    for lanes in [1, 2, 4, 8, 16, 32] {
+        let arg = lanes.to_string();
+        assert_eq!(compact_guide_lanes(Some(&arg), 321, 181), lanes);
+        assert_eq!(compact_guide_lanes(Some(&arg), 65536, 32768), lanes);
+        assert_eq!(compact_guide_lanes(Some(&arg), 65536, 32769), 0);
+    }
+}
+
 /// Enqueue the auxiliary pass behind radiance accumulation on the same queue.
 /// The pass updates only guide RGB; alpha (sample count) and depth remain unchanged.
 #[allow(clippy::too_many_arguments)]
@@ -2498,15 +2594,11 @@ fn enqueue_ideal_guides(
             }
         }
     };
-    let lanes = match neoblender_ir::envvar::var("GUIDE_COMPACT").ok().as_deref() {
-        Some("0") => 0u32,
-        Some(v) => v
-            .parse::<u32>()
-            .ok()
-            .filter(|n| [1, 2, 4, 8, 16, 32].contains(n))
-            .unwrap_or(1),
-        None => params.sample_count.min(4).next_power_of_two().min(4),
-    };
+    let lanes = compact_guide_lanes(
+        neoblender_ir::envvar::var("GUIDE_COMPACT").ok().as_deref(),
+        params.width,
+        params.height,
+    );
     let compact = lanes != 0;
     let pso = (if compact { &g.compact_guide_psos } else { &g.guide_psos })[has_transparent as usize]
         .get_or_init(|| {
@@ -2892,12 +2984,11 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
 }
 
 // Pipeline specialization and material uploads must agree for this process.
-// The default path keeps the R2 reference evaluation intact.
+// Set NB_CORE_LAYER_MEAN=0 to evaluate the same integral at every hit.
 fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        crate::pathtracer::specialized_transport()
-            && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
+        crate::pathtracer::reciprocal_bsdf() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() != Ok("0")
     })
 }
 
@@ -2906,7 +2997,9 @@ fn layer_mean_enabled() -> bool {
 fn fixed_reference_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
+        crate::pathtracer::specialized_transport()
+            && layer_mean_enabled()
+            && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
     })
 }
 
@@ -3172,8 +3265,8 @@ fn cached_conductor_uses_the_same_knots_and_direction_on_both_legs() {
     }
 }
 
-fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
-    let extended = if curve_specialization() {
+fn material_buffer(g: &Gpu, mats: &[MatG], ctx: &Ctx, still: bool) -> Result<Buffer, String> {
+    let extended = if still && curve_specialization() {
         direction_records(mats, material_specialization())
     } else {
         None
@@ -3184,7 +3277,8 @@ fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
         }
     }
     let buffer = buf_with(&g.dev, extended.as_deref().unwrap_or(mats)).ok_or("material buffer")?;
-    if !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0) {
+    if ctx.transport.directional != 0 || !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0)
+    {
         return Ok(buffer);
     }
     static PREPARE: OnceLock<Result<Pso, String>> = OnceLock::new();
@@ -3628,11 +3722,29 @@ impl StillBuffers {
     }
 }
 
-/// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
-/// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
-/// behind the trace on the same queue, straight from the accumulation buffers.
-/// Path-trace the pixels of `win` (the whole frame, or a region of it) and optionally denoise them with the Metal
-/// UNet (`nn`), at the input scale `nn_scale` when given.
+/// Callers that only consume color can skip ideal-specular retracing and
+/// two full-resolution readbacks. A failed neural pass still needs guides.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StillOutputs {
+    Color,
+    Guides,
+    MetalNn,
+}
+
+impl StillOutputs {
+    pub(crate) fn new(guides: bool, nn: bool) -> Self {
+        if nn {
+            Self::MetalNn
+        } else if guides || neoblender_ir::envvar::var_os("DUMP_AOV").is_some() {
+            Self::Guides
+        } else {
+            Self::Color
+        }
+    }
+}
+
+/// Trace the selected pixels. With MetalNn, run the denoiser on the same
+/// queue directly from the accumulation buffers, at nn_scale if supplied.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     ctx: &Ctx,
@@ -3640,7 +3752,7 @@ pub(crate) fn render(
     win: crate::pathtracer::Window,
     spp: u32,
     seed: u32,
-    nn: bool,
+    outputs: StillOutputs,
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
@@ -3648,7 +3760,7 @@ pub(crate) fn render(
 ) -> Result<GpuImage, String> {
     let core = plan.is_some() || crate::renderer_core_enabled();
     let mut progress = ReferenceProgress::new(
-        core && spp >= 1024 && plan.is_none() && adaptive.is_none() && !nn,
+        core && spp >= 1024 && plan.is_none() && adaptive.is_none() && outputs != StillOutputs::MetalNn,
         win.w as usize * win.h as usize,
     );
     loop {
@@ -3661,7 +3773,7 @@ pub(crate) fn render(
                     win,
                     spp,
                     seed,
-                    nn,
+                    outputs,
                     nn_scale,
                     adaptive,
                     plan,
@@ -3692,7 +3804,7 @@ fn render_attempt(
     win: crate::pathtracer::Window,
     spp: u32,
     seed: u32,
-    nn: bool,
+    outputs: StillOutputs,
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
@@ -3700,6 +3812,8 @@ fn render_attempt(
     attempt: &Attempt,
     progress: &mut ReferenceProgress,
 ) -> Result<Option<GpuImage>, String> {
+    let nn = outputs == StillOutputs::MetalNn;
+    let guides = outputs != StillOutputs::Color || plan.is_some();
     // Buffers, dispatches and the denoiser cover the window; batch sizes follow the whole frame, so every pixel
     // accumulates its samples in the same groups as in a full render.
     let (w, h) = (win.w, win.h);
@@ -3977,6 +4091,9 @@ fn render_attempt(
                 && !state.curves.as_ref().is_some_and(|c| c.cubic)
                 && mats.iter().all(|m| m.flags & !(0xfff | CURVE_PARAMETERS) == 0)
         });
+    if nodes && captured_glass(ctx) {
+        return Err("prepared graph materials cannot combine with captured glass".into());
+    }
     if let Some(state) = still.as_ref().filter(|_| nodes) {
         // The node-aware fused shader has its own high material flag bits.
         // Never reinterpret integrated-only programs or packed visibility.
@@ -4133,19 +4250,7 @@ fn render_attempt(
 
     // Contact labels and AS membership depend on the triangle stream,
     // alpha, shadow visibility, and dielectric transitions.
-    let classes: Vec<u8> = ctx
-        .mats
-        .iter()
-        .zip(&mats)
-        .map(|(mi, m)| {
-            u8::from(
-                m.flags & (8192 | 131072) != 0
-                    || mi.m.ray_hidden != 0
-                    || mi.transparency > 0.
-                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
-            ) | (u8::from(m.p1[2] > 1e-5) << 1)
-        })
-        .collect();
+    let classes = surface_classes(ctx, &mats);
     let core = attempt.core && !nodes;
     let scene_key = match still.as_deref_mut() {
         Some(state) if core || state.curves.is_some() => *state.geometry.get_or_insert_with(|| {
@@ -4203,11 +4308,14 @@ fn render_attempt(
         l.d[0] = (std::f32::consts::TAU * (1. - l.a[3])).recip();
         l.d[1] = if sun_mode.as_deref() == Ok("mis") { 0. } else { 1. };
     }
+    // Light edits need fresh selection tables, but not another material
+    // pass. Include the per-scene switch that controls layer preparation.
+    let material_key = fnv1a_128(&[slice_bytes(&mats), &ctx.transport.directional.to_le_bytes()]);
     let shading_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
         slice_bytes(&[ls.mesh_radius, ls.mesh_power, ls.env_irrad]),
-        slice_bytes(&mats),
+        &material_key.to_le_bytes(),
         slice_bytes(&objinv),
         slice_bytes(&lights),
         slice_bytes(&meshl),
@@ -4216,10 +4324,15 @@ fn render_attempt(
         slice_bytes(alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
-    let upload_shading = || -> Result<ShadingBuffers, String> {
+    let upload_shading = |previous: Option<&ShadingBuffers>| -> Result<ShadingBuffers, String> {
+        let b_mats = match previous.filter(|p| p.material_key == material_key) {
+            Some(p) => p.b_mats.clone(),
+            None => material_buffer(g, &mats, ctx, true)?,
+        };
         Ok(ShadingBuffers {
             key: shading_key,
-            b_mats: still_materials(g, &mats)?,
+            material_key,
+            b_mats,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: if di != 0 {
@@ -4241,9 +4354,11 @@ fn render_attempt(
     if let Some(sc) = sc_guard.as_mut().filter(|sc| sc.key == scene_key) {
         if sc.shading.key == shading_key {
             cache_hit = true;
-        } else if core {
-            // Allocate first: a failed refresh must leave the previous snapshot intact.
-            sc.shading = upload_shading()?;
+        } else {
+            // Every pipeline includes AS membership and contact classes in
+            // scene_key. Ordinary stills can keep their AS too. No rendered
+            // pixels, guide histories or per-frame textures live here.
+            sc.shading = upload_shading(Some(&sc.shading))?;
             cache_hit = true;
             if dbg {
                 eprintln!("nb: reused Metal AS, updated shading");
@@ -4252,7 +4367,7 @@ fn render_attempt(
     }
     let mut as_build_cb = None;
     if !cache_hit {
-        let (flags, partners) = paired_flags(tris, &mats);
+        let (flags, partners) = paired_flags(tris, &classes);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -4278,7 +4393,7 @@ fn render_attempt(
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
-            let k = usize::from(classes[t.mat_idx as usize] & 1);
+            let k = usize::from(classes[t.mat_idx as usize] & MASKED);
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
             let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
             large_geometry =
@@ -4433,7 +4548,7 @@ fn render_attempt(
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
-        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
+        let has_transmission = classes.iter().any(|c| c & (THIN_SHEET | SOLID_GLASS) != 0);
         sc_guard = Some(SceneGpuCache {
             large_geometry,
             key: scene_key,
@@ -4455,7 +4570,7 @@ fn render_attempt(
             } else {
                 buf_with(dev, &tri_v).ok_or("buffer")?
             },
-            shading: upload_shading()?,
+            shading: upload_shading(sc_guard.as_ref().map(|old| &old.shading))?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             has_transparent,
@@ -4730,9 +4845,7 @@ fn render_attempt(
     // The legacy strand closure has no UV program or image buffers of its own.
     let textured = still.as_ref().is_some_and(|s| !s.nodes.is_empty())
         || still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
-        || ctx.mats.iter().any(|m| m.maps.is_some())
-        || ctx.camera_background_map.is_some()
-        || ctx.raster_fog.is_some();
+        || needs_texture_buffers(ctx);
     let transient;
     let texture_data = if !textured {
         None
@@ -5599,7 +5712,37 @@ fn render_attempt(
         if compact || batch > film_batch {
             params.sample_group = film_batch;
         }
-        let need_paths = npx * (batch as usize);
+        let need_paths = npx * batch as usize;
+        // Plain wavefront stills have no cross-strip state. The whole film
+        // retains its batch size, but each command reuses the same queue.
+        // Volume history, compact passes and specialized eye programs have
+        // their own indexing, launch limits and checkpoint rules.
+        let local = !core && !has_volume && !attempt.recovering() && eye.is_none() && !train && !profile_passes;
+        let queue_limit = if local {
+            neoblender_ir::envvar::var("WF_TILE_PATHS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(if need_paths <= 393_216 {
+                    0
+                } else {
+                    crate::metal_still::TRACE_PATHS
+                })
+        } else {
+            0
+        };
+        #[cfg(test)]
+        let queue_limit = if local {
+            crate::metal_still::TEST_BUDGET
+                .get()
+                .map_or(queue_limit, |n| n as usize)
+        } else {
+            queue_limit
+        };
+        let queue_paths = crate::metal_still::queue_capacity(w as usize, npx, batch as usize, queue_limit);
+        let tiled = queue_paths < need_paths;
+        if dbg {
+            eprintln!("nb: wavefront queue paths={queue_paths} full={need_paths} tiled={tiled}");
+        }
         // Full stills only. Adaptive/classification buffers have independent
         // meanings. No previous-frame or reference image is involved.
         let flight_history = if core
@@ -5648,13 +5791,13 @@ fn render_attempt(
         } else {
             None
         };
-        let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
+        let need_shadows = if has_volume { queue_paths * 2 } else { queue_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| {
             if direct {
-                p.outs.length() < need_paths * 32
+                p.outs.length() < queue_paths * 32
             } else {
-                p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48
+                p.cap_paths < queue_paths || p.shadows.length() < need_shadows * 48
             }
         });
         if need_alloc {
@@ -5664,20 +5807,20 @@ fn render_attempt(
             };
             // A reduced pool advertises zero wavefront capacity, so
             // ordinary still and movie paths cannot reuse its empty queues.
-            let outs = mk(need_paths * 32)?;
-            let need_paths = if direct { 0 } else { need_paths };
+            let outs = mk(queue_paths * 32)?;
+            let capacity = if direct { 0 } else { queue_paths };
             let need_shadows = if direct { 0 } else { need_shadows };
             *wf_guard = Some(WfPool {
-                cap_paths: need_paths,
-                rays: mk(need_paths * 32)?,
-                hits: mk(need_paths * 16)?,
-                states: mk(need_paths * 48)?,
+                cap_paths: capacity,
+                rays: mk(capacity * 32)?,
+                hits: mk(capacity * 16)?,
+                states: mk(capacity * 48)?,
                 outs,
                 shadows: mk(need_shadows * 48)?,
                 shadows_p: mk(need_shadows * 16)?,
-                q_a: mk(need_paths * 4)?,
-                q_b: mk(need_paths * 4)?,
-                q_exact: mk(need_paths * 4)?,
+                q_a: mk(capacity * 4)?,
+                q_b: mk(capacity * 4)?,
+                q_exact: mk(capacity * 4)?,
                 ctrl: mk(96)?,
             });
         }
@@ -5756,6 +5899,8 @@ fn render_attempt(
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(crate::metal_still::TRACE_PATHS)
                 .clamp(32_768, crate::metal_still::TRACE_PATHS)
+        } else if tiled {
+            queue_paths
         } else {
             0
         };
@@ -5935,7 +6080,7 @@ fn render_attempt(
                 adaptive_gpu
                     .as_ref()
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
-            // Each command owns a disjoint strip of the current queue.
+            // Each command resolves a disjoint strip of the film.
             // Convergence and checkpoints can only observe a complete pass.
             let depth = params.sample_count as usize;
             if guarded_glass {
@@ -5947,6 +6092,14 @@ fn render_attempt(
                 crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?
             };
             params.replay_offset = next_row as u32;
+            if tiled {
+                // Compact launches store their active count in this slot.
+                // A dense strip stores the distance between sample planes.
+                debug_assert!(!compact && params.guide_mode & 0x1000 == 0);
+                let stride = rows * w as usize;
+                debug_assert!(stride * depth <= queue_paths);
+                params.pad_g[0] = u32::try_from(stride).map_err(|_| "wavefront strip stride")?;
+            }
             let first_row = next_row;
             next_row += rows;
             let pass_end = s0 + params.sample_count;
@@ -6446,6 +6599,9 @@ fn render_attempt(
             }
             next_row = 0;
             params.replay_offset = 0;
+            if tiled {
+                params.pad_g[0] = 0;
+            }
             s0 = pass_end;
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
@@ -6572,6 +6728,17 @@ fn render_attempt(
             Ok("0") => 0,
             Ok("small") => 131_072,
             _ if progress.backed_off || scattering => 131_072,
+            // Avoid a second, underfilled dispatch on small opaque previews.
+            // Large frames and more expensive materials keep the tighter cap.
+            _ if !core
+                && !has_transmission
+                && !has_transparent
+                && !has_volume
+                && !textured
+                && npx * batch as usize <= 524_288 =>
+            {
+                524_288
+            }
             _ => 393_216,
         };
         while s0 < stop {
@@ -6741,7 +6908,7 @@ fn render_attempt(
                 "nb: commands n={} p50={:.4} p99={:.4} max={max:.4} span={interval:.4} ms",
                 elapsed.len(),
                 elapsed[elapsed.len() / 2],
-                elapsed[(elapsed.len() - 1) * 99 / 100]
+                elapsed[(elapsed.len() * 99).div_ceil(100) - 1]
             );
         }
     }
@@ -6752,7 +6919,7 @@ fn render_attempt(
         *resident = sc_guard;
         return Ok(None);
     }
-    let has_guides = !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let has_guides = guides && !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
     let mut guide_commands = 0;
     if has_guides {
         for tile in guide_tiles(params.width, params.height) {
@@ -7000,8 +7167,8 @@ fn render_attempt(
                 vec![]
             },
             color: read(&acc_c),
-            albedo: read(&acc_a),
-            normal: read(&acc_n),
+            albedo: if guides { read(&acc_a) } else { Vec::new() },
+            normal: if guides { read(&acc_n) } else { Vec::new() },
             denoised,
             denoise_ms,
             denoise_scale,
@@ -7529,7 +7696,7 @@ pub(crate) struct GpuAnimSession {
     vbufs: Vec<Buffer>,
     b_tris: Buffer,
     b_triv: Buffer,
-    material_count: usize,
+    classes: Vec<u8>,
     material_program: u32,
     b_mats: Buffer,
     b_objinv: Buffer,
@@ -7822,7 +7989,7 @@ impl GpuAnimSession {
                 enc.setBuffer_offset_atIndex(Some(buf), 0, 12 + i);
             }
         }
-        t.is_some()
+        t.is_some_and(|t| t.has_uv)
     }
 
     /// Replay uses the nearest geometric surface for projection only. Shading
@@ -7879,7 +8046,8 @@ impl GpuAnimSession {
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
         let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
-        let (flags, partners) = paired_flags(tris, &mats);
+        let classes = surface_classes(ctx, &mats);
+        let (flags, partners) = paired_flags(tris, &classes);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -7906,8 +8074,7 @@ impl GpuAnimSession {
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         let mut tri_to_slot = Vec::with_capacity(tris.len());
         for (i, t) in tris.iter().enumerate() {
-            let mi = &ctx.mats[t.mat_idx as usize];
-            let k = (mi.transparency > 0.0 || mi.maps.as_ref().is_some_and(|m| m.has_alpha())) as usize;
+            let k = usize::from(classes[t.mat_idx as usize] & MASKED);
             let local_idx = ids[k].len() as u32;
             tri_to_slot.push((k as u8, local_idx));
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
@@ -7917,7 +8084,7 @@ impl GpuAnimSession {
             verts[k].extend_from_slice(&v2);
             ids[k].push(i as u32);
         }
-        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
+        let has_transmission = classes.iter().any(|c| c & (THIN_SHEET | SOLID_GLASS) != 0);
         // Preserve the original non-indexed path unless the mesh scan found
         // coincident faces. Spatial ordering can cost throughput on clean
         // meshes and Metal makes no guarantee about equal-distance hits.
@@ -8002,14 +8169,13 @@ impl GpuAnimSession {
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
-            material_count: mats.len(),
             material_program: material_program(
                 &mats,
                 &lights,
                 meshl.is_empty() && ls.mesh_entry.is_none(),
                 env.solid.is_some(),
             ),
-            b_mats: buf_with(dev, &mats).ok_or("buffer")?,
+            b_mats: material_buffer(g, &mats, ctx, false)?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,
@@ -8074,15 +8240,10 @@ impl GpuAnimSession {
             // The initial partner flags already describe these triangles.
             // Seed the broad phase here so that the first off-camera light
             // update need not repeat a full dielectric contact sweep.
-            contact_cache: mats
-                .iter()
-                .any(|m| m.p1[2] > 1e-5)
-                .then(|| ContactCache::new(tris, &mats)),
+            contact_cache: has_transmission.then(|| ContactCache::new(tris, &classes)),
+            classes,
             no_contact_pairs: flags.iter().all(|f| f.0 < 2.),
-            texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
-                || ctx.camera_background_map.is_some()
-                || ctx.raster_fog.is_some()
-            {
+            texture_data: if needs_texture_buffers(ctx) {
                 Some(texture_buffers(dev, ctx, None, &[])?)
             } else {
                 None
@@ -8159,13 +8320,11 @@ impl GpuAnimSession {
             }
         }
         let flags = if self.has_transmission && !dirty_ranges.is_empty() {
-            let mats = unsafe {
-                std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, self.material_count)
-            };
+            let classes = &self.classes;
             let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
             for ti in dirty_ranges.iter().cloned().flatten() {
                 let tri = &tris[ti];
-                if mats[tri.mat_idx as usize].p1[2] > 1e-5 {
+                if classes[tri.mat_idx as usize] & (THIN_SHEET | SOLID_GLASS) != 0 {
                     let (lo, hi) = tri.aabb();
                     self.moving_glass.include(tri.obj_idx, lo, hi, old[ti]);
                     if self.moving_glass.overflow {
@@ -8178,13 +8337,13 @@ impl GpuAnimSession {
                 || self
                     .contact_cache
                     .as_ref()
-                    .is_none_or(|c| c.invalidated(tris, old, mats, dirty_ranges))
+                    .is_none_or(|c| c.invalidated(tris, old, classes, dirty_ranges))
             {
                 // Rebuilding the stationary-glass spatial grid on every
                 // moving frame sorts thousands of bounds that never get
                 // queried. Lazily recreate it once the glass comes to rest.
-                self.contact_cache = (!moving).then(|| ContactCache::new(tris, mats));
-                let update = contact_update(tris, mats, self.no_contact_pairs);
+                self.contact_cache = (!moving).then(|| ContactCache::new(tris, classes));
+                let update = contact_update(tris, classes, self.no_contact_pairs);
                 if let Some((flags, _)) = &update {
                     self.no_contact_pairs = flags.iter().all(|f| f.0 < 2.);
                 }
@@ -8532,8 +8691,8 @@ impl GpuAnimSession {
             seed,
             anim_adaptive,
         );
-        // The non-wavefront kernel does not otherwise use sample_group.
-        // Keep the existing sequential rounding instead of summing two blocks.
+        // The fused shader reserves the all-ones row offset for shutter
+        // packets. Continue the previous sum in sequential sample order.
         if ordered && !use_wf && sample_count < total_spp {
             params.sample_group = u32::MAX;
         }

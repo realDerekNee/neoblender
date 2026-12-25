@@ -968,6 +968,158 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A shading-only edit must agree with a fresh acceleration structure,
+    /// even when a previous session used a different transparency class.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_scene_edits_keep_only_compatible_buffers() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let opts = PathTraceOptions {
+            width: 113,
+            height: 73,
+            samples: 8,
+            seed: 62,
+            denoise: false,
+            device: RenderDevice::Gpu,
+            ..Default::default()
+        };
+        let render = |scene: &Scene| {
+            let frame = evaluate_static(scene, 0., &BTreeMap::new());
+            let (image, stats) = crate::render_pathtrace_gpu_only(scene, &frame, &opts).unwrap();
+            assert_eq!(stats.device, "metal");
+            image.rgba
+        };
+        let scene = build_rich_test_scene();
+        let original = render(&scene);
+        let mut lit = scene.clone();
+        lit.lights[0].energy *= 0.15;
+        let mut painted = lit.clone();
+        let gold = painted.materials.get_mut("gold_mat").unwrap();
+        gold.base_color = [0.1, 0.33, 0.79];
+        gold.roughness = 0.46;
+        let mut masked = painted.clone();
+        masked.materials.get_mut("glass_mat").unwrap().alpha = 1.;
+        let mut moved = scene.clone();
+        moved.objects.get_mut("wood_cube").unwrap().transform.translation[1] += 1.;
+        let mut previous = original.clone();
+        for next in [&lit, &painted, &masked, &scene] {
+            let edited = render(next);
+            assert!(edited != previous);
+            // Force a geometry miss, then compare the same edit with a cold build.
+            render(&moved);
+            assert!(edited == render(next));
+            previous = edited;
+        }
+        assert!(previous == original);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_strip_and_whole_film_sample_order() {
+        use crate::metal_still::TEST_BUDGET;
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        for glass in [false, true] {
+            let mut scene = build_rich_test_scene();
+            if !glass {
+                for m in scene.materials.values_mut() {
+                    m.transmission = 0.;
+                    m.alpha = 1.;
+                }
+            }
+            let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+            for adaptive in [false, true] {
+                let opts = PathTraceOptions {
+                    width: 83,
+                    height: 53,
+                    samples: if adaptive { 77 } else { 7 },
+                    seed: 39,
+                    denoise: false,
+                    device: crate::RenderDevice::Gpu,
+                    ..Default::default()
+                };
+                let draw = |limit| {
+                    TEST_BUDGET.set(Some(limit));
+                    crate::adaptive::TEST_THRESHOLD.set(adaptive.then_some(0.04));
+                    if adaptive {
+                        assert!(crate::adaptive::Adaptive::for_still(opts.samples, false).is_some());
+                    }
+                    let result = crate::render_pathtrace_gpu_only(&scene, &frame, &opts);
+                    TEST_BUDGET.set(None);
+                    crate::adaptive::TEST_THRESHOLD.set(None);
+                    let (img, stats) = result.unwrap();
+                    assert_eq!(stats.device, "metal");
+                    img.rgba
+                };
+                let full = draw(0);
+                // Odd width, sub-8-row commands and a partial last strip.
+                let banded = draw(83 * opts.samples * 3);
+                assert!(full == banded, "strip mismatch, glass={glass}, adaptive={adaptive}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_ordered_shutter_covers_every_row() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        for m in scene.materials.values_mut() {
+            m.transmission = 0.;
+            m.alpha = 1.;
+        }
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let (w, h) = (83, 53);
+        let mut renderer = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frame, w, h, 7, false, false);
+        let gpu = renderer.gpu.as_mut().unwrap();
+        let (c, aperture, focus) = crate::pathtracer::resolve_gpu_camera(&scene, &frame, w as f64 / h as f64);
+        let cam = crate::metal_pt::Camera {
+            eye: c.eye,
+            fwd: c.fwd,
+            right: c.right,
+            up: c.up,
+            half_w: c.half_w,
+            half_h: c.half_h,
+            aperture,
+            focus,
+        };
+        let mut sample = |start, count, ordered| {
+            gpu.trace_substep(
+                &cam,
+                None,
+                crate::pathtracer::Window::full(w, h),
+                start,
+                count,
+                7,
+                41,
+                false,
+                false,
+                None,
+                start + count == 7,
+                true,
+                false,
+                ordered,
+                None,
+            )
+            .unwrap_or_else(|err| panic!("shutter at {start}: {err}"))
+            .map(|f| f.finish().unwrap().hdr_color)
+        };
+        assert!(sample(0, 3, true).is_none());
+        assert!(sample(3, 3, true).is_none());
+        let grouped = sample(6, 1, true).unwrap();
+        for start in 0..6 {
+            assert!(sample(start, 1, false).is_none());
+        }
+        let individual = sample(6, 1, false).unwrap();
+        assert_eq!(grouped.len(), (w * h) as usize);
+        assert!(grouped == individual, "ordered shutter changed the running sum");
+    }
+
     /// Exercise both adaptive Metal kernels beyond the first convergence
     /// checkpoint, and make sure that real Metal (not CPU fallback) agrees
     /// with the shared CPU rule.
@@ -1157,11 +1309,11 @@ mod tests {
         assert!(psnr > 38., "source lighting diverges: {psnr:.2} dB");
     }
 
-    /// Captured physical thickness on the NVIDIA kernels against the CPU: a smooth zero-thickness sheet (Fresnel
-    /// reflection or straight-through) and a positive thickness with Beer-Lambert tint on entry.
-    #[cfg(feature = "cuda")]
+    /// A smooth sheet (Fresnel reflection or straight-through) and a thick
+    /// surface with Beer-Lambert tint on entry must both stay on the GPU.
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     #[test]
-    fn cuda_matches_cpu_thickness() {
+    fn gpu_matches_cpu_thickness() {
         if crate::gpu_device_name().is_none() {
             return;
         }
@@ -1195,7 +1347,8 @@ mod tests {
         let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
         opts.device = crate::RenderDevice::Gpu;
         let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
-        assert_eq!((sc.device, sg.device), ("cpu", "optix"));
+        assert_eq!(sc.device, "cpu");
+        assert!(matches!(sg.device, "metal" | "optix"), "GPU device {}", sg.device);
         let mse = cpu
             .rgba
             .iter()
@@ -1204,8 +1357,86 @@ mod tests {
             .sum::<f64>()
             / cpu.rgba.len() as f64;
         let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
-        eprintln!("thickness optix/CPU PSNR {psnr:.2} dB");
+        eprintln!("thickness {}/CPU PSNR {psnr:.2} dB", sg.device);
         assert!(psnr > 40., "thickness diverges: {psnr:.2} dB");
+    }
+
+    // A closed cube gives two oppositely oriented interfaces. A sheet
+    // keeps the camera background through both. A solid with unit IOR
+    // must attenuate the lighting environment exactly once, on entry.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_sheet_background_and_solid_entry() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        scene.objects.retain(|id, _| id == "glass_sphere");
+        let glass = scene.objects.get_mut("glass_sphere").unwrap();
+        glass.transform = Transform::IDENTITY;
+        glass.mesh_id = "cube".into();
+        scene.cameras[0].position = [0., -3., 0.];
+        scene.cameras[0].target = [0.; 3];
+        scene.lights.clear();
+        scene.environment.camera_background = Some([0.8, 0.4, 0.3]);
+        scene.environment.strength = 0.;
+        let g = scene.materials.get_mut("glass_mat").unwrap();
+        g.alpha = 1.;
+        g.ior = 1.;
+        g.transmission = 1.;
+        g.roughness = 0.;
+        g.base_color = [0.5, 0.8, 1.];
+        g.thickness = Some(0.);
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 64,
+            height: 48,
+            samples: 8,
+            denoise: false,
+            device: crate::RenderDevice::Gpu,
+            ..Default::default()
+        };
+        let center = |scene: &Scene| {
+            let hdr = crate::render_hdr(scene, &frame, &opts).unwrap();
+            assert_eq!(hdr.stats.device, "metal");
+            let i = 24 * 64 + 32;
+            assert_eq!(hdr.raw[i], hdr.groups["world"][i]);
+            hdr.raw[i]
+        };
+        let sheet = center(&scene);
+        for (v, expected) in sheet.into_iter().zip([0.2, 0.256, 0.3]) {
+            assert!((v - expected).abs() < 0.001, "sheet: {sheet:?}");
+        }
+        scene.environment.strength = 1.;
+        scene.environment.camera_background = None;
+        scene.materials.get_mut("glass_mat").unwrap().thickness = Some(0.5);
+        let clear = center(&scene);
+        let tint = [0.25, 0.5, 0.9];
+        let g = scene.materials.get_mut("glass_mat").unwrap();
+        g.attenuation_distance = Some(0.5);
+        g.attenuation_color = Some(tint);
+        let colored = center(&scene);
+        for k in 0..3 {
+            assert!(clear[k] > 0.01);
+            assert!(
+                (colored[k] / clear[k] - tint[k]).abs() < 0.001,
+                "{colored:?} / {clear:?}"
+            );
+        }
+        let mut prepared = crate::pathtracer::PreparedMetalStill::new(&scene, &frame, &opts, [0.; 2], 0., &[]).unwrap();
+        let (prepared_image, stats) = prepared.render(opts.samples, opts.seed, false).unwrap();
+        assert_eq!(stats.device, "metal");
+        let reference = render_pathtrace(&scene, &frame, &opts);
+        assert!(prepared_image.rgba == reference.rgba, "prepared glass changed");
+        let mut anim = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frame, 64, 48, 8, false, false);
+        assert!(anim.stats.gpu_pipeline_slots > 0);
+        let still = anim.render_frame(&scene, &frame, None, &[], 0);
+        let offsets = BTreeMap::from([("glass_sphere".to_owned(), Vec3::new(0.25, 0., 0.))]);
+        let shifted = evaluate_static(&scene, 1., &offsets);
+        let moved = anim.render_frame(&scene, &shifted, None, &[], 1);
+        assert!(still.rgba != moved.rgba, "glass stayed still on a geometry refit");
+        assert_eq!(anim.stats.cpu_frames + anim.stats.single_frame_gpu_frames, 0);
+        assert!(anim.stats.total_moved_tris > 0);
     }
 
     /// Adaptive sampling (crate::adaptive) on the NVIDIA wavefront against the CPU: same criterion, so nearly the

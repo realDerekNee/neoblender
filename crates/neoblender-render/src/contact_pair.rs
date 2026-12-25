@@ -351,15 +351,27 @@ fn build_impl(
     // This bounds the existing robust *ray origin displacement*, not a
     // physical gap or an acceptance tolerance.
     let margin = contact_margin(max_coord);
+    // The full CPU sweep also needs near contacts, even without exact
+    // partners. Index medium glass meshes before that second scan. Metal
+    // can skip it entirely and retains the larger crossover.
+    let sources: Vec<usize> = glass.iter().enumerate().filter_map(|(i, &g)| g.then_some(i)).collect();
+    // On smaller scenes a few isolated glass faces are cheaper to sweep
+    // than to index every opaque triangle. Keep the old large-scene rule.
+    let dense = !legacy_if_no_pair && sources.len() >= tris.len().div_ceil(8);
     let index = (block == SWEEP_BLOCK
-        && tris.len() >= 65536
-        && glass.iter().filter(|&&g| g).take(512).count() >= 512
+        && (tris.len() >= 65536 || dense)
+        && sources.len() >= 512
         && bounds.iter().all(|(a, b)| a.iter().chain(b).all(|x| x.is_finite())))
     .then(|| ContactIndex::new(&bounds, &order));
     use rayon::prelude::*;
     // Candidates for each dielectric are independent. Restore source and
     // target order before appending reciprocal links to opaque faces.
-    let sources: Vec<usize> = glass.iter().enumerate().filter_map(|(i, &g)| g.then_some(i)).collect();
+    let parallel = index.is_some()
+        || if legacy_if_no_pair {
+            tris.len() >= 4096
+        } else {
+            tris.len() >= 1024 && sources.len() >= 256
+        };
     let exact = |hits: &mut Vec<usize>, &i: &usize| {
         let t = &tris[i];
         let mut matches = Vec::new();
@@ -384,7 +396,7 @@ fn build_impl(
         }
         matches
     };
-    let links: Vec<_> = if index.is_some() || (legacy_if_no_pair && tris.len() >= 4096) {
+    let links: Vec<_> = if parallel {
         sources.par_iter().map_init(Vec::new, exact).collect()
     } else {
         let mut hits = Vec::new();
@@ -473,7 +485,7 @@ fn build_impl(
         }
         adjacent
     };
-    let neighbors: Vec<_> = if index.is_some() || (legacy_if_no_pair && tris.len() >= 4096) {
+    let neighbors: Vec<_> = if parallel {
         sources.par_iter().map_init(Vec::new, near).collect()
     } else {
         let mut hits = Vec::new();
@@ -662,7 +674,13 @@ mod tests {
     /// The block sweep visits exactly the candidates of the plain scan (one block): same flags, same partner lists
     /// in the same order, on a scene mixing small glass tiles, coincident and near opaque tiles and large floors.
     #[test]
-    fn block_sweep_matches_full_scan() {
+    fn block_and_dense_index_match_full_scan() {
+        for count in [900, 1024, 2301] {
+            compare_full_scan(count);
+        }
+    }
+
+    fn compare_full_scan(count: usize) {
         let mut seed = 0x9e3779b9u32;
         let mut rnd = || {
             seed ^= seed << 13;
@@ -671,7 +689,7 @@ mod tests {
             (seed >> 8) as f32 / (1u32 << 24) as f32
         };
         let mut tris = Vec::new();
-        for k in 0..900 {
+        for k in 0..count {
             let (x, y, s) = (rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0, 0.02 + rnd() * 0.3);
             let z = [0.2, 0.2, 0.2000004, 0.35][k % 4];
             let mut t = tri(z, k % 2 == 0, (k % 2) as u32, (k % 7) as u32);
@@ -688,7 +706,8 @@ mod tests {
             tris.push(t);
         }
         let glass = |m: u32| m == 1;
-        let a = build_impl(&tris, glass, false, SWEEP_BLOCK);
+        let a = build(&tris, glass);
+        // One block disables both the block shortcut and the index.
         let b = build_impl(&tris, glass, false, tris.len());
         assert_eq!(a.flags, b.flags);
         assert_eq!(a.partners, b.partners);

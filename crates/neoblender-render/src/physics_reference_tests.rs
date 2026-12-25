@@ -3,6 +3,10 @@
 use super::*;
 
 fn closure(m: &Material, wi: [f32; 3]) -> Closure {
+    closure_with_blur(m, wi, 0.)
+}
+
+fn closure_with_blur(m: &Material, wi: [f32; 3], blur: f32) -> Closure {
     let mat = MatInfo {
         m: m.clone(),
         emission: [0.; 3],
@@ -22,7 +26,7 @@ fn closure(m: &Material, wi: [f32; 3]) -> Closure {
         n,
         wi,
         false,
-        0.,
+        blur,
         None,
     )
 }
@@ -30,6 +34,35 @@ fn closure(m: &Material, wi: [f32; 3]) -> Closure {
 fn direction(mu: f32, phi: f32) -> [f32; 3] {
     let r = (1. - mu * mu).sqrt();
     [r * phi.cos(), r * phi.sin(), mu]
+}
+
+#[test]
+fn glossy_filter_keeps_intrinsic_layer_energy() {
+    let mat = Material {
+        metallic: 0.35,
+        transmission: 0.4,
+        clearcoat: 0.7,
+        clearcoat_roughness: 0.2,
+        roughness: 0.25,
+        ior: 1.6,
+        ..Material::default()
+    };
+    let wi = direction(0.6, 0.);
+    let wo = direction(0.3, 1.);
+    let sharp = closure(&mat, wi);
+    let blurred = closure_with_blur(&mat, wi, 0.45);
+    assert_eq!((sharp.n, blurred.n), (5, 5));
+    for (a, b) in sharp.lobes.iter().zip(&blurred.lobes) {
+        if a.kind != LobeKind::Diffuse {
+            assert!(b.alpha > a.alpha);
+            assert_eq!(a.intrinsic, b.intrinsic);
+            assert_eq!(residual_energy(a, wi[2]), residual_energy(b, wi[2]));
+        }
+        assert_eq!(exit_layer(&sharp, a.kind, wo), exit_layer(&blurred, b.kind, wo));
+        if a.kind == LobeKind::Glass {
+            assert_eq!(glass_gain(a, wi, neg(wo)), glass_gain(b, wi, neg(wo)));
+        }
+    }
 }
 
 #[test]

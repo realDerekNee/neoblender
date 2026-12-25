@@ -22,6 +22,25 @@ fn run_cli(cli: &mut Command, args: &[&str], should_succeed: bool) -> Value {
     assert_eq!(v["ok"], should_succeed);
     v
 }
+#[cfg(target_os = "macos")]
+#[test]
+fn doctor_respects_process_metal_opt_out_even_during_warmup() {
+    let mut cmd = Command::new(CLI);
+    cmd.env("NEOBLENDER_DAEMON", "0")
+        .env("NB_DISABLE_METAL", "1")
+        .env("NB_OIDN_DEVICE", "metal");
+    let result = run_cli(&mut cmd, &["doctor", "--warm", "--json"], true);
+    let env = &result["environment"];
+    assert_ne!(env["gpu"]["backend"], "metal");
+    assert_ne!(env["denoisers"]["gpu"], "metal-nn");
+    assert!(env["denoisers"]["oidn_cpu"].is_null() || env["denoisers"]["oidn_cpu"] == "cpu");
+    assert!(env["notes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v.as_str().unwrap().contains("NB_DISABLE_METAL=1")));
+}
+
 #[test]
 fn invalid_arguments_are_actionable_and_machine_readable() {
     let issue = run(&["eval", "--sampls", "4", "--json"], false);

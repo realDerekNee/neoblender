@@ -80,11 +80,13 @@ fn solve(r: usize) -> Matrix {
     result
 }
 
+#[inline]
 pub(crate) fn data() -> &'static [f32] {
-    static DATA: OnceLock<Vec<Matrix>> = OnceLock::new();
-    crate::lazy_table::get_or_build(&DATA, || (0..RES).into_par_iter().map(solve).collect())
-        .as_flattened()
-        .as_flattened()
+    static DATA: OnceLock<Vec<f32>> = OnceLock::new();
+    crate::lazy_table::cached_floats(&DATA, "conductor", RES * RES * RES, || {
+        let rows: Vec<Matrix> = (0..RES).into_par_iter().map(solve).collect();
+        rows.into_flattened().into_flattened()
+    })
 }
 
 pub(crate) fn gain(alpha: f32, mu: f32, color: [f32; 3]) -> [f32; 3] {

@@ -1,6 +1,8 @@
 use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
 use std::collections::HashMap;
 
+mod still;
+
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct PackedTri {
@@ -182,16 +184,16 @@ impl Bvh {
         if crate::renderer_core_enabled() {
             Self::build_core(raw_tris)
         } else {
-            Self::build_impl::<false>(raw_tris)
+            Self::build_impl::<false>(raw_tris, None)
         }
     }
 
     /// Parallel triangle SAH and conservative bounds for the optional renderer.
     pub fn build_core(raw_tris: Vec<PackedTri>) -> Self {
-        Self::build_impl::<true>(raw_tris)
+        Self::build_impl::<true>(raw_tris, None)
     }
 
-    fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>) -> Self {
+    fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>, order: Option<&mut Vec<u32>>) -> Self {
         if raw_tris.is_empty() {
             return Self::empty();
         }
@@ -223,6 +225,9 @@ impl Bvh {
         // temporary node arena for the right child only when both jobs are large.
         Self::subdivide::<CORE>(0, 0, &mut prims, &mut nodes, 0, n / 256 + 1000);
 
+        if let Some(order) = order {
+            order.extend(prims.iter().map(|p| p.tri_idx));
+        }
         // Reorder triangles into contiguous leaf order for cache locality
         let mut ordered = Vec::with_capacity(n);
         for p in &prims {
@@ -797,342 +802,19 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
         obj_ids.push(id.clone());
 
         let mat_idx = material_of(id, &obj.material_id, &mut materials);
-        let world = frame
-            .object_world
-            .get(id)
-            .copied()
-            .unwrap_or_else(|| obj.transform.to_mat4());
-        let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(world);
-
-        let det3 = {
-            let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
-            let c1 = Vec3::new(world.cols[1][0], world.cols[1][1], world.cols[1][2]);
-            let c2 = Vec3::new(world.cols[2][0], world.cols[2][1], world.cols[2][2]);
-            c0.dot(c1.cross(c2))
-        };
-        let flip_winding = det3 < 0.0;
-
-        // Pre-resolve bone delta matrices if this object uses smooth skinning
-        let skin_deltas: Option<Vec<(Mat4, Mat4)>> = obj.rig_attach.as_ref().and_then(|att| {
-            if att.bone_name.is_some()
-                || mesh.skin_joints.len() != mesh.positions.len()
-                || mesh.skin_weights.len() != mesh.positions.len()
-                || frame.bone_world.is_empty()
-            {
-                return None;
-            }
-            let rig = scene.rigs.get(&att.rig_id)?;
-            let mats = rig
-                .bones
-                .iter()
-                .map(|b| {
-                    let dm = frame
-                        .bone_world
-                        .get(&(att.rig_id.clone(), b.name.clone()))
-                        .map(|(m, _, _)| *m)
-                        .unwrap_or(Mat4::IDENTITY);
-                    let nm = dm.inverse().map(|inv| inv.transpose()).unwrap_or(dm);
-                    (dm, nm)
-                })
-                .collect();
-            Some(mats)
-        });
-
-        let n_verts = mesh.positions.len();
-        let has_normals = mesh.normals.len() == n_verts;
-        let has_uvs = mesh.uvs.len() == n_verts;
-
-        let mut world_pos = Vec::with_capacity(n_verts);
-        let mut world_nrm = Vec::with_capacity(n_verts);
-
-        for i in 0..n_verts {
-            let mut wp = world.transform_point(Vec3::from_array(mesh.positions[i]));
-            let mut wn = if has_normals {
-                normal_mat
-                    .transform_vector(Vec3::from_array(mesh.normals[i]))
-                    .normalized()
-            } else {
-                Vec3::ZERO
-            };
-
-            if let Some(ref deltas) = skin_deltas {
-                let joints = mesh.skin_joints[i];
-                let weights = mesh.skin_weights[i];
-                let mut sp = Vec3::ZERO;
-                let mut sn = Vec3::ZERO;
-                let mut w_sum = 0.0f64;
-                for k in 0..4 {
-                    let w = weights[k] as f64;
-                    if w > 1e-6 {
-                        if let Some((dm, nm)) = deltas.get(joints[k] as usize) {
-                            sp += dm.transform_point(wp) * w;
-                            if has_normals {
-                                sn += nm.transform_vector(wn) * w;
-                            }
-                            w_sum += w;
-                        }
-                    }
-                }
-                if w_sum > 1e-6 {
-                    wp = sp / w_sum;
-                    if has_normals {
-                        wn = sn.normalized();
-                    }
-                }
-            }
-
-            world_pos.push([wp.x as f32, wp.y as f32, wp.z as f32]);
-            world_nrm.push([wn.x as f32, wn.y as f32, wn.z as f32]);
-        }
-
-        // Corner normals exactly like the Blender export (`compiler._build_mesh`): faces are smooth, edges
-        // whose dihedral angle exceeds `smooth_angle_deg` are marked sharp (<= 0: flat, >= 179.9: all
-        // smooth), and each corner takes the corner-angle-weighted average of the face normals in its
-        // smooth fan (Blender's split-normal algorithm). Non-manifold edges are treated as sharp.
-        let smooth_angle = mesh.smooth_angle_deg;
-        let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
-        let all_flat = smooth_angle <= 0.0;
-        let all_smooth = smooth_angle >= 179.9;
-
-        let n_tris = mesh.indices.len();
-        let mut tri_geo: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
-        let mut tri_vs: Vec<[usize; 3]> = Vec::with_capacity(n_tris);
-        let mut vert_tris: Vec<Vec<u32>> = vec![Vec::new(); n_verts];
-
-        for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
-            let (ib, ic) = if flip_winding {
-                (ic_raw, ib_raw)
-            } else {
-                (ib_raw, ic_raw)
-            };
-            let (a, b, c) = (ia as usize, ib as usize, ic as usize);
-            if a >= n_verts || b >= n_verts || c >= n_verts {
-                tri_geo.push([0.0, 0.0, 0.0]);
-                tri_vs.push([0, 0, 0]);
-                continue;
-            }
-            tri_vs.push([a, b, c]);
-            let p0 = world_pos[a];
-            let p1 = world_pos[b];
-            let p2 = world_pos[c];
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-            let cx = e1[1] * e2[2] - e1[2] * e2[1];
-            let cy = e1[2] * e2[0] - e1[0] * e2[2];
-            let cz = e1[0] * e2[1] - e1[1] * e2[0];
-            let clen = (cx * cx + cy * cy + cz * cz).sqrt();
-            if clen < 1e-12 {
-                tri_geo.push([0.0, 0.0, 0.0]);
-                continue;
-            }
-            tri_geo.push([cx / clen, cy / clen, cz / clen]);
-            vert_tris[a].push(ti as u32);
-            vert_tris[b].push(ti as u32);
-            vert_tris[c].push(ti as u32);
-        }
-
-        // corner_n[ti][k] = normal of corner k of triangle ti
-        let source = source_corner_normals(mesh, &normal_mat, &tri_vs, &tri_geo, skin_deltas.is_some());
-        let mut corner_n: Vec<[[f32; 3]; 3]> = tri_geo.iter().map(|g| [*g, *g, *g]).collect();
-        if !all_flat && source.is_none() {
-            let corner_angle = |ti: usize, v: usize| -> f32 {
-                let [a, b, c] = tri_vs[ti];
-                let (o1, o2) = if v == a {
-                    (b, c)
-                } else if v == b {
-                    (c, a)
-                } else {
-                    (a, b)
-                };
-                let pv = world_pos[v];
-                let d1 = [
-                    world_pos[o1][0] - pv[0],
-                    world_pos[o1][1] - pv[1],
-                    world_pos[o1][2] - pv[2],
-                ];
-                let d2 = [
-                    world_pos[o2][0] - pv[0],
-                    world_pos[o2][1] - pv[1],
-                    world_pos[o2][2] - pv[2],
-                ];
-                let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
-                let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
-                if l1 <= 0.0 || l2 <= 0.0 {
-                    return 0.0;
-                }
-                ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2))
-                    .clamp(-1.0, 1.0)
-                    .acos()
-            };
-            let mut parent: Vec<usize> = Vec::new();
-            for v in 0..n_verts {
-                let ts = &vert_tris[v];
-                let k = ts.len();
-                if k == 0 {
-                    continue;
-                }
-                parent.clear();
-                parent.extend(0..k);
-                fn find(p: &mut [usize], mut i: usize) -> usize {
-                    while p[i] != i {
-                        p[i] = p[p[i]];
-                        i = p[i];
-                    }
-                    i
-                }
-                if k > 1 {
-                    // other vertices of each incident triangle
-                    let others: Vec<[usize; 2]> = ts
-                        .iter()
-                        .map(|&t| {
-                            let [a, b, c] = tri_vs[t as usize];
-                            if v == a {
-                                [b, c]
-                            } else if v == b {
-                                [c, a]
-                            } else {
-                                [a, b]
-                            }
-                        })
-                        .collect();
-                    for i in 0..k {
-                        for &x in &others[i] {
-                            // all incident triangles sharing edge (v, x)
-                            let mut sharing = 0usize;
-                            let mut j_other = usize::MAX;
-                            for j in 0..k {
-                                if others[j][0] == x || others[j][1] == x {
-                                    sharing += 1;
-                                    if j != i {
-                                        j_other = j;
-                                    }
-                                }
-                            }
-                            if sharing != 2 || j_other == usize::MAX || j_other < i {
-                                continue;
-                            }
-                            let g1 = tri_geo[ts[i] as usize];
-                            let g2 = tri_geo[ts[j_other] as usize];
-                            let d = g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2];
-                            if all_smooth || d >= cos_sharp {
-                                let ri = find(&mut parent, i);
-                                let rj = find(&mut parent, j_other);
-                                if ri != rj {
-                                    parent[ri] = rj;
-                                }
-                            }
-                        }
-                    }
-                }
-                // accumulate per fan
-                let mut acc: Vec<[f32; 3]> = vec![[0.0; 3]; k];
-                for i in 0..k {
-                    let t = ts[i] as usize;
-                    let w = corner_angle(t, v);
-                    let g = tri_geo[t];
-                    let r = find(&mut parent, i);
-                    acc[r][0] += g[0] * w;
-                    acc[r][1] += g[1] * w;
-                    acc[r][2] += g[2] * w;
-                }
-                for i in 0..k {
-                    let t = ts[i] as usize;
-                    let r = find(&mut parent, i);
-                    let s = acc[r];
-                    let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-                    let nrm = if l > 1e-12 {
-                        [s[0] / l, s[1] / l, s[2] / l]
-                    } else {
-                        tri_geo[t]
-                    };
-                    let [a, b, _c] = tri_vs[t];
-                    let kk = if v == a {
-                        0
-                    } else if v == b {
-                        1
-                    } else {
-                        2
-                    };
-                    corner_n[t][kk] = nrm;
-                }
-            }
-        }
-
-        if let Some(source) = source {
-            corner_n = source;
-        }
-        let _ = &world_nrm; // crease-aware (or authored, above) normals supersede unsplit vertex normals
-
-        for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
-            let (ib, ic) = if flip_winding {
-                (ic_raw, ib_raw)
-            } else {
-                (ib_raw, ic_raw)
-            };
-            let (a, b, c) = (ia as usize, ib as usize, ic as usize);
-            if a >= n_verts || b >= n_verts || c >= n_verts {
-                continue;
-            }
-            let geo_n = tri_geo[ti];
-            if geo_n[0] == 0.0 && geo_n[1] == 0.0 && geo_n[2] == 0.0 {
-                continue;
-            }
-            let p0 = world_pos[a];
-            let p1 = world_pos[b];
-            let p2 = world_pos[c];
-            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-
-            let uv0 = if has_uvs {
-                [mesh.uvs[a][0] as f32, mesh.uvs[a][1] as f32]
-            } else {
-                [0.0, 0.0]
-            };
-            let uv1 = if has_uvs {
-                [mesh.uvs[b][0] as f32, mesh.uvs[b][1] as f32]
-            } else {
-                [0.0, 0.0]
-            };
-            let uv2 = if has_uvs {
-                [mesh.uvs[c][0] as f32, mesh.uvs[c][1] as f32]
-            } else {
-                [0.0, 0.0]
-            };
-
-            tris.push(PackedTri {
-                v0: p0,
-                e1,
-                e2,
-                n0: corner_n[ti][0],
-                n1: corner_n[ti][1],
-                n2: corner_n[ti][2],
-                geo_n,
-                uv0,
-                uv1,
-                uv2,
-                extra_uv: [a, b, c].map(|i| mesh.extra_uvs.get(i).map_or([0.; 2], |u| u.map(|x| x as f32))),
-                mat_idx,
-                obj_idx,
-            });
-        }
+        append_mesh(scene, frame, id, obj, mesh, mat_idx, obj_idx, None, &mut tris);
     }
 
     (tris, materials, obj_ids)
 }
 
-/// Corner normals from authored per-vertex normals (`TriMesh::source_normals`, e.g. an imported glTF `NORMAL`),
-/// transformed to world space; `None` when the mesh has none (or is skinned) and the smoothing rule applies.
-/// Degenerate or non-finite normals fall back to the triangle's geometric normal.
-fn source_corner_normals(
-    mesh: &neoblender_ir::TriMesh,
-    normal_mat: &Mat4,
-    tri_vs: &[[usize; 3]],
-    tri_geo: &[[f32; 3]],
-    skinned: bool,
-) -> Option<Vec<[[f32; 3]; 3]>> {
+/// Transform authored normals only once per vertex. Zero is a sentinel
+/// for using the individual face normal, including invalid input normals.
+fn source_vertex_normals(mesh: &neoblender_ir::TriMesh, world: &Mat4, skinned: bool) -> Option<Vec<[f32; 3]>> {
     if !mesh.source_normals || skinned || mesh.normals.len() != mesh.positions.len() {
         return None;
     }
+    let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(*world);
     let world: Vec<[f32; 3]> = mesh
         .normals
         .iter()
@@ -1146,13 +828,7 @@ fn source_corner_normals(
             }
         })
         .collect();
-    Some(
-        tri_vs
-            .iter()
-            .zip(tri_geo)
-            .map(|(vs, g)| vs.map(|v| if world[v] == [0.0; 3] { *g } else { world[v] }))
-            .collect(),
-    )
+    Some(world)
 }
 
 /// Summary of work performed during an incremental per-frame scene update.
@@ -1340,6 +1016,26 @@ fn flatten_single_object(
     let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
         return Vec::new();
     };
+    let mut out = Vec::with_capacity(mesh.indices.len());
+    append_mesh(scene, frame, id, obj, mesh, mat_idx, obj_idx, override_world, &mut out);
+    out
+}
+
+// A shared extractor for ordinary stills, parallel object batches and
+// incremental rendering. Preserve scene order and write into the caller's
+// allocation when possible.
+#[allow(clippy::too_many_arguments)]
+fn append_mesh(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    id: &str,
+    obj: &neoblender_ir::SceneObject,
+    mesh: &neoblender_ir::TriMesh,
+    mat_idx: u32,
+    obj_idx: u32,
+    override_world: Option<Mat4>,
+    out: &mut Vec<PackedTri>,
+) {
     let world = override_world.unwrap_or_else(|| {
         frame
             .object_world
@@ -1347,13 +1043,12 @@ fn flatten_single_object(
             .copied()
             .unwrap_or_else(|| obj.transform.to_mat4())
     });
-    let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(world);
     let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
     let c1 = Vec3::new(world.cols[1][0], world.cols[1][1], world.cols[1][2]);
     let c2 = Vec3::new(world.cols[2][0], world.cols[2][1], world.cols[2][2]);
     let flip_winding = c0.dot(c1.cross(c2)) < 0.0;
 
-    let skin_deltas: Option<Vec<(Mat4, Mat4)>> = if override_world.is_some() {
+    let skin_deltas: Option<Vec<Mat4>> = if override_world.is_some() {
         None
     } else {
         obj.rig_attach.as_ref().and_then(|att| {
@@ -1369,13 +1064,11 @@ fn flatten_single_object(
                 rig.bones
                     .iter()
                     .map(|b| {
-                        let dm = frame
+                        frame
                             .bone_world
                             .get(&(att.rig_id.clone(), b.name.clone()))
                             .map(|(m, _, _)| *m)
-                            .unwrap_or(Mat4::IDENTITY);
-                        let nm = dm.inverse().map(|inv| inv.transpose()).unwrap_or(dm);
-                        (dm, nm)
+                            .unwrap_or(Mat4::IDENTITY)
                     })
                     .collect(),
             )
@@ -1395,7 +1088,7 @@ fn flatten_single_object(
             for k in 0..4 {
                 let w = weights[k] as f64;
                 if w > 1e-6 {
-                    if let Some((dm, _)) = deltas.get(joints[k] as usize) {
+                    if let Some(dm) = deltas.get(joints[k] as usize) {
                         sp += dm.transform_point(wp) * w;
                         w_sum += w;
                     }
@@ -1408,16 +1101,12 @@ fn flatten_single_object(
         world_pos.push([wp.x as f32, wp.y as f32, wp.z as f32]);
     }
 
-    let smooth_angle = mesh.smooth_angle_deg;
-    let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
-    let all_flat = smooth_angle <= 0.0;
-    let all_smooth = smooth_angle >= 179.9;
-    let n_tris = mesh.indices.len();
-    let mut tri_geo: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
-    let mut tri_vs: Vec<[usize; 3]> = Vec::with_capacity(n_tris);
-    let mut vert_tris: Vec<Vec<u32>> = vec![Vec::new(); n_verts];
-
-    for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
+    let source = source_vertex_normals(mesh, &world, skin_deltas.is_some());
+    let all_flat = mesh.smooth_angle_deg <= 0.;
+    let smooth = !all_flat && source.is_none();
+    let first = out.len();
+    let mut tri_vs = Vec::with_capacity(if smooth { mesh.indices.len() } else { 0 });
+    for &[ia, ib_raw, ic_raw] in &mesh.indices {
         let (ib, ic) = if flip_winding {
             (ic_raw, ib_raw)
         } else {
@@ -1425,11 +1114,8 @@ fn flatten_single_object(
         };
         let (a, b, c) = (ia as usize, ib as usize, ic as usize);
         if a >= n_verts || b >= n_verts || c >= n_verts {
-            tri_geo.push([0.0; 3]);
-            tri_vs.push([0, 0, 0]);
             continue;
         }
-        tri_vs.push([a, b, c]);
         let (p0, p1, p2) = (world_pos[a], world_pos[b], world_pos[c]);
         let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
         let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
@@ -1438,185 +1124,190 @@ fn flatten_single_object(
         let cz = e1[0] * e2[1] - e1[1] * e2[0];
         let clen = (cx * cx + cy * cy + cz * cz).sqrt();
         if clen < 1e-12 {
-            tri_geo.push([0.0; 3]);
             continue;
         }
-        tri_geo.push([cx / clen, cy / clen, cz / clen]);
-        vert_tris[a].push(ti as u32);
-        vert_tris[b].push(ti as u32);
-        vert_tris[c].push(ti as u32);
-    }
-
-    let source = source_corner_normals(mesh, &normal_mat, &tri_vs, &tri_geo, skin_deltas.is_some());
-    let mut corner_n: Vec<[[f32; 3]; 3]> = tri_geo.iter().map(|g| [*g, *g, *g]).collect();
-    if !all_flat && source.is_none() {
-        let corner_angle = |ti: usize, v: usize| -> f32 {
-            let [a, b, c] = tri_vs[ti];
-            let (o1, o2) = if v == a {
-                (b, c)
-            } else if v == b {
-                (c, a)
+        let geo_n = [cx / clen, cy / clen, cz / clen];
+        if geo_n == [0.; 3] {
+            continue;
+        }
+        let ids = [a, b, c];
+        if smooth {
+            tri_vs.push([ia, ib, ic]);
+        }
+        let corner = |v: usize| match &source {
+            Some(n) if n[v] != [0.; 3] => n[v],
+            _ => geo_n,
+        };
+        let uv = |v: usize| {
+            if has_uvs {
+                mesh.uvs[v].map(|x| x as f32)
             } else {
-                (a, b)
-            };
-            let pv = world_pos[v];
-            let d1 = [
-                world_pos[o1][0] - pv[0],
-                world_pos[o1][1] - pv[1],
-                world_pos[o1][2] - pv[2],
-            ];
-            let d2 = [
-                world_pos[o2][0] - pv[0],
-                world_pos[o2][1] - pv[1],
-                world_pos[o2][2] - pv[2],
-            ];
-            let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
-            let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
-            if l1 <= 0.0 || l2 <= 0.0 {
-                return 0.0;
+                [0.; 2]
             }
-            ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2))
-                .clamp(-1.0, 1.0)
-                .acos()
         };
-        let mut parent: Vec<usize> = Vec::new();
-        for v in 0..n_verts {
-            let ts = &vert_tris[v];
-            let k = ts.len();
-            if k == 0 {
-                continue;
-            }
-            parent.clear();
-            parent.extend(0..k);
-            fn find(p: &mut [usize], mut i: usize) -> usize {
-                while p[i] != i {
-                    p[i] = p[p[i]];
-                    i = p[i];
-                }
-                i
-            }
-            if k > 1 {
-                let others: Vec<[usize; 2]> = ts
-                    .iter()
-                    .map(|&t| {
-                        let [a, b, c] = tri_vs[t as usize];
-                        if v == a {
-                            [b, c]
-                        } else if v == b {
-                            [c, a]
-                        } else {
-                            [a, b]
-                        }
-                    })
-                    .collect();
-                for i in 0..k {
-                    for &x in &others[i] {
-                        let mut sharing = 0usize;
-                        let mut j_other = usize::MAX;
-                        for j in 0..k {
-                            if others[j][0] == x || others[j][1] == x {
-                                sharing += 1;
-                                if j != i {
-                                    j_other = j;
-                                }
-                            }
-                        }
-                        if sharing != 2 || j_other == usize::MAX || j_other < i {
-                            continue;
-                        }
-                        let g1 = tri_geo[ts[i] as usize];
-                        let g2 = tri_geo[ts[j_other] as usize];
-                        if all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp {
-                            let ri = find(&mut parent, i);
-                            let rj = find(&mut parent, j_other);
-                            if ri != rj {
-                                parent[ri] = rj;
-                            }
-                        }
-                    }
-                }
-            }
-            let mut acc: Vec<[f32; 3]> = vec![[0.0; 3]; k];
-            for i in 0..k {
-                let t = ts[i] as usize;
-                let w = corner_angle(t, v);
-                let g = tri_geo[t];
-                let r = find(&mut parent, i);
-                acc[r][0] += g[0] * w;
-                acc[r][1] += g[1] * w;
-                acc[r][2] += g[2] * w;
-            }
-            for i in 0..k {
-                let t = ts[i] as usize;
-                let r = find(&mut parent, i);
-                let s = acc[r];
-                let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-                let nrm = if l > 1e-12 {
-                    [s[0] / l, s[1] / l, s[2] / l]
-                } else {
-                    tri_geo[t]
-                };
-                let [a, b, _c] = tri_vs[t];
-                let kk = if v == a {
-                    0
-                } else if v == b {
-                    1
-                } else {
-                    2
-                };
-                corner_n[t][kk] = nrm;
-            }
-        }
-    }
-    if let Some(source) = source {
-        corner_n = source;
-    }
-
-    let mut out = Vec::with_capacity(n_tris);
-    for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
-        let (ib, ic) = if flip_winding {
-            (ic_raw, ib_raw)
-        } else {
-            (ib_raw, ic_raw)
-        };
-        let (a, b, c) = (ia as usize, ib as usize, ic as usize);
-        if a >= n_verts || b >= n_verts || c >= n_verts {
-            continue;
-        }
-        let geo_n = tri_geo[ti];
-        if geo_n[0] == 0.0 && geo_n[1] == 0.0 && geo_n[2] == 0.0 {
-            continue;
-        }
-        let (p0, p1, p2) = (world_pos[a], world_pos[b], world_pos[c]);
         out.push(PackedTri {
             v0: p0,
-            e1: [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
-            e2: [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
-            n0: corner_n[ti][0],
-            n1: corner_n[ti][1],
-            n2: corner_n[ti][2],
+            e1,
+            e2,
+            n0: corner(a),
+            n1: corner(b),
+            n2: corner(c),
             geo_n,
-            uv0: if has_uvs {
-                [mesh.uvs[a][0] as f32, mesh.uvs[a][1] as f32]
-            } else {
-                [0.0; 2]
-            },
-            uv1: if has_uvs {
-                [mesh.uvs[b][0] as f32, mesh.uvs[b][1] as f32]
-            } else {
-                [0.0; 2]
-            },
-            uv2: if has_uvs {
-                [mesh.uvs[c][0] as f32, mesh.uvs[c][1] as f32]
-            } else {
-                [0.0; 2]
-            },
-            extra_uv: [a, b, c].map(|i| mesh.extra_uvs.get(i).map_or([0.; 2], |u| u.map(|x| x as f32))),
+            uv0: uv(a),
+            uv1: uv(b),
+            uv2: uv(c),
+            extra_uv: ids.map(|i| mesh.extra_uvs.get(i).map_or([0.; 2], |u| u.map(|x| x as f32))),
             mat_idx,
             obj_idx,
         });
     }
-    out
+    if smooth && first != out.len() {
+        smooth_corners(&world_pos, &tri_vs, &mut out[first..], mesh.smooth_angle_deg);
+    }
+}
+
+// Like the Blender export, weight corners by angle in each smooth fan,
+// treating non-manifold edges as sharp. The gather order is significant.
+fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [PackedTri], smooth_angle: f64) {
+    let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
+    let all_smooth = smooth_angle >= 179.9;
+    // Prefix sums give the end of each vertex's face list. Fill backwards
+    // to leave the starts in place and keep incident faces in input order.
+    let mut offsets = vec![0usize; world_pos.len() + 1];
+    for &v in tri_vs.iter().flatten() {
+        offsets[v as usize] += 1;
+    }
+    for i in 1..offsets.len() {
+        offsets[i] += offsets[i - 1];
+    }
+    let mut faces = vec![0u32; tri_vs.len() * 3];
+    for (i, corners) in tri_vs.iter().enumerate().rev() {
+        for &v in corners {
+            let v = v as usize;
+            offsets[v] -= 1;
+            faces[offsets[v]] = i as u32;
+        }
+    }
+
+    let corner_angle = |ti: usize, v: usize| -> f32 {
+        let [a, b, c] = tri_vs[ti].map(|i| i as usize);
+        let (o1, o2) = if v == a {
+            (b, c)
+        } else if v == b {
+            (c, a)
+        } else {
+            (a, b)
+        };
+        let pv = world_pos[v];
+        let d1 = [
+            world_pos[o1][0] - pv[0],
+            world_pos[o1][1] - pv[1],
+            world_pos[o1][2] - pv[2],
+        ];
+        let d2 = [
+            world_pos[o2][0] - pv[0],
+            world_pos[o2][1] - pv[1],
+            world_pos[o2][2] - pv[2],
+        ];
+        let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
+        let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
+        if l1 <= 0.0 || l2 <= 0.0 {
+            return 0.0;
+        }
+        ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2))
+            .clamp(-1.0, 1.0)
+            .acos()
+    };
+    let mut parent: Vec<usize> = Vec::new();
+    // Every edge (v, x) is identified by x while processing v. Count
+    // incidences and XOR the two face slots to find the other face in
+    // constant time, even at the pole of a highly tessellated mesh.
+    let mut edges = vec![(0u32, 0u32); world_pos.len()];
+    let mut acc = Vec::new();
+    for (v, pair) in offsets.windows(2).enumerate() {
+        let ts = &faces[pair[0]..pair[1]];
+        let k = ts.len();
+        if k == 0 {
+            continue;
+        }
+        parent.clear();
+        parent.extend(0..k);
+        fn find(p: &mut [usize], mut i: usize) -> usize {
+            while p[i] != i {
+                p[i] = p[p[i]];
+                i = p[i];
+            }
+            i
+        }
+        if k > 1 {
+            let others = |t: u32| {
+                let [a, b, c] = tri_vs[t as usize].map(|i| i as usize);
+                if v == a {
+                    [b, c]
+                } else if v == b {
+                    [c, a]
+                } else {
+                    [a, b]
+                }
+            };
+            for (i, &t) in ts.iter().enumerate() {
+                for x in others(t) {
+                    edges[x].0 += 1;
+                    edges[x].1 ^= i as u32;
+                }
+            }
+            for (i, &t) in ts.iter().enumerate() {
+                for x in others(t) {
+                    // Clear the slot on the first visit. A boundary or
+                    // non-manifold edge never joins two smooth fans.
+                    let (sharing, slots) = std::mem::take(&mut edges[x]);
+                    if sharing != 2 {
+                        continue;
+                    }
+                    let j_other = (slots ^ i as u32) as usize;
+                    let g1 = tris[ts[i] as usize].geo_n;
+                    let g2 = tris[ts[j_other] as usize].geo_n;
+                    if all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp {
+                        let ri = find(&mut parent, i);
+                        let rj = find(&mut parent, j_other);
+                        if ri != rj {
+                            parent[ri] = rj;
+                        }
+                    }
+                }
+            }
+        }
+        acc.clear();
+        acc.resize(k, [0.0f32; 3]);
+        for i in 0..k {
+            let t = ts[i] as usize;
+            let w = corner_angle(t, v);
+            let g = tris[t].geo_n;
+            let r = find(&mut parent, i);
+            acc[r][0] += g[0] * w;
+            acc[r][1] += g[1] * w;
+            acc[r][2] += g[2] * w;
+        }
+        for i in 0..k {
+            let t = ts[i] as usize;
+            let r = find(&mut parent, i);
+            let s = acc[r];
+            let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+            let nrm = if l > 1e-12 {
+                [s[0] / l, s[1] / l, s[2] / l]
+            } else {
+                tris[t].geo_n
+            };
+            let [a, b, _] = tri_vs[t].map(|i| i as usize);
+            if v == a {
+                tris[t].n0 = nrm;
+            } else if v == b {
+                tris[t].n1 = nrm;
+            } else {
+                tris[t].n2 = nrm;
+            }
+        }
+    }
 }
 
 // An opaque ray may hit either of two exactly coincident triangles, even
@@ -2080,6 +1771,72 @@ mod source_normal_tests {
             assert_eq!((a.mat_idx, a.obj_idx), (b.mat_idx, b.obj_idx));
         }
         assert!(inc.update_frame(&scene, &frame).dirty_ranges.is_empty());
+    }
+
+    #[test]
+    fn smoothing_respects_creases_and_non_manifold_edges() {
+        // The faces share the x axis and meet at a right angle. An
+        // unreferenced vertex exercises the empty span in the face list.
+        let mut mesh = TriMesh::new(
+            vec![
+                [0.; 3],
+                [1., 0., 0.],
+                [0.; 3],
+                [0., 1., 0.],
+                [0., 0., 1.],
+                [0., -1., 0.],
+            ],
+            vec![[0, 1, 3], [1, 0, 4]],
+        );
+        let flatten = |mesh: &TriMesh| flatten_scene_tris(&scene_with(mesh.clone(), 0.), &EvaluatedFrame::default()).0;
+        mesh.smooth_angle_deg = 89.;
+        let sharp = flatten(&mesh);
+        assert_eq!(sharp[0].n0, [0., 0., 1.]);
+        assert_eq!(sharp[1].n1, [0., 1., 0.]);
+        mesh.smooth_angle_deg = 180.;
+        let smooth = flatten(&mesh);
+        for n in [smooth[0].n0, smooth[0].n1, smooth[1].n0, smooth[1].n1] {
+            assert!((n[1] - std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6 && n[1] == n[2]);
+        }
+        assert_eq!(smooth[0].n2, [0., 0., 1.]);
+        mesh.indices.push([1, 0, 5]);
+        let split = flatten(&mesh);
+        assert_eq!(split.len(), 3);
+        for t in split {
+            assert_eq!([t.n0, t.n1, t.n2], [t.geo_n; 3]);
+        }
+    }
+
+    #[test]
+    fn high_valence_caps_do_not_smooth_into_the_side_wall() {
+        let mesh = neoblender_kernel::make_cylinder(1., 1.2, 1024);
+        let (tris, _, _) = flatten_scene_tris(&scene_with(mesh, 0.), &EvaluatedFrame::default());
+        assert_eq!(tris.len(), 4096);
+        for t in &tris {
+            for n in [t.n0, t.n1, t.n2] {
+                if t.geo_n[2].abs() > 0.9 {
+                    assert!((n[2] - t.geo_n[2]).abs() < 1e-6);
+                } else {
+                    assert_eq!(n[2], 0.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_faces_do_not_shift_authored_attributes() {
+        let mut mesh = TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]);
+        mesh.indices = vec![[1, 0, u32::MAX], [0, 0, 1], [2, 0, 1], [3, 2, 1]];
+        mesh.source_normals = true;
+        mesh.normals = vec![[0., 0., 1.], [0., 1., 0.], [1., 0., 0.]];
+        mesh.uvs = vec![[1., 0.], [0., 1.], [0.5, 0.5]];
+        mesh.extra_uvs = vec![[0.25, 0.75]];
+        let (tris, _, _) = flatten_scene_tris(&scene_with(mesh, 0.), &EvaluatedFrame::default());
+        assert_eq!(tris.len(), 1);
+        let t = &tris[0];
+        assert_eq!([t.n0, t.n1, t.n2], [[1., 0., 0.], [0., 0., 1.], [0., 1., 0.]]);
+        assert_eq!([t.uv0, t.uv1, t.uv2], [[0.5, 0.5], [1., 0.], [0., 1.]]);
+        assert_eq!(t.extra_uv, [[0.; 2], [0.25, 0.75], [0.; 2]]);
     }
 
     #[test]

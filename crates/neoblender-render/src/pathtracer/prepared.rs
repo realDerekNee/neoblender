@@ -93,7 +93,7 @@ pub struct AreaProfile {
 /// identify a single surface type. These are not Cycles' full closures.
 #[derive(Copy, Clone)]
 pub enum ScatterProfile {
-    /// RGB legacy radii in scene units and a [0,1] subsurface weight.
+    /// RGB legacy radii in scene units and a subsurface weight in `[0, 1]`.
     RandomWalk { radius: [f32; 3], weight: f32 },
     /// Principled legacy walk with rough dielectric entry, smooth exit.
     RefractiveWalk { radius: [f32; 3], weight: f32 },
@@ -157,10 +157,7 @@ impl<'a> PreparedMetalStill<'a> {
         clip_start: f32,
         profiles: &[AreaProfile],
     ) -> Result<Self, String> {
-        if opts.device.resolve() == RenderDevice::Cpu
-            || opts.window.is_some()
-            || scene.materials.values().any(|m| m.thickness.is_some())
-        {
+        if opts.device.resolve() == RenderDevice::Cpu || opts.window.is_some() {
             return Err("prepared still requires a Metal-compatible full frame".into());
         }
         if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {
@@ -957,7 +954,7 @@ impl<'a> PreparedMetalStill<'a> {
             win,
             spp,
             seed as u32 ^ (seed >> 32) as u32,
-            nn,
+            crate::metal_pt::StillOutputs::new(denoise, nn),
             opts.denoise_scale,
             crate::adaptive::Adaptive::for_still(spp, denoise),
             None,

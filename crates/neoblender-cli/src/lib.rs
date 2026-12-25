@@ -786,11 +786,19 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         .as_deref()
         .map(|r| neoblender_render::region::parse_region(r, width, height))
         .transpose()?;
+    if samples.is_none() {
+        samples = quality.as_deref().and_then(neoblender_render::quality_samples);
+    }
+    let pt_samples = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
     // Overlap Metal start-up (~17 ms) with script evaluation.
     if mp4_out.is_some() && mp4_pathtrace && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::prepare_persistent();
     } else if pathtrace_out.is_some() && device != neoblender_render::RenderDevice::Cpu {
-        neoblender_render::prewarm_gpu();
+        neoblender_render::pathtracer::prewarm_gpu_for_still(
+            !no_denoise,
+            pt_samples,
+            (width as usize).saturating_mul(height as usize),
+        );
     }
 
     let t_eval = Instant::now();
@@ -900,9 +908,6 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 exposure = e;
             }
         }
-    }
-    if samples.is_none() {
-        samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
     studio_shots::prefer_core_for(&session.scene);
     // The scene's pinned clamp / glossy filter, before any render reads the integrator switches.
@@ -1030,7 +1035,6 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     }
 
-    let pt_samples = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
     let blender_samples = samples.unwrap_or(neoblender_render::BLENDER_SPP);
     if let (Some(p), Some(region)) = (&pathtrace_out, region) {
         let t = Instant::now();

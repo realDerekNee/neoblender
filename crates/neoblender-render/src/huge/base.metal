@@ -127,7 +127,13 @@ struct LightG { uint kind, has_spot, group; float falloff_smooth; float4 a, b, c
 struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
 
 struct ImageDescG { uint4 info; float4 row0,row1; };
-struct TexMatG { uint4 ids0, ids1; float4 factors; };
+struct TexMatG {
+    uint4 ids0, ids1; float4 factors;
+#ifdef NB_PREPARED_GRAPH
+    // Prepared graphs bind the same table as the ordinary Metal path.
+    float4 slab;
+#endif
+};
 struct TexTriG { float4 a,b,c; };
 struct TexSceneG { uint4 bg; float4 fog,fog_color; };
 struct Ctx {

@@ -38,6 +38,7 @@ pub(crate) mod conductor;
 mod source_settings;
 pub(crate) use source_settings::source;
 mod glass_flux;
+mod layer_mean;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -1808,8 +1809,11 @@ enum LobeKind {
 struct Lobe {
     kind: LobeKind,
     n: [f32; 3],
+    /// Sampling distribution and PDF, broadened by Filter Glossy.
     alpha: f32,
-    guide_alpha: f32,
+    /// Original GGX width for guides, energy compensation and the
+    /// reciprocal exit integral. Matches Lobe.intrinsic in Metal.
+    intrinsic: f32,
     /// ior used for Fresnel (relative for glass: inverted on back faces)
     eta: f32,
     f0: [f32; 3],
@@ -1825,7 +1829,7 @@ struct Lobe {
 const GUIDE_ROUGHNESS: f32 = 0.075;
 
 fn is_delta_guide(l: &Lobe) -> bool {
-    l.kind != LobeKind::Diffuse && l.guide_alpha <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS
+    l.kind != LobeKind::Diffuse && l.intrinsic <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS
 }
 
 const MAX_LOBES: usize = 5;
@@ -1844,7 +1848,7 @@ const EMPTY_LOBE: Lobe = Lobe {
     kind: LobeKind::Diffuse,
     n: [0.0, 0.0, 1.0],
     alpha: 0.0,
-    guide_alpha: 0.0,
+    intrinsic: 0.0,
     eta: 1.0,
     f0: [0.0; 3],
     tint_t: [1.0; 3],
@@ -1956,7 +1960,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Coat,
             n: cn,
             alpha: blur_alpha(ca),
-            guide_alpha: ca,
+            intrinsic: ca,
             eta: COAT_IOR,
             f0: [f0; 3],
             tint_t: [1.0; 3],
@@ -2011,7 +2015,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Metal,
             n: sn,
             alpha: blur_alpha(alpha0),
-            guide_alpha: alpha0,
+            intrinsic: alpha0,
             eta: 1.0,
             f0: clamped_base,
             tint_t: [1.0; 3],
@@ -2050,7 +2054,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Glass,
             n: sn,
             alpha: blur_alpha(alpha0),
-            guide_alpha: alpha0,
+            intrinsic: alpha0,
             eta,
             f0: [f0_from_ior(ior); 3],
             tint_t,
@@ -2067,8 +2071,6 @@ fn build_closure_for_ray(
     // Dielectric specular (specular IOR level 0.5, white tint)
     if caustics & 1 != 0 && (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
         let f0 = f0_from_ior(ior);
-        let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
-        let albedo = lerp(f0, 1.0, s);
         let em = if reciprocal {
             [1.; 3]
         } else {
@@ -2080,7 +2082,8 @@ fn build_closure_for_ray(
         let layer = if reciprocal {
             layer_reflection(alpha0, mu, ior)
         } else {
-            albedo * em[0] * t.e(alpha0, mu).0
+            let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
+            lerp(f0, 1.0, s) * em[0] * t.e(alpha0, mu).0
         };
         // Specular sampling uses the unoccluded proposal. Its albedo
         // and the remaining diffuse budget use the escaping fraction.
@@ -2095,7 +2098,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Spec,
             n: sn,
             alpha: blur_alpha(alpha0),
-            guide_alpha: alpha0,
+            intrinsic: alpha0,
             eta: ior,
             f0: [f0; 3],
             tint_t: [1.0; 3],
@@ -2118,7 +2121,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Diffuse,
             n,
             alpha: 1.0,
-            guide_alpha: 1.0,
+            intrinsic: 1.0,
             eta: 1.0,
             f0: [0.0; 3],
             tint_t: [1.0; 3],
@@ -2286,8 +2289,9 @@ pub(crate) fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     if alpha == 0. {
         return fresnel_dielectric(mu, eta).0;
     }
-    let (e, ea) = tables().e(alpha, mu);
-    let s = tables().s_ior(alpha, mu, eta.max(1. / eta));
+    let t = tables();
+    let (e, ea) = t.e(alpha, mu);
+    let s = t.s_ior(alpha, mu, eta.max(1. / eta));
     let single = lerp(f0_from_ior(eta), 1., s);
     let multi = multi_tint(fresnel_dielectric_fss(eta), ea);
     lerp(multi, single, e).clamp(0., 1.)
@@ -2328,7 +2332,7 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
     let mut exit = 1.0_f32;
     if let Some(l) = coat {
-        exit -= l.weight[0] * layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
+        exit -= l.weight[0] * layer_reflection(l.intrinsic, dot(wo, l.n).abs(), l.eta);
         if kind == LobeKind::Spec {
             let entry = 1. - l.sw;
             return if entry > 0. { exit.min(entry) / entry } else { 0. };
@@ -2342,9 +2346,9 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     let mut returned_mean = 0.;
     if let Some(l) = spec {
         let mu = dot(wo, l.n).abs();
-        let mut escaped = layer_reflection(l.alpha, mu, l.eta);
+        let mut escaped = layer_reflection(l.intrinsic, mu, l.eta);
         if let Some(upper) = coat {
-            let (blocked, mean) = coat::loss(l.alpha, mu, l.eta, upper.alpha);
+            let (blocked, mean) = coat::loss(l.intrinsic, mu, l.eta, upper.intrinsic);
             if exit > 0. {
                 escaped = (escaped - upper.weight[0] * blocked / exit).max(0.);
             }
@@ -2355,33 +2359,21 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     if coat.is_none() && spec.is_none() {
         return 1.;
     }
-    // Integrate over mu^2. Retain the single-layer arithmetic for bare
-    // dielectrics and for the metal and glass fractions below a coat.
-    let mut coat_sum = 0.;
-    let mut spec_sum = 0.;
-    for i in 0..16 {
-        let mu = ((i as f32 + 0.5) / 16.).sqrt();
-        let r = coat.map_or(0., |l| layer_reflection(l.alpha, mu, l.eta));
-        coat_sum += r;
-        if let Some(l) = spec {
-            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
-        }
-    }
-    let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16. + returned_mean;
+    let mean = layer_mean::transmission(coat, spec) + returned_mean;
     exit.max(0.) / mean.max(1e-6)
 }
 
 fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
-    if l.kind == LobeKind::Diffuse || l.alpha <= 1e-4 {
+    if l.kind == LobeKind::Diffuse || l.intrinsic <= 1e-4 {
         return (0., 0.);
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
         if l.eta == 1. {
             return (0., 0.);
         }
-        return crate::microfacet::glass_reflection_loss(l.alpha, mu, l.eta);
+        return crate::microfacet::glass_reflection_loss(l.intrinsic, mu, l.eta);
     } else {
-        tables().e(l.alpha, mu)
+        tables().e(l.intrinsic, mu)
     };
     ((1. - e).max(0.), (1. - ea).max(0.))
 }
@@ -2391,7 +2383,7 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
 // Pure reflection gets the complementary energy as a symmetric additive lobe.
 fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
     let mu = if l.eta >= 1. { dot(l.n, wi) } else { -dot(l.n, wo) };
-    glass_energy_multiplier(l.alpha, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
+    glass_energy_multiplier(l.intrinsic, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
@@ -2412,10 +2404,10 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     pdf *= 1. - p;
     let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
     if l.kind == LobeKind::Metal && l.aniso.is_none() {
-        if !trans && mu > 0. && l.alpha > 1e-4 {
+        if !trans && mu > 0. && l.intrinsic > 1e-4 {
             pdf += p * mu * FRAC_1_PI;
-            let x = conductor::gain(l.alpha, dot(l.n, wi), l.f0);
-            let y = conductor::gain(l.alpha, mu, l.f0);
+            let x = conductor::gain(l.intrinsic, dot(l.n, wi), l.f0);
+            let y = conductor::gain(l.intrinsic, mu, l.f0);
             f = mul(f, mul(x, y));
         }
     } else if trans && l.kind == LobeKind::Glass && l.eta != 1. {
@@ -2893,12 +2885,17 @@ fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
 
 impl Ctx<'_> {
     fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
-        let _ = self.bvh4();
         self.contacts.get_or_init(|| {
-            crate::contact_pair::build(self.cpu_tris(), |i| {
-                let m = &self.mats[i as usize].m;
-                m.transmission > WEIGHT_CUTOFF && m.thickness != Some(0.)
-            })
+            // Contacts must use the BVH's final triangle order. With no
+            // solid dielectric, skip both per-triangle partner lists.
+            let _ = self.bvh4();
+            let tris = self.cpu_tris();
+            let solid = |mi: &MatInfo| mi.m.transmission > WEIGHT_CUTOFF && mi.m.thickness != Some(0.);
+            if self.mats.iter().any(solid) {
+                crate::contact_pair::build(tris, |i| solid(&self.mats[i as usize]))
+            } else {
+                crate::contact_pair::ContactPairs::none(tris.len())
+            }
         })
     }
 
@@ -3390,17 +3387,9 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
 }
 
 // Follow ideal (zero microfacet roughness) guide rays independently of noisy
-// radiance paths. Shared stratified alpha/Fresnel decisions retain the expected
-// mixture while making the refracted contours coherent between neighboring
-// pixels. No light sampling, Russian roulette, or indirect glossy blur is used.
-fn specular_guide(
-    ctx: &Ctx,
-    o0: [f32; 3],
-    d0: [f32; 3],
-    first: Option<Hit>,
-    _s: Sampler,
-    path_len0: f32,
-) -> ([f32; 3], [f32; 3]) {
+// radiance paths. Deterministic alpha and Fresnel branches retain coherent
+// contours. No light sampling, Russian roulette, or indirect glossy blur.
+fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> ([f32; 3], [f32; 3]) {
     struct Branch {
         o: [f32; 3],
         d: [f32; 3],
@@ -3419,7 +3408,7 @@ fn specular_guide(
     let mut skip = u32::MAX;
     let mut contact: Option<u32> = None;
     let mut step = 0u32;
-    let mut path_len = path_len0;
+    let mut path_len = 0.;
     let mut hit = first;
     let mut have_hit = true;
     let mut budget = 0u32;
@@ -3665,6 +3654,29 @@ fn specular_guide(
 #[cfg(test)]
 mod guide_tests {
     use super::*;
+
+    #[test]
+    fn only_solid_dielectrics_need_cpu_contact_lists() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script("a = sphere(0.4, segs=12, rings=6) | mat(\"studio_clay\")", true)
+            .unwrap();
+        let scene = &mut session.scene;
+        let id = scene.objects["a"].material_id.clone();
+        for (transmission, thickness, need_pairs) in [(0., None, false), (1., Some(0.), false), (1., None, true)] {
+            let m = scene.materials.get_mut(&id).unwrap();
+            m.transmission = transmission;
+            m.thickness = thickness;
+            let preview = Progressive::new(scene, &EvaluatedFrame::default(), 3);
+            let pairs = preview.ctx.contact_pairs();
+            assert!(preview.ctx.bvh4.get().is_some());
+            assert!(preview.triangles() > 0);
+            assert_eq!(pairs.flags, vec![0.; preview.triangles()]);
+            let n = if need_pairs { preview.triangles() } else { 0 };
+            assert_eq!(pairs.partners.len(), n);
+            assert_eq!(pairs.near_partners.len(), n);
+        }
+    }
 
     #[test]
     fn mesh_emitter_uses_alpha_coverage_once() {
@@ -3916,8 +3928,15 @@ mod guide_tests {
             for si in 0..8192 {
                 let mut sample = Sampler::new(0, 0, 0x2dc842a9, si);
                 let mut split = GlassSplitSample::default();
-                sum +=
-                    trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split, false).l[0] as f64;
+                sum += trace_path::<false>(
+                    &ctx,
+                    [0., 0., 0.5],
+                    [0., 0., -1.],
+                    &mut sample,
+                    &mut split,
+                    CpuGuideMode::Off,
+                )
+                .l[0] as f64;
             }
             sum / 8192.
         };
@@ -3930,6 +3949,39 @@ mod guide_tests {
     // Oblique rays distinguish the true refracted and reflected target from
     // straight-through background. The red rough-metal target must terminate
     // the guide at roughness 0.12; the old alpha threshold passed through it.
+    #[test]
+    fn ideal_samples_are_coherent_and_only_for_standard_guides() {
+        let mut mats = [MatInfo {
+            m: Material {
+                transmission: 1.,
+                roughness: 0.01,
+                ..Material::default()
+            },
+            emission: [0.; 3],
+            transparency: 0.,
+            bump: None,
+            has_proc: false,
+            maps: None,
+        }];
+        for mode in [CpuGuideMode::Off, CpuGuideMode::Hdr] {
+            assert!(ideal_guide_samples(&mats, mode).is_empty());
+        }
+        let glass = ideal_guide_samples(&mats, CpuGuideMode::Standard);
+        assert_eq!(glass.len(), 8);
+        for (si, offsets) in glass.iter().enumerate() {
+            let [x, y, u, v] = Sampler::new(0, 0, 0x41f236a9, si as u32).next4();
+            assert_eq!(*offsets, [filter_offset(x), filter_offset(y), u, v]);
+        }
+        mats[0].transparency = 0.3;
+        assert_eq!(ideal_guide_samples(&mats, CpuGuideMode::Standard), glass[..2]);
+        mats[0].transparency = 0.;
+        mats[0].m.transmission = 0.;
+        mats[0].m.metallic = 1.;
+        assert_eq!(ideal_guide_samples(&mats, CpuGuideMode::Standard), glass[..2]);
+        mats[0].m.roughness = 0.5;
+        assert!(ideal_guide_samples(&mats, CpuGuideMode::Standard).is_empty());
+    }
+
     #[test]
     fn ideal_glass_and_mirror_guide_hit_rough_surface() {
         fn tri(z: f32, x: f32, r: f32, mat: u32, normal: [f32; 3]) -> PackedTri {
@@ -4023,16 +4075,8 @@ mod guide_tests {
             };
             let o = [-0.75, 0.0, 1.0];
             let d = [0.6, 0.0, -0.8];
-            let mut alb = [0.0; 3];
-            let mut nrm = [0.0; 3];
-            for si in 0..32 {
-                let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
-                let (a, n) = specular_guide(&ctx, o, d, first, Sampler::new(0, 0, 0x2dc842a9, si), 0.0);
-                alb = add(alb, a);
-                nrm = add(nrm, n);
-            }
-            alb = scale(alb, 1.0 / 32.0);
-            nrm = scale(nrm, 1.0 / 32.0);
+            let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
+            let (alb, nrm) = specular_guide(&ctx, o, d, first);
             assert!(alb[0] > 0.65 && alb[1] < 0.2, "glass={glass}: {alb:?}");
             assert!(nrm[2] * if glass { 1.0 } else { -1.0 } > 0.8, "glass={glass}: {nrm:?}");
         }
@@ -4092,8 +4136,9 @@ fn trace_path<const SPLIT: bool>(
     mut d: [f32; 3],
     s: &mut Sampler,
     split: &mut GlassSplitSample,
-    hdr: bool,
+    guides: CpuGuideMode,
 ) -> PathOut {
+    let hdr = guides == CpuGuideMode::Hdr;
     let mut out = PathOut {
         sharp_caustics: ctx.sharp_caustics,
         l: [0.0; 3],
@@ -4118,7 +4163,7 @@ fn trace_path<const SPLIT: bool>(
     let mut contact_source = None;
     let mut terminate_next = false;
     let mut diffuse_ray = false;
-    let mut aov_open = true;
+    let mut aov_open = guides != CpuGuideMode::Off;
     let mut aov_tp = [1.0f32; 3];
     let mut path_len = 0.0f32;
     let mut raster_depth = None;
@@ -4570,7 +4615,7 @@ fn trace_path<const SPLIT: bool>(
             );
         }
 
-        // Denoising features: follow near-delta specular chains. `guide_alpha` is
+        // Denoising features: follow near-delta specular chains. `intrinsic` is
         // GGX alpha (perceptual roughness squared), not perceptual roughness.
         // Comparing it to 0.075 directly incorrectly classified roughness up
         // to sqrt(0.075) as a perfect mirror, including softly reflecting metals.
@@ -4954,7 +4999,8 @@ fn prepare_still(
     let aspect = w as f64 / h as f64;
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
-        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        let (raw, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let bvh = Bvh::build_still(raw);
         let radius = if let Some(root) = bvh.nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
         } else {
@@ -5121,16 +5167,7 @@ fn try_trace(
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let mut device = opts.device.resolve();
-    // The NVIDIA kernels implement captured thickness; Metal does not yet.
-    #[cfg(feature = "cuda")]
-    let gpu_thin = crate::cuda_pt::available();
-    #[cfg(not(feature = "cuda"))]
-    let gpu_thin = false;
-    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu && !gpu_thin {
-        eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
-        device = RenderDevice::Cpu;
-    }
+    let device = opts.device.resolve();
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
     }
@@ -5167,7 +5204,7 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
-    if device != RenderDevice::Cpu {
+    if device != RenderDevice::Cpu && !crate::metal_pt::disabled() {
         let cam = crate::metal_pt::Camera {
             eye: eye_f,
             fwd: fwd_f,
@@ -5199,7 +5236,19 @@ fn try_trace(
                 neoblender_ir::envvar::var("CORE_LOW_AUX").as_deref() == Ok("1"),
             ) == OidnDevice::PreferMetalBalancedGuides)
             .then(|| crate::oidn::prepare_glass_plan(w as usize, h as usize));
-        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None, None) {
+        let outputs = crate::metal_pt::StillOutputs::new(denoise, nn);
+        match crate::metal_pt::render(
+            &ctx,
+            &cam,
+            win,
+            spp,
+            seed,
+            outputs,
+            opts.denoise_scale,
+            adaptive,
+            None,
+            None,
+        ) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
                     hdr: v,
@@ -5297,7 +5346,7 @@ fn try_trace(
         None => {
             // If GPU fallback occurred after skipping CPU BVH, build the CPU BVH and rebuild mesh light indices.
             if ctx.cpu_bvh.get().is_none() {
-                let bvh = Bvh::build(std::mem::take(&mut ctx.tris));
+                let bvh = Bvh::build_still(std::mem::take(&mut ctx.tris));
                 let radius = bvh
                     .nodes
                     .first()
@@ -5306,7 +5355,20 @@ fn try_trace(
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
-                &ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, adaptive,
+                &ctx,
+                win,
+                spp,
+                seed,
+                eye_f,
+                fwd_f,
+                right_f,
+                up_f,
+                half_w,
+                half_h,
+                aperture,
+                focus,
+                adaptive,
+                denoise || neoblender_ir::envvar::var_os("DUMP_AOV").is_some(),
             )
         }
     };
@@ -5486,6 +5548,7 @@ impl Progressive {
         // coincident-contact resolution costs seconds per worker on large scenes in WebAssembly (OGIVE,
         // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
         if tris > PROGRESSIVE_CONTACT_LIMIT {
+            let _ = ctx.bvh4();
             let _ = ctx.contacts.set(crate::contact_pair::ContactPairs::none(tris));
         }
         let _ = ctx.contact_pairs();
@@ -5541,7 +5604,7 @@ impl Progressive {
                 for si in sample_base..sample_base.saturating_add(spp) {
                     let (mut s, o, d) = c.ray(px, py as usize, seed, si);
                     let mut split = GlassSplitSample::default();
-                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, false);
+                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, CpuGuideMode::Standard);
                     if p.l.iter().all(|v| v.is_finite()) {
                         sc = add(sc, p.l);
                     }
@@ -5555,6 +5618,100 @@ impl Progressive {
             }
         }
         out
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CpuGuideMode {
+    Off,
+    Standard,
+    Hdr,
+}
+
+struct CpuGuidePlanes {
+    albedo: Vec<[f32; 3]>,
+    normal: Vec<[f32; 3]>,
+}
+
+type CpuGuideRow<'a> = (&'a mut [[f32; 3]], &'a mut [[f32; 3]]);
+
+impl CpuGuidePlanes {
+    fn new(pixels: usize, mode: CpuGuideMode) -> Self {
+        let n = if mode == CpuGuideMode::Off { 0 } else { pixels };
+        Self {
+            albedo: vec![[0.; 3]; n],
+            normal: vec![[0.; 3]; n],
+        }
+    }
+
+    // Zipping against a zero-length plane would also drop all radiance
+    // rows. Emit one empty option per scanline for a color-only render.
+    fn rows(&mut self, width: usize, height: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideRow<'_>>> {
+        use rayon::iter::Either;
+        if self.albedo.is_empty() {
+            Either::Left((0..height).into_par_iter().map(|_| None))
+        } else {
+            Either::Right(
+                self.albedo
+                    .par_chunks_mut(width)
+                    .zip(self.normal.par_chunks_mut(width))
+                    .map(Some),
+            )
+        }
+    }
+}
+
+#[test]
+fn cpu_raw_window_keeps_radiance_without_guide_storage() {
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r##"
+env("studio_softbox")
+floor = plane(5, 5) | mat("checker")
+ball = sphere(0.5, segs=16, rings=10) | ground() | mat("clear_glass", roughness=0.02)
+cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_focus=3.0)
+"##,
+            true,
+        )
+        .unwrap();
+    let scene = &session.scene;
+    let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+    let opts = PathTraceOptions {
+        width: 45,
+        height: 39,
+        device: RenderDevice::Cpu,
+        ..Default::default()
+    };
+    let (ctx, cam, aperture, focus) = prepare_still(scene, &frame, &opts, true, true, |_, _| {});
+    let win = Window::new(
+        45,
+        39,
+        Some(PixelRect {
+            x: 5,
+            y: 8,
+            w: 33,
+            h: 21,
+        }),
+    );
+    for (spp, adaptive) in [
+        (4, None),
+        (37, Some(crate::adaptive::Adaptive::new(37, 0.02, 4).unwrap())),
+    ] {
+        let render = |guides| {
+            render_cpu(
+                &ctx, win, spp, 77, cam.eye, cam.fwd, cam.right, cam.up, cam.half_w, cam.half_h, aperture, focus,
+                adaptive, guides,
+            )
+        };
+        let (rgb, a, n) = render(false);
+        assert_eq!(rgb.len(), 33 * 21);
+        assert_eq!((a.capacity(), n.capacity()), (0, 0));
+        let (guided, a, n) = render(true);
+        assert_eq!((a.len(), n.len()), (rgb.len(), rgb.len()));
+        assert!(a.iter().flatten().any(|v| *v > 0.));
+        assert!(n.iter().flatten().any(|v| *v != 0.));
+        assert!(rgb == guided, "guide selection changed radiance at {spp} spp");
     }
 }
 
@@ -5617,36 +5774,54 @@ impl CpuCam {
     }
 }
 
-/// Recompute the guide AOVs of pixels whose center ray sees smooth glass or mirror. Camera samples and ideal-path
-/// choices are coherent between pixels, while the original path trace and direct (non-specular) guides remain
-/// unchanged. Returns the albedo and normal sums scaled to `n` samples (`spp` picks the guide sample count).
-fn cpu_ideal_guide(ctx: &Ctx, cam: &CpuCam, px: usize, py: usize, _spp: u32, n: f32) -> Option<([f32; 3], [f32; 3])> {
+// All pixels use the same lens samples and subpixel offsets. Choose the
+// pattern once per render, including for scenes with many alpha textures.
+fn ideal_guide_samples(mats: &[MatInfo], mode: CpuGuideMode) -> Vec<[f32; 4]> {
+    if mode != CpuGuideMode::Standard || !mats.iter().any(wants_ideal_guide) {
+        return Vec::new();
+    }
+    let has_transm = mats.iter().any(|m| m.m.transmission > 1e-5);
+    let has_transp = mats
+        .iter()
+        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
+    let count = if !has_transm || has_transp { 2 } else { 8 };
+    (0..count)
+        .map(|si| {
+            let [x, y, u, v] = Sampler::new(0, 0, 0x41f236a9, si).next4();
+            [filter_offset(x), filter_offset(y), u, v]
+        })
+        .collect()
+}
+
+/// Recompute the guide AOVs of pixels whose center ray sees smooth glass or mirror.
+/// Return the albedo and normal sums scaled to the pixel's actual sample count.
+fn cpu_ideal_guide(
+    ctx: &Ctx,
+    cam: &CpuCam,
+    px: usize,
+    py: usize,
+    samples: &[[f32; 4]],
+    n: f32,
+) -> Option<([f32; 3], [f32; 3])> {
     let dir = cam.dir(px as f32 + 0.5, py as f32 + 0.5);
     let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX)?;
     let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
     if !wants_ideal_guide(mi) {
         return None;
     }
-    let has_transp = ctx
-        .mats
-        .iter()
-        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
-    let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
-    let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
     let mut sa = [0.0f32; 3];
     let mut sn = [0.0f32; 3];
-    for si in 0..guide_spp {
-        let uc = Sampler::new(0, 0, 0x41f236a9, si).next4();
-        let fx = px as f32 + 0.5 + filter_offset(uc[0]);
-        let fy = py as f32 + 0.5 + filter_offset(uc[1]);
-        let (o, d) = cam.lens(cam.dir(fx, fy), uc[2], uc[3]);
+    for &[dx, dy, u, v] in samples {
+        let fx = px as f32 + 0.5 + dx;
+        let fy = py as f32 + 0.5 + dy;
+        let (o, d) = cam.lens(cam.dir(fx, fy), u, v);
         let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
-        let sampler = Sampler::new(0, 0, 0x2dc842a9, si);
-        let (a, nn) = specular_guide(ctx, o, d, first, sampler, 0.0);
+        let (a, nn) = specular_guide(ctx, o, d, first);
         sa = add(sa, a);
         sn = add(sn, nn);
     }
-    Some((scale(sa, n / guide_spp as f32), scale(sn, n / guide_spp as f32)))
+    let weight = n / samples.len() as f32;
+    Some((scale(sa, weight), scale(sn, weight)))
 }
 
 /// CPU still render with adaptive sampling (crate::adaptive): every active pixel takes the samples up to the next
@@ -5657,21 +5832,21 @@ fn render_cpu_adaptive(
     cam: &CpuCam,
     spp: u32,
     seed: u32,
-    has_ideal_guide: bool,
+    mode: CpuGuideMode,
+    ideal: &[[f32; 4]],
     a: crate::adaptive::Adaptive,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    let hdr = cpu_hdr_guide(ctx);
-    let has_ideal_guide = has_ideal_guide && !hdr;
     #[derive(Clone, Copy, Default)]
     struct Px {
         c: [f32; 3],
         half: [f32; 3],
-        a: [f32; 3],
-        n: [f32; 3],
         count: u32,
     }
     let (wu, hu) = (cam.win.w as usize, cam.win.h as usize);
     let (x0, y0) = (cam.win.x as usize, cam.win.y as usize);
+    // Keep guide sums in their final planes, outside the convergence
+    // state. This also avoids allocating either plane for raw renders.
+    let mut planes = CpuGuidePlanes::new(wu * hu, mode);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
     let mut done = 0u32;
@@ -5679,21 +5854,24 @@ fn render_cpu_adaptive(
         let stop = a.next_stop(done, spp);
         px.par_chunks_mut(wu)
             .zip(active.par_chunks(wu))
+            .zip(planes.rows(wu, hu))
             .enumerate()
-            .for_each(|(py, (row, act))| {
+            .for_each(|(py, ((row, act), mut guides))| {
                 for (x, p) in row.iter_mut().enumerate() {
                     if !act[x] {
                         continue;
                     }
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
-                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), hdr);
+                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), mode);
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
                             p.half = add(p.half, r.l);
                         }
-                        p.a = add(p.a, r.albedo);
-                        p.n = add(p.n, r.normal);
+                        if let Some((a, n)) = guides.as_mut() {
+                            a[x] = add(a[x], r.albedo);
+                            n[x] = add(n[x], r.normal);
+                        }
                     }
                     p.count = stop;
                 }
@@ -5722,30 +5900,28 @@ fn render_cpu_adaptive(
         }
     }
     let mut color = vec![[0.0f32; 3]; wu * hu];
-    let mut albedo = vec![[0.0f32; 3]; wu * hu];
-    let mut normal = vec![[0.0f32; 3]; wu * hu];
     color
         .par_chunks_mut(wu)
-        .zip(albedo.par_chunks_mut(wu))
-        .zip(normal.par_chunks_mut(wu))
+        .zip(planes.rows(wu, hu))
         .enumerate()
-        .for_each(|(py, ((rc, ra), rn))| {
+        .for_each(|(py, (rc, mut guides))| {
             for x in 0..wu {
                 let p = &px[py * wu + x];
                 let n = p.count.max(1) as f32;
-                let (mut sa, mut sn) = (p.a, p.n);
-                if has_ideal_guide {
-                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, spp, n) {
-                        sa = ga;
-                        sn = gn;
-                    }
-                }
                 rc[x] = scale(p.c, 1.0 / n);
-                ra[x] = scale(sa, 1.0 / n);
-                rn[x] = scale(sn, 1.0 / n);
+                if let Some((ra, rn)) = guides.as_mut() {
+                    if !ideal.is_empty() {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, ideal, n) {
+                            ra[x] = ga;
+                            rn[x] = gn;
+                        }
+                    }
+                    ra[x] = scale(ra[x], 1.0 / n);
+                    rn[x] = scale(rn[x], 1.0 / n);
+                }
             }
         });
-    (color, albedo, normal)
+    (color, planes.albedo, planes.normal)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5763,83 +5939,45 @@ fn render_cpu(
     aperture: f32,
     focus: f32,
     adaptive: Option<crate::adaptive::Adaptive>,
+    guides: bool,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    // Build contact data before workers enter the pixel loop. Its own
+    // parallel queries need the pool free of threads waiting on OnceLock.
+    let _ = ctx.contact_pairs();
+    // Load once before launching pixel jobs. Otherwise an empty cache can
+    // start the same parallel build on many Rayon workers at first hit.
+    if ctx.transport.directional == 0 && reciprocal_bsdf() {
+        if ctx
+            .mats
+            .iter()
+            .any(|m| m.m.metallic > WEIGHT_CUTOFF && m.m.anisotropic == 0.)
+        {
+            conductor::data();
+        }
+        if ctx
+            .mats
+            .iter()
+            .any(|m| m.m.clearcoat > WEIGHT_CUTOFF && m.m.metallic < 1.)
+        {
+            coat::data();
+        }
+        if ctx
+            .mats
+            .iter()
+            .any(|m| m.m.transmission > WEIGHT_CUTOFF && m.m.ior != 1.)
+        {
+            crate::microfacet::reflection_tables();
+        }
+    }
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
-    if let Some(a) = adaptive.filter(|_| split.is_none()) {
-        let cam = CpuCam {
-            w: win.film_w,
-            h: win.film_h,
-            win,
-            eye: eye_f,
-            fwd: fwd_f,
-            right: right_f,
-            up: up_f,
-            half_w,
-            half_h,
-            aperture,
-            focus,
-        };
-        return render_cpu_adaptive(ctx, &cam, spp, seed, ctx.mats.iter().any(wants_ideal_guide), a);
-    }
-    if let Some(path) = split {
-        render_cpu_impl::<true>(
-            ctx,
-            win,
-            spp,
-            seed,
-            eye_f,
-            fwd_f,
-            right_f,
-            up_f,
-            half_w,
-            half_h,
-            aperture,
-            focus,
-            Some(path),
-            None,
-        )
+    let mode = if !guides {
+        CpuGuideMode::Off
+    } else if cpu_hdr_guide(ctx) {
+        CpuGuideMode::Hdr
     } else {
-        render_cpu_impl::<false>(
-            ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, adaptive,
-        )
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn render_cpu_impl<const SPLIT: bool>(
-    ctx: &Ctx,
-    win: Window,
-    spp: u32,
-    seed: u32,
-    eye_f: [f32; 3],
-    fwd_f: [f32; 3],
-    right_f: [f32; 3],
-    up_f: [f32; 3],
-    half_w: f32,
-    half_h: f32,
-    aperture: f32,
-    focus: f32,
-    split_path: Option<std::ffi::OsString>,
-    adaptive: Option<crate::adaptive::Adaptive>,
-) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
-    let (w, h) = (win.w, win.h);
-    let (x0, y0) = (win.x as usize, win.y as usize);
-    let wu = w as usize;
-    let npx = wu * h as usize;
-    let mut color = vec![[0.0f32; 3]; npx];
-    let mut albedo = vec![[0.0f32; 3]; npx];
-    let mut normal = vec![[0.0f32; 3]; npx];
-    // The optional diagnostic allocates three component estimators. Rows are
-    // exclusive to rayon workers; the normal CPU renderer allocates none.
-    let split_rows = SPLIT.then(|| {
-        (0..h)
-            .map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu]))
-            .collect::<Vec<_>>()
-    });
-    let inv_spp = 1.0 / spp as f32;
-    let hdr = cpu_hdr_guide(ctx);
-    let has_ideal_guide = !hdr && ctx.mats.iter().any(wants_ideal_guide);
+        CpuGuideMode::Standard
+    };
+    let ideal = ideal_guide_samples(&ctx.mats, mode);
     let cam = CpuCam {
         w: win.film_w,
         h: win.film_h,
@@ -5853,13 +5991,45 @@ fn render_cpu_impl<const SPLIT: bool>(
         aperture,
         focus,
     };
+    if let Some(a) = adaptive.filter(|_| split.is_none()) {
+        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, &ideal, a);
+    }
+    if let Some(path) = split {
+        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, &ideal)
+    } else {
+        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, &ideal)
+    }
+}
+
+fn render_cpu_impl<const SPLIT: bool>(
+    ctx: &Ctx,
+    cam: &CpuCam,
+    spp: u32,
+    seed: u32,
+    split_path: Option<std::ffi::OsString>,
+    mode: CpuGuideMode,
+    ideal: &[[f32; 4]],
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    let win = cam.win;
+    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
+    let (w, h) = (win.w, win.h);
+    let (x0, y0) = (win.x as usize, win.y as usize);
+    let wu = w as usize;
+    let npx = wu * h as usize;
+    let mut color = vec![[0.0f32; 3]; npx];
+    let mut planes = CpuGuidePlanes::new(npx, mode);
+    // The optional diagnostic allocates three component estimators. Rows are
+    // exclusive to rayon workers; the normal CPU renderer allocates none.
+    let split_rows = SPLIT.then(|| {
+        (0..h)
+            .map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu]))
+            .collect::<Vec<_>>()
+    });
+    let inv_spp = 1.0 / spp as f32;
     let primary = ctx.volume_bounces > 0
         && ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
         && !physics_unclamped()
         && spp >= 16;
-    if let (Some(a), false) = (adaptive, SPLIT) {
-        return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
-    }
     let mesh = ctx
         .fog_box
         .as_ref()
@@ -5878,16 +6048,14 @@ fn render_cpu_impl<const SPLIT: bool>(
         };
         color
             .par_chunks_mut(wu)
-            .zip(albedo.par_chunks_mut(wu))
-            .zip(normal.par_chunks_mut(wu))
+            .zip(planes.rows(wu, h as usize))
             .zip(history.par_chunks_mut(stride))
             .enumerate()
-            .for_each(|(py, (((rc, ra), rn), history_row))| {
+            .for_each(|(py, ((rc, mut guides), history_row))| {
                 let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
                 for px in 0..wu {
                     let mut sc = rc[px];
-                    let mut sa = ra[px];
-                    let mut sn = rn[px];
+                    let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
                     for si in start..end {
                         let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
@@ -5895,27 +6063,31 @@ fn render_cpu_impl<const SPLIT: bool>(
                         if primary {
                             path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[py * wu + px] });
                         }
-                        let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, hdr);
+                        let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode);
                         if primary && end < spp {
                             history_row[px].record(&path_split.primary, r.l);
                         }
                         sc = add(sc, r.l);
-                        sa = add(sa, r.albedo);
-                        sn = add(sn, r.normal);
+                        if guides.is_some() {
+                            sa = add(sa, r.albedo);
+                            sn = add(sn, r.normal);
+                        }
                         if SPLIT {
                             stats.add(&r, &path_split);
                         }
                     }
-                    if end == spp && has_ideal_guide {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, x0 + px, y0 + py, spp, spp as f32) {
+                    if end == spp && !ideal.is_empty() {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + px, y0 + py, ideal, spp as f32) {
                             sa = ga;
                             sn = gn;
                         }
                     }
                     let inv_spp = if end == spp { inv_spp } else { 1. };
                     rc[px] = scale(sc, inv_spp);
-                    ra[px] = scale(sa, inv_spp);
-                    rn[px] = scale(sn, inv_spp);
+                    if let Some((ra, rn)) = guides.as_mut() {
+                        ra[px] = scale(sa, inv_spp);
+                        rn[px] = scale(sn, inv_spp);
+                    }
                     if let Some(row) = split_row.as_mut() {
                         if end == spp {
                             stats.finish(spp);
@@ -5959,12 +6131,21 @@ fn render_cpu_impl<const SPLIT: bool>(
             eprintln!("nb: NB_GLASS_SPLIT: {e}");
         }
     }
-    (color, albedo, normal)
+    (color, planes.albedo, planes.normal)
 }
 
 /// Start initialising the Metal path tracer (device, shader, tables) on a background thread, so the first
 /// render does not pay for it. No-op when `HB_DEVICE=cpu` or without Metal.
 pub fn prewarm_gpu() {
+    prewarm_gpu_for_still(true, 1, 1);
+}
+
+/// Overlap a one-shot render's device start-up with scene evaluation. Skip
+/// denoiser compilation when this request cannot use the preview network.
+/// Scene-dependent decisions (e.g. glass) are still made after evaluation.
+pub fn prewarm_gpu_for_still(denoise: bool, samples: u32, pixels: usize) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = (denoise, samples, pixels);
     #[cfg(feature = "cuda")]
     if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
         std::thread::spawn(|| {
@@ -5972,17 +6153,13 @@ pub fn prewarm_gpu() {
         });
     }
     #[cfg(target_os = "macos")]
-    if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
-        std::thread::spawn(|| {
+    if RenderDevice::Auto.resolve() != RenderDevice::Cpu && !crate::metal_pt::disabled() {
+        std::thread::spawn(move || {
             let _ = crate::metal_pt::device_name();
-            // The Metal denoiser's pipelines (~2 ms from the OS shader cache, ~0.2 s the first time).
-            if neoblender_ir::envvar::var("DENOISER")
-                .map(|d| d.eq_ignore_ascii_case("oidn") || d.eq_ignore_ascii_case("atrous"))
-                .unwrap_or(false)
+            if denoise && !denoise_disabled_by_env() && pick_denoiser(true, samples, pixels, false) == Denoiser::MetalNn
             {
-                return;
+                let _ = crate::metal_nn::prewarm();
             }
-            let _ = crate::metal_nn::prewarm();
         });
     }
 }
@@ -6045,7 +6222,8 @@ pub fn gpu_device_name() -> Option<String> {
 /// Whether a GPU path tracer (Metal on macOS, OptiX with `--features cuda`) can run here. On macOS this is assumed
 /// (the Metal device is probed lazily, as before); the NVIDIA backend is initialised by this call.
 fn gpu_backend_available() -> bool {
-    if cfg!(target_os = "macos") {
+    #[cfg(target_os = "macos")]
+    if !crate::metal_pt::disabled() {
         return true;
     }
     #[cfg(feature = "cuda")]
@@ -6730,12 +6908,22 @@ fn finish_render(
     post: Option<&crate::haze::CameraPost>,
     accumulator: Option<&mut FilmMean>,
 ) -> (ImageBuffer, PathTraceStats) {
+    // Only the volume refinement below needs an independent noisy film.
+    // Hand ownership to finish_hdr in the common case so the raw path can
+    // postprocess the traced radiance in place.
+    let refine = fog.filter(|_| spp >= 64 && crate::renderer_core_enabled());
+    let mut noisy = color;
+    let input = if refine.is_some() {
+        std::borrow::Cow::Borrowed(noisy.as_slice())
+    } else {
+        std::borrow::Cow::Owned(std::mem::take(&mut noisy))
+    };
     let (mut final_hdr, mut stats) = finish_hdr(
         Output::Still,
         opts,
         win,
         spp,
-        color.as_slice().into(),
+        input,
         albedo.into(),
         normal.into(),
         pre_denoised,
@@ -6744,9 +6932,7 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
-    if let Some(medium) =
-        fog.filter(|_| crate::renderer_core_enabled() && stats.denoiser.starts_with("oidn-quality") && spp >= 64)
-    {
+    if let Some(medium) = refine.filter(|_| stats.denoiser.starts_with("oidn-quality")) {
         let start = Instant::now();
         let (base, counts) = volume_focus.unwrap_or((spp, Vec::new()));
         #[cfg(test)]
@@ -6758,7 +6944,7 @@ fn finish_render(
                 .collect();
             std::fs::write(format!("{path}.clean"), bytes).unwrap();
         }
-        volume::refine(&mut final_hdr, &color, medium, base, w as usize, &counts);
+        volume::refine(&mut final_hdr, &noisy, medium, base, w as usize, &counts);
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
     }
     if let Some(post) = post {
@@ -6950,7 +7136,7 @@ pub(crate) fn capture_hdr(
     plan: crate::lightmix::GroupPlan,
 ) -> Result<crate::HdrFrame, String> {
     let t = Instant::now();
-    if opts.device.resolve() == RenderDevice::Cpu || scene.materials.values().any(|m| m.thickness.is_some()) {
+    if opts.device.resolve() == RenderDevice::Cpu {
         return Err("LightMix requires a Metal-compatible scene and device".into());
     }
     let (ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, false, |_, _| {});
@@ -6981,7 +7167,7 @@ pub(crate) fn capture_hdr(
         win,
         spp,
         seed,
-        nn,
+        crate::metal_pt::StillOutputs::new(true, nn),
         opts.denoise_scale,
         adaptive,
         Some(&plan),
@@ -7468,11 +7654,9 @@ impl AnimSequenceRenderer {
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
-        let (gpu, secondary) = if device != RenderDevice::Cpu
-            && !inc.tris.is_empty()
-            && !scene.materials.values().any(|m| m.thickness.is_some())
-            && scene.environment.bloom.is_none()
-        {
+        let resident = device != RenderDevice::Cpu && !inc.tris.is_empty() && scene.environment.bloom.is_none();
+        #[cfg(target_os = "macos")]
+        let (gpu, secondary) = if resident {
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()

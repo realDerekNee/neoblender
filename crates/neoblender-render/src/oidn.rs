@@ -231,6 +231,12 @@ fn device() -> Option<&'static Mutex<Device>> {
     static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
     DEV.get_or_init(|| {
         let api = api()?;
+        // OIDN can open its own device even if the tracer has no Metal
+        // queue. Honor the process opt-out before querying it.
+        #[cfg(target_os = "macos")]
+        if crate::metal_pt::disabled() {
+            return new_device(api, OIDN_DEVICE_TYPE_CPU, "cpu");
+        }
         let pref = neoblender_ir::envvar::var("OIDN_DEVICE")
             .unwrap_or_default()
             .to_ascii_lowercase();
@@ -276,6 +282,10 @@ pub fn disable_gpu_assist() {
 }
 
 fn gpu_device() -> Option<&'static Mutex<Device>> {
+    #[cfg(target_os = "macos")]
+    if crate::metal_pt::disabled() {
+        return None;
+    }
     static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
     DEV.get_or_init(|| {
         let api = api()?;

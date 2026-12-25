@@ -624,6 +624,42 @@ mod tests {
     }
 
     #[test]
+    fn accelerated_and_portable_traversal_agree_on_textured_visibility() {
+        let b = Bvh::build(soup(4096, 203));
+        let wide = Bvh4::from_bvh(&b);
+        let mut hits = 0;
+        let mut attenuated = 0;
+        for k in 0..8192u32 {
+            let [x, y, z, r] = crate::sampler::Sampler::new(k, 7, 2026, k).next4();
+            let o = [x * 10. - 5., y * 10. - 5., 6.];
+            let d = if k % 2 == 0 {
+                [0., -0., -1.]
+            } else {
+                [z - 0.5, r - 0.5, -1.]
+            };
+            let inv = crate::bvh::ray_inverse(d);
+            let limit = 1. + 11. * r;
+            let skip = (k * 13) % 4096;
+            let near = wide.intersect_impl::<false>(o, d, inv, limit, skip);
+            hits += usize::from(near.is_some());
+            assert_eq!(near, wide.intersect_impl::<true>(o, d, inv, limit, skip));
+            let skip2 = near.map_or(u32::MAX, |p| p.3);
+            let pass = |i: u32, uv: Option<[f32; 2]>| {
+                if i % 5 == 0 {
+                    0.
+                } else {
+                    uv.map_or(1., |[u, v]| 0.15 + 0.7 * (u + v))
+                }
+            };
+            let a = wide.transmittance_impl::<false>(o, d, inv, limit, skip, skip2, k % 9, pass);
+            let b = wide.transmittance_impl::<true>(o, d, inv, limit, skip, skip2, k % 9, pass);
+            assert_eq!(a.to_bits(), b.to_bits());
+            attenuated += usize::from(a > 0. && a < 1.);
+        }
+        assert!(hits > 100 && attenuated > 10, "hits={hits} attenuated={attenuated}");
+    }
+
+    #[test]
     fn core_origin_contacts_preserve_alpha_and_skip() {
         let mut t = soup(1, 19)[0];
         t.v0 = [0., 0., 0.];

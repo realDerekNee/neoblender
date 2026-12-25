@@ -220,7 +220,7 @@ fn light_mode() -> u32 {
     neoblender_ir::envvar::var("LIGHT_SELECTION").is_ok_and(|v| v.eq_ignore_ascii_case("global")) as u32
 }
 
-// Image maps: same records as metal_pt.rs (ImageDescG / TexMatG / TexTriG), see nb_shared.h.
+// Image maps match nb_shared.h. CUDA stores slab data separately from TexMatG.
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct ImageDescG {

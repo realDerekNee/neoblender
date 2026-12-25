@@ -43,7 +43,7 @@ constant uint MAX_TRANSPARENT = 8;
 #define NB_FIXED_REF 0
 #endif
 #ifndef NB_LAYER_MEAN
-#define NB_LAYER_MEAN 0
+#define NB_LAYER_MEAN 1
 #endif
 #ifndef NB_UNCLAMPED
 #define NB_UNCLAMPED 0
@@ -183,7 +183,7 @@ struct LightG { uint kind, has_spot, group; float falloff_smooth; float4 a, b, c
 struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
 
 struct ImageDescG { uint4 info; float4 row0,row1; };
-struct TexMatG { uint4 ids0, ids1; float4 factors; };
+struct TexMatG { uint4 ids0, ids1; float4 factors, slab; };
 struct TexTriG { float4 a,b,c; };
 struct TexSceneG { uint4 bg; float4 fog,fog_color; };
 struct Ctx {
@@ -1158,35 +1158,38 @@ inline float2 coat_loss(device const float *tab, float alpha, float mu, float et
 }
 
 #if NB_RECIPROCAL
-// The same midpoint integral as exit_layer, independent of both ray
-// directions. Store the sum, retaining the original order and final scale.
-inline float layer_sum(device const float *tab, float alpha, float eta) {
-    float avg = 0.f;
-    for (uint j = 0; j < 16; ++j) {
-        float mu = sqrt((float(j) + 0.5f) / 16.f);
-        avg += layer_reflection(tab, alpha, mu, eta);
+// exit_layer needs the mean joint transmission. Integrate the specular
+// reflection beneath its coat, retaining the same 16 samples and order.
+inline float2 layer_sums(device const float *tab, float coat_w, float coat_alpha,
+                         bool spec, float spec_alpha, float spec_eta) {
+    float coat_sum = 0.f, spec_sum = 0.f;
+    for (uint i = 0; i < 16; ++i) {
+        float mu = sqrt((float(i) + 0.5f) / 16.f);
+        float r = coat_w > 0.f ? layer_reflection(tab, coat_alpha, mu, COAT_IOR) : 0.f;
+        coat_sum += r;
+        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(tab, spec_alpha, mu, spec_eta);
     }
-    return avg;
+    return float2(coat_sum, spec_sum);
 }
 
-#endif
-
-#if NB_RECIPROCAL && NB_LAYER_MEAN
-// One thread per material on a still shading-cache miss. Two unused .w
-// channels in MatG carry the sums. Zero requests the uncached evaluation
-// (also covers animation, where this prepass is never submitted).
+#if NB_LAYER_MEAN
+// Ordinary materials leave two unused lanes in MatG. Zero requests
+// per-hit evaluation, including any dynamically modified parameters.
 kernel void prepare_layer_means(device MatG *mats [[buffer(0)]],
                                 device const float *tab [[buffer(1)]],
                                 uint i [[thread_position_in_grid]]) {
     device MatG &m = mats[i];
-    // Prepared materials use color2.w for layer weights, never overwrite them.
     if ((m.flags & ~3u) != 0u) return;
     float cr = saturate(m.p2.x);
     float r = saturate(m.base.w);
     float ior = max(m.p1.y, 1.e-5f);
-    if (m.p1.w > WEIGHT_CUTOFF) m.emis.w = layer_sum(tab, cr*cr, COAT_IOR);
-    if (abs(ior - 1.f) > 1.e-6f) m.color2.w = layer_sum(tab, r*r, ior);
+    float coat = m.p1.w > WEIGHT_CUTOFF ? saturate(m.p1.w) : 0.f;
+    bool spec = abs(ior - 1.f) > 1.e-6f;
+    float2 sums = layer_sums(tab, coat, cr*cr, spec, r*r, ior);
+    m.emis.w = sums.x;
+    m.color2.w = sums.y;
 }
+#endif
 #endif
 
 // Directional LTC scale, shear and single-scatter albedo. See sheen_ltc.in.
@@ -1217,7 +1220,7 @@ inline float4 cached_coat(device const MatG *records, float mu) {
 #endif
 
 inline Closure build_closure(bool directional, uint caustics, device const MatG &m, device const float *tab, float3 base, float rough_in, float coat_roughness, float surface_ior, float3 n, float3 ng,
-                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f) {
+                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f, float3 entry_tint=float3(1)) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
 #if NB_CURVES
@@ -1283,7 +1286,8 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
 #if NB_RECIPROCAL && NB_LAYER_MEAN
-        if ((m.flags & ~3u) == 0u && l.alpha == ca && cr == saturate(m.p2.x)) c.layer_sums.x = m.emis.w;
+        if ((m.flags & ~3u) == 0u && gain == 1.f && !second && cr == saturate(m.p2.x))
+            c.layer_sums.x = m.emis.w;
 #endif
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
         push_lobe(c, l, cw * albedo, ca, want_aov, aov);
@@ -1346,6 +1350,7 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     if (FC_HAS_TRANSMISSION && trans > WEIGHT_CUTOFF) {
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
+        if (FC_HAS_TEXTURE && !backfacing) tint_t *= entry_tint;
         float eta = backfacing ? 1.0f / ior : ior;
         float3 em = reciprocal || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t, directional);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
@@ -1372,9 +1377,13 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior;
         l.tint = (m.flags & (524288u | 128u)) ? coat_n : float3(0);
 #if NB_RECIPROCAL && NB_LAYER_MEAN
-        // Brushed or mapped roughness can vary across the same material.
+        // Intrinsic roughness drives the integral, even after Filter Glossy.
+        // A map, a mixed closure or a missing coat can change the joint term.
         float static_r = saturate(m.base.w);
-        if ((m.flags & ~3u) == 0u && l.alpha == static_r * static_r && ior == max(m.p1.y, 1.e-5f)) c.layer_sums.y = m.color2.w;
+        if ((m.flags & ~3u) == 0u && gain == 1.f && !second &&
+            alpha0 == static_r * static_r && ior == max(m.p1.y, 1.e-5f) &&
+            (coat_w <= WEIGHT_CUTOFF || c.layer_sums.x > 0.f))
+            c.layer_sums.y = m.color2.w;
 #endif
         l.weight = w * em; l.sw = avg3(w) * layer;
         float escaped = layer;
@@ -1655,14 +1664,16 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         }
     }
     if (coat_w == 0.f && !spec) return 1.f;
-    float coat_sum = 0.f, spec_sum = 0.f;
-    for (uint i = 0; i < 16; ++i) {
-        float mu = sqrt((float(i) + 0.5f) / 16.f);
-        float r = coat_w > 0.f ? layer_reflection(c.tab, coat_alpha, mu, COAT_IOR) : 0.f;
-        coat_sum += r;
-        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+    float2 sums;
+#if NB_LAYER_MEAN
+    if ((coat_w > 0.f) == (c.layer_sums.x > 0.f) && (!spec || c.layer_sums.y > 0.f)) {
+        sums = float2(c.layer_sums.x, spec ? c.layer_sums.y : 0.f);
+    } else
+#endif
+    {
+        sums = layer_sums(c.tab, coat_w, coat_alpha, spec, spec_alpha, spec_eta);
     }
-    float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f + returned_mean;
+    float mean = 1.f - coat_w * (sums.x / 16.f) - sums.y / 16.f + returned_mean;
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 
@@ -5352,6 +5363,42 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             n=height_normal(c,h.tri,h.u,h.v,n,ng,st.footprint,c.objinv[uint(m.pscale)],backfacing,reference);
             coat_n=backfacing ? -reference : reference;
         }
+        // A smooth captured sheet has no interior segment. Decide after
+        // texture evaluation so mapped roughness or metal can opt a pixel
+        // back into the full BSDF. See trace_path on the CPU.
+        float3 entry_tint = 1.f;
+        if (FC_HAS_TEXTURE && FC_HAS_TRANSMISSION && !fiber && m.p1.z > WEIGHT_CUTOFF) {
+            float4 slab = c.texmats[tri.mat].slab;
+            entry_tint = slab.xyz;
+            if (slab.w != 0.f && m.p1.z >= .999f && metal <= .001f && rough <= .001f && m.p1.w <= .001f) {
+                float3 sn = ensure_valid_specular_reflection(ng, wi, n);
+                float f = fresnel_dielectric(max(0.f, dot(wi, sn)), max(m.p1.y, 1.001f)).x;
+                if (next1(s) < f) {
+                    float3 wo = safe_normalize(2.f * dot(wi, sn) * sn - wi);
+                    if (dot(wo, ng) <= 0.f) return false;
+                    st.d = wo;
+                    st.camera_ray = false;
+                    st.glossy_ray = true;
+                    st.diffuse_ray = false;
+                    st.rtype = RV_GLOSSY;
+                    st.mis_pdf = 0.f;
+                    st.mis_distance = 0.f;
+                    st.bounce++;
+                    st.n_gloss++;
+                    if (st.bounce > P.max_bounce || (!NB_REF && st.n_gloss > P.transport.glossy)) return false;
+                } else {
+                    // Straight transmission keeps the previous MIS vertex,
+                    // ray visibility and camera state, just like a null hit.
+                    if (!remaining) return false;
+                    st.tp *= base;
+                    st.mis_distance += h.t;
+                    st.n_transp++;
+                }
+                st.o = offset_ray(p, dot(ng, st.d) >= 0.f ? ng : -ng);
+                st.skip_tri = departure_id(P, h.tri);
+                return !NB_REF || st.bounce < P.max_bounce;
+            }
+        }
         // Unresolved slope variance also broadens the specular lobe.
         if (m.flags & 64u) rough=min(1.f,pow(pow(rough,4.f)+1.f-m.pscale*m.pscale,.25f));
 
@@ -5387,7 +5434,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (pair_mix>0.f && c.objinv[uint(m.pa)].w>0.f)
             pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
-        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
+        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection,false,float4(0),.5f,entry_tint);
         if (reflection>0.f) {
             float alpha=m.color2.y*m.color2.y;
             float3 tint=angle.xyz*reflection;
@@ -6387,10 +6434,10 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const uint *partners [[buffer(30)]],
                    uint simd_width [[threads_per_simdgroup]],
                    uint2 gid [[thread_position_in_grid]]) {
-    // Single-kernel stills dispatch horizontal bands, in film order.
-    // Animation sets this field to zero. A wavefront kernel uses it for
-    // sample grouping instead and never enters this function.
-    gid.y += P.sample_group;
+    // Single-kernel stills dispatch horizontal bands in film order.
+    // The ordered shutter sentinel is not a row offset.
+    bool ordered = !FC_ADAPTIVE && P.sample_group==0xffffffffu;
+    if (!ordered) gid.y += P.sample_group;
     if (gid.x >= P.width || gid.y >= P.height) return;
     bool packed = FC_ADAPTIVE && (P.guide_mode & 0x1000u) && P.pad_g0 != 0u;
     if (FC_ADAPTIVE && packed) {
@@ -6430,7 +6477,6 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     bool skip_pixel = false;
     // Continue the running sum in registers, in the same order as the
     // one-sample shutter. Never let a failed command become a new prefix.
-    bool ordered = !FC_ADAPTIVE && P.sample_group==0xffffffffu;
     if(ordered && P.sample_start!=0u) {
         float4 c0=acc_c[idx],a0=acc_a[idx],n0=acc_n[idx];
         sc=c0.xyz;sa=a0.xyz;sn=n0.xyz;
@@ -6579,6 +6625,12 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
     }
 }
 
+// Compact dispatches store their live count in pad_g0. Dense strips
+// reuse that slot for their queue stride, independent of the full film.
+inline uint wf_strip_stride(constant Params &P) {
+    return (P.guide_mode & 0x1000u) ? 0u : P.pad_g0;
+}
+
 // Transpose the full packets of a compact work list. Keep each packet
 // coherent and leave any partial packet exactly in place. Column c in
 // this ragged matrix has floor(n/16) + (c < n%16) packets. The sum of
@@ -6625,7 +6677,10 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
     uint pid = 0u;
     if (valid) {
         uint pixel_idx = live ? active[wf_active_lane(P,lane_idx,live)] : lane_idx;
-        pid = gid.z * npx + lane_idx;
+        // Only the queue is strip-local. The film pixel and Sobol
+        // dimensions in states[pid] always remain in full-frame coordinates.
+        uint stride = wf_strip_stride(P);
+        pid = stride ? gid.z * stride + lane_idx - P.replay_offset * P.width : gid.z * npx + lane_idx;
         if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
             valid=false;outs[pid].L=float4(0);
         }
@@ -7376,7 +7431,7 @@ kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buff
         // incidence cosine. The external glass gain is reciprocal.
         float si0=dot(smooth_n,incoming);
         if(si0<=0.f)return;
-        Lobe gl;gl.kind=K_GLASS;gl.alpha=alpha;gl.eta=eta;gl.tint=sqrt(max(mat.base.xyz,float3(0.f)));
+        Lobe gl;gl.kind=K_GLASS;gl.alpha=alpha;gl.intrinsic=alpha;gl.eta=eta;gl.tint=sqrt(max(mat.base.xyz,float3(0.f)));
         float2 loss=P.transport.directional ? float2(0.f) : residual_energy(tab,gl,si0);
         float prob_ms=min(loss.x,.9f);
         if(ub.y<prob_ms) {
@@ -7843,6 +7898,7 @@ kernel void caustic_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctr
 #endif
             cl.ng=ng;
             cl.lobes[0].alpha=alpha;
+            cl.lobes[0].intrinsic=alpha;
             cl.lobes[0].eta=eta;
             cl.lobes[0].n=ns;
             cl.lobes[0].tint=sqrt(m.base.xyz);
@@ -7927,7 +7983,7 @@ struct StudioSurface {
 #if NB_RECIPROCAL
     device const float *tab;
     device const float4 *row;
-    float loss, mean_loss, transmission;
+    float loss, mean_loss, transmission, intrinsic;
 #endif
 };
 inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,float3 ng) {
@@ -7939,7 +7995,7 @@ inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,f
     float3 metal=m.metal*mix(m.tint,float3(1.f),pow(1.f-chi,5.f));
 #if NB_RECIPROCAL
     if(!FC_HAS_VOLUME && maxc(m.metal)>0.f && m.alpha>1.e-4f) {
-        Lobe l;l.alpha=m.alpha;l.tint=m.tint;
+        Lobe l;l.alpha=m.alpha;l.intrinsic=m.intrinsic;l.tint=m.tint;
         metal*=FC_HAS_TEXTURE?studio_knot(m.row+TAB_RES+2u,co).xyz:conductor_gain(m.tab,l,co);
     }
 #endif
@@ -8269,7 +8325,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             cl.tab=tab;
 #endif
             Lobe l;l.sw=1.f;
-            l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.n=ns;
+            l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.intrinsic=a0;l.n=ns;
             l.tint=sqrt(cb);
 #if NB_RECIPROCAL
             if(!FC_HAS_VOLUME)l.weight=1.f;
@@ -8295,6 +8351,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
 #if NB_RECIPROCAL
             surface.tab=tab;
             surface.row=row;
+            surface.intrinsic=a0;
             float2 loss=(FC_HAS_VOLUME || alpha<=1.e-4f) ? float2(0.f) :
                 (FC_HAS_TEXTURE?float2(max(0.f,1.f-energy.x),row[TAB_RES+2u].w):
                                               max(1.f-tab_e(tab,alpha,mu),float2(0.f)));
@@ -8306,7 +8363,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             if(m.p1.x>0.f) {
                 ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
 #if NB_RECIPROCAL
-                Lobe metal_lobe;metal_lobe.tint=cb;metal_lobe.alpha=alpha;
+                Lobe metal_lobe;metal_lobe.tint=cb;metal_lobe.alpha=alpha;metal_lobe.intrinsic=a0;
                 if(!FC_HAS_VOLUME) {
                     float3 em=FC_HAS_TEXTURE?studio_knot(row+TAB_RES+2u,mu).xyz:
                                     (alpha>1.e-4f?conductor_gain(tab,metal_lobe,mu):float3(1.f));
@@ -9382,6 +9439,11 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     uint idx = live ? indices[wf_active_lane(P,lane_idx,live)] : lane_idx;
     // Region renders trace several of the full frame's passes at once; their samples are still added in the full
     // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
+    uint stride = wf_strip_stride(P);
+    if (stride) {
+        npx = stride;
+        lane_idx -= P.replay_offset * P.width;
+    }
     uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
     for (uint k0 = 0u; k0 < P.sample_count; k0 += group)
         wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, lane_idx, k0, min(k0 + group, P.sample_count));
