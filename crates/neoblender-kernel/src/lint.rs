@@ -1,10 +1,12 @@
 use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
+use crate::measure::{triangle_closest_points, TriBounds};
 use neoblender_ir::TopologyStats;
 use neoblender_ir::{
     Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4, PartLint, Scene,
     TemporalIssue, TriMesh, Units, Vec3,
 };
+use std::cell::OnceCell;
 use std::{collections::HashMap, rc::Rc};
 
 /// Lint's tolerances are physical lengths; this converts meters into the scene's `units()`.
@@ -44,7 +46,15 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             .clone();
         let bb = if let (Some(&b), Some(world)) = (f0.object_aabb.get(id), f0.object_world.get(id)) {
             bounds.push(b);
-            bounded.push((id.as_str(), obj.material_id.as_str(), mesh, world, oriented));
+            bounded.push(Part {
+                id,
+                material: &obj.material_id,
+                mesh,
+                world,
+                closed: stats.watertight,
+                oriented,
+                cuboid: oriented && is_world_box(mesh, world, b),
+            });
             b
         } else {
             mesh.aabb()
@@ -58,7 +68,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         });
     }
 
-    // 2. Precise mesh checks only for parts that penetrate or may flicker.
+    // 2. AABB proximity proposes candidates. Mesh surfaces decide the gap.
     // As in Rattle's ordinary scene checker (design only, see THIRD_PARTY_NOTICES.md),
     // report same-facing flush surfaces of different materials.
     let deep = meters(u, 0.002);
@@ -66,22 +76,56 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
     let tol = meters(u, 0.0001);
     let mut budget = 32 << 20;
     let mut prepared = vec![None; bounded.len()];
-    MeshBvh::nearby_boxes(&bounds, meters(u, 0.025), |i, j, sd| {
-        let (ida, mata, ma, wa, oriented_a) = bounded[i];
-        let (idb, matb, mb, wb, oriented_b) = bounded[j];
+    let reach = meters(u, 0.025);
+    MeshBvh::nearby_boxes(&bounds, reach, |i, j, sd| {
+        let (left, right) = (&bounded[i], &bounded[j]);
+        let (ida, idb) = (left.id, right.id);
         let penetration = sd < -deep;
-        let check_area = sd <= touching && mata != matb;
-        let mut relation = if sd <= touching {
-            ContactRelation::Contact
-        } else {
-            ContactRelation::NearGap { gap_m: sd * to_m }
-        };
-        if penetration || check_area {
-            let a = ContactMesh::prepare(ma, wa, oriented_a, &mut prepared[i], &mut budget);
-            let b = ContactMesh::prepare(mb, wb, oriented_b, &mut prepared[j], &mut budget);
-            let (intersects, area) = check_pair(&a, &b, penetration, check_area, deep, tol);
-            if intersects {
-                relation = ContactRelation::Intersecting { depth_m: -sd * to_m };
+        let check_area = sd <= tol && left.material != right.material;
+        let boxes = left.cuboid && right.cuboid;
+        let mut gap = sd;
+        let mut intersects = false;
+        // A vertex attaining the lower bound against a box proves the
+        // clearance. This is common for many parts resting on a slab.
+        let exact = boxes
+            || (sd >= 0.0
+                && ((left.cuboid && right.reaches(bounds[i], sd, touching))
+                    || (right.cuboid && left.reaches(bounds[j], sd, touching))));
+        if penetration || check_area || !exact {
+            let a = ContactMesh::prepare(left, &mut prepared[i], &mut budget);
+            let b = ContactMesh::prepare(right, &mut prepared[j], &mut budget);
+            let (crossing, area) = if penetration || check_area {
+                check_pair(&a, &b, penetration, check_area, deep, tol)
+            } else {
+                (false, 0.0)
+            };
+            // A complete enclosure is distinct from a crossing. Report it
+            // only when the surfaces are separated beyond contact tolerance.
+            let inside = if penetration && area == 0.0 {
+                if left.closed && a.may_enclose(&b) {
+                    Some((idb, ida))
+                } else if right.closed && b.may_enclose(&a) {
+                    Some((ida, idb))
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            intersects = crossing;
+            if inside.is_some() || (!crossing && !exact && area == 0.0) {
+                let limit = if inside.is_some() { f64::INFINITY } else { reach };
+                gap = a.clearance(&b, touching, limit, sd);
+                if let Some((inner, outer)) = inside.filter(|_| gap > touching && gap.is_finite()) {
+                    intersects = false;
+                    report.warnings.push(format!(
+                        "INSIDE[{inner} -> {outer}] sampled faces lie inside the solid with {:.4}{} surface clearance. Check that nesting is intentional.",
+                        gap, neoblender_ir::unit_suffix(u)
+                    ));
+                }
+                if gap > reach {
+                    return;
+                }
             }
             let a2 = area * to_m * to_m;
             // Below 1 mm² the contact is a sliver along a seam.
@@ -92,6 +136,13 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
                 ));
             }
         }
+        let relation = if intersects {
+            ContactRelation::Intersecting { depth_m: -sd * to_m }
+        } else if gap <= touching {
+            ContactRelation::Contact
+        } else {
+            ContactRelation::NearGap { gap_m: gap * to_m }
+        };
         report.contacts.push(ContactPair {
             a: ida.to_owned(),
             b: idb.to_owned(),
@@ -117,7 +168,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             .iter()
             .zip(&bounds)
             .filter(|(_, bb)| bb.min.z >= -meters(u, 0.002) && bb.min.z <= meters(u, 0.02))
-            .map(|(part, _)| part.0)
+            .map(|(part, _)| part.id)
             .collect();
 
         for s in 1..=steps {
@@ -161,11 +212,66 @@ pub fn floating_gap(bb: &Aabb, units: Units) -> Option<f64> {
     (bb.min.z > meters(units, 0.002) && bb.min.z < meters(units, 0.05)).then_some(bb.min.z)
 }
 
+struct Part<'a> {
+    id: &'a str,
+    material: &'a str,
+    mesh: &'a TriMesh,
+    world: &'a Mat4,
+    closed: bool,
+    oriented: bool,
+    cuboid: bool,
+}
+
+impl Part<'_> {
+    fn reaches(&self, target: Aabb, lower: f64, touching: f64) -> bool {
+        // Only referenced vertices prove anything. Limit the work here:
+        // missing this fast path just delegates to the two-tree query.
+        self.mesh.indices.iter().take(8).flatten().any(|&i| {
+            let p = self
+                .world
+                .transform_point(Vec3::from_array(self.mesh.positions[i as usize]));
+            crate::bvh::aabb_dist_sq(&target, p).sqrt() <= lower.max(touching)
+        })
+    }
+}
+
+/// For an oriented box with triangles on the six supporting planes
+/// the AABB gap is exact whenever the two boxes are separated.
+fn is_world_box(mesh: &TriMesh, world: &Mat4, bounds: Aabb) -> bool {
+    if mesh.positions.len() != 8 || mesh.indices.len() != 12 {
+        return false;
+    }
+    let p: [Vec3; 8] = std::array::from_fn(|i| world.transform_point(Vec3::from_array(mesh.positions[i])));
+    let mut planes = [0; 6];
+    for tri in &mesh.indices {
+        let [a, b, c] = tri.map(|i| p[i as usize]);
+        let n = (b - a).cross(c - a);
+        let Some(face) = (0..3).find_map(|k| {
+            let x = a.axis(k);
+            if x != b.axis(k) || x != c.axis(k) {
+                return None;
+            }
+            if x == bounds.min.axis(k) && n.axis(k) < 0. {
+                Some(k * 2)
+            } else if x == bounds.max.axis(k) && n.axis(k) > 0. {
+                Some(k * 2 + 1)
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        planes[face] += 1;
+    }
+    planes == [2; 6]
+}
+
 /// Only the position and winding participate in these tests. UVs, vertex
 /// normals and skin weights can be much larger than an assembly's triangles.
 struct ContactMesh {
     mesh: TriMesh,
     tree: MeshBvh,
+    faces: OnceCell<Vec<TriBounds>>,
     oriented: bool,
 }
 
@@ -179,7 +285,12 @@ impl ContactMesh {
         mesh.transform(world);
         let tree = MeshBvh::build(&mesh);
         let oriented = oriented && mesh.indices.len() >= 64 && stable_transform(world);
-        Self { mesh, tree, oriented }
+        Self {
+            mesh,
+            tree,
+            oriented,
+            faces: OnceCell::new(),
+        }
     }
 
     fn triangle(&self, t: usize) -> [Vec3; 3] {
@@ -202,6 +313,10 @@ impl ContactMesh {
         if self.tree.closest_distance(&self.mesh, center) <= eps {
             return false;
         }
+        self.positive_winding(center)
+    }
+
+    fn positive_winding(&self, center: Vec3) -> bool {
         let winding = if self.oriented {
             self.tree.oriented_winding(&self.mesh, center)
         } else {
@@ -210,23 +325,83 @@ impl ContactMesh {
         winding > 0.65
     }
 
+    /// Probe triangle centers because the bounds can be hollow. The
+    /// caller checks clearance before reporting this tentative result.
+    fn may_enclose(&self, inner: &Self) -> bool {
+        let a = self.tree.bounds();
+        let b = inner.tree.bounds();
+        if (0..3).any(|k| b.min.axis(k) < a.min.axis(k) || b.max.axis(k) > a.max.axis(k)) {
+            return false;
+        }
+        let n = inner.mesh.indices.len();
+        n > 0
+            && (0..n).step_by(n.div_ceil(8).max(1)).all(|i| {
+                let [p, q, r] = inner.triangle(i);
+                self.positive_winding((p + q + r) / 3.0)
+            })
+    }
+
+    // Avoid allocating a second full triangle array for very large meshes.
+    const CACHE_FACES: usize = 65_536;
+    fn face_bounds(&self, index: usize, tri: [Vec3; 3]) -> TriBounds {
+        if self.mesh.indices.len() > Self::CACHE_FACES {
+            TriBounds::from_triangle(tri)
+        } else {
+            self.faces.get_or_init(|| TriBounds::of(&self.mesh))[index]
+        }
+    }
+
+    fn clearance(&self, other: &Self, touching: f64, reach: f64, lower: f64) -> f64 {
+        // Distances within the contact tolerance are equivalent. A pair
+        // attaining the box gap proves a minimum. Keep the search cap
+        // strictly beyond the inclusive outer threshold.
+        let mut best = reach * (1.0 + 1e-9);
+        let bb = self.tree.bounds().merge(&other.tree.bounds());
+        let slack = 1e-12
+            * (0..3).fold(bb.diagonal(), |m, k| {
+                m.max(bb.min.axis(k).abs()).max(bb.max.axis(k).abs())
+            });
+        let mut checked = 0;
+
+        self.tree.nearest_below(&other.tree, best * best, |i, j| {
+            let (a, b) = (self.triangle(i), other.triangle(j));
+            checked += 1;
+            // Only build extra bounds for a long search, e.g. nested
+            // curved components with many nearly equidistant triangles.
+            if checked > 64 {
+                let fa = self.face_bounds(i, a);
+                let fb = other.face_bounds(j, b);
+                if fa.lower(&a, &fb, &b, best + slack) >= best + slack {
+                    return best * best;
+                }
+            }
+            let d = triangle_closest_points(a, b).0;
+            best = best.min(d);
+            if best <= touching || best <= lower {
+                0.
+            } else {
+                best * best
+            }
+        });
+        best
+    }
+
     /// Reuse a transformed mesh only for this frame. Charge its actual
     /// allocated storage, including the BVH's reserved traversal nodes.
-    fn prepare(
-        m: &TriMesh,
-        world: &Mat4,
-        oriented: bool,
-        cached: &mut Option<Rc<Self>>,
-        budget: &mut usize,
-    ) -> Rc<Self> {
+    fn prepare(part: &Part<'_>, cached: &mut Option<Rc<Self>>, budget: &mut usize) -> Rc<Self> {
         if let Some(ready) = cached {
             return ready.clone();
         }
-        let prepared = Rc::new(Self::new(m, world, oriented));
+        let prepared = Rc::new(Self::new(part.mesh, part.world, part.oriented));
         let bytes = std::mem::size_of::<Self>()
             + prepared.mesh.positions.capacity() * std::mem::size_of::<[f64; 3]>()
             + prepared.mesh.indices.capacity() * std::mem::size_of::<[u32; 3]>()
-            + prepared.tree.buffer_bytes();
+            + prepared.tree.buffer_bytes()
+            + if prepared.mesh.indices.len() <= Self::CACHE_FACES {
+                prepared.mesh.indices.len() * std::mem::size_of::<TriBounds>()
+            } else {
+                0
+            };
         if bytes <= *budget {
             *budget -= bytes;
             *cached = Some(prepared.clone());
@@ -568,6 +743,32 @@ mod ordinary_scene_tests {
 
     fn tri(p: [[f64; 3]; 3]) -> [Vec3; 3] {
         p.map(Vec3::from_array)
+    }
+
+    #[test]
+    fn bounded_gaps_match_exhaustive_surface_distances() {
+        let ring = crate::primitives::make_torus(0.4, 0.09, 20, 8);
+        let block = crate::primitives::make_box(0.08, 0.09, 0.11);
+        let a = ContactMesh::new(&ring, &Mat4::IDENTITY, true);
+        for offset in 0..27 {
+            let translation = Vec3::new(0.23 + offset as f64 * 0.002, 0.05, 0.03);
+            let b = ContactMesh::new(&block, &Mat4::from_translation(translation), true);
+            let mut actual = f64::INFINITY;
+            for i in 0..ring.indices.len() {
+                for j in 0..block.indices.len() {
+                    actual = actual.min(triangle_closest_points(a.triangle(i), b.triangle(j)).0);
+                }
+            }
+            let lower = a.tree.bounds().signed_distance(&b.tree.bounds());
+            let gap = a.clearance(&b, 0.0025, 0.025, lower);
+            if actual > 0.025 {
+                assert!(gap > 0.025);
+            } else if actual <= 0.0025 {
+                assert!(gap <= 0.0025);
+            } else {
+                assert!((gap - actual).abs() < 1e-12, "{gap} {actual}");
+            }
+        }
     }
 
     #[test]

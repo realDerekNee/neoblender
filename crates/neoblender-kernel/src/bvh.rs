@@ -583,8 +583,18 @@ impl MeshBvh {
     /// the squared distance of one pair (and records whatever the caller needs); node pairs whose boxes are
     /// already farther apart than the best pair are skipped, nearest boxes first. Returns the best squared
     /// distance (infinity when either tree is empty). Exact as long as `tri_pair` is.
-    pub fn nearest_pair_search(&self, other: &MeshBvh, mut tri_pair: impl FnMut(usize, usize) -> f64) -> f64 {
-        let mut best = f64::INFINITY;
+    pub fn nearest_pair_search(&self, other: &MeshBvh, tri_pair: impl FnMut(usize, usize) -> f64) -> f64 {
+        self.nearest_below(other, f64::INFINITY, tri_pair)
+    }
+
+    /// As above, capped at a supplied squared distance. Used for physical
+    /// clearances where a larger gap cannot appear in the contact graph.
+    pub(crate) fn nearest_below(
+        &self,
+        other: &MeshBvh,
+        mut best: f64,
+        mut tri_pair: impl FnMut(usize, usize) -> f64,
+    ) -> f64 {
         if self.nodes.is_empty() || other.nodes.is_empty() {
             return best;
         }
@@ -607,6 +617,9 @@ impl MeshBvh {
                             continue;
                         }
                         best = best.min(tri_pair(ta, tb));
+                        if best == 0.0 {
+                            return 0.0;
+                        }
                     }
                 }
                 continue;
@@ -645,7 +658,7 @@ fn aabb_aabb_dist_sq(a: &Aabb, b: &Aabb) -> f64 {
 }
 
 #[inline]
-fn aabb_dist_sq(bb: &Aabb, p: Vec3) -> f64 {
+pub(crate) fn aabb_dist_sq(bb: &Aabb, p: Vec3) -> f64 {
     let dx = (bb.min.x - p.x).max(0.0).max(p.x - bb.max.x);
     let dy = (bb.min.y - p.y).max(0.0).max(p.y - bb.max.y);
     let dz = (bb.min.z - p.z).max(0.0).max(p.z - bb.max.z);

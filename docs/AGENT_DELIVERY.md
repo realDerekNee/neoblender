@@ -32,6 +32,24 @@ For motion during animation playback, use parenting or animation tracks. Sloped 
 overhangs and holes can make a bounding-box placement miss the intended contact. Check it with
 `expect("touch", ...)` or a specific clearance check.
 
+### Check the space between parts
+
+`lint.report.contacts` uses the surface gap of each candidate at the timeline start.
+Gaps up to 2.5 mm count as contact. A larger gap up to 25 mm appears as `NEAR_GAP`.
+A loose ring around an axle can have overlapping bounds and no contact. All JSON
+fields ending in `_m` use meters regardless of the modeling units.
+
+A part buried inside an outward-facing solid can have no crossing faces. An
+`INSIDE[inner -> outer]` warning indicates that the sampled face centers lie inside
+and the two surfaces are separated beyond contact tolerance. Check the design
+before moving an intentionally enclosed part. The reported clearance uses scene
+units. Lint samples up to eight centers for enclosure. It can miss isolated pieces
+of a disconnected mesh. Penetration checks also sample features, and `depth_m`
+is an axis-aligned box overlap estimate. For a particular fit use
+`neoblender measure scene.nb --between inner outer --json` to obtain closest
+points, surface distance and the pair relation. Declare a corresponding
+`expect(...)` to guard delivery.
+
 ## Guard outputs
 
 | Interface | Require successful checks |
