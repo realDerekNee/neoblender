@@ -1060,9 +1060,13 @@ fn build_light_table(
     let mut mesh = Vec::new();
     let mut tri_to_mesh = vec![u32::MAX; tris.len()];
     let mut emitter_maps = std::collections::HashMap::new();
-    for (i, tri) in tris.iter().enumerate() {
+    // Most scenes only have analytic lights. Keep one sentinel per
+    // triangle for device uploads, without streaming through a large mesh.
+    let skip_mesh = raster_emission || (mats.len() < tris.len() && mats.iter().all(|m| is_zero(m.emission)));
+    let candidates = if skip_mesh { &[][..] } else { tris };
+    for (i, tri) in candidates.iter().enumerate() {
         let m = &mats[tri.mat_idx as usize];
-        if raster_emission || is_zero(m.emission) {
+        if is_zero(m.emission) {
             continue;
         }
         if let Some(maps) = m.maps.as_ref().filter(|m| m.spatial_emission()) {
@@ -3734,6 +3738,10 @@ mod guide_tests {
             mat_idx: 0,
             obj_idx: 0,
         };
+        let dark = MatInfo::load(Material::default(), &mut TextureLoader::default());
+        let lights = build_lights(&scene, &[tri; 8], 2., &[dark], &env);
+        assert!(lights.mesh.is_empty());
+        assert_eq!(lights.tri_to_mesh, vec![u32::MAX; 8]);
         let emission = [8., 4., 2.];
         for alpha in [1., 0.25, 0.] {
             let emitter = MatInfo {
