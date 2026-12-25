@@ -1,8 +1,8 @@
 //! Check a native GLB against the scene prepared for export. The geometry importer
 //! evaluates only the default pose. A missing animation can have exactly that pose.
 use super::{arr, idx, Doc, ImportedAsset};
-use crate::glb::{quat_z_to_y, scale_z_to_y, view_pose, z_to_y};
-use neoblender_ir::{AnimChannel, Quat, Scene};
+use crate::glb::{animation, quat_z_to_y, scale_z_to_y, view_pose, z_to_y};
+use neoblender_ir::{AnimChannel, Easing, Quat, Scene};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -41,6 +41,7 @@ struct Keys {
     // All authored keys (including every frame of baked IK). The file may
     // contain additional samples for easing or large rotation steps.
     values: Vec<(f32, [f64; 4])>,
+    step: bool,
 }
 
 impl Keys {
@@ -102,7 +103,12 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
         [x * unit, y * unit, z * unit, 0.]
     };
     let timeline = &scene.timeline;
-    let fps = if timeline.fps > 0. { timeline.fps } else { 30. };
+    let first = f64::from(timeline.start_frame);
+    let fps = timeline.fps;
+    if fps <= 0. || !fps.is_finite() {
+        report.issues.push("invalid frame rate".into());
+        return report;
+    }
     let needed = crate::glb::needed_objects(scene);
     for tr in scene.animations.iter().filter(|t| !t.keyframes.is_empty()) {
         let id = tr.target_id.as_str();
@@ -114,20 +120,36 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
             AnimChannel::Scale => (Target::Object(id), "scale"),
             AnimChannel::RotationDeg => (Target::Object(id), "rotation"),
         };
-        let keys = expected.entry((target, path)).or_default();
-        let mut sorted = tr.keyframes.iter().collect::<Vec<_>>();
-        sorted.sort_by(|a, b| a.frame.total_cmp(&b.frame));
-        for k in sorted {
+        // Independently expect the poses at the two cuts, and every
+        // authored key between them, on a clock starting at zero.
+        let track = animation::ordered(tr);
+        let src = &track.keyframes;
+        let last = if timeline.start_frame == 0 && timeline.end_frame == 0 {
+            src.last().unwrap().frame.max(0.)
+        } else {
+            f64::from(timeline.end_frame).max(first)
+        };
+        let mut keys = Keys {
+            step: src.len() > 1 && src[..src.len() - 1].iter().all(|k| matches!(k.easing, Easing::Step)),
+            ..Keys::default()
+        };
+        let mut record = |frame: f64, v: [f64; 3]| {
             let value = match path {
-                "translation" => position(k.value),
+                "translation" => position(v),
                 "scale" => {
-                    let [x, y, z] = scale_z_to_y(k.value);
+                    let [x, y, z] = scale_z_to_y(v);
                     [x, y, z, 0.]
                 }
-                _ => quat_z_to_y(Quat::from_euler_xyz_deg(k.value)),
+                _ => quat_z_to_y(Quat::from_euler_xyz_deg(v)),
             };
-            keys.push((k.frame.max(0.) / fps) as f32, value);
+            keys.push(((frame - first) / fps) as f32, value);
+        };
+        record(first, track.sample(first).unwrap());
+        for k in src.iter().filter(|k| k.frame > first && k.frame < last) {
+            record(k.frame, k.value);
         }
+        record(last, track.sample(last).unwrap());
+        expected.insert((target, path), keys);
     }
     if timeline.is_animated() {
         for cam in &scene.cameras {
@@ -135,11 +157,18 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                 .animations
                 .iter()
                 .filter(|t| {
-                    t.target_id == cam.id && matches!(t.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget)
+                    !t.keyframes.is_empty()
+                        && t.target_id == cam.id
+                        && matches!(t.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget)
                 })
+                .map(animation::ordered)
                 .collect::<Vec<_>>();
             if tracks.is_empty() {
                 continue;
+            }
+            if let Err(issue) = animation::camera_samples(timeline) {
+                report.issues.push(issue);
+                return report;
             }
             let (mut pos, mut rot) = (Keys::default(), Keys::default());
             for f in timeline.start_frame..=timeline.end_frame {
@@ -154,7 +183,7 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                         }
                     }
                 }
-                let time = (f - timeline.start_frame) as f32 / timeline.fps.max(1.) as f32;
+                let time = (f64::from(f - timeline.start_frame) / fps) as f32;
                 pos.push(time, position(p));
                 rot.push(time, view_pose(p, target, cam.up));
             }
@@ -214,6 +243,10 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                 }
                 let (output, width) = doc.accessor(idx(s, "output").ok_or("missing sampler output")?)?;
                 let count = keys.verify(path, &times, &output, width)?;
+                let mode = s["interpolation"].as_str().unwrap_or("LINEAR");
+                if mode != if keys.step { "STEP" } else { "LINEAR" } {
+                    return Err("interpolation differs from the scene".to_string());
+                }
                 Ok((count, times[times.len() - 1]))
             };
             match check() {

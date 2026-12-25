@@ -1,12 +1,11 @@
-use neoblender_ir::{
-    AnimChannel, AnimTrack, Easing, ImageMap, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
-};
+use neoblender_ir::{AnimChannel, ImageMap, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use crate::object_world_matrix;
 
+pub(crate) mod animation;
 mod textures;
 pub use textures::packed_texture_issues;
 use textures::Packing;
@@ -98,25 +97,6 @@ pub(crate) fn quat_z_to_y(q: Quat) -> [f64; 4] {
 #[inline]
 pub(crate) fn scale_z_to_y(s: [f64; 3]) -> [f64; 3] {
     [s[0], s[2], s[1]]
-}
-
-/// An object's pose at the timeline start: its rest transform with its own translation / rotation / scale tracks
-/// sampled there (track values replace the rest values, as in `evaluate_frame`). Used as the static node TRS,
-/// so viewers that do not play the animation show the same frame-start pose as hb's previews, `.blend` export
-/// and Blender's glTF exporter, not the pre-animation rest transform.
-fn start_pose(scene: &Scene, obj_id: &str, rest: &Transform) -> Transform {
-    let f = scene.timeline.start_frame as f64;
-    let mut t = *rest;
-    for track in scene.animations.iter().filter(|tr| tr.target_id == obj_id) {
-        let Some(v) = track.sample(f) else { continue };
-        match track.channel {
-            AnimChannel::Translation => t.translation = v,
-            AnimChannel::RotationDeg => t.rotation_deg = v,
-            AnimChannel::Scale => t.scale = v,
-            _ => {}
-        }
-    }
-    t
 }
 
 /// Converts a NeoBlender Transform (Z-up, scene units) into glTF TRS (Y-up, meters).
@@ -955,6 +935,7 @@ fn export_glb_bytes_with_camera_specs(
     scene: &Scene,
     camera_specs: &BTreeMap<String, [f64; 3]>,
 ) -> Result<Vec<u8>, String> {
+    let clip = animation::Plan::new(scene)?;
     // glTF stores one normal per vertex. Only visible geometry without
     // authored normals needs split corners. Share the exact same split
     // mesh between geometry and skin accessors, including instances.
@@ -1300,7 +1281,7 @@ fn export_glb_bytes_with_camera_specs(
 
         match &attach_mode {
             AttachMode::Standard => {
-                let (t, r, s) = trs_to_gltf(&start_pose(scene, obj_id, &obj.transform), unit_scale);
+                let (t, r, s) = trs_to_gltf(clip.poses.get(obj_id.as_str()).unwrap_or(&obj.transform), unit_scale);
                 write_trs_to_node(&mut nodes_json[node_idx], t, r, s);
 
                 // Wire parent if valid and acyclic
@@ -1449,16 +1430,8 @@ fn export_glb_bytes_with_camera_specs(
     // 6. Export Animations
     let mut anim_samplers: Vec<Value> = Vec::new();
     let mut anim_channels: Vec<Value> = Vec::new();
-    let fps = if scene.timeline.fps > 0.0 {
-        scene.timeline.fps
-    } else {
-        30.0
-    };
 
-    for track in &scene.animations {
-        if track.keyframes.is_empty() {
-            continue;
-        }
+    for track in &clip.tracks {
         let (target_node, path_str, is_rot, is_trans, is_scale) = match &track.channel {
             AnimChannel::Translation => match obj_node_map.get(&track.target_id) {
                 Some(&n) => (n, "translation", false, true, false),
@@ -1479,92 +1452,10 @@ fn export_glb_bytes_with_camera_specs(
             _ => continue,
         };
 
-        // Sort & deduplicate keyframes by frame
-        let mut sorted_kfs = track.keyframes.clone();
-        sorted_kfs.sort_by(|a, b| a.frame.partial_cmp(&b.frame).unwrap_or(std::cmp::Ordering::Equal));
-        let mut kfs = Vec::with_capacity(sorted_kfs.len());
-        for kf in sorted_kfs {
-            if let Some(last) = kfs.last_mut() {
-                let last_kf: &mut neoblender_ir::Keyframe = last;
-                if (kf.frame - last_kf.frame).abs() < 1e-6 {
-                    *last_kf = kf;
-                    continue;
-                }
-            }
-            kfs.push(kf);
-        }
-
-        let clean_track = AnimTrack {
-            target_id: track.target_id.clone(),
-            channel: track.channel.clone(),
-            keyframes: kfs.clone(),
-        };
-
-        let all_step = kfs.len() > 1 && kfs[..kfs.len() - 1].iter().all(|k| matches!(k.easing, Easing::Step));
-        let all_linear = kfs.len() <= 1 || kfs[..kfs.len() - 1].iter().all(|k| matches!(k.easing, Easing::Linear));
-
-        let large_rot_jump = is_rot
-            && kfs.windows(2).any(|w| {
-                let dx = (w[1].value[0] - w[0].value[0]).abs();
-                let dy = (w[1].value[1] - w[0].value[1]).abs();
-                let dz = (w[1].value[2] - w[0].value[2]).abs();
-                dx.max(dy).max(dz) > 60.0
-            });
-
-        let (interp_str, sample_frames_vals): (&str, Vec<(f64, [f64; 3])>) = if all_step {
-            ("STEP", kfs.iter().map(|k| (k.frame.max(0.0), k.value)).collect())
-        } else if all_linear && !large_rot_jump {
-            ("LINEAR", kfs.iter().map(|k| (k.frame.max(0.0), k.value)).collect())
-        } else {
-            // Resample eased / large-rotation tracks densely into LINEAR keyframes
-            let mut pts: Vec<(f64, [f64; 3])> = Vec::new();
-            for w in kfs.windows(2) {
-                let f0 = w[0].frame.max(0.0);
-                let f1 = w[1].frame.max(0.0);
-                let span = (f1 - f0).max(0.0);
-                let max_angle_delta = if is_rot {
-                    (w[1].value[0] - w[0].value[0])
-                        .abs()
-                        .max((w[1].value[1] - w[0].value[1]).abs())
-                        .max((w[1].value[2] - w[0].value[2]).abs())
-                } else {
-                    0.0
-                };
-                let steps_by_frame = span.ceil().max(1.0) as usize;
-                let steps_by_angle = (max_angle_delta / 25.0).ceil().max(1.0) as usize;
-                let min_curve_steps = if matches!(w[0].easing, Easing::Linear) { 1 } else { 8 };
-                let steps = steps_by_frame.max(steps_by_angle).max(min_curve_steps).min(240);
-                for s in 0..steps {
-                    let u = s as f64 / steps as f64;
-                    let f = f0 + span * u;
-                    if let Some(v) = clean_track.sample(f) {
-                        pts.push((f, v));
-                    }
-                }
-            }
-            if let Some(last) = kfs.last() {
-                pts.push((last.frame.max(0.0), last.value));
-            }
-            ("LINEAR", pts)
-        };
-
-        // Deduplicate any samples whose f32 timestamps collide to guarantee strict monotonicity
-        let mut dedup_samples: Vec<(f32, [f64; 3])> = Vec::with_capacity(sample_frames_vals.len());
-        for (f, v) in sample_frames_vals {
-            let t = (f / fps) as f32;
-            if let Some(last) = dedup_samples.last_mut() {
-                if t <= last.0 {
-                    last.1 = v;
-                    continue;
-                }
-            }
-            dedup_samples.push((t, v));
-        }
-
-        if dedup_samples.is_empty() {
-            continue;
-        }
-
+        let animation::Samples {
+            interpolation: interp_str,
+            points: dedup_samples,
+        } = clip.samples(track, is_rot)?;
         let times: Vec<f32> = dedup_samples.iter().map(|(t, _)| *t).collect();
         let input_acc = bin.push_f32_scalar(&times, true);
 
@@ -1629,18 +1520,10 @@ fn export_glb_bytes_with_camera_specs(
     let mut cameras_json = Vec::new();
     for camera in &scene.cameras {
         let idx = nodes_json.len();
+        let [position, target] = clip.camera(camera);
         let sample = |f: f64| {
-            let mut p = camera.position;
-            let mut t = camera.target;
-            for track in scene.animations.iter().filter(|tr| tr.target_id == camera.id) {
-                if let Some(v) = track.sample(f) {
-                    match track.channel {
-                        AnimChannel::CameraPos => p = v,
-                        AnimChannel::CameraTarget => t = v,
-                        _ => {}
-                    }
-                }
-            }
+            let p = position.and_then(|tr| tr.sample(f)).unwrap_or(camera.position);
+            let t = target.and_then(|tr| tr.sample(f)).unwrap_or(camera.target);
             (z_to_y(p).map(|v| v * unit_scale), view_pose(p, t, camera.up))
         };
         let (p, q) = sample(scene.timeline.start_frame as f64);
@@ -1665,14 +1548,11 @@ fn export_glb_bytes_with_camera_specs(
         cameras_json.push(json!({"name":camera.id,"type":"perspective","perspective":projection}));
         nodes_json.push(node);
         root_nodes.push(idx);
-        if scene.timeline.is_animated()
-            && scene.animations.iter().any(|tr| {
-                tr.target_id == camera.id && matches!(tr.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget)
-            })
-        {
-            let mut times = Vec::new();
-            let mut translations = Vec::new();
-            let mut rotations = Vec::new();
+        if scene.timeline.is_animated() && (position.is_some() || target.is_some()) {
+            let n = animation::camera_samples(&scene.timeline)?;
+            let mut times = Vec::with_capacity(n);
+            let mut translations = Vec::with_capacity(n);
+            let mut rotations = Vec::with_capacity(n);
             for f in scene.timeline.start_frame..=scene.timeline.end_frame {
                 let (p, mut q) = sample(f as f64);
                 if let Some(prev) = rotations.last() {
@@ -1681,7 +1561,7 @@ fn export_glb_bytes_with_camera_specs(
                         q = q.map(|v| -v);
                     }
                 }
-                times.push((f - scene.timeline.start_frame) as f32 / scene.timeline.fps.max(1.0) as f32);
+                times.push(clip.seconds(f as f64)?);
                 translations.push(p.map(|v| v as f32));
                 rotations.push(q.map(|v| v as f32));
             }

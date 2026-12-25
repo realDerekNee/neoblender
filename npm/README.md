@@ -124,6 +124,12 @@ pixels reveal the surface behind them. Blend mode composites up to eight
 fractional layers per pixel in linear light. A new render sees replacement
 images. The path tracer computes occlusion and handles deeper transparency.
 
+To cut an animated GLB, set `timeline(fps=24, start=120, end=168)` after
+authoring the tracks. Object, joint and camera channels share the same
+0–2 second playback interval. Keyframes outside the cut still shape
+curves inside it. The GLB exporter samples animated cameras every frame
+and limits that bake to 1,048,576 frames per camera.
+
 GLB includes only the materials of visible, nonempty meshes. A hidden parent
 can still carry a transform. Switching a part back to an earlier finish
 restores its images from the editable palette. Save the generated ID
