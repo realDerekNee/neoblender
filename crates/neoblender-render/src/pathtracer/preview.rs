@@ -26,7 +26,10 @@ pub struct CpuPreview {
     ideal: Vec<[f32; 4]>,
     color: Vec<[f32; 3]>,
     guides: CpuGuidePlanes,
-    resolved: Option<Vec<[f32; 3]>>,
+    // An ideal pixel reuses the two guide slots for its deterministic sums.
+    // All other slots continue accumulating the sampled guides as usual.
+    fixed: Vec<bool>,
+    resolved: [Option<Vec<[f32; 3]>>; 3],
 }
 
 impl CpuPreview {
@@ -91,7 +94,8 @@ impl CpuPreview {
             ideal,
             color: vec![[0.; 3]; count as usize],
             guides: CpuGuidePlanes::new(count as usize, mode),
-            resolved: None,
+            fixed: Vec::new(),
+            resolved: [None, None, None],
         })
     }
 
@@ -108,8 +112,12 @@ impl CpuPreview {
             return Err("filter needs a preview created with denoising enabled and dimensions at least 4x4".into());
         }
         if self.filter != filter {
+            // Retain at most 32 MiB of additional HDR pixels across switches.
+            // Larger films keep just the current result, as before.
+            if self.color.len() > (32 << 20) / (2 * size_of::<[f32; 3]>()) {
+                self.resolved[self.filter as usize] = None;
+            }
             self.filter = filter;
-            self.resolved = None;
         }
         Ok(())
     }
@@ -122,7 +130,8 @@ impl CpuPreview {
         }
         let start = self.samples();
         let end = start.checked_add(samples).ok_or("preview sample count overflow")?;
-        self.resolved = None;
+        self.resolved = [None, None, None];
+        let fixed = &self.fixed;
         let (cam, ctx, mode, seed) = (&self.cam, &self.ctx, self.mode, self.opts.seed as u32);
         let span = cam.work_span();
         let chunks = self.color.len().div_ceil(span);
@@ -132,7 +141,13 @@ impl CpuPreview {
             .enumerate()
             .for_each(|(chunk, (pixels, mut guides))| {
                 for (px, color) in pixels.iter_mut().enumerate() {
-                    let (x, y) = cam.frame_xy(chunk * span + px);
+                    let idx = chunk * span + px;
+                    let (x, y) = cam.frame_xy(idx);
+                    let mode = if fixed.get(idx) == Some(&true) {
+                        CpuGuideMode::Off
+                    } else {
+                        mode
+                    };
                     let mut sum = *color;
                     let (mut a, mut n) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     for si in start..end {
@@ -140,7 +155,7 @@ impl CpuPreview {
                         let mut split = GlassSplitSample::default();
                         let p = trace_path::<false>(ctx, o, d, &mut sampler, &mut split, mode);
                         sum = add(sum, p.l);
-                        if guides.is_some() {
+                        if mode != CpuGuideMode::Off {
                             a = add(a, p.albedo);
                             n = add(n, p.normal);
                         }
@@ -156,27 +171,59 @@ impl CpuPreview {
         Ok(end)
     }
 
-    fn resolve(&self) -> Vec<[f32; 3]> {
+    fn prepare_fixed_guides(&mut self) {
+        if self.ideal.is_empty() || !self.fixed.is_empty() {
+            return;
+        }
+        // Center-ray classification, lens rays and the scene are independent
+        // of the accumulating film. Store unscaled sums so even an odd
+        // checkpoint preserves the original multiply then divide order.
+        let (cam, ctx, ideal) = (&self.cam, &self.ctx, &self.ideal);
+        self.fixed = self
+            .guides
+            .albedo
+            .par_iter_mut()
+            .zip(&mut self.guides.normal)
+            .enumerate()
+            .map(|(idx, (a, n))| {
+                let (x, y) = cam.frame_xy(idx);
+                if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x, y, ideal, ideal.len() as f32) {
+                    *a = ga;
+                    *n = gn;
+                    true
+                } else {
+                    false
+                }
+            })
+            .collect();
+    }
+
+    fn resolve(&mut self) -> Vec<[f32; 3]> {
         let samples = self.samples() as f32;
         let inv = 1. / samples;
         let average = |sums: &[[f32; 3]]| sums.iter().map(|&rgb| scale(rgb, inv)).collect::<Vec<_>>();
         let mut hdr = average(&self.color);
         if self.filter != PreviewFilter::Off {
-            let mut albedo = average(&self.guides.albedo);
-            let mut normal = average(&self.guides.normal);
-            if !self.ideal.is_empty() {
-                albedo
-                    .par_iter_mut()
-                    .zip(&mut normal)
+            self.prepare_fixed_guides();
+            let scale_fixed = samples / self.ideal.len().max(1) as f32;
+            let guide = |sums: &[[f32; 3]]| {
+                if self.fixed.is_empty() {
+                    return average(sums);
+                }
+                sums.iter()
                     .enumerate()
-                    .for_each(|(idx, (a, n))| {
-                        let (x, y) = self.cam.frame_xy(idx);
-                        if let Some((ga, gn)) = cpu_ideal_guide(&self.ctx, &self.cam, x, y, &self.ideal, samples) {
-                            *a = scale(ga, inv);
-                            *n = scale(gn, inv);
-                        }
-                    });
-            }
+                    .map(|(idx, &rgb)| {
+                        let sum = if self.fixed.get(idx) == Some(&true) {
+                            scale(rgb, scale_fixed)
+                        } else {
+                            rgb
+                        };
+                        scale(sum, inv)
+                    })
+                    .collect()
+            };
+            let albedo = guide(&self.guides.albedo);
+            let normal = guide(&self.guides.normal);
             let buffers = DenoiseBuffers {
                 width: self.cam.w,
                 height: self.cam.h,
@@ -209,12 +256,18 @@ impl CpuPreview {
         if !exposure.is_finite() {
             return Err("exposure must be finite".into());
         }
-        if self.resolved.is_none() {
-            self.resolved = Some(self.resolve());
+        let index = self.filter as usize;
+        if self.resolved[index].is_none() {
+            self.resolved[index] = Some(self.resolve());
         }
         self.opts.view = view;
         self.opts.exposure = exposure;
-        let mut img = to_image(&self.opts, self.cam.w, self.cam.h, self.resolved.as_ref().unwrap());
+        let mut img = to_image(
+            &self.opts,
+            self.cam.w,
+            self.cam.h,
+            self.resolved[index].as_ref().unwrap(),
+        );
         if let Some(look) = &self.look {
             crate::look::apply_look(&mut img, look, self.opts.seed);
         }
@@ -261,7 +314,7 @@ mod tests {
         assert!(CpuPreview::new(&scene, &frame, u32::MAX, u32::MAX, 12, 42, false).is_err());
         for samples in [1, 3, 4, 8] {
             assert_eq!(p.advance(samples - p.samples()).unwrap(), samples);
-            assert!(p.resolved.is_none());
+            assert!(p.resolved.iter().all(Option::is_none));
             for (view, exposure) in [(ViewTransform::AgX, 0.), (ViewTransform::Standard, -0.75)] {
                 let opts = PathTraceOptions {
                     width: w,
@@ -287,6 +340,54 @@ mod tests {
     }
 
     #[test]
+    fn fixed_guides_match_fresh_odd_and_even_resolves_including_a_raw_start() {
+        let mut scene = neoblender_dsl::SceneSession::new();
+        scene.eval_script(
+            "floor = plane(8,8) | mat(\"matte_white\")\nball = sphere(0.7) | ground() | mat(\"clear_glass\", roughness=0.01)\ncam(\"cam\", pos=(0,-3,1), target=(0,0,0.7), lens=45)",
+            true,
+        ).unwrap();
+        let scene = scene.scene;
+        let frame = neoblender_kernel::evaluate_frame(&scene, 1.);
+        let make = || CpuPreview::new(&scene, &frame, 41, 25, 6, 234, true).unwrap();
+        let mut preview = make();
+        preview.set_filter(PreviewFilter::Off).unwrap();
+        preview.advance(1).unwrap();
+        preview.image(ViewTransform::AgxThree, 0.).unwrap();
+        assert!(preview.fixed.is_empty());
+        for spp in [3, 4, 7, 11] {
+            preview.advance(spp - preview.samples()).unwrap();
+            let mut fresh = make();
+            fresh.advance(spp).unwrap();
+            assert_eq!(preview.color, fresh.color);
+            let inv = 1. / spp as f32;
+            let mut b = DenoiseBuffers {
+                width: 41,
+                height: 25,
+                color: fresh.color.iter().map(|&v| scale(v, inv)).collect(),
+                albedo: fresh.guides.albedo.clone(),
+                normal: fresh.guides.normal.clone(),
+                depth: vec![],
+            };
+            for idx in 0..b.color.len() {
+                let (x, y) = fresh.cam.frame_xy(idx);
+                if let Some((a, n)) = cpu_ideal_guide(&fresh.ctx, &fresh.cam, x, y, &fresh.ideal, spp as f32) {
+                    b.albedo[idx] = a;
+                    b.normal[idx] = n;
+                }
+                b.albedo[idx] = scale(b.albedo[idx], inv);
+                b.normal[idx] = scale(b.normal[idx], inv);
+            }
+            preview.set_filter(PreviewFilter::Guided).unwrap();
+            assert_eq!(preview.resolve(), denoise_guided(&b, spp));
+            if !preview.ideal.is_empty() {
+                assert!(preview.fixed.contains(&true) && preview.fixed.contains(&false));
+            }
+            preview.set_filter(PreviewFilter::Atrous).unwrap();
+            assert_eq!(preview.resolve(), denoise_atrous(&b, 4));
+        }
+    }
+
+    #[test]
     fn denoised_display_never_feeds_back_into_the_next_pass() {
         let mut session = neoblender_dsl::SceneSession::new();
         session
@@ -304,17 +405,19 @@ mod tests {
         a.advance(2).unwrap();
         let old = a.image(ViewTransform::Standard, 0.5).unwrap();
         a.set_filter(PreviewFilter::Guided).unwrap();
-        assert!(a.resolved.is_none());
+        assert!(a.resolved[a.filter as usize].is_none());
         let clean = a.image(ViewTransform::Standard, 0.5).unwrap();
         assert_ne!(clean.rgba, old.rgba);
         a.set_filter(PreviewFilter::Guided).unwrap();
-        assert!(a.resolved.is_some());
+        assert!(a.resolved[a.filter as usize].is_some());
         a.set_filter(PreviewFilter::Off).unwrap();
         assert_ne!(a.image(ViewTransform::Standard, 0.5).unwrap().rgba, clean.rgba);
         a.set_filter(PreviewFilter::Atrous).unwrap();
+        assert!(a.resolved.iter().all(Option::is_some));
         assert_eq!(a.image(ViewTransform::Standard, 0.5).unwrap().rgba, old.rgba);
         a.set_filter(PreviewFilter::Guided).unwrap();
         a.advance(5).unwrap();
+        assert!(a.resolved.iter().all(Option::is_none));
         b.advance(7).unwrap();
         b.set_filter(PreviewFilter::Guided).unwrap();
         let img = |p: &mut CpuPreview| p.image(ViewTransform::AgX, 0.).unwrap().rgba;

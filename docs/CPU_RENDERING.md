@@ -122,9 +122,17 @@ the next advance. Linear color and optional guide sums survive every
 display change. With `denoise=true` and both dimensions at least four,
 the initial filter is A-Trous. Call `set_filter(PreviewFilter::Guided)`,
 `set_filter(PreviewFilter::Off)` or `set_filter(PreviewFilter::Atrous)`
-to change it. Rebuilding the filtered image requires no new samples.
-Previews created without guides support only `Off`. The uniform passes skip adaptive stopping and liquid pilot passes. A standalone
-still with OIDN or adaptive sampling may look different.
+to change it. Changing filters requires no new samples. A film caches all three HDR
+results until the next advance if the two extra images fit in 32 MiB.
+Larger previews retain only the current display result. On the first
+filtered display of a scene with sharp glass or mirrors, the renderer
+marks pixels with fixed specular guides, using one byte per pixel. These
+guides replace the sampled sums in their existing slots and survive later
+passes. The camera and materials in this preview are immutable.
+
+Previews created without guides support only `Off`. The uniform passes
+skip adaptive stopping and liquid pilot passes. A standalone still with
+OIDN or adaptive sampling may look different.
 
 The [npm package](../npm/README.md#progressive-previews) exposes the same
 workflow through `Scene.createPreview`. For external meshes, each
