@@ -4,7 +4,7 @@ use std::collections::HashMap;
 mod still;
 pub(crate) use still::CpuBvh;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct PackedTri {
     pub v0: [f32; 3],
@@ -868,25 +868,31 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
 
 /// Transform authored normals only once per vertex. Zero is a sentinel
 /// for using the individual face normal, including invalid input normals.
-fn source_vertex_normals(mesh: &neoblender_ir::TriMesh, world: &Mat4, skinned: bool) -> Option<Vec<[f32; 3]>> {
+fn source_vertex_normals(
+    mesh: &neoblender_ir::TriMesh,
+    world: &Mat4,
+    skinned: bool,
+    parallel: bool,
+) -> Option<Vec<[f32; 3]>> {
     if !mesh.source_normals || skinned || mesh.normals.len() != mesh.positions.len() {
         return None;
     }
     let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(*world);
-    let world: Vec<[f32; 3]> = mesh
-        .normals
-        .iter()
-        .map(|&n| {
-            let w = normal_mat.transform_vector(Vec3::from_array(n));
-            let l = w.length();
-            if l.is_finite() && l > 1e-12 {
-                [(w.x / l) as f32, (w.y / l) as f32, (w.z / l) as f32]
-            } else {
-                [0.0; 3]
-            }
-        })
-        .collect();
-    Some(world)
+    let transform = |&n: &[f64; 3]| {
+        let w = normal_mat.transform_vector(Vec3::from_array(n));
+        let l = w.length();
+        if l.is_finite() && l > 1e-12 {
+            [(w.x / l) as f32, (w.y / l) as f32, (w.z / l) as f32]
+        } else {
+            [0.0; 3]
+        }
+    };
+    Some(if parallel {
+        use rayon::prelude::*;
+        mesh.normals.par_iter().with_min_len(2048).map(transform).collect()
+    } else {
+        mesh.normals.iter().map(transform).collect()
+    })
 }
 
 /// Summary of work performed during an incremental per-frame scene update.
@@ -1135,8 +1141,12 @@ fn append_mesh(
 
     let n_verts = mesh.positions.len();
     let has_uvs = mesh.uvs.len() == n_verts;
-    let mut world_pos = Vec::with_capacity(n_verts);
-    for i in 0..n_verts {
+    // Authored normals are already in vertex order. Their cheap serial
+    // conversion wins until there is a large amount of data to transform.
+    let authored = mesh.source_normals && skin_deltas.is_none() && mesh.normals.len() == n_verts;
+    let threshold = if authored { 131072 } else { 16384 };
+    let parallel = !cfg!(target_arch = "wasm32") && mesh.indices.len() >= threshold && rayon::current_num_threads() > 1;
+    let transform = |i: usize| {
         let mut wp = world.transform_point(Vec3::from_array(mesh.positions[i]));
         if let Some(ref deltas) = skin_deltas {
             let joints = mesh.skin_joints[i];
@@ -1156,23 +1166,25 @@ fn append_mesh(
                 wp = sp / w_sum;
             }
         }
-        world_pos.push([wp.x as f32, wp.y as f32, wp.z as f32]);
-    }
+        [wp.x as f32, wp.y as f32, wp.z as f32]
+    };
+    let world_pos: Vec<_> = if parallel {
+        use rayon::prelude::*;
+        (0..n_verts).into_par_iter().with_min_len(2048).map(transform).collect()
+    } else {
+        (0..n_verts).map(transform).collect()
+    };
 
-    let source = source_vertex_normals(mesh, &world, skin_deltas.is_some());
+    let source = source_vertex_normals(mesh, &world, skin_deltas.is_some(), parallel);
     let all_flat = mesh.smooth_angle_deg <= 0.;
     let smooth = !all_flat && source.is_none();
     let first = out.len();
     let mut tri_vs = Vec::with_capacity(if smooth { mesh.indices.len() } else { 0 });
-    for &[ia, ib_raw, ic_raw] in &mesh.indices {
-        let (ib, ic) = if flip_winding {
-            (ic_raw, ib_raw)
-        } else {
-            (ib_raw, ic_raw)
-        };
+    let winding = |[a, b, c]: [u32; 3]| if flip_winding { [a, c, b] } else { [a, b, c] };
+    let pack = |[ia, ib, ic]: [u32; 3]| {
         let (a, b, c) = (ia as usize, ib as usize, ic as usize);
         if a >= n_verts || b >= n_verts || c >= n_verts {
-            continue;
+            return None;
         }
         let (p0, p1, p2) = (world_pos[a], world_pos[b], world_pos[c]);
         let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
@@ -1182,16 +1194,13 @@ fn append_mesh(
         let cz = e1[0] * e2[1] - e1[1] * e2[0];
         let clen = (cx * cx + cy * cy + cz * cz).sqrt();
         if clen < 1e-12 {
-            continue;
+            return None;
         }
         let geo_n = [cx / clen, cy / clen, cz / clen];
         if geo_n == [0.; 3] {
-            continue;
+            return None;
         }
         let ids = [a, b, c];
-        if smooth {
-            tri_vs.push([ia, ib, ic]);
-        }
         let corner = |v: usize| match &source {
             Some(n) if n[v] != [0.; 3] => n[v],
             _ => geo_n,
@@ -1203,7 +1212,7 @@ fn append_mesh(
                 [0.; 2]
             }
         };
-        out.push(PackedTri {
+        Some(PackedTri {
             v0: p0,
             e1,
             e2,
@@ -1217,7 +1226,50 @@ fn append_mesh(
             extra_uv: ids.map(|i| mesh.extra_uvs.get(i).map_or([0.; 2], |u| u.map(|x| x as f32))),
             mat_idx,
             obj_idx,
-        });
+        })
+    };
+    if parallel {
+        use rayon::prelude::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // Keep an indexed iterator so Rayon can write directly to the
+        // reserved tail in input order. A valid face always has a nonzero
+        // geometric normal. Compact rejected slots only when necessary.
+        let rejected = AtomicBool::new(false);
+        out.par_extend(mesh.indices.par_iter().with_min_len(1024).map(|&indices| {
+            pack(winding(indices)).unwrap_or_else(|| {
+                rejected.store(true, Ordering::Relaxed);
+                PackedTri::default()
+            })
+        }));
+        if rejected.into_inner() {
+            let mut end = first;
+            for (i, &indices) in mesh.indices.iter().enumerate() {
+                let j = first + i;
+                if out[j].geo_n == [0.; 3] {
+                    continue;
+                }
+                if end != j {
+                    out[end] = out[j];
+                }
+                if smooth {
+                    tri_vs.push(winding(indices));
+                }
+                end += 1;
+            }
+            out.truncate(end);
+        } else if smooth {
+            tri_vs.extend(mesh.indices.iter().copied().map(winding));
+        }
+    } else {
+        for &indices in &mesh.indices {
+            let ids = winding(indices);
+            if let Some(tri) = pack(ids) {
+                if smooth {
+                    tri_vs.push(ids);
+                }
+                out.push(tri);
+            }
+        }
     }
     if smooth && first != out.len() {
         smooth_corners(&world_pos, &tri_vs, &mut out[first..], mesh.smooth_angle_deg);
@@ -1276,18 +1328,32 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
             .clamp(-1.0, 1.0)
             .acos()
     };
-    let mut parent: Vec<usize> = Vec::new();
-    // Every edge (v, x) is identified by x while processing v. Count
-    // incidences and XOR the two face slots to find the other face in
-    // constant time, even at the pole of a highly tessellated mesh.
-    let mut edges = vec![(0u32, 0u32); world_pos.len()];
-    let mut acc = Vec::new();
-    for (v, pair) in offsets.windows(2).enumerate() {
-        let ts = &faces[pair[0]..pair[1]];
+    // Per-worker union-find and edge slots. Within a fan, incident
+    // corners always accumulate in the original order.
+    struct Scratch {
+        parent: Vec<usize>,
+        edges: Vec<(u32, u32)>,
+        base: usize,
+        acc: Vec<[f32; 3]>,
+    }
+    let scratch = |base: usize, end: usize| Scratch {
+        parent: Vec::new(),
+        edges: vec![(0, 0); end.saturating_sub(base)],
+        base,
+        acc: Vec::new(),
+    };
+    let fan = |v: usize, ts: &[u32], tris: &[PackedTri], work: &mut Scratch, normals: &mut Vec<[f32; 3]>| {
+        let Scratch {
+            parent,
+            edges,
+            base,
+            acc,
+        } = work;
+        let base = *base;
         let k = ts.len();
-        if k == 0 {
-            continue;
-        }
+        // Every edge (v, x) is identified by x while processing v. Count
+        // incidences and XOR the two face slots to find the other face in
+        // constant time, even at the pole of a highly tessellated mesh.
         parent.clear();
         parent.extend(0..k);
         fn find(p: &mut [usize], mut i: usize) -> usize {
@@ -1310,15 +1376,15 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
             };
             for (i, &t) in ts.iter().enumerate() {
                 for x in others(t) {
-                    edges[x].0 += 1;
-                    edges[x].1 ^= i as u32;
+                    edges[x - base].0 += 1;
+                    edges[x - base].1 ^= i as u32;
                 }
             }
             for (i, &t) in ts.iter().enumerate() {
                 for x in others(t) {
                     // Clear the slot on the first visit. A boundary or
                     // non-manifold edge never joins two smooth fans.
-                    let (sharing, slots) = std::mem::take(&mut edges[x]);
+                    let (sharing, slots) = std::mem::take(&mut edges[x - base]);
                     if sharing != 2 {
                         continue;
                     }
@@ -1326,8 +1392,8 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
                     let g1 = tris[ts[i] as usize].geo_n;
                     let g2 = tris[ts[j_other] as usize].geo_n;
                     if all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp {
-                        let ri = find(&mut parent, i);
-                        let rj = find(&mut parent, j_other);
+                        let ri = find(parent, i);
+                        let rj = find(parent, j_other);
                         if ri != rj {
                             parent[ri] = rj;
                         }
@@ -1341,14 +1407,14 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
             let t = ts[i] as usize;
             let w = corner_angle(t, v);
             let g = tris[t].geo_n;
-            let r = find(&mut parent, i);
+            let r = find(parent, i);
             acc[r][0] += g[0] * w;
             acc[r][1] += g[1] * w;
             acc[r][2] += g[2] * w;
         }
         for i in 0..k {
             let t = ts[i] as usize;
-            let r = find(&mut parent, i);
+            let r = find(parent, i);
             let s = acc[r];
             let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
             let nrm = if l > 1e-12 {
@@ -1356,6 +1422,12 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
             } else {
                 tris[t].geo_n
             };
+            normals.push(nrm);
+        }
+    };
+    let apply = |tris: &mut [PackedTri], v: usize, ts: &[u32], normals: &[[f32; 3]]| {
+        for (&ti, &nrm) in ts.iter().zip(normals) {
+            let t = ti as usize;
             let [a, b, _] = tri_vs[t].map(|i| i as usize);
             if v == a {
                 tris[t].n0 = nrm;
@@ -1364,6 +1436,64 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
             } else {
                 tris[t].n2 = nrm;
             }
+        }
+    };
+    // Distinct vertices can share a triangle, so workers write to disjoint
+    // corner arrays and scatter once. Bound the combined edge scratch.
+    let n = world_pos.len();
+    let chunks = if !cfg!(target_arch = "wasm32") && tris.len() >= 16384 && rayon::current_num_threads() > 1 {
+        n.div_ceil(2048)
+            .min(rayon::current_num_threads() * 2)
+            .min((16 << 20) / (n.max(1) * size_of::<(u32, u32)>()))
+    } else {
+        1
+    };
+    if chunks < 2 {
+        let mut work = scratch(0, n);
+        let mut normals = Vec::new();
+        for (v, pair) in offsets.windows(2).enumerate() {
+            let ts = &faces[pair[0]..pair[1]];
+            if ts.is_empty() {
+                continue;
+            }
+            normals.clear();
+            fan(v, ts, tris, &mut work, &mut normals);
+            apply(tris, v, ts, &normals);
+        }
+        return;
+    }
+    use rayon::prelude::*;
+    let step = n.div_ceil(chunks);
+    let parts: Vec<_> = (0..n)
+        .into_par_iter()
+        .step_by(step)
+        .map(|start| {
+            let end = (start + step).min(n);
+            // Local meshes usually touch only a small range of neighbors.
+            // Size the dense slots for that span, even in high-valence fans.
+            let mut low = n;
+            let mut high = 0usize;
+            for &t in &faces[offsets[start]..offsets[end]] {
+                for i in tri_vs[t as usize] {
+                    low = low.min(i as usize);
+                    high = high.max(i as usize + 1);
+                }
+            }
+            let mut work = scratch(low, high);
+            let mut normals = Vec::with_capacity(offsets[end] - offsets[start]);
+            for v in start..end {
+                let ts = &faces[offsets[v]..offsets[v + 1]];
+                if !ts.is_empty() {
+                    fan(v, ts, tris, &mut work, &mut normals);
+                }
+            }
+            (start, end, normals)
+        })
+        .collect();
+    for (start, end, normals) in parts {
+        for v in start..end {
+            let ts = &faces[offsets[v]..offsets[v + 1]];
+            apply(tris, v, ts, &normals[offsets[v] - offsets[start]..]);
         }
     }
 }
@@ -1829,6 +1959,40 @@ mod source_normal_tests {
             assert_eq!((a.mat_idx, a.obj_idx), (b.mat_idx, b.obj_idx));
         }
         assert!(inc.update_frame(&scene, &frame).dirty_ranges.is_empty());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn parallel_extraction_preserves_corner_order_and_rejected_slots() {
+        let serial = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        let workers = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let mut mesh = neoblender_kernel::make_sphere(1., 145, 76);
+        mesh.positions.extend(vec![[0.; 3]; 4200]); // includes a whole chunk of unused vertices
+        let n = mesh.positions.len();
+        mesh.uvs = (0..n).map(|i| [i as f64 / 137., 0.625]).collect();
+        mesh.extra_uvs = (0..n).map(|i| [0.875, i as f64 / 49.]).collect();
+        let valid = mesh.indices.len();
+        mesh.indices.insert(0, [0; 3]);
+        mesh.indices.insert(4097, [0, u32::MAX, 1]);
+        mesh.indices.push([1; 3]);
+        let mut scene = scene_with(mesh, 31.);
+        scene.objects.get_mut("o").unwrap().transform.scale = [-1., 1.25, 0.75];
+        // Later objects must leave exactly the same primitive prefix in place.
+        let mut other = scene.objects["o"].clone();
+        other.id = "second".into();
+        other.transform.translation[2] = 3.;
+        scene.objects.insert(other.id.clone(), other);
+        for angle in [0., 16., 180.] {
+            scene.meshes.get_mut("m").unwrap().smooth_angle_deg = angle;
+            let flatten = || flatten_still(&scene, &EvaluatedFrame::default(), false).0;
+            let a = serial.install(flatten);
+            let b = workers.install(flatten);
+            assert_eq!(a.len(), valid * 2);
+            assert_eq!(a.len(), b.len());
+            for (i, (left, right)) in a.iter().zip(&b).enumerate() {
+                assert_eq!(left, right, "primitive {i}");
+            }
+        }
     }
 
     #[test]

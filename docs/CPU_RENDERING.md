@@ -31,7 +31,11 @@ within the requested rectangle. Liquid pilot passes and the optional
   authored normals once per vertex. For smooth meshes it groups adjacent
   faces in input order, then counts shared edges in each fan. Boundaries,
   non-manifold edges and sharp creases split the fan. Skinning and negative
-  scales still use the evaluated transform.
+  scales still use the evaluated transform. Large native meshes distribute
+  vertex and face conversion across workers. Invalid faces are compacted
+  in source order. Workers solve independent vertex fans and scatter their
+  results back to the original corners. The edge storage of each worker
+  covers just its range of neighbors.
 - The default native builder partitions large meshes in parallel. Left and
   right children share one preallocated node array. After they finish, their
   descendants are packed in the original depth-first order. At 16,384
@@ -48,8 +52,8 @@ within the requested rectangle. Liquid pilot passes and the optional
   actual number of nodes. The binary layout and wide tree share a single
   array of triangle vertices and edges, stored in traversal order. Cache
   validation uses the stored permutation to compare fresh input against
-  that array. Contact tables take priority
-  when only one of the two fits. Their key also checks each face's geometric
+  that array. Contact tables take priority when only one of the two fits.
+  Their key also checks each face's geometric
   normal, object index and solid dielectric classification. Color or lighting
   edits can reuse the tables. Switching a solid to a thin sheet refreshes
   contact data. Meshes below 256 triangles, oversized meshes and WebAssembly
