@@ -7,6 +7,7 @@ use std::f32::consts::PI;
 
 mod blend;
 mod materials;
+mod occlusion;
 mod raster;
 mod shading;
 #[cfg(test)]
@@ -1124,8 +1125,10 @@ fn render_single_view(
     let ssao_radius = ao_radius(w, h);
     let ao = &resources.ao;
     debug_assert!(ao.offsets.is_empty() || ao.offsets.len() == total);
+    let projection = occlusion::Projection::new(cam, w, h);
     let ssao_range = (diag as f32 * 0.14).max(0.05);
     let ssao_bias = (diag as f32 * 0.004).max(0.002);
+    let bias_scale = 0.5 / ssao_bias;
     let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
 
     let mut img = ImageBuffer {
@@ -1153,22 +1156,20 @@ fn render_single_view(
                         Some(s) => s.map(i32::from),
                         None => ao_pattern(x, y, ssao_radius),
                     };
+                    let plane = projection.plane(n0, xi, yi);
                     let taps = ao_deltas(seed);
                     let mut occ = 0.0f32;
                     for (dx, dy) in taps {
-                        let sidx = if x >= 14 && y >= 14 && x + 14 < wu && y + 14 < hu {
-                            (yi + dy) as usize * wu + (xi + dx) as usize
-                        } else {
-                            let sx = (xi + dx).clamp(0, wu as i32 - 1) as usize;
-                            let sy = (yi + dy).clamp(0, hu as i32 - 1) as usize;
-                            sy * wu + sx
-                        };
-                        if obj_id_buf[sidx] != u32::MAX {
-                            let dz = z0 - lin_depth[sidx];
-                            if dz > ssao_bias && dz < ssao_range {
-                                let range_w = 1.0 - (dz / ssao_range);
-                                occ += range_w * range_w;
-                            }
+                        let sx = (xi + dx).clamp(0, wu as i32 - 1);
+                        let sy = (yi + dy).clamp(0, hu as i32 - 1);
+                        let sample = sy as usize * wu + sx as usize;
+                        let z = lin_depth[sample];
+                        let dz = z0 - z;
+                        if dz > ssao_bias && dz < ssao_range && obj_id_buf[sample] != u32::MAX {
+                            let height = plane.height(sx - xi, sy - yi, z, dz);
+                            let weight = ((height - ssao_bias) * bias_scale).clamp(0., 1.);
+                            let range_w = 1. - dz / ssao_range;
+                            occ += weight * range_w * range_w;
                         }
                     }
                     let ao = (1.0 - (occ / 8.0) * 0.72).clamp(0.42, 1.0);
@@ -1179,9 +1180,9 @@ fn render_single_view(
 
                 // Depth, normal, and object-ID discontinuity silhouette edge darkening
                 if x > 0 && y > 0 && x + 1 < wu && y + 1 < hu && !emissive_mask[idx] {
-                    let neighbors = [idx - 1, idx + 1, idx - wu, idx + wu];
+                    let neighbors = [(idx - 1, -1, 0), (idx + 1, 1, 0), (idx - wu, 0, -1), (idx + wu, 0, 1)];
                     let mut max_edge = 0.0f32;
-                    for &nidx in &neighbors {
+                    for &(nidx, dx, dy) in &neighbors {
                         let nobj = obj_id_buf[nidx];
                         if nobj == u32::MAX {
                             max_edge = max_edge.max(0.32);
@@ -1189,8 +1190,17 @@ fn render_single_view(
                             if nobj != obj {
                                 max_edge = max_edge.max(0.24);
                             }
-                            let dz = (z0 - lin_depth[nidx]).abs();
-                            if dz > edge_depth_thresh {
+                            let dz = z0 - lin_depth[nidx];
+                            // Grazing planes can span a large depth interval
+                            // in a single pixel. Darken actual breaks only.
+                            if dz.abs() > edge_depth_thresh
+                                && (nobj != obj
+                                    || projection
+                                        .plane(n0, x as i32, yi)
+                                        .height(dx, dy, lin_depth[nidx], dz)
+                                        .abs()
+                                        > edge_depth_thresh)
+                            {
                                 max_edge = max_edge.max(0.28);
                             }
                             let nn = world_nrm[nidx];

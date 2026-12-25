@@ -285,6 +285,13 @@ shadow still uses object bounds. Transmissive glass keeps its Studio
 reflection approximation. Use a path trace to judge refraction, shadows
 through cutouts and deeper stacks of transparent surfaces.
 
+Screen-space ambient occlusion measures how far neighbouring samples rise
+above the tangent plane at the shaded pixel. A sloping surface no longer
+shadows itself merely because its near edge is closer to the camera. A
+large depth step within an object also needs a break from that plane to
+draw a depth outline. Object boundaries and sharp creases still get lines.
+Only surfaces visible in the current view can contribute to this effect.
+
 Studio projects independent groups of triangles in parallel. Rasterization
 preserves primitive order and the 32 × 32 tile origins for depth ties and
 edge coverage. Each worker can write its row bands directly. Projected
