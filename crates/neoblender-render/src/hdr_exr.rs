@@ -7,6 +7,45 @@ use std::{
     io::{self, ErrorKind, Write},
 };
 
+mod read;
+
+const MAX_HEADER: usize = 1024 * 1024;
+
+/// Optional for reading captures from before settings were embedded.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Settings {
+    version: u8,
+    samples: u32,
+    seed: u64,
+    max_bounces: u32,
+    denoise: bool,
+    denoise_scale: Option<f32>,
+    transmissive: bool,
+    look: Option<neoblender_ir::LookSettings>,
+    bloom: Option<neoblender_ir::BloomSettings>,
+    view: String,
+    exposure: f32,
+}
+
+impl From<&HdrFrame> for Settings {
+    fn from(frame: &HdrFrame) -> Self {
+        let opts = &frame.opts;
+        Self {
+            version: 1,
+            samples: opts.samples.max(1),
+            seed: opts.seed,
+            max_bounces: opts.max_bounces,
+            denoise: opts.denoise,
+            denoise_scale: opts.denoise_scale,
+            transmissive: frame.transmissive,
+            look: frame.look,
+            bloom: frame.bloom.clone(),
+            view: opts.view.name().into(),
+            exposure: opts.exposure,
+        }
+    }
+}
+
 enum Channel<'a> {
     Rgb(&'a [[f32; 3]], usize),
     Scalar(&'a [f32]),
@@ -101,7 +140,16 @@ impl HdrFrame {
             "string",
             &serde_json::to_vec(&groups)?,
         )?;
+        attr(
+            &mut header,
+            "neoblenderCapture",
+            "string",
+            &serde_json::to_vec(&Settings::from(self))?,
+        )?;
         header.push(0);
+        if header.len() > MAX_HEADER {
+            return Err(invalid("EXR header exceeds 1 MiB"));
+        }
         let first = header.len() as u64 + u64::from(h) * 8;
         output.write_all(&header)?;
         for y in 0..h {
@@ -134,6 +182,96 @@ impl HdrFrame {
 mod tests {
     use super::*;
 
+    fn fixture() -> HdrFrame {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(include_str!("../../../bench/core/dial.nb"), true)
+            .unwrap();
+        let scene = &mut session.scene;
+        scene.environment.look = neoblender_ir::LookSettings::preset("cinema");
+        scene.environment.bloom = Some(neoblender_ir::BloomSettings {
+            threshold: 0.2,
+            strength: 0.7,
+            radius: 0.9,
+        });
+        let opts = crate::PathTraceOptions {
+            width: 21,
+            height: 13,
+            samples: 3,
+            denoise: false,
+            seed: u64::MAX - 1,
+            max_bounces: 7,
+            device: crate::RenderDevice::Cpu,
+            view: crate::ViewTransform::AgXPunchy,
+            exposure: -0.65,
+            ..Default::default()
+        };
+        let ev = neoblender_kernel::evaluate_frame(scene, 0.);
+        crate::render_hdr_grouped(scene, &ev, &opts, &BTreeMap::from([("key".into(), "主灯".into())])).unwrap()
+    }
+
+    #[test]
+    fn reopened_lightmix_preserves_every_plane_and_the_display_chain() {
+        let frame = fixture();
+        let mut bytes = Vec::new();
+        frame.write_exr(&mut bytes).unwrap();
+        let other = HdrFrame::read_exr(io::Cursor::new(&bytes)).unwrap();
+        let mut roundtrip = Vec::new();
+        other.write_exr(&mut roundtrip).unwrap();
+        assert_eq!(bytes, roundtrip);
+        assert_eq!(frame.raw, other.raw);
+        assert_eq!(frame.beauty, other.beauty);
+        assert_eq!(frame.albedo, other.albedo);
+        assert_eq!(frame.normal, other.normal);
+        assert_eq!(frame.depth, other.depth);
+        assert_eq!(frame.groups, other.groups);
+        assert_eq!(other.options().seed, u64::MAX - 1);
+        assert_eq!(other.options().view, crate::ViewTransform::AgXPunchy);
+        let mut a = crate::LightMixer::new(frame);
+        let mut b = crate::LightMixer::new(other);
+        for gains in [BTreeMap::new(), BTreeMap::from([("主灯".into(), [0.1, 0.4, 1.4])])] {
+            let v = a.frame().options().view;
+            let e = a.frame().options().exposure;
+            assert_eq!(a.image(&gains, v, e).unwrap().rgba, b.image(&gains, v, e).unwrap().rgba);
+        }
+        // Earlier files had the group map and no recognized settings attribute.
+        let pos = bytes.windows(17).position(|v| v == b"neoblenderCapture").unwrap();
+        bytes[pos] = b'x';
+        let legacy = HdrFrame::read_exr(io::Cursor::new(&bytes)).unwrap();
+        assert_eq!(legacy.groups, a.frame().groups);
+        assert_eq!(legacy.opts.width, 21);
+        assert!(legacy.bloom.is_none() && legacy.look.is_none());
+    }
+
+    #[test]
+    fn reject_invalid_exr_headers_offsets_rows_and_values() {
+        let frame = fixture();
+        let mut bytes = Vec::new();
+        frame.write_exr(&mut bytes).unwrap();
+        let bad = |b: &[u8]| assert!(HdrFrame::read_exr(io::Cursor::new(b)).is_err());
+        for len in [0, 1, 7, 8, 64, 160, bytes.len() / 2, bytes.len() - 1] {
+            bad(&bytes[..len]);
+        }
+        assert!(HdrFrame::read_exr_with_limit(io::Cursor::new(&bytes), (bytes.len() - 1) as u64).is_err());
+        let row_size = frame.width as usize * (13 + frame.groups.len() * 3) * 4;
+        let first = bytes.len() - frame.height as usize * (row_size + 8);
+        let corrupt = |needle: &[u8], skip: usize, replacement: &[u8]| {
+            let mut b = bytes.clone();
+            let pos = b.windows(needle.len()).position(|v| v == needle).unwrap() + skip;
+            b[pos..pos + replacement.len()].copy_from_slice(replacement);
+            bad(&b);
+        };
+        corrupt(b"Group00.R", 8, b"G");
+        corrupt(b"channels\0chlist\0", 16, &u32::MAX.to_le_bytes());
+        corrupt(b"compression\0compression\0", 24 + 4, &[3]);
+        corrupt(b"\"version\":1", 10, b"2");
+        for pos in [0, 4, first - 8, first, first + 4, first + 8, bytes.len() - 4] {
+            let mut b = bytes.clone();
+            b[pos..pos + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+            bad(&b);
+        }
+    }
+
     #[test]
     fn exr_lossless_signed_hdr_and_invalid_layout() {
         let mut frame = HdrFrame {
@@ -148,6 +286,8 @@ mod tests {
             stats: Default::default(),
             opts: Default::default(),
             transmissive: false,
+            look: None,
+            bloom: None,
         };
         let mut bytes = Vec::new();
         frame.write_exr(&mut bytes).unwrap();

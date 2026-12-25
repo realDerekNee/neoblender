@@ -91,11 +91,32 @@ impl LightMixer {
         &self.frame
     }
 
+    /// Display the balance with the original lens and bloom effects, even
+    /// when the source scene is unavailable.
+    pub fn image(
+        &mut self,
+        gains: &BTreeMap<String, [f32; 3]>,
+        view: crate::ViewTransform,
+        exposure: f32,
+    ) -> Result<ImageBuffer, String> {
+        self.resolve(None, gains, view, exposure)
+    }
+
     /// Resolve the requested balance. Each call gives absolute multipliers
     /// relative to the captured lighting. Omitted groups have unit gain.
     pub fn display(
         &mut self,
         scene: &Scene,
+        gains: &BTreeMap<String, [f32; 3]>,
+        view: crate::ViewTransform,
+        exposure: f32,
+    ) -> Result<ImageBuffer, String> {
+        self.resolve(Some(scene), gains, view, exposure)
+    }
+
+    fn resolve(
+        &mut self,
+        scene: Option<&Scene>,
         gains: &BTreeMap<String, [f32; 3]>,
         view: crate::ViewTransform,
         exposure: f32,
@@ -107,14 +128,14 @@ impl LightMixer {
             if let Some(key) = gains.keys().find(|k| !self.frame.groups.contains_key(k.as_str())) {
                 return Err(format!("unknown light group {key:?}"));
             }
-            return self.frame.display(&self.frame.beauty, scene, view, exposure);
+            return self.frame.resolve(&self.frame.beauty, scene, view, exposure);
         }
         if self.last.as_ref().is_none_or(|(previous, _)| previous != gains) {
             let (color, _) = self.frame.relight(gains)?;
             self.last = Some((gains.clone(), color));
         }
         let (_, hdr) = self.last.as_ref().expect("balance just resolved");
-        self.frame.display(hdr, scene, view, exposure)
+        self.frame.resolve(hdr, scene, view, exposure)
     }
 }
 
@@ -133,6 +154,8 @@ pub struct HdrFrame {
     pub stats: PathTraceStats,
     pub(crate) opts: PathTraceOptions,
     pub(crate) transmissive: bool,
+    pub(crate) look: Option<neoblender_ir::LookSettings>,
+    pub(crate) bloom: Option<neoblender_ir::BloomSettings>,
 }
 
 /// Capture up to eight active analytic light IDs plus world and emissive.
@@ -156,6 +179,11 @@ pub fn render_hdr_grouped(
 }
 
 impl HdrFrame {
+    /// Capture parameters, including the initial display grade.
+    pub fn options(&self) -> &PathTraceOptions {
+        &self.opts
+    }
+
     /// Change linear RGB gains, then denoise the composite once. Interactive
     /// Metal edits use the resident fast network through 64 spp by default.
     /// Omitted groups retain unit gain. This is a preview of a light edit: clamping,
@@ -252,14 +280,28 @@ impl HdrFrame {
         view: crate::ViewTransform,
         exposure: f32,
     ) -> Result<ImageBuffer, String> {
+        self.resolve(hdr, Some(scene), view, exposure)
+    }
+
+    fn resolve(
+        &self,
+        hdr: &[[f32; 3]],
+        scene: Option<&Scene>,
+        view: crate::ViewTransform,
+        exposure: f32,
+    ) -> Result<ImageBuffer, String> {
         if hdr.len() != self.width as usize * self.height as usize || !exposure.is_finite() {
             return Err("invalid display input".into());
         }
         let mut opts = self.opts.clone();
         opts.exposure = exposure;
         opts.view = view;
-        let mut img = crate::pathtracer::display_hdr(&opts, hdr, scene.environment.bloom.as_ref());
-        if let Some(look) = &scene.environment.look {
+        let (look, bloom) = match scene {
+            Some(s) => (&s.environment.look, &s.environment.bloom),
+            None => (&self.look, &self.bloom),
+        };
+        let mut img = crate::pathtracer::display_hdr(&opts, hdr, bloom.as_ref());
+        if let Some(look) = look {
             crate::look::apply_look_in_frame(&mut img, look, opts.seed, [0, 0, self.width, self.height]);
         }
         Ok(img)
