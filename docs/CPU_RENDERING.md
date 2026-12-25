@@ -19,6 +19,12 @@ to request a color-only image. Explicit guide consumers such as
 `NB_DUMP_AOV` still receive albedo and normals. The optional adaptive
 sampler uses the actual number of samples accepted at each pixel.
 
+For short, wide windows the CPU distributes spans of pixels across the
+worker pool. Film coordinates determine camera rays and sample sequences,
+including the last partial span. Adaptive convergence still uses neighbors
+within the requested rectangle. Liquid pilot passes and the optional
+`NB_GLASS_SPLIT` diagnostic retain their row-based history.
+
 ## What is reused
 
 - The mesh extractor writes directly into triangle storage. It transforms

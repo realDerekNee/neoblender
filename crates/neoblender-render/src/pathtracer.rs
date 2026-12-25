@@ -5639,7 +5639,7 @@ struct CpuGuidePlanes {
     normal: Vec<[f32; 3]>,
 }
 
-type CpuGuideRow<'a> = (&'a mut [[f32; 3]], &'a mut [[f32; 3]]);
+type CpuGuideChunk<'a> = (&'a mut [[f32; 3]], &'a mut [[f32; 3]]);
 
 impl CpuGuidePlanes {
     fn new(pixels: usize, mode: CpuGuideMode) -> Self {
@@ -5651,16 +5651,16 @@ impl CpuGuidePlanes {
     }
 
     // Zipping against a zero-length plane would also drop all radiance
-    // rows. Emit one empty option per scanline for a color-only render.
-    fn rows(&mut self, width: usize, height: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideRow<'_>>> {
+    // chunks. Emit one empty option per work item for a color-only render.
+    fn chunks(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideChunk<'_>>> {
         use rayon::iter::Either;
         if self.albedo.is_empty() {
-            Either::Left((0..height).into_par_iter().map(|_| None))
+            Either::Left((0..count).into_par_iter().map(|_| None))
         } else {
             Either::Right(
                 self.albedo
-                    .par_chunks_mut(width)
-                    .zip(self.normal.par_chunks_mut(width))
+                    .par_chunks_mut(span)
+                    .zip(self.normal.par_chunks_mut(span))
                     .map(Some),
             )
         }
@@ -5721,6 +5721,71 @@ cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_f
     }
 }
 
+#[test]
+fn cpu_spans_keep_film_coordinates_and_adaptive_guide_sums() {
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"
+env("studio_softbox")
+floor = plane(4, 4) | mat("checker")
+ball = sphere(0.5, segs=16, rings=12) | ground() | mat("gold", roughness=0.04)
+cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_focus=3)
+"#,
+            true,
+        )
+        .unwrap();
+    let scene = &session.scene;
+    let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+    let opts = PathTraceOptions {
+        width: 79,
+        height: 39,
+        device: RenderDevice::Cpu,
+        ..Default::default()
+    };
+    let (ctx, cam, aperture, focus) = prepare_still(scene, &frame, &opts, true, true, |_, _| {});
+    let render = |win, adaptive| {
+        let (c, a, n) = render_cpu(
+            &ctx,
+            win,
+            if adaptive { 37 } else { 3 },
+            77,
+            cam.eye,
+            cam.fwd,
+            cam.right,
+            cam.up,
+            cam.half_w,
+            cam.half_h,
+            aperture,
+            focus,
+            if adaptive {
+                crate::adaptive::Adaptive::new(37, 0.02, 4)
+            } else {
+                None
+            },
+            true,
+        );
+        [c, a, n]
+    };
+    let pool = |n| rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap();
+    let (one, many) = (pool(1), pool(4));
+    let full = one.install(|| render(Window::full(79, 39), false));
+    for (x, y, w, h) in [(7, 17, 67, 1), (11, 15, 61, 9), (2, 10, 3, 27), (67, 36, 20, 4)] {
+        let win = Window::new(79, 39, Some(PixelRect { x, y, w, h }));
+        let cropped = many.install(|| render(win, false));
+        for (source, part) in full.iter().zip(cropped) {
+            assert_eq!(part.len(), (win.w * win.h) as usize);
+            for (row, pixels) in part.chunks(win.w as usize).enumerate() {
+                let first = (row + win.y as usize) * 79 + win.x as usize;
+                assert_eq!(pixels, &source[first..first + pixels.len()]);
+            }
+        }
+        // Adaptive dilation is local to the crop. Compare the same region
+        // using different worker counts and therefore different span sizes.
+        assert!(one.install(|| render(win, true)) == many.install(|| render(win, true)));
+    }
+}
+
 fn wants_ideal_guide(m: &MatInfo) -> bool {
     m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5)
 }
@@ -5742,6 +5807,25 @@ struct CpuCam {
 }
 
 impl CpuCam {
+    // One task per scanline leaves most workers idle on short, wide
+    // windows. Split those into flat spans. A span may cross
+    // a row boundary, so derive the frame coordinates from the pixel index.
+    fn work_span(&self) -> usize {
+        let (w, h) = (self.win.w as usize, self.win.h as usize);
+        let jobs = rayon::current_num_threads() * 8;
+        if h >= jobs || w <= 8 {
+            w
+        } else {
+            (w * h).div_ceil(jobs).max(8).min(w)
+        }
+    }
+
+    #[inline]
+    fn frame_xy(&self, i: usize) -> (usize, usize) {
+        let width = self.win.w as usize;
+        (self.win.x as usize + i % width, self.win.y as usize + i / width)
+    }
+
     /// Camera direction through the film point (fx, fy) in pixels.
     #[inline]
     fn dir(&self, fx: f32, fy: f32) -> [f32; 3] {
@@ -5849,7 +5933,8 @@ fn render_cpu_adaptive(
         count: u32,
     }
     let (wu, hu) = (cam.win.w as usize, cam.win.h as usize);
-    let (x0, y0) = (cam.win.x as usize, cam.win.y as usize);
+    let span = cam.work_span();
+    let count = (wu * hu).div_ceil(span);
     // Keep guide sums in their final planes, outside the convergence
     // state. This also avoids allocating either plane for raw renders.
     let mut planes = CpuGuidePlanes::new(wu * hu, mode);
@@ -5858,17 +5943,18 @@ fn render_cpu_adaptive(
     let mut done = 0u32;
     while done < spp {
         let stop = a.next_stop(done, spp);
-        px.par_chunks_mut(wu)
-            .zip(active.par_chunks(wu))
-            .zip(planes.rows(wu, hu))
+        px.par_chunks_mut(span)
+            .zip(active.par_chunks(span))
+            .zip(planes.chunks(span, count))
             .enumerate()
-            .for_each(|(py, ((row, act), mut guides))| {
+            .for_each(|(chunk, ((row, act), mut guides))| {
                 for (x, p) in row.iter_mut().enumerate() {
                     if !act[x] {
                         continue;
                     }
+                    let (fx, fy) = cam.frame_xy(chunk * span + x);
                     for si in done..stop {
-                        let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
+                        let (mut s, o, d) = cam.ray(fx, fy, seed, si);
                         let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), mode);
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
@@ -5907,17 +5993,19 @@ fn render_cpu_adaptive(
     }
     let mut color = vec![[0.0f32; 3]; wu * hu];
     color
-        .par_chunks_mut(wu)
-        .zip(planes.rows(wu, hu))
+        .par_chunks_mut(span)
+        .zip(planes.chunks(span, count))
         .enumerate()
-        .for_each(|(py, (rc, mut guides))| {
-            for x in 0..wu {
-                let p = &px[py * wu + x];
+        .for_each(|(chunk, (rc, mut guides))| {
+            for x in 0..rc.len() {
+                let index = chunk * span + x;
+                let p = &px[index];
                 let n = p.count.max(1) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
                 if let Some((ra, rn)) = guides.as_mut() {
                     if !ideal.is_empty() {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, ideal, n) {
+                        let (fx, fy) = cam.frame_xy(index);
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, n) {
                             ra[x] = ga;
                             rn[x] = gn;
                         }
@@ -6017,9 +6105,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     ideal: &[[f32; 4]],
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let win = cam.win;
-    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
     let (w, h) = (win.w, win.h);
-    let (x0, y0) = (win.x as usize, win.y as usize);
     let wu = w as usize;
     let npx = wu * h as usize;
     let mut color = vec![[0.0f32; 3]; npx];
@@ -6042,8 +6128,11 @@ fn render_cpu_impl<const SPLIT: bool>(
         .and_then(|b| b.liquid.as_ref())
         .is_some_and(|l| l.interfaces.is_some());
     let step = volume::pilot_samples(mesh);
+    // The diagnostic and volume history own whole rows.
+    let span = if SPLIT || primary { wu } else { cam.work_span() };
+    let count = npx.div_ceil(span);
     let stride = if primary { wu } else { 1 };
-    let mut history = vec![volume::PrimaryHistory::default(); h as usize * stride];
+    let mut history = vec![volume::PrimaryHistory::default(); count * stride];
     let mut prior = vec![];
     let mut start = 0;
     while start < spp {
@@ -6053,21 +6142,23 @@ fn render_cpu_impl<const SPLIT: bool>(
             (2 * start).max(step).min(spp)
         };
         color
-            .par_chunks_mut(wu)
-            .zip(planes.rows(wu, h as usize))
+            .par_chunks_mut(span)
+            .zip(planes.chunks(span, count))
             .zip(history.par_chunks_mut(stride))
             .enumerate()
-            .for_each(|(py, ((rc, mut guides), history_row))| {
-                let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
-                for px in 0..wu {
+            .for_each(|(chunk, ((rc, mut guides), history_row))| {
+                let mut split_row = split_rows.as_ref().map(|rows| rows[chunk].lock().unwrap());
+                for px in 0..rc.len() {
+                    let index = chunk * span + px;
+                    let (fx, fy) = cam.frame_xy(index);
                     let mut sc = rc[px];
                     let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
                     for si in start..end {
-                        let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
+                        let (mut s, o, d) = cam.ray(fx, fy, seed, si);
                         let mut path_split = GlassSplitSample::default();
                         if primary {
-                            path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[py * wu + px] });
+                            path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[index] });
                         }
                         let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode);
                         if primary && end < spp {
@@ -6083,7 +6174,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                         }
                     }
                     if end == spp && !ideal.is_empty() {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + px, y0 + py, ideal, spp as f32) {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, spp as f32) {
                             sa = ga;
                             sn = gn;
                         }
