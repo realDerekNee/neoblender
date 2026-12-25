@@ -1,10 +1,11 @@
 //! One still, many edits. Supply one JSON object per line on stdin or in a file.
 //! Each response gives the PNG filename and elapsed time for that edit. The
 //! optional --check renders a fresh analytic-light reference at the same spp.
-use neoblender_render::{render_hdr, render_pathtrace_with_stats, PathTraceOptions, RenderDevice, ViewTransform};
+use neoblender_render::{
+    parse_light_gains, render_hdr, render_pathtrace_with_stats, PathTraceOptions, RenderDevice, ViewTransform,
+};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
     io::{self, BufRead, Write},
     path::Path,
     time::Instant,
@@ -39,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         samples: args[5].parse()?,
         seed: std::env::var("SEED").map_or(Ok(42), |v| v.parse())?,
         denoise: std::env::var("DENOISE").as_deref() != Ok("0"),
-        device: RenderDevice::Gpu,
+        device: RenderDevice::Auto,
         ..Default::default()
     };
     let eval_ms = ms(t);
@@ -68,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut full = 0.;
     let frame = if check {
         let (_, s) = render_pathtrace_with_stats(scene, &ev, &opts);
-        assert_eq!(s.device, "metal");
+        assert_eq!(s.device, frame.stats.device);
         let t = Instant::now();
         let _ = render_pathtrace_with_stats(scene, &ev, &opts);
         full = ms(t);
@@ -92,11 +93,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let process = || -> Result<Value, Box<dyn std::error::Error>> {
             let msg: Value = serde_json::from_str(&line)?;
             let map = msg.as_object().ok_or("expected a JSON object")?;
-            if map.keys().any(|k| !matches!(k.as_str(), "gains" | "view" | "exposure")) {
+            if map
+                .keys()
+                .any(|k| !matches!(k.as_str(), "gains" | "view" | "exposure" | "quality"))
+            {
                 return Err("unknown edit field".into());
             }
-            let gains: BTreeMap<String, [f32; 3]> =
-                serde_json::from_value(map.get("gains").cloned().unwrap_or_else(|| json!({})))?;
+            let gains = map.get("gains").map(parse_light_gains).transpose()?.unwrap_or_default();
+            let quality = map
+                .get("quality")
+                .map(|v| v.as_bool().ok_or("quality must be a boolean"))
+                .transpose()?
+                .unwrap_or(false);
             let view = match map.get("view") {
                 None => opts.view,
                 Some(v) => {
@@ -111,7 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Err("--check requires analytic lights".into());
             }
             let t = Instant::now();
-            let (hdr, stats) = if map.get("quality").and_then(Value::as_bool).unwrap_or(false) {
+            let (hdr, stats) = if quality {
                 frame.relight_quality(&gains)?
             } else {
                 frame.relight(&gains)?
@@ -142,7 +150,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     },
                 );
                 fresh_ms = Some(ms(t));
-                assert_eq!(st.device, "metal");
+                assert_eq!(st.device, frame.stats.device);
                 fresh.save_png(&out.join(format!("full_{i}.png")))?;
             }
             Ok(

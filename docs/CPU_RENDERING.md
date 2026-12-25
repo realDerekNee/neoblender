@@ -34,6 +34,33 @@ including the last partial span. Adaptive convergence still uses neighbors
 within the requested rectangle. Liquid pilot passes and the optional
 `NB_GLASS_SPLIT` diagnostic retain their row-based history.
 
+## Light groups
+
+`neoblender eval product.nb --device cpu --lights balances.png -W 1080 -H 648 -s 12`
+uses the lights of a `shot(...)` preset to build six balances. An unusually large
+rig can require a second capture for the scene lights.
+
+For a fixed camera, `render_hdr` or `render_hdr_grouped` returns the original raw
+and beauty images, averaged normal and albedo guides, mean primary depth (65000 for
+a miss) and named linear-light layers. Each contribution goes to exactly one
+layer after clamping. The sum recovers raw radiance to floating-point summation
+precision. `LightMixer` also retains the most recent non-unit balance. Reweighting
+changes the illumination distribution with the original paths and guides. A new
+trace of the edited scene can differ, especially on very bright specular paths.
+
+In MCP, start with `nb_render` and use the same size, samples, denoising and device
+for subsequent edits. A second call can use a different `gains`, `look` or
+`exposure`. Every accepted scene edit, rollback or reset invalidates the session
+capture. Failed edits leave it intact. File-backed maps are rechecked byte for
+byte on reuse. Unreadable files and more than 96 MiB of encoded sources disable
+retention. The capture supports eight analytic groups plus world and emissive.
+Use aliases to group larger rigs. Camera-space haze, sun discs and raster fog
+require the ordinary renderer.
+
+```json
+{"mode":"relight","device":"cpu","width":400,"height":240,"samples":8,"gains":{"key":[1.3,0.9,0.65],"rim":1.5}}
+```
+
 ## What is reused
 
 - The mesh extractor writes directly into triangle storage. It transforms

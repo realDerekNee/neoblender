@@ -46,6 +46,78 @@ impl GroupPlan {
     }
 }
 
+/// Names available to a grouped capture. Validate named edits before paying
+/// for a trace. Inactive (zero-energy) lights have no radiance to reweight.
+pub fn light_group_names(scene: &Scene, aliases: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
+    Ok(GroupPlan::new(scene, aliases)?.names)
+}
+
+/// Parse optional scalar or RGB multipliers from a JSON object. A malformed
+/// edit must not silently reset a channel or apply the rest of the edit.
+pub fn parse_light_gains(value: &serde_json::Value) -> Result<BTreeMap<String, [f32; 3]>, String> {
+    let input = value.as_object().ok_or("gains must be an object")?;
+    input
+        .iter()
+        .map(|(key, value)| {
+            let number = |v: &serde_json::Value| {
+                v.as_f64()
+                    .filter(|x| (0.0..=f32::MAX as f64).contains(x))
+                    .map(|x| x as f32)
+                    .ok_or_else(|| format!("gains.{key}: expected a finite non-negative number or [r, g, b]"))
+            };
+            let gain = match value.as_array().map(|v| v.as_slice()) {
+                Some([r, g, b]) => [number(r)?, number(g)?, number(b)?],
+                _ => [number(value)?; 3],
+            };
+            Ok((key.clone(), gain))
+        })
+        .collect()
+}
+
+/// A fixed capture plus the most recent non-unit balance. A display-only
+/// change then needs neither a full-frame copy nor another denoiser pass.
+pub struct LightMixer {
+    frame: HdrFrame,
+    last: Option<(BTreeMap<String, [f32; 3]>, Vec<[f32; 3]>)>,
+}
+
+impl LightMixer {
+    pub fn new(frame: HdrFrame) -> Self {
+        Self { frame, last: None }
+    }
+
+    /// The original capture is immutable for the lifetime of the mixer.
+    pub fn frame(&self) -> &HdrFrame {
+        &self.frame
+    }
+
+    /// Resolve the requested balance. Each call gives absolute multipliers
+    /// relative to the captured lighting. Omitted groups have unit gain.
+    pub fn display(
+        &mut self,
+        scene: &Scene,
+        gains: &BTreeMap<String, [f32; 3]>,
+        view: crate::ViewTransform,
+        exposure: f32,
+    ) -> Result<ImageBuffer, String> {
+        if !exposure.is_finite() {
+            return Err("invalid display input".into());
+        }
+        if gains.values().all(|v| *v == [1.; 3]) {
+            if let Some(key) = gains.keys().find(|k| !self.frame.groups.contains_key(k.as_str())) {
+                return Err(format!("unknown light group {key:?}"));
+            }
+            return self.frame.display(&self.frame.beauty, scene, view, exposure);
+        }
+        if self.last.as_ref().is_none_or(|(previous, _)| previous != gains) {
+            let (color, _) = self.frame.relight(gains)?;
+            self.last = Some((gains.clone(), color));
+        }
+        let (_, hdr) = self.last.as_ref().expect("balance just resolved");
+        self.frame.display(hdr, scene, view, exposure)
+    }
+}
+
 /// Scene-linear RGB in scanline order, before display transforms and bloom.
 pub struct HdrFrame {
     pub width: u32,
@@ -344,6 +416,41 @@ mod tests {
         assert_reconstruction(&h);
         assert_eq!(h.display(&h.raw, &s, o.view, o.exposure).unwrap().rgba, picture.rgba);
         assert!(h.groups["emissive"].iter().flatten().any(|&x| x > 0.));
+    }
+
+    #[test]
+    fn mixer_reuses_a_balance_across_display_changes_and_rejected_edits() {
+        use serde_json::json;
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let h = render_hdr(&s, &ev, &cpu_opts(2)).unwrap();
+        let view = crate::ViewTransform::AgX;
+        let gains = parse_light_gains(&json!({"world":0.25, "rim":[0.1,2,0]})).unwrap();
+        let (mixed, _) = h.relight(&gains).unwrap();
+        let mut m = LightMixer::new(h);
+        let first = m.display(&s, &gains, view, 0.).unwrap();
+        let ptr = m.last.as_ref().unwrap().1.as_ptr();
+        for v in [
+            json!(null),
+            json!([]),
+            json!({"sun":[1,true,1]}),
+            json!({"rim":-1e-50}),
+            json!({"rim":1e80}),
+            json!({"key":[1,1]}),
+        ] {
+            assert!(parse_light_gains(&v).is_err());
+        }
+        for v in [1., 0.5, f32::INFINITY] {
+            assert!(m
+                .display(&s, &BTreeMap::from([("missing".into(), [v; 3])]), view, 0.)
+                .is_err());
+        }
+        let original = m.display(&s, &BTreeMap::new(), view, 0.).unwrap();
+        assert_ne!(original.rgba, first.rgba);
+        let next = m.display(&s, &gains, view, 1.).unwrap();
+        assert_eq!(next.rgba, m.frame().display(&mixed, &s, view, 1.).unwrap().rgba);
+        assert_ne!(next.rgba, first.rgba);
+        assert_eq!(ptr, m.last.as_ref().unwrap().1.as_ptr());
     }
 
     #[test]

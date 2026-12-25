@@ -28,8 +28,10 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
    argument, then render the final (128 spp; MCP `quality: "final"`). One draft is usually enough.
    MCP relight without re-tracing: `nb_render` `mode: "relight"`, `gains` = light id (shot_key, world,
-   emissive, ...) to a gain or [r, g, b]; later calls < 1 s. Bake the result into the lights' energy.
-   CLI: `--lights sheet.png` shows the light balances of `shot(..., balance=)` from one trace (~1 s):
+   emissive, ...) to a non-negative multiplier or [r, g, b]. Use `device: "cpu"` for the CPU.
+   The same session can change gains, `look` and `exposure` on a captured frame. Up to eight active
+   groups plus world and emissive fit. Combine lights with `aliases` (light ID to group name).
+   Apply your final choices to the lights in the script. CLI `--lights sheet.png` shows these balances:
    `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
    bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `closeup` (product-page close-up on

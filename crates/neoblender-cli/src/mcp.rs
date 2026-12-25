@@ -1,3 +1,5 @@
+mod lightmix;
+
 use base64::Engine;
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::SceneSession;
@@ -28,6 +30,7 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     let mut out = stdout.lock();
     let mut session = SceneSession::new();
     let mut bridge: Option<BlenderBridge> = None;
+    let mut capture = None;
     let mut live = crate::live::LiveTap::from_env();
     // A shared live view: the agent hears its link once, with its first call's answer, to pass on.
     let mut announce = live
@@ -123,7 +126,7 @@ pub fn run_mcp_stdio() -> Result<(), String> {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
                 let t_call = crate::live::now_ms();
-                let result = dispatch_tool(&mut session, &mut bridge, name, &args);
+                let result = dispatch_tool(&mut session, &mut bridge, &mut capture, name, &args);
                 if let Some(tap) = live.as_mut() {
                     tap.emit(live_call(name, &args, &result, t_call).as_call(), &session.scene);
                 }
@@ -262,13 +265,17 @@ pub fn tool_schemas() -> Value {
                 "type": "object",
                 "properties": {
                     "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "shots", "relight", "cycles", "eevee", "mp4", "svg"] },
-                    "gains": { "type": "object", "description": "relight: light id -> gain or [r,g,b]" },
+                    "gains": { "type": "object", "description": "relight: group -> non-negative gain or [r,g,b], omitted groups keep unit gain" },
+                    "aliases": { "type": "object", "additionalProperties": { "type": "string" }, "description": "relight: light id -> group, up to 8 active groups plus world and emissive" },
+                    "device": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Backend for pathtrace and relight" },
+                    "look": { "type": "string", "description": "View transform for pathtrace or relight, e.g. agx, agx-punchy, neutral or standard" },
+                    "exposure": { "type": "number", "description": "Exposure in stops for pathtrace or relight" },
                     "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
                     "wireframe": { "type": "boolean", "description": "Edge overlay for studio views (default false)" },
                     "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
-                    "samples": { "type": "integer", "description": "Samples per pixel (default 12 for pathtrace, 32 for cycles/eevee)" },
+                    "samples": { "type": "integer", "description": "Samples per pixel (default 12 for pathtrace/relight, 32 for cycles/eevee)" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
                     "region": { "type": "array" }
@@ -317,6 +324,7 @@ fn ensure_bridge<'a>(slot: &'a mut Option<BlenderBridge>) -> Result<&'a BlenderB
 fn dispatch_tool(
     session: &mut SceneSession,
     bridge: &mut Option<BlenderBridge>,
+    capture: &mut Option<lightmix::Capture>,
     name: &str,
     args: &Value,
 ) -> Result<Vec<Value>, String> {
@@ -332,6 +340,7 @@ fn dispatch_tool(
             } = crate::requests::evaluate(session, args, false).map_err(|e| {
                 format!("{e}\nSCENE UNCHANGED: nothing from this call was applied; fix and resend the whole script.")
             })?;
+            *capture = None;
             let mut text = if reset {
                 summary.to_compact_text()
             } else {
@@ -608,7 +617,7 @@ fn dispatch_tool(
                 None => None,
             };
             let samples_arg = crate::requests::number(args, "samples")?.or(quality_spp);
-            let samples = samples_arg.unwrap_or(if mode == "pathtrace" {
+            let samples = samples_arg.unwrap_or(if matches!(mode, "pathtrace" | "relight") {
                 neoblender_render::PREVIEW_SPP
             } else if mode == "shots" {
                 neoblender_render::quality_samples("draft").unwrap_or(4)
@@ -616,14 +625,51 @@ fn dispatch_tool(
                 neoblender_render::BLENDER_SPP
             });
             // The scene's grade (from shot(...)) unless the call names a view transform or an exposure.
-            let (view, exposure) = crate::studio_shots::display_settings(&session.scene, None, None)?;
+            let look = args
+                .get("look")
+                .map(|v| v.as_str().ok_or("look must be a view transform name"))
+                .transpose()?;
+            let exposure = args
+                .get("exposure")
+                .map(|v| {
+                    v.as_f64()
+                        .map(|x| x as f32)
+                        .filter(|x| x.is_finite())
+                        .ok_or("exposure must be finite")
+                })
+                .transpose()?;
+            let (view, exposure) = crate::studio_shots::display_settings(&session.scene, look, exposure)?;
             crate::studio_shots::prefer_core_for(&session.scene);
             neoblender_render::apply_render_settings(&session.scene);
             let frame = args
                 .get("frame")
-                .and_then(|v| v.as_f64())
+                .map(|v| {
+                    v.as_f64()
+                        .filter(|x| x.is_finite())
+                        .ok_or("frame must be a finite number")
+                })
+                .transpose()?
                 .unwrap_or(session.scene.timeline.start_frame as f64);
             let denoise = crate::requests::flag(args, "denoise", true)?;
+            let device = args
+                .get("device")
+                .map(|v| {
+                    v.as_str()
+                        .and_then(neoblender_render::RenderDevice::parse)
+                        .ok_or("device must be auto, cpu or gpu")
+                })
+                .transpose()?
+                .unwrap_or_default();
+            let opts = PathTraceOptions {
+                width: w,
+                height: h,
+                samples,
+                denoise,
+                view,
+                exposure,
+                device,
+                ..PathTraceOptions::default()
+            };
             let out_path = args.get("out").and_then(|v| v.as_str());
 
             match mode {
@@ -675,38 +721,16 @@ fn dispatch_tool(
                 }
                 "relight" => {
                     // Light gains on the session's last light-grouped capture: one trace, then milliseconds per edit.
-                    let mut gains = std::collections::BTreeMap::new();
-                    if let Some(g) = args.get("gains").and_then(|v| v.as_object()) {
-                        for (k, v) in g {
-                            let rgb = match v {
-                                Value::Number(n) => {
-                                    let x = n.as_f64().unwrap_or(1.0) as f32;
-                                    [x, x, x]
-                                }
-                                Value::Array(a) if a.len() == 3 => {
-                                    let f = |i: usize| a[i].as_f64().unwrap_or(1.0) as f32;
-                                    [f(0), f(1), f(2)]
-                                }
-                                _ => return Err(format!("gains.{k}: a number or [r, g, b]")),
-                            };
-                            gains.insert(k.clone(), rgb);
-                        }
+                    if args.get("region").is_some() {
+                        return Err("relight requires a full frame".into());
                     }
-                    let opts = PathTraceOptions {
-                        width: w,
-                        height: h,
-                        samples,
-                        denoise,
-                        view,
-                        exposure,
-                        ..PathTraceOptions::default()
-                    };
-                    let (img, groups, traced, ms) = crate::studio_shots::relight(&session.scene, frame, &opts, &gains)?;
+                    let (img, groups, traced, ms) = lightmix::relight(capture, &session.scene, frame, &opts, args)?;
+                    let capture_ms = (t0.elapsed().as_secs_f64() * 1000.0 - ms).max(0.0);
                     let png = img.encode_png();
                     let text = format!(
                         "Relit in {:.0} ms{} ({}x{}, {} spp). Light groups: {}. Gains multiply each group's light (0 = off); a preview of the edit — keep it with shot(..., key=) or the lights' energy.",
                         ms,
-                        if traced { format!(" after a {:.0} ms capture", t0.elapsed().as_secs_f64() * 1000.0 - ms) } else { String::new() },
+                        if traced { format!(" after a {capture_ms:.0} ms capture") } else { String::new() },
                         w, h, samples,
                         groups.join(", ")
                     );
@@ -748,15 +772,6 @@ fn dispatch_tool(
                 }
                 "pathtrace" => {
                     let ev = evaluate_frame(&session.scene, frame);
-                    let opts = PathTraceOptions {
-                        width: w,
-                        height: h,
-                        samples,
-                        denoise,
-                        view,
-                        exposure,
-                        ..PathTraceOptions::default()
-                    };
                     if let Some(r) = args.get("region") {
                         // [x, y, w, h]: re-render that part of the last render at `out` and lay it in.
                         let p = out_path.ok_or("region re-renders part of the image at 'out': give 'out'")?;
@@ -876,10 +891,12 @@ fn dispatch_tool(
                 }
                 "rollback" => {
                     session.rollback(sname)?;
+                    *capture = None;
                     format!("Rolled back to snapshot '{}'.", sname)
                 }
                 "reset" => {
                     session.reset();
+                    *capture = None;
                     "Scene reset.".into()
                 }
                 _ => format!("Snapshots: {:?}", session.list_snapshots()),
@@ -977,7 +994,69 @@ mod tests {
     use super::*;
 
     fn call(session: &mut SceneSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
-        dispatch_tool(session, &mut None, name, &args)
+        dispatch_tool(session, &mut None, &mut None, name, &args)
+    }
+
+    #[test]
+    fn relight_reuses_only_the_current_capture_and_validates_edits_before_tracing() {
+        let mut s = SceneSession::new();
+        let mut capture = None;
+        let mut request = |name: &str, arg: Value| dispatch_tool(&mut s, &mut None, &mut capture, name, &arg);
+        let code = "item = cube(1)\nlight_area(\"key\",pos=(2,-2,3),target=(0,0,0),size=(1,1),energy=10)";
+        request("nb_eval", json!({"code": code, "reset":true})).unwrap();
+        let render = |edit: Value| {
+            let mut v = json!({"mode":"relight","width":37,"height":23,"samples":2,"device":"cpu","denoise":false});
+            v.as_object_mut().unwrap().extend(edit.as_object().unwrap().clone());
+            v
+        };
+        let traced = |v: &[Value]| v[0]["text"].as_str().unwrap().contains(" capture");
+        for bad in [
+            json!({"gains":null}),
+            json!({"gains":{"key":[1,false,0.3]}}),
+            json!({"gains":{"absent":1}}),
+            json!({"aliases":{"key":"emissive"}}),
+            json!({"aliases":{"key":1}}),
+            json!({"gains":{"key":-1}}),
+            json!({"exposure":"1"}),
+            json!({"frame":null}),
+            json!({"device":"x"}),
+            json!({"look":"bad"}),
+            json!({"region":[0,0,2,1]}),
+        ] {
+            assert!(request("nb_render", render(bad)).is_err());
+        }
+        let first = request("nb_render", render(json!({}))).unwrap();
+        assert!(traced(&first));
+        let edit = request(
+            "nb_render",
+            render(json!({"gains":{"key":0},"look":"standard","exposure":-2})),
+        )
+        .unwrap();
+        assert!(!traced(&edit));
+        assert_ne!(first[1]["data"], edit[1]["data"]);
+        assert!(request("nb_eval", json!({"code":"bad = no_such_part()"})).is_err());
+        let back = request("nb_render", render(json!({}))).unwrap();
+        assert!(!traced(&back));
+        assert_eq!(first[1]["data"], back[1]["data"]);
+        for options in [
+            json!({"denoise":true}),
+            json!({"aliases":{"key":"studio"},"gains":{"studio":0.5}}),
+            json!({"samples":3}),
+            json!({"frame":2}),
+            json!({}),
+        ] {
+            assert!(traced(&request("nb_render", render(options.clone())).unwrap()));
+            assert!(!traced(&request("nb_render", render(options)).unwrap()));
+        }
+        request("nb_tx", json!({"action":"snapshot"})).unwrap();
+        request("nb_eval", json!({"code":"item = item | move(0,0,1)"})).unwrap();
+        assert!(traced(&request("nb_render", render(json!({}))).unwrap()));
+        request("nb_tx", json!({"action":"rollback"})).unwrap();
+        let restored = request("nb_render", render(json!({}))).unwrap();
+        assert!(traced(&restored));
+        assert_eq!(first[1]["data"], restored[1]["data"]);
+        request("nb_tx", json!({"action":"reset"})).unwrap();
+        assert!(traced(&request("nb_render", render(json!({}))).unwrap()));
     }
 
     #[test]

@@ -105,7 +105,10 @@ pub(super) fn capture(
     let t = Instant::now();
     let (width, height) = (opts.width.max(1), opts.height.max(1));
     let count = u64::from(width) * u64::from(height);
-    if count > (isize::MAX as u64 / 36).min(u32::MAX as u64 / 4) {
+    // Raw, beauty, guides, depth and the light planes must coexist. A
+    // single layer may fit in wasm32 even when their total cannot.
+    let bytes_per_pixel = 12 * (4 + plan.names.len() as u64) + 4;
+    if count > (isize::MAX as u64 / 36).min(u32::MAX as u64 / 4) || count > usize::MAX as u64 / bytes_per_pixel {
         return Err("invalid LightMix dimensions".into());
     }
     let (ctx, rays, aperture, focus) = prepare_still(scene, frame, opts, true, true, |_, _| {});

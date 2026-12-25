@@ -35,7 +35,7 @@ mod lazy_table;
 #[cfg(any(test, target_os = "macos"))]
 mod light_grid;
 mod lightmix;
-pub use lightmix::{render_hdr, render_hdr_grouped, HdrFrame};
+pub use lightmix::{light_group_names, parse_light_gains, render_hdr, render_hdr_grouped, HdrFrame, LightMixer};
 pub mod look;
 #[cfg(target_os = "macos")]
 mod metal_nn;
