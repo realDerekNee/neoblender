@@ -16,6 +16,7 @@ mod placement;
 mod resources;
 mod rigs;
 mod shot;
+mod snapshot;
 mod transaction;
 use placement::Support;
 
@@ -276,7 +277,7 @@ pub struct SceneSession {
     pub scene: Scene,
     vars: HashMap<String, Value>,
     /// Named copies of the whole session (scene, variables, counters, helper uses); their own `snapshots` are empty.
-    snapshots: BTreeMap<String, Box<SceneSession>>,
+    snapshots: BTreeMap<String, snapshot::Snapshot>,
     // Shared by rollback copies. Keep the last accepted observation across
     // restores so the next successful edit also reports the rollback.
     last_observation: Arc<SceneObservation>,
@@ -622,24 +623,6 @@ impl SceneSession {
         *self = state;
     }
 
-    pub fn snapshot(&mut self, name: &str) {
-        let mut copy = self.state_copy();
-        // restore_state always keeps the live observation. Don't retain
-        // geometry caches or old materials in named snapshots.
-        copy.last_observation = Arc::default();
-        self.snapshots.insert(name.to_string(), Box::new(copy));
-    }
-
-    pub fn rollback(&mut self, name: &str) -> Result<(), String> {
-        let state = self
-            .snapshots
-            .get(name)
-            .map(|s| (**s).clone())
-            .ok_or_else(|| format!("snapshot '{}' not found (available: {:?})", name, self.list_snapshots()))?;
-        self.restore_state(state);
-        Ok(())
-    }
-
     pub fn list_snapshots(&self) -> Vec<String> {
         self.snapshots.keys().cloned().collect()
     }
@@ -668,7 +651,7 @@ impl SceneSession {
         src: &str,
         reset_scene: bool,
         check: impl FnOnce(&Self) -> Result<(), String>,
-        tracked: Option<&SceneObservation>,
+        tracked: Option<snapshot::Tracking<'_>>,
     ) -> Result<(SceneSummary, SceneDiff), String> {
         let stmts = parse(src)?;
         let before = if reset_scene {
@@ -702,12 +685,17 @@ impl SceneSession {
         // allocating new observation data.
         drop(before);
         self.resources.finish();
-        if tracked.is_some() {
+        if let Some(tracked) = tracked {
+            if reset_scene {
+                *tracked.versions = None;
+            } else if let Some(versions) = tracked.versions {
+                self.edits.invalidate_versions(versions);
+            }
             let changes = std::mem::take(&mut self.edits).into_mesh_changes();
-            Ok(self.observe_changes(tracked, &changes))
+            Ok(self.observe_changes(Some(tracked.previous), &changes))
         } else {
             self.edits = transaction::EditLog::default();
-            Ok(self.observe_edits(tracked))
+            Ok(self.observe_delta())
         }
     }
 

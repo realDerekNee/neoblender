@@ -421,6 +421,16 @@ export class Scene {
     }
   }
 
+  /** Names in stable sorted order. */
+  listSnapshots() {
+    return this._s.listSnapshots();
+  }
+
+  /** Release a saved version. Returns false if that name was absent. */
+  deleteSnapshot(name) {
+    return this._s.deleteSnapshot(String(name));
+  }
+
   snapshot(name) {
     this._s.snapshot(String(name));
   }

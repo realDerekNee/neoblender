@@ -302,11 +302,11 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_tx",
-            "description": "Snapshot scene and variables, restore, list or reset.",
+            "description": "Save, restore, list or drop snapshots, or reset.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["snapshot", "rollback", "list", "reset"] },
+                    "action": { "type": "string", "enum": ["snapshot", "rollback", "list", "drop", "reset"] },
                     "name": { "type": "string" }
                 },
                 "required": ["action"]
@@ -918,6 +918,16 @@ fn dispatch_tool(
                     session.snapshot(sname);
                     format!("Snapshot '{}' saved.", sname)
                 }
+                "drop" => {
+                    let sname = args
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or("drop requires a snapshot name")?;
+                    if !session.remove_snapshot(sname) {
+                        return Err(format!("snapshot '{sname}' not found"));
+                    }
+                    format!("Snapshot '{sname}' removed.")
+                }
                 "rollback" => {
                     session.rollback(sname)?;
                     *capture = None;
@@ -1026,6 +1036,26 @@ mod tests {
 
     fn call(session: &mut EditorSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
         dispatch_tool(session, &mut None, &mut None, name, &args)
+    }
+
+    #[test]
+    fn drop_snapshot_does_not_reset_the_live_scene_or_consume_a_delta() {
+        let mut session = EditorSession::new();
+        call(&mut session, "nb_eval", json!({"code":"a=cube(1)"})).unwrap();
+        call(&mut session, "nb_tx", json!({"action":"snapshot"})).unwrap();
+        call(&mut session, "nb_tx", json!({"action":"snapshot","name":"old"})).unwrap();
+        call(&mut session, "nb_eval", json!({"code":"a=cube(2)"})).unwrap();
+        assert!(call(&mut session, "nb_tx", json!({"action":"drop"})).is_err());
+        assert!(call(&mut session, "nb_tx", json!({"action":"drop","name":false})).is_err());
+        let drop = json!({"action":"drop","name":"old"});
+        call(&mut session, "nb_tx", drop.clone()).unwrap();
+        assert!(call(&mut session, "nb_tx", drop).is_err());
+        assert_eq!(session.list_snapshots(), ["default"]);
+        assert_eq!(session.summary().objects["a"].size, [2.; 3]);
+        call(&mut session, "nb_tx", json!({"action":"rollback"})).unwrap();
+        call(&mut session, "nb_tx", json!({"action":"drop","name":"default"})).unwrap();
+        assert!(session.list_snapshots().is_empty());
+        assert_eq!(session.observe_delta().1.modified, ["a"]);
     }
 
     #[test]

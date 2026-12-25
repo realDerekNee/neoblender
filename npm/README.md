@@ -84,6 +84,10 @@ remains a rounded geometry and local-transform hint.
 
 To edit a large model, keep the same `Scene` and pass `{reset: false}`.
 The session reuses unchanged mesh measurements, including after a rollback.
+Snapshots share unchanged geometry across saved versions. Use `s.listSnapshots()`
+to list saved names and `s.deleteSnapshot('v1')` to release one version.
+It returns `false` when the name was absent. The live scene and pending
+delta remain intact.
 The first lint computes rigid topology. Later checks still evaluate the
 current pose, deformed surfaces, contacts and framing.
 
