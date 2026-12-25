@@ -25,57 +25,78 @@ pub(crate) struct AliasEntry {
 
 /// Build an O(1) Vose alias table for discrete non-negative `weights`.
 pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
-    let weights: Vec<f64> = weights.iter().map(|&w| (w as f64).max(0.0)).collect();
-    let sum = weights.iter().sum();
-    build_aliases(weights, sum)
+    let mut sum = 0.;
+    let buckets = weights
+        .iter()
+        .map(|&w| {
+            let prob = w.max(0.);
+            sum += prob as f64;
+            AliasEntry { prob, alias: 0 }
+        })
+        .collect();
+    build_aliases(buckets, sum)
 }
 
-// Keep the original LIFO order. The pending small and large stacks grow
-// toward one another, sharing exactly one u32 index per texel. Scale the
-// input weights in place to avoid a second full-resolution weight buffer.
-fn build_aliases(mut weights: Vec<f64>, sum: f64) -> Vec<AliasEntry> {
-    let n = weights.len();
-    if sum <= 0.0 {
-        return (0..n)
-            .map(|i| AliasEntry {
-                prob: 1.0,
-                alias: i as u32,
-            })
-            .collect();
-    }
-    let scale = n as f64 / sum;
-    let mut pending = vec![0u32; n];
-    let (mut small, mut large) = (0, n);
-    for (i, w) in weights.iter_mut().enumerate() {
-        *w *= scale;
-        if *w < 1.0 {
-            pending[small] = i as u32;
-            small += 1;
+// Every original weight is an f32. Store it in the output until its
+// bucket is used. The alias fields link two LIFO stacks in input order.
+// Only the top of either stack can have residual mass, so two f64 values
+// preserve every rounding decision without full-size scratch arrays.
+fn build_aliases(mut out: Vec<AliasEntry>, sum: f64) -> Vec<AliasEntry> {
+    const END: u32 = u32::MAX;
+    let scale = if sum > 0. { out.len() as f64 / sum } else { 0. };
+    let (mut small, mut large) = (END, END);
+    for (i, bucket) in out.iter_mut().enumerate() {
+        let top = if (bucket.prob as f64) * scale < 1. {
+            &mut small
         } else {
-            large -= 1;
-            pending[large] = i as u32;
-        }
-    }
-    let mut out = vec![AliasEntry { prob: 1.0, alias: 0 }; n];
-    while small > 0 && large < n {
-        small -= 1;
-        let s = pending[small] as usize;
-        let l = pending[large] as usize;
-        out[s] = AliasEntry {
-            prob: (weights[s] as f32).clamp(0., 1.),
-            alias: l as u32,
+            &mut large
         };
-        weights[l] = weights[l] + weights[s] - 1.;
-        if weights[l] < 1. {
-            pending[small] = l as u32;
-            small += 1;
-            large += 1;
-        }
-        // Otherwise l remains at the top of the large stack.
+        bucket.alias = *top;
+        *top = i as u32;
     }
-    // Also give the last full bucket its own index for a draw exactly at 1.
-    for &i in pending[..small].iter().chain(&pending[large..]) {
-        out[i as usize].alias = i;
+    if small == END || large == END {
+        for (i, bucket) in out.iter_mut().enumerate() {
+            *bucket = AliasEntry {
+                prob: 1.,
+                alias: i as u32,
+            };
+        }
+        return out;
+    }
+
+    let mut low = out[small as usize].prob as f64 * scale;
+    let mut high = out[large as usize].prob as f64 * scale;
+    loop {
+        let bucket = &mut out[small as usize];
+        let next = bucket.alias;
+        *bucket = AliasEntry {
+            prob: (low as f32).clamp(0., 1.),
+            alias: large,
+        };
+        high = high + low - 1.;
+        if high < 1. {
+            // The top large bucket becomes the very next small one.
+            small = large;
+            low = high;
+            large = std::mem::replace(&mut out[small as usize].alias, next);
+            if large == END {
+                break;
+            }
+            high = out[large as usize].prob as f64 * scale;
+        } else {
+            small = next;
+            if small == END {
+                break;
+            }
+            low = out[small as usize].prob as f64 * scale;
+        }
+    }
+    // A draw exactly at 1 must return the full bucket itself.
+    for mut cur in [small, large] {
+        while cur != END {
+            let full = AliasEntry { prob: 1., alias: cur };
+            cur = std::mem::replace(&mut out[cur as usize], full).alias;
+        }
     }
     out
 }
@@ -316,9 +337,9 @@ impl EnvMap {
             for i in 0..w {
                 let c = pixels[j * w + i];
                 let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0);
-                let wt = ((lum + 1e-6) * st).max(0.) as f64;
-                weights.push(wt);
-                total += wt;
+                let prob = ((lum + 1e-6) * st).max(0.);
+                weights.push(AliasEntry { prob, alias: 0 });
+                total += prob as f64;
             }
         }
         let alias = build_aliases(weights, total);
@@ -813,6 +834,79 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), valid);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn alias_storage_preserves_double_precision_and_original_pop_order() {
+        // Independent reference with a full f64 array and explicit stacks.
+        fn reference(weights: &[f32]) -> Vec<AliasEntry> {
+            let n = weights.len();
+            let mut mass: Vec<_> = weights.iter().map(|&w| w.max(0.) as f64).collect();
+            let mut out: Vec<_> = (0..n)
+                .map(|i| AliasEntry {
+                    prob: 1.,
+                    alias: i as u32,
+                })
+                .collect();
+            let total = mass.iter().sum::<f64>();
+            if total == 0. {
+                return out;
+            }
+            let norm = n as f64 / total;
+            let (mut small, mut large) = (Vec::new(), Vec::new());
+            for (i, x) in mass.iter_mut().enumerate() {
+                *x *= norm;
+                if *x < 1. {
+                    small.push(i);
+                } else {
+                    large.push(i);
+                }
+            }
+            while let (Some(s), Some(l)) = (small.pop(), large.pop()) {
+                out[s] = AliasEntry {
+                    prob: (mass[s] as f32).clamp(0., 1.),
+                    alias: l as u32,
+                };
+                mass[l] = mass[l] + mass[s] - 1.;
+                if mass[l] < 1. {
+                    small.push(l);
+                } else {
+                    large.push(l);
+                }
+            }
+            out
+        }
+
+        let mut rng = 701u32;
+        for n in (0..128).chain([509, 8192, 65537]) {
+            for variant in 0..6 {
+                let w: Vec<_> = (0..n)
+                    .map(|i| {
+                        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                        match variant {
+                            0 => 0.,
+                            1 => 1.,
+                            2 => f32::from_bits(1f32.to_bits() + rng % 3 - 1),
+                            3 => {
+                                if i == n / 2 {
+                                    f32::MAX
+                                } else {
+                                    f32::MIN_POSITIVE
+                                }
+                            }
+                            4 => ((rng >> 16) as f32) - 8192.,
+                            _ => f32::from_bits(rng & 0x7f7fffff),
+                        }
+                    })
+                    .collect();
+                let expected = reference(&w);
+                let got = build_alias_table(&w);
+                assert_eq!(got.len(), expected.len());
+                for (a, b) in got.iter().zip(&expected) {
+                    assert_eq!((a.alias, a.prob.to_bits()), (b.alias, b.prob.to_bits()));
+                }
+            }
+        }
     }
 
     #[test]
