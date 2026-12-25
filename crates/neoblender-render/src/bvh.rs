@@ -1132,7 +1132,7 @@ fn append_mesh(
         }
         let ids = [a, b, c];
         if smooth {
-            tri_vs.push(ids);
+            tri_vs.push([ia, ib, ic]);
         }
         let corner = |v: usize| match &source {
             Some(n) if n[v] != [0.; 3] => n[v],
@@ -1168,14 +1168,14 @@ fn append_mesh(
 
 // Like the Blender export, weight corners by angle in each smooth fan,
 // treating non-manifold edges as sharp. The gather order is significant.
-fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[usize; 3]], tris: &mut [PackedTri], smooth_angle: f64) {
+fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [PackedTri], smooth_angle: f64) {
     let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
     let all_smooth = smooth_angle >= 179.9;
     // Prefix sums give the end of each vertex's face list. Fill backwards
     // to leave the starts in place and keep incident faces in input order.
     let mut offsets = vec![0usize; world_pos.len() + 1];
     for &v in tri_vs.iter().flatten() {
-        offsets[v] += 1;
+        offsets[v as usize] += 1;
     }
     for i in 1..offsets.len() {
         offsets[i] += offsets[i - 1];
@@ -1183,13 +1183,14 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[usize; 3]], tris: &mut [Pac
     let mut faces = vec![0u32; tri_vs.len() * 3];
     for (i, corners) in tri_vs.iter().enumerate().rev() {
         for &v in corners {
+            let v = v as usize;
             offsets[v] -= 1;
             faces[offsets[v]] = i as u32;
         }
     }
 
     let corner_angle = |ti: usize, v: usize| -> f32 {
-        let [a, b, c] = tri_vs[ti];
+        let [a, b, c] = tri_vs[ti].map(|i| i as usize);
         let (o1, o2) = if v == a {
             (b, c)
         } else if v == b {
@@ -1218,7 +1219,10 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[usize; 3]], tris: &mut [Pac
             .acos()
     };
     let mut parent: Vec<usize> = Vec::new();
-    let mut others = Vec::new();
+    // Every edge (v, x) is identified by x while processing v. Count
+    // incidences and XOR the two face slots to find the other face in
+    // constant time, even at the pole of a highly tessellated mesh.
+    let mut edges = vec![(0u32, 0u32); world_pos.len()];
     let mut acc = Vec::new();
     for (v, pair) in offsets.windows(2).enumerate() {
         let ts = &faces[pair[0]..pair[1]];
@@ -1236,9 +1240,8 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[usize; 3]], tris: &mut [Pac
             i
         }
         if k > 1 {
-            others.clear();
-            others.extend(ts.iter().map(|&t| {
-                let [a, b, c] = tri_vs[t as usize];
+            let others = |t: u32| {
+                let [a, b, c] = tri_vs[t as usize].map(|i| i as usize);
                 if v == a {
                     [b, c]
                 } else if v == b {
@@ -1246,22 +1249,22 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[usize; 3]], tris: &mut [Pac
                 } else {
                     [a, b]
                 }
-            }));
-            for i in 0..k {
-                for &x in &others[i] {
-                    let mut sharing = 0usize;
-                    let mut j_other = usize::MAX;
-                    for j in 0..k {
-                        if others[j][0] == x || others[j][1] == x {
-                            sharing += 1;
-                            if j != i {
-                                j_other = j;
-                            }
-                        }
-                    }
-                    if sharing != 2 || j_other == usize::MAX || j_other < i {
+            };
+            for (i, &t) in ts.iter().enumerate() {
+                for x in others(t) {
+                    edges[x].0 += 1;
+                    edges[x].1 ^= i as u32;
+                }
+            }
+            for (i, &t) in ts.iter().enumerate() {
+                for x in others(t) {
+                    // Clear the slot on the first visit. A boundary or
+                    // non-manifold edge never joins two smooth fans.
+                    let (sharing, slots) = std::mem::take(&mut edges[x]);
+                    if sharing != 2 {
                         continue;
                     }
+                    let j_other = (slots ^ i as u32) as usize;
                     let g1 = tris[ts[i] as usize].geo_n;
                     let g2 = tris[ts[j_other] as usize].geo_n;
                     if all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp {
@@ -1295,7 +1298,7 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[usize; 3]], tris: &mut [Pac
             } else {
                 tris[t].geo_n
             };
-            let [a, b, _] = tri_vs[t];
+            let [a, b, _] = tri_vs[t].map(|i| i as usize);
             if v == a {
                 tris[t].n0 = nrm;
             } else if v == b {
@@ -1801,6 +1804,22 @@ mod source_normal_tests {
         assert_eq!(split.len(), 3);
         for t in split {
             assert_eq!([t.n0, t.n1, t.n2], [t.geo_n; 3]);
+        }
+    }
+
+    #[test]
+    fn high_valence_caps_do_not_smooth_into_the_side_wall() {
+        let mesh = neoblender_kernel::make_cylinder(1., 1.2, 1024);
+        let (tris, _, _) = flatten_scene_tris(&scene_with(mesh, 0.), &EvaluatedFrame::default());
+        assert_eq!(tris.len(), 4096);
+        for t in &tris {
+            for n in [t.n0, t.n1, t.n2] {
+                if t.geo_n[2].abs() > 0.9 {
+                    assert!((n[2] - t.geo_n[2]).abs() < 1e-6);
+                } else {
+                    assert_eq!(n[2], 0.);
+                }
+            }
         }
     }
 
