@@ -16,6 +16,19 @@ pub struct DenoiseBuffers {
 /// Preserves sharp silhouette boundaries, normal creases, and albedo texture edges while
 /// aggressively smoothing Monte Carlo illumination noise across smooth surfaces.
 pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> {
+    denoise(buffers, passes, None)
+}
+
+/// Sample-aware A-Trous preview for averaged CPU or worker films.
+///
+/// Uses three wavelet scales and both albedo and normal guides. A missing
+/// guide selects the ordinary three-pass filter. Supply the number of
+/// samples per pixel, not the number of passes through the renderer.
+pub fn denoise_guided(buffers: &DenoiseBuffers, samples: u32) -> Vec<[f32; 3]> {
+    denoise(buffers, 3, Some(samples.max(1)))
+}
+
+fn denoise(buffers: &DenoiseBuffers, passes: usize, guided_spp: Option<u32>) -> Vec<[f32; 3]> {
     let w = buffers.width as usize;
     let h = buffers.height as usize;
     let total = buffers.color.len();
@@ -29,11 +42,19 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
     let has_albedo = buffers.albedo.len() == total;
     let has_normal = buffers.normal.len() == total;
     let has_depth = buffers.depth.len() == total;
+    let guided = guided_spp.filter(|_| has_normal && has_albedo);
     let mut ping = sanitize_and_despike(&buffers.color, w, h);
     // Background classification is unchanged across passes. Cache it
     // once instead of evaluating every normal for every 5x5 neighborhood.
     let geometry: Vec<bool> = if has_normal {
-        let mask: Vec<_> = buffers.normal.iter().copied().map(surface).collect();
+        // A normal averaged over multiple surfaces may be short. Retain
+        // mixed silhouettes in guided mode, but leave sky pixels alone.
+        let min_len2 = if guided.is_some() { 0.01 } else { 0.25 };
+        let mask: Vec<_> = buffers
+            .normal
+            .iter()
+            .map(|n| n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > min_len2)
+            .collect();
         if !mask.iter().any(|&v| v) {
             return ping;
         }
@@ -53,12 +74,20 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
     }
     // The plane layout is fixed for all taps and all passes. Depth and
     // albedo edge weights apply only when we also have a normal guide.
-    ping = match (has_normal, has_albedo, has_depth) {
-        (false, _, _) => filter::<false, false, false>(buffers, ping, &geometry, num_passes),
-        (true, false, false) => filter::<true, false, false>(buffers, ping, &geometry, num_passes),
-        (true, false, true) => filter::<true, false, true>(buffers, ping, &geometry, num_passes),
-        (true, true, false) => filter::<true, true, false>(buffers, ping, &geometry, num_passes),
-        (true, true, true) => filter::<true, true, true>(buffers, ping, &geometry, num_passes),
+    ping = if let Some(spp) = guided {
+        if has_depth {
+            filter::<true, true, true, true>(buffers, ping, &geometry, 3, spp)
+        } else {
+            filter::<true, true, false, true>(buffers, ping, &geometry, 3, spp)
+        }
+    } else {
+        match (has_normal, has_albedo, has_depth) {
+            (false, _, _) => filter::<false, false, false, false>(buffers, ping, &geometry, num_passes, 0),
+            (true, false, false) => filter::<true, false, false, false>(buffers, ping, &geometry, num_passes, 0),
+            (true, false, true) => filter::<true, false, true, false>(buffers, ping, &geometry, num_passes, 0),
+            (true, true, false) => filter::<true, true, false, false>(buffers, ping, &geometry, num_passes, 0),
+            (true, true, true) => filter::<true, true, true, false>(buffers, ping, &geometry, num_passes, 0),
+        }
     };
 
     // Remodulate denoised illumination with crisp primary albedo
@@ -78,11 +107,50 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
     ping
 }
 
-fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
+#[inline]
+fn distance2(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let x = a[0] - b[0];
+    let y = a[1] - b[1];
+    let z = a[2] - b[2];
+    x * x + y * y + z * z
+}
+
+#[inline]
+fn luminance(c: [f32; 3]) -> f32 {
+    0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+}
+
+// For averaged, non-unit normals a dot product alone rejects even two
+// identical guides. Squared distance still distinguishes a real crease.
+#[inline]
+fn normal_weight<const GUIDED: bool>(a: [f32; 3], b: [f32; 3], pass: usize) -> f32 {
+    if GUIDED {
+        let similarity = (1. - 0.5 * distance2(a, b)).max(0.);
+        if similarity < 0.1 {
+            return 0.;
+        }
+        let weight = similarity.powi(4);
+        if pass == 0 {
+            weight
+        } else {
+            weight.powi(4)
+        }
+    } else {
+        let ndot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).max(0.);
+        if ndot < 0.75 {
+            return 0.;
+        }
+        let n8 = ndot.powi(8);
+        (n8 * n8) * n8
+    }
+}
+
+fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDED: bool>(
     buffers: &DenoiseBuffers,
     mut ping: Vec<[f32; 3]>,
     geometry: &[bool],
     num_passes: usize,
+    spp: u32,
 ) -> Vec<[f32; 3]> {
     let (w, h) = (buffers.width as usize, buffers.height as usize);
 
@@ -96,7 +164,15 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
         // Progressively tighten color-stopping sigma on coarser scales to avoid smearing contrast
         let sigma_c = 1.45f32 / (1.0 + 0.55 * pass as f32);
         let inv_sigma_c2 = 1.0 / (sigma_c * sigma_c);
-        let inv_sigma_a2 = 1.0 / (0.28f32 * 0.28f32);
+        // Narrow color tolerance as the variance of the mean falls.
+        // The coarse scales assume the finer passes already reduced noise.
+        let guided_sigma2 = if GUIDED {
+            [50.0, 5.4, 1.5][pass] / (spp as f32 + [0., 3., 10.][pass])
+        } else {
+            0.
+        };
+        let sigma_a = if GUIDED { [0.40f32, 0.25, 0.16][pass] } else { 0.28 };
+        let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
         let sigma_z = 0.08f32 * (step as f32).sqrt();
 
         let src = &ping;
@@ -120,7 +196,7 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
                 let a0 = if ALBEDO { buffers.albedo[idx] } else { [1.0, 1.0, 1.0] };
 
                 // Scale color tolerance relative to local luminance so highlights stay crisp
-                let lum0 = 0.2126 * c0[0] + 0.7152 * c0[1] + 0.0722 * c0[2];
+                let lum0 = luminance(c0);
                 let lum_scale = 1.0 / (0.15 + lum0 * lum0);
 
                 let mut sum = [0.0f32; 3];
@@ -143,15 +219,10 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
                                 continue;
                             }
                             let n1 = buffers.normal[sidx];
-                            let ndot = (n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2]).max(0.0);
-                            if ndot < 0.75 {
+                            let w_n = normal_weight::<GUIDED>(n0, n1, pass);
+                            if w_n == 0.0 {
                                 continue;
                             }
-                            // cos^24 with the same repeated squaring used by powi.
-                            let n2 = ndot * ndot;
-                            let n4 = n2 * n2;
-                            let n8 = n4 * n4;
-                            let w_n = (n8 * n8) * n8;
 
                             let w_z = if DEPTH {
                                 let z1 = buffers.depth[sidx];
@@ -163,12 +234,11 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
 
                             let w_a = if ALBEDO {
                                 let a1 = buffers.albedo[sidx];
-                                let da0 = a0[0] - a1[0];
-                                let da1 = a0[1] - a1[1];
-                                let da2 = a0[2] - a1[2];
-                                let d2 = da0 * da0 + da1 * da1 + da2 * da2;
+                                let d2 = distance2(a0, a1);
                                 if d2 == 0. {
                                     1.
+                                } else if GUIDED {
+                                    (1.0 / (1.0 + d2 * inv_sigma_a2 * 0.25)).powi(4)
                                 } else {
                                     (-d2 * inv_sigma_a2).exp()
                                 }
@@ -179,11 +249,16 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
                             k_weight = k_weight * w_n * w_z * w_a;
                         }
                         let c1 = src[sidx];
-                        let dc0 = c0[0] - c1[0];
-                        let dc1 = c0[1] - c1[1];
-                        let dc2 = c0[2] - c1[2];
-                        let dist_c2 = (dc0 * dc0 + dc1 * dc1 + dc2 * dc2) * lum_scale;
-                        let w_c = (-dist_c2 * inv_sigma_c2).exp();
+                        let dist_c2 = distance2(c0, c1);
+                        let w_c = if GUIDED {
+                            // Symmetric tolerance lets a dark, undersampled
+                            // center borrow light from a brighter neighbor.
+                            let mean = (lum0 + luminance(c1)) * 0.5;
+                            let tol = (0.015 + mean * mean) * guided_sigma2 * 2.;
+                            (tol / (tol + dist_c2)).powi(2)
+                        } else {
+                            (-(dist_c2 * lum_scale) * inv_sigma_c2).exp()
+                        };
                         let weight = k_weight * w_c;
                         sum[0] += c1[0] * weight;
                         sum[1] += c1[1] * weight;
@@ -210,11 +285,6 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool>(
 #[inline]
 fn taps(center: usize, step: i32, size: usize) -> [usize; 5] {
     [-2, -1, 0, 1, 2].map(|k| (center as i32 + k * step).clamp(0, size as i32 - 1) as usize)
-}
-
-#[inline]
-fn surface(n: [f32; 3]) -> bool {
-    n[0] * n[0] + n[1] * n[1] + n[2] * n[2] > 0.25
 }
 
 #[inline]
@@ -316,6 +386,41 @@ mod tests {
             albedo: vec![[0.4, 0.6, 0.8]; n],
             normal: vec![[0., 0., 1.]; n],
             depth: vec![],
+        }
+    }
+
+    #[test]
+    fn guided_preview_lifts_a_single_dark_sample_without_crossing_creases_or_sky() {
+        let mut b = image(9, 9);
+        b.albedo.fill([1.; 3]);
+        b.color.fill([1.; 3]);
+        b.color[40] = [0.; 3];
+        let low = denoise_guided(&b, 1);
+        assert!(low[40][0] > 0.7);
+        assert!(denoise_guided(&b, 1024)[40][0] < low[40][0]);
+        assert_eq!(low, denoise_guided(&b, 0));
+        for n in [[0.; 3], [0., 0., -1.]] {
+            b.normal[40] = n;
+            assert_eq!(denoise_guided(&b, 1)[40], [0.; 3]);
+        }
+        b.normal.fill([0., 0., 0.4]);
+        assert!(denoise_guided(&b, 1)[40][0] > 0.7);
+        b.depth = vec![1.; 81];
+        b.depth[40] = 9.;
+        // Depth is a continuous Gaussian weight with a small nonzero tail.
+        assert!(denoise_guided(&b, 1)[40].iter().all(|v| v.abs() < 1e-12));
+    }
+
+    #[test]
+    fn guided_preview_has_a_safe_fallback_for_partial_inputs() {
+        for (w, h) in [(1, 1), (7, 1), (1, 7), (9, 9)] {
+            let mut b = image(w, h);
+            b.color[0] = [f32::NAN, -1., f32::INFINITY];
+            assert!(denoise_guided(&b, 3).as_flattened().iter().all(|x| x.is_finite()));
+            b.normal.pop();
+            assert_eq!(denoise_guided(&b, 3), denoise_atrous(&b, 3));
+            b.albedo.clear();
+            assert_eq!(denoise_guided(&b, 3), denoise_atrous(&b, 3));
         }
     }
 

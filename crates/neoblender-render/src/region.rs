@@ -113,7 +113,7 @@ fn clamp_rect(x: f64, y: f64, w: f64, h: f64, width: u32, height: u32) -> Option
     })
 }
 
-/// Margin for a denoiser ("metal-nn", "oidn*", "optix", "atrous", "none") and the number of adaptive-sampling
+/// Margin for a denoiser ("metal-nn", "oidn*", "optix", "atrous", "guided", "none") and the number of adaptive-sampling
 /// convergence checks. `NB_REGION_MARGIN=<px>` replaces the denoiser part (measurements).
 pub fn margin_for(denoiser: &str, adaptive_checks: u32) -> u32 {
     let base = neoblender_ir::envvar::var("REGION_MARGIN")
@@ -121,7 +121,7 @@ pub fn margin_for(denoiser: &str, adaptive_checks: u32) -> u32 {
         .and_then(|v| v.trim().parse::<u32>().ok())
         .unwrap_or(match denoiser {
             "none" => 0,
-            "atrous" => ATROUS_MARGIN,
+            "atrous" | "guided" => ATROUS_MARGIN,
             "oidn-quality" | "oidn-quality-metal" => UNET_PREFILTER_MARGIN,
             _ => UNET_MARGIN,
         });
@@ -698,6 +698,7 @@ mod tests {
         assert_eq!((w.x, w.y, w.x + w.w, w.y + w.h), (0, 480, 803, 600));
         assert_eq!(margin_for("none", 3), 3);
         assert_eq!(margin_for("atrous", 0), ATROUS_MARGIN);
+        assert_eq!(margin_for("guided", 2), ATROUS_MARGIN + 2);
         assert_eq!(margin_for("oidn-quality-metal", 1), UNET_PREFILTER_MARGIN + 1);
         assert_eq!(margin_for("oidn-quality", 1), UNET_PREFILTER_MARGIN + 1);
         assert_eq!(margin_for("metal-nn", 0), UNET_MARGIN);

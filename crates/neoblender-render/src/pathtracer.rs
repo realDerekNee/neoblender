@@ -16,7 +16,7 @@ use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
 use crate::cycles_tex::{eval_height, graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
-use crate::denoiser::{denoise_atrous, DenoiseBuffers};
+use crate::denoiser::{denoise_atrous, denoise_guided, DenoiseBuffers};
 use crate::envmap::{build_alias_table, cached_env_map, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
@@ -40,7 +40,7 @@ pub(crate) use source_settings::source;
 mod glass_flux;
 mod layer_mean;
 mod preview;
-pub use preview::CpuPreview;
+pub use preview::{CpuPreview, PreviewFilter};
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -301,7 +301,7 @@ const NN_MAX_SPP: u32 = 64;
 /// default to OIDN, which tiles them.
 pub(crate) const NN_MAX_PIXELS: usize = 2160 * 2160;
 
-/// Denoiser choice: `HB_DENOISER=metal-nn|oidn|atrous`. Default: the Metal UNet for GPU renders at preview
+/// Denoiser choice: `NB_DENOISER=metal-nn|oidn|atrous|guided`. Default: the Metal UNet for GPU renders at preview
 /// sample counts (same network and output as OIDN "fast", ~3 ms instead of ~75 ms on the CPU), OIDN
 /// otherwise and whenever OIDN-specific settings (`HB_OIDN_QUALITY`, `HB_OIDN_PREFILTER`) ask for more.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -310,6 +310,7 @@ enum Denoiser {
     Oidn,
     OidnQuality,
     Atrous,
+    Guided,
 }
 
 pub(crate) fn denoise_disabled_by_env() -> bool {
@@ -326,7 +327,7 @@ pub(crate) fn denoise_disabled_by_env() -> bool {
 pub(crate) fn explicit_video_filter(name: Option<&str>) -> bool {
     matches!(
         name.unwrap_or_default().to_ascii_lowercase().as_str(),
-        "oidn" | "quality" | "atrous" | "a-trous"
+        "oidn" | "quality" | "atrous" | "a-trous" | "guided"
     )
 }
 
@@ -340,6 +341,7 @@ fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize, transmissive: bool) -
         "oidn" => Denoiser::Oidn,
         "quality" => Denoiser::OidnQuality,
         "atrous" | "a-trous" => Denoiser::Atrous,
+        "guided" => Denoiser::Guided,
         _ => {
             let oidn_custom = neoblender_ir::envvar::var("OIDN_QUALITY")
                 .map(|q| !q.eq_ignore_ascii_case("fast"))
@@ -6423,7 +6425,7 @@ fn cuda_gpu_denoise() -> bool {
             .unwrap_or_default()
             .to_ascii_lowercase()
             .as_str(),
-        "atrous" | "a-trous" | "none" | "off" | "0"
+        "atrous" | "a-trous" | "guided" | "none" | "off" | "0"
     )
 }
 
@@ -6875,7 +6877,7 @@ fn finish_hdr(
                 }
             }
         }
-        if out.is_none() && choice != Denoiser::Atrous {
+        if out.is_none() && !matches!(choice, Denoiser::Atrous | Denoiser::Guided) {
             // OIDN on Metal saves ~50 ms per 640x480 frame, but measured on Apple M6 it also slows the next
             // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
             // fixed per-request rule (not a timing threshold, which flip-flops between devices).
@@ -7021,7 +7023,6 @@ fn finish_hdr(
             }
         }
         out.unwrap_or_else(|| {
-            denoiser = "atrous";
             let bufs = DenoiseBuffers {
                 width: w,
                 height: h,
@@ -7030,7 +7031,13 @@ fn finish_hdr(
                 normal: normal.into_owned(),
                 depth: Vec::new(),
             };
-            denoise_atrous(&bufs, 4)
+            if choice == Denoiser::Guided {
+                denoiser = "guided";
+                denoise_guided(&bufs, spp)
+            } else {
+                denoiser = "atrous";
+                denoise_atrous(&bufs, 4)
+            }
         })
     } else {
         color.into_owned()

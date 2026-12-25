@@ -70,7 +70,7 @@ pub mod video;
 
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
-pub use denoiser::{denoise_atrous, DenoiseBuffers};
+pub use denoiser::{denoise_atrous, denoise_guided, DenoiseBuffers};
 pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
 pub use look::{apply_look, apply_look_in_frame};
@@ -80,8 +80,8 @@ pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, CpuPreview,
-    PathTraceOptions, PathTraceStats, PixelRect, Progressive, ProgressiveCamera, RenderDevice, BLENDER_SPP, FINAL_SPP,
-    PREVIEW_SPP,
+    PathTraceOptions, PathTraceStats, PixelRect, PreviewFilter, Progressive, ProgressiveCamera, RenderDevice,
+    BLENDER_SPP, FINAL_SPP, PREVIEW_SPP,
 };
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
