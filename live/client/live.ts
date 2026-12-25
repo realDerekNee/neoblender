@@ -33,10 +33,11 @@ export type Header = {
   kept?: number; // status "history-truncated": bytes the room kept
 };
 export type SceneMsg = {
+  frame?: number;
   objects: { id: string; mesh: string | null; mat: string; m: number[]; vis: boolean; parent: string | null }[];
   materials: Record<string, { c: number[]; met: number; r: number; t: number; ior: number; e: number[]; a: number; cc: number; tex?: { type: string; scale?: number; ring_scale?: number; color2?: number[] } }>;
   lights: any[];
-  camera: { pos: number[]; target: number[]; lens: number | null; sensor: number | null };
+  camera: { pos: number[]; target: number[]; up?: number[]; lens: number | null; sensor: number | null };
   aabb: [{ x: number; y: number; z: number }, { x: number; y: number; z: number }];
 };
 export type MeshMsg = { h: string; off: number; nv: number; nt: number; n: boolean; smooth: number; enc?: "q16w"; len?: number; min?: number[]; max?: number[] };
@@ -516,7 +517,7 @@ export class LiveView {
     (edges.material as THREE.LineBasicMaterial).opacity = 1;
   }
 
-  /** Frame the scene: the engine's camera if it has one, else a 3/4 view of the bounds. */
+  /** Fit the scene bounds in the viewer while preserving manual navigation. */
   fit(scene: SceneMsg, animate: boolean) {
     if (this.userMoved) return;
     const [a, b] = scene.aabb;

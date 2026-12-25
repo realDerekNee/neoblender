@@ -248,16 +248,25 @@ impl LiveTap {
         if !self.ok.swap(true, Ordering::Relaxed) {
             self.sent.clear();
         }
-        let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
+        use neoblender_ir::{Mat4, MeshPose, TriMesh};
+        use std::borrow::Cow;
+
+        let frame = call
+            .args
+            .get("frame")
+            .and_then(Value::as_f64)
+            .filter(|f| f.is_finite())
+            .unwrap_or(scene.timeline.start_frame as f64);
+        let ev = evaluate_frame(scene, frame);
         let mut mesh_hash = std::collections::BTreeMap::new();
         let mut meshes = Vec::new();
         let mut omitted: Vec<Value> = Vec::new();
-        for (id, m) in &scene.meshes {
+        let mut queue = |id: &str, source: Cow<'_, TriMesh>| {
+            let m = source.as_ref();
             let normals = authored_normals(m);
             let h = hash_mesh(m, normals, self.raw);
-            mesh_hash.insert(id.as_str(), h);
             if self.sent.contains(&h) {
-                continue;
+                return h;
             }
             // Only a shared room has a frame limit; a local relay takes any size.
             if self.view.is_some() && est_bytes(m.positions.len(), m.indices.len()) > OMIT_EST {
@@ -271,7 +280,7 @@ impl LiveTap {
                         m.indices.len() as f64 / 1e6
                     );
                 }
-                continue;
+                return h;
             }
             self.sent.insert(h);
             meshes.push(MeshJob {
@@ -279,24 +288,60 @@ impl LiveTap {
                 positions: m.positions.iter().map(wire_vec).collect(),
                 // Derived normals are rebuilt from the smoothing rule in the viewer.
                 normals: normals.map(|ns| ns.iter().map(wire_vec).collect()),
-                indices: m.indices.clone(),
                 smooth: m.smooth_angle_deg,
+                indices: match source {
+                    Cow::Borrowed(mesh) => mesh.indices.clone(),
+                    Cow::Owned(mesh) => mesh.indices,
+                },
             });
+            h
+        };
+
+        // Rigid instances share their local geometry. Only a skinned instance
+        // needs a mesh baked in world space, which travels with an identity
+        // transform. Don't send the unused rest mesh on every first pose.
+        let mut posed = HashMap::new();
+        let mut only_skinned = HashSet::new();
+        if !ev.bone_world.is_empty() {
+            for obj in scene.objects.values().filter(|o| o.rig_attach.is_some()) {
+                let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+                    continue;
+                };
+                let pose = MeshPose::at_frame(scene, &ev, obj, mesh);
+                if pose.skinned() {
+                    posed.insert(obj.id.as_str(), queue(&obj.id, Cow::Owned(pose.surface())));
+                    only_skinned.insert(obj.mesh_id.as_str());
+                }
+            }
+            if !only_skinned.is_empty() {
+                for obj in scene.objects.values().filter(|o| !posed.contains_key(o.id.as_str())) {
+                    only_skinned.remove(obj.mesh_id.as_str());
+                }
+            }
+        }
+        for (id, mesh) in &scene.meshes {
+            if !only_skinned.contains(id.as_str()) {
+                mesh_hash.insert(id.as_str(), queue(id, Cow::Borrowed(mesh)));
+            }
         }
         let objects: Vec<Value> = scene
             .objects
             .values()
             .map(|o| {
-                let m = ev.object_world.get(&o.id).map(|m| m.cols).unwrap_or([
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ]);
+                let baked = posed.get(o.id.as_str());
+                let m = match baked {
+                    Some(_) => Mat4::IDENTITY,
+                    None => ev
+                        .object_world
+                        .get(&o.id)
+                        .copied()
+                        .unwrap_or_else(|| o.transform.to_mat4()),
+                }
+                .cols;
                 let flat: Vec<f64> = m.iter().flat_map(|c| c.iter().copied()).collect();
                 json!({
                     "id": o.id,
-                    "mesh": mesh_hash.get(o.mesh_id.as_str()).map(|h| format!("{h:016x}")),
+                    "mesh": baked.or_else(|| mesh_hash.get(o.mesh_id.as_str())).map(|h| format!("{h:016x}")),
                     "mat": o.material_id,
                     "m": flat,
                     "vis": o.visible,
@@ -338,13 +383,14 @@ impl LiveTap {
             "t_built": t_built,
             "t_emit": now_ms(),
             "scene": {
+                "frame": ev.frame,
                 "units": serde_json::to_value(&scene.units).unwrap_or(Value::Null),
                 "objects": objects,
                 "materials": materials,
                 "lights": lights,
                 "env": serde_json::to_value(&scene.environment.preset).unwrap_or(Value::Null),
                 "camera": {
-                    "pos": ev.camera_pos, "target": ev.camera_target,
+                    "pos": ev.camera_pos, "target": ev.camera_target, "up": cam.map(|c| c.up_at(ev.frame)).unwrap_or([0.,0.,1.]),
                     "lens": cam.map(|c| c.lens_mm), "sensor": cam.map(|c| c.sensor_width_mm),
                 },
                 "aabb": [ev.scene_aabb.min, ev.scene_aabb.max],
@@ -976,6 +1022,76 @@ mod tests {
             t_call: 0.,
             image: None,
         }
+    }
+
+    fn animated_scene() -> Scene {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(include_str!("../tests/fixtures/hinge.nb"), true)
+            .unwrap();
+        session.scene
+    }
+
+    #[test]
+    fn posed_meshes_follow_the_requested_frame_once_and_reuse_sent_geometry() {
+        let scene = animated_scene();
+        let mut tap = tap();
+        let mut sent = HashMap::new();
+        let mut pin_keys = HashSet::new();
+        for (frame, added) in [(0., 2), (4.5, 1), (10., 1), (10., 0), (0., 0)] {
+            let args = json!({"frame": frame});
+            let job = tap.job(&Call { args: &args, ..call() }, &scene, 0.);
+            let h = &job.header["scene"];
+            assert_eq!(h["frame"], frame);
+            assert_eq!(h["camera"]["up"], json!(scene.cameras[0].up_at(frame)));
+            assert_eq!(job.meshes.len(), added);
+            for m in job.meshes {
+                assert!(sent.insert(format!("{:016x}", m.hash), m).is_none());
+            }
+            let objects = h["objects"].as_array().unwrap();
+            let pin = objects.iter().find(|o| o["id"] == "pin").unwrap();
+            let key = pin["mesh"].as_str().unwrap();
+            pin_keys.insert(key.to_owned());
+            let (lo, hi) = bounds(&sent[key].positions);
+            let angle = (frame * 9f64).to_radians();
+            for (k, expected) in [angle.sin(), 0., angle.cos()].into_iter().enumerate() {
+                assert!(((lo[k] + hi[k]) * 0.5 - expected).abs() < 1e-6);
+            }
+            assert_eq!(pin["m"], json!(neoblender_ir::Mat4::IDENTITY.cols.concat()));
+            let ev = evaluate_frame(&scene, frame);
+            let stop = objects.iter().find(|o| o["id"] == "stop").unwrap();
+            assert_eq!(stop["m"], json!(ev.object_world["stop"].cols.concat()));
+            assert_eq!(h["aabb"], json!([ev.scene_aabb.min, ev.scene_aabb.max]));
+        }
+        assert_eq!(pin_keys.len(), 3);
+    }
+
+    #[test]
+    fn a_rigid_copy_of_a_skinned_part_keeps_its_rest_shape() {
+        let mut scene = animated_scene();
+        let mut copy = scene.objects["pin"].clone();
+        copy.id = "copy".to_owned();
+        copy.rig_attach = None;
+        scene.objects.insert(copy.id.clone(), copy);
+        let mut tap = tap();
+        let job = tap.job(
+            &Call {
+                args: &json!({"frame": 10}),
+                ..call()
+            },
+            &scene,
+            0.,
+        );
+        let objects = job.header["scene"]["objects"].as_array().unwrap();
+        let key = |name: &str| {
+            objects.iter().find(|o| o["id"] == name).unwrap()["mesh"]
+                .as_str()
+                .unwrap()
+        };
+        assert_ne!(key("copy"), key("pin"));
+        assert!(job.meshes.iter().any(|m| format!("{:016x}", m.hash) == key("copy")));
+        let job = tap.job(&call(), &scene, 0.);
+        assert_eq!(job.header["scene"]["frame"], scene.timeline.start_frame as f64);
     }
 
     #[test]
