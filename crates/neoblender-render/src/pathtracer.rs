@@ -17,7 +17,7 @@ use crate::bvh4::Bvh4;
 use crate::clock::Instant;
 use crate::cycles_tex::{eval_height, graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
-use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
+use crate::envmap::{build_alias_table, cached_env_map, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
     energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_alpha, ggx_d_aniso, ggx_d_at,
@@ -39,6 +39,8 @@ mod source_settings;
 pub(crate) use source_settings::source;
 mod glass_flux;
 mod layer_mean;
+mod preview;
+pub use preview::CpuPreview;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -2862,43 +2864,6 @@ pub(crate) struct Ctx<'a> {
     _p: std::marker::PhantomData<&'a ()>,
 }
 
-/// World map for `env`, reused while the environment stays the same (baking the analytic sky + its
-/// sampling CDFs is 2-10 ms, and agents re-render the same world many times).
-fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
-    use std::sync::{Arc, Mutex};
-    static CACHE: Mutex<Option<(String, Arc<EnvMap>)>> = Mutex::new(None);
-    // A relative HDRI path names a different file per working directory (resident processes serve many),
-    // so key on the resolved file as well as its size and modification time.
-    let stamp = env.hdri_path.as_ref().and_then(|p| {
-        let m = std::fs::metadata(p).ok()?;
-        Some((std::fs::canonicalize(p).ok(), m.len(), m.modified().ok()))
-    });
-    let key = format!("{env:?}|{stamp:?}");
-    if let Ok(c) = CACHE.lock() {
-        if let Some((k, m)) = c.as_ref() {
-            if *k == key {
-                return m.clone();
-            }
-        }
-    }
-    // A raster AmbientLight illuminates diffuse surfaces only; it isn't an
-    // environment map and must not appear in metallic or dielectric reflections.
-    let m = if env.raster_lighting.is_some()
-        && matches!(env.preset, neoblender_ir::EnvPreset::Solid)
-        && env.hdri_path.is_none()
-    {
-        let mut world = env.clone();
-        world.bg_color = [0.; 3];
-        Arc::new(EnvMap::from_environment(&world))
-    } else {
-        Arc::new(EnvMap::from_environment(env))
-    };
-    if let Ok(mut c) = CACHE.lock() {
-        *c = Some((key, m.clone()));
-    }
-    m
-}
-
 impl Ctx<'_> {
     fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
         self.contacts.get_or_init(|| {
@@ -4416,25 +4381,31 @@ fn trace_path<const SPLIT: bool>(
         }
 
         let Some(h) = hit else {
-            let le = if camera_ray {
-                if let (Some(map), Some((fwd, right, up, hw, hh))) = (&ctx.camera_background_map, ctx.camera_basis) {
-                    let k = dot(d, fwd).max(1e-6);
-                    let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
-                    [v[0], v[1], v[2]]
+            let (le, w) = if let Some(e) = ctx.lights.env_entry.filter(|_| !camera_ray && mis_pdf > 0.) {
+                let (le, pdf) = ctx.env.eval_pdf(d);
+                (
+                    le,
+                    power_heuristic(mis_pdf, pdf * light_sel_pdf(&ctx.lights, mis_origin, e)),
+                )
+            } else {
+                let le = if camera_ray {
+                    if let (Some(map), Some((fwd, right, up, hw, hh))) = (&ctx.camera_background_map, ctx.camera_basis)
+                    {
+                        let k = dot(d, fwd).max(1e-6);
+                        let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
+                        [v[0], v[1], v[2]]
+                    } else {
+                        ctx.camera_background.unwrap_or_else(|| ctx.env.eval(d))
+                    }
                 } else {
-                    ctx.camera_background.unwrap_or_else(|| ctx.env.eval(d))
-                }
-            } else {
-                ctx.env.eval(d)
-            };
-            let w = if mis_pdf < 0. && ctx.lights.env_entry.is_some() {
-                0.
-            } else if camera_ray || mis_pdf <= 0.0 {
-                1.0
-            } else if let Some(e) = ctx.lights.env_entry {
-                power_heuristic(mis_pdf, ctx.env.pdf(d) * light_sel_pdf(&ctx.lights, mis_origin, e))
-            } else {
-                1.0
+                    ctx.env.eval(d)
+                };
+                let w = if mis_pdf < 0. && ctx.lights.env_entry.is_some() {
+                    0.
+                } else {
+                    1.
+                };
+                (le, w)
             };
             add_path_contribution::<SPLIT>(
                 ctx.transport,
@@ -5451,15 +5422,85 @@ pub struct ProgressiveCamera {
     pub focus: f32,
 }
 
+/// Above this many triangles [`Progressive`] skips coincident-contact pairing (see `contact_pair`).
+pub const PROGRESSIVE_CONTACT_LIMIT: usize = 150_000;
+
+/// A viewer's own registered images. Two views may use the same names
+/// without sharing mutable state. Dropping the view releases its assets.
+#[derive(Default)]
+pub struct ProgressiveAssets {
+    textures: TextureLoader,
+    worlds: std::collections::HashMap<String, Arc<EnvMap>>,
+}
+
+impl ProgressiveAssets {
+    /// Register a top-to-bottom RGBA8 texture in this view.
+    pub fn add_image(&mut self, path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
+        self.textures.add_image(path, width, height, rgba)
+    }
+
+    /// Register an equirectangular world. Its sampling table depends on
+    /// the source pixels alone and can outlive lighting edits.
+    pub fn add_hdr(&mut self, path: &str, width: usize, height: usize, rgb: Vec<[f32; 3]>) -> Result<(), String> {
+        let map = EnvMap::from_registered(path, width, height, rgb)?;
+        self.worlds.insert(path.to_owned(), Arc::new(map));
+        Ok(())
+    }
+
+    fn world(&mut self, env: &neoblender_ir::Environment) -> Arc<EnvMap> {
+        let Some(map) = env.hdri_path.as_ref().and_then(|p| self.worlds.get_mut(p)) else {
+            return cached_env_map(env);
+        };
+        let strength = env.strength.max(0.);
+        let rotation = EnvMap::rotation(env.hdri_rotation_deg);
+        if map.strength.to_bits() != strength.to_bits() || map.rotation_turns.to_bits() != rotation.to_bits() {
+            let current = Arc::make_mut(map);
+            current.strength = strength;
+            current.rotation_turns = rotation;
+        }
+        map.clone()
+    }
+}
+
+/// Geometry, material assignments and traversal data of a progressive
+/// view. The underlying meshes and object transforms remain fixed while
+/// the viewer changes lamps, world settings, images and bounce depth.
+pub struct ProgressiveGeometry {
+    tree: crate::bvh::CpuBvh,
+    wide: OnceLock<Arc<Bvh4>>,
+    contacts: OnceLock<Arc<crate::contact_pair::ContactPairs>>,
+    materials: Vec<Material>,
+    obj_inv: Vec<[[f32; 4]; 3]>,
+    obj_tex: Vec<[f32; 6]>,
+}
+
+impl ProgressiveGeometry {
+    /// Snapshot all geometry and material specifications for this frame.
+    pub fn new(scene: &Scene, frame: &EvaluatedFrame) -> Self {
+        let (tree, materials, ids) = Bvh::from_scene(scene, frame);
+        Self {
+            tree: tree.into(),
+            wide: OnceLock::new(),
+            contacts: OnceLock::new(),
+            materials,
+            obj_inv: object_inverses(scene, frame, &ids),
+            obj_tex: object_texspaces(scene, &ids),
+        }
+    }
+
+    /// Apply the lighting and render settings of `scene` to this snapshot.
+    /// Create a new snapshot for mesh, transform or material definition edits.
+    pub fn prepare(self, scene: &Scene, max_bounces: u32, assets: &mut ProgressiveAssets) -> Progressive {
+        Progressive::from_geometry(self, scene, max_bounces, assets)
+    }
+}
+
 /// A scene prepared once for progressive CPU rendering: the BVH, materials, lights and world map are
 /// built by [`Progressive::new`], then every [`Progressive::render_rows`] call traces `spp` more samples
 /// per pixel for a band of rows, from any camera. Interactive viewers (browsers, where WebAssembly has no
 /// threads) run one per worker, split the rows between them and keep the running sums, so the picture
 /// refines while the camera rests and starts over when it moves. Same kernel, materials and lights as
 /// [`render_pathtrace`] on the CPU, without adaptive sampling or the denoiser.
-/// Above this many triangles [`Progressive`] skips coincident-contact pairing (see `contact_pair`).
-pub const PROGRESSIVE_CONTACT_LIMIT: usize = 150_000;
-
 pub struct Progressive {
     ctx: Ctx<'static>,
     tris: usize,
@@ -5482,26 +5523,54 @@ impl Progressive {
     }
 
     pub fn new(scene: &Scene, frame: &EvaluatedFrame, max_bounces: u32) -> Self {
-        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        ProgressiveGeometry::new(scene, frame).prepare(scene, max_bounces, &mut ProgressiveAssets::default())
+    }
+
+    /// Release the current images and lighting while retaining geometry
+    /// for the next preparation. The contact table depends on the stored
+    /// material definitions, not texture pixels or lights.
+    pub fn into_geometry(self) -> ProgressiveGeometry {
+        let ctx = self.ctx;
+        ProgressiveGeometry {
+            tree: ctx.cpu_bvh.into_inner().expect("progressive CPU tree"),
+            wide: ctx.bvh4,
+            contacts: ctx.contacts,
+            materials: ctx.mats.into_iter().map(|mi| mi.m).collect(),
+            obj_inv: ctx.obj_inv,
+            obj_tex: ctx.obj_tex,
+        }
+    }
+
+    fn from_geometry(
+        geometry: ProgressiveGeometry,
+        scene: &Scene,
+        max_bounces: u32,
+        assets: &mut ProgressiveAssets,
+    ) -> Self {
+        let ProgressiveGeometry {
+            tree,
+            wide,
+            contacts,
+            materials,
+            obj_inv,
+            obj_tex,
+        } = geometry;
+        let bvh = tree.tree();
         let radius = bvh
             .nodes
             .first()
             .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
-        let mut textures = TextureLoader::default();
+        let mut textures = assets.textures.clone();
         let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
-        let obj_inv = object_inverses(scene, frame, &obj_ids);
-        let obj_tex = object_texspaces(scene, &obj_ids);
-        let env = cached_env_map(&scene.environment);
+        let env = assets.world(&scene.environment);
         let lights = build_lights(scene, &bvh.tris, radius, &mats, &env);
         let _ = tables();
         let tris = bvh.tris.len();
-        let cpu_bvh = OnceLock::new();
-        let _ = cpu_bvh.set(bvh.into());
         let ctx = Ctx {
             tris: Vec::new(),
-            cpu_bvh,
-            bvh4: OnceLock::new(),
-            contacts: OnceLock::new(),
+            cpu_bvh: OnceLock::from(tree),
+            bvh4: wide,
+            contacts,
             mats,
             obj_inv,
             obj_tex,
@@ -5553,7 +5622,7 @@ impl Progressive {
         // Build the 4-wide BVH and the contact pairs now, so the first pass is not the slow one. Exact
         // coincident-contact resolution costs seconds per worker on large scenes in WebAssembly (OGIVE,
         // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
-        if tris > PROGRESSIVE_CONTACT_LIMIT {
+        if tris > PROGRESSIVE_CONTACT_LIMIT && ctx.contacts.get().is_none() {
             let _ = ctx.bvh4();
             let _ = ctx
                 .contacts
@@ -5634,6 +5703,18 @@ enum CpuGuideMode {
     Off,
     Standard,
     Hdr,
+}
+
+impl CpuGuideMode {
+    fn for_render(ctx: &Ctx, guides: bool) -> Self {
+        if !guides {
+            Self::Off
+        } else if cpu_hdr_guide(ctx) {
+            Self::Hdr
+        } else {
+            Self::Standard
+        }
+    }
 }
 
 struct CpuGuidePlanes {
@@ -6020,23 +6101,7 @@ fn render_cpu_adaptive(
     (color, planes.albedo, planes.normal)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_cpu(
-    ctx: &Ctx,
-    win: Window,
-    spp: u32,
-    seed: u32,
-    eye_f: [f32; 3],
-    fwd_f: [f32; 3],
-    right_f: [f32; 3],
-    up_f: [f32; 3],
-    half_w: f32,
-    half_h: f32,
-    aperture: f32,
-    focus: f32,
-    adaptive: Option<crate::adaptive::Adaptive>,
-    guides: bool,
-) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+fn prepare_cpu_tables(ctx: &Ctx) {
     // Build contact data before workers enter the pixel loop. Its own
     // parallel queries need the pool free of threads waiting on OnceLock.
     let _ = ctx.contact_pairs();
@@ -6065,14 +6130,28 @@ fn render_cpu(
             crate::microfacet::reflection_tables();
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_cpu(
+    ctx: &Ctx,
+    win: Window,
+    spp: u32,
+    seed: u32,
+    eye_f: [f32; 3],
+    fwd_f: [f32; 3],
+    right_f: [f32; 3],
+    up_f: [f32; 3],
+    half_w: f32,
+    half_h: f32,
+    aperture: f32,
+    focus: f32,
+    adaptive: Option<crate::adaptive::Adaptive>,
+    guides: bool,
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    prepare_cpu_tables(ctx);
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
-    let mode = if !guides {
-        CpuGuideMode::Off
-    } else if cpu_hdr_guide(ctx) {
-        CpuGuideMode::Hdr
-    } else {
-        CpuGuideMode::Standard
-    };
+    let mode = CpuGuideMode::for_render(ctx, guides);
     let ideal = ideal_guide_samples(&ctx.mats, mode);
     let cam = CpuCam {
         w: win.film_w,

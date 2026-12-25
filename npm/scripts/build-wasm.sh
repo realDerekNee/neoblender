@@ -14,14 +14,21 @@ features="${FEATURES:-}"
 
 cd "$root"
 # shellcheck disable=SC2086
-cargo build -p neoblender-wasm --target wasm32-unknown-unknown --profile "$profile" $features
-raw="$root/target/wasm32-unknown-unknown/$profile/neoblender_wasm.wasm"
+cargo build --locked -p neoblender-wasm --target wasm32-unknown-unknown --profile "$profile" $features
+raw="${CARGO_TARGET_DIR:-$root/target}/wasm32-unknown-unknown/$profile/neoblender_wasm.wasm"
 
-rm -rf "$here/pkg"
-wasm-bindgen --target web --out-dir "$here/pkg" --out-name neoblender_wasm "$raw"
-rm -f "$here/pkg/.gitignore" "$here/pkg/package.json"
+# Leave the previous package available if either generator fails.
+staging="$(mktemp -d "$here/.wasm-build.XXXXXX")"
+trap 'rm -rf "$staging"' EXIT
+# Debug names can add several MB even when wasm-opt is unavailable.
+# Leave them in the unoptimized bundle for profiling on request.
+set --
+if [ "${KEEP_WASM_NAMES:-0}" != "1" ]; then
+  set -- --remove-name-section
+fi
+wasm-bindgen --target web --out-dir "$staging" --out-name neoblender_wasm "$@" "$raw"
 
-wasm="$here/pkg/neoblender_wasm_bg.wasm"
+wasm="$staging/neoblender_wasm_bg.wasm"
 if [ "${NO_WASM_OPT:-0}" != "1" ] && command -v wasm-opt >/dev/null 2>&1; then
   # wasm-bindgen output uses these post-MVP features (enabled by default in Rust's wasm32 target).
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
@@ -30,7 +37,13 @@ if [ "${NO_WASM_OPT:-0}" != "1" ] && command -v wasm-opt >/dev/null 2>&1; then
   mv "$wasm.opt" "$wasm"
 fi
 
+mkdir -p "$here/pkg/docs/licenses/rattle"
+cp "$root/THIRD_PARTY_NOTICES.md" "$here/pkg/"
+cp "$root/docs/licenses/rattle/"{LICENSE,NOTICE} "$here/pkg/docs/licenses/rattle/"
 cp "$root/SKILL.md" "$here/SKILL.md"
+for name in neoblender_wasm{.js,.d.ts,_bg.wasm,_bg.wasm.d.ts}; do
+  cp "$staging/$name" "$here/pkg/$name"
+done
 
 size=$(wc -c < "$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')

@@ -121,7 +121,7 @@ pub mod core {
             Ok(out.to_string())
         }
 
-        fn frame_or_start(&self, frame: Option<f64>) -> f64 {
+        pub(super) fn frame_or_start(&self, frame: Option<f64>) -> f64 {
             frame.unwrap_or(self.session.scene.timeline.start_frame as f64)
         }
 
@@ -361,6 +361,29 @@ impl Session {
         Ok(png)
     }
 
+    /// Start a progressive preview of the selected frame in the scene camera.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = createPreview)]
+    pub fn create_preview(
+        &self,
+        width: u32,
+        height: u32,
+        frame: Option<f64>,
+        max_bounces: u32,
+        seed: u32,
+        denoise: bool,
+    ) -> Result<Preview, JsError> {
+        let scene = &self.core.session.scene;
+        let frame = self.core.frame_or_start(frame);
+        if !frame.is_finite() {
+            return Err(JsError::new("frame must be finite"));
+        }
+        let ev = neoblender_kernel::evaluate_frame(scene, frame);
+        let inner = neoblender_render::CpuPreview::new(scene, &ev, width, height, max_bounces, seed, denoise)
+            .map_err(|e| JsError::new(&e))?;
+        Ok(Preview { inner })
+    }
+
     pub fn snapshot(&mut self, name: &str) {
         self.core.session.snapshot(name);
     }
@@ -388,6 +411,46 @@ pub fn last_pathtrace_stats() -> String {
 // Progressive path tracing for interactive viewers
 // ---------------------------------------------------------------------------------------------
 
+/// A fixed scene snapshot with a running linear film. No scene or camera
+/// data needs to cross the JS boundary between sample passes.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+pub struct Preview {
+    inner: neoblender_render::CpuPreview,
+}
+
+#[cfg(feature = "pathtrace")]
+impl Preview {
+    fn image(&mut self, look: &str, exposure: f32) -> Result<neoblender_render::ImageBuffer, JsError> {
+        let view = neoblender_render::ViewTransform::from_str_loose(look)
+            .ok_or_else(|| JsError::new(&format!("unknown view transform '{look}'")))?;
+        self.inner.image(view, exposure).map_err(|e| JsError::new(&e))
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+impl Preview {
+    #[wasm_bindgen(getter)]
+    pub fn samples(&self) -> u32 {
+        self.inner.samples()
+    }
+
+    /// Add this many samples per pixel, returning the cumulative count.
+    pub fn advance(&mut self, samples: u32) -> Result<u32, JsError> {
+        self.inner.advance(samples).map_err(|e| JsError::new(&e))
+    }
+
+    /// Row-major, top-left RGBA8. Display changes leave the film untouched.
+    pub fn rgba(&mut self, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
+        Ok(self.image(look, exposure)?.rgba)
+    }
+
+    pub fn png(&mut self, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
+        Ok(self.image(look, exposure)?.encode_png())
+    }
+}
+
 /// A scene for progressive path tracing in a browser viewer. The viewer hands over what it already has in
 /// memory: world-space triangles (NeoBlender Z-up, meters), materials as `neoblender_ir::Material` JSON
 /// whose image maps name textures registered with `addImage`, and the world/lights as JSON. After
@@ -397,15 +460,43 @@ pub fn last_pathtrace_stats() -> String {
 #[wasm_bindgen]
 pub struct Tracer {
     scene: neoblender_ir::Scene,
-    prepared: Option<neoblender_render::Progressive>,
+    assets: neoblender_render::pathtracer::ProgressiveAssets,
+    view: View,
     /// Lights kept out of glossy reflections (`setWorld` `hidden_in_glossy`).
     hidden_in_glossy: Vec<String>,
+}
+
+#[cfg(feature = "pathtrace")]
+#[derive(Default)]
+enum View {
+    #[default]
+    Empty,
+    Geometry(neoblender_render::pathtracer::ProgressiveGeometry),
+    Ready(neoblender_render::Progressive),
+}
+
+#[cfg(feature = "pathtrace")]
+impl View {
+    fn invalidate_lighting(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::Ready(frame) => Self::Geometry(frame.into_geometry()),
+            other => other,
+        };
+    }
 }
 
 #[cfg(feature = "pathtrace")]
 impl Default for Tracer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+impl Tracer {
+    /// Register a borrowed RGB slice from Rust. WebAssembly can transfer its allocation directly.
+    pub fn add_hdr(&mut self, path: &str, width: u32, height: u32, rgb: &[f32]) -> Result<(), JsError> {
+        self.add_hdr_pixels(path, width, height, rgb.into())
     }
 }
 
@@ -426,7 +517,8 @@ impl Tracer {
         scene.environment.bg_color = [0.0; 3];
         Tracer {
             scene,
-            prepared: None,
+            assets: Default::default(),
+            view: View::Empty,
             hidden_in_glossy: Vec::new(),
         }
     }
@@ -446,11 +538,24 @@ impl Tracer {
         material: &str,
     ) -> Result<(), JsError> {
         let n = positions.len() / 3;
-        if n == 0 || indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= n) {
+        if n == 0
+            || positions.len() % 3 != 0
+            || (!normals.is_empty() && normals.len() != positions.len())
+            || (!uvs.is_empty() && uvs.len() != n * 2)
+            || (!uv1.is_empty() && uv1.len() != n * 2)
+            || indices.len() % 3 != 0
+            || indices.iter().any(|&i| i as usize >= n)
+        {
             return Err(JsError::new(&format!(
                 "{id}: invalid mesh ({n} vertices, {} indices)",
                 indices.len()
             )));
+        }
+        if ![positions, normals, uvs, uv1]
+            .iter()
+            .all(|values| values.iter().all(|x| x.is_finite()))
+        {
+            return Err(JsError::new(&format!("{id}: non-finite mesh data")));
         }
         let mat: neoblender_ir::Material =
             serde_json::from_str(material).map_err(|e| JsError::new(&format!("{id}: material: {e}")))?;
@@ -491,22 +596,34 @@ impl Tracer {
                 tags: Vec::new(),
             },
         );
-        self.prepared = None;
+        self.view = View::Empty;
         Ok(())
     }
 
     /// Register a decoded texture (RGBA8, rows top to bottom) under the path material image maps use.
     #[wasm_bindgen(js_name = addImage)]
     pub fn add_image(&mut self, path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), JsError> {
-        neoblender_render::register_image(path, width, height, rgba).map_err(|e| JsError::new(&e))
+        self.assets
+            .add_image(path, width, height, rgba)
+            .map_err(|e| JsError::new(&e))?;
+        self.view.invalidate_lighting();
+        Ok(())
     }
 
     /// Register a linear equirectangular world map (RGB floats, rows top to bottom) under `path`; name it
     /// as `environment.hdri_path` in `setWorld`.
     #[wasm_bindgen(js_name = addHdr)]
-    pub fn add_hdr(&mut self, path: &str, width: u32, height: u32, rgb: &[f32]) -> Result<(), JsError> {
-        let px: Vec<[f32; 3]> = rgb.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
-        neoblender_render::envmap::register_hdr(path, width as usize, height as usize, px).map_err(|e| JsError::new(&e))
+    pub fn add_hdr_pixels(&mut self, path: &str, width: u32, height: u32, rgb: Box<[f32]>) -> Result<(), JsError> {
+        // The JavaScript glue has already copied the input into linear memory.
+        // Both element types have the same alignment. A partial pixel fails
+        // the checked cast before any existing registration is changed.
+        let px: Box<[[f32; 3]]> = bytemuck::allocation::try_cast_slice_box(rgb)
+            .map_err(|_| JsError::new("HDR pixels require complete RGB triples"))?;
+        self.assets
+            .add_hdr(path, width as usize, height as usize, px.into_vec())
+            .map_err(|e| JsError::new(&e))?;
+        self.view.invalidate_lighting();
+        Ok(())
     }
 
     /// World and lights: JSON `{ "environment": Environment, "lights": [Light], "hidden_in_glossy": [id] }`
@@ -514,6 +631,9 @@ impl Tracer {
     #[wasm_bindgen(js_name = setWorld)]
     pub fn set_world(&mut self, json: &str) -> Result<(), JsError> {
         let mut w: serde_json::Value = serde_json::from_str(json).map_err(|e| JsError::new(&format!("world: {e}")))?;
+        if !w.is_object() {
+            return Err(JsError::new("world must be a JSON object"));
+        }
         let environment: neoblender_ir::Environment = serde_json::from_value(w["environment"].take())
             .map_err(|e| JsError::new(&format!("world.environment: {e}")))?;
         let lights: Vec<neoblender_ir::Light> = match w["lights"].take() {
@@ -526,17 +646,25 @@ impl Tracer {
         };
         self.scene.environment = environment;
         self.scene.lights = lights;
-        self.prepared = None;
+        self.view.invalidate_lighting();
         Ok(())
     }
 
-    /// Build the BVH, materials, lights and world map. Returns the triangle count.
+    /// Prepare after any asset or scene edit. Only mesh edits rebuild
+    /// the geometry, traversal tree and contact tables. Returns the triangle count.
     pub fn prepare(&mut self, max_bounces: u32) -> u32 {
-        let frame = neoblender_kernel::evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
-        let mut p = neoblender_render::Progressive::new(&self.scene, &frame, max_bounces);
+        let geometry = match std::mem::take(&mut self.view) {
+            View::Ready(p) => p.into_geometry(),
+            View::Geometry(g) => g,
+            View::Empty => {
+                let frame = neoblender_kernel::evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+                neoblender_render::pathtracer::ProgressiveGeometry::new(&self.scene, &frame)
+            }
+        };
+        let mut p = geometry.prepare(&self.scene, max_bounces, &mut self.assets);
         p.hide_in_glossy(&self.scene, &self.hidden_in_glossy);
         let n = p.triangles() as u32;
-        self.prepared = Some(p);
+        self.view = View::Ready(p);
         n
     }
 
@@ -555,13 +683,19 @@ impl Tracer {
         seed: u32,
         sample_base: u32,
     ) -> Result<Vec<f32>, JsError> {
-        if camera.len() < 16 {
-            return Err(JsError::new("camera needs 16 floats"));
+        if camera.len() < 16 || !camera[..16].iter().all(|x| x.is_finite()) {
+            return Err(JsError::new("camera needs 16 finite floats"));
         }
-        let p = self
-            .prepared
-            .as_mut()
-            .ok_or_else(|| JsError::new("call prepare() first"))?;
+        let rows = y1.min(height).saturating_sub(y0);
+        if width == 0 || height == 0 || u64::from(rows) * u64::from(width) > (isize::MAX as u64 / 36) {
+            return Err(JsError::new("invalid render dimensions"));
+        }
+        if sample_base.checked_add(spp).is_none() {
+            return Err(JsError::new("sample range overflows u32"));
+        }
+        let View::Ready(p) = &mut self.view else {
+            return Err(JsError::new("call prepare() first"));
+        };
         let v = |i: usize| [camera[i], camera[i + 1], camera[i + 2]];
         let cam = neoblender_render::ProgressiveCamera {
             eye: v(0),
@@ -687,6 +821,76 @@ mod progressive_tests {
     fn mean(v: &[f32], offset: usize) -> [f32; 3] {
         let n = (v.len() / 9) as f32;
         std::array::from_fn(|c| v.chunks_exact(9).map(|p| p[offset + c]).sum::<f32>() / n)
+    }
+
+    #[test]
+    fn tracer_keeps_geometry_through_lighting_edits_and_owns_its_images() {
+        use super::{Tracer, View};
+        let camera = [0., 0., 3., 0., 0., -1., 1., 0., 0., 0., 1., 0., 0.3, 0.3, 0., 1.];
+        let render = |t: &mut Tracer| t.render(&camera, 6, 4, 0, 4, 2, 35, 0).unwrap();
+        let world = |strength: f32| {
+            serde_json::json!({"environment": {"preset": "solid", "hdri_path": "mem:world",
+                "bg_color": [0.,0.,0.], "strength": strength}})
+            .to_string()
+        };
+        let material = serde_json::to_string(&scene(true).materials["floor"]).unwrap();
+        let floor = |t: &mut Tracer, s: f32| {
+            t.add_mesh(
+                "tile",
+                &[-s, -s, 0., s, -s, 0., s, s, 0., -s, s, 0.],
+                &[],
+                &[0., 0., 1., 0., 1., 1., 0., 1.],
+                &[],
+                &[0, 1, 2, 0, 2, 3],
+                &material,
+            )
+            .unwrap();
+        };
+
+        let (mut a, mut b) = (Tracer::new(), Tracer::new());
+        a.add_hdr("mem:world", 1, 1, &[1., 0., 0.]).unwrap();
+        b.add_hdr("mem:world", 1, 1, &[0., 1., 0.]).unwrap();
+        for t in [&mut a, &mut b] {
+            t.set_world(&world(1.)).unwrap();
+            assert_eq!(t.prepare(2), 0);
+        }
+        assert_eq!(mean(&render(&mut a), 0), [2., 0., 0.]);
+        assert_eq!(mean(&render(&mut b), 0), [0., 2., 0.]);
+
+        // Both private registrations must override the red process-wide fallback.
+        a.add_image("mem:test-red", 1, 1, vec![0, 0, 255, 255]).unwrap();
+        b.add_image("mem:test-red", 1, 1, vec![0, 255, 0, 255]).unwrap();
+        for t in [&mut a, &mut b] {
+            floor(t, 2.);
+            assert!(matches!(t.view, View::Empty));
+            t.add_hdr("mem:world", 1, 1, &[1.; 3]).unwrap();
+            assert_eq!(t.prepare(4), 2);
+        }
+        let blue = render(&mut a);
+        let green = render(&mut b);
+        assert!(mean(&blue, 3)[2] > 1.9);
+        assert!(mean(&green, 3)[1] > 1.9);
+        a.set_world(&world(0.25)).unwrap();
+        assert!(matches!(a.view, View::Geometry(_)));
+        a.add_image("mem:test-red", 1, 1, vec![0, 255, 0, 255]).unwrap();
+        a.add_hdr("mem:world", 1, 1, &[4.; 3]).unwrap();
+        assert!(matches!(a.view, View::Geometry(_)));
+        assert_eq!(a.prepare(5), 2);
+        let edited = render(&mut a);
+        let mut fresh = Tracer::new();
+        fresh.set_world(&world(0.25)).unwrap();
+        fresh.add_image("mem:test-red", 1, 1, vec![0, 255, 0, 255]).unwrap();
+        fresh.add_hdr("mem:world", 1, 1, &[4.; 3]).unwrap();
+        floor(&mut fresh, 2.);
+        fresh.prepare(5);
+        assert_eq!(edited, render(&mut fresh));
+        a.prepare(5);
+        assert_eq!(edited, render(&mut a));
+        floor(&mut a, 0.1);
+        assert!(matches!(a.view, View::Empty));
+        a.prepare(5);
+        assert_ne!(edited, render(&mut a));
+        assert_eq!(green, render(&mut b));
     }
 
     #[test]

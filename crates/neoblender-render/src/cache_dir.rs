@@ -1,8 +1,65 @@
 //! Per-user cache directory for baked tables, world maps and LUTs: see [`neoblender_ir::envvar::cache_dir`]
 //! (`HB_CACHE_DIR`, else `$HOME/.cache/neoblender`, else the Windows per-user locations, else the temp directory).
 
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 
 pub(crate) fn neoblender_cache_dir() -> PathBuf {
     neoblender_ir::envvar::cache_dir()
+}
+
+/// Read the exact table size dictated by the renderer. A cache entry is
+/// optional and an interrupted write or corrupted file triggers a rebuild.
+pub(crate) fn read_table(path: &Path, parts: &mut [&mut [u8]]) -> Option<()> {
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
+    let mut file = File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    let size = parts.iter().try_fold(4usize, |n, p| n.checked_add(p.len()))?;
+    if !meta.is_file() || meta.len() != size as u64 {
+        return None;
+    }
+    let mut checksum = crc32fast::Hasher::new();
+    for part in parts {
+        file.read_exact(part).ok()?;
+        checksum.update(part);
+    }
+    let mut tag = [0u8; 4];
+    file.read_exact(&mut tag).ok()?;
+    (checksum.finalize() == u32::from_le_bytes(tag)).then_some(())
+}
+
+/// Publish complete checksummed tables. Two threads may bake the same
+/// world at once, and other renderer processes can share this directory.
+pub(crate) fn write_table(path: &Path, parts: &[&[u8]]) {
+    if cfg!(target_arch = "wasm32") {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        if fs::create_dir_all(parent).is_err() {
+            return;
+        }
+    }
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let temp = path.with_extension(format!(
+        "{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let Ok(mut file) = File::create_new(&temp) else { return };
+    let written = (|| {
+        let mut checksum = crc32fast::Hasher::new();
+        for part in parts {
+            file.write_all(part)?;
+            checksum.update(part);
+        }
+        file.write_all(&checksum.finalize().to_le_bytes())
+    })();
+    drop(file);
+    if written.is_err() || fs::rename(&temp, path).is_err() {
+        let _ = fs::remove_file(temp);
+    }
 }

@@ -2,8 +2,8 @@
 
 NeoBlender's Rust engine compiled to WebAssembly: the `.nb` modeling DSL, lint, binary glTF export,
 studio previews (4-view quad, single views, 3x3 animation filmstrip), dimensioned SVG blueprints and the
-CPU path tracer. One ~0.9 MB `.wasm` (~0.38 MB gzipped), no native dependencies, runs in Node >= 18 and
-in browsers.
+CPU path tracer. The package has no native dependencies and runs in Node >= 18 and browsers.
+The build script prints the actual WebAssembly size before and after gzip compression.
 
 Output is the same as the native `hb` CLI: the `.glb`, studio and filmstrip PNGs are byte-identical to
 `hb` built with `--features portable-math` (see "Determinism" below); path-traced PNGs too when the
@@ -60,6 +60,72 @@ s.free();
 Script errors throw `NeoBlenderError` (`kind: "eval"`) with the CLI's message. In browsers you can pass
 your own URL / `Response` / bytes to `init()`, or call `initFromBytes()`.
 
+## Progressive previews
+
+For a scene written in `.nb`, start from the authored camera. This example produces
+two PNG checkpoints and an alternate display of the same eight samples.
+
+```js
+import { init, Scene } from 'neoblender';
+
+await init();
+const scene = new Scene();
+scene.eval('part = box(1, 1, 0.5) | mat("gold")');
+const frame = scene.createPreview({ width: 320, height: 192, denoise: true });
+scene.free();  // the preview owns its snapshot
+try {
+  frame.advance();              // 1 sample per pixel
+  const first = frame.png();
+  frame.advance(7);             // total of 8 samples
+  const refined = frame.png();
+  const brighter = frame.rgba({ exposure: 0.5, look: 'agx-punchy' });
+  console.log(frame.samples, first.length, refined.length, brighter.length);
+} finally {
+  frame.free();
+}
+```
+
+`createPreview` defaults to 800 × 600, the timeline's first frame, seed 42,
+a bounce limit of 12 and no denoising. Set `frame`, `seed`, `maxBounces` and
+`denoise` when creating it. Each `advance(n)` adds the next `n` samples to every
+pixel. It returns the new total. Values from `rgba()` are top-down RGBA8 bytes.
+The preview keeps linear sums separate from A-Trous, atmosphere, bloom and
+display settings. Reading another exposure or view reuses the resolved image.
+Create another preview for a new frame or a scene edit. The preview takes
+uniform samples and does not run the liquid pilot passes. Use
+`Scene.renderPathtrace` for a standalone still with its normal sampling policy.
+Tracing is synchronous. Run larger previews in a Web Worker.
+
+### Viewers with their own meshes
+
+After `await init()`, `createTracer()` returns a lower-level renderer for
+client-supplied geometry. It accepts the following calls.
+
+- `addMesh(id, positions, normals, uvs, uv1, indices, materialJson)` adds or
+  replaces a world-space mesh in metres, Z up. Use XYZ triples, UV pairs and
+  indexed triangles. Pass empty arrays for absent normals and UVs. Supply a
+  serialized NeoBlender material, for example from `Scene.materials()`.
+- `addImage(path, w, h, rgba)` accepts top-down RGBA8. `addHdr(path, w, h, rgb)`
+  accepts top-down linear RGB floats. Refer to the same names in material maps
+  or `environment.hdri_path`. Names are private to one tracer.
+- `setWorld(json)` accepts a serialized object with an `environment`, optional
+  `lights` and optional `hidden_in_glossy` light IDs.
+- `prepare(maxBounces)` returns the triangle count. Call it after every batch
+  of edits. Lights, textures and world changes reuse the traversal tree.
+  Replacing a mesh rebuilds it. An invalid update leaves the last valid view
+  usable. Reset the running sums after changing the view or the camera.
+- `render(camera, w, h, y0, y1, spp, seed, sampleBase)` returns nine float
+  **sums** per pixel in rows `[y0, y1)` for linear RGB, albedo and normal.
+  Supply 16 camera floats in order, comprising eye, forward, right and up
+  XYZ, tangents of the horizontal and vertical half angles, lens radius and
+  focus distance. For each pixel keep the seed fixed, advance `sampleBase`
+  by `spp` and divide the accumulated sums by the total sample count.
+- `free()` releases the view and its assets.
+
+For views above 150,000 triangles the low-level tracer skips exact
+coincident glass contact pairing. The fixed-scene preview follows the still
+renderer for contacts. Both APIs require `features().includes('pathtrace')`.
+
 ## What is not in the WebAssembly build
 
 Everything that needs threads, `dlopen`, subprocesses, sockets or the filesystem stays native-only:
@@ -70,8 +136,7 @@ Everything that needs threads, `dlopen`, subprocesses, sockets or the filesystem
 - Blender's exact AgX LUT (read from Blender.app): the analytic AgX fit is used
 - `load("mesh.glb")` and `.obj` / `.stl` / `.3mf` / `.usda` export (file-based APIs); `.glb` export works
 - `neoblender mcp`, `neoblender serve`
-- Multithreading: everything runs on one thread (studio quad ~0.1 s; a 640x480 path trace at the default
-  12 spp takes 3.5-10 s in Node on an Apple M6, vs well under 1 s for native `hb` on the GPU)
+- A single WebAssembly instance runs on one thread. Split row bands between workers for parallel rendering.
 
 ## Determinism
 
@@ -85,11 +150,13 @@ to this package. `npm test` checks that against `../target/release/neoblender` (
 
 ```bash
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130    # must match the wasm-bindgen crate version
+cargo install --locked wasm-bindgen-cli --version 0.2.130 --bin wasm-bindgen
+cargo build --locked --release -p neoblender-cli --features portable-math
 brew install binaryen                                # optional: wasm-opt
 npm/scripts/build-wasm.sh                            # -> npm/pkg/
-cd npm && npm test && npm run bench && npm pack
+cd npm && npm test && npm run test:pack && npm pack
 ```
 
-`PROFILE=wasm-min` gives the smallest binary (opt-level z, ~0.84 MB / 0.35 MB gzip, ~1.5x slower
-rendering); `FEATURES=--no-default-features` leaves out the path tracer.
+`PROFILE=wasm-min` selects opt-level z. `FEATURES=--no-default-features` leaves out the
+path tracer. Set `KEEP_WASM_NAMES=1 NO_WASM_OPT=1` together for profiling with function
+names. The private tarball includes the project's third-party notices and license files.

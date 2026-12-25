@@ -12,9 +12,12 @@ use std::f32::consts::{PI, TAU};
 use std::io::Write;
 use std::path::Path;
 
+mod resident;
+pub(crate) use resident::cached_env_map;
+
 /// Single entry in an O(1) Vose alias table (8 bytes, GPU-friendly alignment).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, bytemuck::Zeroable, bytemuck::Pod)]
 pub(crate) struct AliasEntry {
     pub(crate) prob: f32,
     pub(crate) alias: u32,
@@ -22,60 +25,83 @@ pub(crate) struct AliasEntry {
 
 /// Build an O(1) Vose alias table for discrete non-negative `weights`.
 pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
-    let n = weights.len();
-    if n == 0 {
-        return Vec::new();
+    let mut sum = 0.;
+    let buckets = weights
+        .iter()
+        .map(|&w| {
+            let prob = w.max(0.);
+            sum += prob as f64;
+            AliasEntry { prob, alias: 0 }
+        })
+        .collect();
+    build_aliases(buckets, sum)
+}
+
+// Every original weight is an f32. Store it in the output until its
+// bucket is used. The alias fields link two LIFO stacks in input order.
+// Only the top of either stack can have residual mass, so two f64 values
+// preserve every rounding decision without full-size scratch arrays.
+fn build_aliases(mut out: Vec<AliasEntry>, sum: f64) -> Vec<AliasEntry> {
+    const END: u32 = u32::MAX;
+    let scale = if sum > 0. { out.len() as f64 / sum } else { 0. };
+    let (mut small, mut large) = (END, END);
+    for (i, bucket) in out.iter_mut().enumerate() {
+        let top = if (bucket.prob as f64) * scale < 1. {
+            &mut small
+        } else {
+            &mut large
+        };
+        bucket.alias = *top;
+        *top = i as u32;
     }
-    let sum: f64 = weights.iter().map(|&w| (w as f64).max(0.0)).sum();
-    if sum <= 0.0 {
-        return (0..n)
-            .map(|i| AliasEntry {
-                prob: 1.0,
+    if small == END || large == END {
+        for (i, bucket) in out.iter_mut().enumerate() {
+            *bucket = AliasEntry {
+                prob: 1.,
                 alias: i as u32,
-            })
-            .collect();
+            };
+        }
+        return out;
     }
-    let scale = n as f64 / sum;
-    let mut scaled = vec![0.0f64; n];
-    let mut small = Vec::with_capacity(n);
-    let mut large = Vec::with_capacity(n);
-    for (i, &w) in weights.iter().enumerate() {
-        let p = (w as f64).max(0.0) * scale;
-        scaled[i] = p;
-        if p < 1.0 {
-            small.push(i);
+
+    let mut low = out[small as usize].prob as f64 * scale;
+    let mut high = out[large as usize].prob as f64 * scale;
+    loop {
+        let bucket = &mut out[small as usize];
+        let next = bucket.alias;
+        *bucket = AliasEntry {
+            prob: (low as f32).clamp(0., 1.),
+            alias: large,
+        };
+        high = high + low - 1.;
+        if high < 1. {
+            // The top large bucket becomes the very next small one.
+            small = large;
+            low = high;
+            large = std::mem::replace(&mut out[small as usize].alias, next);
+            if large == END {
+                break;
+            }
+            high = out[large as usize].prob as f64 * scale;
         } else {
-            large.push(i);
+            small = next;
+            if small == END {
+                break;
+            }
+            low = out[small as usize].prob as f64 * scale;
         }
     }
-    let mut out = vec![AliasEntry { prob: 1.0, alias: 0 }; n];
-    while let (Some(s), Some(l)) = (small.pop(), large.pop()) {
-        out[s] = AliasEntry {
-            prob: (scaled[s] as f32).clamp(0.0, 1.0),
-            alias: l as u32,
-        };
-        scaled[l] = (scaled[l] + scaled[s]) - 1.0;
-        if scaled[l] < 1.0 {
-            small.push(l);
-        } else {
-            large.push(l);
+    // A draw exactly at 1 must return the full bucket itself.
+    for mut cur in [small, large] {
+        while cur != END {
+            let full = AliasEntry { prob: 1., alias: cur };
+            cur = std::mem::replace(&mut out[cur as usize], full).alias;
         }
-    }
-    for l in large {
-        out[l] = AliasEntry {
-            prob: 1.0,
-            alias: l as u32,
-        };
-    }
-    for s in small {
-        out[s] = AliasEntry {
-            prob: 1.0,
-            alias: s as u32,
-        };
     }
     out
 }
 
+#[derive(Clone)]
 pub struct EnvMap {
     pub width: usize,
     pub height: usize,
@@ -89,6 +115,9 @@ pub struct EnvMap {
     /// Flat 2D Vose alias table of length `width * height` for O(1) importance sampling.
     pub(crate) alias: Vec<AliasEntry>,
     pub(crate) total: f32,
+    // Sines at half-angle row boundaries, measured from the nearer pole.
+    // The alias sampler needs two of these and the PDF needs the first step.
+    row_sin: Vec<f32>,
     // Cycles Environment Texture with linear interpolation repeats in both
     // axes. Baked analytic presets still clamp at the poles.
     repeat_v: bool,
@@ -114,32 +143,50 @@ pub fn uv_to_dir(u: f32, v: f32) -> [f32; 3] {
 }
 
 impl EnvMap {
+    fn row_sines(h: usize) -> Vec<f32> {
+        let step = PI * 0.5 / h as f32;
+        (0..=h.div_ceil(2)).map(|i| (i as f32 * step).sin()).collect()
+    }
+
     /// Bake (or load) the environment for `env`.
     pub fn from_environment(env: &Environment) -> Self {
         Self::from_environment_sized(env, DEFAULT_ENV_W, DEFAULT_ENV_H)
     }
 
     pub fn from_environment_sized(env: &Environment, w: usize, h: usize) -> Self {
-        let strength = env.strength.max(0.0);
-        if env.preset == EnvPreset::Solid && env.hdri_path.is_none() {
-            return Self::finish(1, 1, vec![env.bg_color], strength, Some(env.bg_color));
-        }
         if let Some(p) = &env.hdri_path {
             match read_hdr(Path::new(p)) {
-                Ok((iw, ih, px)) => {
-                    // Rotating texels here would filter twice for non-integral column shifts.
-                    let mut map = Self::finish(iw, ih, px, strength, None);
-                    if env.hdri_rotation_deg.is_finite() {
-                        map.rotation_turns = (env.hdri_rotation_deg % 360.0) / 360.0;
-                    }
-                    return map;
-                }
-                // Not silent: the DSL rejects unreadable HDRIs up front; scenes from other sources say so here.
-                Err(e) => eprintln!(
-                    "neoblender: HDRI '{p}' could not be read ({e}); lighting with the {:?} preset instead",
-                    env.preset
-                ),
+                Ok(data) => return Self::from_hdr(env, data),
+                Err(e) => report_missing_hdr(env, p, &e),
             }
+        }
+        Self::from_preset(env, w, h)
+    }
+
+    pub(crate) fn from_registered(path: &str, w: usize, h: usize, rgb: Vec<[f32; 3]>) -> Result<Self, String> {
+        check_registered(path, w, h, &rgb)?;
+        Ok(Self::finish(w, h, rgb, 1., None))
+    }
+
+    pub(crate) fn rotation(degrees: f32) -> f32 {
+        if degrees.is_finite() {
+            (degrees % 360.0) / 360.0
+        } else {
+            0.
+        }
+    }
+
+    fn from_hdr(env: &Environment, (w, h, pixels): HdrImage) -> Self {
+        // Keep texels in source space. Baking a fractional shift would filter twice.
+        let mut map = Self::finish(w, h, pixels, env.strength.max(0.), None);
+        map.rotation_turns = Self::rotation(env.hdri_rotation_deg);
+        map
+    }
+
+    fn from_preset(env: &Environment, w: usize, h: usize) -> Self {
+        let strength = env.strength.max(0.0);
+        if env.preset == EnvPreset::Solid {
+            return Self::finish(1, 1, vec![env.bg_color], strength, Some(env.bg_color));
         }
         if env.preset == EnvPreset::Sky {
             return Self::bake_sky(&env.sky.clone().unwrap_or_default(), w, h, strength);
@@ -162,7 +209,7 @@ impl EnvMap {
     }
 
     fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
-        Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v2.bin")))
+        Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v3.bin")))
     }
 
     /// `env("sky")`: the physical sky ([`neoblender_ir::sky::SkyModel`]) baked row-parallel, cached on disk by
@@ -175,7 +222,7 @@ impl EnvMap {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         format!("{sky:?}|{}", neoblender_ir::sky::SKY_MODEL_VERSION).hash(&mut hasher);
         let path =
-            crate::cache_dir::neoblender_cache_dir().join(format!("env_sky_{:016x}_{w}x{h}.bin", hasher.finish()));
+            crate::cache_dir::neoblender_cache_dir().join(format!("env_sky_{:016x}_{w}x{h}_v3.bin", hasher.finish()));
         if let Some(cached) = Self::load_cached(&path, w, h, strength) {
             return cached;
         }
@@ -196,35 +243,39 @@ impl EnvMap {
     }
 
     fn load_cached(path: &Path, w: usize, h: usize, strength: f32) -> Option<Self> {
-        let bytes = std::fs::read(path).ok()?;
-        let npx = w * h;
-        let expected = 4 + npx * 12 + npx * 8;
-        if bytes.len() != expected {
-            return None;
-        }
-        let total = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let npx = w.checked_mul(h)?;
+        let mut total = 0f32;
         let mut pixels = vec![[0.0f32; 3]; npx];
-        let mut alias = vec![AliasEntry { prob: 1.0, alias: 0 }; npx];
-        #[cfg(target_endian = "little")]
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4), pixels.as_mut_ptr() as *mut u8, npx * 12);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4 + npx * 12), alias.as_mut_ptr() as *mut u8, npx * 8);
-        }
-        #[cfg(not(target_endian = "little"))]
+        let mut alias = vec![AliasEntry { prob: 0., alias: 0 }; npx];
+        crate::cache_dir::read_table(
+            path,
+            &mut [
+                bytemuck::bytes_of_mut(&mut total),
+                bytemuck::cast_slice_mut(&mut pixels),
+                bytemuck::cast_slice_mut(&mut alias),
+            ],
+        )?;
+        // The file represents little-endian floats and indices. On the
+        // common path the disk read above is already the final allocation.
+        #[cfg(target_endian = "big")]
         {
-            let mut off = 4usize;
-            for p in &mut pixels {
-                for c in p.iter_mut() {
-                    *c = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                    off += 4;
-                }
+            total = f32::from_le_bytes(total.to_ne_bytes());
+            for c in pixels.as_flattened_mut() {
+                *c = f32::from_le_bytes(c.to_ne_bytes());
             }
             for e in &mut alias {
-                e.prob = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                off += 4;
-                e.alias = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                off += 4;
+                e.prob = f32::from_le_bytes(e.prob.to_ne_bytes());
+                e.alias = u32::from_le(e.alias);
             }
+        }
+        // Check all texels in a vectorizable pass before exposing the
+        // computed indices to any CPU sample or device kernel.
+        let valid_pixels = pixels.as_flattened().iter().fold(true, |ok, c| ok & c.is_finite());
+        let valid_alias = alias.iter().fold(true, |ok, e| {
+            ok & (e.prob >= 0.) & (e.prob <= 1.) & ((e.alias as usize) < npx)
+        });
+        if !total.is_finite() || total <= 0. || !valid_pixels || !valid_alias {
+            return None;
         }
         Some(Self {
             width: w,
@@ -235,6 +286,7 @@ impl EnvMap {
             solid: None,
             alias,
             total,
+            row_sin: Self::row_sines(h),
             repeat_v: false,
         })
     }
@@ -246,40 +298,27 @@ impl EnvMap {
     }
 
     fn save_cached(&self, path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let npx = self.pixels.len();
-        let mut bytes = vec![0u8; 4 + npx * 12 + npx * 8];
-        bytes[..4].copy_from_slice(&self.total.to_le_bytes());
         #[cfg(target_endian = "little")]
-        unsafe {
-            std::ptr::copy_nonoverlapping(self.pixels.as_ptr() as *const u8, bytes.as_mut_ptr().add(4), npx * 12);
-            std::ptr::copy_nonoverlapping(
-                self.alias.as_ptr() as *const u8,
-                bytes.as_mut_ptr().add(4 + npx * 12),
-                npx * 8,
-            );
-        }
-        #[cfg(not(target_endian = "little"))]
+        crate::cache_dir::write_table(
+            path,
+            &[
+                &self.total.to_le_bytes(),
+                bytemuck::cast_slice(&self.pixels),
+                bytemuck::cast_slice(&self.alias),
+            ],
+        );
+        #[cfg(target_endian = "big")]
         {
-            let mut off = 4usize;
-            for p in &self.pixels {
-                for &c in p {
-                    bytes[off..off + 4].copy_from_slice(&c.to_le_bytes());
-                    off += 4;
-                }
+            let mut bytes = Vec::with_capacity(4 + self.pixels.len() * 20);
+            bytes.extend_from_slice(&self.total.to_le_bytes());
+            for value in self.pixels.as_flattened() {
+                bytes.extend_from_slice(&value.to_le_bytes());
             }
             for e in &self.alias {
-                bytes[off..off + 4].copy_from_slice(&e.prob.to_le_bytes());
-                off += 4;
-                bytes[off..off + 4].copy_from_slice(&e.alias.to_le_bytes());
-                off += 4;
+                bytes.extend_from_slice(&e.prob.to_le_bytes());
+                bytes.extend_from_slice(&e.alias.to_le_bytes());
             }
-        }
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, &bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
+            crate::cache_dir::write_table(path, &[&bytes]);
         }
     }
 
@@ -290,7 +329,7 @@ impl EnvMap {
     }
 
     fn finish(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32, solid: Option<[f32; 3]>) -> Self {
-        let mut weights = vec![0.0f32; w * h];
+        let mut weights = Vec::with_capacity(w * h);
         let mut total = 0.0f64;
         for j in 0..h {
             let theta = (j as f32 + 0.5) / h as f32 * PI;
@@ -298,12 +337,12 @@ impl EnvMap {
             for i in 0..w {
                 let c = pixels[j * w + i];
                 let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0);
-                let wt = (lum + 1e-6) * st;
-                weights[j * w + i] = wt;
-                total += wt as f64;
+                let prob = ((lum + 1e-6) * st).max(0.);
+                weights.push(AliasEntry { prob, alias: 0 });
+                total += prob as f64;
             }
         }
-        let alias = build_alias_table(&weights);
+        let alias = build_aliases(weights, total);
         Self {
             width: w,
             height: h,
@@ -313,6 +352,7 @@ impl EnvMap {
             solid,
             alias,
             total: total as f32,
+            row_sin: Self::row_sines(h),
             repeat_v: solid.is_none(),
         }
     }
@@ -334,17 +374,19 @@ impl EnvMap {
         self.strength <= 0.0 || self.total <= 0.0
     }
 
+    // Almost every lookup has both taps in the interior. Only the seam
+    // and the poles need wrapping (or clamping for a baked sky).
     #[inline]
-    fn texel(&self, i: isize, j: isize) -> [f32; 3] {
-        let w = self.width as isize;
-        let h = self.height as isize;
-        let ii = i.rem_euclid(w) as usize;
-        let jj = if self.repeat_v {
-            j.rem_euclid(h)
+    fn taps(i: isize, n: usize, repeat: bool) -> (usize, usize) {
+        if (i as usize) < n - 1 {
+            (i as usize, i as usize + 1)
+        } else if repeat {
+            let a = i.rem_euclid(n as isize) as usize;
+            (a, if a + 1 == n { 0 } else { a + 1 })
         } else {
-            j.clamp(0, h - 1)
-        } as usize;
-        self.pixels[jj * self.width + ii]
+            let a = if i < 0 { 0 } else { n - 1 };
+            (a, a)
+        }
     }
 
     #[inline]
@@ -360,18 +402,23 @@ impl EnvMap {
         if let Some(c) = self.solid {
             return [c[0] * self.strength, c[1] * self.strength, c[2] * self.strength];
         }
-        let (u, v) = self.texture_uv(d);
+        self.eval_uv(self.texture_uv(d))
+    }
+
+    #[inline]
+    fn eval_uv(&self, (u, v): (f32, f32)) -> [f32; 3] {
         let x = u * self.width as f32 - 0.5;
         let y = (1.0 - v) * self.height as f32 - 0.5;
         let x0 = x.floor();
         let y0 = y.floor();
         let fx = x - x0;
         let fy = y - y0;
-        let (i0, j0) = (x0 as isize, y0 as isize);
-        let a = self.texel(i0, j0);
-        let b = self.texel(i0 + 1, j0);
-        let c = self.texel(i0, j0 + 1);
-        let e = self.texel(i0 + 1, j0 + 1);
+        let (i0, i1) = Self::taps(x0 as isize, self.width, true);
+        let (j0, j1) = Self::taps(y0 as isize, self.height, self.repeat_v);
+        let a = self.pixels[j0 * self.width + i0];
+        let b = self.pixels[j0 * self.width + i1];
+        let c = self.pixels[j1 * self.width + i0];
+        let e = self.pixels[j1 * self.width + i1];
         let s = self.strength;
         let mut out = [0.0f32; 3];
         for k in 0..3 {
@@ -428,22 +475,22 @@ impl EnvMap {
         let south = j >= h - j;
         let row = if south { h - 1 - j } else { j };
         let fy = if south { 1.0 - u2 } else { u2 };
-        let step = PI * 0.5 / h as f32;
-        let a = (row as f32 * step).sin();
-        let b = ((row + 1) as f32 * step).sin();
+        let a = self.row_sin[row];
+        let b = self.row_sin[row + 1];
         let q = (a * a + fy * (b * b - a * a)).clamp(0., 1.);
         let r = 2.0 * (q * (1.0 - q)).sqrt();
         let z = (1.0 - 2.0 * q) * if south { -1.0 } else { 1.0 };
         let phi = (0.5 - (i as f32 + fx) / w as f32) * TAU;
         let d = [r * phi.cos(), r * phi.sin(), z];
-        Some((d, self.eval(d), self.pdf(d)))
+        let (le, pdf) = self.eval_pdf(d);
+        Some((d, le, pdf))
     }
 
     /// The exact area of row j's texel is 4π/w · sin(π/2h) · sin((j+1/2)π/h).
     /// The last sine is already in each alias weight and cancels in the solid-angle PDF.
     #[inline]
     pub(crate) fn sampling_integral(&self) -> f32 {
-        self.total * (4.0 * PI / self.width as f32) * (0.5 * PI / self.height as f32).sin()
+        self.total * (4.0 * PI / self.width as f32) * self.row_sin[1]
     }
 
     #[inline]
@@ -462,7 +509,23 @@ impl EnvMap {
         if self.solid.is_some() {
             return 1.0 / (4.0 * PI);
         }
-        let (u, v) = self.texture_uv(d);
+        self.pdf_uv(self.texture_uv(d))
+    }
+
+    /// Evaluate both terms of the same MIS query in source space. In
+    /// particular, compute the PDF at the direction after round-off,
+    /// which can land on a different texel at a boundary.
+    #[inline]
+    pub(crate) fn eval_pdf(&self, d: [f32; 3]) -> ([f32; 3], f32) {
+        if self.solid.is_some() || self.is_black() {
+            return (self.eval(d), self.pdf(d));
+        }
+        let uv = self.texture_uv(d);
+        (self.eval_uv(uv), self.pdf_uv(uv))
+    }
+
+    #[inline]
+    fn pdf_uv(&self, (u, v): (f32, f32)) -> f32 {
         let i = ((u * self.width as f32) as usize).min(self.width - 1);
         let j = (((1.0 - v) * self.height as f32) as usize).min(self.height - 1);
         self.pdf_texel(i, j)
@@ -510,6 +573,9 @@ fn to_rgbe(c: [f32; 3]) -> [u8; 4] {
 }
 
 pub fn write_hdr(path: &Path, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(), String> {
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(px.len()) {
+        return Err(format!("expected {w}x{h} HDR pixels, got {}", px.len()));
+    }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -574,16 +640,15 @@ fn rotate_columns(w: usize, h: usize, px: &[[f32; 3]], turns: f64) -> Vec<[f32; 
     out
 }
 
-type HdrRegistry = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<(usize, usize, Vec<[f32; 3]>)>>>;
+type HdrImage = (usize, usize, Vec<[f32; 3]>);
+type HdrRegistry = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<HdrImage>>>;
 static REGISTERED_HDR: std::sync::OnceLock<HdrRegistry> = std::sync::OnceLock::new();
 
 /// Register an in-memory linear equirectangular world map (rows top to bottom, +Z up as in a `.hdr`)
 /// under `path`, so an `Environment::hdri_path` equal to `path` reads it instead of a file. For
 /// WebAssembly viewers, which decode their HDRI themselves.
 pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result<(), String> {
-    if w == 0 || h == 0 || px.len() != w * h {
-        return Err(format!("{path}: expected {}x{} pixels, got {}", w, h, px.len()));
-    }
+    check_registered(path, w, h, &px)?;
     REGISTERED_HDR
         .get_or_init(Default::default)
         .lock()
@@ -592,20 +657,41 @@ pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result
     Ok(())
 }
 
+fn check_registered(path: &str, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(), String> {
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(px.len()) {
+        return Err(format!("{path}: expected {w}x{h} pixels, got {}", px.len()));
+    }
+    if !px.as_flattened().iter().all(|v| v.is_finite()) {
+        return Err(format!("{path}: non-finite HDR pixel"));
+    }
+    Ok(())
+}
+
+fn registered_hdr(path: &str) -> Option<std::sync::Arc<HdrImage>> {
+    REGISTERED_HDR.get()?.lock().ok()?.get(path).cloned()
+}
+
+fn report_missing_hdr(env: &Environment, p: &str, error: &str) {
+    eprintln!(
+        "neoblender: HDRI '{p}' could not be read ({error}); lighting with the {:?} preset instead",
+        env.preset
+    );
+}
+
 /// Minimal Radiance `.hdr` reader (flat + new-style RLE, `-Y H +X W` orientation).
 pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
-    if let Some(m) = REGISTERED_HDR.get() {
-        if let Some(e) = m
-            .lock()
-            .ok()
-            .and_then(|m| m.get(path.to_string_lossy().as_ref()).cloned())
-        {
-            return Ok((e.0, e.1, e.2.clone()));
-        }
+    if let Some(image) = registered_hdr(&path.to_string_lossy()) {
+        return Ok((*image).clone());
     }
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    decode_hdr(&std::fs::read(path).map_err(|e| e.to_string())?)
+}
+
+fn decode_hdr(data: &[u8]) -> Result<HdrImage, String> {
     let mut pos = 0usize;
     let mut line = || -> Option<String> {
+        if pos >= data.len() {
+            return None;
+        }
         let start = pos;
         while pos < data.len() && data[pos] != b'\n' {
             pos += 1;
@@ -634,65 +720,268 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
     if w == 0 || h == 0 || w.saturating_mul(h) > 1 << 28 {
         return Err(format!("unsupported HDR size {w}x{h}"));
     }
-    let mut px = vec![[0.0f32; 3]; w * h];
-    let mut scan = vec![[0u8; 4]; w];
-    for j in 0..h {
-        if pos + 4 <= data.len()
-            && data[pos] == 2
-            && data[pos + 1] == 2
-            && ((data[pos + 2] as usize) << 8 | data[pos + 3] as usize) == w
-        {
+    // Reserve from the data actually available. A truncated header alone
+    // should not allocate an entire high-resolution world.
+    let mut px = Vec::with_capacity((w * h).min(data.len() / 4));
+    let rle = (8..=0x7fff).contains(&w);
+    let mut scan = if rle { vec![0u8; 4 * w] } else { Vec::new() };
+    let prefix = [2, 2, (w >> 8) as u8, w as u8];
+    for _ in 0..h {
+        if rle && data.get(pos..pos + 4) == Some(&prefix) {
             pos += 4;
-            for c in 0..4 {
+            for channel in scan.chunks_exact_mut(w) {
                 let mut i = 0;
                 while i < w {
-                    let n = *data.get(pos).ok_or("truncated")? as usize;
+                    let tag = *data.get(pos).ok_or("truncated HDR run")? as usize;
                     pos += 1;
-                    if n > 128 {
-                        let cnt = n - 128;
-                        let v = *data.get(pos).ok_or("truncated")?;
-                        pos += 1;
-                        for k in 0..cnt.min(w - i) {
-                            scan[i + k][c] = v;
-                        }
-                        i += cnt;
-                    } else {
-                        for k in 0..n.min(w - i) {
-                            scan[i + k][c] = *data.get(pos + k).ok_or("truncated")?;
-                        }
-                        pos += n;
-                        i += n;
+                    let n = if tag > 128 { tag - 128 } else { tag };
+                    if n == 0 || n > w - i {
+                        return Err("invalid HDR run length".into());
                     }
+                    if tag > 128 {
+                        channel[i..i + n].fill(*data.get(pos).ok_or("truncated HDR run")?);
+                        pos += 1;
+                    } else {
+                        channel[i..i + n].copy_from_slice(data.get(pos..pos + n).ok_or("truncated HDR literals")?);
+                        pos += n;
+                    }
+                    i += n;
                 }
             }
+            px.extend((0..w).map(|i| decode_rgbe([scan[i], scan[w + i], scan[2 * w + i], scan[3 * w + i]])));
         } else {
-            for p in scan.iter_mut() {
-                let s = data.get(pos..pos + 4).ok_or("truncated")?;
-                *p = [s[0], s[1], s[2], s[3]];
-                pos += 4;
-            }
-        }
-        for i in 0..w {
-            let p = scan[i];
-            px[j * w + i] = decode_rgbe(p);
+            let row = data.get(pos..pos + 4 * w).ok_or("truncated HDR row")?;
+            px.extend(row.chunks_exact(4).map(|p| decode_rgbe([p[0], p[1], p[2], p[3]])));
+            pos += 4 * w;
         }
     }
     Ok((w, h, px))
 }
 
-// Blender expands the stored mantissa directly. A half-step offset
-// introduced nonzero energy in zero channels of saturated HDR lights.
+// Blender expands the stored mantissa directly. For a normal multiplier,
+// 2^(e-136) has biased IEEE exponent e-9. Keep black and tiny exponents
+// separate so no power function is needed for normal HDR texels.
+#[inline]
 fn decode_rgbe(p: [u8; 4]) -> [f32; 3] {
-    if p[3] == 0 {
+    let e = u32::from(p[3]);
+    if e == 0 {
         return [0.; 3];
     }
-    let f = 2.0f32.powi(i32::from(p[3]) - 136);
+    let f = if e > 9 {
+        f32::from_bits((e - 9) << 23)
+    } else {
+        f32::from_bits(1 << (e + 13))
+    };
     [p[0] as f32 * f, p[1] as f32 * f, p[2] as f32 * f]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_world_table_recovers_from_partial_invalid_and_concurrent_writes() {
+        let dir = std::env::temp_dir().join(format!("nb-baked-world-{}", std::process::id()));
+        let path = dir.join("sky.bin");
+        let (w, h) = (7, 3);
+        let world = EnvMap::finish_baked(w, h, (0..w * h).map(|i| [i as f32, 1., 2.]).collect(), 0.5);
+        let read = || EnvMap::load_cached(&path, w, h, 1.);
+        world.save_cached(&path);
+        let valid = std::fs::read(&path).unwrap();
+        assert_eq!(valid.len(), 8 + w * h * 20);
+        assert_eq!(read().unwrap().pixels, world.pixels);
+        let mut damaged = valid.clone();
+        damaged[8] ^= 0x01;
+        for data in [valid[..6].to_vec(), damaged, [valid.as_slice(), &[0]].concat()] {
+            std::fs::write(&path, data).unwrap();
+            assert!(read().is_none());
+        }
+        // Check indices before a shader or a CPU sample can consume the
+        // table, even if the bytes have a matching checksum.
+        let alias = 4 + w * h * 12;
+        for (at, value) in [
+            (0, f32::NAN.to_bits()),
+            (0, 0),
+            (4, f32::INFINITY.to_bits()),
+            (alias, 1.01f32.to_bits()),
+            (alias, f32::NAN.to_bits()),
+            (alias + 4, (w * h) as u32),
+        ] {
+            let mut corrupt = valid[..valid.len() - 4].to_vec();
+            corrupt[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            crate::cache_dir::write_table(&path, &[&corrupt]);
+            assert!(read().is_none(), "{at} {value}");
+        }
+        world.save_cached(&path);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..8 {
+                        world.save_cached(&path);
+                        let saved = read().unwrap();
+                        assert_eq!(saved.strength, 1.);
+                        assert_eq!(saved.pixels, world.pixels);
+                        assert_eq!(saved.sampling_integral(), world.sampling_integral());
+                        assert!(saved
+                            .alias
+                            .iter()
+                            .zip(&world.alias)
+                            .all(|(a, b)| a.alias == b.alias && a.prob.to_bits() == b.prob.to_bits()));
+                    }
+                });
+            }
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), valid);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn alias_storage_preserves_double_precision_and_original_pop_order() {
+        // Independent reference with a full f64 array and explicit stacks.
+        fn reference(weights: &[f32]) -> Vec<AliasEntry> {
+            let n = weights.len();
+            let mut mass: Vec<_> = weights.iter().map(|&w| w.max(0.) as f64).collect();
+            let mut out: Vec<_> = (0..n)
+                .map(|i| AliasEntry {
+                    prob: 1.,
+                    alias: i as u32,
+                })
+                .collect();
+            let total = mass.iter().sum::<f64>();
+            if total == 0. {
+                return out;
+            }
+            let norm = n as f64 / total;
+            let (mut small, mut large) = (Vec::new(), Vec::new());
+            for (i, x) in mass.iter_mut().enumerate() {
+                *x *= norm;
+                if *x < 1. {
+                    small.push(i);
+                } else {
+                    large.push(i);
+                }
+            }
+            while let (Some(s), Some(l)) = (small.pop(), large.pop()) {
+                out[s] = AliasEntry {
+                    prob: (mass[s] as f32).clamp(0., 1.),
+                    alias: l as u32,
+                };
+                mass[l] = mass[l] + mass[s] - 1.;
+                if mass[l] < 1. {
+                    small.push(l);
+                } else {
+                    large.push(l);
+                }
+            }
+            out
+        }
+
+        let mut rng = 701u32;
+        for n in (0..128).chain([509, 8192, 65537]) {
+            for variant in 0..6 {
+                let w: Vec<_> = (0..n)
+                    .map(|i| {
+                        rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                        match variant {
+                            0 => 0.,
+                            1 => 1.,
+                            2 => f32::from_bits(1f32.to_bits() + rng % 3 - 1),
+                            3 => {
+                                if i == n / 2 {
+                                    f32::MAX
+                                } else {
+                                    f32::MIN_POSITIVE
+                                }
+                            }
+                            4 => ((rng >> 16) as f32) - 8192.,
+                            _ => f32::from_bits(rng & 0x7f7fffff),
+                        }
+                    })
+                    .collect();
+                let expected = reference(&w);
+                let got = build_alias_table(&w);
+                assert_eq!(got.len(), expected.len());
+                for (a, b) in got.iter().zip(&expected) {
+                    assert_eq!((a.alias, a.prob.to_bits()), (b.alias, b.prob.to_bits()));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn packed_alias_stacks_preserve_mass_and_full_bucket_indices() {
+        for n in [1, 2, 3, 7, 31, 512, 1025] {
+            for mode in 0..5 {
+                let weights: Vec<f32> = (0..n)
+                    .map(|i| match mode {
+                        0 => 0.,
+                        1 => 1.,
+                        2 => {
+                            if i == n / 2 {
+                                1.
+                            } else {
+                                0.
+                            }
+                        }
+                        3 => {
+                            if i == 0 {
+                                1e8
+                            } else {
+                                0.5
+                            }
+                        }
+                        _ => ((i * 317 + 173) % 53) as f32 - 12.,
+                    })
+                    .collect();
+                let t = build_alias_table(&weights);
+                let mut mass = vec![0f64; n];
+                let total: f64 = weights.iter().map(|&x| x.max(0.) as f64).sum();
+                for (i, entry) in t.iter().enumerate() {
+                    assert!((0.0..=1.0).contains(&entry.prob));
+                    if mode <= 1 {
+                        assert_eq!(entry.alias as usize, i);
+                    }
+                    mass[i] += entry.prob as f64;
+                    mass[entry.alias as usize] += 1. - entry.prob as f64;
+                }
+                for (i, &m) in mass.iter().enumerate() {
+                    let expected = if total > 0. {
+                        weights[i].max(0.) as f64 / total
+                    } else {
+                        1. / n as f64
+                    };
+                    assert!((m / n as f64 - expected).abs() < 1e-7);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_scanlines_reject_bad_runs_and_read_both_encodings() {
+        let encoded = |w, tail: &[u8]| {
+            let mut header = format!("#?RADIANCE\n\n-Y 1 +X {w}\n").into_bytes();
+            header.extend_from_slice(tail);
+            decode_hdr(&header)
+        };
+        assert!(decode_hdr(b"").is_err());
+        assert!(decode_hdr(b"#?RADIANCE").is_err());
+        assert!(decode_hdr(b"#?RADIANCE\n\n").is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 0]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 9, 2, 3]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 137, 2]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 8, 1, 2, 3, 4]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 136]).is_err());
+        let (_, _, row) = encoded(8, &[2, 2, 0, 8, 136, 128, 136, 64, 136, 32, 136, 129]).unwrap();
+        assert_eq!(row, vec![[1., 0.5, 0.25]; 8]);
+        let (_, _, flat) = encoded(1, &[2, 2, 0, 1]).unwrap();
+        assert_eq!(flat, [decode_rgbe([2, 2, 0, 1])]);
+        for e in 1u8..=255 {
+            let expected = 2f64.powi(i32::from(e) - 136) as f32;
+            assert_eq!(decode_rgbe([1, 0, 0, e])[0].to_bits(), expected.to_bits());
+        }
+        assert!(register_hdr("test://invalid-shape", usize::MAX, 2, vec![]).is_err());
+    }
 
     #[test]
     fn hdri_rgbe_keeps_black_channels_black() {
@@ -816,6 +1105,51 @@ mod tests {
             }
             assert!((second / (n * 128) as f64 - 1. / 3.).abs() < 3e-5);
         }
+    }
+
+    #[test]
+    fn paired_world_queries_preserve_seams_poles_and_pdf() {
+        for (w, h) in [(1, 1), (3, 2), (5, 9), (16, 8), (513, 127)] {
+            let px = (0..w * h).map(|k| [(k % 7) as f32, (k % 3) as f32, 0.5]).collect();
+            let mut map = EnvMap::finish(w, h, px, 1.25, None);
+            let step = 0.5 * PI / h as f32;
+            assert_eq!(map.sampling_integral(), map.total * (4. * PI / w as f32) * step.sin());
+            for j in 0..h {
+                let row = j.min(h - 1 - j);
+                for r in [row, row + 1] {
+                    assert_eq!(map.row_sin[r].to_bits(), (r as f32 * step).sin().to_bits());
+                }
+            }
+            for repeat in [false, true] {
+                map.repeat_v = repeat;
+                for n in [w, h] {
+                    for i in -2..=n as isize + 1 {
+                        let tap = |k: isize| {
+                            if repeat {
+                                k.rem_euclid(n as isize) as usize
+                            } else {
+                                k.clamp(0, n as isize - 1) as usize
+                            }
+                        };
+                        assert_eq!(EnvMap::taps(i, n, repeat), (tap(i), tap(i + 1)));
+                    }
+                }
+                for rotation in [0., -0.25, 0.007, 0.9999] {
+                    map.rotation_turns = rotation;
+                    for u1 in [0., 0.031, 0.5, 0.9999999, 1.] {
+                        for u2 in [0., 0.1, 0.51, 0.9999999, 1.] {
+                            let (d, le, pdf) = map.sample(u1, u2).unwrap();
+                            assert_eq!(le.map(f32::to_bits), map.eval(d).map(f32::to_bits));
+                            assert_eq!(pdf.to_bits(), map.pdf(d).to_bits());
+                        }
+                    }
+                }
+            }
+            map.strength = 0.;
+            assert_eq!(map.eval_pdf([0., 0., 1.]), ([0.; 3], 0.));
+        }
+        let solid = EnvMap::finish(1, 1, vec![[0.5; 3]], 2., Some([0.5; 3]));
+        assert_eq!(solid.eval_pdf([0., 0., -1.]), ([1.; 3], 1. / (4. * PI)));
     }
 
     #[test]

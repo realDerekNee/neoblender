@@ -489,6 +489,7 @@ dependencies = [
  "adler2",
  "arrayvec",
  "block2",
+ "bytemuck",
  "cc",
  "crc32fast",
  "dispatch2",
@@ -511,6 +512,7 @@ dependencies = [
 name = "neoblender-wasm"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "neoblender-dsl",
  "neoblender-export",
  "neoblender-ir",
