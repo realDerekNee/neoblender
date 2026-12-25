@@ -33,7 +33,7 @@ echo "native-only flag rejected: ok"
 
 cat > use.mjs <<'EOF'
 import { readFileSync } from 'node:fs';
-import { createTracer, evaluate, init, Scene, NeoBlenderError } from 'neoblender';
+import { createTracer, evaluate, init, resolveSums, Scene, NeoBlenderError } from 'neoblender';
 const src = readFileSync('scene.hb', 'utf8');
 const r = await evaluate(src, { lint: true, glb: true, render: 'quad', svg: true, width: 160, height: 120 });
 if (!(r.glb.length > 0 && r.render.length > 0 && r.svg.length > 0 && r.lint)) throw new Error('evaluate output missing');
@@ -46,6 +46,8 @@ preview.free();
 const viewer = createTracer();
 if (viewer.prepare(2) !== 0) throw new Error('empty viewer should have no triangles');
 viewer.free();
+const rgba = resolveSums(new Float32Array(9), { width: 1, height: 1, samples: 1, look: 'standard' });
+if (rgba.join() !== '0,0,0,255') throw new Error('worker display output missing');
 s.snapshot('a');
 s.eval('extra = box(0.2,0.2,0.2) | ground() | move(2,0,0)', { reset: false });
 const added = s.summary().object_count;

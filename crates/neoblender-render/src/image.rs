@@ -338,16 +338,7 @@ impl ImageBuffer {
             })
             .collect();
         let deflated: usize = parts.iter().map(|p| p.0.len()).sum();
-        let mut compressed = Vec::with_capacity(deflated + 6);
-        compressed.extend_from_slice(&[0x78, 0x01]); // zlib header: deflate, 32K window, fastest
-        let mut adler = 1u32;
-        for (bytes, a, len) in &parts {
-            compressed.extend_from_slice(bytes);
-            adler = adler32_combine(adler, *a, *len);
-        }
-        compressed.extend_from_slice(&adler.to_be_bytes());
-
-        let mut out = Vec::with_capacity(compressed.len() + 128);
+        let mut out = Vec::with_capacity(deflated + 6 + 57);
         // PNG Signature
         out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -362,8 +353,20 @@ impl ImageBuffer {
         ihdr[12] = 0; // interlace: none
         write_png_chunk(&mut out, b"IHDR", &ihdr);
 
-        // IDAT
-        write_png_chunk(&mut out, b"IDAT", &compressed);
+        // Stream the pre-sized IDAT body straight into the PNG, releasing
+        // each deflated chunk as we go. Hash type + body, excluding length.
+        out.extend_from_slice(&((deflated + 6) as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(b"IDAT");
+        out.extend_from_slice(&[0x78, 0x01]); // zlib header
+        let mut adler = 1u32;
+        for (bytes, a, len) in parts {
+            out.extend_from_slice(&bytes);
+            adler = adler32_combine(adler, a, len);
+        }
+        out.extend_from_slice(&adler.to_be_bytes());
+        let crc = crc32fast::hash(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
 
         // IEND
         write_png_chunk(&mut out, b"IEND", &[]);
@@ -427,14 +430,26 @@ fn linear_to_srgb_u8_exact(v: f32) -> u8 {
     (linear_to_srgb(v) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
 }
 
-/// SRGB_U8_THRESHOLDS[k - 1] = smallest f32 in [0, 1] that encodes to >= k (found by bisection on the
-/// bit patterns of the exact function, so the table reproduces it on every platform's powf).
-fn srgb_u8_thresholds() -> &'static [f32; 255] {
-    static T: std::sync::OnceLock<[f32; 255]> = std::sync::OnceLock::new();
+// Index the positive f32 interval [2^-13, 1) by exponent and the first
+// seven mantissa bits. The first quantization edge is above 2^-13 and
+// consecutive edges are always more than one such bucket apart.
+const SRGB_START: usize = 0x3900;
+const SRGB_END: usize = 0x3f80;
+
+struct SrgbTable {
+    // Smallest input that encodes one step above the given code.
+    edge: [f32; 256],
+    // Code just below the first input in this bucket.
+    base: [u8; SRGB_END - SRGB_START],
+}
+
+#[inline]
+fn srgb_table() -> &'static SrgbTable {
+    static T: std::sync::OnceLock<SrgbTable> = std::sync::OnceLock::new();
     T.get_or_init(|| {
-        let mut t = [0.0f32; 255];
+        let mut edge = [f32::INFINITY; 256];
         for k in 1..=255u32 {
-            // Positive floats order like their bit patterns: search [0, 1.0] for the first v with f(v) >= k.
+            // Bisection keeps the exact powf rounding of the current platform.
             let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
             while lo < hi {
                 let mid = lo + (hi - lo) / 2;
@@ -444,21 +459,32 @@ fn srgb_u8_thresholds() -> &'static [f32; 255] {
                     lo = mid + 1;
                 }
             }
-            t[k as usize - 1] = f32::from_bits(lo);
+            edge[k as usize - 1] = f32::from_bits(lo);
         }
-        t
+        let mut code = 0;
+        let base = std::array::from_fn(|i| {
+            let first = f32::from_bits(((i + SRGB_START) as u32) << 16);
+            while edge[code] < first {
+                code += 1;
+            }
+            code as u8
+        });
+        SrgbTable { edge, base }
     })
 }
 
-/// Linear [0, 1] -> 8-bit sRGB. Same result as `(linear_to_srgb(v) * 255 + 0.5) as u8`, via a threshold
-/// table instead of a powf per channel (the encode is monotonic; the table is checked in tests).
+/// Linear [0, 1] -> 8-bit sRGB with one threshold comparison per channel.
 #[inline]
 pub fn linear_to_srgb_u8(v: f32) -> u8 {
-    if !(v > 0.0) || !v.is_finite() {
-        return 0; // <= 0, NaN and +-inf (linear_to_srgb maps non-finite to 0)
+    if !v.is_finite() || v < f32::from_bits((SRGB_START as u32) << 16) {
+        return 0;
     }
-    let v = v.min(1.0);
-    srgb_u8_thresholds().partition_point(|&t| t <= v) as u8
+    if v >= 1.0 {
+        return 255;
+    }
+    let table = srgb_table();
+    let base = table.base[(v.to_bits() >> 16) as usize - SRGB_START];
+    base + u8::from(v >= table.edge[base as usize])
 }
 
 /// Convert linear HDR RGB to display RGBA8 using exposure, ACES filmic tone mapping, and sRGB encoding.
@@ -608,6 +634,9 @@ mod png_tests {
         let mut out = Vec::new();
         while pos < png.len() {
             let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let end = pos + 8 + len;
+            let expected = u32::from_be_bytes(png[end..end + 4].try_into().unwrap());
+            assert_eq!(crc32fast::hash(&png[pos + 4..end]), expected);
             if &png[pos + 4..pos + 8] == b"IDAT" {
                 out.extend_from_slice(&png[pos + 8..pos + 8 + len]);
             }
@@ -667,6 +696,20 @@ mod png_tests {
 #[cfg(test)]
 mod srgb_tests {
     use super::*;
+
+    #[test]
+    fn srgb_quantization_edges_are_isolated_and_exact() {
+        let mut prev = SRGB_START - 1;
+        for &edge in &srgb_table().edge[..255] {
+            let bucket = (edge.to_bits() >> 16) as usize;
+            assert!(bucket > prev && bucket < SRGB_END);
+            prev = bucket;
+            for bits in edge.to_bits() - 1..=edge.to_bits() + 1 {
+                let v = f32::from_bits(bits);
+                assert_eq!(linear_to_srgb_u8(v), linear_to_srgb_u8_exact(v), "v = {v:e}");
+            }
+        }
+    }
 
     #[test]
     fn srgb_u8_table_matches_exact_encode() {

@@ -444,15 +444,7 @@ pub(crate) fn render(
                 if simple { lens.map_or(0., |l| l.vignette) } else { 0. },
             )?
         } else {
-            let mut image = ImageBuffer::new(w, h, [0, 0, 0, 255]);
-            image
-                .rgba
-                .par_chunks_exact_mut(4)
-                .zip(hdr.par_iter())
-                .for_each(|(p, c)| {
-                    p.copy_from_slice(&display_rgba8(*c, opt.view, opt.exposure));
-                });
-            image
+            crate::tonemap::display_image(w, h, hdr, opt.view, opt.exposure)
         };
         if !simple || post.is_none() {
             if let Some(look) = &scene.environment.look {

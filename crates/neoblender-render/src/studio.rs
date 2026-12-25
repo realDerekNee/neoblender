@@ -43,7 +43,7 @@ impl Default for StudioOptions {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ViewCamera {
     pub(crate) eye: Vec3,
     pub(crate) right: Vec3,
@@ -433,6 +433,44 @@ fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut
     }
 }
 
+// Clipping can produce zero, one, or two faces. Give each input chunk
+// an independent index range so projecting in parallel never requires a
+// second copy of the (large) screen triangles or a change in draw order.
+struct Projected(Vec<Vec<ScreenTri>>);
+
+impl Projected {
+    const CHUNK: usize = 2048;
+    const STRIDE: usize = 2 * Self::CHUNK;
+
+    fn new(tris: &[PackedTri], cam: &ViewCamera, w: u32, h: u32) -> Self {
+        let project = |chunk: &[PackedTri]| {
+            let mut out = Vec::with_capacity(chunk.len());
+            for tri in chunk {
+                clip_project_tri(tri, cam, w as f32, h as f32, &mut out);
+            }
+            debug_assert!(out.len() <= Self::STRIDE);
+            out
+        };
+        // Reserve u32::MAX for an empty pixel.
+        assert!(tris.len() <= u32::MAX as usize / 2);
+        Self(tris.par_chunks(Self::CHUNK).map(project).collect())
+    }
+
+    fn ordered(&self) -> impl Iterator<Item = (u32, &ScreenTri)> {
+        self.0.iter().enumerate().flat_map(|(i, chunk)| {
+            chunk
+                .iter()
+                .enumerate()
+                .map(move |(j, st)| ((i * Self::STRIDE + j) as u32, st))
+        })
+    }
+
+    #[inline]
+    fn get(&self, index: u32) -> &ScreenTri {
+        &self.0[index as usize / Self::STRIDE][index as usize % Self::STRIDE]
+    }
+}
+
 #[derive(Clone, Copy)]
 struct GPixel {
     z_ndc: f32,
@@ -556,12 +594,94 @@ fn ggx_spec(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32) -> f32 {
     (d * gv * gl) / (4.0 * ndotv * ndotl).max(1e-4)
 }
 
+#[derive(Clone, Copy)]
 struct ShadowCaster {
     cx: f32,
     cy: f32,
     rx: f32,
     ry: f32,
-    height_above: f32,
+    attenuation: f32,
+}
+
+/// Soft contact shadows are evaluated on the ground, in world XY. Tile
+/// this plane independently of the camera. Keep insertion order in each
+/// cell because multiplying the shadow factors is rounding sensitive.
+struct GroundShadows {
+    casters: Vec<ShadowCaster>,
+    bins: Vec<Vec<ShadowCaster>>,
+    origin: [f64; 2],
+    scale: [f64; 2],
+    side: usize,
+}
+
+impl GroundShadows {
+    fn new(casters: Vec<ShadowCaster>, bounds: &Aabb) -> Self {
+        let side = ((casters.len() as f64).sqrt() as usize).min(64);
+        let size = bounds.size();
+        let mut grid = Self {
+            casters,
+            bins: Vec::new(),
+            origin: [bounds.min.x, bounds.min.y],
+            scale: [side as f64 / size.x.max(0.01), side as f64 / size.y.max(0.01)],
+            side,
+        };
+        if side < 5 || !bounds.is_valid() {
+            return grid;
+        }
+
+        let mut bins = vec![Vec::new(); side * side];
+        let mut budget = grid.casters.len().saturating_mul(12);
+        for &sc in &grid.casters {
+            // Contributions require a squared elliptical distance < 2.5.
+            // Two radii conservatively cover that support including f32 rounding.
+            let x0 = grid.cell(0, f64::from(sc.cx) - 2.0 * f64::from(sc.rx));
+            let x1 = grid.cell(0, f64::from(sc.cx) + 2.0 * f64::from(sc.rx));
+            let y0 = grid.cell(1, f64::from(sc.cy) - 2.0 * f64::from(sc.ry));
+            let y1 = grid.cell(1, f64::from(sc.cy) + 2.0 * f64::from(sc.ry));
+            // Large, stacked or non-finite casters can fill every bin.
+            // Bound storage and retain the direct loop for those scenes.
+            if x0 > x1 || y0 > y1 || !sc.rx.is_finite() || !sc.ry.is_finite() {
+                return grid;
+            }
+            let cells = (x1 - x0 + 1) * (y1 - y0 + 1);
+            if cells > budget {
+                return grid;
+            }
+            budget -= cells;
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    bins[y * side + x].push(sc);
+                }
+            }
+        }
+        grid.bins = bins;
+        grid
+    }
+
+    #[inline]
+    fn cell(&self, axis: usize, x: f64) -> usize {
+        (((x - self.origin[axis]) * self.scale[axis]) as usize).min(self.side - 1)
+    }
+
+    #[inline]
+    fn factor(&self, x: f32, y: f32) -> f32 {
+        let casters = if self.bins.is_empty() {
+            &self.casters
+        } else {
+            &self.bins[self.cell(1, y as f64) * self.side + self.cell(0, x as f64)]
+        };
+        let mut shadow = 1.0f32;
+        for sc in casters {
+            let ux = (x - sc.cx) / sc.rx;
+            let uy = (y - sc.cy) / sc.ry;
+            let r2 = ux * ux + uy * uy;
+            if r2 < 2.5 {
+                let s = (-r2 * 1.45).exp() * 0.52 * sc.attenuation;
+                shadow *= 1.0 - s;
+            }
+        }
+        shadow
+    }
 }
 
 fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) -> Vec<ShadowCaster> {
@@ -590,12 +710,14 @@ fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) 
                 continue;
             }
             let c = aabb.center();
+            let height_above = (aabb.min.z - ground_z).max(0.0) as f32;
+            let expand = 1.0 + height_above * 0.35;
             casters.push(ShadowCaster {
                 cx: c.x as f32,
                 cy: c.y as f32,
-                rx: (sz.x as f32 * 0.55).max(0.08),
-                ry: (sz.y as f32 * 0.55).max(0.08),
-                height_above: (aabb.min.z - ground_z).max(0.0) as f32,
+                rx: (sz.x as f32 * 0.55).max(0.08) * expand,
+                ry: (sz.y as f32 * 0.55).max(0.08) * expand,
+                attenuation: 1.0 / (1.0 + height_above * 1.4),
             });
         }
     }
@@ -619,10 +741,7 @@ fn render_single_view(
     let total = wu * hu;
 
     // 1. Project & near-clip triangles
-    let mut screen_tris = Vec::with_capacity(tris.len());
-    for tri in tris {
-        clip_project_tri(tri, cam, w as f32, h as f32, &mut screen_tris);
-    }
+    let screen_tris = Projected::new(tris, cam, w, h);
 
     // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
     const TILE: usize = 32;
@@ -631,7 +750,7 @@ fn render_single_view(
     let num_tiles = tiles_x * tiles_y;
 
     let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
-    for (ti, st) in screen_tris.iter().enumerate() {
+    for (ti, st) in screen_tris.ordered() {
         let tx0 = (st.min_x as usize) / TILE;
         let tx1 = (st.max_x as usize) / TILE;
         let ty0 = (st.min_y as usize) / TILE;
@@ -639,107 +758,98 @@ fn render_single_view(
         for ty in ty0..=ty1 {
             let row_off = ty * tiles_x;
             for tx in tx0..=tx1 {
-                tile_bins[row_off + tx].push(ti as u32);
+                tile_bins[row_off + tx].push(ti);
             }
         }
     }
 
-    // 3. Parallel tile rasterization -> G-buffer (only winning visible pixel per coordinate!)
-    let tile_results: Vec<(usize, usize, usize, usize, Vec<GPixel>)> = tile_bins
-        .par_iter()
+    // 3. Each worker owns complete horizontal bands, so rasterize straight
+    // into the final G-buffer. Keep the 32x32 edge-function origins and
+    // primitive order intact (both affect depth ties along shared edges).
+    let mut gbuf = vec![GPixel::default(); total];
+    gbuf.par_chunks_mut(wu * TILE)
+        .zip(tile_bins.par_chunks(tiles_x))
         .enumerate()
-        .map(|(tile_id, bin)| {
-            let tx = tile_id % tiles_x;
-            let ty = tile_id / tiles_x;
-            let x0 = tx * TILE;
+        .for_each(|(ty, (band, bins))| {
             let y0 = ty * TILE;
-            let tw = TILE.min(wu - x0);
             let th = TILE.min(hu - y0);
-            let mut local = vec![GPixel::default(); tw * th];
+            for (tx, bin) in bins.iter().enumerate() {
+                let x0 = tx * TILE;
+                let tw = TILE.min(wu - x0);
 
-            for &tri_u32 in bin {
-                let st = &screen_tris[tri_u32 as usize];
-                let bx0 = (st.min_x as usize).max(x0);
-                let bx1 = (st.max_x as usize).min(x0 + tw - 1);
-                let by0 = (st.min_y as usize).max(y0);
-                let by1 = (st.max_y as usize).min(y0 + th - 1);
+                for &tri_u32 in bin {
+                    let st = screen_tris.get(tri_u32);
+                    let bx0 = (st.min_x as usize).max(x0);
+                    let bx1 = (st.max_x as usize).min(x0 + tw - 1);
+                    let by0 = (st.min_y as usize).max(y0);
+                    let by1 = (st.max_y as usize).min(y0 + th - 1);
 
-                // Edge functions: e_i(p) = (p - v_j) x (v_k - v_j)
-                let (vx0, vy0) = (st.sx[0], st.sy[0]);
-                let (vx1, vy1) = (st.sx[1], st.sy[1]);
-                let (vx2, vy2) = (st.sx[2], st.sy[2]);
+                    // Edge functions: e_i(p) = (p - v_j) x (v_k - v_j)
+                    let (vx0, vy0) = (st.sx[0], st.sy[0]);
+                    let (vx1, vy1) = (st.sx[1], st.sy[1]);
+                    let (vx2, vy2) = (st.sx[2], st.sy[2]);
 
-                let a0 = vy1 - vy2;
-                let b0 = vx2 - vx1;
-                let a1 = vy2 - vy0;
-                let b1 = vx0 - vx2;
-                let a2 = vy0 - vy1;
-                let b2 = vx1 - vx0;
+                    let a0 = vy1 - vy2;
+                    let b0 = vx2 - vx1;
+                    let a1 = vy2 - vy0;
+                    let b1 = vx0 - vx2;
+                    let a2 = vy0 - vy1;
+                    let b2 = vx1 - vx0;
 
-                let start_x = bx0 as f32 + 0.5;
-                let start_y = by0 as f32 + 0.5;
+                    let start_x = bx0 as f32 + 0.5;
+                    let start_y = by0 as f32 + 0.5;
 
-                // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
-                // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)
-                let mut row_e0 = (vx2 - vx1) * (start_y - vy1) - (vy2 - vy1) * (start_x - vx1);
-                let mut row_e1 = (vx0 - vx2) * (start_y - vy2) - (vy0 - vy2) * (start_x - vx2);
-                let mut row_e2 = (vx1 - vx0) * (start_y - vy0) - (vy1 - vy0) * (start_x - vx0);
+                    // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
+                    // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)
+                    let mut row_e0 = (vx2 - vx1) * (start_y - vy1) - (vy2 - vy1) * (start_x - vx1);
+                    let mut row_e1 = (vx0 - vx2) * (start_y - vy2) - (vy0 - vy2) * (start_x - vx2);
+                    let mut row_e2 = (vx1 - vx0) * (start_y - vy0) - (vy1 - vy0) * (start_x - vx0);
 
-                // d/dx = -(vy_k - vy_j) = vy_j - vy_k = a_i; d/dy = vx_k - vx_j = b_i
-                let dx0 = a0;
-                let dy0 = b0;
-                let dx1 = a1;
-                let dy1 = b1;
-                let dx2 = a2;
-                let dy2 = b2;
+                    // d/dx = -(vy_k - vy_j) = vy_j - vy_k = a_i; d/dy = vx_k - vx_j = b_i
+                    let dx0 = a0;
+                    let dy0 = b0;
+                    let dx1 = a1;
+                    let dy1 = b1;
+                    let dx2 = a2;
+                    let dy2 = b2;
 
-                // Tiny negative tolerance bridges FP accumulation drift along shared triangle diagonals
-                const EDGE_EPS: f32 = -1e-2;
-                for py in by0..=by1 {
-                    let mut e0 = row_e0;
-                    let mut e1 = row_e1;
-                    let mut e2 = row_e2;
-                    let ly = (py - y0) * tw;
-                    for px in bx0..=bx1 {
-                        if e0 >= EDGE_EPS && e1 >= EDGE_EPS && e2 >= EDGE_EPS {
-                            let l0 = (e0 * st.inv_area).max(0.0);
-                            let l1 = (e1 * st.inv_area).max(0.0);
-                            let l2 = (1.0 - l0 - l1).max(0.0);
-                            let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
-                            let slot = &mut local[ly + (px - x0)];
-                            if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
-                                let iw0 = l0 * st.inv_w[0];
-                                let iw1 = l1 * st.inv_w[1];
-                                let iw2 = l2 * st.inv_w[2];
-                                let inv_s = 1.0 / (iw0 + iw1 + iw2).max(1e-12);
-                                slot.z_ndc = z;
-                                slot.tri_idx = tri_u32;
-                                slot.b0 = iw0 * inv_s;
-                                slot.b1 = iw1 * inv_s;
+                    // Tiny negative tolerance bridges FP accumulation drift along shared triangle diagonals
+                    const EDGE_EPS: f32 = -1e-2;
+                    for py in by0..=by1 {
+                        let mut e0 = row_e0;
+                        let mut e1 = row_e1;
+                        let mut e2 = row_e2;
+                        let ly = (py - y0) * wu;
+                        for px in bx0..=bx1 {
+                            if e0 >= EDGE_EPS && e1 >= EDGE_EPS && e2 >= EDGE_EPS {
+                                let l0 = (e0 * st.inv_area).max(0.0);
+                                let l1 = (e1 * st.inv_area).max(0.0);
+                                let l2 = (1.0 - l0 - l1).max(0.0);
+                                let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
+                                let slot = &mut band[ly + px];
+                                if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
+                                    let iw0 = l0 * st.inv_w[0];
+                                    let iw1 = l1 * st.inv_w[1];
+                                    let iw2 = l2 * st.inv_w[2];
+                                    let inv_s = 1.0 / (iw0 + iw1 + iw2).max(1e-12);
+                                    slot.z_ndc = z;
+                                    slot.tri_idx = tri_u32;
+                                    slot.b0 = iw0 * inv_s;
+                                    slot.b1 = iw1 * inv_s;
+                                }
                             }
+                            e0 += dx0;
+                            e1 += dx1;
+                            e2 += dx2;
                         }
-                        e0 += dx0;
-                        e1 += dx1;
-                        e2 += dx2;
+                        row_e0 += dy0;
+                        row_e1 += dy1;
+                        row_e2 += dy2;
                     }
-                    row_e0 += dy0;
-                    row_e1 += dy1;
-                    row_e2 += dy2;
                 }
             }
-            (x0, y0, tw, th, local)
-        })
-        .collect();
-
-    // Scatter tiles into full G-buffer
-    let mut gbuf = vec![GPixel::default(); total];
-    for (x0, y0, tw, th, local) in tile_results {
-        for ly in 0..th {
-            let dst_off = (y0 + ly) * wu + x0;
-            let src_off = ly * tw;
-            gbuf[dst_off..dst_off + tw].copy_from_slice(&local[src_off..src_off + tw]);
-        }
-    }
+        });
+    drop(tile_bins);
 
     // 4. Deferred shading pass -> linear HDR color, linear depth, world normal, object ID, wireframe edge factor
     let studio_lights = build_studio_lights(scene, cam);
@@ -748,7 +858,6 @@ fn render_single_view(
     } else {
         scene_aabb.min.z
     };
-    let shadow_casters = collect_shadow_casters(scene, frame, ground_z);
     let diag = scene_aabb.diagonal().max(0.5);
     let scene_center = scene_aabb.center();
 
@@ -764,13 +873,20 @@ fn render_single_view(
     };
     let grid_fade_radius = (diag * 3.2).max(3.5);
     let show_floor_plane = !cam.is_ortho || cam.forward.z.abs() > 0.25;
+    let shadows = GroundShadows::new(
+        if show_floor_plane {
+            collect_shadow_casters(scene, frame, ground_z)
+        } else {
+            Vec::new()
+        },
+        scene_aabb,
+    );
 
     let mut hdr_col = vec![[0.0f32; 3]; total];
     let mut lin_depth = vec![0.0f32; total];
     let mut world_nrm = vec![[0.0f32; 3]; total];
     let mut obj_id_buf = vec![u32::MAX; total];
     let mut emissive_mask = vec![false; total];
-    let mut wire_bary = vec![[1.0f32; 3]; total];
 
     let inv_w = 1.0 / w as f64;
     let inv_h = 1.0 / h as f64;
@@ -782,9 +898,8 @@ fn render_single_view(
         .zip(world_nrm.par_chunks_mut(wu))
         .zip(obj_id_buf.par_chunks_mut(wu))
         .zip(emissive_mask.par_chunks_mut(wu))
-        .zip(wire_bary.par_chunks_mut(wu))
         .enumerate()
-        .for_each(|(py, (((((r_col, r_dep), r_nrm), r_obj), r_emi), r_wb))| {
+        .for_each(|(py, ((((r_col, r_dep), r_nrm), r_obj), r_emi))| {
             let v_frac = (py as f64 + 0.5) * inv_h;
             let ndc_y = 1.0 - 2.0 * v_frac;
 
@@ -806,7 +921,7 @@ fn render_single_view(
                 let gp = gbuf[py * wu + px];
 
                 if gp.tri_idx != u32::MAX {
-                    let st = &screen_tris[gp.tri_idx as usize];
+                    let st = screen_tris.get(gp.tri_idx);
                     let b0 = gp.b0;
                     let b1 = gp.b1;
                     let b2 = 1.0 - b0 - b1;
@@ -960,14 +1075,6 @@ fn render_single_view(
                     r_dep[px] = pz;
                     r_nrm[px] = n;
                     r_obj[px] = st.obj_idx;
-
-                    if opts.wireframe {
-                        r_wb[px] = [
-                            b0 * st.orig_bary[0][0] + b1 * st.orig_bary[1][0] + b2 * st.orig_bary[2][0],
-                            b0 * st.orig_bary[0][1] + b1 * st.orig_bary[1][1] + b2 * st.orig_bary[2][1],
-                            b0 * st.orig_bary[0][2] + b1 * st.orig_bary[1][2] + b2 * st.orig_bary[2][2],
-                        ];
-                    }
                 } else {
                     // Ground grid + soft contact shadow plane on background pixels
                     let (ro, rd) = cam.pixel_ray(ndc_x, ndc_y);
@@ -984,18 +1091,7 @@ fn render_single_view(
                                 let mut fl = [bg[0] + 0.022 * fade, bg[1] + 0.024 * fade, bg[2] + 0.028 * fade];
 
                                 // Soft ambient contact shadow beneath objects
-                                let mut shadow = 1.0f32;
-                                for sc in &shadow_casters {
-                                    let expand = 1.0 + sc.height_above * 0.35;
-                                    let ux = (gx as f32 - sc.cx) / (sc.rx * expand);
-                                    let uy = (gy as f32 - sc.cy) / (sc.ry * expand);
-                                    let r2 = ux * ux + uy * uy;
-                                    if r2 < 2.5 {
-                                        let h_atten = 1.0 / (1.0 + sc.height_above * 1.4);
-                                        let s = (-r2 * 1.45).exp() * 0.52 * h_atten;
-                                        shadow *= 1.0 - s;
-                                    }
-                                }
+                                let shadow = shadows.factor(gx as f32, gy as f32);
                                 fl[0] *= shadow;
                                 fl[1] *= shadow;
                                 fl[2] *= shadow;
@@ -1046,6 +1142,10 @@ fn render_single_view(
             }
         });
 
+    // Only wireframes need triangle identities after shading. Recover
+    // original (pre-clip) barycentrics from the visible pixels on demand.
+    let wire = opts.wireframe.then_some((gbuf, screen_tris));
+
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
     const SSAO_OFFSETS: [(f32, f32); 8] = [
         (1.0, 0.0),
@@ -1062,7 +1162,11 @@ fn render_single_view(
     let ssao_bias = (diag as f32 * 0.004).max(0.002);
     let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
 
-    let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+    let mut img = ImageBuffer {
+        width: w,
+        height: h,
+        rgba: vec![0; total * 4],
+    };
     img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, out_row)| {
         let yi = y as i32;
         let row_off = y * wu;
@@ -1136,20 +1240,26 @@ fn render_single_view(
                 }
 
                 // Wireframe overlay via same-triangle screen-space barycentric derivatives
-                if opts.wireframe {
-                    let wb = wire_bary[idx];
+                if let Some((gbuf, screen_tris)) = &wire {
                     let my_tri = gbuf[idx].tri_idx;
+                    let orig = &screen_tris.get(my_tri).orig_bary;
+                    let bary = |i: usize| -> [f32; 3] {
+                        let GPixel { b0, b1, .. } = gbuf[i];
+                        let b2 = 1.0 - b0 - b1;
+                        std::array::from_fn(|k| b0 * orig[0][k] + b1 * orig[1][k] + b2 * orig[2][k])
+                    };
+                    let wb = bary(idx);
                     let wb_x = if x + 1 < wu && gbuf[idx + 1].tri_idx == my_tri {
-                        wire_bary[idx + 1]
+                        bary(idx + 1)
                     } else if x > 0 && gbuf[idx - 1].tri_idx == my_tri {
-                        wire_bary[idx - 1]
+                        bary(idx - 1)
                     } else {
                         wb
                     };
                     let wb_y = if y + 1 < hu && gbuf[idx + wu].tri_idx == my_tri {
-                        wire_bary[idx + wu]
+                        bary(idx + wu)
                     } else if y > 0 && gbuf[idx - wu].tri_idx == my_tri {
-                        wire_bary[idx - wu]
+                        bary(idx - wu)
                     } else {
                         wb
                     };
@@ -1404,33 +1514,66 @@ pub fn render_filmstrip(
     let has_explicit_cam = !scene.cameras.is_empty();
     let aspect = cell_w as f64 / cell_h as f64;
 
-    let rendered_cells: Vec<(usize, ImageBuffer)> = selected_indices
-        .par_iter()
-        .enumerate()
-        .map(|(cell_idx, &frame_idx)| {
-            let fr = &frames[frame_idx];
-            let (tris, materials, _) = flatten_scene_tris(scene, fr);
-
+    // Resolve cameras before checking for holds. Camera roll can change at
+    // a new frame even when the eye, target and all mesh poses are fixed.
+    let views: Vec<_> = selected_indices
+        .iter()
+        .map(|&i| {
+            let fr = &frames[i];
             let frame_has_cam =
                 (Vec3::from_array(fr.camera_pos) - Vec3::from_array(fr.camera_target)).length_sq() > 1e-10;
-            let view_kind = if has_explicit_cam || frame_has_cam {
+            let view = if has_explicit_cam || frame_has_cam {
                 StudioView::Camera
             } else {
                 StudioView::Iso
             };
-            let (cam, _) = build_view_camera(scene, fr, view_kind, &global_aabb, aspect, Some(global_aabb));
+            let (cam, _) = build_view_camera(scene, fr, view, &global_aabb, aspect, Some(global_aabb));
+            (i, view, cam)
+        })
+        .collect();
 
-            let cell_opts = StudioOptions {
-                width: cell_w,
-                height: cell_h,
-                view: view_kind,
-                wireframe: false,
-                show_axes: false,
-                show_labels: false,
-                ssao: true,
-            };
-
-            let mut img = render_single_view(scene, fr, &tris, &materials, &global_aabb, &cam, "", &cell_opts);
+    // One set of triangles suffices for camera-only animation. Reuse a
+    // shaded image only when the camera and shadow-caster bounds also agree.
+    // Both are scoped to this sheet, before trails and per-frame labels.
+    let first = &frames[views[0].0];
+    let fixed_pose = views.len() > 1
+        && views[1..]
+            .iter()
+            .all(|&(i, _, _)| frames[i].object_world == first.object_world && frames[i].bone_world == first.bone_world);
+    let shared = fixed_pose.then(|| flatten_scene_tris(scene, first));
+    let render = |(i, view, cam): (usize, StudioView, ViewCamera)| {
+        let fr = &frames[i];
+        let owned;
+        let (tris, materials, _) = match &shared {
+            Some(geometry) => geometry,
+            None => {
+                owned = flatten_scene_tris(scene, fr);
+                &owned
+            }
+        };
+        let opts = StudioOptions {
+            width: cell_w,
+            height: cell_h,
+            view,
+            wireframe: false,
+            show_axes: false,
+            show_labels: false,
+            ssao: true,
+        };
+        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts)
+    };
+    let hold = fixed_pose
+        && views[1..].iter().all(|&(i, view, cam)| {
+            view == views[0].1 && cam == views[0].2 && frames[i].object_aabb == first.object_aabb
+        });
+    let still = hold.then(|| render(views[0]));
+    let rendered_cells: Vec<(usize, ImageBuffer)> = views
+        .par_iter()
+        .enumerate()
+        .map(|(cell_idx, &spec)| {
+            let (frame_idx, _, cam) = spec;
+            let fr = &frames[frame_idx];
+            let mut img = still.clone().unwrap_or_else(|| render(spec));
 
             // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
             if show_trails && frame_idx > 0 {
@@ -1496,4 +1639,76 @@ pub fn render_filmstrip(
     sheet.draw_rect(0, 0, total_w, total_h, border, false);
 
     sheet
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projection_keeps_split_faces_ordered_across_empty_chunks() {
+        let cam = ViewCamera::build_persp(Vec3::ZERO, -Vec3::Z, Vec3::Y, std::f64::consts::FRAC_PI_2, 1., 1., 8.);
+        let split = PackedTri {
+            v0: [0., 0.3, -0.5],
+            e1: [-0.8, -0.7, -1.5],
+            e2: [0.8, -0.7, -1.5],
+            ..Default::default()
+        };
+        let mut input = vec![split; 2 * Projected::CHUNK + 1];
+        input[Projected::CHUNK..2 * Projected::CHUNK].fill(PackedTri::default());
+        for (i, tri) in input.iter_mut().enumerate() {
+            tri.obj_idx = i as u32;
+        }
+        let projected = Projected::new(&input, &cam, 101, 101);
+        let mut ids = Vec::new();
+        for (id, st) in projected.ordered() {
+            assert!(std::ptr::eq(projected.get(id), st));
+            ids.push(st.obj_idx);
+        }
+        let expected: Vec<_> = (0..Projected::CHUNK)
+            .chain([Projected::CHUNK * 2])
+            .flat_map(|i| [i as u32; 2])
+            .collect();
+        assert_eq!(ids, expected);
+    }
+
+    #[test]
+    fn ground_bins_match_brute_force_at_cell_edges_and_outside_bounds() {
+        let bounds = Aabb {
+            min: Vec3::new(-5., -5., 0.),
+            max: Vec3::new(5., 5., 1.),
+        };
+        let casters: Vec<_> = (0..100)
+            .map(|i| ShadowCaster {
+                cx: (i % 10) as f32 - 4.75,
+                cy: (i / 10) as f32 - 4.6,
+                rx: 0.48,
+                ry: 0.33 + 0.04 * (i % 4) as f32,
+                attenuation: 1.0 / (1.0 + i as f32 * 0.01),
+            })
+            .collect();
+        let indexed = GroundShadows::new(casters.clone(), &bounds);
+        let direct = GroundShadows::new(casters, &Aabb::EMPTY);
+        assert_eq!(indexed.bins.len(), 100);
+        assert!(direct.bins.is_empty());
+        for ix in -24..=24 {
+            for iy in -24..=24 {
+                let x = ix as f32 * 0.25;
+                for x in [x.next_down(), x, x.next_up()] {
+                    let y = iy as f32 * 0.25;
+                    assert_eq!(indexed.factor(x, y), direct.factor(x, y), "{x} {y}");
+                }
+            }
+        }
+        let huge = ShadowCaster {
+            cx: 0.,
+            cy: 0.,
+            rx: 12.,
+            ry: 12.,
+            attenuation: 0.1,
+        };
+        let stacked = GroundShadows::new(vec![huge; 100], &bounds);
+        assert!(stacked.bins.is_empty());
+        assert!(stacked.factor(0., 0.) < 1.);
+    }
 }

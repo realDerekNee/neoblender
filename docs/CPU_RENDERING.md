@@ -120,6 +120,36 @@ workflow through `Scene.createPreview`. For external meshes, each
 wide traversal tree and contact data survive lighting and texture updates.
 This per-view snapshot is independent of the native still cache.
 
+Use `resolveSums` with the cumulative per-pixel sample count after joining
+worker bands in image order. Wait for every band before requesting A-Trous
+filtering so the kernel can use neighbors across the boundaries.
+
+## Studio previews and display output
+
+Studio projects independent groups of triangles in parallel. Rasterization
+preserves primitive order and the 32 × 32 tile origins for depth ties and
+edge coverage. Each worker can write its row bands directly. Only wireframe
+views read original triangle coordinates after shading. The ground plane
+uses a bounded XY grid for soft shadows, with a direct loop on small or
+heavily overlapping scenes.
+
+Within one filmstrip, camera-only animation can share the transformed mesh.
+If the resolved camera, object and bone poses, and object bounds also stay
+fixed, the sheet can reuse the shaded cell. Frame badges and motion trails
+are applied individually. Camera roll is part of the comparison.
+
+A-Trous filters use the available guides and share clamped tap positions
+across rows. A fully sky-classified frame still receives highlight cleanup.
+The display pass uses the platform's sRGB rounding thresholds for byte
+output. Float output keeps the transfer function. Check the entire positive
+float interval from zero to one with the optional exhaustive test.
+
+```sh
+NB_DISABLE_METAL=1 NB_DEVICE=cpu NB_OIDN_DEVICE=cpu NEOBLENDER_DAEMON=0 \
+  cargo test --locked --release -p neoblender-render --lib -- \
+  --ignored image::srgb_tests::srgb_u8_table_matches_exact_encode_exhaustive
+```
+
 ## Comparing revisions
 
 In each checkout, build both binaries with the same Rust toolchain and

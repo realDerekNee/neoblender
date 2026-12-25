@@ -9,6 +9,7 @@
 //!   linear Rec.709 -> FilmLight E-Gamut -> log2 allocation [-12.47393, +12.526069] -> 57^3 LUT (tetrahedral)
 //!   -> Rec.1886 decode (x^2.4) -> sRGB piecewise encode.
 
+use crate::image::{linear_to_srgb as srgb_oetf, linear_to_srgb_u8};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -322,16 +323,6 @@ impl AgxLut {
     }
 }
 
-#[inline]
-fn srgb_oetf(v: f32) -> f32 {
-    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
-    if v <= 0.003_130_8 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1.0 / 2.4) - 0.055
-    }
-}
-
 /// Rec.1886 decode followed by sRGB OETF. Above the sRGB toe their exponents
 /// cancel, so preserve the exact display transform without two expensive powf calls.
 #[inline]
@@ -356,7 +347,7 @@ fn mat3(m: &[[f32; 3]; 3], c: [f32; 3]) -> [f32; 3] {
 }
 
 /// Analytic AgX approximation (Filament / three.js formulation of Blender's AgX).
-fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
+fn agx_linear(c: [f32; 3]) -> [f32; 3] {
     const S2R: [[f32; 3]; 3] = [
         [0.6274, 0.3293, 0.0433],
         [0.0691, 0.9195, 0.0113],
@@ -390,8 +381,12 @@ fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
     for x in o.iter_mut() {
         *x = x.max(0.0).powf(2.2);
     }
-    let s = mat3(&R2S, o);
-    [srgb_oetf(s[0]), srgb_oetf(s[1]), srgb_oetf(s[2])]
+    mat3(&R2S, o)
+}
+
+#[inline]
+fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
+    agx_linear(c).map(srgb_oetf)
 }
 
 // Source three.js transfer curves in scene-linear Rec.709. These are
@@ -428,43 +423,54 @@ fn neutral(c: [f32; 3]) -> [f32; 3] {
     let g = 1. - 1. / (0.15 * (p - np) + 1.);
     c.map(|x| (x * np / p) * (1. - g) + np * g)
 }
-/// Map scene-linear Rec.709 radiance to display-encoded sRGB in [0, 1].
+// Keep linear results until the caller selects float or byte output.
+// LUT AgX and the punchy look already operate on encoded values.
+enum DisplayRgb {
+    Linear([f32; 3]),
+    Encoded([f32; 3]),
+}
+
 #[inline]
-pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [f32; 3] {
-    let k = if exposure_stops != 0.0 {
-        exposure_stops.exp2()
-    } else {
+fn exposure_scale(stops: f32) -> f32 {
+    if stops == 0.0 {
         1.0
-    };
+    } else {
+        stops.exp2()
+    }
+}
+
+#[inline]
+fn transform(c: [f32; 3], view: ViewTransform, k: f32) -> DisplayRgb {
+    use DisplayRgb::{Encoded, Linear};
     let c = [
         if c[0].is_finite() { (c[0] * k).max(0.0) } else { 0.0 },
         if c[1].is_finite() { (c[1] * k).max(0.0) } else { 0.0 },
         if c[2].is_finite() { (c[2] * k).max(0.0) } else { 0.0 },
     ];
     match view {
-        ViewTransform::Standard => c.map(srgb_oetf),
-        ViewTransform::AcesThree => aces_three(c).map(srgb_oetf),
-        ViewTransform::Neutral => neutral(c).map(srgb_oetf),
-        ViewTransform::AgxThree => agx_analytic(c),
-        ViewTransform::Reinhard => c.map(|x| srgb_oetf(x / (1. + x))),
-        ViewTransform::Cineon => c.map(|x| {
+        ViewTransform::Standard => Linear(c),
+        ViewTransform::AcesThree => Linear(aces_three(c)),
+        ViewTransform::Neutral => Linear(neutral(c)),
+        ViewTransform::AgxThree => Linear(agx_linear(c)),
+        ViewTransform::Reinhard => Linear(c.map(|x| x / (1. + x))),
+        ViewTransform::Cineon => Linear(c.map(|x| {
             let x = (x - 0.004).max(0.);
-            srgb_oetf(((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06)).powf(2.2))
-        }),
+            ((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06)).powf(2.2)
+        })),
         ViewTransform::AgX => match LUT.get_or_init(load_lut) {
             Some(lut) => {
                 let o = agx_base_encoded(lut, c);
-                [rec1886_to_srgb(o[0]), rec1886_to_srgb(o[1]), rec1886_to_srgb(o[2])]
+                Encoded(o.map(rec1886_to_srgb))
             }
-            None => agx_analytic(c),
+            None => Linear(agx_linear(c)),
         },
         ViewTransform::AgXPunchy => match LUT.get_or_init(load_lut) {
             Some(lut) => {
                 let o = punchy(agx_base_encoded(lut, c));
-                [rec1886_to_srgb(o[0]), rec1886_to_srgb(o[1]), rec1886_to_srgb(o[2])]
+                Encoded(o.map(rec1886_to_srgb))
             }
             // The analytic fit returns sRGB-encoded values: close enough to Rec.1886 for the look.
-            None => punchy(agx_analytic(c)),
+            None => Encoded(punchy(agx_analytic(c))),
         },
     }
 }
@@ -492,20 +498,80 @@ fn punchy(o: [f32; 3]) -> [f32; 3] {
     p.map(|v| (luma + SAT * (v - luma)).clamp(0.0, 1.0))
 }
 
+/// Map scene-linear Rec.709 radiance to display-encoded sRGB in [0, 1].
+#[inline]
+pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [f32; 3] {
+    match transform(c, view, exposure_scale(exposure_stops)) {
+        DisplayRgb::Linear(l) => l.map(srgb_oetf),
+        DisplayRgb::Encoded(d) => d,
+    }
+}
+
+#[inline]
+fn rgba8(c: [f32; 3], view: ViewTransform, scale: f32) -> [u8; 4] {
+    let [r, g, b] = match transform(c, view, scale) {
+        DisplayRgb::Linear(l) => l.map(linear_to_srgb_u8),
+        DisplayRgb::Encoded(d) => d.map(|x| (x * 255.0 + 0.5).clamp(0.0, 255.0) as u8),
+    };
+    [r, g, b, 255]
+}
+
 #[inline]
 pub fn display_rgba8(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [u8; 4] {
-    let d = display_encode(c, view, exposure_stops);
-    [
-        (d[0] * 255.0 + 0.5).clamp(0.0, 255.0) as u8,
-        (d[1] * 255.0 + 0.5).clamp(0.0, 255.0) as u8,
-        (d[2] * 255.0 + 0.5).clamp(0.0, 255.0) as u8,
-        255,
-    ]
+    rgba8(c, view, exposure_scale(exposure_stops))
+}
+
+pub(crate) fn display_image(
+    width: u32,
+    height: u32,
+    hdr: &[[f32; 3]],
+    view: ViewTransform,
+    stops: f32,
+) -> crate::ImageBuffer {
+    use rayon::prelude::*;
+    let count = width as usize * height as usize;
+    let scale = exposure_scale(stops);
+    let mut rgba = vec![0; count * 4];
+    rgba.par_chunks_exact_mut(4).zip(&hdr[..count]).for_each(|(dst, &c)| {
+        dst.copy_from_slice(&rgba8(c, view, scale));
+    });
+    crate::ImageBuffer { width, height, rgba }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn encoded_frames_match_the_float_transform() {
+        let mut inputs = vec![[0., f32::NAN, f32::INFINITY], [f32::NEG_INFINITY, -1., 0.0031308]];
+        inputs.extend((0..4096).map(|i| {
+            let x = i as f32 / 4096.;
+            [x * x, x * 0.4, x * 6.]
+        }));
+        for view in [
+            ViewTransform::Standard,
+            ViewTransform::AgX,
+            ViewTransform::AgXPunchy,
+            ViewTransform::AgxThree,
+            ViewTransform::AcesThree,
+            ViewTransform::Reinhard,
+            ViewTransform::Cineon,
+            ViewTransform::Neutral,
+        ] {
+            for stops in [-2., 0., 0.75] {
+                let image = display_image(683, 6, &inputs, view, stops);
+                for (&c, bytes) in inputs.iter().zip(image.rgba.chunks_exact(4)) {
+                    let expected = display_encode(c, view, stops).map(|v| (v * 255. + 0.5).clamp(0., 255.) as u8);
+                    assert_eq!(
+                        bytes,
+                        [expected[0], expected[1], expected[2], 255],
+                        "{view:?} {c:?} {stops}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn rec1886_srgb_cancellation_matches_reference() {
