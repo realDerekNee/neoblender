@@ -1349,9 +1349,20 @@ fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
 
 /// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
 pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
+    let (tris, materials, _) = flatten_scene_tris(scene, frame);
+    render_prepared(scene, frame, opts, &tris, &materials)
+}
+
+/// Render a view using the current pose's flattened mesh and materials.
+pub(crate) fn render_prepared(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &StudioOptions,
+    tris: &[PackedTri],
+    materials: &[Material],
+) -> ImageBuffer {
     let w = opts.width.max(2);
     let h = opts.height.max(2);
-    let (tris, materials, _) = flatten_scene_tris(scene, frame);
     let scene_aabb = resolve_scene_aabb(scene, frame);
 
     if opts.view == StudioView::Quad {
@@ -1388,7 +1399,7 @@ pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions
                     show_labels: opts.show_labels,
                     ssao: opts.ssao,
                 };
-                let buf = render_single_view(scene, frame, &tris, &materials, &scene_aabb, &cam, label, &sub_opts);
+                let buf = render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, &sub_opts);
                 (ox, oy, buf)
             })
             .collect();
@@ -1406,7 +1417,7 @@ pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions
     } else {
         let aspect = w as f64 / h as f64;
         let (cam, label) = build_view_camera(scene, frame, opts.view, &scene_aabb, aspect, None);
-        render_single_view(scene, frame, &tris, &materials, &scene_aabb, &cam, label, opts)
+        render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, opts)
     }
 }
 

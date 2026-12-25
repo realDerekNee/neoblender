@@ -84,6 +84,27 @@ Metal NN UNet denoiser (`800×600` GPU kernel time): **7.58 ms** (`NSG=1`) -> **
 | `shell_and_array` *(64-seg cup + 24× array, 24,576 tris)* | 5.24 ms | **3.46 ms** | **1.51×** | Watertight (nm=0) |
 | `bevel_after_csg` *(3-seg fillet on CSG-holed plate)* | 1.86 ms *(fallback, no fillet)* | **2.35 ms** *(native multi-loop fillet)* | Native support | Watertight (nm=0) |
 
+### Check a CPU studio movie
+
+Use `NB_MP4_FRAME_RANGE=40:51 neoblender eval scene.nb --mp4 cut.mp4 --device cpu --json`
+to deliver 12 frames. Both endpoints are inclusive offsets from the timeline
+start. The range keeps absolute key times and starts a new encoder and sampling
+history. It applies to the CLI's MP4 and GIF output. A path-traced export
+prepares the selected poses together for temporal processing.
+
+A studio export consumes up to 16 poses per batch. Frame size, object count
+and triangle count can lower this limit. It estimates 384 MiB of concurrent
+work and always permits at least one frame. Clipping, tile bins, the scene,
+the previous image and FFmpeg can require additional memory. The encoder's
+GIF palette pass may buffer frames of its own.
+
+Compare the decoded frame count with `details.frames` in CLI JSON. For studio
+movies `cpu_frames` includes held frames. `studio_rasterized_frames` counts
+fresh images, and `static_reuse_frames` counts exact holds, including across
+batch boundaries. A change in camera roll invalidates a held image. Measure
+`details.ms` for the movie as a whole. `timing.render_cpu_ms` measures work
+on studio images, excluding scene evaluation and FFmpeg waits.
+
 ## 5. Metal animation
 
 Explicit `eval --mp4-pathtrace -s N` uses the full count in the standard

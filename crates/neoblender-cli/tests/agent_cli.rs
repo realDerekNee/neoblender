@@ -168,6 +168,12 @@ fn video_timings_cover_studio_and_explicit_cpu() {
         let t = &d["timing"];
         assert_eq!(d["frames"], 3);
         assert_eq!(d["cpu_frames"], 3);
+        if trace {
+            assert!(d["studio_rasterized_frames"].is_null());
+        } else {
+            assert_eq!(d["static_reuse_frames"], 2);
+            assert_eq!(d["studio_rasterized_frames"], 1);
+        }
         assert_eq!(d["gpu"], false);
         assert_eq!(d["gpu_pipeline_slots"], 0);
         assert_eq!(d["requested_spp"].as_u64(), trace.then_some(1));
@@ -181,6 +187,50 @@ fn video_timings_cover_studio_and_explicit_cpu() {
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
+#[test]
+fn movie_windows_trim_pose_evaluation_and_keep_late_keys() {
+    let dir = std::env::temp_dir().join(format!("nb-window-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("long.nb");
+    let dst = dir.join("last.mp4");
+    std::fs::write(
+        &src,
+        "timeline(fps=24,frames=100000)\na=cube(.5)\nanim(a,99998..100000,move=(1,0,0),ease=\"linear\")\n",
+    )
+    .unwrap();
+    let args = [
+        "eval",
+        src.to_str().unwrap(),
+        "--mp4",
+        dst.to_str().unwrap(),
+        "--device",
+        "cpu",
+        "-W",
+        "64",
+        "-H",
+        "48",
+        "--json",
+    ];
+    let invoke = |range: &str, ok| {
+        let mut cli = Command::new(CLI);
+        cli.env("NEOBLENDER_DAEMON", "0").env("NB_MP4_FRAME_RANGE", range);
+        run_cli(&mut cli, &args, ok)
+    };
+    let out = invoke("99997:100000", true);
+    let detail = &out["artifacts"][0]["details"];
+    assert_eq!(detail["frames"], 4);
+    assert_eq!(detail["static_reuse_frames"], 1);
+    assert_eq!(detail["studio_rasterized_frames"], 3);
+    let saved = std::fs::read(&dst).unwrap();
+    assert!(!saved.is_empty());
+    assert!(invoke("0:100001", false)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("100001 frames"));
+    assert_eq!(saved, std::fs::read(&dst).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn bpy_native_check_is_json() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/05_bpy_compat.py");
