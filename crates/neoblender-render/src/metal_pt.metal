@@ -6434,10 +6434,10 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const uint *partners [[buffer(30)]],
                    uint simd_width [[threads_per_simdgroup]],
                    uint2 gid [[thread_position_in_grid]]) {
-    // Single-kernel stills dispatch horizontal bands, in film order.
-    // Animation sets this field to zero. A wavefront kernel uses it for
-    // sample grouping instead and never enters this function.
-    gid.y += P.sample_group;
+    // Single-kernel stills dispatch horizontal bands in film order.
+    // The ordered shutter sentinel is not a row offset.
+    bool ordered = !FC_ADAPTIVE && P.sample_group==0xffffffffu;
+    if (!ordered) gid.y += P.sample_group;
     if (gid.x >= P.width || gid.y >= P.height) return;
     bool packed = FC_ADAPTIVE && (P.guide_mode & 0x1000u) && P.pad_g0 != 0u;
     if (FC_ADAPTIVE && packed) {
@@ -6477,7 +6477,6 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     bool skip_pixel = false;
     // Continue the running sum in registers, in the same order as the
     // one-sample shutter. Never let a failed command become a new prefix.
-    bool ordered = !FC_ADAPTIVE && P.sample_group==0xffffffffu;
     if(ordered && P.sample_start!=0u) {
         float4 c0=acc_c[idx],a0=acc_a[idx],n0=acc_n[idx];
         sc=c0.xyz;sa=a0.xyz;sn=n0.xyz;
@@ -6626,6 +6625,12 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
     }
 }
 
+// Compact dispatches store their live count in pad_g0. Dense strips
+// reuse that slot for their queue stride, independent of the full film.
+inline uint wf_strip_stride(constant Params &P) {
+    return (P.guide_mode & 0x1000u) ? 0u : P.pad_g0;
+}
+
 // Transpose the full packets of a compact work list. Keep each packet
 // coherent and leave any partial packet exactly in place. Column c in
 // this ragged matrix has floor(n/16) + (c < n%16) packets. The sum of
@@ -6672,7 +6677,10 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
     uint pid = 0u;
     if (valid) {
         uint pixel_idx = live ? active[wf_active_lane(P,lane_idx,live)] : lane_idx;
-        pid = gid.z * npx + lane_idx;
+        // Only the queue is strip-local. The film pixel and Sobol
+        // dimensions in states[pid] always remain in full-frame coordinates.
+        uint stride = wf_strip_stride(P);
+        pid = stride ? gid.z * stride + lane_idx - P.replay_offset * P.width : gid.z * npx + lane_idx;
         if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
             valid=false;outs[pid].L=float4(0);
         }
@@ -9431,6 +9439,11 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     uint idx = live ? indices[wf_active_lane(P,lane_idx,live)] : lane_idx;
     // Region renders trace several of the full frame's passes at once; their samples are still added in the full
     // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
+    uint stride = wf_strip_stride(P);
+    if (stride) {
+        npx = stride;
+        lane_idx -= P.replay_offset * P.width;
+    }
     uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
     for (uint k0 = 0u; k0 < P.sample_count; k0 += group)
         wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, lane_idx, k0, min(k0 + group, P.sample_count));

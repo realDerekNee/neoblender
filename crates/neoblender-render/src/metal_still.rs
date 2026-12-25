@@ -412,6 +412,40 @@ fn tile_budget_partial_rows_use_only_real_paths() {
     }
 }
 
+/// A queue needs one entire row at the original sample depth. Splitting
+/// only spatially preserves the film's per-pixel summation order.
+pub(super) fn queue_capacity(width: usize, pixels: usize, depth: usize, limit: usize) -> usize {
+    let full = pixels * depth;
+    if limit == 0 {
+        full
+    } else {
+        full.min(limit.max(width * depth))
+    }
+}
+
+#[test]
+fn strip_local_paths_cover_each_pixel_once_per_sample() {
+    for (w, h, depth) in [(1, 1, 4), (293, 173, 9), (1920, 1080, 1), (513, 49, 64)] {
+        for limit in [0, 16_384, 131_072, 262_144] {
+            let cap = queue_capacity(w, w * h, depth, limit);
+            let mut start = 0;
+            let mut count = 0;
+            while start < h {
+                let rows = trace_rows(w, h - start, depth, cap).unwrap();
+                let stride = rows * w;
+                for sample in 0..depth {
+                    let last = sample * stride + stride - 1;
+                    assert!(last < cap);
+                    assert_eq!(last % stride + w * start, w * (start + rows) - 1);
+                    count += stride;
+                }
+                start += rows;
+            }
+            assert_eq!((start, count), (h, w * h * depth));
+        }
+    }
+}
+
 pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
     if budget == 0 {
         return Ok(remaining);
@@ -652,12 +686,18 @@ impl Attempt {
     pub fn band_rows(&self, width: u32, height: u32, samples: u32, budget: u32) -> u32 {
         #[cfg(test)]
         let budget = TEST_BUDGET.get().unwrap_or(budget);
-        if !self.core || budget == 0 {
+        if budget == 0 {
             return height;
         }
         let limit = if self.serial { budget.min(131_072) } else { budget };
         let rows = limit / width.max(1) / samples.max(1);
-        height.min((rows / 8 * 8).max(8))
+        if rows >= height {
+            height
+        } else if rows >= 8 {
+            rows / 8 * 8
+        } else {
+            rows.max(1)
+        }
     }
 
     // Only combine complete film groups. A final partial group is handled
@@ -1118,18 +1158,18 @@ mod tests {
                     let limit = if serial { 131_072 } else { 393_216 };
                     let rows = a.band_rows(width, height, n, 393_216);
                     assert!(rows > 0 && rows <= height);
-                    assert!(rows == height || rows % 8 == 0);
+                    assert!(rows == height || rows < 8 || rows % 8 == 0);
                     let mut visited = vec![0; height as usize];
                     for first in (0..height).step_by(rows as usize) {
                         let end = (first + rows).min(height);
-                        assert!((end - first) * width * n <= limit.max(8 * width * n));
+                        assert!((end - first) * width * n <= limit.max(width * n));
                         for x in &mut visited[first as usize..end as usize] {
                             *x += 1;
                         }
                     }
                     assert!(visited.iter().all(|x| *x == 1));
                     assert_eq!(a.band_rows(width, height, n, 0), height);
-                    assert_eq!(Attempt::new(false, false).band_rows(width, height, n, 393_216), height);
+                    assert_eq!(Attempt::new(false, serial).band_rows(width, height, n, 393_216), rows);
                 }
             }
         }

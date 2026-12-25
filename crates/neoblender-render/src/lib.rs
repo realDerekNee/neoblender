@@ -968,6 +968,111 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_strip_and_whole_film_sample_order() {
+        use crate::metal_still::TEST_BUDGET;
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        for glass in [false, true] {
+            let mut scene = build_rich_test_scene();
+            if !glass {
+                for m in scene.materials.values_mut() {
+                    m.transmission = 0.;
+                    m.alpha = 1.;
+                }
+            }
+            let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+            for adaptive in [false, true] {
+                let opts = PathTraceOptions {
+                    width: 83,
+                    height: 53,
+                    samples: if adaptive { 77 } else { 7 },
+                    seed: 39,
+                    denoise: false,
+                    device: crate::RenderDevice::Gpu,
+                    ..Default::default()
+                };
+                let draw = |limit| {
+                    TEST_BUDGET.set(Some(limit));
+                    crate::adaptive::TEST_THRESHOLD.set(adaptive.then_some(0.04));
+                    if adaptive {
+                        assert!(crate::adaptive::Adaptive::for_still(opts.samples, false).is_some());
+                    }
+                    let result = crate::render_pathtrace_gpu_only(&scene, &frame, &opts);
+                    TEST_BUDGET.set(None);
+                    crate::adaptive::TEST_THRESHOLD.set(None);
+                    let (img, stats) = result.unwrap();
+                    assert_eq!(stats.device, "metal");
+                    img.rgba
+                };
+                let full = draw(0);
+                // Odd width, sub-8-row commands and a partial last strip.
+                let banded = draw(83 * opts.samples * 3);
+                assert!(full == banded, "strip mismatch, glass={glass}, adaptive={adaptive}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_ordered_shutter_covers_every_row() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        for m in scene.materials.values_mut() {
+            m.transmission = 0.;
+            m.alpha = 1.;
+        }
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let (w, h) = (83, 53);
+        let mut renderer = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frame, w, h, 7, false, false);
+        let gpu = renderer.gpu.as_mut().unwrap();
+        let (c, aperture, focus) = crate::pathtracer::resolve_gpu_camera(&scene, &frame, w as f64 / h as f64);
+        let cam = crate::metal_pt::Camera {
+            eye: c.eye,
+            fwd: c.fwd,
+            right: c.right,
+            up: c.up,
+            half_w: c.half_w,
+            half_h: c.half_h,
+            aperture,
+            focus,
+        };
+        let mut sample = |start, count, ordered| {
+            gpu.trace_substep(
+                &cam,
+                None,
+                crate::pathtracer::Window::full(w, h),
+                start,
+                count,
+                7,
+                41,
+                false,
+                false,
+                None,
+                start + count == 7,
+                true,
+                false,
+                ordered,
+                None,
+            )
+            .unwrap_or_else(|err| panic!("shutter at {start}: {err}"))
+            .map(|f| f.finish().unwrap().hdr_color)
+        };
+        assert!(sample(0, 3, true).is_none());
+        assert!(sample(3, 3, true).is_none());
+        let grouped = sample(6, 1, true).unwrap();
+        for start in 0..6 {
+            assert!(sample(start, 1, false).is_none());
+        }
+        let individual = sample(6, 1, false).unwrap();
+        assert_eq!(grouped.len(), (w * h) as usize);
+        assert!(grouped == individual, "ordered shutter changed the running sum");
+    }
+
     /// Exercise both adaptive Metal kernels beyond the first convergence
     /// checkpoint, and make sure that real Metal (not CPU fallback) agrees
     /// with the shared CPU rule.

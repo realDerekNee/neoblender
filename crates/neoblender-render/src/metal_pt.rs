@@ -5668,7 +5668,37 @@ fn render_attempt(
         if compact || batch > film_batch {
             params.sample_group = film_batch;
         }
-        let need_paths = npx * (batch as usize);
+        let need_paths = npx * batch as usize;
+        // Plain wavefront stills have no cross-strip state. The whole film
+        // retains its batch size, but each command reuses the same queue.
+        // Volume history, compact passes and specialized eye programs have
+        // their own indexing, launch limits and checkpoint rules.
+        let local = !core && !has_volume && !attempt.recovering() && eye.is_none() && !train && !profile_passes;
+        let queue_limit = if local {
+            neoblender_ir::envvar::var("WF_TILE_PATHS")
+                .ok()
+                .and_then(|v| v.parse::<usize>().ok())
+                .unwrap_or(if need_paths <= 393_216 {
+                    0
+                } else {
+                    crate::metal_still::TRACE_PATHS
+                })
+        } else {
+            0
+        };
+        #[cfg(test)]
+        let queue_limit = if local {
+            crate::metal_still::TEST_BUDGET
+                .get()
+                .map_or(queue_limit, |n| n as usize)
+        } else {
+            queue_limit
+        };
+        let queue_paths = crate::metal_still::queue_capacity(w as usize, npx, batch as usize, queue_limit);
+        let tiled = queue_paths < need_paths;
+        if dbg {
+            eprintln!("nb: wavefront queue paths={queue_paths} full={need_paths} tiled={tiled}");
+        }
         // Full stills only. Adaptive/classification buffers have independent
         // meanings. No previous-frame or reference image is involved.
         let flight_history = if core
@@ -5717,13 +5747,13 @@ fn render_attempt(
         } else {
             None
         };
-        let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
+        let need_shadows = if has_volume { queue_paths * 2 } else { queue_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| {
             if direct {
-                p.outs.length() < need_paths * 32
+                p.outs.length() < queue_paths * 32
             } else {
-                p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48
+                p.cap_paths < queue_paths || p.shadows.length() < need_shadows * 48
             }
         });
         if need_alloc {
@@ -5733,20 +5763,20 @@ fn render_attempt(
             };
             // A reduced pool advertises zero wavefront capacity, so
             // ordinary still and movie paths cannot reuse its empty queues.
-            let outs = mk(need_paths * 32)?;
-            let need_paths = if direct { 0 } else { need_paths };
+            let outs = mk(queue_paths * 32)?;
+            let capacity = if direct { 0 } else { queue_paths };
             let need_shadows = if direct { 0 } else { need_shadows };
             *wf_guard = Some(WfPool {
-                cap_paths: need_paths,
-                rays: mk(need_paths * 32)?,
-                hits: mk(need_paths * 16)?,
-                states: mk(need_paths * 48)?,
+                cap_paths: capacity,
+                rays: mk(capacity * 32)?,
+                hits: mk(capacity * 16)?,
+                states: mk(capacity * 48)?,
                 outs,
                 shadows: mk(need_shadows * 48)?,
                 shadows_p: mk(need_shadows * 16)?,
-                q_a: mk(need_paths * 4)?,
-                q_b: mk(need_paths * 4)?,
-                q_exact: mk(need_paths * 4)?,
+                q_a: mk(capacity * 4)?,
+                q_b: mk(capacity * 4)?,
+                q_exact: mk(capacity * 4)?,
                 ctrl: mk(96)?,
             });
         }
@@ -5825,6 +5855,8 @@ fn render_attempt(
                 .and_then(|s| s.parse::<usize>().ok())
                 .unwrap_or(crate::metal_still::TRACE_PATHS)
                 .clamp(32_768, crate::metal_still::TRACE_PATHS)
+        } else if tiled {
+            queue_paths
         } else {
             0
         };
@@ -6004,7 +6036,7 @@ fn render_attempt(
                 adaptive_gpu
                     .as_ref()
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
-            // Each command owns a disjoint strip of the current queue.
+            // Each command resolves a disjoint strip of the film.
             // Convergence and checkpoints can only observe a complete pass.
             let depth = params.sample_count as usize;
             if guarded_glass {
@@ -6016,6 +6048,14 @@ fn render_attempt(
                 crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?
             };
             params.replay_offset = next_row as u32;
+            if tiled {
+                // Compact launches store their active count in this slot.
+                // A dense strip stores the distance between sample planes.
+                debug_assert!(!compact && params.guide_mode & 0x1000 == 0);
+                let stride = rows * w as usize;
+                debug_assert!(stride * depth <= queue_paths);
+                params.pad_g[0] = u32::try_from(stride).map_err(|_| "wavefront strip stride")?;
+            }
             let first_row = next_row;
             next_row += rows;
             let pass_end = s0 + params.sample_count;
@@ -6515,6 +6555,9 @@ fn render_attempt(
             }
             next_row = 0;
             params.replay_offset = 0;
+            if tiled {
+                params.pad_g[0] = 0;
+            }
             s0 = pass_end;
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
@@ -6810,7 +6853,7 @@ fn render_attempt(
                 "nb: commands n={} p50={:.4} p99={:.4} max={max:.4} span={interval:.4} ms",
                 elapsed.len(),
                 elapsed[elapsed.len() / 2],
-                elapsed[(elapsed.len() - 1) * 99 / 100]
+                elapsed[(elapsed.len() * 99).div_ceil(100) - 1]
             );
         }
     }
@@ -8593,8 +8636,8 @@ impl GpuAnimSession {
             seed,
             anim_adaptive,
         );
-        // The non-wavefront kernel does not otherwise use sample_group.
-        // Keep the existing sequential rounding instead of summing two blocks.
+        // The fused shader reserves the all-ones row offset for shutter
+        // packets. Continue the previous sum in sequential sample order.
         if ordered && !use_wf && sample_count < total_spp {
             params.sample_group = u32::MAX;
         }
