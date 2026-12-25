@@ -38,6 +38,7 @@ pub(crate) mod conductor;
 mod source_settings;
 pub(crate) use source_settings::source;
 mod glass_flux;
+mod layer_mean;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -2355,19 +2356,7 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     if coat.is_none() && spec.is_none() {
         return 1.;
     }
-    // Integrate over mu^2. Retain the single-layer arithmetic for bare
-    // dielectrics and for the metal and glass fractions below a coat.
-    let mut coat_sum = 0.;
-    let mut spec_sum = 0.;
-    for i in 0..16 {
-        let mu = ((i as f32 + 0.5) / 16.).sqrt();
-        let r = coat.map_or(0., |l| layer_reflection(l.alpha, mu, l.eta));
-        coat_sum += r;
-        if let Some(l) = spec {
-            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
-        }
-    }
-    let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16. + returned_mean;
+    let mean = layer_mean::transmission(coat, spec) + returned_mean;
     exit.max(0.) / mean.max(1e-6)
 }
 
