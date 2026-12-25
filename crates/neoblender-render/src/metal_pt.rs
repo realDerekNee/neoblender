@@ -715,6 +715,7 @@ struct TextureBuffers {
     desc: Buffer,
     mats: Buffer,
     uv: Buffer,
+    has_uv: bool,
     scene: Buffer,
 }
 // MatG.flags[24..=28] holds the five visibility bits. Bit 31 is a curve record.
@@ -725,10 +726,15 @@ const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
 
 // The fused texture path resolves roughness and metallic at the hit
 // before deciding whether a captured sheet is smooth enough to pass straight.
-fn needs_texture_buffers(ctx: &Ctx) -> bool {
+fn captured_glass(ctx: &Ctx) -> bool {
     ctx.mats
         .iter()
-        .any(|m| m.maps.is_some() || (m.m.thickness.is_some() && m.m.transmission > 1e-5))
+        .any(|m| m.m.thickness.is_some() && m.m.transmission > 1e-5)
+}
+
+fn needs_texture_buffers(ctx: &Ctx) -> bool {
+    captured_glass(ctx)
+        || ctx.mats.iter().any(|m| m.maps.is_some())
         || ctx.camera_background_map.is_some()
         || ctx.raster_fog.is_some()
 }
@@ -824,8 +830,11 @@ fn texture_buffers(
         scene.fog = [fog.near, fog.far, fog.density, 1.];
         scene.fog_color = v4(fog.color, 0.);
     }
-    let uv: Vec<_> = ctx
-        .tris
+    // Plain slab data, raster fog and camera backgrounds are independent
+    // of the mesh UVs. Prepared exports can use UVs for procedural inputs.
+    let has_uv = levels.is_some() || ctx.mats.iter().any(|m| m.maps.is_some());
+    let triangles = if has_uv { &ctx.tris[..] } else { &[] };
+    let uv: Vec<_> = triangles
         .iter()
         .map(|t| {
             let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
@@ -841,6 +850,7 @@ fn texture_buffers(
         desc: buf_with(dev, &desc).ok_or("texture desc")?,
         mats: buf_with(dev, &mats).ok_or("texture mats")?,
         uv: buf_with(dev, &uv).ok_or("texture uv")?,
+        has_uv,
         scene: buf_with(dev, &[scene]).ok_or("texture scene")?,
     })
 }
@@ -4026,6 +4036,9 @@ fn render_attempt(
                 && !state.curves.as_ref().is_some_and(|c| c.cubic)
                 && mats.iter().all(|m| m.flags & !(0xfff | CURVE_PARAMETERS) == 0)
         });
+    if nodes && captured_glass(ctx) {
+        return Err("prepared graph materials cannot combine with captured glass".into());
+    }
     if let Some(state) = still.as_ref().filter(|_| nodes) {
         // The node-aware fused shader has its own high material flag bits.
         // Never reinterpret integrated-only programs or packed visibility.
@@ -7857,7 +7870,7 @@ impl GpuAnimSession {
                 enc.setBuffer_offset_atIndex(Some(buf), 0, 12 + i);
             }
         }
-        t.is_some()
+        t.is_some_and(|t| t.has_uv)
     }
 
     /// Replay uses the nearest geometric surface for projection only. Shading
