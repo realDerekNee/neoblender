@@ -95,6 +95,33 @@ export interface Preview {
   free(): void;
 }
 
+export interface LightMixOptions {
+  width?: number;
+  height?: number;
+  frame?: number;
+  samples?: number;
+  maxBounces?: number;
+  seed?: number;
+  denoise?: boolean;
+  /** Light ID to group name. Active unaliased lights keep their own names. */
+  aliases?: Record<string, string>;
+}
+
+export interface LightMixDisplayOptions extends DisplayOptions {
+  /** Absolute, non-negative multipliers. Groups not listed retain unit gain. */
+  gains?: Record<string, number | readonly [number, number, number]>;
+}
+
+export interface LightMix {
+  /** Includes world and emissive, plus up to eight groups of active lights. */
+  readonly groups: string[];
+  /** Copy of the group's raw scene-linear RGB triples, in row-major order. */
+  layer(name: string): Float32Array;
+  rgba(options?: LightMixDisplayOptions): Uint8Array;
+  png(options?: LightMixDisplayOptions): Uint8Array;
+  free(): void;
+}
+
 export interface PathtraceOptions {
   width?: number;
   height?: number;
@@ -163,6 +190,8 @@ export class Scene {
   renderPathtrace(opts?: PathtraceOptions): { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
   /** A snapshot of one frame, independent of the lifetime of the scene. */
   createPreview(options?: PreviewOptions): Preview;
+  /** Frozen light groups and display effects. Explicitly free after the last edit. */
+  captureLightMix(options?: LightMixOptions): LightMix;
   snapshot(name: string): void;
   rollback(name: string): void;
   free(): void;

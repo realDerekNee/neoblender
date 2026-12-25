@@ -1525,6 +1525,8 @@ USAGE:
                            when they differ; --json: \"readback\" on the artifact)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
+    --lights <out.png>     Six lighting balances of a studio shot (CPU or Metal)
+    --shots <out.png>      Contact sheet of studio presets
     --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser
       --region x,y,w,h       Re-render only this rectangle (pixels, or fractions like 0.25,0.2,0.5,0.4) and lay it
                              into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure

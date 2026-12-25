@@ -83,7 +83,7 @@ impl Adaptive {
     /// Number of samples taken when the first convergence check runs (Cycles: after the 0-based sample index
     /// `(min_samples + 1) | (step - 1)`).
     pub(crate) fn first_check(&self) -> u32 {
-        ((self.min_samples + 1) | (self.step - 1)) + 1
+        (self.min_samples.saturating_add(1) | (self.step - 1)).saturating_add(1)
     }
 
     /// Sample count at which to stop next, after `done` samples (a convergence check point, or `spp`).
@@ -92,7 +92,7 @@ impl Adaptive {
         let next = if done < first {
             first
         } else {
-            (done | (self.step - 1)) + 1
+            (done | (self.step - 1)).saturating_add(1)
         };
         next.min(spp)
     }
@@ -158,6 +158,17 @@ pub(crate) fn dilate(w: usize, h: usize, own: &[bool]) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checkpoints_never_wrap_near_the_limit() {
+        for minimum in [u32::MAX, u32::MAX - 1, u32::MAX - 15] {
+            assert!(Adaptive::new(u32::MAX, 0.1, minimum).is_none());
+        }
+        let a = Adaptive::new(u32::MAX, 0.1, 4).unwrap();
+        assert_eq!(a.next_stop(u32::MAX - 16, u32::MAX), u32::MAX - 15);
+        assert_eq!(a.next_stop(u32::MAX - 15, u32::MAX), u32::MAX);
+        assert_eq!(a.next_stop(u32::MAX - 2, u32::MAX - 1), u32::MAX - 1);
+    }
 
     #[test]
     fn cycles_parameters() {

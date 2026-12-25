@@ -46,6 +46,78 @@ impl GroupPlan {
     }
 }
 
+/// Names available to a grouped capture. Validate named edits before paying
+/// for a trace. Inactive (zero-energy) lights have no radiance to reweight.
+pub fn light_group_names(scene: &Scene, aliases: &BTreeMap<String, String>) -> Result<Vec<String>, String> {
+    Ok(GroupPlan::new(scene, aliases)?.names)
+}
+
+/// Parse optional scalar or RGB multipliers from a JSON object. A malformed
+/// edit must not silently reset a channel or apply the rest of the edit.
+pub fn parse_light_gains(value: &serde_json::Value) -> Result<BTreeMap<String, [f32; 3]>, String> {
+    let input = value.as_object().ok_or("gains must be an object")?;
+    input
+        .iter()
+        .map(|(key, value)| {
+            let number = |v: &serde_json::Value| {
+                v.as_f64()
+                    .filter(|x| (0.0..=f32::MAX as f64).contains(x))
+                    .map(|x| x as f32)
+                    .ok_or_else(|| format!("gains.{key}: expected a finite non-negative number or [r, g, b]"))
+            };
+            let gain = match value.as_array().map(|v| v.as_slice()) {
+                Some([r, g, b]) => [number(r)?, number(g)?, number(b)?],
+                _ => [number(value)?; 3],
+            };
+            Ok((key.clone(), gain))
+        })
+        .collect()
+}
+
+/// A fixed capture plus the most recent non-unit balance. A display-only
+/// change then needs neither a full-frame copy nor another denoiser pass.
+pub struct LightMixer {
+    frame: HdrFrame,
+    last: Option<(BTreeMap<String, [f32; 3]>, Vec<[f32; 3]>)>,
+}
+
+impl LightMixer {
+    pub fn new(frame: HdrFrame) -> Self {
+        Self { frame, last: None }
+    }
+
+    /// The original capture is immutable for the lifetime of the mixer.
+    pub fn frame(&self) -> &HdrFrame {
+        &self.frame
+    }
+
+    /// Resolve the requested balance. Each call gives absolute multipliers
+    /// relative to the captured lighting. Omitted groups have unit gain.
+    pub fn display(
+        &mut self,
+        scene: &Scene,
+        gains: &BTreeMap<String, [f32; 3]>,
+        view: crate::ViewTransform,
+        exposure: f32,
+    ) -> Result<ImageBuffer, String> {
+        if !exposure.is_finite() {
+            return Err("invalid display input".into());
+        }
+        if gains.values().all(|v| *v == [1.; 3]) {
+            if let Some(key) = gains.keys().find(|k| !self.frame.groups.contains_key(k.as_str())) {
+                return Err(format!("unknown light group {key:?}"));
+            }
+            return self.frame.display(&self.frame.beauty, scene, view, exposure);
+        }
+        if self.last.as_ref().is_none_or(|(previous, _)| previous != gains) {
+            let (color, _) = self.frame.relight(gains)?;
+            self.last = Some((gains.clone(), color));
+        }
+        let (_, hdr) = self.last.as_ref().expect("balance just resolved");
+        self.frame.display(hdr, scene, view, exposure)
+    }
+}
+
 /// Scene-linear RGB in scanline order, before display transforms and bloom.
 pub struct HdrFrame {
     pub width: u32,
@@ -68,7 +140,7 @@ pub fn render_hdr(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions
     render_hdr_grouped(scene, frame, opts, &BTreeMap::new())
 }
 
-/// Capture a Metal still. A light id omitted from `aliases` is its own group.
+/// Capture a CPU or Metal still. A light id omitted from `aliases` is its own group.
 /// Incompatible inputs return an error so a caller can use the ordinary renderer.
 pub fn render_hdr_grouped(
     scene: &Scene,
@@ -254,6 +326,175 @@ mod tests {
         assert!(p.indices[1..].iter().all(|i| *i == 3));
         aliases.insert("a".into(), "world".into());
         assert!(GroupPlan::new(&s, &aliases).is_err());
+    }
+
+    fn cpu_opts(n: u32) -> PathTraceOptions {
+        PathTraceOptions {
+            width: 61,
+            height: 35,
+            samples: n,
+            device: crate::RenderDevice::Cpu,
+            seed: 0x1234_5678_89ab_cdef,
+            denoise: false,
+            ..Default::default()
+        }
+    }
+
+    fn assert_reconstruction(h: &HdrFrame) {
+        assert_eq!(h.stats.device, "cpu");
+        assert_eq!(h.raw.len(), (h.width * h.height) as usize);
+        assert!(h.depth.iter().all(|d| d.is_finite() && *d >= 0. && *d <= 65000.1));
+        for (i, px) in h.raw.iter().enumerate() {
+            for (k, &v) in px.iter().enumerate() {
+                let sum: f32 = h.groups.values().map(|group| group[i][k]).sum();
+                assert!(
+                    (sum - v).abs() < 2e-5 * (1. + v.abs()),
+                    "pixel {i} channel {k} {sum} vs {v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cpu_groups_match_full_trace_and_preserve_aliases() {
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let frame = neoblender_kernel::evaluate_frame(&s, 0.);
+        let o = cpu_opts(7);
+        let h = render_hdr(&s, &frame, &o).unwrap();
+        assert_reconstruction(&h);
+        assert_eq!(h.raw, h.beauty);
+        assert!(h.depth.iter().any(|&d| d > 0. && d < 25.));
+        assert!(h.groups.values().all(|v| v.iter().flatten().any(|&x| x > 0.)));
+        assert_eq!(
+            h.display(&h.beauty, &s, o.view, o.exposure).unwrap().rgba,
+            crate::render_pathtrace(&s, &frame, &o).rgba
+        );
+        let aliases = BTreeMap::from([("key".into(), "box".into()), ("fill".into(), "box".into())]);
+        let grouped = render_hdr_grouped(&s, &frame, &o, &aliases).unwrap();
+        assert_eq!(grouped.raw, h.raw);
+        assert_eq!(grouped.normal, h.normal);
+        assert_eq!(grouped.albedo, h.albedo);
+        assert_eq!(grouped.depth, h.depth);
+        for name in ["world", "emissive", "rim"] {
+            assert_eq!(grouped.groups[name], h.groups[name]);
+        }
+        for ((x, a), b) in grouped.groups["box"]
+            .iter()
+            .flatten()
+            .zip(h.groups["key"].iter().flatten())
+            .zip(h.groups["fill"].iter().flatten())
+        {
+            assert!((x - a - b).abs() < 2e-5 * (1. + x.abs()));
+        }
+        let mut gains: BTreeMap<_, _> = h.groups.keys().map(|k| (k.clone(), [0.; 3])).collect();
+        assert!(h.relight(&gains).unwrap().0.iter().flatten().all(|&x| x == 0.));
+        gains.insert("rim".into(), [1., 0., 0.5]);
+        let (rim, stats) = h.relight(&gains).unwrap();
+        assert_eq!(stats.trace_ms, 0.);
+        for (i, c) in rim.iter().enumerate() {
+            let x = h.groups["rim"][i];
+            assert_eq!(*c, [x[0], 0., 0.5 * x[2]]);
+        }
+        assert_eq!(h.relight(&BTreeMap::new()).unwrap().0, h.raw);
+        assert!(h.relight(&BTreeMap::from([("absent".into(), [0.; 3])])).is_err());
+    }
+
+    #[test]
+    fn cpu_groups_account_for_adaptive_samples_volume_light_and_glass() {
+        let mut s = scene(include_str!("../../../examples/02_studio_product_turntable.nb"));
+        s.environment.fog_density = 0.06;
+        s.environment.fog_color = [0.8, 0.9, 1.];
+        s.environment.volume_bounces = 2;
+        let frame = neoblender_kernel::evaluate_frame(&s, 17.);
+        let mut o = cpu_opts(65);
+        o.width = 39;
+        o.height = 15;
+        crate::adaptive::TEST_THRESHOLD.with(|t| t.set(Some(0.15)));
+        let h = render_hdr(&s, &frame, &o).unwrap();
+        let picture = crate::render_pathtrace(&s, &frame, &o);
+        crate::adaptive::TEST_THRESHOLD.with(|t| t.set(None));
+        assert_reconstruction(&h);
+        assert_eq!(h.display(&h.raw, &s, o.view, o.exposure).unwrap().rgba, picture.rgba);
+        assert!(h.groups["emissive"].iter().flatten().any(|&x| x > 0.));
+    }
+
+    #[test]
+    fn mixer_reuses_a_balance_across_display_changes_and_rejected_edits() {
+        use serde_json::json;
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let h = render_hdr(&s, &ev, &cpu_opts(2)).unwrap();
+        let view = crate::ViewTransform::AgX;
+        let gains = parse_light_gains(&json!({"world":0.25, "rim":[0.1,2,0]})).unwrap();
+        let (mixed, _) = h.relight(&gains).unwrap();
+        let mut m = LightMixer::new(h);
+        let first = m.display(&s, &gains, view, 0.).unwrap();
+        let ptr = m.last.as_ref().unwrap().1.as_ptr();
+        for v in [
+            json!(null),
+            json!([]),
+            json!({"sun":[1,true,1]}),
+            json!({"rim":-1e-50}),
+            json!({"rim":1e80}),
+            json!({"key":[1,1]}),
+        ] {
+            assert!(parse_light_gains(&v).is_err());
+        }
+        for v in [1., 0.5, f32::INFINITY] {
+            assert!(m
+                .display(&s, &BTreeMap::from([("missing".into(), [v; 3])]), view, 0.)
+                .is_err());
+        }
+        let original = m.display(&s, &BTreeMap::new(), view, 0.).unwrap();
+        assert_ne!(original.rgba, first.rgba);
+        let next = m.display(&s, &gains, view, 1.).unwrap();
+        assert_eq!(next.rgba, m.frame().display(&mixed, &s, view, 1.).unwrap().rgba);
+        assert_ne!(next.rgba, first.rgba);
+        assert_eq!(ptr, m.last.as_ref().unwrap().1.as_ptr());
+    }
+
+    #[test]
+    fn cpu_misses_and_camera_background_belong_to_world() {
+        let mut s = scene("env(\"solid\", strength=0.5)");
+        s.environment.camera_background = Some([0.125, 0.25, 0.5]);
+        let frame = neoblender_kernel::evaluate_frame(&s, 0.);
+        let h = render_hdr(&s, &frame, &cpu_opts(4)).unwrap();
+        assert!(h.depth.iter().all(|&v| v == 65000.));
+        assert!(h.groups["world"].iter().all(|&v| v == [0.125, 0.25, 0.5]));
+        assert!(h.groups["emissive"].iter().all(|&v| v == [0.; 3]));
+        assert_reconstruction(&h);
+    }
+
+    #[test]
+    fn cpu_analytic_groups_follow_the_source_not_the_hit_or_light_order() {
+        let mut s = scene(
+            r#"
+            env("solid", strength=0)
+            floor = plane(30,30) | mat("matte_white", color=#ffffff, ior=1.0)
+            light_area("red",pos=(-1,-1,3),target=(0,0,0),size=(1,1),energy=50,color=#ff0000)
+            light_area("off",pos=(0,0,3),target=(0,0,0),size=(1,1),energy=10,color=#ffffff)
+            light_area("blue",pos=(1,1,3),target=(0,0,0),size=(1,1),energy=50,color=#0000ff)
+            cam("c",pos=(0,-3,4),target=(0,0,0),lens=50)
+        "#,
+        );
+        s.lights[1].energy = 0.;
+        for _ in 0..2 {
+            let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+            let h = render_hdr(&s, &ev, &cpu_opts(16)).unwrap();
+            assert_reconstruction(&h);
+            assert!(!h.groups.contains_key("off"));
+            for (name, channel) in [("red", 0), ("blue", 2)] {
+                let v = &h.groups[name];
+                assert!(v.iter().any(|p| p[channel] > 0.01));
+                assert!(v
+                    .iter()
+                    .all(|p| p[(channel + 1) % 3] == 0. && p[(channel + 2) % 3] == 0.));
+            }
+            for name in ["world", "emissive"] {
+                assert!(h.groups[name].iter().flatten().all(|&x| x == 0.));
+            }
+            s.lights.reverse();
+        }
     }
 
     #[test]

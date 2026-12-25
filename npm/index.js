@@ -136,6 +136,67 @@ export function resolveSums(sums, { width, height, samples, denoise = false, loo
   return call(() => wasm.resolveSums(sums, width, height, samples, denoise, String(look), exposure));
 }
 
+function lightMap(input, aliases) {
+  const field = aliases ? 'aliases' : 'gains';
+  if (input === null || typeof input !== 'object' || Array.isArray(input)
+      || (Object.getPrototypeOf(input) !== null && Object.getPrototypeOf(input) !== Object.prototype)) {
+    throw new TypeError(`${field} must be an object`);
+  }
+  // JSON silently drops undefined, functions and symbols. Validate every
+  // entry first and copy to a dictionary that also accepts "__proto__".
+  const copy = Object.create(null);
+  const channel = v => Number.isFinite(v) && v >= 0 && Number.isFinite(Math.fround(v));
+  for (const [name, value] of Object.entries(input)) {
+    if (aliases) {
+      if (typeof value !== 'string' || !value.trim()) throw new TypeError(`invalid group for "${name}"`);
+      copy[name] = value;
+    } else if (channel(value)) {
+      copy[name] = value;
+    } else if (Array.isArray(value) && value.length === 3 && channel(value[0]) && channel(value[1]) && channel(value[2])) {
+      copy[name] = [value[0], value[1], value[2]];
+    } else {
+      throw new RangeError(`gains.${name}: expected a non-negative number or [r, g, b]`);
+    }
+  }
+  return JSON.stringify(copy);
+}
+
+class LightMix {
+  constructor(inner) {
+    this._mix = inner;
+  }
+  _live() {
+    if (!this._mix) throw new Error('LightMix has been freed');
+    return this._mix;
+  }
+  get groups() {
+    return this._live().groups;
+  }
+  layer(name) {
+    const mix = this._live();
+    if (typeof name !== 'string') throw new TypeError('expected a group name');
+    return call(() => mix.layer(name));
+  }
+  _image(method, { gains = {}, look = 'agx', exposure = 0 } = {}) {
+    const mix = this._live();
+    if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
+      throw new RangeError('exposure must be finite in f32');
+    }
+    const json = lightMap(gains, false);
+    return call(() => mix[method](json, String(look), exposure));
+  }
+  rgba(options) {
+    return this._image('rgba', options);
+  }
+  png(options) {
+    return this._image('png', options);
+  }
+  free() {
+    this._mix?.free();
+    this._mix = null;
+  }
+}
+
 class Preview {
   constructor(inner) {
     this._preview = inner;
@@ -264,6 +325,23 @@ export class Scene {
     );
     const st = JSON.parse(wasm.lastPathtraceStats());
     return { png, stats: { total_ms: performance.now() - t0, denoiser: st.denoiser } };
+  }
+
+  /** Capture a frame for relighting without retracing or mutating the scene. */
+  captureLightMix({ width = 800, height = 600, frame, samples = 12, maxBounces = 12, seed = 42,
+    denoise = true, aliases = {} } = {}) {
+    if (!this._s) throw new Error('Scene has been freed');
+    if (typeof this._s.captureLightMix !== 'function') {
+      throw new NeoBlenderError('This build does not include path tracing.', 'eval');
+    }
+    rasterSize(width, height, 76);
+    frameNumber(frame);
+    uint(samples, 'samples', 1);
+    uint(maxBounces, 'maxBounces');
+    uint(seed, 'seed');
+    if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for captureLightMix');
+    const json = lightMap(aliases, true);
+    return new LightMix(call(() => this._s.captureLightMix(width, height, samples, frame, maxBounces, seed, denoise, json)));
   }
 
   /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */

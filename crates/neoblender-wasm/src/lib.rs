@@ -361,6 +361,51 @@ impl Session {
         Ok(png)
     }
 
+    /// Capture an independent, scene-linear frame for repeated lighting edits.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = captureLightMix)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture_light_mix(
+        &self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        max_bounces: u32,
+        seed: u32,
+        denoise: bool,
+        aliases_json: &str,
+    ) -> Result<LightMix, JsError> {
+        use neoblender_render::{render_hdr_grouped, PathTraceOptions, RenderDevice};
+        let scene = &self.core.session.scene;
+        let frame = self.core.frame_or_start(frame);
+        if !frame.is_finite() || width == 0 || height == 0 || samples == 0 {
+            return Err(JsError::new("invalid LightMix frame, dimensions or samples"));
+        }
+        let aliases = serde_json::from_str(aliases_json)
+            .map_err(|_| JsError::new("aliases must map light names to group names"))?;
+        let ev = neoblender_kernel::evaluate_frame(scene, frame);
+        let opts = PathTraceOptions {
+            width,
+            height,
+            samples,
+            denoise,
+            max_bounces,
+            seed: u64::from(seed),
+            device: RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let hdr = render_hdr_grouped(scene, &ev, &opts, &aliases).map_err(|e| JsError::new(&e))?;
+        // A frozen display grade is sufficient. Never clone the scene's meshes.
+        let mut display = neoblender_ir::Scene::default();
+        display.environment.look = scene.environment.look.clone();
+        display.environment.bloom = scene.environment.bloom.clone();
+        Ok(LightMix {
+            mixer: neoblender_render::LightMixer::new(hdr),
+            display,
+        })
+    }
+
     /// Start a progressive preview of the selected frame in the scene camera.
     #[cfg(feature = "pathtrace")]
     #[wasm_bindgen(js_name = createPreview)]
@@ -410,6 +455,51 @@ pub fn last_pathtrace_stats() -> String {
 // ---------------------------------------------------------------------------------------------
 // Progressive path tracing for interactive viewers
 // ---------------------------------------------------------------------------------------------
+
+/// Per-light HDR contributions of one captured camera frame.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+pub struct LightMix {
+    mixer: neoblender_render::LightMixer,
+    display: neoblender_ir::Scene,
+}
+
+#[cfg(feature = "pathtrace")]
+impl LightMix {
+    fn image(&mut self, gains: &str, look: &str, exposure: f32) -> Result<neoblender_render::ImageBuffer, JsError> {
+        let view = neoblender_render::ViewTransform::from_str_loose(look)
+            .ok_or_else(|| JsError::new(&format!("unknown view transform '{look}'")))?;
+        let value = serde_json::from_str(gains).map_err(|_| JsError::new("invalid gains"))?;
+        let gains = neoblender_render::parse_light_gains(&value).map_err(|e| JsError::new(&e))?;
+        self.mixer
+            .display(&self.display, &gains, view, exposure)
+            .map_err(|e| JsError::new(&e))
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+impl LightMix {
+    #[wasm_bindgen(getter)]
+    pub fn groups(&self) -> Vec<String> {
+        self.mixer.frame().groups.keys().cloned().collect()
+    }
+    /// Return a copy, so JS owns the pixels even across wasm memory growth.
+    pub fn layer(&self, name: &str) -> Result<Vec<f32>, JsError> {
+        self.mixer
+            .frame()
+            .groups
+            .get(name)
+            .map(|layer| layer.as_flattened().to_vec())
+            .ok_or_else(|| JsError::new(&format!("unknown light group '{name}'")))
+    }
+    pub fn rgba(&mut self, gains: &str, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
+        Ok(self.image(gains, look, exposure)?.rgba)
+    }
+    pub fn png(&mut self, gains: &str, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
+        Ok(self.image(gains, look, exposure)?.encode_png())
+    }
+}
 
 /// A fixed scene snapshot with a running linear film. No scene or camera
 /// data needs to cross the JS boundary between sample passes.

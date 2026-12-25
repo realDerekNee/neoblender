@@ -53,12 +53,14 @@ jobs:
           FEATURES=--no-default-features npm/scripts/build-wasm.sh
           node npm/test/progressive.mjs
           node npm/test/preview.mjs
+          node npm/test/lightmix.mjs
           npm/scripts/build-wasm.sh
       - name: Exercise the JS API and install the local tarball offline
         run: |
           node npm/test/delivery.mjs
           node npm/test/progressive.mjs
           node npm/test/preview.mjs
+          node npm/test/lightmix.mjs
           npm/test/pack_smoke.sh
 
   test-macos:
