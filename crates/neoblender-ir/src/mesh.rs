@@ -104,23 +104,18 @@ impl TriMesh {
     }
 
     pub fn transform(&mut self, m: &Mat4) {
-        let det3 = {
-            let c0 = Vec3::new(m.cols[0][0], m.cols[0][1], m.cols[0][2]);
-            let c1 = Vec3::new(m.cols[1][0], m.cols[1][1], m.cols[1][2]);
-            let c2 = Vec3::new(m.cols[2][0], m.cols[2][1], m.cols[2][2]);
-            c0.dot(c1.cross(c2))
-        };
         for p in &mut self.positions {
             *p = m.transform_point(Vec3::from_array(*p)).to_array();
         }
-        if det3 < 0.0 {
+        if m.reverses_winding() {
             for tri in &mut self.indices {
                 tri.swap(1, 2);
             }
         }
         if !self.normals.is_empty() {
+            let normal = m.normal_matrix();
             for n in &mut self.normals {
-                *n = m.transform_normal(Vec3::from_array(*n)).to_array();
+                *n = normal.transform_vector(Vec3::from_array(*n)).normalized().to_array();
             }
         }
     }

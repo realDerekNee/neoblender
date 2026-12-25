@@ -30,6 +30,20 @@ try {
   assert.throws(() => scene.renderPathtrace({ denoise: 'false' }), TypeError);
   assert.deepEqual(scene.glb(), accepted);
 
+  const hinge = `units("m")
+timeline(fps=24,frames=10)
+rig("arm") {
+  bone("pivot",head=(0,0,0),tail=(0,0,1))
+}
+pin = box(.2,.2,.2) | move(0,0,1) | skin("arm") | mat("gold")
+stop = box(.2,.2,.2) | move(1.2,0,0) | mat("steel")
+pose("arm","pivot",0..10,from=(0,0,0),to=(0,90,0),ease="linear")
+cam("c",pos=(1,-3,0),target=(1,0,0),lens=120)
+expect("apart",pin,stop,frame=0)
+expect("touch",pin,stop,frame=10)
+expect("in_frame",pin,frame=10)`;
+  assert.equal(scene.eval(hinge, { requireExpect: true }).expect.passed, 3);
+
   // Loose bounding boxes alone cannot prove contact.
   scene.eval('units("m")\na=torus(.4,.09,32,16)\nb=sphere(.1,32,16)');
   assert.deepEqual(scene.lint().report.contacts, []);

@@ -1,7 +1,7 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
-    Aabb, AnimChannel, AnimTrack, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene,
-    TriMesh, Vec3,
+    Aabb, AnimChannel, AnimTrack, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, MeshPose, Quat, Rig,
+    Scene, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -108,38 +108,11 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
             continue;
         }
         if let (Some(mesh), Some(wmat)) = (scene.meshes.get(&obj.mesh_id), object_world.get(id)) {
-            let skin = obj.rig_attach.as_ref().and_then(|attach| {
-                if attach.bone_name.is_none()
-                    && mesh.skin_joints.len() == mesh.positions.len()
-                    && mesh.skin_weights.len() == mesh.positions.len()
-                {
-                    scene.rigs.get(&attach.rig_id)
-                } else {
-                    None
-                }
-            });
-            let aabb = if let Some(rig) = skin {
-                let matrices: Vec<Mat4> = rig
-                    .bones
-                    .iter()
-                    .map(|b| {
-                        bone_world
-                            .get(&(rig.id.clone(), b.name.clone()))
-                            .map_or(Mat4::IDENTITY, |v| v.0)
-                    })
-                    .collect();
+            let pose = MeshPose::with_bones(scene, obj, mesh, *wmat, &bone_world);
+            let aabb = if pose.skinned() {
                 let mut aabb = Aabb::EMPTY;
-                for (i, p) in mesh.positions.iter().enumerate() {
-                    let p = wmat.transform_point(Vec3::from_array(*p));
-                    let mut posed = Vec3::ZERO;
-                    let mut sum = 0.;
-                    for (&j, &w) in mesh.skin_joints[i].iter().zip(&mesh.skin_weights[i]) {
-                        if let Some(m) = matrices.get(j as usize).filter(|_| w > 0.) {
-                            posed += m.transform_point(p) * w as f64;
-                            sum += w as f64;
-                        }
-                    }
-                    aabb.expand_point(if sum > 1e-6 { posed / sum } else { p });
+                for p in pose.vertices() {
+                    aabb.expand_point(p);
                 }
                 aabb
             } else if scene.objects.len() == 1 || mesh.positions.len() < 32 {

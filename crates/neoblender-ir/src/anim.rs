@@ -383,13 +383,16 @@ pub struct Rig {
     pub bones: Vec<Bone>,
 }
 
+/// Bone delta transform, head and tail in world space by (rig, bone).
+pub type BoneTransforms = BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>;
+
 /// Snapshot of evaluated world-space state at a given animation frame.
 #[derive(Debug, Clone, Default)]
 pub struct EvaluatedFrame {
     pub frame: f64,
     pub object_world: BTreeMap<String, Mat4>,
     pub object_aabb: BTreeMap<String, Aabb>,
-    pub bone_world: BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>, // (world_delta_mat, head_world, tail_world)
+    pub bone_world: BoneTransforms,
     pub camera_pos: [f64; 3],
     pub camera_target: [f64; 3],
     pub scene_aabb: Aabb,

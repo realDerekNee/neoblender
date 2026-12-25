@@ -9,7 +9,7 @@
 
 use crate::check::{analyze_mesh, check_objects, CheckOptions};
 use crate::kinematics::{camera_at, evaluate_frame};
-use crate::measure::{measure_bounds, measure_surfaces, mesh_and_world, MeasuredSurface};
+use crate::measure::{measure_bounds, measure_surfaces, mesh_pose, MeasuredSurface};
 use neoblender_ir::{
     fmt_len, unit_suffix, Aabb, Anchor, EvaluatedFrame, ExpectReport, ExpectResult, ExpectSpec, Expectation, Mat4,
     MeshAnalysis, PairMeasure, PairRelation, Scene, Units, Vec3,
@@ -653,9 +653,16 @@ impl<'s> Ctx<'s, '_> {
         let Some(mesh) = self.scene.meshes.get(&obj.mesh_id) else {
             return Verdict::broken(format!("'{id}' has no mesh"));
         };
-        let an = analyses
-            .entry(obj.mesh_id.clone())
-            .or_insert_with(|| analyze_mesh(mesh));
+        let pose = neoblender_ir::MeshPose::at_frame(self.scene, self.ev, obj, mesh);
+        let posed;
+        let an = if pose.skinned() {
+            posed = analyze_mesh(&pose.surface());
+            &posed
+        } else {
+            analyses
+                .entry(obj.mesh_id.clone())
+                .or_insert_with(|| analyze_mesh(mesh))
+        };
         let issues: Vec<String> = [
             (an.boundary_edges, "boundary (open) edges"),
             (an.non_manifold_edges, "non-manifold edges"),
@@ -730,10 +737,11 @@ impl<'s> Ctx<'s, '_> {
     }
 
     fn in_frame(&self, id: &str, cam: &neoblender_ir::Camera, aspect: f64) -> Verdict {
-        let (mesh, world) = match mesh_and_world(self.scene, self.ev, id) {
+        let pose = match mesh_pose(self.scene, self.ev, id) {
             Ok(m) => m,
             Err(e) => return Verdict::broken(e),
         };
+        let mesh = pose.source();
         if mesh.positions.is_empty() {
             return Verdict::broken(format!("'{id}' has no vertices"));
         }
@@ -745,8 +753,8 @@ impl<'s> Ctx<'s, '_> {
         );
         let vp = Mat4::perspective(cam.fov_y_rad(aspect), aspect, 0.05, 500.0).mul(&view);
         let (mut lo, mut hi, mut behind) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2], 0usize);
-        for p in &mesh.positions {
-            match vp.project_point(world.transform_point(Vec3::from_array(*p))) {
+        for p in pose.vertices() {
+            match vp.project_point(p) {
                 Some((ndc, w)) if w > 0.0 => {
                     for (k, c) in [ndc.x, ndc.y].into_iter().enumerate() {
                         lo[k] = lo[k].min(c);

@@ -565,11 +565,17 @@ impl Mat4 {
     }
 
     pub fn transform_normal(&self, n: Vec3) -> Vec3 {
-        if let Some(inv) = self.inverse() {
-            inv.transpose().transform_vector(n).normalized()
-        } else {
-            self.transform_vector(n).normalized()
-        }
+        self.normal_matrix().transform_vector(n).normalized()
+    }
+
+    /// Inverse transpose, keeping the existing singular-transform fallback.
+    pub fn normal_matrix(&self) -> Self {
+        self.inverse().map_or(*self, |inv| inv.transpose())
+    }
+
+    pub fn reverses_winding(&self) -> bool {
+        let [a, b, c] = [0, 1, 2].map(|i| Vec3::new(self.cols[i][0], self.cols[i][1], self.cols[i][2]));
+        a.dot(b.cross(c)) < 0.
     }
 
     pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Self {

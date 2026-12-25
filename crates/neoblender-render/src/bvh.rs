@@ -1,4 +1,4 @@
-use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
+use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, MeshPose, Scene, Vec3};
 use std::collections::HashMap;
 
 mod still;
@@ -1107,67 +1107,21 @@ fn append_mesh(
             .copied()
             .unwrap_or_else(|| obj.transform.to_mat4())
     });
-    let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
-    let c1 = Vec3::new(world.cols[1][0], world.cols[1][1], world.cols[1][2]);
-    let c2 = Vec3::new(world.cols[2][0], world.cols[2][1], world.cols[2][2]);
-    let flip_winding = c0.dot(c1.cross(c2)) < 0.0;
-
-    let skin_deltas: Option<Vec<Mat4>> = if override_world.is_some() {
-        None
+    let pose = if override_world.is_some() {
+        MeshPose::rigid(mesh, world)
     } else {
-        obj.rig_attach.as_ref().and_then(|att| {
-            if att.bone_name.is_some()
-                || mesh.skin_joints.len() != mesh.positions.len()
-                || mesh.skin_weights.len() != mesh.positions.len()
-                || frame.bone_world.is_empty()
-            {
-                return None;
-            }
-            let rig = scene.rigs.get(&att.rig_id)?;
-            Some(
-                rig.bones
-                    .iter()
-                    .map(|b| {
-                        frame
-                            .bone_world
-                            .get(&(att.rig_id.clone(), b.name.clone()))
-                            .map(|(m, _, _)| *m)
-                            .unwrap_or(Mat4::IDENTITY)
-                    })
-                    .collect(),
-            )
-        })
+        MeshPose::with_bones(scene, obj, mesh, world, &frame.bone_world)
     };
+    let flip_winding = world.reverses_winding();
 
     let n_verts = mesh.positions.len();
     let has_uvs = mesh.uvs.len() == n_verts;
     // Authored normals are already in vertex order. Their cheap serial
     // conversion wins until there is a large amount of data to transform.
-    let authored = mesh.source_normals && skin_deltas.is_none() && mesh.normals.len() == n_verts;
+    let authored = mesh.source_normals && !pose.skinned() && mesh.normals.len() == n_verts;
     let threshold = if authored { 131072 } else { 16384 };
     let parallel = !cfg!(target_arch = "wasm32") && mesh.indices.len() >= threshold && rayon::current_num_threads() > 1;
-    let transform = |i: usize| {
-        let mut wp = world.transform_point(Vec3::from_array(mesh.positions[i]));
-        if let Some(ref deltas) = skin_deltas {
-            let joints = mesh.skin_joints[i];
-            let weights = mesh.skin_weights[i];
-            let mut sp = Vec3::ZERO;
-            let mut w_sum = 0.0f64;
-            for k in 0..4 {
-                let w = weights[k] as f64;
-                if w > 1e-6 {
-                    if let Some(dm) = deltas.get(joints[k] as usize) {
-                        sp += dm.transform_point(wp) * w;
-                        w_sum += w;
-                    }
-                }
-            }
-            if w_sum > 1e-6 {
-                wp = sp / w_sum;
-            }
-        }
-        [wp.x as f32, wp.y as f32, wp.z as f32]
-    };
+    let transform = |i: usize| pose.position(i).to_f32_array();
     let world_pos: Vec<_> = if parallel {
         use rayon::prelude::*;
         (0..n_verts).into_par_iter().with_min_len(2048).map(transform).collect()
@@ -1175,7 +1129,7 @@ fn append_mesh(
         (0..n_verts).map(transform).collect()
     };
 
-    let source = source_vertex_normals(mesh, &world, skin_deltas.is_some(), parallel);
+    let source = source_vertex_normals(mesh, &world, pose.skinned(), parallel);
     let all_flat = mesh.smooth_angle_deg <= 0.;
     let smooth = !all_flat && source.is_none();
     let first = out.len();
