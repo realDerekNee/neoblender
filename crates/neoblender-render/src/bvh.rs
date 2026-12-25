@@ -1281,33 +1281,11 @@ fn append_mesh(
 fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [PackedTri], smooth_angle: f64) {
     let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
     let all_smooth = smooth_angle >= 179.9;
-    // Prefix sums give the end of each vertex's face list. Fill backwards
-    // to leave the starts in place and keep incident faces in input order.
-    let mut offsets = vec![0usize; world_pos.len() + 1];
-    for &v in tri_vs.iter().flatten() {
-        offsets[v as usize] += 1;
-    }
-    for i in 1..offsets.len() {
-        offsets[i] += offsets[i - 1];
-    }
-    let mut faces = vec![0u32; tri_vs.len() * 3];
-    for (i, corners) in tri_vs.iter().enumerate().rev() {
-        for &v in corners {
-            let v = v as usize;
-            offsets[v] -= 1;
-            faces[offsets[v]] = i as u32;
-        }
-    }
+    use neoblender_ir::smoothing::{corner, incident_faces, SmoothFans};
+    let (offsets, faces) = incident_faces(world_pos.len(), tri_vs, |_| true);
 
     let corner_angle = |ti: usize, v: usize| -> f32 {
-        let [a, b, c] = tri_vs[ti].map(|i| i as usize);
-        let (o1, o2) = if v == a {
-            (b, c)
-        } else if v == b {
-            (c, a)
-        } else {
-            (a, b)
-        };
+        let (_, [o1, o2]) = corner(tri_vs[ti], v);
         let pv = world_pos[v];
         let d1 = [
             world_pos[o1][0] - pv[0],
@@ -1331,90 +1309,35 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
     // Per-worker union-find and edge slots. Within a fan, incident
     // corners always accumulate in the original order.
     struct Scratch {
-        parent: Vec<usize>,
-        edges: Vec<(u32, u32)>,
-        base: usize,
+        fans: SmoothFans,
         acc: Vec<[f32; 3]>,
     }
     let scratch = |base: usize, end: usize| Scratch {
-        parent: Vec::new(),
-        edges: vec![(0, 0); end.saturating_sub(base)],
-        base,
+        fans: SmoothFans::new(base, end),
         acc: Vec::new(),
     };
     let fan = |v: usize, ts: &[u32], tris: &[PackedTri], work: &mut Scratch, normals: &mut Vec<[f32; 3]>| {
-        let Scratch {
-            parent,
-            edges,
-            base,
-            acc,
-        } = work;
-        let base = *base;
+        let Scratch { fans, acc } = work;
         let k = ts.len();
-        // Every edge (v, x) is identified by x while processing v. Count
-        // incidences and XOR the two face slots to find the other face in
-        // constant time, even at the pole of a highly tessellated mesh.
-        parent.clear();
-        parent.extend(0..k);
-        fn find(p: &mut [usize], mut i: usize) -> usize {
-            while p[i] != i {
-                p[i] = p[p[i]];
-                i = p[i];
-            }
-            i
-        }
-        if k > 1 {
-            let others = |t: u32| {
-                let [a, b, c] = tri_vs[t as usize].map(|i| i as usize);
-                if v == a {
-                    [b, c]
-                } else if v == b {
-                    [c, a]
-                } else {
-                    [a, b]
-                }
-            };
-            for (i, &t) in ts.iter().enumerate() {
-                for x in others(t) {
-                    edges[x - base].0 += 1;
-                    edges[x - base].1 ^= i as u32;
-                }
-            }
-            for (i, &t) in ts.iter().enumerate() {
-                for x in others(t) {
-                    // Clear the slot on the first visit. A boundary or
-                    // non-manifold edge never joins two smooth fans.
-                    let (sharing, slots) = std::mem::take(&mut edges[x - base]);
-                    if sharing != 2 {
-                        continue;
-                    }
-                    let j_other = (slots ^ i as u32) as usize;
-                    let g1 = tris[ts[i] as usize].geo_n;
-                    let g2 = tris[ts[j_other] as usize].geo_n;
-                    if all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp {
-                        let ri = find(parent, i);
-                        let rj = find(parent, j_other);
-                        if ri != rj {
-                            parent[ri] = rj;
-                        }
-                    }
-                }
-            }
-        }
+        let roots = fans.groups(v, ts, tri_vs, |a, b| {
+            let g1 = tris[a].geo_n;
+            let g2 = tris[b].geo_n;
+            all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp
+        });
         acc.clear();
         acc.resize(k, [0.0f32; 3]);
         for i in 0..k {
             let t = ts[i] as usize;
             let w = corner_angle(t, v);
             let g = tris[t].geo_n;
-            let r = find(parent, i);
+            let r = roots[i];
             acc[r][0] += g[0] * w;
             acc[r][1] += g[1] * w;
             acc[r][2] += g[2] * w;
         }
         for i in 0..k {
             let t = ts[i] as usize;
-            let r = find(parent, i);
+            let r = roots[i];
             let s = acc[r];
             let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
             let nrm = if l > 1e-12 {
