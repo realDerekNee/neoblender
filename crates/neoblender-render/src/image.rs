@@ -338,16 +338,7 @@ impl ImageBuffer {
             })
             .collect();
         let deflated: usize = parts.iter().map(|p| p.0.len()).sum();
-        let mut compressed = Vec::with_capacity(deflated + 6);
-        compressed.extend_from_slice(&[0x78, 0x01]); // zlib header: deflate, 32K window, fastest
-        let mut adler = 1u32;
-        for (bytes, a, len) in &parts {
-            compressed.extend_from_slice(bytes);
-            adler = adler32_combine(adler, *a, *len);
-        }
-        compressed.extend_from_slice(&adler.to_be_bytes());
-
-        let mut out = Vec::with_capacity(compressed.len() + 128);
+        let mut out = Vec::with_capacity(deflated + 6 + 57);
         // PNG Signature
         out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
 
@@ -362,8 +353,20 @@ impl ImageBuffer {
         ihdr[12] = 0; // interlace: none
         write_png_chunk(&mut out, b"IHDR", &ihdr);
 
-        // IDAT
-        write_png_chunk(&mut out, b"IDAT", &compressed);
+        // Stream the pre-sized IDAT body straight into the PNG, releasing
+        // each deflated chunk as we go. Hash type + body, excluding length.
+        out.extend_from_slice(&((deflated + 6) as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(b"IDAT");
+        out.extend_from_slice(&[0x78, 0x01]); // zlib header
+        let mut adler = 1u32;
+        for (bytes, a, len) in parts {
+            out.extend_from_slice(&bytes);
+            adler = adler32_combine(adler, a, len);
+        }
+        out.extend_from_slice(&adler.to_be_bytes());
+        let crc = crc32fast::hash(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
 
         // IEND
         write_png_chunk(&mut out, b"IEND", &[]);
@@ -631,6 +634,9 @@ mod png_tests {
         let mut out = Vec::new();
         while pos < png.len() {
             let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let end = pos + 8 + len;
+            let expected = u32::from_be_bytes(png[end..end + 4].try_into().unwrap());
+            assert_eq!(crc32fast::hash(&png[pos + 4..end]), expected);
             if &png[pos + 4..pos + 8] == b"IDAT" {
                 out.extend_from_slice(&png[pos + 8..pos + 8 + len]);
             }
