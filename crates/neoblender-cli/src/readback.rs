@@ -18,7 +18,7 @@
 
 use neoblender_export::gltf_import::{read_back_glb, MotionCheck};
 use neoblender_export::import_asset;
-use neoblender_ir::{AnimChannel, Mat4, Material, Scene, SceneObject, TriMesh, Units, Vec3};
+use neoblender_ir::{AnimChannel, Mat4, Material, MeshPose, Scene, SceneObject, Units};
 use neoblender_kernel::evaluate_frame;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -432,9 +432,9 @@ fn grow(b: &mut ([f64; 3], [f64; 3]), p: [f64; 3]) {
     }
 }
 
-/// World bounds of the vertices a mesh's triangles use, posed as `evaluate_frame` poses it (object matrix, plus the
-/// skin's bone matrices for a smooth-skinned mesh with weights).
-fn scene_bounds(mesh: &TriMesh, world: &Mat4, skin: Option<&[Mat4]>) -> ([f64; 3], [f64; 3]) {
+/// Measure only the vertices used by triangles, in the renderer's pose.
+fn scene_bounds(pose: MeshPose<'_>) -> ([f64; 3], [f64; 3]) {
+    let mesh = pose.source();
     let mut used = vec![false; mesh.positions.len()];
     for t in &mesh.indices {
         for &i in t {
@@ -444,24 +444,10 @@ fn scene_bounds(mesh: &TriMesh, world: &Mat4, skin: Option<&[Mat4]>) -> ([f64; 3
         }
     }
     let mut b = empty_box();
-    for (i, p) in mesh.positions.iter().enumerate() {
-        if !used[i] {
-            continue;
+    for (i, used) in used.into_iter().enumerate() {
+        if used {
+            grow(&mut b, pose.position(i).to_array());
         }
-        let mut q = world.transform_point(Vec3::from_array(*p));
-        if let Some(mats) = skin {
-            let (mut posed, mut sum) = (Vec3::ZERO, 0.0);
-            for (&j, &w) in mesh.skin_joints[i].iter().zip(&mesh.skin_weights[i]) {
-                if let Some(m) = mats.get(j as usize).filter(|_| w > 0.0) {
-                    posed += m.transform_point(q) * w as f64;
-                    sum += w as f64;
-                }
-            }
-            if sum > 1e-6 {
-                q = posed / sum;
-            }
-        }
-        grow(&mut b, q.to_array());
     }
     b
 }
@@ -536,28 +522,10 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format, ik_rigs: &HashSet<&s
         if mesh.positions.is_empty() || mesh.indices.is_empty() {
             continue;
         }
-        let world = ev.object_world.get(id).copied().unwrap_or(Mat4::IDENTITY);
-        let skin: Option<Vec<Mat4>> = obj.rig_attach.as_ref().and_then(|ra| {
-            let n = mesh.positions.len();
-            if ra.bone_name.is_some() || mesh.skin_joints.len() != n || mesh.skin_weights.len() != n {
-                return None;
-            }
-            let rig = scene.rigs.get(&ra.rig_id)?;
-            Some(
-                rig.bones
-                    .iter()
-                    .map(|b| {
-                        ev.bone_world
-                            .get(&(rig.id.clone(), b.name.clone()))
-                            .map_or(Mat4::IDENTITY, |v| v.0)
-                    })
-                    .collect(),
-            )
-        });
-        let (min, max) = scene_bounds(mesh, &world, skin.as_deref());
+        let (min, max) = scene_bounds(MeshPose::at_frame(scene, &ev, obj, mesh));
         let motion = motion_note(scene, id, ik_rigs);
         let rest = motion.as_ref().map(|(_, cause)| {
-            let (rmin, rmax) = scene_bounds(mesh, &rest_world(scene, id), None);
+            let (rmin, rmax) = scene_bounds(MeshPose::rigid(mesh, rest_world(scene, id)));
             (cause.clone(), rmin, rmax)
         });
         objects.push(ObjDesc {

@@ -1790,7 +1790,9 @@ impl SceneSession {
                     } else {
                         Some(name.to_string())
                     },
-                    rig_attach: None,
+                    // Rigid children inherit the owner's delta exactly once.
+                    // For a smooth binding each part carries its own vertex weights.
+                    rig_attach: part.rig_attach.clone().filter(|a| i == 0 || a.bone_name.is_none()),
                     visible: true,
                     collection: part.collection.clone(),
                     tags,
@@ -3803,6 +3805,8 @@ impl SceneSession {
                     | "stack"
                     | "align"
                     | "beside"
+                    | "attach"
+                    | "skin"
                     | "parent"
                     | "collection"
                     | "tag"

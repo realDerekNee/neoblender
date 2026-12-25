@@ -771,54 +771,82 @@ fn solve_ik_tree(
     }
 }
 
-/// Automatically compute normalized inverse-distance skinning weights (up to 4 bones/vertex) for a mesh bound to a Rig.
+/// Compute normalized inverse-distance weights for a mesh in its bind pose.
+/// The caller supplies world-space positions, as stored by the DSL's skin pipe.
 pub fn compute_auto_skin_weights(mesh: &mut TriMesh, rig: &Rig) {
     if rig.bones.is_empty() || mesh.positions.is_empty() {
         return;
     }
     let rig_mat = rig.origin.to_mat4();
-    let segs: Vec<(Vec3, Vec3)> = rig
+    let segments: Vec<_> = rig
         .bones
         .iter()
+        .take(u16::MAX as usize + 1)
         .map(|b| {
-            (
-                rig_mat.transform_point(Vec3::from_array(b.head)),
-                rig_mat.transform_point(Vec3::from_array(b.tail)),
-            )
+            let a = rig_mat.transform_point(Vec3::from_array(b.head));
+            let ab = rig_mat.transform_point(Vec3::from_array(b.tail)) - a;
+            (a, ab, ab.length_sq().max(1e-9))
         })
         .collect();
 
+    // Only four influences survive. Insert into a register-sized list, keeping
+    // earlier joints on a tie, including ties at the fourth slot. Preserve the
+    // exact original falloff and summation so existing animations do not drift.
+    let bind = |&p_arr: &[f64; 3]| {
+        let p = Vec3::from_array(p_arr);
+        let mut joints = [0u16; 4];
+        let mut weights = [-1.0; 4];
+        for (bi, &(a, ab, len_sq)) in segments.iter().enumerate() {
+            let t = ((p - a).dot(ab) / len_sq).clamp(0.0, 1.0);
+            let d = (p - (a + ab * t)).length();
+            let w = 1.0 / (d * d * d * d + 1e-5);
+            // Reject distant bones early in a large rig. On small rigs
+            // these comparisons are often close to a coin toss.
+            if segments.len() > 24 && w <= weights[3] {
+                continue;
+            }
+            // Shift from the first entry smaller than the *original* weight.
+            // Keeping that comparison independent lets a scattered rig use
+            // conditional moves instead of four unpredictable branches.
+            use std::hint::select_unpredictable as pick;
+            let mut carry = (bi as u16, w);
+            for i in 0..3 {
+                let shift = w > weights[i];
+                let old = (joints[i], weights[i]);
+                (joints[i], weights[i]) = pick(shift, carry, old);
+                carry = pick(shift, old, carry);
+            }
+            (joints[3], weights[3]) = pick(w > weights[3], carry, (joints[3], weights[3]));
+        }
+        let n = segments.len().min(4);
+        let sum = weights[..n].iter().sum::<f64>().max(1e-12);
+        let mut normalized = [0.0f32; 4];
+        for slot in 0..n {
+            normalized[slot] = (weights[slot] / sum) as f32;
+        }
+        (joints, normalized)
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if mesh.positions.len() >= 2048
+        && segments.len().saturating_mul(mesh.positions.len()) >= 32768
+        && rayon::current_num_threads() > 1
+    {
+        use rayon::prelude::*;
+        mesh.positions
+            .par_iter()
+            .with_min_len(256)
+            .map(bind)
+            .unzip_into_vecs(&mut mesh.skin_joints, &mut mesh.skin_weights);
+        return;
+    }
     mesh.skin_joints.clear();
     mesh.skin_weights.clear();
     mesh.skin_joints.reserve(mesh.positions.len());
     mesh.skin_weights.reserve(mesh.positions.len());
-
-    for &p_arr in &mesh.positions {
-        let p = Vec3::from_array(p_arr);
-        let mut weights: Vec<(u16, f64)> = segs
-            .iter()
-            .enumerate()
-            .map(|(bi, &(a, b))| {
-                let ab = b - a;
-                let t = ((p - a).dot(ab) / ab.length_sq().max(1e-9)).clamp(0.0, 1.0);
-                let closest = a + ab * t;
-                let d = (p - closest).length();
-                // Smooth heat-like inverse fourth-power falloff
-                let w = 1.0 / (d * d * d * d + 1e-5);
-                (bi as u16, w)
-            })
-            .collect();
-        weights.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-        weights.truncate(4);
-        let sum: f64 = weights.iter().map(|(_, w)| *w).sum::<f64>().max(1e-12);
-        let mut j_arr = [0u16; 4];
-        let mut w_arr = [0.0f32; 4];
-        for (slot, (bi, w)) in weights.into_iter().enumerate() {
-            j_arr[slot] = bi;
-            w_arr[slot] = (w / sum) as f32;
-        }
-        mesh.skin_joints.push(j_arr);
-        mesh.skin_weights.push(w_arr);
+    for pos in &mesh.positions {
+        let (j, w) = bind(pos);
+        mesh.skin_joints.push(j);
+        mesh.skin_weights.push(w);
     }
 }
 
@@ -951,6 +979,106 @@ pub fn bake_ik_to_bone_tracks(scene: &Scene) -> Scene {
 mod tests {
     use super::*;
     use neoblender_ir::{Bone, Transform};
+
+    #[test]
+    fn bind_weights_match_stable_sort_for_ties_flat_bones_and_transformed_rigs() {
+        fn reference(mesh: &mut TriMesh, rig: &Rig) {
+            if rig.bones.is_empty() || mesh.positions.is_empty() {
+                return;
+            }
+            let rig_mat = rig.origin.to_mat4();
+            let segs: Vec<(Vec3, Vec3)> = rig
+                .bones
+                .iter()
+                .map(|b| {
+                    (
+                        rig_mat.transform_point(Vec3::from_array(b.head)),
+                        rig_mat.transform_point(Vec3::from_array(b.tail)),
+                    )
+                })
+                .collect();
+
+            mesh.skin_joints.clear();
+            mesh.skin_weights.clear();
+            mesh.skin_joints.reserve(mesh.positions.len());
+            mesh.skin_weights.reserve(mesh.positions.len());
+
+            for &p_arr in &mesh.positions {
+                let p = Vec3::from_array(p_arr);
+                let mut weights: Vec<(u16, f64)> = segs
+                    .iter()
+                    .enumerate()
+                    .map(|(bi, &(a, b))| {
+                        let ab = b - a;
+                        let t = ((p - a).dot(ab) / ab.length_sq().max(1e-9)).clamp(0.0, 1.0);
+                        let closest = a + ab * t;
+                        let d = (p - closest).length();
+                        // Smooth heat-like inverse fourth-power falloff
+                        let w = 1.0 / (d * d * d * d + 1e-5);
+                        (bi as u16, w)
+                    })
+                    .collect();
+                weights.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                weights.truncate(4);
+                let sum: f64 = weights.iter().map(|(_, w)| *w).sum::<f64>().max(1e-12);
+                let mut j_arr = [0u16; 4];
+                let mut w_arr = [0.0f32; 4];
+                for (slot, (bi, w)) in weights.into_iter().enumerate() {
+                    j_arr[slot] = bi;
+                    w_arr[slot] = (w / sum) as f32;
+                }
+                mesh.skin_joints.push(j_arr);
+                mesh.skin_weights.push(w_arr);
+            }
+        }
+
+        let mut seed = 97129u32;
+        let mut rand = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed as f64 / u32::MAX as f64 - 0.5) * 20.0
+        };
+        let mut mesh = TriMesh::default();
+        for _ in 0..2100 {
+            mesh.positions.push([rand(), rand(), rand()]);
+        }
+        mesh.positions
+            .extend([[4., -3., 7.], [1e100, -1e100, 1.], [2e4, -2e5, 3e4]]);
+        for count in [1, 2, 3, 4, 5, 6, 7, 8, 27, 128] {
+            let mut bones = Vec::new();
+            for i in 0..count {
+                let head = if i < 6 { [0.; 3] } else { [rand(), rand(), rand()] };
+                let tail = if i < 6 || i % 7 == 0 {
+                    head
+                } else {
+                    [rand(), rand(), rand()]
+                };
+                bones.push(Bone {
+                    name: i.to_string(),
+                    parent: None,
+                    head,
+                    tail,
+                    roll_deg: 0.,
+                });
+            }
+            let rig = Rig {
+                id: "sample".into(),
+                origin: Transform {
+                    translation: [4., -3., 7.],
+                    rotation_deg: [-23., 41., 53.],
+                    scale: [0.5, 1., 2.],
+                },
+                bones,
+            };
+            let mut expected = mesh.clone();
+            reference(&mut expected, &rig);
+            compute_auto_skin_weights(&mut mesh, &rig);
+            assert_eq!(mesh.skin_joints, expected.skin_joints);
+            assert_eq!(mesh.skin_weights, expected.skin_weights);
+            if count >= 4 {
+                assert_eq!(mesh.skin_joints[2100], [0, 1, 2, 3]);
+            }
+        }
+    }
 
     #[test]
     fn shared_bounds_follow_each_transform_and_in_place_edit() {
