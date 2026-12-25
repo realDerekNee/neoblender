@@ -535,6 +535,72 @@ mod tests {
     }
 
     #[test]
+    fn captured_volume_and_sheet_survive_glb_in_meters() {
+        let mut scene = Scene::new();
+        scene.units = Units::Millimeters;
+        scene.meshes.insert("cube".into(), make_unit_cube());
+        for (name, thickness, distance, alpha) in [
+            ("sheet", 0., None, 1.),
+            ("tinted", 400., Some(500.), 1.),
+            ("clear", 100., None, 0.995),
+        ] {
+            let mut m = Material::preset("clear_glass");
+            m.name = name.into();
+            m.alpha = alpha;
+            m.thickness = Some(thickness);
+            m.attenuation_distance = distance;
+            m.attenuation_color = distance.map(|_| [0.08, 0.68, 0.83]);
+            scene.materials.insert(name.into(), m);
+            scene.objects.insert(
+                name.into(),
+                SceneObject {
+                    id: name.into(),
+                    mesh_id: "cube".into(),
+                    material_id: name.into(),
+                    transform: Transform::IDENTITY,
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        let bytes = export_glb_bytes(&scene).unwrap();
+        let (gltf, _) = parse_glb_json_and_bin(&bytes);
+        assert!(gltf["extensionsUsed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e == "KHR_materials_volume"));
+        let raw = |name: &str| {
+            gltf["materials"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|m| m["name"] == name)
+                .unwrap()
+        };
+        assert!(raw("sheet")["extensions"]["KHR_materials_volume"].is_null());
+        assert!(raw("tinted")["alphaMode"].is_null());
+        assert_eq!(raw("clear")["alphaMode"], "BLEND");
+        let asset = import_gltf_asset_bytes(&bytes, None).unwrap();
+        let material = |name: &str| asset.materials.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(material("sheet").thickness, Some(0.));
+        assert_eq!(material("clear").thickness, Some(0.1));
+        assert_eq!(material("clear").attenuation_distance, None);
+        assert_eq!(material("clear").alpha, 0.995);
+        let tinted = material("tinted");
+        assert_eq!(tinted.thickness, Some(0.4));
+        assert_eq!(tinted.attenuation_distance, Some(0.5));
+        assert_eq!(tinted.attenuation_color, Some([0.08, 0.68, 0.83]));
+        assert_eq!(
+            tinted.nominal_transmittance(),
+            scene.materials["tinted"].nominal_transmittance()
+        );
+    }
+
+    #[test]
     fn test_glb_animations_and_skins_and_rigid_bone_attachment() {
         let mut scene = Scene::new();
         scene.timeline = Timeline {
