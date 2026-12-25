@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/neoblender-ir",
     "crates/neoblender-kernel",
+    "crates/neoblender-image",
     "crates/neoblender-render",
     "crates/neoblender-export",
     "crates/neoblender-dsl",
@@ -15,6 +16,7 @@ members = [
 default-members = [
     "crates/neoblender-ir",
     "crates/neoblender-kernel",
+    "crates/neoblender-image",
     "crates/neoblender-render",
     "crates/neoblender-export",
     "crates/neoblender-dsl",

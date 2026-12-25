@@ -1,0 +1,11 @@
+[package]
+name = "neoblender-image"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+neoblender-ir = { path = "../neoblender-ir" }
+png = "0.17"
+# Baseline and progressive JPEG, with no threading dependency on WebAssembly.
+jpeg-decoder = { version = "0.3", default-features = false }

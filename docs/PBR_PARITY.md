@@ -1064,6 +1064,19 @@ Blender's own importers + Cycles:
   `bvh.rs`), custom split normals in the `.blend`, and the exported glTF normals; no angle rule.
 - **Image decoding.** PNG and JPEG (baseline / progressive), detected from the bytes. WebP, KTX2/Basis, DDS,
   AVIF, TGA, EXR textures are reported and fall back to the material factors.
+- **MTL factors.** An explicit `Pm` or `Pr` scales its map, including zero. A valid `map_Pm` with
+  no `Pm`, or `map_Pr` with neither `Pr` nor `Ns`, has a multiplier of one. Missing images fall
+  back to the usual scalar defaults.
+- **GLB channel packing.** A separate opacity map contributes its green channel times base alpha.
+  Roughness comes from green and metallic from blue. An unbound scalar channel is white. Scalar
+  factors remain in the material. An existing sRGB base map without separate opacity and a shared
+  linear metallic-roughness image keep their encoded bytes. New combinations use RGBA8 PNG.
+  Both inputs must share UV set, transform, wrap modes and filter. Opposite vertical flips are
+  handled during packing. Different image sizes are sampled at texel centers on the larger width
+  and height, with RGB converted to linear before interpolation. Interpolation of two multiplied
+  opacity sources and resampling can differ between texels. The packing limit is 67,108,864 texels
+  per source and output. An incompatible pair keeps the base or roughness map and reports the
+  omitted channel. Native CLI and MCP read-back check packed pixels, cutoffs and blending.
 - **Known difference.** Cycles interpolates 8-bit sRGB textures in sRGB and converts afterwards
   (`svm_image_texture`, `NODE_IMAGE_COMPRESS_AS_SRGB`); NeoBlender converts texels to linear first (what
   WebGL does). High-contrast texture edges are slightly brighter in NeoBlender; on the DamagedHelmet the

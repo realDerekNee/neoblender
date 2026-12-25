@@ -7,6 +7,10 @@ use std::path::Path;
 
 use crate::object_world_matrix;
 
+mod textures;
+pub use textures::packed_texture_issues;
+use textures::Packing;
+
 pub(crate) fn needed_objects(scene: &Scene) -> HashSet<String> {
     let mut needed_objects: HashSet<String> = HashSet::new();
     for (id, obj) in &scene.objects {
@@ -474,6 +478,7 @@ struct TextureWriter {
     samplers: Vec<Value>,
     textures: Vec<Value>,
     image_of: HashMap<String, Option<usize>>,
+    packed_of: HashMap<textures::Key, Option<usize>>,
     sampler_of: HashMap<(u32, u32, bool), usize>,
     texture_of: HashMap<(usize, usize), usize>,
 }
@@ -515,6 +520,15 @@ impl TextureWriter {
                 idx?
             }
         };
+        Some(self.info_for_image(map, image, extensions_used))
+    }
+
+    fn info_for_image(
+        &mut self,
+        map: &ImageMap,
+        image: usize,
+        extensions_used: &mut BTreeSet<String>,
+    ) -> Map<String, Value> {
         let gl_wrap = |w: u32| match w {
             1001 => 33071,
             1002 => 33648,
@@ -578,7 +592,7 @@ impl TextureWriter {
             );
             extensions_used.insert("KHR_texture_transform".to_string());
         }
-        Some(info)
+        info
     }
 }
 
@@ -651,21 +665,22 @@ fn build_material_json(
             exts.insert("KHR_materials_unlit".into(), json!({}));
             extensions_used.insert("KHR_materials_unlit".into());
         }
-        if let Some(info) = mp.base_color.as_ref().and_then(|t| tex.info(bin, t, extensions_used)) {
+        if let Some(info) = tex.combined(
+            bin,
+            Packing::BaseAlpha,
+            mp.base_color.as_ref(),
+            mp.alpha.as_ref(),
+            extensions_used,
+        ) {
             pbr.insert("baseColorTexture".into(), Value::Object(info));
         }
-        // glTF has one metallicRoughness texture (G = roughness, B = metallic), NeoBlender's two slots read the
-        // same channels: the roughness map is written (they are the same image for glTF / three.js sources).
-        let mr = mp.roughness.as_ref().or(mp.metallic.as_ref());
-        if let (Some(r), Some(mt)) = (&mp.roughness, &mp.metallic) {
-            if r.path != mt.path || r.transform != mt.transform || r.uv_set != mt.uv_set {
-                eprintln!(
-                    "neoblender glb export: material '{}' has separate roughness and metallic images; glTF keeps one (roughness)",
-                    mat.name
-                );
-            }
-        }
-        if let Some(info) = mr.and_then(|t| tex.info(bin, t, extensions_used)) {
+        if let Some(info) = tex.combined(
+            bin,
+            Packing::RoughMetal,
+            mp.roughness.as_ref(),
+            mp.metallic.as_ref(),
+            extensions_used,
+        ) {
             pbr.insert("metallicRoughnessTexture".into(), Value::Object(info));
         }
         if let Some(t) = &mp.normal {
@@ -701,12 +716,6 @@ fn build_material_json(
             if let Some(info) = mp.emissive.as_ref().and_then(|t| tex.info(bin, t, extensions_used)) {
                 m.insert("emissiveTexture".into(), Value::Object(info));
             }
-        }
-        if mp.alpha.is_some() {
-            eprintln!(
-                "neoblender glb export: material '{}' alpha map not written (glTF reads alpha from the base color texture)",
-                mat.name
-            );
         }
     }
 

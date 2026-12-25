@@ -379,6 +379,18 @@ fn percent_decode(s: &str) -> Vec<u8> {
     out
 }
 
+/// Peek at just the header when importing external references. MTL files
+/// may mention the same large texture in multiple material slots.
+pub(crate) fn checked_image_path(path: PathBuf) -> Result<PathBuf, String> {
+    use std::io::Read;
+    let mut header = Vec::with_capacity(16);
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(16).read_to_end(&mut header))
+        .map_err(|e| format!("cannot be read ({e})"))?;
+    image_kind(&header)?;
+    Ok(std::fs::canonicalize(&path).unwrap_or(path))
+}
+
 /// Image container sniffed from its first bytes: the file extension to store it under, or why it is unusable.
 pub(crate) fn image_kind(head: &[u8]) -> Result<&'static str, String> {
     if head.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -1659,15 +1671,7 @@ impl<'a> Doc<'a> {
                     let kind = image_kind(&bytes)?;
                     store_embedded_image(&bytes, kind)
                 } else {
-                    let p = self.resolve_uri(uri)?;
-                    let mut head = [0u8; 16];
-                    let n = {
-                        use std::io::Read;
-                        let mut f = std::fs::File::open(&p).map_err(|e| format!("cannot be read ({e})"))?;
-                        f.read(&mut head).map_err(|e| format!("cannot be read ({e})"))?
-                    };
-                    image_kind(&head[..n])?;
-                    let abs = std::fs::canonicalize(&p).unwrap_or(p);
+                    let abs = checked_image_path(self.resolve_uri(uri)?)?;
                     Ok(abs.to_string_lossy().into_owned())
                 }
             } else {
@@ -2078,9 +2082,42 @@ mod tests {
         assert!(m.source_normals && m.positions.len() == 6);
     }
 
+    fn textured_scene(materials: impl IntoIterator<Item = Material>) -> Vec<u8> {
+        use neoblender_ir::{Scene, SceneObject, Transform};
+        let mut scene = Scene::new();
+        let mut quad = TriMesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        quad.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        quad.extra_uvs = quad.uvs.clone();
+        for (i, m) in materials.into_iter().enumerate() {
+            let id = format!("o{i}");
+            scene.meshes.insert(id.clone(), quad.clone());
+            scene.materials.insert(m.name.clone(), m.clone());
+            scene.objects.insert(
+                id.clone(),
+                SceneObject {
+                    id: id.clone(),
+                    mesh_id: id,
+                    material_id: m.name.clone(),
+                    transform: Transform {
+                        translation: [i as f64 * 2.0, 0.0, 0.0],
+                        ..Transform::IDENTITY
+                    },
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        crate::export_glb_bytes(&scene).unwrap()
+    }
+
     #[test]
     fn textured_materials_round_trip_through_glb_export() {
-        use neoblender_ir::{Scene, SceneObject, Transform};
         let dir = temp_dir("roundtrip");
         let png_path = dir.join("base.png");
         std::fs::write(&png_path, png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255])).unwrap();
@@ -2123,35 +2160,7 @@ mod tests {
             transparent: true,
             ..MaterialMaps::default()
         });
-        let mut scene = Scene::new();
-        let mut quad = TriMesh::new(
-            vec![[0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]],
-            vec![[0, 1, 2], [0, 2, 3]],
-        );
-        quad.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-        for (i, m) in [gl, three].into_iter().enumerate() {
-            let id = format!("o{i}");
-            scene.meshes.insert(id.clone(), quad.clone());
-            scene.materials.insert(m.name.clone(), m.clone());
-            scene.objects.insert(
-                id.clone(),
-                SceneObject {
-                    id: id.clone(),
-                    mesh_id: id,
-                    material_id: m.name.clone(),
-                    transform: Transform {
-                        translation: [i as f64 * 2.0, 0.0, 0.0],
-                        ..Transform::IDENTITY
-                    },
-                    parent: None,
-                    rig_attach: None,
-                    visible: true,
-                    collection: "Scene".into(),
-                    tags: vec![],
-                },
-            );
-        }
-        let bytes = crate::export_glb_bytes(&scene).unwrap();
+        let bytes = textured_scene([gl, three]);
         let a = import_gltf_asset_bytes(&bytes, None).unwrap();
         let by_name = |n: &str| a.materials.iter().find(|m| m.name == n).unwrap().maps.clone().unwrap();
         // Where a map samples the image (after its transform and flip), for comparing conventions.
@@ -2181,6 +2190,160 @@ mod tests {
         // flip_y normal map (+dP/dv green) comes back as glTF style with the v flip in the transform.
         assert_eq!(t.normal_scale, [1.0, -1.0]);
         assert!(t.normal.as_ref().unwrap().transform[4] < 0.0);
+    }
+
+    fn pixels(map: &Option<ImageMap>) -> Vec<u8> {
+        let src = std::fs::read(&map.as_ref().unwrap().path).unwrap();
+        neoblender_image::decode_image(&src).unwrap().rgba
+    }
+
+    #[test]
+    fn obj_separate_maps_reach_the_glb_in_their_own_channels() {
+        let dir = temp_dir("mtl_pack");
+        for (name, texels) in [
+            ("base", [31, 122, 246, 255, 92, 86, 1, 127]),
+            ("alpha", [10, 0, 150, 255, 255, 128, 0, 0]),
+            ("rough", [255, 16, 0, 0, 255, 192, 1, 1]),
+            ("metal", [111, 15, 235, 0, 137, 2, 65, 1]),
+        ] {
+            std::fs::write(dir.join(name), png(2, 1, &texels)).unwrap();
+        }
+        std::fs::write(
+            dir.join("metal.mtl"),
+            "newmtl mapped\nKd 1 1 1\nd 0.6\nmap_Kd base\nmap_d alpha\nmap_Pr rough\nmap_Pm metal\n\
+             newmtl scale\nmap_Pr rough\nmap_Pm metal\nmap_d alpha\nPr 0.3\nPm 0\n",
+        )
+        .unwrap();
+        let obj = dir.join("tile.obj");
+        std::fs::write(
+            &obj,
+            "mtllib metal.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n\
+             usemtl mapped\nf 1/1 2/2 3/3\nusemtl scale\nf 1/1 3/3 4/4\n",
+        )
+        .unwrap();
+        let asset = crate::import_asset(&obj).unwrap();
+        assert!(asset.warnings.is_empty(), "{:?}", asset.warnings);
+        let bytes = textured_scene(asset.materials);
+        let doc = Doc::parse(&bytes, None).unwrap();
+        // Shared MR pair plus base with alpha and white with alpha.
+        assert_eq!(doc.json["images"].as_array().unwrap().len(), 3);
+        let imported = import_gltf_asset_bytes(&bytes, None).unwrap();
+        let find = |name: &str| imported.materials.iter().find(|m| m.name == name).unwrap();
+        let mapped = find("mapped");
+        assert_eq!((mapped.metallic, mapped.roughness, mapped.alpha), (1., 1., 0.6));
+        let maps = mapped.maps.as_ref().unwrap();
+        assert!(maps.transparent && maps.alpha.is_none());
+        assert_eq!(pixels(&maps.base_color), [31, 122, 246, 0, 92, 86, 1, 64]);
+        assert_eq!(pixels(&maps.roughness), [255, 16, 235, 255, 255, 192, 65, 255]);
+        assert_eq!(
+            maps.roughness.as_ref().unwrap().path,
+            maps.metallic.as_ref().unwrap().path
+        );
+        assert!(maps.roughness.as_ref().unwrap().transform[4] < 0.);
+        let scale = find("scale");
+        assert_eq!((scale.roughness, scale.metallic), (0.3, 0.));
+        assert_eq!(
+            pixels(&scale.maps.as_ref().unwrap().base_color),
+            [255, 255, 255, 0, 255, 255, 255, 128]
+        );
+    }
+
+    #[test]
+    fn glb_resamples_linear_data_preserves_uv1_and_isolates_missing_channels() {
+        let dir = temp_dir("packing");
+        let create = |name: &str, w: u32, h: u32, data: &[u8]| {
+            let path = dir.join(name);
+            std::fs::write(&path, png(w, h, data)).unwrap();
+            ImageMap {
+                path: path.to_string_lossy().into_owned(),
+                transform: [2., 0., 0., 0., 0.5, 0., 0.1, 0.2, 1.],
+                wrap_s: 1001,
+                wrap_t: 1002,
+                nearest: false,
+                uv_set: 1,
+                channel: 0,
+                flip_y: false,
+                srgb: false,
+            }
+        };
+        let rough = create("rough", 2, 1, &[0, 0, 1, 255, 0, 255, 2, 255]);
+        let mut metal = create("metal", 1, 2, &[0, 0, 55, 255, 0, 0, 99, 255]);
+        metal.flip_y = true;
+        let mut missing = metal.clone();
+        missing.path.push_str(".missing");
+        let mut mismatch = metal.clone();
+        mismatch.uv_set = 0;
+        let linear = create("gray", 1, 1, &[0, 128, 255, 172]);
+        let mut alpha = linear.clone();
+        alpha.srgb = true;
+        let mut materials = Vec::new();
+        for (name, r, m) in [
+            ("pair", Some(rough.clone()), Some(metal.clone())),
+            (
+                "flipped",
+                Some(rough.clone()),
+                Some(ImageMap {
+                    flip_y: false,
+                    ..metal.clone()
+                }),
+            ),
+            ("incompatible", Some(rough.clone()), Some(mismatch)),
+            ("broken", Some(rough.clone()), Some(missing)),
+            ("rough", Some(rough.clone()), None),
+            ("metal", None, Some(metal.clone())),
+            ("linear", Some(rough.clone()), Some(create("wide", 4, 1, &[120; 16]))),
+        ] {
+            let mut mat = Material::preset("studio_clay");
+            mat.name = name.into();
+            mat.maps = Some(MaterialMaps {
+                base_color: Some(linear.clone()),
+                alpha: Some(alpha.clone()),
+                alpha_test: 0.35,
+                roughness: r,
+                metallic: m,
+                ..MaterialMaps::default()
+            });
+            materials.push(mat);
+        }
+        let bytes = textured_scene(materials);
+        let imported = import_gltf_asset_bytes(&bytes, None).unwrap();
+        let maps = |name: &str| {
+            imported
+                .materials
+                .iter()
+                .find(|m| m.name == name)
+                .unwrap()
+                .maps
+                .as_ref()
+                .unwrap()
+        };
+        let pair = maps("pair");
+        let m = pair.roughness.as_ref().unwrap();
+        assert_eq!(
+            (m.uv_set, m.wrap_s, m.wrap_t, m.nearest, m.transform),
+            (1, 1001, 1002, false, rough.transform)
+        );
+        assert_eq!(pair.alpha_test, 0.35);
+        // Color input was linear. Alpha comes from the linearized green channel.
+        assert_eq!(pixels(&pair.base_color), [0, 188, 255, 37]);
+        assert_eq!(
+            pixels(&pair.roughness),
+            [255, 0, 99, 255, 255, 255, 99, 255, 255, 0, 55, 255, 255, 255, 55, 255]
+        );
+        assert_eq!(pixels(&maps("flipped").roughness)[2], 55);
+        for name in ["incompatible", "broken", "rough"] {
+            assert_eq!(
+                pixels(&maps(name).roughness),
+                [255, 0, 255, 255, 255, 255, 255, 255],
+                "{name}"
+            );
+        }
+        assert_eq!(pixels(&maps("metal").metallic), [255, 255, 55, 255, 255, 255, 99, 255]);
+        let data = pixels(&maps("linear").roughness);
+        assert_eq!(
+            data.chunks_exact(4).map(|p| p[1]).collect::<Vec<_>>(),
+            [0, 64, 191, 255]
+        );
     }
 
     #[test]

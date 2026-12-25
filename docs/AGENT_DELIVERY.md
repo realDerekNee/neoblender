@@ -55,6 +55,15 @@ Checks run at the timeline start or at their declared frame. The guard covers on
 expectations. Lint, later I/O errors and post-export read-back are separate. Check the exit
 status, artifact list and `artifacts[].readback.clean` in native CLI JSON.
 
+### Check packed textures
+
+A GLB shares one image between base color and opacity, and another between roughness
+and metallic. For separate maps, native read-back compares the decoded packed
+pixels to the expected texels once per material pair. It also reports incompatible
+UVs or samplers, missing texture slots, and lost blending or alpha tests. A matching
+file can still look different between texel centers after resampling. See
+[image conventions](PBR_PARITY.md) for the limits.
+
 ## Deliver motion and editable geometry
 
 Native DSL, MCP and WASM bake IK into glTF joint rotations on a copy for export. Static scenes
