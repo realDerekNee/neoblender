@@ -3,9 +3,11 @@
 //! fonts), PNG and JPEG are used as they are. UVs come from the part's shape when the material is applied: a thin
 //! part (a screen) is projected flat across its face, a round part (a label wrapped on a bottle) around z.
 use neoblender_ir::{ImageMap, Material, MaterialMaps, TriMesh};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::path::{Path, PathBuf};
 
 /// Longest side of a rasterised SVG, in pixels.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 const SVG_PIXELS: u32 = 2048;
 
 /// Attach `path` to `mat`: emission when the material emits, else base colour. Returns the image file used.
@@ -32,7 +34,17 @@ pub(super) fn attach_image(mat: &mut Material, path: &str) -> Result<String, Str
     Ok(file)
 }
 
+// Browser and Node builds have no filesystem or system font database.
+// Avoid linking the native SVG rasterizer into the WebAssembly module.
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn image_file(path: &str) -> Result<String, String> {
+    Err(format!(
+        "material(image=\"{path}\") needs a local file. Register decoded pixels with Tracer.addImage in WebAssembly"
+    ))
+}
+
 /// The image as an absolute PNG/JPEG path (an SVG is rasterised once into the temp folder, keyed by its content).
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn image_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
     let bytes = std::fs::read(p).map_err(|e| format!("material(image=\"{path}\"): cannot read the file ({e})"))?;
@@ -53,6 +65,7 @@ fn image_file(path: &str) -> Result<String, String> {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();

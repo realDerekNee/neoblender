@@ -18,7 +18,13 @@ cargo build -p neoblender-wasm --target wasm32-unknown-unknown --profile "$profi
 raw="$root/target/wasm32-unknown-unknown/$profile/neoblender_wasm.wasm"
 
 rm -rf "$here/pkg"
-wasm-bindgen --target web --out-dir "$here/pkg" --out-name neoblender_wasm "$raw"
+# Debug names can add several MB even when wasm-opt is unavailable.
+# Leave them in the unoptimized bundle for profiling on request.
+set --
+if [ "${KEEP_WASM_NAMES:-0}" != "1" ]; then
+  set -- --remove-name-section
+fi
+wasm-bindgen --target web --out-dir "$here/pkg" --out-name neoblender_wasm "$@" "$raw"
 rm -f "$here/pkg/.gitignore" "$here/pkg/package.json"
 
 wasm="$here/pkg/neoblender_wasm_bg.wasm"

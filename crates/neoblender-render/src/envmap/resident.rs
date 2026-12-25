@@ -114,6 +114,9 @@ impl WorldCache {
                 .unwrap_or_else(|| self.publish(key, EnvMap::from_hdr(env, (*image).clone()))));
         }
 
+        if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+            return Err("no registered HDR pixels".into());
+        }
         let mut file = File::open(path).map_err(|e| e.to_string())?;
         let before = version(&file);
         if let Some(hit) = before.as_ref().and_then(|key| self.lookup(key, env, rotation)) {

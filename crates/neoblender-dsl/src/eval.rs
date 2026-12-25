@@ -60,6 +60,9 @@ impl MeshPart {
 /// `env(hdri=...)`: the file must exist and be a Radiance `.hdr` (the renderer's only HDRI format). Returns the
 /// absolute path, so renders from another working directory (daemon, Blender bridge) read the same file.
 fn check_hdri(path: &str) -> Result<String, String> {
+    if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+        return Err("env(hdri=...) needs a local file. Use Tracer.addHdr and setWorld in WebAssembly".into());
+    }
     let p = Path::new(path);
     let head = (|| {
         use std::io::Read;
@@ -484,6 +487,9 @@ impl SceneSession {
 
     /// `load(path)`: an asset with its materials as one mesh value (several parts for multi-material assets).
     fn load_asset(&mut self, path: &str) -> Result<MeshPart, String> {
+        if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+            return Err("load() needs a local file. Use Tracer.addMesh to supply geometry in WebAssembly".into());
+        }
         let p = Path::new(path);
         let mut asset = neoblender_export::import_asset(p)?;
         let label = p.file_name().and_then(|s| s.to_str()).unwrap_or(path).to_string();
