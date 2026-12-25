@@ -279,6 +279,7 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 - Use `inst(_asset, at=[(0,0,0),(1,0,0)])` to keep all imported materials and share one mesh per part. An explicit `mat="gold"` replaces all parts with a single material. Choose an unused prefix or give each root a unique name.
 - Give copies stable names and an explicit pivot with `inst(_bolt, names=["left","right"], at=[(-1,0,0),(1,0,0)], pivot="origin")`. Each name must be unique and unused. The default pivot is `"bottom"`. Use `"center"` for the bounding box center or `"origin"` to retain the prototype coordinate system. Copies can be referenced by name for animation and edits.
 - Use `rig = empty(pos=(0,0,1))` and `arm = box(1,0.2,0.2) | parent(rig)` for a transform-only parent. `pivot()` is an alias. Static measurements include parent transforms and use vertex bounds on rotation.
+- `delete(left)` or `delete([left, right])` frees those names and removes their imported parts, object animation and constraints. Ordinary children keep their local transform and become roots. Reassign `left = ...` to keep links and animation. Expectations and lighting targets still check for missing subjects.
 - `set_material(left, "gold", roughness=0.18)` rebinds one object (arguments as `mat()`), keeping geometry, parent and animation. Repeated identical primitives share mesh storage; `| rot(...)` bakes separate geometry (use named instances to share).
 
 ### Lighting, Environment & Camera

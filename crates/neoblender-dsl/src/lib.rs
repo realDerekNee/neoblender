@@ -441,6 +441,50 @@ rig("arm") {
     }
 
     #[test]
+    fn disappearing_subparts_release_only_their_own_bindings() {
+        let dir = std::env::temp_dir().join(format!("nb_dsl_lifetime_{}", std::process::id()));
+        let p = write_two_material_gltf(&dir).to_string_lossy().replace('\\', "/");
+        let mut s = SceneSession::new();
+        s.eval_script(
+            &format!(
+                r#"
+            _proto = load("{p}")
+            inst(_proto, names=["a","b"], at=[(0,0,0),(3,0,0)])
+            rays(a,shadow=false)
+            turntable(a,0..10)
+            turntable(a_body_glass,0..10)
+            copy_loc(b,a_body_glass)
+            restyle("a_body_glass",roughness=0.1)
+        "#
+            ),
+            true,
+        )
+        .unwrap();
+        s.eval_script("a = _proto", false).unwrap();
+        assert_eq!(s.scene.animations.len(), 2);
+        assert_eq!(s.scene.ray_visibility.len(), 2);
+        assert_eq!(s.scene.meshes.len(), 4);
+        s.snapshot("parts");
+        s.eval_script("a = cube(1)", false).unwrap();
+        assert_eq!(s.scene.animations.len(), 1);
+        assert_eq!(s.scene.animations[0].target_id, "a");
+        assert!(s.scene.constraints.is_empty());
+        assert_eq!(s.scene.meshes.len(), 3);
+        assert_eq!(s.scene.ray_visibility.len(), 1);
+        assert!(s.scene.ray_visibility.contains_key("a"));
+        s.rollback("parts").unwrap();
+        s.eval_script("delete(a)", false).unwrap();
+        assert!(s.scene.animations.is_empty());
+        assert!(s.scene.constraints.is_empty());
+        assert!(s.scene.ray_visibility.is_empty());
+        assert_eq!(s.scene.meshes.len(), 2);
+        assert!(s.scene.objects.contains_key("b_body_glass"));
+        assert!(!s.scene.objects.contains_key("a_body_glass"));
+        s.eval_script("delete(b)", false).unwrap();
+        assert!(s.scene.meshes.is_empty());
+    }
+
+    #[test]
     fn instanced_assemblies_share_meshes_but_detach_per_edit() {
         let dir = std::env::temp_dir().join(format!("nb_dsl_assembly_{}", std::process::id()));
         let p = write_two_material_gltf(&dir).to_string_lossy().replace('\\', "/");

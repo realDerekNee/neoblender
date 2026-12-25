@@ -55,6 +55,10 @@ impl Resources {
         self.primitives.retain(|_, (mid, _)| mid != key);
     }
 
+    pub(super) fn forget_meshes(&mut self, keys: &std::collections::HashSet<String>) {
+        self.primitives.retain(|_, (mid, _)| !keys.contains(mid));
+    }
+
     pub(super) fn material(&self, name: String) -> String {
         self.aliases.get(&name).cloned().unwrap_or(name)
     }
