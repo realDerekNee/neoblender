@@ -33,7 +33,7 @@
 
 ## 它是什么
 
-NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 MCP 服务和 HTTP 服务。它生成水密网格、骨骼和关键帧动画，再用一个按 Blender Cycles 着色规则对齐的路径追踪器渲染，可以跑在 Apple GPU（Metal）、NVIDIA GPU（OptiX + CUDA）或 CPU 上。
+NeoBlender 用一个 Rust 程序提供命令行工具、MCP 服务和 HTTP 服务。它生成水密网格、骨骼和关键帧动画，再用一个按 Blender Cycles 着色规则对齐的路径追踪器渲染，可以跑在 Apple GPU（Metal）、NVIDIA GPU（OptiX + CUDA）或 CPU 上。
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/flow-zh-narrow-dark.svg">
@@ -71,7 +71,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 | | 无界面 Blender | NeoBlender |
 |---|---|---|
 | **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->同画质最高快 3.7×（[见跑分](#跑分)）<!-- /results:why-inline --> |
-| **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | 一个 4.5 MB 的程序；`neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
+| **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | `neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
 | **给 Agent 的输出** | 文本日志 | 每条命令一个 JSON：产物路径和大小、检查结果、错误码和修复提示 |
 | **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,200 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
 | **Agent 要写的代码** | bpy，每题 532–785 token | DSL，每题 177–244 token，一次写对 98.6–100% |
@@ -349,6 +349,7 @@ Agent 经常在全新的沙箱里启动，冷启动和热状态一样重要。�
 - 每条命令都有 `--json`：stdout 只有一个 JSON（`schema: "neoblender-cli-v1"`），产物带真实路径、字节数和渲染统计，出错有错误码和修复提示，后面的步骤失败时前面已经写好的产物照样列出。
 - MCP 服务（`neoblender mcp`，5 个合并工具，约 1,200 个 schema token）、HTTP 服务（`neoblender serve`：`/health`、`/eval`、`/observe`、`/render`）、事务式快照和回滚。
 - [SKILL.md](SKILL.md)（Agent 用的说明，也可以 `neoblender skill`）、[llms.txt](llms.txt)、用于约束解码的 [GBNF 语法](grammar/neoblender.gbnf)，以及 [npm/](npm/README.md) 里的私有 WebAssembly / npm 包。
+- [渐进预览](npm/README.md#progressive-previews) 可以沿用场景中的相机逐步增加采样，调整曝光时直接复用已有画面。[CPU 渲染指南](docs/CPU_RENDERING.md) 介绍了缓存行为和复测方法。
 
 ## 不做的事和已知短板
 

@@ -82,6 +82,16 @@ within the requested rectangle. Liquid pilot passes and the optional
 - Procedural bump mapping evaluates the center and both tangent offsets
   together. At each octave, points in the same noise cell share corner
   hashes. Their gradients and interpolation weights remain independent.
+- Lighting edits can reuse the last world map in a process. Brightness
+  and fractional HDR rotation act on source coordinates. Re-registering
+  a world invalidates the old source while live renders keep their own
+  snapshot. For local files on Unix the cache checks the open file's
+  device, inode, size, modification time and change time when the latter
+  has sub-millisecond precision. Other cases compare the encoded content
+  and bypass retention for encoded buffers above 64 MiB. Preset tables
+  use checked, atomic on-disk storage. Importance sampling builds its
+  probability and alias arrays in their final allocation. Both running
+  masses stay in double precision.
 - The GGX tables are deterministic. A process first checks its versioned
   cache in `NB_CACHE_DIR` (or the platform default), including byte length,
   CRC and finite values. Invalid or unavailable entries are rebuilt.
@@ -92,6 +102,23 @@ within the requested rectangle. Liquid pilot passes and the optional
   lens coordinates across pixels. The pattern is selected once per frame.
   Raw stills without guide consumers omit the guide planes and their
   auxiliary rays. Contact checks and the beauty sample sequence remain active.
+
+## Refining a single camera
+
+`neoblender_render::CpuPreview::new(scene, frame, width, height, max_bounces,
+seed, denoise)` snapshots an evaluated camera and scene. Call `advance(1)`
+followed by `advance(7)` to see the first and eighth sample checkpoints.
+`image(ViewTransform::AgX, exposure)` reuses the resolved HDR image until
+the next advance. Linear color and optional guide sums survive every
+display change. Denoised previews use the built-in A-Trous filter. These
+uniform passes skip adaptive stopping and liquid pilot passes. A standalone
+still with OIDN or adaptive sampling may look different.
+
+The [npm package](../npm/README.md#progressive-previews) exposes the same
+workflow through `Scene.createPreview`. For external meshes, each
+`createTracer()` view keeps separate images and world maps. Its geometry,
+wide traversal tree and contact data survive lighting and texture updates.
+This per-view snapshot is independent of the native still cache.
 
 ## Comparing revisions
 

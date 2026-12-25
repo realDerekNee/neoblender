@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased] - v0.2-dev
 
+### Rendering and previews
+
+- Added a [progressive CPU preview](docs/CPU_RENDERING.md#refining-a-single-camera) and the private npm package's [`Scene.createPreview` and `createTracer`](npm/README.md#progressive-previews). Viewers can reuse geometry across light edits and keep same-named images separate.
+- Reuse verified CPU traversal layouts, wide nodes and glass contacts where inputs match. Refresh changed texture and world sources. Validate cached world and GGX tables before reuse.
+- Preserve scalar glass thickness, attenuation, tint and independent alpha through GLB round trips. Share the thin and absorbing glass paths between Metal stills and animation.
+- Added a CPU-only switch for Metal hosts, deterministic comparison probes and reference tests for materials and transmission.
+
 ### Live view
 
 - `NEOBLENDER_LIVE=share` streams every CLI, MCP and HTTP call to a room on [neoblender.flowith.io](https://neoblender.flowith.io). Anyone with the link watches the scene being built. The link is printed on stderr, handed to MCP agents once with their first answer (asking them to give it to the user), and reported by `serve` in `/health`. CLI calls from one folder share a room for 12 hours. A room keeps its session for 30 days after its last frame, so a link opened after the agent has finished shows the whole build. Path-traced, Cycles and EEVEE stills reach watchers also when they are saved to a file. Big scenes: CLI calls send only meshes the room lacks, large calls are split into several frames, a mesh too large to stream is shown as its outline (and the user is told), rooms keep 384 MB of history (streamed from storage to late joiners), and the viewer redraws shadows only on change, batches settled parts, and steps quality down when frames are slow. `NEOBLENDER_LIVE=http://127.0.0.1:7788` streams to a local relay (`live/relay.ts`) instead. Tool answers are unchanged, and nothing is sent unless the variable is set.
