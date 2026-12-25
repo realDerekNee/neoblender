@@ -5,8 +5,8 @@ use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::SceneSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    PathTraceOptions, StudioOptions, StudioView,
+    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip_sampled, render_pathtrace_with_stats,
+    render_studio, render_studio_sampled, PathTraceOptions, StudioOptions, StudioView,
 };
 
 /// Width / height of MCP's previews and renders when the call gives no size (512 x 512): what lint frames for.
@@ -232,6 +232,7 @@ pub fn tool_schemas() -> Value {
                     "lint": { "type": "boolean", "description": "Topology, contacts, framing and motion (default on)" },
                     "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad shows front/right/top/camera" },
                     "wireframe": { "type": "boolean", "description": "Show preview edges" },
+                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Subpixel samples for Studio stills and filmstrips (default 1)" },
                     "out": { "type": "array", "items": { "type": "string" }, "description": "Output paths (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4). GLB, OBJ, STL and native 3MF exports report read-back differences." }
                 },
                 "required": ["code"]
@@ -273,6 +274,7 @@ pub fn tool_schemas() -> Value {
                     "exposure": { "type": "number", "description": "Exposure in stops for pathtrace or relight" },
                     "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
                     "wireframe": { "type": "boolean", "description": "Show studio edges" },
+                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Subpixel samples for Studio stills and filmstrips (default 1)" },
                     "out": { "type": "string", "description": "Path, else inline PNG" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
@@ -342,6 +344,7 @@ fn dispatch_tool(
                 preview_view(mode)?;
             }
             let wire = crate::requests::flag(args, "wireframe", false)?;
+            let studio_samples = crate::requests::studio_samples(args, preview.is_some())?;
             let crate::requests::Edit {
                 pose,
                 summary,
@@ -452,7 +455,7 @@ fn dispatch_tool(
 
             // `render` was the documented name in older SKILL.md text; accept both.
             if let Some(prev) = preview {
-                let png = render_preview_png_opts(&session.scene, prev, 512, 512, frame, wire)?;
+                let png = render_preview_sampled(&session.scene, prev, 512, 512, frame, wire, studio_samples)?;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                 content.push(json!({ "type": "image", "data": b64, "mimeType": "image/png" }));
             }
@@ -634,7 +637,15 @@ fn dispatch_tool(
 
         "nb_render" | "hb_render" => {
             let t0 = Instant::now();
-            let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("quad");
+            let mode = args
+                .get("mode")
+                .map(|v| v.as_str().ok_or("mode must be a string"))
+                .transpose()?
+                .unwrap_or("quad");
+            let studio_samples = crate::requests::studio_samples(
+                args,
+                args.get("studio_samples").is_none() || preview_view(mode).is_ok(),
+            )?;
             let defaults = if mode == "shots" { (480, 270) } else { (512, 512) };
             let (w, h) = crate::requests::size(args, defaults)?;
             let quality = args.get("quality").and_then(|v| v.as_str());
@@ -838,8 +849,8 @@ fn dispatch_tool(
                     }
                 }
                 other => {
-                    let wire = args.get("wireframe").and_then(|v| v.as_bool()).unwrap_or(false);
-                    let png = render_preview_png_opts(&session.scene, other, w, h, Some(frame), wire)?;
+                    let wire = crate::requests::flag(args, "wireframe", false)?;
+                    let png = render_preview_sampled(&session.scene, other, w, h, Some(frame), wire, studio_samples)?;
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
@@ -950,24 +961,25 @@ fn preview_view(mode: &str) -> Result<Option<StudioView>, String> {
 
 /// Studio preview or filmstrip as PNG bytes. `frame` defaults to the timeline start; an unknown `mode` is an error
 /// naming the valid ones (it used to fall back to quad silently).
-pub fn render_preview_png_opts(
+pub(crate) fn render_preview_sampled(
     scene: &neoblender_ir::Scene,
     mode: &str,
     w: u32,
     h: u32,
     frame: Option<f64>,
     wireframe: bool,
+    samples: neoblender_render::StudioSamples,
 ) -> Result<Vec<u8>, String> {
     let Some(view) = preview_view(mode)? else {
         let frames = sample_timeline_frames(scene, Some(9));
         let cell_w = (w / 3).max(160);
         let cell_h = (h / 3).max(120);
         crate::requests::check_image(cell_w * 3, cell_h * 3)?;
-        let img = render_filmstrip(scene, &frames, 3, 3, cell_w, cell_h, true);
+        let img = render_filmstrip_sampled(scene, &frames, 3, 3, cell_w, cell_h, true, samples);
         return Ok(img.encode_png());
     };
     let ev = evaluate_frame(scene, frame.unwrap_or(scene.timeline.start_frame as f64));
-    let img = render_studio(
+    let img = render_studio_sampled(
         scene,
         &ev,
         &StudioOptions {
@@ -977,6 +989,7 @@ pub fn render_preview_png_opts(
             wireframe,
             ..StudioOptions::default()
         },
+        samples,
     );
     Ok(img.encode_png())
 }
@@ -1016,6 +1029,39 @@ mod tests {
 
     fn call(session: &mut SceneSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
         dispatch_tool(session, &mut None, &mut None, name, &args)
+    }
+
+    #[test]
+    fn studio_samples_are_validated_before_changing_the_scene() {
+        let mut s = SceneSession::new();
+        let change = json!({"code":"item=cube(1)","preview":"cam","studio_samples":2});
+        assert!(call(&mut s, "nb_eval", change).is_err());
+        assert!(s.scene.objects.is_empty());
+        call(&mut s, "nb_eval", json!({"code":"item=cube(1)"})).unwrap();
+        for bad in [
+            json!({"mode":"pathtrace","studio_samples":4}),
+            json!({"mode":"cam","studio_samples":false}),
+            json!({"mode":"cam","wireframe":"maybe"}),
+            json!({"mode":0}),
+        ] {
+            assert!(call(&mut s, "nb_render", bad).is_err());
+        }
+        let args = json!({"mode":"iso","studio_samples":4,"width":69,"height":53,"wireframe":true});
+        let reply = call(&mut s, "nb_render", args).unwrap();
+        let expected = render_preview_sampled(
+            &s.scene,
+            "iso",
+            69,
+            53,
+            None,
+            true,
+            neoblender_render::StudioSamples::Four,
+        )
+        .unwrap();
+        assert_eq!(
+            reply[1]["data"],
+            base64::engine::general_purpose::STANDARD.encode(expected)
+        );
     }
 
     #[test]

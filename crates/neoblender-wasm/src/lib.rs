@@ -14,7 +14,9 @@ pub mod core {
     use neoblender_dsl::SceneSession;
     use neoblender_ir::{EvaluatedFrame, ExpectReport, Scene, SceneDiff, SceneSummary};
     use neoblender_kernel::evaluate_frame;
-    use neoblender_render::{render_blueprint_svg, render_filmstrip, render_studio, StudioOptions, StudioView};
+    use neoblender_render::{
+        render_blueprint_svg, render_filmstrip_sampled, render_studio_sampled, StudioOptions, StudioSamples, StudioView,
+    };
     use serde_json::json;
 
     #[test]
@@ -216,6 +218,17 @@ pub mod core {
 
         /// `neoblender eval --render out.png --view <view> -W <width> -H <height> [--frame f]`.
         pub fn render_studio_png(&self, width: u32, height: u32, view: &str, frame: Option<f64>) -> Vec<u8> {
+            self.studio_sampled(width, height, view, frame, StudioSamples::One)
+        }
+
+        pub(super) fn studio_sampled(
+            &self,
+            width: u32,
+            height: u32,
+            view: &str,
+            frame: Option<f64>,
+            samples: StudioSamples,
+        ) -> Vec<u8> {
             let scene = &self.session.scene;
             let ev = evaluate_frame(scene, self.frame_or_start(frame));
             let opts = StudioOptions {
@@ -224,14 +237,28 @@ pub mod core {
                 view: parse_view(view),
                 ..StudioOptions::default()
             };
-            render_studio(scene, &ev, &opts).encode_png()
+            render_studio_sampled(scene, &ev, &opts, samples).encode_png()
         }
 
         /// `neoblender eval --filmstrip out.png -W <width> -H <height>`: 3x3 cells of (width/3, height/3), min 200x150.
         pub fn render_filmstrip_png(&self, width: u32, height: u32) -> Vec<u8> {
+            self.filmstrip_sampled(width, height, StudioSamples::One)
+        }
+
+        pub(super) fn filmstrip_sampled(&self, width: u32, height: u32, samples: StudioSamples) -> Vec<u8> {
             let scene = &self.session.scene;
             let frames = sample_timeline_frames(scene, Some(9));
-            render_filmstrip(scene, &frames, 3, 3, (width / 3).max(200), (height / 3).max(150), true).encode_png()
+            render_filmstrip_sampled(
+                scene,
+                &frames,
+                3,
+                3,
+                (width / 3).max(200),
+                (height / 3).max(150),
+                true,
+                samples,
+            )
+            .encode_png()
         }
 
         /// `neoblender eval --draw out.svg [--frame f]` (fixed 1200x900 sheet, like the CLI).
@@ -417,14 +444,26 @@ impl Session {
 
     /// Studio preview PNG. `view`: quad | iso | cam | front | right | left | back | top.
     #[wasm_bindgen(js_name = renderStudio)]
-    pub fn render_studio(&self, width: u32, height: u32, view: &str, frame: Option<f64>) -> Vec<u8> {
-        self.core.render_studio_png(width, height, view, frame)
+    pub fn render_studio(
+        &self,
+        width: u32,
+        height: u32,
+        view: &str,
+        frame: Option<f64>,
+        samples: Option<u32>,
+    ) -> Result<Vec<u8>, JsError> {
+        if frame.is_some_and(|f| !f.is_finite()) {
+            return Err(JsError::new("frame must be finite"));
+        }
+        let samples = neoblender_render::StudioSamples::try_from(samples.unwrap_or(1)).map_err(JsError::new)?;
+        Ok(self.core.studio_sampled(width, height, view, frame, samples))
     }
 
     /// 3x3 animation filmstrip PNG (`width`/`height` as passed to the CLI's -W/-H).
     #[wasm_bindgen(js_name = renderFilmstrip)]
-    pub fn render_filmstrip(&self, width: u32, height: u32) -> Vec<u8> {
-        self.core.render_filmstrip_png(width, height)
+    pub fn render_filmstrip(&self, width: u32, height: u32, samples: Option<u32>) -> Result<Vec<u8>, JsError> {
+        let samples = neoblender_render::StudioSamples::try_from(samples.unwrap_or(1)).map_err(JsError::new)?;
+        Ok(self.core.filmstrip_sampled(width, height, samples))
     }
 
     /// Dimensioned 4-view SVG blueprint.

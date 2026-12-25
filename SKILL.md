@@ -110,6 +110,10 @@ neoblender eval out/quick.nb --json --pathtrace out/render.png -W 320 -H 240 -s 
 neoblender eval out/quick.nb --json --mp4 out/animation.mp4 --mp4-pathtrace -W 320 -H 240 -s 4
 ```
 
+For smoother Studio stills and filmstrips add `--studio-samples 4` or set
+`studio_samples` on an MCP preview. Keep 1 (default) for fast edits. Use
+16 for fine detail. Path tracing has a separate `--samples` setting.
+
 For a single pose, use `eval --frame 10 --require-expect` or pass `frame: 10`
 to `nb_eval`. It sets bounds, spatial lint, checks without an explicit frame,
 stills and native OBJ/STL/3MF export for this call. Checks with their own

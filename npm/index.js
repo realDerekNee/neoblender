@@ -110,6 +110,13 @@ function rasterSize(width, height, bytesPerPixel) {
   if (width * height * bytesPerPixel > 0xFFFFFFFF) throw new RangeError('image dimensions exceed WASM32 memory');
 }
 
+// Visibility, HDR, depth, normals, object, emitter mask, output and
+// (for antialiasing only) the linear RGB sum. No film at Nx resolution.
+function studioBytes(samples) {
+  if (![1, 4, 16].includes(samples)) throw new RangeError('Studio samples must be 1, 4 or 16');
+  return samples === 1 ? 53 : 65;
+}
+
 function previewFilter(denoise) {
   if (denoise === true) return 'atrous';
   if (denoise === false) return 'off';
@@ -333,18 +340,18 @@ export class Scene {
   }
 
   /** Studio preview PNG. `view`: quad (default) | iso | cam | front | right | left | back | top. */
-  renderStudio({ width = 800, height = 600, view = 'quad', frame } = {}) {
+  renderStudio({ width = 800, height = 600, view = 'quad', frame, samples = 1 } = {}) {
     frameNumber(frame);
-    rasterSize(width, height, 8);
-    return call(() => this._s.renderStudio(width, height, String(view), frame));
+    rasterSize(width, height, studioBytes(samples));
+    return call(() => this._s.renderStudio(width, height, String(view), frame, samples));
   }
 
   /** 3x3 animation filmstrip PNG (cells of width/3 x height/3, at least 200x150). */
-  renderFilmstrip({ width = 800, height = 600 } = {}) {
+  renderFilmstrip({ width = 800, height = 600, samples = 1 } = {}) {
     uint(width, 'width', 1);
     uint(height, 'height', 1);
-    rasterSize(3 * Math.max(Math.floor(width / 3), 200), 3 * Math.max(Math.floor(height / 3), 150), 8);
-    return call(() => this._s.renderFilmstrip(width, height));
+    rasterSize(Math.max(Math.floor(width / 3), 200), Math.max(Math.floor(height / 3), 150), 9 * 8 + studioBytes(samples));
+    return call(() => this._s.renderFilmstrip(width, height, samples));
   }
 
   /** Dimensioned 4-view technical drawing (SVG text). */
@@ -434,7 +441,7 @@ export class Scene {
 /**
  * One-shot: evaluate a script and return what was asked for.
  * @param {string} src NeoBlender DSL
- * @param {object} [opts] `{lint=true, glb=true, render=false|true|view, filmstrip=false, svg=false,
+ * @param {object} [opts] `{lint=true, glb=true, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
  *   pathtrace=false|{samples, denoise, look, exposure}, width=800, height=600, frame}`
  */
 export async function evaluate(src, opts = {}) {
@@ -449,6 +456,9 @@ export async function evaluate(src, opts = {}) {
         s.addImage(name, image?.width, image?.height, image?.rgba);
       }
     }
+    if (opts.studioSamples !== undefined && !opts.render && !opts.filmstrip) {
+      throw new RangeError('studioSamples requires render or filmstrip');
+    }
     const r = s.eval(src, { requireExpect: opts.requireExpect, frame: opts.frame });
     const width = opts.width ?? 800;
     const height = opts.height ?? 600;
@@ -458,9 +468,9 @@ export async function evaluate(src, opts = {}) {
     if (opts.glb !== false) out.glb = s.glb();
     if (opts.render) {
       const view = opts.render === true ? 'quad' : opts.render;
-      out.render = s.renderStudio({ width, height, view, frame: opts.frame });
+      out.render = s.renderStudio({ width, height, view, frame: opts.frame, samples: opts.studioSamples });
     }
-    if (opts.filmstrip) out.filmstrip = s.renderFilmstrip({ width, height });
+    if (opts.filmstrip) out.filmstrip = s.renderFilmstrip({ width, height, samples: opts.studioSamples });
     if (opts.svg) out.svg = s.blueprintSvg({ frame: opts.frame });
     if (opts.pathtrace) {
       const pt = typeof opts.pathtrace === 'object' ? opts.pathtrace : {};

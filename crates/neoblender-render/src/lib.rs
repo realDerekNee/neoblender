@@ -84,7 +84,10 @@ pub use pathtracer::{
     BLENDER_SPP, FINAL_SPP, PREVIEW_SPP,
 };
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
-pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
+pub use studio::{
+    render_filmstrip, render_filmstrip_sampled, render_studio, render_studio_sampled, StudioOptions, StudioSamples,
+    StudioView,
+};
 pub use svg::render_blueprint_svg;
 pub use tonemap::ViewTransform;
 pub use video::{

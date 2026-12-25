@@ -1,5 +1,5 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, resolve_scene_aabb, FrameBatch, PackedTri};
-use crate::image::{hdr_to_rgba8, ImageBuffer};
+use crate::image::ImageBuffer;
 use neoblender_ir::{Aabb, EvaluatedFrame, LightKind, Mat4, Material, Scene, Vec3};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 mod materials;
 mod occlusion;
 mod raster;
+mod sampling;
+pub use sampling::StudioSamples;
 mod shading;
 #[cfg(test)]
 mod texture_tests;
@@ -976,35 +978,39 @@ fn render_single_view(
     let bindings = resources.bindings(scene, materials);
     let make_contact =
         || contact.get_or_init(|| contact::Contact::new(scene, frame, scene_aabb, tris, materials, bindings));
-    let rasterize = || {
-        let screen_tris = Projected::new(tris, cam, w, h);
+    let tiles_x = wu.div_ceil(TILE);
+    let projection = OnceLock::new();
+    let rasterize = |sample: [f32; 2]| {
+        let (screen_tris, tile_bins) = projection.get_or_init(|| {
+            let screen_tris = Projected::new(tris, cam, w, h);
 
-        // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
-        let tiles_x = (wu + TILE - 1) / TILE;
-        let tiles_y = (hu + TILE - 1) / TILE;
-        let num_tiles = tiles_x * tiles_y;
+            // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
+            let tiles_y = (hu + TILE - 1) / TILE;
+            let num_tiles = tiles_x * tiles_y;
 
-        let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
-        for (ti, st) in screen_tris.ordered() {
-            let tx0 = (st.min_x as usize) / TILE;
-            let tx1 = (st.max_x as usize) / TILE;
-            let ty0 = (st.min_y as usize) / TILE;
-            let ty1 = (st.max_y as usize) / TILE;
-            for ty in ty0..=ty1 {
-                let row_off = ty * tiles_x;
-                for tx in tx0..=tx1 {
-                    tile_bins[row_off + tx].push(ti);
+            let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
+            for (ti, st) in screen_tris.ordered() {
+                let tx0 = (st.min_x as usize) / TILE;
+                let tx1 = (st.max_x as usize) / TILE;
+                let ty0 = (st.min_y as usize) / TILE;
+                let ty1 = (st.max_y as usize) / TILE;
+                for ty in ty0..=ty1 {
+                    let row_off = ty * tiles_x;
+                    for tx in tx0..=tx1 {
+                        tile_bins[row_off + tx].push(ti);
+                    }
                 }
             }
-        }
 
+            (screen_tris, tile_bins)
+        });
         // 3. Each worker owns complete horizontal bands, so rasterize straight
         // into the final G-buffer. Keep the 32x32 edge-function origins and
         // primitive order intact (both affect depth ties along shared edges).
         let mut gbuf = vec![GPixel::default(); total];
         let overlay_shader = bindings
             .alpha
-            .then(|| shading::Shader::new(scene, cam, &screen_tris, tris, materials, bindings, make_contact()));
+            .then(|| shading::Shader::new(scene, cam, screen_tris, tris, materials, bindings, make_contact()));
         let overlays: Vec<_> = gbuf
             .par_chunks_mut(wu * TILE)
             .zip(tile_bins.par_chunks(tiles_x))
@@ -1023,6 +1029,7 @@ fn render_single_view(
                         tw,
                         th,
                         wu,
+                        sample,
                     };
                     for &id in bin {
                         let st = screen_tris.get(id);
@@ -1033,7 +1040,7 @@ fn render_single_view(
                         };
                         if let Some(alpha) = coverage {
                             tile.draw(st, id, |slot, hit, i| {
-                                let opacity = alpha.opacity(st.bary(&screen_tris, hit.b0, hit.b1));
+                                let opacity = alpha.opacity(st.bary(screen_tris, hit.b0, hit.b1));
                                 if opacity >= 1. {
                                     *slot = hit;
                                 } else if opacity > 0. {
@@ -1045,7 +1052,7 @@ fn render_single_view(
                         }
                     }
                     if let Some(shader) = &overlay_shader {
-                        scratch.resolve(band, &mut overlay, shader, [x0, y0], [wu, hu], opts.wireframe);
+                        scratch.resolve(band, &mut overlay, shader, [x0, y0], [wu, hu], opts.wireframe, sample);
                     }
                 }
                 overlay
@@ -1053,11 +1060,63 @@ fn render_single_view(
             .collect();
         (screen_tris, gbuf, overlays)
     };
-    // Build the contact map alongside camera-space visibility. Alpha
-    // layers can need the map early, before the opaque lighting pass.
-    let ((screen_tris, mut gbuf, overlays), shadows) = rayon::join(rasterize, make_contact);
-    let shader = shading::Shader::new(scene, cam, &screen_tris, tris, materials, bindings, shadows);
+    let samples = resources.samples.points();
+    let mut film = sampling::Film::new(w, h, samples.len());
+    // The first pass builds the ground map alongside camera-space
+    // visibility. Reuse projection and tile bins for all later passes.
+    for (pass, &sample) in samples.iter().enumerate() {
+        let ((screen_tris, gbuf, overlays), shadows) = if let Some(shadows) = contact.get() {
+            (rasterize(sample), shadows)
+        } else {
+            rayon::join(|| rasterize(sample), make_contact)
+        };
+        let shader = shading::Shader::new(scene, cam, screen_tris, tris, materials, bindings, shadows);
+        shade_sample(
+            &mut film, pass, sample, &shader, gbuf, overlays, scene_aabb, opts, resources, shadows,
+        );
+    }
+    let mut img = film.image;
+    // 6. Subtle 3D XYZ axis triad gizmo in bottom-left corner
+    if opts.show_axes && w >= 96 && h >= 96 {
+        draw_axis_gizmo(&mut img, cam);
+    }
 
+    // 7. Crisp view label badge in top-left corner
+    if opts.show_labels && !label.is_empty() && w >= 64 && h >= 40 {
+        let scale = if w >= 720 { 2 } else { 1 };
+        img.draw_badge(
+            8,
+            8,
+            label,
+            [236, 241, 248, 255],
+            [16, 20, 28, 208],
+            [74, 86, 108, 220],
+            scale,
+        );
+    }
+
+    img
+}
+
+fn shade_sample(
+    film: &mut sampling::Film,
+    pass: usize,
+    sample: [f32; 2],
+    shader: &shading::Shader<'_>,
+    mut gbuf: Vec<GPixel>,
+    overlays: Vec<blend::Overlay>,
+    scene_aabb: &Aabb,
+    opts: &StudioOptions,
+    resources: &StudioResources,
+    shadows: &contact::Contact,
+) {
+    let cam = shader.cam;
+    let screen_tris = shader.screen;
+    let w = film.image.width;
+    let h = film.image.height;
+    let wu = w as usize;
+    let hu = h as usize;
+    let total = wu * hu;
     // 4. Deferred shading pass -> linear HDR color, linear depth, world normal, object ID, wireframe edge factor
     let ground_z = shadows.z;
     let diag = scene_aabb.diagonal().max(0.5);
@@ -1092,11 +1151,11 @@ fn render_single_view(
         .zip(emissive_mask.par_chunks_mut(wu))
         .enumerate()
         .for_each(|(py, ((((r_col, r_dep), r_nrm), r_obj), r_emi))| {
-            let v_frac = (py as f64 + 0.5) * inv_h;
+            let v_frac = (py as f64 + sample[1] as f64) * inv_h;
             let ndc_y = 1.0 - 2.0 * v_frac;
 
             for px in 0..wu {
-                let u_frac = (px as f64 + 0.5) * inv_w;
+                let u_frac = (px as f64 + sample[0] as f64) * inv_w;
                 let ndc_x = 2.0 * u_frac - 1.0;
 
                 let mut bg = backdrop(u_frac, v_frac);
@@ -1186,25 +1245,20 @@ fn render_single_view(
                 }
             }
         }
-        (gbuf, screen_tris)
+        gbuf
     });
 
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
     let angles = AoAngles::new(w, h);
     let ao = &resources.ao;
     debug_assert!(ao.offsets.is_empty() || ao.offsets.len() == total);
-    let projection = occlusion::Projection::new(cam, w, h);
+    let projection = occlusion::Projection::new(cam, w, h, sample);
     let ssao_range = (diag as f32 * 0.14).max(0.05);
     let ssao_bias = (diag as f32 * 0.004).max(0.002);
     let bias_scale = 0.5 / ssao_bias;
     let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
 
-    let mut img = ImageBuffer {
-        width: w,
-        height: h,
-        rgba: vec![0; total * 4],
-    };
-    img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, out_row)| {
+    film.rows(pass).enumerate().for_each(|(y, mut out_row)| {
         let yi = y as i32;
         let row_off = y * wu;
         let overlay = &overlays[y / TILE].color;
@@ -1292,7 +1346,7 @@ fn render_single_view(
                 col = std::array::from_fn(|i| over[i] + over[3] * col[i]);
             }
             // Wireframe overlay via same-triangle screen-space barycentric derivatives
-            if let Some((gbuf, screen_tris)) = &wire {
+            if let Some(gbuf) = &wire {
                 let my_tri = gbuf[idx].tri_idx;
                 if my_tri != u32::MAX {
                     let face = screen_tris.get(my_tri);
@@ -1331,32 +1385,9 @@ fn render_single_view(
                 }
             }
 
-            let px = hdr_to_rgba8(col, 1.05);
-            let out_i = x * 4;
-            out_row[out_i..out_i + 4].copy_from_slice(&px);
+            out_row.add(x, col);
         }
     });
-
-    // 6. Subtle 3D XYZ axis triad gizmo in bottom-left corner
-    if opts.show_axes && w >= 96 && h >= 96 {
-        draw_axis_gizmo(&mut img, cam);
-    }
-
-    // 7. Crisp view label badge in top-left corner
-    if opts.show_labels && !label.is_empty() && w >= 64 && h >= 40 {
-        let scale = if w >= 720 { 2 } else { 1 };
-        img.draw_badge(
-            8,
-            8,
-            label,
-            [236, 241, 248, 255],
-            [16, 20, 28, 208],
-            [74, 86, 108, 220],
-            scale,
-        );
-    }
-
-    img
 }
 
 fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
@@ -1401,6 +1432,17 @@ fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
 
 /// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
 pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
+    render_studio_sampled(scene, frame, opts, StudioSamples::One)
+}
+
+/// Render a Studio view with optional subpixel antialiasing. Integration is
+/// in linear light before tone mapping, axes, view labels and quad dividers.
+pub fn render_studio_sampled(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &StudioOptions,
+    samples: StudioSamples,
+) -> ImageBuffer {
     let (tris, materials, _) = flatten_scene_tris(scene, frame);
     render_prepared(
         scene,
@@ -1408,7 +1450,7 @@ pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions
         opts,
         &tris,
         &materials,
-        &StudioResources::default(),
+        &StudioResources::with_samples(samples),
         &OnceLock::new(),
     )
 }
@@ -1536,6 +1578,29 @@ pub fn render_filmstrip(
     cell_h: u32,
     show_trails: bool,
 ) -> ImageBuffer {
+    render_filmstrip_sampled(
+        scene,
+        frames,
+        cols,
+        rows,
+        cell_w,
+        cell_h,
+        show_trails,
+        StudioSamples::One,
+    )
+}
+
+/// Render a filmstrip with the same antialiasing as [`render_studio_sampled`].
+pub fn render_filmstrip_sampled(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    cols: u32,
+    rows: u32,
+    cell_w: u32,
+    cell_h: u32,
+    show_trails: bool,
+    samples: StudioSamples,
+) -> ImageBuffer {
     let cols = cols.max(1);
     let rows = rows.max(1);
     let cell_w = cell_w.max(32);
@@ -1644,7 +1709,7 @@ pub fn render_filmstrip(
         && views[1..].iter().all(|&(i, view, cam)| {
             view == views[0].1 && cam == views[0].2 && frames[i].object_aabb == first.object_aabb
         });
-    let mut resources = StudioResources::default();
+    let mut resources = StudioResources::with_samples(samples);
     if !hold && views.len() >= 3 {
         resources.prepare(cell_w, cell_h);
     }

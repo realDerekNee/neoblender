@@ -35,8 +35,9 @@ use neoblender_dsl::SceneSession;
 use neoblender_export::export_by_extension_at;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions, ViewTransform,
+    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip_sampled, render_pathtrace_with_stats,
+    render_studio_sampled, AnimRenderStats, PathTraceOptions, StudioOptions, StudioSamples, StudioView, VideoMode,
+    VideoOptions, ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;
@@ -327,6 +328,7 @@ const VALUE_FLAGS: &[&str] = &[
     "-o",
     "--render",
     "--studio",
+    "--studio-samples",
     "--view",
     "--filmstrip",
     "--pathtrace",
@@ -546,6 +548,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut outs: Vec<String> = Vec::new();
     let mut studio_out: Option<String> = None;
     let mut studio_view = StudioView::Quad;
+    let mut studio_samples = None;
     let mut filmstrip_out: Option<String> = None;
     let mut pathtrace_out: Option<String> = None;
     let mut lightmix_out: Option<String> = None;
@@ -596,6 +599,12 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
             "--render" | "--studio" if i + 1 < args.len() => {
                 studio_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--studio-samples" if i + 1 < args.len() => {
+                let n: u32 = parse_value("--studio-samples", &args[i + 1])?;
+                studio_samples =
+                    Some(StudioSamples::try_from(n).map_err(|e| format!("invalid value for --studio-samples: {e}"))?);
                 i += 2;
             }
             "--view" if i + 1 < args.len() => {
@@ -790,6 +799,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     {
         return Err("invalid value: dimensions, samples, and motion steps must be positive; frame/exposure/shutter must be finite".into());
     }
+    if studio_samples.is_some() && studio_out.is_none() && filmstrip_out.is_none() {
+        return Err("--studio-samples requires --render or --filmstrip".into());
+    }
+    let studio_samples = studio_samples.unwrap_or_default();
     if studio_out.is_some()
         || mp4_out.is_some()
         || pathtrace_out.is_some() && !revert
@@ -1051,7 +1064,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if let Some(ref p) = studio_out {
         let t = Instant::now();
         let ev = current();
-        let img = render_studio(
+        let img = render_studio_sampled(
             &session.scene,
             ev,
             &StudioOptions {
@@ -1060,12 +1073,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 view: studio_view,
                 ..StudioOptions::default()
             },
+            studio_samples,
         );
         img.save_png(Path::new(p))?;
         artifact(
             Path::new(p),
             "studio",
-            serde_json::json!({"width":width,"height":height,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            serde_json::json!({"width":img.width,"height":img.height,"studio_samples":studio_samples as u32,"ms":t.elapsed().as_secs_f64()*1000.0}),
         );
         if !json_out {
             println!(
@@ -1081,7 +1095,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if let Some(ref p) = filmstrip_out {
         let t = Instant::now();
         let frames = mcp::sample_timeline_frames(&session.scene, Some(9));
-        let img = render_filmstrip(
+        let img = render_filmstrip_sampled(
             &session.scene,
             &frames,
             3,
@@ -1089,12 +1103,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             (width / 3).max(200),
             (height / 3).max(150),
             true,
+            studio_samples,
         );
         img.save_png(Path::new(p))?;
         artifact(
             Path::new(p),
             "filmstrip",
-            serde_json::json!({"width":img.width,"height":img.height}),
+            serde_json::json!({"width":img.width,"height":img.height,"studio_samples":studio_samples as u32}),
         );
         if !json_out {
             println!(
@@ -1612,7 +1627,8 @@ USAGE:
     --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable); a written
                            .glb/.obj/.stl/.3mf is read back and compared with the scene (READBACK lines only
                            when they differ; --json: \"readback\" on the artifact)
-    --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
+    --render <out.png>     CPU studio preview (--view quad|iso|cam|front|right|left|back|top)
+    --studio-samples N     Subpixel samples for --render and --filmstrip (1, 4 or 16, default 1)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --lightmix <out.exr>   Save full-frame light layers and effects. --pathtrace can share that capture
       --light-groups <json>  Map light IDs to at most eight analytic group names

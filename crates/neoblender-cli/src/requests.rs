@@ -31,6 +31,16 @@ pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
         .transpose()
 }
 
+pub(crate) fn studio_samples(args: &Value, studio: bool) -> Result<neoblender_render::StudioSamples, String> {
+    let Some(samples) = number(args, "studio_samples")? else {
+        return Ok(neoblender_render::StudioSamples::One);
+    };
+    if !studio {
+        return Err("studio_samples requires a Studio preview or filmstrip".into());
+    }
+    neoblender_render::StudioSamples::try_from(samples).map_err(String::from)
+}
+
 /// Packed RGBA offsets and several per-frame kernels use 32-bit indices.
 pub(crate) fn check_image(width: u32, height: u32) -> Result<(), String> {
     let pixels = u64::from(width) * u64::from(height);

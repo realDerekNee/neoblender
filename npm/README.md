@@ -109,6 +109,15 @@ The name matches the script exactly and has no network or filesystem meaning.
 R, roughness in G and metallic in B. The separate `roughness_map`,
 `metallic_map` and `ao_map` use the same channels. `alpha_map` uses G,
 `alpha_cutoff=0.5` makes a cutout, and `normal_map` takes OpenGL normals.
+For smoother edges and highlights use `s.renderStudio({ view: 'cam', samples: 4 })`
+or `s.renderFilmstrip({ samples: 4 })`. The one-shot equivalent is
+`evaluate(src, { render: 'cam', studioSamples: 4 })`. The CLI accepts
+`--studio-samples 4` with `--render` or `--filmstrip`. Use 1 (default) for
+fast edits, 4 for previews and 16 for fine detail. These control Studio only.
+The renderer averages linear light before tone mapping and draws labels once.
+Higher counts take more CPU time. Both 4 and 16 use one additional RGB sum
+per output pixel (12 bytes).
+
 Both builds display image materials in `renderStudio` and `renderFilmstrip`.
 Studio applies occlusion maps to ambient light and reflections. Masked
 pixels reveal the surface behind them. Blend mode composites up to eight

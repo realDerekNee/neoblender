@@ -8,10 +8,18 @@ use std::sync::OnceLock;
 #[derive(Default)]
 pub(crate) struct StudioResources {
     pub(super) ao: AoPattern,
+    pub(super) samples: super::StudioSamples,
     bindings: OnceLock<Bindings>,
 }
 
 impl StudioResources {
+    pub(super) fn with_samples(samples: super::StudioSamples) -> Self {
+        Self {
+            samples,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn prepare(&mut self, w: u32, h: u32) {
         self.ao.prepare(w, h);
     }

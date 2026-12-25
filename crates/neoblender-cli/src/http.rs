@@ -1,4 +1,4 @@
-use crate::{mcp::render_preview_png_opts, requests};
+use crate::{mcp::render_preview_sampled, requests};
 use neoblender_dsl::SceneSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{render_pathtrace, PathTraceOptions};
@@ -95,6 +95,7 @@ fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response
                 None => "quad",
             };
             let samples = requests::number(args, "samples")?.unwrap_or(neoblender_render::PREVIEW_SPP);
+            let studio_samples = requests::studio_samples(args, mode != "pathtrace")?;
             let png = if mode == "pathtrace" {
                 let denoise = requests::flag(args, "denoise", true)?;
                 let ev = evaluate_frame(
@@ -114,13 +115,14 @@ fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response
                 )
                 .encode_png()
             } else {
-                render_preview_png_opts(
+                render_preview_sampled(
                     &session.scene,
                     mode,
                     w,
                     h,
                     frame,
                     requests::flag(args, "wireframe", false)?,
+                    studio_samples,
                 )?
             };
             Ok(("200 OK", "image/png", png))
@@ -240,6 +242,31 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_sampling_is_shared_by_http_and_mcp() {
+        let mut s = SceneSession::new();
+        post(&mut s, "/eval", &json!({"code":"part=cube(1)"})).unwrap();
+        for n in [0, 2, 8, 32] {
+            assert!(post(&mut s, "/render", &json!({"studio_samples":n})).is_err());
+        }
+        assert!(post(&mut s, "/render", &json!({"mode":"pathtrace","studio_samples":4})).is_err());
+        let args = json!({"width":99,"height":67,"studio_samples":16,"mode":"quad"});
+        let result = post(&mut s, "/render", &args).unwrap();
+        assert_eq!(
+            result.2,
+            render_preview_sampled(
+                &s.scene,
+                "quad",
+                99,
+                67,
+                None,
+                false,
+                neoblender_render::StudioSamples::Sixteen
+            )
+            .unwrap()
+        );
+    }
 
     #[test]
     fn requested_frame_is_shared_by_http_checks_and_stills() {
