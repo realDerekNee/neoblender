@@ -963,7 +963,7 @@ fn resolve_filtered(
     exposure: f32,
 ) -> Result<Vec<u8>, JsError> {
     use neoblender_render::{
-        denoise_atrous, denoise_guided, tonemap::display_rgba8, DenoiseBuffers, PreviewFilter, ViewTransform,
+        denoise_atrous, denoise_guided, tonemap::rgba8_encoder, DenoiseBuffers, PreviewFilter, ViewTransform,
     };
     let count = u64::from(width) * u64::from(height);
     if count == 0 || count.checked_mul(9) != Some(sums.len() as u64) {
@@ -976,10 +976,11 @@ fn resolve_filtered(
     let count = count as usize;
     let inv = 1.0 / samples as f32;
     let avg = |p: &[f32], i: usize| [p[i] * inv, p[i + 1] * inv, p[i + 2] * inv];
+    let encode = rgba8_encoder(view, exposure);
     let mut out = Vec::with_capacity(count * 4);
     if mode == PreviewFilter::Off {
         for p in sums.chunks_exact(9) {
-            out.extend_from_slice(&display_rgba8(avg(p, 0), view, exposure));
+            out.extend_from_slice(&encode(avg(p, 0)));
         }
     } else {
         let mut guides = DenoiseBuffers {
@@ -1002,7 +1003,7 @@ fn resolve_filtered(
             denoise_atrous(&guides, 4)
         };
         for rgb in filtered {
-            out.extend_from_slice(&display_rgba8(rgb, view, exposure));
+            out.extend_from_slice(&encode(rgb));
         }
     }
     Ok(out)
