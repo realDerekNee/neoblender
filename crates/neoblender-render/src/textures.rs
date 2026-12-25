@@ -9,7 +9,7 @@ use std::{
 };
 
 pub(crate) use neoblender_image::{decode_image, Image};
-use neoblender_image::{linear_table, MAX_TEXELS};
+use neoblender_image::{linear_table, ImageExt, MAX_TEXELS};
 
 // A render owns immutable pixels. A different render may reference the same
 // path after an in-place edit, even with unchanged size and timestamp. Retain
@@ -136,10 +136,15 @@ fn load_file(path: &str, cache: Option<&Mutex<FileCache>>) -> Result<Arc<Image>,
 /// maps. Several materials and the camera can use different samplers on it.
 #[derive(Clone, Default)]
 pub(crate) struct TextureLoader {
+    scene_images: neoblender_ir::SceneImages,
     images: HashMap<String, Option<Arc<Image>>>,
 }
 
 impl TextureLoader {
+    pub(crate) fn with_scene(mut self, scene: &neoblender_ir::Scene) -> Self {
+        self.scene_images = scene.images.clone();
+        self
+    }
     pub(crate) fn add_image(&mut self, path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
         let image = rgba_image(path, width, height, rgba)?;
         self.images.insert(path.to_owned(), Some(image));
@@ -147,6 +152,12 @@ impl TextureLoader {
     }
 
     pub(crate) fn load(&mut self, spec: &ImageMap) -> Option<LoadedMap> {
+        if let Some(image) = self.scene_images.get(&spec.path) {
+            return Some(LoadedMap {
+                spec: spec.clone(),
+                image: image.clone(),
+            });
+        }
         let image = self.images.entry(spec.path.clone()).or_insert_with(|| {
             load_image(&spec.path)
                 .map_err(|e| eprintln!("neoblender texture: {e}"))

@@ -250,7 +250,7 @@ pub fn version() -> String {
 /// Optional capabilities compiled into this build, as a JSON array.
 #[wasm_bindgen]
 pub fn features() -> String {
-    let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg"];
+    let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg", "images"];
     if cfg!(feature = "pathtrace") {
         f.push("pathtrace");
     }
@@ -277,6 +277,30 @@ impl Session {
         Session {
             core: core::Core::new(),
         }
+    }
+
+    /// Register unpremultiplied RGBA8 for a material in this session only.
+    #[wasm_bindgen(js_name = addImage)]
+    pub fn add_image(&mut self, name: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), JsError> {
+        self.core
+            .session
+            .scene
+            .images
+            .insert(name, width, height, rgba)
+            .map_err(|e| JsError::new(&e))
+    }
+
+    /// Release idle image bindings. A reset followed by this call leaves named snapshots intact.
+    #[wasm_bindgen(js_name = clearImages)]
+    pub fn clear_images(&mut self) -> Result<(), JsError> {
+        let scene = &mut self.core.session.scene;
+        if scene.image_maps().any(|m| scene.images.get(&m.path).is_some()) {
+            return Err(JsError::new(
+                "images are still referenced, reset with eval('') before clearImages()",
+            ));
+        }
+        scene.images = neoblender_ir::SceneImages::default();
+        Ok(())
     }
 
     /// Evaluate DSL. Returns JSON `{summary, delta, text, delta_text}`; throws with the CLI's error text.

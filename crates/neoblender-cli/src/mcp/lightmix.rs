@@ -74,24 +74,13 @@ fn sources(scene: &Scene) -> Option<Vec<(String, Vec<u8>)>> {
     if let Some(path) = &scene.environment.hdri_path {
         paths.insert(path);
     }
-    if let Some(map) = &scene.environment.camera_background_map {
-        paths.insert(&map.path);
-    }
-    for m in scene.materials.values().filter_map(|m| m.maps.as_ref()) {
-        for map in [
-            &m.base_color,
-            &m.roughness,
-            &m.metallic,
-            &m.emissive,
-            &m.alpha,
-            &m.normal,
-            &m.ao,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            paths.insert(&map.path);
+    for map in scene.image_maps() {
+        // Host memory and file bytes have distinct lifetimes. Never key a
+        // capture with in-memory images by a coincidentally named file.
+        if scene.images.get(&map.path).is_some() {
+            return None;
         }
+        paths.insert(&map.path);
     }
     let mut remaining = 96 << 20;
     paths

@@ -313,7 +313,7 @@ impl<'a> PreparedMetalStill<'a> {
     ) -> Result<Self, String> {
         self.buffers.sheen.clear();
         self.buffers.spec_levels.clear();
-        let mut textures = TextureLoader::default();
+        let mut textures = TextureLoader::default().with_scene(self.scene);
         self.buffers.reset_maps();
         for (i, mi) in self.ctx.mats.iter().enumerate() {
             if let Some(&layer) = layers.get(&mi.m.name) {
@@ -415,7 +415,10 @@ impl<'a> PreparedMetalStill<'a> {
         }
         let index = self.ctx.mats.len();
         self.ctx.mats.push(MatInfo {
-            maps: m.maps.as_ref().map(|s| TextureLoader::default().maps(s)),
+            maps: m
+                .maps
+                .as_ref()
+                .map(|s| TextureLoader::default().with_scene(self.scene).maps(s)),
             m,
             emission: [0.; 3],
             transparency: 0.,
@@ -649,7 +652,7 @@ impl<'a> PreparedMetalStill<'a> {
         mut self,
         slopes: &std::collections::BTreeMap<String, neoblender_ir::ImageMap>,
     ) -> Result<Self, String> {
-        let mut textures = TextureLoader::default();
+        let mut textures = TextureLoader::default().with_scene(self.scene);
         for (i, cosine) in &mut self.buffers.filtered {
             let name = &self.ctx.mats[*i].m.name;
             if let Some(map) = slopes.get(name) {

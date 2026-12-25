@@ -5078,7 +5078,7 @@ fn prepare_still(
     };
     lap("bvh", tp);
     let tp = Instant::now();
-    let mut textures = TextureLoader::default();
+    let mut textures = TextureLoader::default().with_scene(scene);
     let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
     let obj_inv = object_inverses(scene, frame, &obj_ids);
     let obj_tex = object_texspaces(scene, &obj_ids);
@@ -5616,7 +5616,7 @@ impl Progressive {
             .nodes
             .first()
             .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
-        let mut textures = assets.textures.clone();
+        let mut textures = assets.textures.clone().with_scene(scene);
         let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
         let env = assets.world(&scene.environment);
         let lights = build_lights(scene, &bvh.tris, radius, &mats, &env);
@@ -7912,7 +7912,7 @@ impl AnimSequenceRenderer {
         let resident = device != RenderDevice::Cpu && !inc.tris.is_empty() && scene.environment.bloom.is_none();
         #[cfg(target_os = "macos")]
         let (gpu, secondary) = if resident {
-            let mut textures = TextureLoader::default();
+            let mut textures = TextureLoader::default().with_scene(scene);
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()
@@ -8630,7 +8630,7 @@ impl AnimSequenceRenderer {
 /// incremental set, updated per frame by the session).
 #[cfg(feature = "cuda")]
 fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -> Ctx<'a> {
-    let mut textures = TextureLoader::default();
+    let mut textures = TextureLoader::default().with_scene(scene);
     let mats: Vec<MatInfo> = inc
         .materials
         .iter()

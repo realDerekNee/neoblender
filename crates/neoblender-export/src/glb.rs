@@ -474,6 +474,8 @@ struct BaseGeomAccessors {
 /// Images / samplers / textures written for material image maps, deduplicated (file, sampler).
 #[derive(Default)]
 struct TextureWriter {
+    sources: neoblender_ir::SceneImages,
+    error: Option<String>,
     images: Vec<Value>,
     samplers: Vec<Value>,
     textures: Vec<Value>,
@@ -495,9 +497,14 @@ impl TextureWriter {
         let image = match self.image_of.get(&map.path) {
             Some(i) => (*i)?,
             None => {
-                let res = std::fs::read(&map.path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|b| crate::gltf_import::image_kind(&b).map(|k| (b, k)));
+                let res = if let Some(image) = self.sources.get(&map.path) {
+                    use neoblender_image::ImageExt;
+                    image.encode_png().map(|b| (b, "png"))
+                } else {
+                    std::fs::read(&map.path)
+                        .map_err(|e| e.to_string())
+                        .and_then(|b| crate::gltf_import::image_kind(&b).map(|k| (b, k)))
+                };
                 let idx = match res {
                     Ok((bytes, kind)) => {
                         let bv = bin.push_view(&bytes, None);
@@ -512,7 +519,14 @@ impl TextureWriter {
                         Some(self.images.len() - 1)
                     }
                     Err(e) => {
-                        eprintln!("neoblender glb export: texture '{}' not embedded: {e}", map.path);
+                        if self.sources.get(&map.path).is_some()
+                            || cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+                        {
+                            self.error
+                                .get_or_insert_with(|| format!("texture '{}' not embedded: {e}", map.path));
+                        } else {
+                            eprintln!("neoblender glb export: texture '{}' not embedded: {e}", map.path);
+                        }
                         None
                     }
                 };
@@ -958,7 +972,10 @@ fn export_glb_bytes_with_camera_specs(
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();
-    let mut textures = TextureWriter::default();
+    let mut textures = TextureWriter {
+        sources: scene.images.clone(),
+        ..TextureWriter::default()
+    };
 
     // 1. Export materials
     let mut materials_json: Vec<Value> = Vec::new();
@@ -1765,6 +1782,9 @@ fn export_glb_bytes_with_camera_specs(
     }
     if !materials_json.is_empty() {
         gltf.insert("materials".to_string(), Value::Array(materials_json));
+    }
+    if let Some(e) = textures.error {
+        return Err(e);
     }
     if !textures.textures.is_empty() {
         gltf.insert("images".to_string(), Value::Array(textures.images));

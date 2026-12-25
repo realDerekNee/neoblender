@@ -2,9 +2,10 @@
 //! roughness and metallic. Imported OBJ and three.js materials often have
 //! independent maps, or only one of the two scalar channels.
 use super::{BinBuilder, TextureWriter};
-use neoblender_image::{decode_limited, Image};
-use neoblender_ir::{ImageMap, Material};
+use neoblender_image::{decode_limited, Image, ImageExt};
+use neoblender_ir::{ImageMap, Material, SceneImages};
 use serde_json::{json, Map, Value};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::io::Read;
 
@@ -51,14 +52,22 @@ impl TextureWriter {
         extensions: &mut BTreeSet<String>,
     ) -> Option<Map<String, Value>> {
         let map = first.or(second)?;
-        // This GLB writer only has file-backed sources. Keep the same
-        // unavailable-file diagnostic without linking a channel encoder
-        // into browser builds, which cannot read these paths.
-        if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
-            return self.info(bin, map, extensions);
-        }
+        let strict = cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+            || first
+                .into_iter()
+                .chain(second)
+                .any(|m| self.sources.get(&m.path).is_some());
         if let (Some(a), Some(b)) = (first, second) {
             if !compatible(a, b) {
+                if strict {
+                    self.error.get_or_insert_with(|| {
+                        format!(
+                            "incompatible UVs or samplers for {kind:?} maps '{}' and '{}'",
+                            a.path, b.path
+                        )
+                    });
+                    return None;
+                }
                 eprintln!(
                     "neoblender glb export: '{}' and '{}' require different UVs or samplers; keeping '{}' for {kind:?}",
                     a.path, b.path, a.path
@@ -83,9 +92,16 @@ impl TextureWriter {
         let image = if let Some(idx) = self.packed_of.get(&key) {
             (*idx)?
         } else {
-            let packed = pack(kind, first, second, false)
+            let packed = pack(kind, first, second, strict, &self.sources)
                 .and_then(|im| im.encode_png())
-                .map_err(|e| eprintln!("neoblender glb export: {kind:?} for '{}' skipped: {e}", map.path))
+                .map_err(|e| {
+                    if strict {
+                        self.error
+                            .get_or_insert_with(|| format!("cannot pack {kind:?} for '{}': {e}", map.path));
+                    } else {
+                        eprintln!("neoblender glb export: {kind:?} for '{}' skipped: {e}", map.path);
+                    }
+                })
                 .ok();
             let idx = packed.map(|bytes| {
                 let bv = bin.push_view(&bytes, None);
@@ -164,10 +180,20 @@ fn pack(
     first: Option<&ImageMap>,
     second: Option<&ImageMap>,
     require_all: bool,
+    sources: &SceneImages,
 ) -> Result<Image, String> {
+    let source = |m: &ImageMap| {
+        if let Some(pixels) = sources.get(&m.path) {
+            Some(Cow::Borrowed(pixels.as_ref()))
+        } else if cfg!(all(target_arch = "wasm32", target_os = "unknown")) {
+            None
+        } else {
+            load(m).map(Cow::Owned)
+        }
+    };
     let shared = first.zip(second).is_some_and(|(a, b)| a.path == b.path);
-    let a = first.and_then(load);
-    let aux = second.filter(|_| !shared).and_then(load);
+    let a = first.and_then(source);
+    let aux = second.filter(|_| !shared).and_then(source);
     let b = if shared { a.as_ref() } else { aux.as_ref() };
     if require_all && (first.is_some() != a.is_some() || second.is_some() != b.is_some()) {
         return Err("missing source map".into());
@@ -178,21 +204,26 @@ fn pack(
         width = width.max(image.width);
         height = height.max(image.height);
     }
-    if width == 0 || u64::from(width) * u64::from(height) > MAX_PIXELS {
+    let limit = if a.iter().chain(b).any(|im| matches!(im, Cow::Borrowed(_))) {
+        SceneImages::MAX_TEXELS
+    } else {
+        MAX_PIXELS
+    };
+    if width == 0 || u64::from(width) * u64::from(height) > limit {
         return Err(format!("invalid combined size {width}x{height}"));
     }
     let flip = first.zip(second).is_some_and(|(a, b)| a.flip_y != b.flip_y);
     let conventional = first.is_none_or(|m| m.srgb == (kind == Packing::BaseAlpha)) && second.is_none_or(|m| !m.srgb);
     if !shared && conventional && a.iter().chain(b).all(|im| (im.width, im.height) == (width, height)) {
-        let out = a.unwrap_or_else(|| Image {
+        let out = a.map(Cow::into_owned).unwrap_or_else(|| Image {
             width,
             height,
             rgba: vec![255; width as usize * height as usize * 4],
         });
-        return Ok(aligned(kind, out, aux.as_ref(), flip));
+        return Ok(aligned(kind, out, aux.as_deref(), flip));
     }
-    let a = first.zip(a.as_ref());
-    let b = second.zip(b);
+    let a = first.zip(a.as_deref());
+    let b = second.zip(b.map(|im| im.as_ref()));
     let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
     for y in 0..height {
         let y2 = if flip { height - 1 - y } else { y };
@@ -262,7 +293,7 @@ pub fn packed_texture_issues(expected: &Material, actual: &Material) -> Vec<&'st
         if direct(kind, first, second) {
             continue;
         }
-        let matches = pack(kind, first, second, true).is_ok_and(|packed| {
+        let matches = pack(kind, first, second, true, &SceneImages::default()).is_ok_and(|packed| {
             load(written).is_some_and(|file| {
                 (packed.width, packed.height) == (file.width, file.height) && packed.rgba == file.rgba
             })
