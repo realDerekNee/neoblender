@@ -44,7 +44,11 @@ within the requested rectangle. Liquid pilot passes and the optional
   UV sets, object indices and material assignments. Transforms that change
   geometry trigger a rebuild. Up to 32 MiB of retained data covers the
   positions, permutation, binary nodes and, when space permits, the wide
-  traversal tree and dielectric contact tables. The latter take priority
+  traversal tree and dielectric contact tables. The size check uses the
+  actual number of nodes. The binary layout and wide tree share a single
+  array of triangle vertices and edges, stored in traversal order. Cache
+  validation uses the stored permutation to compare fresh input against
+  that array. Contact tables take priority
   when only one of the two fits. Their key also checks each face's geometric
   normal, object index and solid dielectric classification. Color or lighting
   edits can reuse the tables. Switching a solid to a thin sheet refreshes

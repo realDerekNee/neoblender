@@ -3,26 +3,31 @@
 //! provide normals, UVs, material indices and object indices for this render.
 
 use super::{Bvh, BvhNode, PackedTri};
-use crate::bvh4::Bvh4;
+use crate::bvh4::{Bvh4, TriV};
 use crate::contact_pair::{self, ContactPairs};
 use std::sync::{Arc, Mutex};
 
-type Position = [[u32; 3]; 3];
+// With at most four triangles per leaf a layout needs at least N/2 - 1
+// nodes. Only rule out impossible sizes here. Check the actual split
+// count before copying vertices or nodes into the persistent snapshot.
+const MIN_BYTES_PER_TRI: usize = size_of::<TriV>() + size_of::<u32>() + size_of::<BvhNode>() / 2;
+// Include the strong and weak counters of up to five retained Arc allocations.
+const CAP: usize = (32 << 20) - 10 * size_of::<usize>();
+const MAX_TRIANGLES: usize = (CAP + size_of::<BvhNode>() - size_of::<Layout>()) / MIN_BYTES_PER_TRI;
 
-fn position(t: &PackedTri) -> Position {
-    [t.v0, t.e1, t.e2].map(|v| v.map(f32::to_bits))
+fn layout_bytes(positions: usize, order: usize, nodes: usize) -> usize {
+    size_of::<Layout>()
+        + size_of::<Vec<TriV>>()
+        + positions * size_of::<TriV>()
+        + order * size_of::<u32>()
+        + nodes * size_of::<BvhNode>()
 }
-
-// Bound retained data even on a long-lived server. A binary tree with
-// nonempty leaves has fewer than twice as many nodes as primitives.
-const BYTES_PER_TRI: usize = size_of::<Position>() + size_of::<u32>() + 2 * size_of::<BvhNode>();
-// Include the strong and weak counters of up to four retained Arc allocations.
-const CAP: usize = (32 << 20) - 8 * size_of::<usize>();
-const MAX_TRIANGLES: usize = (CAP - size_of::<Layout>()) / BYTES_PER_TRI;
 
 struct Layout {
     core: bool,
-    positions: Vec<Position>,
+    // In final BVH order, so traversal and exact validation can share
+    // the same nine floats per triangle.
+    positions: Arc<Vec<TriV>>,
     order: Vec<u32>,
     nodes: Vec<BvhNode>,
     budget: usize,
@@ -73,27 +78,32 @@ impl CpuBvh {
         let Some(layout) = &self.layout else {
             return Arc::new(Bvh4::from_bvh(&self.tree));
         };
-        if let Some(wide) = layout.derived.lock().ok().and_then(|d| d.wide.clone()) {
+        let (cached, used) = layout
+            .derived
+            .lock()
+            .map(|d| (d.wide.clone(), d.contacts.as_ref().map_or(0, |c| c.bytes)))
+            .unwrap_or_default();
+        if let Some(wide) = cached {
             if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                 eprintln!("nb: reused CPU BVH4 for {} triangles", self.tree.tris.len());
             }
             return wide;
         }
-        let mut wide = Bvh4::with_mode(&self.tree, layout.core);
-        if wide.retained_bytes() > layout.budget {
+        let mut wide = Bvh4::with_vertices(&self.tree, layout.core, layout.positions.clone());
+        if wide.index_bytes() > layout.budget - used {
             wide.trim_nodes();
         }
         let wide = Arc::new(wide);
         if let Ok(mut d) = layout.derived.lock() {
             let used = d.contacts.as_ref().map_or(0, |c| c.bytes);
-            if wide.retained_bytes() <= layout.budget - used {
+            if wide.index_bytes() <= layout.budget - used {
                 d.wide = Some(wide.clone());
             }
         }
         wide
     }
 
-    pub(crate) fn contacts(&self, solid: impl Fn(u32) -> bool) -> Arc<ContactPairs> {
+    pub(crate) fn contacts(&self, solid: impl Fn(u32) -> bool + Sync) -> Arc<ContactPairs> {
         let tris = &self.tree.tris;
         let Some(layout) = &self.layout else {
             return Arc::new(contact_pair::build_cpu(&self.tree, solid));
@@ -103,9 +113,17 @@ impl CpuBvh {
             object: t.obj_idx,
             solid: solid(t.mat_idx),
         };
+        use rayon::prelude::*;
+        let parallel = tris.len() >= 32768 && rayon::current_num_threads() > 1;
         let previous = layout.derived.lock().ok().and_then(|d| d.contacts.clone());
         if let Some(c) = previous {
-            if c.keys.iter().zip(tris).all(|(k, t)| *k == key(t)) {
+            let same = |(k, t): (&ContactKey, &PackedTri)| *k == key(t);
+            let matches = if parallel {
+                c.keys.par_iter().zip(tris).with_min_len(4096).all(same)
+            } else {
+                c.keys.iter().zip(tris).all(same)
+            };
+            if matches {
                 if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                     eprintln!("nb: reused CPU contacts for {} triangles", tris.len());
                 }
@@ -115,7 +133,11 @@ impl CpuBvh {
         let pairs = Arc::new(contact_pair::build_cpu(&self.tree, &solid));
         let bytes = size_of::<ContactSnapshot>() + pairs.retained_bytes();
         if bytes + tris.len() * size_of::<ContactKey>() <= layout.budget {
-            let keys: Vec<_> = tris.iter().map(key).collect();
+            let keys: Vec<_> = if parallel {
+                tris.par_iter().with_min_len(4096).map(|t| key(t)).collect()
+            } else {
+                tris.iter().map(key).collect()
+            };
             let bytes = bytes + keys.capacity() * size_of::<ContactKey>();
             if bytes <= layout.budget {
                 let snapshot = Arc::new(ContactSnapshot {
@@ -126,10 +148,7 @@ impl CpuBvh {
                 if let Ok(mut d) = layout.derived.lock() {
                     // A contact sweep costs more than collapsing the binary
                     // tree. Keep it first when only one fits.
-                    if d.wide
-                        .as_ref()
-                        .is_some_and(|w| w.retained_bytes() > layout.budget - bytes)
-                    {
+                    if d.wide.as_ref().is_some_and(|w| w.index_bytes() > layout.budget - bytes) {
                         d.wide = None;
                     }
                     d.contacts = Some(snapshot);
@@ -147,19 +166,39 @@ impl Layout {
         }
         // The builder reads exactly these nine floats. Compare every bit,
         // including signed zero, before using the cached permutation.
-        let same = |(p, t): (&Position, &PackedTri)| *p == position(t);
-        let gather = |&i: &u32| raw[i as usize];
+        // Fuse the gather and the exact comparison to read each input
+        // triangle once. Only mismatches need an atomic operation.
         let tris = if raw.len() >= 32768 && rayon::current_num_threads() > 1 {
             use rayon::prelude::*;
-            if !self.positions.par_iter().zip(raw).with_min_len(4096).all(same) {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            let changed = AtomicBool::new(false);
+            let tris = self
+                .positions
+                .par_iter()
+                .zip(&self.order)
+                .with_min_len(4096)
+                .map(|(p, &i)| {
+                    let t = &raw[i as usize];
+                    if !p.matches(t) && !changed.load(Ordering::Relaxed) {
+                        changed.store(true, Ordering::Relaxed);
+                    }
+                    *t
+                })
+                .collect();
+            if changed.into_inner() {
                 return None;
             }
-            self.order.par_iter().with_min_len(4096).map(gather).collect()
+            tris
         } else {
-            if !self.positions.iter().zip(raw).all(same) {
-                return None;
+            let mut tris = Vec::with_capacity(raw.len());
+            for (p, &i) in self.positions.iter().zip(&self.order) {
+                let t = &raw[i as usize];
+                if !p.matches(t) {
+                    return None;
+                }
+                tris.push(*t);
             }
-            self.order.iter().map(gather).collect()
+            tris
         };
         Some(Bvh {
             nodes: self.nodes.clone(),
@@ -184,18 +223,19 @@ impl Cache {
             );
         }
         drop(previous);
-        let positions: Vec<_> = raw.iter().map(position).collect();
         let mut order = Vec::with_capacity(raw.len());
         let tree = if core {
             Bvh::build_impl::<true>(raw, Some(&mut order))
         } else {
             Bvh::build_impl::<false>(raw, Some(&mut order))
         };
+        let minimum = layout_bytes(tree.tris.len(), order.capacity(), tree.nodes.len());
+        if minimum > CAP {
+            return (tree.into(), false);
+        }
+        let positions = TriV::collect(&tree.tris);
         let nodes = tree.nodes.clone();
-        let bytes = size_of::<Layout>()
-            + positions.capacity() * size_of::<Position>()
-            + order.capacity() * size_of::<u32>()
-            + nodes.capacity() * size_of::<BvhNode>();
+        let bytes = layout_bytes(positions.capacity(), order.capacity(), nodes.capacity());
         if bytes > CAP {
             return (tree.into(), false);
         }
@@ -406,6 +446,22 @@ mod tests {
     }
 
     #[test]
+    fn shared_vertices_are_charged_once_and_capacity_limits_are_conservative() {
+        let cache = Cache(Mutex::new(None));
+        let built = cache.build(pair(), false).0;
+        let layout = built.layout.as_ref().unwrap();
+        let vertices = &layout.positions;
+        assert_eq!(Arc::strong_count(vertices), 1);
+        let wide = built.wide();
+        assert_eq!(Arc::strong_count(vertices), 2);
+        let bytes = layout_bytes(vertices.capacity(), layout.order.capacity(), layout.nodes.capacity());
+        assert_eq!(bytes + layout.budget, CAP);
+        assert!(bytes + wide.index_bytes() <= CAP);
+        let n = MAX_TRIANGLES + 1;
+        assert!(layout_bytes(n, n, n.div_ceil(4) * 2 - 1) > CAP);
+    }
+
+    #[test]
     fn derived_cache_respects_the_remaining_layout_budget() {
         let cache = Cache(Mutex::new(None));
         let mut built = cache.build(pair(), false).0;
@@ -417,8 +473,13 @@ mod tests {
         assert!(!Arc::ptr_eq(&built.wide(), &built.wide()));
         assert!(!Arc::ptr_eq(&built.contacts(solid), &built.contacts(solid)));
 
-        let wide_size = built.wide().retained_bytes();
-        budget(&mut built, wide_size);
+        // The shared vertices are charged to the layout. Either
+        // derived table alone may now be the larger one.
+        let wide_size = built.wide().index_bytes();
+        let contacts_size = size_of::<ContactSnapshot>()
+            + built.contacts(solid).retained_bytes()
+            + built.tree.tris.len() * size_of::<ContactKey>();
+        budget(&mut built, wide_size.max(contacts_size));
         assert!(Arc::ptr_eq(&built.wide(), &built.wide()));
         assert!(Arc::ptr_eq(&built.contacts(solid), &built.contacts(solid)));
         assert!(!Arc::ptr_eq(&built.wide(), &built.wide()));
