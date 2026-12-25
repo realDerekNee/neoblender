@@ -7093,20 +7093,20 @@ fn finish_hdr(
             }
         }
         out.unwrap_or_else(|| {
-            let bufs = DenoiseBuffers {
+            let bufs = crate::denoiser::Planes {
                 width: w,
                 height: h,
-                color: color.into_owned(),
-                albedo: albedo.into_owned(),
-                normal: normal.into_owned(),
-                depth: Vec::new(),
+                color: &color,
+                albedo: &albedo,
+                normal: &normal,
+                depth: &[],
             };
             if choice == Denoiser::Guided {
                 denoiser = "guided";
-                denoise_guided(&bufs, spp)
+                bufs.guided(spp)
             } else {
                 denoiser = "atrous";
-                denoise_atrous(&bufs, 4)
+                bufs.atrous(4)
             }
         })
     } else {

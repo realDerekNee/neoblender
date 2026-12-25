@@ -20,9 +20,10 @@ to request a color-only image. Explicit guide consumers such as
 sampler uses the actual number of samples accepted at each pixel.
 
 Try `NB_DENOISER=guided` for a low-sample preview. The built-in filter
-uses three A-Trous passes. The first pass tolerates more noisy color at
-low sample counts, then later passes narrow the range. Albedo and normals
-limit mixing across surfaces. This can soften fine detail and isolated
+uses three A-Trous passes. It estimates local noise from diagonal differences
+in the illumination after separating the base color. This keeps more detail
+in smooth gradients and raises the tolerance in noisy indirect lighting.
+Albedo and normals limit mixing across surfaces. This can soften fine detail and isolated
 highlights. Use `NB_DENOISER=atrous` for the original four-pass filter.
 Both choices bypass OIDN. Automatic selection is unchanged. For a paired
 comparison, set `NB_ADAPTIVE=0` and keep the same scene, seed and sample
