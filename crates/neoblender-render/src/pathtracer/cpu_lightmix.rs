@@ -1,0 +1,176 @@
+//! Accumulate LightMix planes alongside the ordinary CPU estimator.
+//! The unit implementation specializes the hooks away in regular stills.
+use super::*;
+use crate::lightmix::GroupPlan;
+
+#[derive(Clone, Copy)]
+pub(super) enum Emitter {
+    World,
+    Mesh,
+    Analytic(u32),
+}
+
+pub(super) trait Record {
+    fn pixel(&mut self, _index: usize) {}
+    fn contribution(&mut self, _source: Emitter, _rgb: [f32; 3]) {}
+    fn depth(&mut self, _distance: f32) {}
+    fn normalize(&mut self, _index: usize, _inv: f32) {}
+}
+
+impl Record for () {}
+
+pub(super) trait Layers {
+    fn bands(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = impl Record + Send + '_>;
+}
+
+impl Layers for () {
+    fn bands(&mut self, _span: usize, count: usize) -> impl IndexedParallelIterator<Item = impl Record + Send + '_> {
+        (0..count).into_par_iter().map(|_| ())
+    }
+}
+
+struct Film {
+    plan: GroupPlan,
+    depth: Vec<f32>,
+    groups: Vec<Vec<[f32; 3]>>,
+}
+
+// Each worker writes into a disjoint range of every final layer. A short
+// last band needs no padding or separate gather, even with adaptive passes.
+struct Band<'a> {
+    indices: &'a [u32],
+    depth: &'a mut [f32],
+    groups: arrayvec::ArrayVec<&'a mut [[f32; 3]], 10>,
+    index: usize,
+}
+
+impl Layers for Film {
+    fn bands(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = impl Record + Send + '_> {
+        let mut bands: Vec<_> = self
+            .depth
+            .chunks_mut(span)
+            .map(|depth| Band {
+                indices: &self.plan.indices,
+                depth,
+                groups: arrayvec::ArrayVec::new(),
+                index: 0,
+            })
+            .collect();
+        debug_assert_eq!(bands.len(), count);
+        for layer in &mut self.groups {
+            for (band, pixels) in bands.iter_mut().zip(layer.chunks_mut(span)) {
+                band.groups.push(pixels);
+            }
+        }
+        bands.into_par_iter()
+    }
+}
+
+impl Record for Band<'_> {
+    #[inline]
+    fn pixel(&mut self, index: usize) {
+        self.index = index;
+    }
+
+    #[inline]
+    fn contribution(&mut self, source: Emitter, rgb: [f32; 3]) {
+        let slot = match source {
+            Emitter::World => 0,
+            Emitter::Mesh => 1,
+            Emitter::Analytic(i) => self.indices[i as usize] as usize,
+        };
+        let out = &mut self.groups[slot][self.index];
+        *out = add(*out, rgb);
+    }
+
+    #[inline]
+    fn depth(&mut self, distance: f32) {
+        self.depth[self.index] += distance;
+    }
+
+    fn normalize(&mut self, index: usize, inv: f32) {
+        self.depth[index] *= inv;
+        for group in &mut self.groups {
+            group[index] = scale(group[index], inv);
+        }
+    }
+}
+
+pub(super) fn capture(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    plan: GroupPlan,
+) -> Result<crate::HdrFrame, String> {
+    let t = Instant::now();
+    let (width, height) = (opts.width.max(1), opts.height.max(1));
+    let count = u64::from(width) * u64::from(height);
+    if count > (isize::MAX as u64 / 36).min(u32::MAX as u64 / 4) {
+        return Err("invalid LightMix dimensions".into());
+    }
+    let (ctx, rays, aperture, focus) = prepare_still(scene, frame, opts, true, true, |_, _| {});
+    if crate::haze::wanted(scene, &rays, width, height) {
+        return Err("LightMix cannot separate camera-space haze or sun-disc post effects".into());
+    }
+    if ctx.lights.analytic.len() != plan.indices.len() {
+        return Err("LightMix analytic light count mismatch".into());
+    }
+    prepare_cpu_tables(&ctx);
+    let win = Window::full(width, height);
+    let cam = CpuCam {
+        w: width,
+        h: height,
+        win,
+        eye: rays.eye,
+        fwd: rays.fwd,
+        right: rays.right,
+        up: rays.up,
+        half_w: rays.half_w,
+        half_h: rays.half_h,
+        aperture,
+        focus,
+    };
+    let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
+    let spp = opts.samples.max(1);
+    let denoise = opts.denoise && width >= 4 && height >= 4 && !denoise_disabled_by_env();
+    let mode = CpuGuideMode::for_render(&ctx, true);
+    let ideal = ideal_guide_samples(&ctx.mats, mode);
+    let mut film = Film {
+        depth: vec![0.; count as usize],
+        groups: (0..plan.names.len()).map(|_| vec![[0.; 3]; count as usize]).collect(),
+        plan,
+    };
+    let (raw, albedo, normal) = if let Some(a) = crate::adaptive::Adaptive::for_still(spp, denoise) {
+        render_cpu_adaptive(&ctx, &cam, spp, seed, mode, &ideal, a, &mut film)
+    } else {
+        render_cpu_impl::<false>(&ctx, &cam, spp, seed, None, mode, &ideal, &mut film)
+    };
+    let trace_ms = t.elapsed().as_secs_f64() * 1000.;
+    let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
+    let (beauty, stats) = finish_hdr(
+        Output::Capture,
+        opts,
+        win,
+        spp,
+        raw.as_slice().into(),
+        albedo.as_slice().into(),
+        normal.as_slice().into(),
+        None,
+        trace_ms,
+        "cpu",
+        transmissive,
+    );
+    Ok(crate::HdrFrame {
+        width,
+        height,
+        beauty,
+        raw,
+        albedo,
+        normal,
+        depth: film.depth,
+        groups: film.plan.names.into_iter().zip(film.groups).collect(),
+        stats,
+        opts: opts.clone(),
+        transmissive,
+    })
+}

@@ -37,9 +37,11 @@ pub(crate) mod coat;
 pub(crate) mod conductor;
 mod source_settings;
 pub(crate) use source_settings::source;
+mod cpu_lightmix;
 mod glass_flux;
 mod layer_mean;
 mod preview;
+use cpu_lightmix::{Emitter, Record};
 pub use preview::{CpuPreview, PreviewFilter};
 
 // Read once per process, just like Metal pipeline specialization. Controls
@@ -1540,6 +1542,7 @@ fn find_cdf(cdf: &[f32], u: f32) -> usize {
 }
 
 struct LightSample {
+    emitter: Emitter,
     dir: [f32; 3],
     dist: f32,
     le: [f32; 3],
@@ -1612,6 +1615,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
     if Some(idx) == ls.env_entry {
         let (d, le, pdf) = env.sample(u[1], u[2])?;
         return Some(LightSample {
+            emitter: Emitter::World,
             dir: d,
             dist: f32::INFINITY,
             le,
@@ -1657,6 +1661,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             mul(ml.le, [r, g, b])
         });
         return Some(LightSample {
+            emitter: Emitter::Mesh,
             dir,
             dist,
             le,
@@ -1690,6 +1695,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             }
             let dir = scale(to, 1.0 / dist);
             Some(LightSample {
+                emitter: Emitter::Analytic(idx as u32),
                 dir,
                 dist,
                 le: l.le,
@@ -1738,6 +1744,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 d2
             };
             Some(LightSample {
+                emitter: Emitter::Analytic(idx as u32),
                 dir,
                 dist,
                 le,
@@ -1759,6 +1766,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 (*d, l.le, 1.0)
             };
             Some(LightSample {
+                emitter: Emitter::Analytic(idx as u32),
                 dir,
                 dist: f32::INFINITY,
                 le,
@@ -3079,12 +3087,13 @@ fn object_inverses(scene: &Scene, frame: &EvaluatedFrame, obj_ids: &[String]) ->
 }
 
 #[inline]
-fn add_clamped(transport: Transport, l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
+fn add_clamped(transport: Transport, l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) -> [f32; 3] {
     if !(c[0].is_finite() && c[1].is_finite() && c[2].is_finite()) {
-        return;
+        return [0.; 3];
     }
     let c = transport.clamp(c, bounce_for_clamp);
     *l = add(*l, c);
+    c
 }
 
 struct PathOut {
@@ -3138,16 +3147,18 @@ fn add_path_contribution<const SPLIT: bool>(
     split: &mut GlassSplitSample,
     c: [f32; 3],
     bounce: i32,
-) {
+) -> [f32; 3] {
     let bounce = if out.sharp_caustics && transport.directional == 0 {
         0
     } else {
         bounce
     };
-    add_clamped(transport, &mut out.l, c, bounce);
+    let rgb = add_clamped(transport, &mut out.l, c, bounce);
     if SPLIT {
-        add_clamped(transport, &mut split.color[branch as usize], c, bounce);
+        let layer = &mut split.color[branch as usize];
+        *layer = add(*layer, rgb);
     }
+    rgb
 }
 
 #[derive(Clone, Copy, Default)]
@@ -4140,14 +4151,28 @@ fn hdr_guide_keeps_throughput_before_half_conversion() {
     assert_eq!(path_guide(tp, [0.; 3], true), [0.; 3]);
 }
 
+#[inline]
 fn trace_path<const SPLIT: bool>(
+    ctx: &Ctx,
+    o: [f32; 3],
+    d: [f32; 3],
+    s: &mut Sampler,
+    split: &mut GlassSplitSample,
+    guides: CpuGuideMode,
+) -> PathOut {
+    trace_recorded::<SPLIT>(ctx, o, d, s, split, guides, &mut ())
+}
+
+fn trace_recorded<const SPLIT: bool>(
     ctx: &Ctx,
     mut o: [f32; 3],
     mut d: [f32; 3],
     s: &mut Sampler,
     split: &mut GlassSplitSample,
     guides: CpuGuideMode,
+    band: &mut impl Record,
 ) -> PathOut {
+    let mut depth = 65000.0f32;
     let hdr = guides == CpuGuideMode::Hdr;
     let mut out = PathOut {
         sharp_caustics: ctx.sharp_caustics,
@@ -4271,7 +4296,7 @@ fn trace_path<const SPLIT: bool>(
                         n_vol as f32,
                         u32::from(terminate_next) as f32,
                     ]);
-                    add_path_contribution::<SPLIT>(
+                    let rgb = add_path_contribution::<SPLIT>(
                         ctx.transport,
                         &mut out,
                         split.branch,
@@ -4279,6 +4304,7 @@ fn trace_path<const SPLIT: bool>(
                         c_lt,
                         bounce as i32 - 1,
                     );
+                    band.contribution(Emitter::Analytic(li as u32), rgb);
                     if aov_open {
                         out.albedo = path_guide(aov_tp, le, hdr);
                         aov_open = false;
@@ -4316,7 +4342,7 @@ fn trace_path<const SPLIT: bool>(
                                     let ph = hg_phase(dot(d, ls.dir), volume::phase(medium, pv, ctx.fog_anisotropy));
                                     // Phase continuations suppress emitter hits already covered here.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
-                                    add_path_contribution::<SPLIT>(
+                                    let rgb = add_path_contribution::<SPLIT>(
                                         ctx.transport,
                                         &mut out,
                                         split.branch,
@@ -4324,6 +4350,7 @@ fn trace_path<const SPLIT: bool>(
                                         c,
                                         bounce as i32,
                                     );
+                                    band.contribution(ls.emitter, rgb);
                                 }
                             }
                         }
@@ -4409,7 +4436,7 @@ fn trace_path<const SPLIT: bool>(
                 };
                 (le, w)
             };
-            add_path_contribution::<SPLIT>(
+            let rgb = add_path_contribution::<SPLIT>(
                 ctx.transport,
                 &mut out,
                 split.branch,
@@ -4417,12 +4444,16 @@ fn trace_path<const SPLIT: bool>(
                 scale(mul(tp, le), w),
                 bounce as i32 - 1,
             );
+            band.contribution(Emitter::World, rgb);
             if aov_open {
                 out.albedo = path_guide(aov_tp, le, hdr);
             }
             break;
         };
 
+        if camera_ray {
+            depth = h.t.min(65000.);
+        }
         let tri = &ctx.cpu_tris()[h.tri as usize];
         let mi = &ctx.mats[tri.mat_idx as usize];
         let contact_flag = ctx.contact_pairs().flags[h.tri as usize];
@@ -4580,7 +4611,7 @@ fn trace_path<const SPLIT: bool>(
         // Source raster ambient is not a specular environment. Preserve its
         // diffuse term on camera-visible surfaces without injecting a GI source.
         if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
-            add_path_contribution::<SPLIT>(
+            let rgb = add_path_contribution::<SPLIT>(
                 ctx.transport,
                 &mut out,
                 split.branch,
@@ -4594,6 +4625,7 @@ fn trace_path<const SPLIT: bool>(
                 ),
                 bounce as i32 - 1,
             );
+            band.contribution(Emitter::World, rgb);
         }
         // Emission (surface hit)
         if !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
@@ -4615,7 +4647,7 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
-            add_path_contribution::<SPLIT>(
+            let rgb = add_path_contribution::<SPLIT>(
                 ctx.transport,
                 &mut out,
                 split.branch,
@@ -4623,6 +4655,7 @@ fn trace_path<const SPLIT: bool>(
                 scale(mul(tp, cl.emission), w),
                 bounce as i32 - 1,
             );
+            band.contribution(Emitter::Mesh, rgb);
         }
 
         // Denoising features: follow near-delta specular chains. `intrinsic` is
@@ -4731,7 +4764,15 @@ fn trace_path<const SPLIT: bool>(
                             } else {
                                 GlassBranch::Other
                             };
-                            add_path_contribution::<SPLIT>(ctx.transport, &mut out, branch, split, c, bounce as i32);
+                            let rgb = add_path_contribution::<SPLIT>(
+                                ctx.transport,
+                                &mut out,
+                                branch,
+                                split,
+                                c,
+                                bounce as i32,
+                            );
+                            band.contribution(ls.emitter, rgb);
                         }
                     }
                 }
@@ -4831,6 +4872,7 @@ fn trace_path<const SPLIT: bool>(
         };
         out.l = add(scale(out.l, 1. - a), scale(fog.color, a));
     }
+    band.depth(depth);
     out
 }
 
@@ -6022,6 +6064,7 @@ fn render_cpu_adaptive(
     mode: CpuGuideMode,
     ideal: &[[f32; 4]],
     a: crate::adaptive::Adaptive,
+    layers: &mut impl cpu_lightmix::Layers,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     #[derive(Clone, Copy, Default)]
     struct Px {
@@ -6043,16 +6086,26 @@ fn render_cpu_adaptive(
         px.par_chunks_mut(span)
             .zip(active.par_chunks(span))
             .zip(planes.chunks(span, count))
+            .zip(layers.bands(span, count))
             .enumerate()
-            .for_each(|(chunk, ((row, act), mut guides))| {
+            .for_each(|(chunk, (((row, act), mut guides), mut band))| {
                 for (x, p) in row.iter_mut().enumerate() {
                     if !act[x] {
                         continue;
                     }
                     let (fx, fy) = cam.frame_xy(chunk * span + x);
+                    band.pixel(x);
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(fx, fy, seed, si);
-                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), mode);
+                        let r = trace_recorded::<false>(
+                            ctx,
+                            o,
+                            d,
+                            &mut s,
+                            &mut GlassSplitSample::default(),
+                            mode,
+                            &mut band,
+                        );
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
                             p.half = add(p.half, r.l);
@@ -6092,13 +6145,15 @@ fn render_cpu_adaptive(
     color
         .par_chunks_mut(span)
         .zip(planes.chunks(span, count))
+        .zip(layers.bands(span, count))
         .enumerate()
-        .for_each(|(chunk, (rc, mut guides))| {
+        .for_each(|(chunk, ((rc, mut guides), mut band))| {
             for x in 0..rc.len() {
                 let index = chunk * span + x;
                 let p = &px[index];
                 let n = p.count.max(1) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
+                band.normalize(x, 1.0 / n);
                 if let Some((ra, rn)) = guides.as_mut() {
                     if !ideal.is_empty() {
                         let (fx, fy) = cam.frame_xy(index);
@@ -6181,12 +6236,12 @@ fn render_cpu(
         focus,
     };
     if let Some(a) = adaptive.filter(|_| split.is_none()) {
-        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, &ideal, a);
+        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, &ideal, a, &mut ());
     }
     if let Some(path) = split {
-        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, &ideal)
+        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, &ideal, &mut ())
     } else {
-        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, &ideal)
+        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, &ideal, &mut ())
     }
 }
 
@@ -6198,6 +6253,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     split_path: Option<std::ffi::OsString>,
     mode: CpuGuideMode,
     ideal: &[[f32; 4]],
+    layers: &mut impl cpu_lightmix::Layers,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let win = cam.win;
     let (w, h) = (win.w, win.h);
@@ -6240,14 +6296,16 @@ fn render_cpu_impl<const SPLIT: bool>(
             .par_chunks_mut(span)
             .zip(planes.chunks(span, count))
             .zip(history.par_chunks_mut(stride))
+            .zip(layers.bands(span, count))
             .enumerate()
-            .for_each(|(chunk, ((rc, mut guides), history_row))| {
+            .for_each(|(chunk, (((rc, mut guides), history_row), mut band))| {
                 let mut split_row = split_rows.as_ref().map(|rows| rows[chunk].lock().unwrap());
                 for px in 0..rc.len() {
                     let index = chunk * span + px;
                     let (fx, fy) = cam.frame_xy(index);
                     let mut sc = rc[px];
                     let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
+                    band.pixel(px);
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
                     for si in start..end {
                         let (mut s, o, d) = cam.ray(fx, fy, seed, si);
@@ -6255,7 +6313,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                         if primary {
                             path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[index] });
                         }
-                        let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode);
+                        let r = trace_recorded::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode, &mut band);
                         if primary && end < spp {
                             history_row[px].record(&path_split.primary, r.l);
                         }
@@ -6275,6 +6333,9 @@ fn render_cpu_impl<const SPLIT: bool>(
                         }
                     }
                     let inv_spp = if end == spp { inv_spp } else { 1. };
+                    if end == spp {
+                        band.normalize(px, inv_spp);
+                    }
                     rc[px] = scale(sc, inv_spp);
                     if let Some((ra, rn)) = guides.as_mut() {
                         ra[px] = scale(sa, inv_spp);
@@ -7304,28 +7365,31 @@ pub(crate) fn relight_hdr(
     ))
 }
 
-#[cfg(not(target_os = "macos"))]
-pub(crate) fn capture_hdr(
-    _: &Scene,
-    _: &EvaluatedFrame,
-    _: &PathTraceOptions,
-    plan: crate::lightmix::GroupPlan,
-) -> Result<crate::HdrFrame, String> {
-    let _ = (plan.names, plan.indices);
-    Err("LightMix currently requires Metal".into())
-}
-
-#[cfg(target_os = "macos")]
 pub(crate) fn capture_hdr(
     scene: &Scene,
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
     plan: crate::lightmix::GroupPlan,
 ) -> Result<crate::HdrFrame, String> {
-    let t = Instant::now();
-    if opts.device.resolve() == RenderDevice::Cpu {
-        return Err("LightMix requires a Metal-compatible scene and device".into());
+    let device = opts.device.resolve();
+    #[cfg(target_os = "macos")]
+    if device != RenderDevice::Cpu && !crate::metal_pt::disabled() {
+        return capture_metal(scene, frame, opts, plan);
     }
+    if device == RenderDevice::Gpu {
+        return Err("GPU LightMix requires a Metal-compatible scene and device".into());
+    }
+    cpu_lightmix::capture(scene, frame, opts, plan)
+}
+
+#[cfg(target_os = "macos")]
+fn capture_metal(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    plan: crate::lightmix::GroupPlan,
+) -> Result<crate::HdrFrame, String> {
+    let t = Instant::now();
     let (ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, false, |_, _| {});
     let (width, height) = (opts.width.max(1), opts.height.max(1));
     if crate::haze::wanted(scene, &cam, width, height) {

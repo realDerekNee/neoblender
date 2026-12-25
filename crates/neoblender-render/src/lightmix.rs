@@ -68,7 +68,7 @@ pub fn render_hdr(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions
     render_hdr_grouped(scene, frame, opts, &BTreeMap::new())
 }
 
-/// Capture a Metal still. A light id omitted from `aliases` is its own group.
+/// Capture a CPU or Metal still. A light id omitted from `aliases` is its own group.
 /// Incompatible inputs return an error so a caller can use the ordinary renderer.
 pub fn render_hdr_grouped(
     scene: &Scene,
@@ -254,6 +254,140 @@ mod tests {
         assert!(p.indices[1..].iter().all(|i| *i == 3));
         aliases.insert("a".into(), "world".into());
         assert!(GroupPlan::new(&s, &aliases).is_err());
+    }
+
+    fn cpu_opts(n: u32) -> PathTraceOptions {
+        PathTraceOptions {
+            width: 61,
+            height: 35,
+            samples: n,
+            device: crate::RenderDevice::Cpu,
+            seed: 0x1234_5678_89ab_cdef,
+            denoise: false,
+            ..Default::default()
+        }
+    }
+
+    fn assert_reconstruction(h: &HdrFrame) {
+        assert_eq!(h.stats.device, "cpu");
+        assert_eq!(h.raw.len(), (h.width * h.height) as usize);
+        assert!(h.depth.iter().all(|d| d.is_finite() && *d >= 0. && *d <= 65000.1));
+        for (i, px) in h.raw.iter().enumerate() {
+            for (k, &v) in px.iter().enumerate() {
+                let sum: f32 = h.groups.values().map(|group| group[i][k]).sum();
+                assert!(
+                    (sum - v).abs() < 2e-5 * (1. + v.abs()),
+                    "pixel {i} channel {k} {sum} vs {v}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cpu_groups_match_full_trace_and_preserve_aliases() {
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let frame = neoblender_kernel::evaluate_frame(&s, 0.);
+        let o = cpu_opts(7);
+        let h = render_hdr(&s, &frame, &o).unwrap();
+        assert_reconstruction(&h);
+        assert_eq!(h.raw, h.beauty);
+        assert!(h.depth.iter().any(|&d| d > 0. && d < 25.));
+        assert!(h.groups.values().all(|v| v.iter().flatten().any(|&x| x > 0.)));
+        assert_eq!(
+            h.display(&h.beauty, &s, o.view, o.exposure).unwrap().rgba,
+            crate::render_pathtrace(&s, &frame, &o).rgba
+        );
+        let aliases = BTreeMap::from([("key".into(), "box".into()), ("fill".into(), "box".into())]);
+        let grouped = render_hdr_grouped(&s, &frame, &o, &aliases).unwrap();
+        assert_eq!(grouped.raw, h.raw);
+        assert_eq!(grouped.normal, h.normal);
+        assert_eq!(grouped.albedo, h.albedo);
+        assert_eq!(grouped.depth, h.depth);
+        for name in ["world", "emissive", "rim"] {
+            assert_eq!(grouped.groups[name], h.groups[name]);
+        }
+        for ((x, a), b) in grouped.groups["box"]
+            .iter()
+            .flatten()
+            .zip(h.groups["key"].iter().flatten())
+            .zip(h.groups["fill"].iter().flatten())
+        {
+            assert!((x - a - b).abs() < 2e-5 * (1. + x.abs()));
+        }
+        let mut gains: BTreeMap<_, _> = h.groups.keys().map(|k| (k.clone(), [0.; 3])).collect();
+        assert!(h.relight(&gains).unwrap().0.iter().flatten().all(|&x| x == 0.));
+        gains.insert("rim".into(), [1., 0., 0.5]);
+        let (rim, stats) = h.relight(&gains).unwrap();
+        assert_eq!(stats.trace_ms, 0.);
+        for (i, c) in rim.iter().enumerate() {
+            let x = h.groups["rim"][i];
+            assert_eq!(*c, [x[0], 0., 0.5 * x[2]]);
+        }
+        assert_eq!(h.relight(&BTreeMap::new()).unwrap().0, h.raw);
+        assert!(h.relight(&BTreeMap::from([("absent".into(), [0.; 3])])).is_err());
+    }
+
+    #[test]
+    fn cpu_groups_account_for_adaptive_samples_volume_light_and_glass() {
+        let mut s = scene(include_str!("../../../examples/02_studio_product_turntable.nb"));
+        s.environment.fog_density = 0.06;
+        s.environment.fog_color = [0.8, 0.9, 1.];
+        s.environment.volume_bounces = 2;
+        let frame = neoblender_kernel::evaluate_frame(&s, 17.);
+        let mut o = cpu_opts(65);
+        o.width = 39;
+        o.height = 15;
+        crate::adaptive::TEST_THRESHOLD.with(|t| t.set(Some(0.15)));
+        let h = render_hdr(&s, &frame, &o).unwrap();
+        let picture = crate::render_pathtrace(&s, &frame, &o);
+        crate::adaptive::TEST_THRESHOLD.with(|t| t.set(None));
+        assert_reconstruction(&h);
+        assert_eq!(h.display(&h.raw, &s, o.view, o.exposure).unwrap().rgba, picture.rgba);
+        assert!(h.groups["emissive"].iter().flatten().any(|&x| x > 0.));
+    }
+
+    #[test]
+    fn cpu_misses_and_camera_background_belong_to_world() {
+        let mut s = scene("env(\"solid\", strength=0.5)");
+        s.environment.camera_background = Some([0.125, 0.25, 0.5]);
+        let frame = neoblender_kernel::evaluate_frame(&s, 0.);
+        let h = render_hdr(&s, &frame, &cpu_opts(4)).unwrap();
+        assert!(h.depth.iter().all(|&v| v == 65000.));
+        assert!(h.groups["world"].iter().all(|&v| v == [0.125, 0.25, 0.5]));
+        assert!(h.groups["emissive"].iter().all(|&v| v == [0.; 3]));
+        assert_reconstruction(&h);
+    }
+
+    #[test]
+    fn cpu_analytic_groups_follow_the_source_not_the_hit_or_light_order() {
+        let mut s = scene(
+            r#"
+            env("solid", strength=0)
+            floor = plane(30,30) | mat("matte_white", color=#ffffff, ior=1.0)
+            light_area("red",pos=(-1,-1,3),target=(0,0,0),size=(1,1),energy=50,color=#ff0000)
+            light_area("off",pos=(0,0,3),target=(0,0,0),size=(1,1),energy=10,color=#ffffff)
+            light_area("blue",pos=(1,1,3),target=(0,0,0),size=(1,1),energy=50,color=#0000ff)
+            cam("c",pos=(0,-3,4),target=(0,0,0),lens=50)
+        "#,
+        );
+        s.lights[1].energy = 0.;
+        for _ in 0..2 {
+            let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+            let h = render_hdr(&s, &ev, &cpu_opts(16)).unwrap();
+            assert_reconstruction(&h);
+            assert!(!h.groups.contains_key("off"));
+            for (name, channel) in [("red", 0), ("blue", 2)] {
+                let v = &h.groups[name];
+                assert!(v.iter().any(|p| p[channel] > 0.01));
+                assert!(v
+                    .iter()
+                    .all(|p| p[(channel + 1) % 3] == 0. && p[(channel + 2) % 3] == 0.));
+            }
+            for name in ["world", "emissive"] {
+                assert!(h.groups[name].iter().flatten().all(|&x| x == 0.));
+            }
+            s.lights.reverse();
+        }
     }
 
     #[test]
