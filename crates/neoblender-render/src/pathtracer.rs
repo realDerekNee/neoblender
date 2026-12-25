@@ -5121,16 +5121,7 @@ fn try_trace(
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let mut device = opts.device.resolve();
-    // The NVIDIA kernels implement captured thickness; Metal does not yet.
-    #[cfg(feature = "cuda")]
-    let gpu_thin = crate::cuda_pt::available();
-    #[cfg(not(feature = "cuda"))]
-    let gpu_thin = false;
-    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu && !gpu_thin {
-        eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
-        device = RenderDevice::Cpu;
-    }
+    let device = opts.device.resolve();
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
     }
@@ -6950,7 +6941,7 @@ pub(crate) fn capture_hdr(
     plan: crate::lightmix::GroupPlan,
 ) -> Result<crate::HdrFrame, String> {
     let t = Instant::now();
-    if opts.device.resolve() == RenderDevice::Cpu || scene.materials.values().any(|m| m.thickness.is_some()) {
+    if opts.device.resolve() == RenderDevice::Cpu {
         return Err("LightMix requires a Metal-compatible scene and device".into());
     }
     let (ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, false, |_, _| {});
@@ -7468,11 +7459,9 @@ impl AnimSequenceRenderer {
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
-        let (gpu, secondary) = if device != RenderDevice::Cpu
-            && !inc.tris.is_empty()
-            && !scene.materials.values().any(|m| m.thickness.is_some())
-            && scene.environment.bloom.is_none()
-        {
+        let resident = device != RenderDevice::Cpu && !inc.tris.is_empty() && scene.environment.bloom.is_none();
+        #[cfg(target_os = "macos")]
+        let (gpu, secondary) = if resident {
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()

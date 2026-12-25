@@ -93,7 +93,7 @@ backend. Capability-check and explicitly fall back until implemented.
   the corresponding UV tangent with source normal scale. Unlit is emitted
   at the visible hit, not used as a mesh NEE light. Per-material image
   emission is visible on hits but spatially importance-sampled mesh NEE is
-  not yet implemented. The native image-map path is CPU-only for now, and
+  not yet implemented. CPU and Metal support native image maps, and
   Blender builds actual image/UV nodes. Packed Metal `TriG`/`MatG` layouts
   remain 48/96 bytes; CPU `PackedTri` gains `extra_uvs`.
 * `Material.thickness`, `attenuation_distance`, `attenuation_color` are
@@ -195,10 +195,11 @@ unchanged. NVIDIA implementation is **not** claimed validated by these Mac tests
 * Camera image background is the projected source background only (not a light
   probe); raster fog is applied using first accepted primary depth along camera
   forward, smoothstep near/far or `1-exp(-density²*z²)`. Image maps still have no
-  mipmapping/anisotropic parity; positive/thin physical thickness is still CPU
-  fallback, and texture-aware auxiliary ideal guides are not implemented (main
-  path texture AOVs are used). Full Metal image sampling must be ported to CUDA
-  as a separate feature specialization, not as a change to DSL shading.
+  mipmapping/anisotropic parity. Captured thickness uses the fused Metal path
+  for ordinary and prepared stills, LightMix and resident rigid animation. Its per-material texture
+  record carries entry transmittance and a sheet flag. Mapped roughness and
+  metalness are resolved before the smooth-sheet decision. Auxiliary ideal
+  guides remain unavailable here, so denoising uses the main path AOVs.
 * Actual Metal/CPU regression using an original generated 4×4 PNG and all map
   roles, cutout, fog, background, 64 spp: 46.85 dB, backend asserted `metal`.
   Resident animation allocation is also exercised. No external assets in tests.

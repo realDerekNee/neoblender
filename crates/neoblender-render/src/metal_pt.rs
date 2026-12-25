@@ -36,16 +36,51 @@ const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_p
 /// command buffer stays far below the GPU watchdog (~100 ms on the slowest showcase scene).
 const PATHS_PER_DISPATCH: usize = 8_000_000;
 
+// Bit 0 selects the masked acceleration structure. The other bits must
+// distinguish all three cases in the geometry cache: both kinds of glass
+// need the transmission pipeline, only solid boundaries form contact pairs.
+const MASKED: u8 = 1;
+const SOLID_GLASS: u8 = 2;
+const THIN_SHEET: u8 = 4;
+
+fn surface_class(masked: bool, transmission: f32, thickness: Option<f32>) -> u8 {
+    let surface = if transmission <= 1e-5 {
+        0
+    } else if thickness == Some(0.) {
+        THIN_SHEET
+    } else {
+        SOLID_GLASS
+    };
+    u8::from(masked) | surface
+}
+
+fn surface_classes(ctx: &Ctx, mats: &[MatG]) -> Vec<u8> {
+    ctx.mats
+        .iter()
+        .zip(mats)
+        .map(|(mi, m)| {
+            surface_class(
+                m.flags & (8192 | 131072) != 0
+                    || mi.m.ray_hidden != 0
+                    || mi.transparency > 0.
+                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
+                m.p1[2],
+                mi.m.thickness,
+            )
+        })
+        .collect()
+}
+
 type ContactBuffers = (Vec<(f32, [f32; 3])>, Vec<u32>);
 
-fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> ContactBuffers {
-    contact_update(tris, mats, false).expect("initial contact buffers")
+fn paired_flags(tris: &[crate::bvh::PackedTri], classes: &[u8]) -> ContactBuffers {
+    contact_update(tris, classes, false).expect("initial contact buffers")
 }
 
 // If neither snapshot has an exact partner, the flags depend only on the
 // material ids. An incremental session never changes the material table.
-fn contact_update(tris: &[crate::bvh::PackedTri], mats: &[MatG], was_isolated: bool) -> Option<ContactBuffers> {
-    let glass = |i: u32| mats[i as usize].p1[2] > 1e-5;
+fn contact_update(tris: &[crate::bvh::PackedTri], classes: &[u8], was_isolated: bool) -> Option<ContactBuffers> {
+    let glass = |i: u32| classes[i as usize] & SOLID_GLASS != 0;
     if crate::contact_pair::isolated_dielectrics(tris, glass) {
         if was_isolated {
             if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
@@ -117,10 +152,10 @@ struct ContactCache {
     scale: f32,
 }
 impl ContactCache {
-    fn new(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Self {
+    fn new(tris: &[crate::bvh::PackedTri], classes: &[u8]) -> Self {
         let mut glass_bounds: Vec<_> = tris
             .iter()
-            .filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5)
+            .filter(|t| classes[t.mat_idx as usize] & SOLID_GLASS != 0)
             .map(|t| t.aabb())
             .collect();
         glass_bounds.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
@@ -175,7 +210,7 @@ impl ContactCache {
         &self,
         tris: &[crate::bvh::PackedTri],
         old: &[TriV],
-        mats: &[MatG],
+        classes: &[u8],
         dirty: &[std::ops::Range<usize>],
     ) -> bool {
         if self.glass_bounds.is_empty() {
@@ -189,7 +224,7 @@ impl ContactCache {
         for r in dirty {
             for i in r.clone() {
                 let t = &tris[i];
-                if mats[t.mat_idx as usize].p1[2] > 1e-5 {
+                if classes[t.mat_idx as usize] & SOLID_GLASS != 0 {
                     return true;
                 }
                 let (a, b) = t.aabb();
@@ -657,7 +692,10 @@ struct TexMatG {
     ids0: [u32; 4],
     ids1: [u32; 4],
     factors: [f32; 4],
+    // RGB transmittance on entry. w = 1 for a sheet, 0 for a solid.
+    slab: [f32; 4],
 }
+const _: () = assert!(std::mem::size_of::<TexMatG>() == 64);
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TexTriG {
@@ -684,6 +722,16 @@ struct TextureBuffers {
 const MATERIAL_TINTED_GLOSS: u32 = 1 << 29;
 const MATERIAL_NOISE_BUMP: u32 = 1 << 30;
 const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
+
+// The fused texture path resolves roughness and metallic at the hit
+// before deciding whether a captured sheet is smooth enough to pass straight.
+fn needs_texture_buffers(ctx: &Ctx) -> bool {
+    ctx.mats
+        .iter()
+        .any(|m| m.maps.is_some() || (m.m.thickness.is_some() && m.m.transmission > 1e-5))
+        || ctx.camera_background_map.is_some()
+        || ctx.raster_fog.is_some()
+}
 
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
@@ -736,6 +784,7 @@ fn texture_buffers(
             ids0: [u32::MAX; 4],
             ids1: [u32::MAX, u32::MAX, u32::MAX, 0],
             factors: [1., 1., 0., 0.],
+            slab: v4(mi.m.nominal_transmittance(), f32::from(mi.m.thickness == Some(0.))),
         };
         if let Some(m) = &mi.maps {
             tm.ids0 = [
@@ -4133,19 +4182,7 @@ fn render_attempt(
 
     // Contact labels and AS membership depend on the triangle stream,
     // alpha, shadow visibility, and dielectric transitions.
-    let classes: Vec<u8> = ctx
-        .mats
-        .iter()
-        .zip(&mats)
-        .map(|(mi, m)| {
-            u8::from(
-                m.flags & (8192 | 131072) != 0
-                    || mi.m.ray_hidden != 0
-                    || mi.transparency > 0.
-                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
-            ) | (u8::from(m.p1[2] > 1e-5) << 1)
-        })
-        .collect();
+    let classes = surface_classes(ctx, &mats);
     let core = attempt.core && !nodes;
     let scene_key = match still.as_deref_mut() {
         Some(state) if core || state.curves.is_some() => *state.geometry.get_or_insert_with(|| {
@@ -4252,7 +4289,7 @@ fn render_attempt(
     }
     let mut as_build_cb = None;
     if !cache_hit {
-        let (flags, partners) = paired_flags(tris, &mats);
+        let (flags, partners) = paired_flags(tris, &classes);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -4278,7 +4315,7 @@ fn render_attempt(
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
-            let k = usize::from(classes[t.mat_idx as usize] & 1);
+            let k = usize::from(classes[t.mat_idx as usize] & MASKED);
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
             let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
             large_geometry =
@@ -4433,7 +4470,7 @@ fn render_attempt(
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
-        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
+        let has_transmission = classes.iter().any(|c| c & (THIN_SHEET | SOLID_GLASS) != 0);
         sc_guard = Some(SceneGpuCache {
             large_geometry,
             key: scene_key,
@@ -4730,9 +4767,7 @@ fn render_attempt(
     // The legacy strand closure has no UV program or image buffers of its own.
     let textured = still.as_ref().is_some_and(|s| !s.nodes.is_empty())
         || still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
-        || ctx.mats.iter().any(|m| m.maps.is_some())
-        || ctx.camera_background_map.is_some()
-        || ctx.raster_fog.is_some();
+        || needs_texture_buffers(ctx);
     let transient;
     let texture_data = if !textured {
         None
@@ -7529,7 +7564,7 @@ pub(crate) struct GpuAnimSession {
     vbufs: Vec<Buffer>,
     b_tris: Buffer,
     b_triv: Buffer,
-    material_count: usize,
+    classes: Vec<u8>,
     material_program: u32,
     b_mats: Buffer,
     b_objinv: Buffer,
@@ -7879,7 +7914,8 @@ impl GpuAnimSession {
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
         let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
-        let (flags, partners) = paired_flags(tris, &mats);
+        let classes = surface_classes(ctx, &mats);
+        let (flags, partners) = paired_flags(tris, &classes);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -7906,8 +7942,7 @@ impl GpuAnimSession {
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         let mut tri_to_slot = Vec::with_capacity(tris.len());
         for (i, t) in tris.iter().enumerate() {
-            let mi = &ctx.mats[t.mat_idx as usize];
-            let k = (mi.transparency > 0.0 || mi.maps.as_ref().is_some_and(|m| m.has_alpha())) as usize;
+            let k = usize::from(classes[t.mat_idx as usize] & MASKED);
             let local_idx = ids[k].len() as u32;
             tri_to_slot.push((k as u8, local_idx));
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
@@ -7917,7 +7952,7 @@ impl GpuAnimSession {
             verts[k].extend_from_slice(&v2);
             ids[k].push(i as u32);
         }
-        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
+        let has_transmission = classes.iter().any(|c| c & (THIN_SHEET | SOLID_GLASS) != 0);
         // Preserve the original non-indexed path unless the mesh scan found
         // coincident faces. Spatial ordering can cost throughput on clean
         // meshes and Metal makes no guarantee about equal-distance hits.
@@ -8002,7 +8037,6 @@ impl GpuAnimSession {
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
-            material_count: mats.len(),
             material_program: material_program(
                 &mats,
                 &lights,
@@ -8074,15 +8108,10 @@ impl GpuAnimSession {
             // The initial partner flags already describe these triangles.
             // Seed the broad phase here so that the first off-camera light
             // update need not repeat a full dielectric contact sweep.
-            contact_cache: mats
-                .iter()
-                .any(|m| m.p1[2] > 1e-5)
-                .then(|| ContactCache::new(tris, &mats)),
+            contact_cache: has_transmission.then(|| ContactCache::new(tris, &classes)),
+            classes,
             no_contact_pairs: flags.iter().all(|f| f.0 < 2.),
-            texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
-                || ctx.camera_background_map.is_some()
-                || ctx.raster_fog.is_some()
-            {
+            texture_data: if needs_texture_buffers(ctx) {
                 Some(texture_buffers(dev, ctx, None, &[])?)
             } else {
                 None
@@ -8159,13 +8188,11 @@ impl GpuAnimSession {
             }
         }
         let flags = if self.has_transmission && !dirty_ranges.is_empty() {
-            let mats = unsafe {
-                std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, self.material_count)
-            };
+            let classes = &self.classes;
             let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
             for ti in dirty_ranges.iter().cloned().flatten() {
                 let tri = &tris[ti];
-                if mats[tri.mat_idx as usize].p1[2] > 1e-5 {
+                if classes[tri.mat_idx as usize] & (THIN_SHEET | SOLID_GLASS) != 0 {
                     let (lo, hi) = tri.aabb();
                     self.moving_glass.include(tri.obj_idx, lo, hi, old[ti]);
                     if self.moving_glass.overflow {
@@ -8178,13 +8205,13 @@ impl GpuAnimSession {
                 || self
                     .contact_cache
                     .as_ref()
-                    .is_none_or(|c| c.invalidated(tris, old, mats, dirty_ranges))
+                    .is_none_or(|c| c.invalidated(tris, old, classes, dirty_ranges))
             {
                 // Rebuilding the stationary-glass spatial grid on every
                 // moving frame sorts thousands of bounds that never get
                 // queried. Lazily recreate it once the glass comes to rest.
-                self.contact_cache = (!moving).then(|| ContactCache::new(tris, mats));
-                let update = contact_update(tris, mats, self.no_contact_pairs);
+                self.contact_cache = (!moving).then(|| ContactCache::new(tris, classes));
+                let update = contact_update(tris, classes, self.no_contact_pairs);
                 if let Some((flags, _)) = &update {
                     self.no_contact_pairs = flags.iter().all(|f| f.0 < 2.);
                 }

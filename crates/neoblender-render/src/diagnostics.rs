@@ -96,7 +96,7 @@ pub fn diagnostics(warm: bool) -> Value {
         },
         // Scene features the GPU tracer hands to the CPU tracer on this machine.
         "cpu_only_features": if gpu["backend"] == "metal" {
-            json!(["material thickness (physical thin-sheet / attenuated transmission)"])
+            json!(["anisotropic GGX", "native procedural node graphs"])
         } else {
             json!([])
         },

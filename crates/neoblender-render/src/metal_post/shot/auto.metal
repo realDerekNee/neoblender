@@ -2,7 +2,7 @@
 // visibility pass samples the actual packed roughness/metallic maps at hits.
 struct ShotMat {float4 base,p1,p2,emis,color2;uint proc;float scale,pa;uint flags;};
 struct ShotImage {uint4 info;float4 u,v;};
-struct ShotMaps {uint4 ids,other;float4 factors;};
+struct ShotMaps {uint4 ids,other;float4 factors,slab;};
 struct ShotUV {float4 a,b,c;};
 struct Attr {
     device const ShotTri *tris;

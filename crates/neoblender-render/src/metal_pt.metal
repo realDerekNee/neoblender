@@ -183,7 +183,7 @@ struct LightG { uint kind, has_spot, group; float falloff_smooth; float4 a, b, c
 struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
 
 struct ImageDescG { uint4 info; float4 row0,row1; };
-struct TexMatG { uint4 ids0, ids1; float4 factors; };
+struct TexMatG { uint4 ids0, ids1; float4 factors, slab; };
 struct TexTriG { float4 a,b,c; };
 struct TexSceneG { uint4 bg; float4 fog,fog_color; };
 struct Ctx {
@@ -1217,7 +1217,7 @@ inline float4 cached_coat(device const MatG *records, float mu) {
 #endif
 
 inline Closure build_closure(bool directional, uint caustics, device const MatG &m, device const float *tab, float3 base, float rough_in, float coat_roughness, float surface_ior, float3 n, float3 ng,
-                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f) {
+                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f, float3 entry_tint=float3(1)) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
 #if NB_CURVES
@@ -1346,6 +1346,7 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     if (FC_HAS_TRANSMISSION && trans > WEIGHT_CUTOFF) {
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
+        if (FC_HAS_TEXTURE && !backfacing) tint_t *= entry_tint;
         float eta = backfacing ? 1.0f / ior : ior;
         float3 em = reciprocal || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t, directional);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
@@ -5352,6 +5353,42 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             n=height_normal(c,h.tri,h.u,h.v,n,ng,st.footprint,c.objinv[uint(m.pscale)],backfacing,reference);
             coat_n=backfacing ? -reference : reference;
         }
+        // A smooth captured sheet has no interior segment. Decide after
+        // texture evaluation so mapped roughness or metal can opt a pixel
+        // back into the full BSDF. See trace_path on the CPU.
+        float3 entry_tint = 1.f;
+        if (FC_HAS_TEXTURE && FC_HAS_TRANSMISSION && !fiber && m.p1.z > WEIGHT_CUTOFF) {
+            float4 slab = c.texmats[tri.mat].slab;
+            entry_tint = slab.xyz;
+            if (slab.w != 0.f && m.p1.z >= .999f && metal <= .001f && rough <= .001f && m.p1.w <= .001f) {
+                float3 sn = ensure_valid_specular_reflection(ng, wi, n);
+                float f = fresnel_dielectric(max(0.f, dot(wi, sn)), max(m.p1.y, 1.001f)).x;
+                if (next1(s) < f) {
+                    float3 wo = safe_normalize(2.f * dot(wi, sn) * sn - wi);
+                    if (dot(wo, ng) <= 0.f) return false;
+                    st.d = wo;
+                    st.camera_ray = false;
+                    st.glossy_ray = true;
+                    st.diffuse_ray = false;
+                    st.rtype = RV_GLOSSY;
+                    st.mis_pdf = 0.f;
+                    st.mis_distance = 0.f;
+                    st.bounce++;
+                    st.n_gloss++;
+                    if (st.bounce > P.max_bounce || (!NB_REF && st.n_gloss > P.transport.glossy)) return false;
+                } else {
+                    // Straight transmission keeps the previous MIS vertex,
+                    // ray visibility and camera state, just like a null hit.
+                    if (!remaining) return false;
+                    st.tp *= base;
+                    st.mis_distance += h.t;
+                    st.n_transp++;
+                }
+                st.o = offset_ray(p, dot(ng, st.d) >= 0.f ? ng : -ng);
+                st.skip_tri = departure_id(P, h.tri);
+                return !NB_REF || st.bounce < P.max_bounce;
+            }
+        }
         // Unresolved slope variance also broadens the specular lobe.
         if (m.flags & 64u) rough=min(1.f,pow(pow(rough,4.f)+1.f-m.pscale*m.pscale,.25f));
 
@@ -5387,7 +5424,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (pair_mix>0.f && c.objinv[uint(m.pa)].w>0.f)
             pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
-        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
+        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection,false,float4(0),.5f,entry_tint);
         if (reflection>0.f) {
             float alpha=m.color2.y*m.color2.y;
             float3 tint=angle.xyz*reflection;

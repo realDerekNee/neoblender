@@ -1157,11 +1157,11 @@ mod tests {
         assert!(psnr > 38., "source lighting diverges: {psnr:.2} dB");
     }
 
-    /// Captured physical thickness on the NVIDIA kernels against the CPU: a smooth zero-thickness sheet (Fresnel
-    /// reflection or straight-through) and a positive thickness with Beer-Lambert tint on entry.
-    #[cfg(feature = "cuda")]
+    /// A smooth sheet (Fresnel reflection or straight-through) and a thick
+    /// surface with Beer-Lambert tint on entry must both stay on the GPU.
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     #[test]
-    fn cuda_matches_cpu_thickness() {
+    fn gpu_matches_cpu_thickness() {
         if crate::gpu_device_name().is_none() {
             return;
         }
@@ -1195,7 +1195,8 @@ mod tests {
         let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
         opts.device = crate::RenderDevice::Gpu;
         let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
-        assert_eq!((sc.device, sg.device), ("cpu", "optix"));
+        assert_eq!(sc.device, "cpu");
+        assert!(matches!(sg.device, "metal" | "optix"), "GPU device {}", sg.device);
         let mse = cpu
             .rgba
             .iter()
@@ -1204,8 +1205,86 @@ mod tests {
             .sum::<f64>()
             / cpu.rgba.len() as f64;
         let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
-        eprintln!("thickness optix/CPU PSNR {psnr:.2} dB");
+        eprintln!("thickness {}/CPU PSNR {psnr:.2} dB", sg.device);
         assert!(psnr > 40., "thickness diverges: {psnr:.2} dB");
+    }
+
+    // A closed cube gives two oppositely oriented interfaces. A sheet
+    // keeps the camera background through both. A solid with unit IOR
+    // must attenuate the lighting environment exactly once, on entry.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_sheet_background_and_solid_entry() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        scene.objects.retain(|id, _| id == "glass_sphere");
+        let glass = scene.objects.get_mut("glass_sphere").unwrap();
+        glass.transform = Transform::IDENTITY;
+        glass.mesh_id = "cube".into();
+        scene.cameras[0].position = [0., -3., 0.];
+        scene.cameras[0].target = [0.; 3];
+        scene.lights.clear();
+        scene.environment.camera_background = Some([0.8, 0.4, 0.3]);
+        scene.environment.strength = 0.;
+        let g = scene.materials.get_mut("glass_mat").unwrap();
+        g.alpha = 1.;
+        g.ior = 1.;
+        g.transmission = 1.;
+        g.roughness = 0.;
+        g.base_color = [0.5, 0.8, 1.];
+        g.thickness = Some(0.);
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 64,
+            height: 48,
+            samples: 8,
+            denoise: false,
+            device: crate::RenderDevice::Gpu,
+            ..Default::default()
+        };
+        let center = |scene: &Scene| {
+            let hdr = crate::render_hdr(scene, &frame, &opts).unwrap();
+            assert_eq!(hdr.stats.device, "metal");
+            let i = 24 * 64 + 32;
+            assert_eq!(hdr.raw[i], hdr.groups["world"][i]);
+            hdr.raw[i]
+        };
+        let sheet = center(&scene);
+        for (v, expected) in sheet.into_iter().zip([0.2, 0.256, 0.3]) {
+            assert!((v - expected).abs() < 0.001, "sheet: {sheet:?}");
+        }
+        scene.environment.strength = 1.;
+        scene.environment.camera_background = None;
+        scene.materials.get_mut("glass_mat").unwrap().thickness = Some(0.5);
+        let clear = center(&scene);
+        let tint = [0.25, 0.5, 0.9];
+        let g = scene.materials.get_mut("glass_mat").unwrap();
+        g.attenuation_distance = Some(0.5);
+        g.attenuation_color = Some(tint);
+        let colored = center(&scene);
+        for k in 0..3 {
+            assert!(clear[k] > 0.01);
+            assert!(
+                (colored[k] / clear[k] - tint[k]).abs() < 0.001,
+                "{colored:?} / {clear:?}"
+            );
+        }
+        let mut prepared = crate::pathtracer::PreparedMetalStill::new(&scene, &frame, &opts, [0.; 2], 0., &[]).unwrap();
+        let (prepared_image, stats) = prepared.render(opts.samples, opts.seed, false).unwrap();
+        assert_eq!(stats.device, "metal");
+        let reference = render_pathtrace(&scene, &frame, &opts);
+        assert!(prepared_image.rgba == reference.rgba, "prepared glass changed");
+        let mut anim = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frame, 64, 48, 8, false, false);
+        assert!(anim.stats.gpu_pipeline_slots > 0);
+        let still = anim.render_frame(&scene, &frame, None, &[], 0);
+        let offsets = BTreeMap::from([("glass_sphere".to_owned(), Vec3::new(0.25, 0., 0.))]);
+        let shifted = evaluate_static(&scene, 1., &offsets);
+        let moved = anim.render_frame(&scene, &shifted, None, &[], 1);
+        assert!(still.rgba != moved.rgba, "glass stayed still on a geometry refit");
+        assert_eq!(anim.stats.cpu_frames + anim.stats.single_frame_gpu_frames, 0);
+        assert!(anim.stats.total_moved_tris > 0);
     }
 
     /// Adaptive sampling (crate::adaptive) on the NVIDIA wavefront against the CPU: same criterion, so nearly the
