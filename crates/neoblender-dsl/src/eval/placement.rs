@@ -44,7 +44,7 @@ impl SceneSession {
 
     /// Publish the edited mesh and move its dependants before the next statement reads any of
     /// them, including camera, lighting and animation calls in this same evaluation.
-    pub(super) fn register_placed(&mut self, name: &str, part: &MeshPart) -> Result<(), String> {
+    pub(super) fn register_placed(&mut self, name: &str, part: MeshPart) -> Result<(), String> {
         if part.parent.is_some() || part.rig_attach.is_some() {
             self.unlink_supports(name);
             self.register_mesh_object(name, part);

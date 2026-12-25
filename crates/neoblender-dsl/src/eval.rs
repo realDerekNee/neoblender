@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+mod generation;
 mod images;
 mod placement;
 mod resources;
@@ -124,7 +125,8 @@ pub enum Value {
 impl Value {
     fn as_f64(&self, ctx: &str) -> Result<f64, String> {
         match self {
-            Value::Number(n) => Ok(*n),
+            Value::Number(n) if n.is_finite() => Ok(*n),
+            Value::Number(_) => Err(format!("{ctx}: expected a finite number")),
             _ => Err(format!("{}: expected number, got {:?}", ctx, self.kind_name())),
         }
     }
@@ -1484,7 +1486,7 @@ impl SceneSession {
                     Value::Mesh(mut part) => {
                         let hidden_helper = name.starts_with('_');
                         if !hidden_helper {
-                            self.register_placed(name, &part)?;
+                            self.register_placed(name, part)?;
                             self.vars.insert(name.clone(), Value::ObjectRef(name.clone()));
                         } else {
                             // A helper is a by-value mesh, not a node in the scene's placement graph.
@@ -1517,7 +1519,7 @@ impl SceneSession {
                                 id = format!("{base}_{k}");
                                 k += 1;
                             }
-                            self.register_placed(&id, &part)?;
+                            self.register_placed(&id, part)?;
                             self.vars.insert(id.clone(), Value::ObjectRef(id));
                         }
                         Expr::Ident(var) => {
@@ -1678,9 +1680,9 @@ impl SceneSession {
         }
     }
 
-    fn register_mesh_object(&mut self, name: &str, part: &MeshPart) {
+    fn register_mesh_object(&mut self, name: &str, mut part: MeshPart) {
         self.clear_object_parts(name);
-        let mut mesh = part.mesh.clone();
+        let mut mesh = std::mem::take(&mut part.mesh);
         let translation = if part.keep_origin || part.rig_attach.is_some() {
             [0.0, 0.0, 0.0]
         } else {
@@ -1705,18 +1707,17 @@ impl SceneSession {
         }
 
         if part.parts.len() > 1 && part.tri_part.len() == mesh.indices.len() {
-            self.register_parts(name, part, mesh, translation);
+            self.register_parts(name, &part, mesh, translation);
             return;
         }
 
-        if let Some(stack) = &part.boolean_stack {
-            let mut local = (**stack).clone();
+        if let Some(mut local) = part.boolean_stack.take() {
             local.transform(&Mat4::from_translation(-Vec3::from_array(translation)));
-            self.scene.editable_booleans.insert(name.to_string(), local);
+            self.scene.editable_booleans.insert(name.to_string(), *local);
         }
 
         let mesh_id = self.store_mesh(name, mesh);
-        self.publish_object(name, part, mesh_id, translation);
+        self.publish_object(name, &part, mesh_id, translation);
     }
 
     fn publish_object(&mut self, name: &str, part: &MeshPart, mesh_id: String, translation: [f64; 3]) {
@@ -2574,39 +2575,45 @@ impl SceneSession {
             "cyl" | "cylinder" => {
                 let r = a.f64_or(0, "r", 0.5)?;
                 let h = a.f64_or(1, "h", 1.0)?;
-                let segs = a.f64_or(2, "segs", 32.0)? as u32;
+                let segs = a.count_or(2, "segs", 32)?;
+                generation::rings(name, segs.max(3), 2, 2)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(make_cylinder(r, h, segs))))
             }
             "cone" | "frustum" => {
                 let r1 = a.f64_or(0, "r1", 0.5)?;
                 let r2 = a.f64_or(1, "r2", 0.0)?;
                 let h = a.f64_or(2, "h", 1.0)?;
-                let segs = a.f64_or(3, "segs", 32.0)? as u32;
+                let segs = a.count_or(3, "segs", 32)?;
+                generation::rings(name, segs.max(3), 2, 2)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(make_cone(r1, r2, h, segs))))
             }
             "prism" => {
-                let sides = a.f64_or(0, "sides", 6.0)? as u32;
+                let sides = a.count_or(0, "sides", 6)?;
                 let r = a.f64_or(1, "r", 0.5)?;
                 let h = a.f64_or(2, "h", 1.0)?;
+                generation::rings(name, sides.max(3), 2, 2)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(make_prism(sides, r, h))))
             }
             "sphere" => {
                 let r = a.f64_or(0, "r", 0.5)?;
-                let segs = a.f64_or(1, "segs", 32.0)? as u32;
-                let rings = a.f64_or(2, "rings", (segs / 2).max(12) as f64)? as u32;
+                let segs = a.count_or(1, "segs", 32)?;
+                let rings = a.count_or(2, "rings", (segs / 2).max(12))?;
+                generation::rings(name, segs.max(6), rings.max(4) as usize - 1, 2)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(make_sphere(r, segs, rings))))
             }
             "torus" => {
                 let major = a.f64_or(0, "major", 0.5)?;
                 let minor = a.f64_or(1, "minor", 0.15)?;
-                let segs = a.f64_or(2, "segs", 32.0)? as u32;
-                let msegs = a.f64_or(3, "minor_segs", 16.0)? as u32;
+                let segs = a.count_or(2, "segs", 32)?;
+                let msegs = a.count_or(3, "minor_segs", 16)?;
+                generation::rings(name, segs.max(8), msegs.max(6) as usize, 0)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(make_torus(major, minor, segs, msegs))))
             }
             "capsule" => {
                 let r = a.f64_or(0, "r", 0.2)?;
                 let h = a.f64_or(1, "h", 1.0)?;
-                let segs = a.f64_or(2, "segs", 24.0)? as u32;
+                let segs = a.count_or(2, "segs", 24)?;
+                generation::rings(name, segs.max(8), 2 * (segs / 4).max(3) as usize, 2)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(make_capsule(r, h, segs))))
             }
             "plane" | "floor" => {
@@ -2621,13 +2628,30 @@ impl SceneSession {
             "extrude" => {
                 let pts_val = a.get(0, "pts").ok_or("extrude requires pts=[(x,y), ...]")?;
                 let h = a.f64_or(1, "h", 1.0)?;
-                let pts = parse_vec2_list(pts_val, "extrude.pts")?;
+                let mut pts = parse_vec2_list(pts_val, "extrude.pts")?;
+                generation::clean_path(&mut pts, true);
+                if pts.len() < 3 {
+                    return Err("extrude() requires at least three points".into());
+                }
+                generation::rings(name, 2, pts.len(), 0)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(extrude_polygon(&pts, h))))
             }
             "revolve" | "lathe" => {
                 let prof_val = a.get(0, "profile").ok_or("revolve requires profile=[(r,z), ...]")?;
-                let segs = a.f64_or(1, "segs", 36.0)? as u32;
-                let pts = parse_vec2_list(prof_val, "revolve.profile")?;
+                let segs = a.count_or(1, "segs", 36)?;
+                let mut pts = parse_vec2_list(prof_val, "revolve.profile")?;
+                pts.dedup();
+                let repeated = pts.len() > 2 && pts.first() == pts.last() && pts[0][0] >= 1e-6;
+                let closed = a.bool_or(2, "closed", repeated)?;
+                if closed {
+                    generation::rings(name, segs.max(6), pts.len(), 0)?;
+                    return Ok(Value::Mesh(MeshPart::from_mesh(revolve_closed_profile(&pts, segs)?)));
+                }
+                if repeated {
+                    return Err(format!(
+                        "{name}() repeats its first off-axis point. Use closed=true or leave the profile open."
+                    ));
+                }
                 // An off-axis end is capped flat across to the axis. When both ends sit off the axis at the
                 // same radius and the profile reaches out past them, it reads like a ring's cross-section
                 // (a bezel, a washer), but it comes out a solid disc that hides whatever is inside it.
@@ -2636,34 +2660,61 @@ impl SceneSession {
                     let tol = 1e-6_f64.max(0.02 * r0.max(r1));
                     if r0 > 1e-6 && r1 > 1e-6 && (r0 - r1).abs() <= tol && rmax > r0.max(r1) + tol {
                         self.warn(format!(
-                            "revolve(): the profile starts and ends off the axis (r={:.1} mm), so both ends are capped \
-                             flat across to the axis and the result is a solid disc, not a ring. For a ring (bezel, \
-                             washer), revolve the solid and cut() the hole: revolve(...) | cut(cyl({:.4}, <height>))",
-                            r0 * 1000.0,
-                            r0.min(r1)
+                            "revolve(): both ends are capped to the axis, making a solid disc. \
+                             For a bezel or washer, set closed=true to join the ends at the inner wall (r={:.1} mm).",
+                            r0 * 1000.0
                         ));
                     }
                 }
+                let circles = pts.iter().filter(|p| p[0] >= 1e-6).count();
+                if pts.len() < 2 || circles == 0 {
+                    return Err(format!(
+                        "{name}() requires at least two profile points and a positive radius"
+                    ));
+                }
+                generation::rings(name, segs.max(6), circles, pts.len() - circles + 2)?;
                 Ok(Value::Mesh(MeshPart::from_mesh(revolve_profile(&pts, segs))))
             }
             "tube" | "sweep" => {
                 let path_val = a.get(0, "path").ok_or("tube requires path=[(x,y,z), ...]")?;
                 let r = a.f64_or(1, "r", 0.1)?;
-                let segs = a.f64_or(2, "segs", 16.0)? as u32;
+                let segs = a.count_or(2, "segs", 16)?;
                 let closed = a.bool_or(3, "closed", false)?;
-                let path = parse_vec3_list(path_val, "tube.path")?;
+                let mut path = parse_vec3_list(path_val, "tube.path")?;
+                generation::clean_path(&mut path, closed);
+                let min = if closed { 3 } else { 2 };
+                if path.len() < min {
+                    return Err(format!("{name}() requires at least {min} path points"));
+                }
+                generation::rings(name, segs.max(6), path.len(), if closed { 0 } else { 2 })?;
                 Ok(Value::Mesh(MeshPart::from_mesh(sweep_tube(&path, r, segs, closed))))
             }
             "loft" => {
                 let rings_val = a.get(0, "rings").ok_or("loft requires rings=[[(x,y,z),...], ...]")?;
                 let closed = a.bool_or(1, "closed", false)?;
-                let rings = match rings_val {
+                let mut rings = match rings_val {
                     Value::List(items) => items
                         .iter()
                         .map(|r| parse_vec3_list(r, "loft.ring"))
                         .collect::<Result<Vec<_>, _>>()?,
                     _ => return Err("loft.rings must be a list of point lists".into()),
                 };
+                for ring in &mut rings {
+                    generation::clean_path(ring, true);
+                }
+                generation::clean_path(&mut rings, closed);
+                let min = if closed { 3 } else { 2 };
+                if rings.len() < min || rings[0].len() < 3 || rings.iter().any(|r| r.len() != rings[0].len()) {
+                    return Err(format!(
+                        "loft() requires at least {min} rings, each with the same number of points (at least three)"
+                    ));
+                }
+                generation::rings(
+                    name,
+                    rings[0].len().try_into().map_err(|_| "loft() ring too large")?,
+                    rings.len(),
+                    if closed { 0 } else { 2 },
+                )?;
                 Ok(Value::Mesh(MeshPart::from_mesh(loft_rings(&rings, closed))))
             }
             "load" => {
@@ -3568,7 +3619,7 @@ impl SceneSession {
             "bevel" => {
                 let amt = a.f64_or(0, "amount", 0.05)?;
                 let sel = Selector::from_name(&a.str_or(1, "sel", "all")?);
-                let segs = a.f64_or(2, "segs", 2.0)? as u32;
+                let segs = a.count_or(2, "segs", 2)?;
                 part.mesh = bevel_mesh(&part.mesh, amt, &sel, segs);
             }
             "shell" | "solidify" => {
@@ -3579,6 +3630,7 @@ impl SceneSession {
             }
             "subsurf" | "smooth" => {
                 let levels = a.f64_or(0, "levels", 2.0)? as u32;
+                generation::subdivision(op, &part.mesh, levels)?;
                 part.mesh = subsurf_mesh(&part.mesh, levels);
             }
             "decimate" => {
@@ -3664,18 +3716,20 @@ impl SceneSession {
                 part.mesh = mirror_mesh(&part.mesh, axis, merge_orig);
             }
             "array_linear" | "array" => {
-                let count = a.f64_or(0, "count", 3.0)? as u32;
+                let count = a.count_or(0, "count", 3)?;
                 let offset = a
                     .get(1, "offset")
                     .map(|v| v.as_vec3("offset"))
                     .transpose()?
                     .unwrap_or([1.0, 0.0, 0.0]);
+                generation::copies(op, &part.mesh, count)?;
                 part.mesh = array_linear(&part.mesh, count, offset);
             }
             "array_radial" | "radial" => {
-                let count = a.f64_or(0, "count", 6.0)? as u32;
+                let count = a.count_or(0, "count", 6)?;
                 let axis = parse_axis(&a.str_or(1, "axis", "z")?);
                 let angle = a.f64_or(2, "angle", 360.0)?;
+                generation::copies(op, &part.mesh, count)?;
                 part.mesh = array_radial(&part.mesh, count, axis, angle);
             }
             "ground" => {

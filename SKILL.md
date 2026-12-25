@@ -254,10 +254,11 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 ## Compact DSL Cheatsheet
 
 ### Primitives
-`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"asset.gltf"|"a.obj"|"a.stl")`
+`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36, closed=false)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"asset.gltf"|"a.obj"|"a.stl")`
 - `load()` keeps glTF materials and PNG/JPEG textures (PBR maps, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume), named `<file>/<material>` (tweak: `mat("DamagedHelmet/Material_MR", roughness=0.3)`; `| mat(...)` replaces). A multi-material asset becomes `x` plus children `x_<part>` that follow `x`. What was not imported (WebP/KTX2, skins, animations, vertex colors) is listed in `warnings`; Draco/meshopt files are an error.
 - Primitives are centered on the origin (z from -h/2 to h/2, `extrude` too), except `revolve`, which keeps the profile's z. Add `| ground()` to stand them on z=0.
-- `revolve` caps an end that is off the axis flat across to the axis, so a ring's cross-section (a bezel, a washer) comes out a solid disc (`warnings` says so): revolve the solid, then `| cut(cyl(r_inner, h))` for the hole.
+- For a washer or bezel use `revolve([(.6,0),(1,0),(1,.2),(.6,.2)],closed=true)`. Draw a simple section of at least three points entirely off the axis. Repeating the first off-axis point also closes the section. Open profiles cap each free end across to the axis.
+- Give `loft` at least two rings with the same number of points, three or more per ring. Use `closed=true` with at least three rings to join the last ring to the first. Use positive whole numbers for segments, sides and array counts.
 - `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
 
 ### Pipe Operators (`|`)

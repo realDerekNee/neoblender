@@ -50,6 +50,35 @@ one image. Use matching dimensions, samplers and UVs for exact packing.
 Different dimensions need resampling. Incompatible samplers or UVs cannot
 share one glTF texture, so check the export's read-back findings.
 
+## Building hollow profiles
+
+A washer can be made in one operation. The section is expressed as a
+sequence of radius and Z coordinates, entirely away from the axis.
+
+```python
+bezel = revolve([(.61,0),(1.02,0),(1.15,.13),(1.15,.27),(1.10,.32),(.69,.32),(.61,.24)], segs=80, closed=true)
+```
+
+Use a simple, non-self-intersecting polygon with at least three points
+and radii of at least 0.000001 scene units. Either orientation works.
+Repeating the first off-axis point also requests a closed section.
+The last ring connects to the first directly, leaving the bore clear.
+Open profiles retain flat end caps. `lathe` is an alias for `revolve`.
+
+Use two or more equal-length rings for `loft`, each with at least three
+points. A tube needs two or more path points. A closed loft or tube needs
+at least three rings or path points. Adjacent identical samples and an
+explicit repeated closing sample are collapsed for closed paths.
+
+Supply positive whole numbers for mesh segment counts, rings, prism sides
+and array counts. Before tessellation, array expansion or subdivision,
+the DSL estimates the output mesh size. The default per-operation limit
+is 1024 MiB on native builds and 256 MiB on WebAssembly. Set
+`NB_MAX_MESH_MIB` to a positive integer to change the native limit.
+A rejected request leaves the session intact. This estimate excludes
+scratch buffers, other objects, snapshots and rendering. Actual memory
+requirements can be higher. Use instances for repeated, separate objects.
+
 ## Observing scene edits
 
 The last successful evaluation or delta observation is the baseline.

@@ -53,13 +53,13 @@ pub fn make_cone(r_bottom: f64, r_top: f64, height: f64, segs: u32) -> TriMesh {
     let rt = r_top.max(0.0);
     let hz = height.abs().max(1e-6) * 0.5;
 
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-
     if rb < 1e-9 && rt < 1e-9 {
         return make_box(1e-3, 1e-3, height);
     }
 
+    let vertices = if rb < 1e-9 || rt < 1e-9 { n } else { 2 * n };
+    let mut positions = Vec::with_capacity(vertices + 2);
+    let mut indices = Vec::with_capacity(vertices * 2);
     if rt < 1e-9 {
         // Pointed cone (apex at +hz)
         let bot_center = 0u32;
@@ -101,15 +101,10 @@ pub fn make_cone(r_bottom: f64, r_top: f64, height: f64, segs: u32) -> TriMesh {
         positions.push([0.0, 0.0, -hz]);
         positions.push([0.0, 0.0, hz]);
         let bot_ring = 2u32;
-        for i in 0..n {
-            let a = 2.0 * PI * (i as f64) / (n as f64);
-            positions.push([rb * a.cos(), rb * a.sin(), -hz]);
-        }
         let top_ring = 2 + n as u32;
-        for i in 0..n {
-            let a = 2.0 * PI * (i as f64) / (n as f64);
-            positions.push([rt * a.cos(), rt * a.sin(), hz]);
-        }
+        let circle = unit_circle(n);
+        positions.extend(circle.iter().map(|&[x, y]| [rb * x, rb * y, -hz]));
+        positions.extend(circle.iter().map(|&[x, y]| [rt * x, rt * y, hz]));
         for i in 0..n {
             let next = ((i + 1) % n) as u32;
             let b0 = bot_ring + i as u32;
@@ -131,60 +126,73 @@ pub fn make_prism(sides: u32, radius: f64, height: f64) -> TriMesh {
     make_cylinder(radius, height, sides.max(3))
 }
 
+/// Shared by all rings of a surface of revolution. Evaluate every angle at
+/// its original absolute sample position so the seam and poles stay fixed.
+fn unit_circle(segments: usize) -> Vec<[f64; 2]> {
+    (0..segments)
+        .map(|i| {
+            let a = 2.0 * PI * (i as f64) / segments as f64;
+            [a.cos(), a.sin()]
+        })
+        .collect()
+}
+
+/// Join two equal rings in their original face and corner order. Spheres
+/// traverse north to south, lofts run from the lower profile to the upper.
+fn band<const REVERSE: bool>(indices: &mut Vec<[u32; 3]>, first: u32, second: u32, n: usize) {
+    for j in 0..n {
+        let next = if j + 1 == n { 0 } else { (j + 1) as u32 };
+        let a = first + j as u32;
+        let b = first + next;
+        let c = second + next;
+        let d = second + j as u32;
+        if REVERSE {
+            indices.push([a, d, c]);
+            indices.push([a, c, b]);
+        } else {
+            indices.push([a, b, c]);
+            indices.push([a, c, d]);
+        }
+    }
+}
+
+fn round_solid(pole: f64, segments: usize, rings: impl ExactSizeIterator<Item = (f64, f64)>) -> TriMesh {
+    let rows = rings.len();
+    let mut positions = Vec::with_capacity(segments * rows + 2);
+    let mut indices = Vec::with_capacity(segments * rows * 2);
+    let circle = unit_circle(segments);
+    positions.push([0., 0., pole]);
+    for (r, z) in rings {
+        positions.extend(circle.iter().map(|&[x, y]| [r * x, r * y, z]));
+    }
+    let south = positions.len() as u32;
+    positions.push([0., 0., -pole]);
+    for i in 0..segments {
+        indices.push([0, 1 + i as u32, 1 + ((i + 1) % segments) as u32]);
+    }
+    for j in 0..rows - 1 {
+        let first = 1 + (j * segments) as u32;
+        band::<true>(&mut indices, first, first + segments as u32, segments);
+    }
+    let last = south - segments as u32;
+    for i in 0..segments {
+        indices.push([south, last + ((i + 1) % segments) as u32, last + i as u32]);
+    }
+    TriMesh::new(positions, indices)
+}
+
 /// Watertight UV sphere centered at origin.
 pub fn make_sphere(radius: f64, segs: u32, rings: u32) -> TriMesh {
     let r = radius.abs().max(1e-6);
-    let u_segs = segs.max(6) as usize;
-    let v_rings = rings.max(4) as usize;
-
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-
-    let north = 0u32;
-    positions.push([0.0, 0.0, r]);
-
-    for j in 1..v_rings {
-        let phi = PI * (j as f64) / (v_rings as f64);
-        let z = r * phi.cos();
-        let sr = r * phi.sin();
-        for i in 0..u_segs {
-            let theta = 2.0 * PI * (i as f64) / (u_segs as f64);
-            positions.push([sr * theta.cos(), sr * theta.sin(), z]);
-        }
-    }
-
-    let south = positions.len() as u32;
-    positions.push([0.0, 0.0, -r]);
-
-    // North cap
-    for i in 0..u_segs {
-        let i0 = 1 + i as u32;
-        let i1 = 1 + ((i + 1) % u_segs) as u32;
-        indices.push([north, i0, i1]);
-    }
-    // Middle bands
-    for j in 0..(v_rings - 2) {
-        let r0 = 1 + (j * u_segs) as u32;
-        let r1 = 1 + ((j + 1) * u_segs) as u32;
-        for i in 0..u_segs {
-            let next = ((i + 1) % u_segs) as u32;
-            let a = r0 + i as u32;
-            let b = r0 + next;
-            let c = r1 + next;
-            let d = r1 + i as u32;
-            indices.push([a, d, c]);
-            indices.push([a, c, b]);
-        }
-    }
-    // South cap
-    let last_ring = 1 + ((v_rings - 2) * u_segs) as u32;
-    for i in 0..u_segs {
-        let i0 = last_ring + i as u32;
-        let i1 = last_ring + ((i + 1) % u_segs) as u32;
-        indices.push([south, i1, i0]);
-    }
-
-    TriMesh::new(positions, indices)
+    let n = rings.max(4) as usize;
+    round_solid(
+        r,
+        segs.max(6) as usize,
+        (1..n).map(|j| {
+            let phi = PI * (j as f64) / n as f64;
+            (r * phi.sin(), r * phi.cos())
+        }),
+    )
 }
 
 /// Watertight genus-1 torus centered in XY plane.
@@ -197,28 +205,19 @@ pub fn make_torus(major_r: f64, minor_r: f64, major_segs: u32, minor_segs: u32) 
     let mut positions = Vec::with_capacity(u_n * v_n);
     let mut indices = Vec::with_capacity(u_n * v_n * 2);
 
+    let profile: Vec<_> = (0..v_n)
+        .map(|j| {
+            let v = 2.0 * PI * (j as f64) / (v_n as f64);
+            let (sv, cv) = v.sin_cos();
+            (maj + min * cv, min * sv)
+        })
+        .collect();
     for i in 0..u_n {
         let u = 2.0 * PI * (i as f64) / (u_n as f64);
         let (su, cu) = u.sin_cos();
-        for j in 0..v_n {
-            let v = 2.0 * PI * (j as f64) / (v_n as f64);
-            let (sv, cv) = v.sin_cos();
-            let ring_r = maj + min * cv;
-            positions.push([ring_r * cu, ring_r * su, min * sv]);
-        }
-    }
-
-    for i in 0..u_n {
-        let i_next = (i + 1) % u_n;
-        for j in 0..v_n {
-            let j_next = (j + 1) % v_n;
-            let a = (i * v_n + j) as u32;
-            let b = (i_next * v_n + j) as u32;
-            let c = (i_next * v_n + j_next) as u32;
-            let d = (i * v_n + j_next) as u32;
-            indices.push([a, b, c]);
-            indices.push([a, c, d]);
-        }
+        positions.extend(profile.iter().map(|&(r, z)| [r * cu, r * su, z]));
+        let next = (i + 1) % u_n;
+        band::<true>(&mut indices, (i * v_n) as u32, (next * v_n) as u32, v_n);
     }
 
     TriMesh::new(positions, indices)
@@ -246,47 +245,7 @@ pub fn make_capsule(radius: f64, height: f64, segs: u32) -> TriMesh {
         }
     }
 
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
-    let north = 0u32;
-    positions.push([0.0, 0.0, half_c + r]);
-
-    for &(rr, zz) in &profile_rings {
-        for i in 0..u_n {
-            let a = 2.0 * PI * (i as f64) / (u_n as f64);
-            positions.push([rr * a.cos(), rr * a.sin(), zz]);
-        }
-    }
-    let south = positions.len() as u32;
-    positions.push([0.0, 0.0, -half_c - r]);
-
-    for i in 0..u_n {
-        let a = 1 + i as u32;
-        let b = 1 + ((i + 1) % u_n) as u32;
-        indices.push([north, a, b]);
-    }
-    let num_rings = profile_rings.len();
-    for j in 0..(num_rings - 1) {
-        let r0 = 1 + (j * u_n) as u32;
-        let r1 = 1 + ((j + 1) * u_n) as u32;
-        for i in 0..u_n {
-            let next = ((i + 1) % u_n) as u32;
-            let a = r0 + i as u32;
-            let b = r0 + next;
-            let c = r1 + next;
-            let d = r1 + i as u32;
-            indices.push([a, d, c]);
-            indices.push([a, c, b]);
-        }
-    }
-    let last_r = 1 + ((num_rings - 1) * u_n) as u32;
-    for i in 0..u_n {
-        let a = last_r + i as u32;
-        let b = last_r + ((i + 1) % u_n) as u32;
-        indices.push([south, b, a]);
-    }
-
-    TriMesh::new(positions, indices)
+    round_solid(half_c + r, u_n, profile_rings.into_iter())
 }
 
 /// Watertight thin slab/floor plane centered at XY with top surface at Z = 0.
@@ -435,14 +394,17 @@ pub fn revolve_profile(profile_rz: &[[f64; 2]], segs: u32) -> TriMesh {
         return make_sphere(0.5, segs, segs / 2);
     }
 
-    let mut positions: Vec<[f64; 3]> = Vec::new();
-    let mut indices: Vec<[u32; 3]> = Vec::new();
+    let circles = profile_rz.iter().filter(|p| p[0] >= 1e-6).count();
+    let capacity = circles * n_segs;
+    let mut positions = Vec::with_capacity(capacity + profile_rz.len() - circles + 2);
+    let mut indices = Vec::with_capacity(capacity * 2);
+    let circle = if circles == 0 { Vec::new() } else { unit_circle(n_segs) };
     // Each ring is either a single pole index or a ring start index of length n_segs
     enum Ring {
         Pole(u32),
         Circle(u32),
     }
-    let mut rings = Vec::new();
+    let mut rings = Vec::with_capacity(profile_rz.len());
 
     for &[r_raw, z] in profile_rz {
         let r = r_raw.max(0.0);
@@ -452,10 +414,7 @@ pub fn revolve_profile(profile_rz: &[[f64; 2]], segs: u32) -> TriMesh {
             rings.push(Ring::Pole(idx));
         } else {
             let start = positions.len() as u32;
-            for i in 0..n_segs {
-                let a = 2.0 * PI * (i as f64) / (n_segs as f64);
-                positions.push([r * a.cos(), r * a.sin(), z]);
-            }
+            positions.extend(circle.iter().map(|&[x, y]| [r * x, r * y, z]));
             rings.push(Ring::Circle(start));
         }
     }
@@ -484,17 +443,7 @@ pub fn revolve_profile(profile_rz: &[[f64; 2]], segs: u32) -> TriMesh {
 
     for pair in rings.windows(2) {
         match (&pair[0], &pair[1]) {
-            (Ring::Circle(r0), Ring::Circle(r1)) => {
-                for i in 0..n_segs {
-                    let next = ((i + 1) % n_segs) as u32;
-                    let a = r0 + i as u32;
-                    let b = r0 + next;
-                    let c = r1 + next;
-                    let d = r1 + i as u32;
-                    indices.push([a, b, c]);
-                    indices.push([a, c, d]);
-                }
-            }
+            (Ring::Circle(r0), Ring::Circle(r1)) => band::<false>(&mut indices, *r0, *r1, n_segs),
             (Ring::Pole(p), Ring::Circle(r1)) => {
                 for i in 0..n_segs {
                     let a = r1 + i as u32;
@@ -518,42 +467,73 @@ pub fn revolve_profile(profile_rz: &[[f64; 2]], segs: u32) -> TriMesh {
     m
 }
 
+/// Revolve a simple closed section wholly away from the Z axis. The
+/// section can run in either direction and may repeat its first point.
+/// Join the end rings directly so a bore has no internal disks or seams.
+pub fn revolve_closed_profile(profile: &[[f64; 2]], segs: u32) -> Result<TriMesh, String> {
+    let mut p = profile;
+    if p.len() > 1 && p.first() == p.last() {
+        p = &p[..p.len() - 1];
+    }
+    if p.len() < 3 || p.windows(2).any(|w| w[0] == w[1]) || p.first() == p.last() {
+        return Err("closed revolve() requires at least three points and nonzero edges".into());
+    }
+    if p.iter().any(|&[r, z]| !r.is_finite() || !z.is_finite() || r < 1e-6) {
+        return Err("closed revolve() needs finite points with every radius at least 1e-6 away from the axis".into());
+    }
+    let [r0, z0] = p[0];
+    let area: f64 = p[1..]
+        .windows(2)
+        .map(|w| (w[0][0] - r0) * (w[1][1] - z0) - (w[1][0] - r0) * (w[0][1] - z0))
+        .sum();
+    if !area.is_finite() || area == 0. {
+        return Err("closed revolve() needs a simple section with nonzero area".into());
+    }
+    let n = segs.max(6) as usize;
+    let count = n
+        .checked_mul(p.len())
+        .filter(|&v| v <= u32::MAX as usize / 2)
+        .ok_or("closed revolve() has too many faces")?;
+    let circle = unit_circle(n);
+    let mut positions = Vec::with_capacity(count);
+    for i in 0..p.len() {
+        let [r, z] = p[if area > 0. { i } else { p.len() - 1 - i }];
+        positions.extend(circle.iter().map(|&[x, y]| [r * x, r * y, z]));
+    }
+    Ok(connect_loft(positions, n, true))
+}
+
 /// Loft through a sequence of equal-length 3D closed cross-section rings into a watertight solid.
 pub fn loft_rings(rings: &[Vec<[f64; 3]>], closed_loop: bool) -> TriMesh {
-    if rings.len() < 2 || rings[0].len() < 3 {
-        return make_box(0.2, 0.2, 0.2);
+    let min = if closed_loop { 3 } else { 2 };
+    if rings.len() < min || rings[0].len() < 3 {
+        return TriMesh::default();
     }
     let n_pts = rings[0].len();
-    let n_rings = rings.len();
-    let mut positions = Vec::with_capacity(n_rings * n_pts + 2);
-    let mut indices = Vec::new();
-
-    for ring in rings {
-        for j in 0..n_pts {
-            positions.push(ring[j % ring.len()]);
-        }
+    if rings.iter().any(|r| r.len() != n_pts) {
+        return TriMesh::default();
     }
+    let mut positions = Vec::with_capacity(rings.len() * n_pts + 2);
+    for ring in rings {
+        positions.extend_from_slice(ring);
+    }
+    connect_loft(positions, n_pts, closed_loop)
+}
 
+// Sweeps can populate the final vertex buffer directly.
+fn connect_loft(mut positions: Vec<[f64; 3]>, n_pts: usize, closed_loop: bool) -> TriMesh {
+    let n_rings = positions.len() / n_pts;
+    let mut indices = Vec::with_capacity(positions.len() * 2);
     let seg_count = if closed_loop { n_rings } else { n_rings - 1 };
     for r in 0..seg_count {
         let r_next = (r + 1) % n_rings;
-        let base0 = (r * n_pts) as u32;
-        let base1 = (r_next * n_pts) as u32;
-        for j in 0..n_pts {
-            let j_next = ((j + 1) % n_pts) as u32;
-            let a = base0 + j as u32;
-            let b = base0 + j_next;
-            let c = base1 + j_next;
-            let d = base1 + j as u32;
-            indices.push([a, b, c]);
-            indices.push([a, c, d]);
-        }
+        band::<false>(&mut indices, (r * n_pts) as u32, (r_next * n_pts) as u32, n_pts);
     }
 
     if !closed_loop {
         // Start cap
         let mut c0 = Vec3::ZERO;
-        for &p in &rings[0] {
+        for &p in &positions[..n_pts] {
             c0 += Vec3::from_array(p);
         }
         c0 = c0 / (n_pts as f64);
@@ -566,7 +546,7 @@ pub fn loft_rings(rings: &[Vec<[f64; 3]>], closed_loop: bool) -> TriMesh {
         }
 
         // End cap
-        let last = &rings[n_rings - 1];
+        let last = &positions[(n_rings - 1) * n_pts..n_rings * n_pts];
         let mut c1 = Vec3::ZERO;
         for &p in last {
             c1 += Vec3::from_array(p);
@@ -625,7 +605,8 @@ pub fn sweep_tube(path: &[[f64; 3]], radius: f64, segs: u32, closed: bool) -> Tr
     let t0 = tangents[0];
     let up_ref = if t0.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
     let mut normal = t0.cross(up_ref).normalized();
-    let mut rings = Vec::with_capacity(n);
+    let mut positions = Vec::with_capacity(n * k_segs + 2);
+    let circle = unit_circle(k_segs);
 
     for i in 0..n {
         let t = tangents[i];
@@ -643,15 +624,11 @@ pub fn sweep_tube(path: &[[f64; 3]], radius: f64, segs: u32, closed: bool) -> Tr
         }
         let binormal = t.cross(normal).normalized();
 
-        // Miter scaling at sharp interior corners to preserve cross-section width
-        let mut ring = Vec::with_capacity(k_segs);
-        for j in 0..k_segs {
-            let a = 2.0 * PI * (j as f64) / (k_segs as f64);
-            let offset = (normal * a.cos() + binormal * a.sin()) * r;
-            ring.push((pts[i] + offset).to_array());
-        }
-        rings.push(ring);
+        positions.extend(circle.iter().map(|&[x, y]| {
+            let offset = (normal * x + binormal * y) * r;
+            (pts[i] + offset).to_array()
+        }));
     }
 
-    loft_rings(&rings, closed)
+    connect_loft(positions, k_segs, closed)
 }
