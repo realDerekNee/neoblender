@@ -782,14 +782,19 @@ fn build_material_json(
         );
         extensions_used.insert("KHR_materials_transmission".to_string());
         // Preserve the optical depth when geometry is converted to meters.
-        // An absent volume already denotes a thin sheet in glTF.
-        if let Some(t) = mat.thickness.filter(|t| *t > 0.0 && t.is_finite()) {
+        // An absent volume already denotes a thin sheet in glTF. Keep
+        // authored attenuation controls even when the slab is thin or
+        // the attenuation distance is still infinite.
+        let distance = mat.attenuation_distance.filter(|d| *d > 0.0 && d.is_finite());
+        if let Some(t) = mat.thickness.filter(|t| {
+            t.is_finite() && *t >= 0.0 && (*t > 0.0 || distance.is_some() || mat.attenuation_color.is_some())
+        }) {
             let mut volume = json!({ "thicknessFactor": f64::from(t) * unit_scale });
-            if let Some(d) = mat.attenuation_distance.filter(|d| *d > 0.0 && d.is_finite()) {
+            if let Some(d) = distance {
                 volume["attenuationDistance"] = json!(f64::from(d) * unit_scale);
-                if let Some(rgb) = mat.attenuation_color {
-                    volume["attenuationColor"] = json!(rgb.map(|c| sanitize_f32(c.clamp(0.0, 1.0))));
-                }
+            }
+            if let Some(rgb) = mat.attenuation_color {
+                volume["attenuationColor"] = json!(rgb.map(|c| sanitize_f32(c.clamp(0.0, 1.0))));
             }
             exts.insert("KHR_materials_volume".into(), volume);
             extensions_used.insert("KHR_materials_volume".into());

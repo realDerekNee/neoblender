@@ -1492,6 +1492,8 @@ impl<'a> Doc<'a> {
                 let d = num(e, "attenuationDistance", f64::INFINITY);
                 if d.is_finite() && d > 0.0 {
                     mat.attenuation_distance = Some(d as f32);
+                }
+                if mat.attenuation_distance.is_some() || e.get("attenuationColor").is_some() {
                     let c = nums(e, "attenuationColor", [1.0, 1.0, 1.0]);
                     mat.attenuation_color = Some([c[0] as f32, c[1] as f32, c[2] as f32]);
                 }

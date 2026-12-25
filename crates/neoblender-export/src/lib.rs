@@ -543,13 +543,15 @@ mod tests {
             ("sheet", 0., None, 1.),
             ("tinted", 400., Some(500.), 1.),
             ("clear", 100., None, 0.995),
+            ("stored_tint", 50., None, 1.),
+            ("stored_slab", 0., Some(200.), 1.),
         ] {
             let mut m = Material::preset("clear_glass");
             m.name = name.into();
             m.alpha = alpha;
             m.thickness = Some(thickness);
             m.attenuation_distance = distance;
-            m.attenuation_color = distance.map(|_| [0.08, 0.68, 0.83]);
+            m.attenuation_color = (distance.is_some() || name == "stored_tint").then_some([0.08, 0.68, 0.83]);
             scene.materials.insert(name.into(), m);
             scene.objects.insert(
                 name.into(),
@@ -590,6 +592,16 @@ mod tests {
         assert_eq!(material("clear").thickness, Some(0.1));
         assert_eq!(material("clear").attenuation_distance, None);
         assert_eq!(material("clear").alpha, 0.995);
+        assert_eq!(material("clear").attenuation_color, None);
+        let stored = material("stored_tint");
+        assert_eq!(stored.attenuation_distance, None);
+        assert_eq!(stored.attenuation_color, Some([0.08, 0.68, 0.83]));
+        assert_eq!(stored.nominal_transmittance(), [1.; 3]);
+        let sheet = material("stored_slab");
+        assert_eq!(sheet.thickness, Some(0.));
+        assert_eq!(sheet.attenuation_distance, Some(0.2));
+        assert_eq!(sheet.attenuation_color, Some([0.08, 0.68, 0.83]));
+        assert_eq!(sheet.nominal_transmittance(), [1.; 3]);
         let tinted = material("tinted");
         assert_eq!(tinted.thickness, Some(0.4));
         assert_eq!(tinted.attenuation_distance, Some(0.5));
