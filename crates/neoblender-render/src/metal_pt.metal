@@ -7413,7 +7413,7 @@ kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buff
         // incidence cosine. The external glass gain is reciprocal.
         float si0=dot(smooth_n,incoming);
         if(si0<=0.f)return;
-        Lobe gl;gl.kind=K_GLASS;gl.alpha=alpha;gl.eta=eta;gl.tint=sqrt(max(mat.base.xyz,float3(0.f)));
+        Lobe gl;gl.kind=K_GLASS;gl.alpha=alpha;gl.intrinsic=alpha;gl.eta=eta;gl.tint=sqrt(max(mat.base.xyz,float3(0.f)));
         float2 loss=P.transport.directional ? float2(0.f) : residual_energy(tab,gl,si0);
         float prob_ms=min(loss.x,.9f);
         if(ub.y<prob_ms) {
@@ -7880,6 +7880,7 @@ kernel void caustic_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctr
 #endif
             cl.ng=ng;
             cl.lobes[0].alpha=alpha;
+            cl.lobes[0].intrinsic=alpha;
             cl.lobes[0].eta=eta;
             cl.lobes[0].n=ns;
             cl.lobes[0].tint=sqrt(m.base.xyz);
@@ -7964,7 +7965,7 @@ struct StudioSurface {
 #if NB_RECIPROCAL
     device const float *tab;
     device const float4 *row;
-    float loss, mean_loss, transmission;
+    float loss, mean_loss, transmission, intrinsic;
 #endif
 };
 inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,float3 ng) {
@@ -7976,7 +7977,7 @@ inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,f
     float3 metal=m.metal*mix(m.tint,float3(1.f),pow(1.f-chi,5.f));
 #if NB_RECIPROCAL
     if(!FC_HAS_VOLUME && maxc(m.metal)>0.f && m.alpha>1.e-4f) {
-        Lobe l;l.alpha=m.alpha;l.tint=m.tint;
+        Lobe l;l.alpha=m.alpha;l.intrinsic=m.intrinsic;l.tint=m.tint;
         metal*=FC_HAS_TEXTURE?studio_knot(m.row+TAB_RES+2u,co).xyz:conductor_gain(m.tab,l,co);
     }
 #endif
@@ -8306,7 +8307,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             cl.tab=tab;
 #endif
             Lobe l;l.sw=1.f;
-            l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.n=ns;
+            l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.intrinsic=a0;l.n=ns;
             l.tint=sqrt(cb);
 #if NB_RECIPROCAL
             if(!FC_HAS_VOLUME)l.weight=1.f;
@@ -8332,6 +8333,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
 #if NB_RECIPROCAL
             surface.tab=tab;
             surface.row=row;
+            surface.intrinsic=a0;
             float2 loss=(FC_HAS_VOLUME || alpha<=1.e-4f) ? float2(0.f) :
                 (FC_HAS_TEXTURE?float2(max(0.f,1.f-energy.x),row[TAB_RES+2u].w):
                                               max(1.f-tab_e(tab,alpha,mu),float2(0.f)));
@@ -8343,7 +8345,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             if(m.p1.x>0.f) {
                 ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
 #if NB_RECIPROCAL
-                Lobe metal_lobe;metal_lobe.tint=cb;metal_lobe.alpha=alpha;
+                Lobe metal_lobe;metal_lobe.tint=cb;metal_lobe.alpha=alpha;metal_lobe.intrinsic=a0;
                 if(!FC_HAS_VOLUME) {
                     float3 em=FC_HAS_TEXTURE?studio_knot(row+TAB_RES+2u,mu).xyz:
                                     (alpha>1.e-4f?conductor_gain(tab,metal_lobe,mu):float3(1.f));
