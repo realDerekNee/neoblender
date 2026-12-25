@@ -4,7 +4,7 @@ use super::{encoder, same_radiance_state, AnimRenderStats, EvaluatedFrame, Scene
 use crate::bvh::{flatten_scene_tris, FrameBatch};
 #[cfg(test)]
 use crate::studio::render_studio;
-use crate::studio::{render_prepared, AoPattern, StudioOptions, StudioView};
+use crate::studio::{render_prepared, StudioOptions, StudioResources, StudioView};
 use crate::ImageBuffer;
 use rayon::prelude::*;
 use std::borrow::Borrow;
@@ -82,7 +82,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
     let limit = batch_size(scene, width, height);
     let mut previous: Option<(F, ImageBuffer)> = None;
     let mut geometry = None;
-    let mut ao = AoPattern::default();
+    let mut resources = StudioResources::default();
     let mut batch = Vec::with_capacity(limit);
     let mut runs: Vec<(usize, usize)> = Vec::with_capacity(limit);
     loop {
@@ -122,7 +122,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
             geometry = Some((tris, materials));
         }
         if runs.len() >= 3 {
-            ao.prepare(width, height);
+            resources.prepare(width, height);
         }
         let partial = if fixed {
             None
@@ -135,13 +135,13 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
             .map(|(slot, &(i, _))| {
                 let frame = batch[i].borrow();
                 if let Some((tris, materials)) = &geometry {
-                    render_prepared(scene, frame, &opts, tris, materials, &ao)
+                    render_prepared(scene, frame, &opts, tris, materials, &resources)
                 } else if let Some(parts) = &partial {
                     let (tris, materials) = parts.geometry(slot);
-                    render_prepared(scene, frame, &opts, &tris, materials, &ao)
+                    render_prepared(scene, frame, &opts, &tris, materials, &resources)
                 } else {
                     let (tris, materials, _) = flatten_scene_tris(scene, frame);
-                    render_prepared(scene, frame, &opts, &tris, &materials, &ao)
+                    render_prepared(scene, frame, &opts, &tris, &materials, &resources)
                 }
             })
             .collect();
@@ -241,6 +241,36 @@ mod tests {
             load("a=box(.8,.45,.25)|move(.45,0,0)\nb=box(.2,.2,.2)\nanim(a,12..17,move=(0,0,1),ease=\"linear\")");
         let (stats, _) = compare(&scene, &times);
         assert_eq!(stats.cpu_frames - stats.static_reuse_frames, 6);
+    }
+
+    #[test]
+    fn texture_layers_and_animation_match_independent_stills_after_image_replacement() {
+        let mut session = SceneSession::new();
+        session
+            .scene
+            .images
+            .insert("foil", 2, 1, vec![255, 0, 0, 0, 0, 255, 0, 128])
+            .unwrap();
+        session
+            .eval_script(
+                r#"
+            a=box(1.2,0.02,0.65)|mat("print",base_color_map="foil",alpha_mode="blend",project="flat")
+            b=sphere(.42,64,48)|move(0,.55,0)|mat("steel")
+            anim(a,0..18,move=(.5,0,.4),ease="linear")
+            cam("c",pos=(0,-3,0),target=(0,0,0))
+        "#,
+                true,
+            )
+            .unwrap();
+        let scene = &mut session.scene;
+        let times: Vec<_> = (0..20).map(f64::from).collect();
+        let (_, first) = compare(scene, &times);
+        scene
+            .images
+            .insert("foil", 2, 1, vec![255, 255, 255, 255, 0, 0, 255, 255])
+            .unwrap();
+        let (_, second) = compare(scene, &times);
+        assert!(first != second);
     }
 
     #[test]

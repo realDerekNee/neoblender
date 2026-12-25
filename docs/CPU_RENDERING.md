@@ -7,7 +7,7 @@ scene preparation, shader tables or denoising.
 ## Authoring image materials
 
 A printed dial can take four separate images. Run the script from the directory
-containing the images. Use the path tracer for material checks.
+containing the images. Check placement with Studio and lighting with the path tracer.
 
 ```python
 units("m")
@@ -270,6 +270,20 @@ worker bands in image order. Wait for every band before requesting A-Trous
 filtering so the kernel can use neighbors across the boundaries.
 
 ## Studio previews and display output
+
+Studio previews, filmstrips and Studio movies read base colour, emission,
+metallic, roughness, normal and occlusion images. They use the image's UV
+set, transform and sampling mode. Studio applies glTF occlusion to its
+ambient lighting and reflections. The path tracer computes indirect
+occlusion from the scene.
+
+Use `alpha_mode="mask"` for a sharp cutout. A masked pixel below the cutoff
+leaves depth unchanged. `alpha_mode="blend"` composites the nearest eight
+fractional layers in linear light over the nearest solid surface or the
+background. Equal-depth fragments use draw order. The approximate floor
+shadow still uses object bounds. Transmissive glass keeps its Studio
+reflection approximation. Use a path trace to judge refraction, shadows
+through cutouts and deeper stacks of transparent surfaces.
 
 Studio projects independent groups of triangles in parallel. Rasterization
 preserves primitive order and the 32 × 32 tile origins for depth ties and

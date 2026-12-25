@@ -1,10 +1,32 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, resolve_scene_aabb, FrameBatch, PackedTri};
 use crate::image::{hdr_to_rgba8, ImageBuffer};
-use crate::procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 use neoblender_ir::{Aabb, EvaluatedFrame, LightKind, Mat4, Material, Scene, Vec3};
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
+
+mod blend;
+mod materials;
+mod raster;
+mod shading;
+#[cfg(test)]
+mod texture_tests;
+pub(crate) use materials::StudioResources;
+const TILE: usize = 32;
+
+#[inline]
+fn backdrop(u_frac: f64, v_frac: f64) -> [f32; 3] {
+    // Clean studio cyclorama vignette backdrop
+    let vig_x = (u_frac - 0.5) as f32;
+    let vig_y = (v_frac - 0.48) as f32;
+    let vig = (1.0 - (vig_x * vig_x + vig_y * vig_y) * 0.72).clamp(0.45, 1.0);
+    let grad_t = (1.0 - v_frac as f32).clamp(0.0, 1.0);
+    [
+        (0.052 + 0.055 * grad_t) * vig,
+        (0.058 + 0.060 * grad_t) * vig,
+        (0.070 + 0.072 * grad_t) * vig,
+    ]
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StudioView {
@@ -839,7 +861,7 @@ fn ao_radius(w: u32, h: u32) -> f32 {
 /// samples still come from each view. One reusable pattern takes 4 bytes
 /// per pixel and is skipped for frames that would cost more than 16 MiB.
 #[derive(Default)]
-pub(crate) struct AoPattern {
+struct AoPattern {
     offsets: Vec<[i8; 4]>,
 }
 
@@ -870,7 +892,7 @@ fn render_single_view(
     cam: &ViewCamera,
     label: &str,
     opts: &StudioOptions,
-    ao: &AoPattern,
+    resources: &StudioResources,
 ) -> ImageBuffer {
     let w = opts.width.max(1);
     let h = opts.height.max(1);
@@ -882,7 +904,6 @@ fn render_single_view(
     let screen_tris = Projected::new(tris, cam, w, h);
 
     // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
-    const TILE: usize = 32;
     let tiles_x = (wu + TILE - 1) / TILE;
     let tiles_y = (hu + TILE - 1) / TILE;
     let num_tiles = tiles_x * tiles_y;
@@ -905,92 +926,57 @@ fn render_single_view(
     // into the final G-buffer. Keep the 32x32 edge-function origins and
     // primitive order intact (both affect depth ties along shared edges).
     let mut gbuf = vec![GPixel::default(); total];
-    gbuf.par_chunks_mut(wu * TILE)
+    let bindings = resources.bindings(scene, materials);
+    let shader = shading::Shader::new(scene, cam, &screen_tris, tris, materials, bindings);
+    let overlays: Vec<_> = gbuf
+        .par_chunks_mut(wu * TILE)
         .zip(tile_bins.par_chunks(tiles_x))
         .enumerate()
-        .for_each(|(ty, (band, bins))| {
+        .map_init(blend::Scratch::default, |scratch, (ty, (band, bins))| {
+            let mut overlay = blend::Overlay::default();
             let y0 = ty * TILE;
             let th = TILE.min(hu - y0);
             for (tx, bin) in bins.iter().enumerate() {
                 let x0 = tx * TILE;
                 let tw = TILE.min(wu - x0);
-
-                for &tri_u32 in bin {
-                    let st = screen_tris.get(tri_u32);
-                    let bx0 = (st.min_x as usize).max(x0);
-                    let bx1 = (st.max_x as usize).min(x0 + tw - 1);
-                    let by0 = (st.min_y as usize).max(y0);
-                    let by1 = (st.max_y as usize).min(y0 + th - 1);
-
-                    // Edge functions: e_i(p) = (p - v_j) x (v_k - v_j)
-                    let (vx0, vy0) = (st.sx[0], st.sy[0]);
-                    let (vx1, vy1) = (st.sx[1], st.sy[1]);
-                    let (vx2, vy2) = (st.sx[2], st.sy[2]);
-
-                    let a0 = vy1 - vy2;
-                    let b0 = vx2 - vx1;
-                    let a1 = vy2 - vy0;
-                    let b1 = vx0 - vx2;
-                    let a2 = vy0 - vy1;
-                    let b2 = vx1 - vx0;
-
-                    let start_x = bx0 as f32 + 0.5;
-                    let start_y = by0 as f32 + 0.5;
-
-                    // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
-                    // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)
-                    let mut row_e0 = (vx2 - vx1) * (start_y - vy1) - (vy2 - vy1) * (start_x - vx1);
-                    let mut row_e1 = (vx0 - vx2) * (start_y - vy2) - (vy0 - vy2) * (start_x - vx2);
-                    let mut row_e2 = (vx1 - vx0) * (start_y - vy0) - (vy1 - vy0) * (start_x - vx0);
-
-                    // d/dx = -(vy_k - vy_j) = vy_j - vy_k = a_i; d/dy = vx_k - vx_j = b_i
-                    let dx0 = a0;
-                    let dy0 = b0;
-                    let dx1 = a1;
-                    let dy1 = b1;
-                    let dx2 = a2;
-                    let dy2 = b2;
-
-                    // Tiny negative tolerance bridges FP accumulation drift along shared triangle diagonals
-                    const EDGE_EPS: f32 = -1e-2;
-                    for py in by0..=by1 {
-                        let mut e0 = row_e0;
-                        let mut e1 = row_e1;
-                        let mut e2 = row_e2;
-                        let ly = (py - y0) * wu;
-                        for px in bx0..=bx1 {
-                            if e0 >= EDGE_EPS && e1 >= EDGE_EPS && e2 >= EDGE_EPS {
-                                let l0 = (e0 * st.inv_area).max(0.0);
-                                let l1 = (e1 * st.inv_area).max(0.0);
-                                let l2 = (1.0 - l0 - l1).max(0.0);
-                                let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
-                                let slot = &mut band[ly + px];
-                                if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
-                                    let iw0 = l0 * st.inv_w[0];
-                                    let iw1 = l1 * st.inv_w[1];
-                                    let iw2 = l2 * st.inv_w[2];
-                                    let inv_s = 1.0 / (iw0 + iw1 + iw2).max(1e-12);
-                                    slot.z_ndc = z;
-                                    slot.tri_idx = tri_u32;
-                                    slot.b0 = iw0 * inv_s;
-                                    slot.b1 = iw1 * inv_s;
-                                }
+                let mut tile = raster::Tile {
+                    band,
+                    x0,
+                    y0,
+                    tw,
+                    th,
+                    wu,
+                };
+                for &id in bin {
+                    let st = screen_tris.get(id);
+                    let coverage = if bindings.alpha {
+                        bindings.coverage(&tris[st.source as usize], materials)
+                    } else {
+                        None
+                    };
+                    if let Some(alpha) = coverage {
+                        tile.draw(st, id, |slot, hit, i| {
+                            let opacity = alpha.opacity(st.bary(&screen_tris, hit.b0, hit.b1));
+                            if opacity >= 1. {
+                                *slot = hit;
+                            } else if opacity > 0. {
+                                scratch.add(i, hit, opacity);
                             }
-                            e0 += dx0;
-                            e1 += dx1;
-                            e2 += dx2;
-                        }
-                        row_e0 += dy0;
-                        row_e1 += dy1;
-                        row_e2 += dy2;
+                        });
+                    } else {
+                        tile.draw(st, id, |slot, hit, _| *slot = hit);
                     }
                 }
+                if bindings.alpha {
+                    scratch.resolve(band, &mut overlay, &shader, [x0, y0], [wu, hu], opts.wireframe);
+                }
             }
-        });
+            overlay
+        })
+        .collect();
     drop(tile_bins);
 
     // 4. Deferred shading pass -> linear HDR color, linear depth, world normal, object ID, wireframe edge factor
-    let studio_lights = build_studio_lights(scene, cam);
     let ground_z = if scene_aabb.min.z >= -0.05 && scene_aabb.min.z <= 0.15 {
         0.0
     } else {
@@ -1028,7 +1014,6 @@ fn render_single_view(
 
     let inv_w = 1.0 / w as f64;
     let inv_h = 1.0 / h as f64;
-    let env = &scene.environment;
 
     hdr_col
         .par_chunks_mut(wu)
@@ -1045,186 +1030,16 @@ fn render_single_view(
                 let u_frac = (px as f64 + 0.5) * inv_w;
                 let ndc_x = 2.0 * u_frac - 1.0;
 
-                // Clean studio cyclorama vignette backdrop
-                let vig_x = (u_frac - 0.5) as f32;
-                let vig_y = (v_frac - 0.48) as f32;
-                let vig = (1.0 - (vig_x * vig_x + vig_y * vig_y) * 0.72).clamp(0.45, 1.0);
-                let grad_t = (1.0 - v_frac as f32).clamp(0.0, 1.0);
-                let mut bg = [
-                    (0.052 + 0.055 * grad_t) * vig,
-                    (0.058 + 0.060 * grad_t) * vig,
-                    (0.070 + 0.072 * grad_t) * vig,
-                ];
-
+                let mut bg = backdrop(u_frac, v_frac);
                 let gp = gbuf[py * wu + px];
 
                 if gp.tri_idx != u32::MAX {
-                    let st = screen_tris.get(gp.tri_idx);
-                    let b0 = gp.b0;
-                    let b1 = gp.b1;
-                    let b2 = 1.0 - b0 - b1;
-
-                    let source = &tris[st.source as usize];
-                    let attrs = st.attributes(&screen_tris, source);
-                    let pz = b0 * st.lin_z[0] + b1 * st.lin_z[1] + b2 * st.lin_z[2];
-
-                    let wp = [
-                        b0 * attrs.pos[0][0] + b1 * attrs.pos[1][0] + b2 * attrs.pos[2][0],
-                        b0 * attrs.pos[0][1] + b1 * attrs.pos[1][1] + b2 * attrs.pos[2][1],
-                        b0 * attrs.pos[0][2] + b1 * attrs.pos[1][2] + b2 * attrs.pos[2][2],
-                    ];
-                    let wp_v3 = Vec3::new(wp[0] as f64, wp[1] as f64, wp[2] as f64);
-
-                    let view_dir = if cam.is_ortho {
-                        [-cam.forward.x as f32, -cam.forward.y as f32, -cam.forward.z as f32]
-                    } else {
-                        norm3([
-                            cam.eye.x as f32 - wp[0],
-                            cam.eye.y as f32 - wp[1],
-                            cam.eye.z as f32 - wp[2],
-                        ])
-                    };
-
-                    let mut n = norm3([
-                        b0 * attrs.nrm[0][0] + b1 * attrs.nrm[1][0] + b2 * attrs.nrm[2][0],
-                        b0 * attrs.nrm[0][1] + b1 * attrs.nrm[1][1] + b2 * attrs.nrm[2][1],
-                        b0 * attrs.nrm[0][2] + b1 * attrs.nrm[1][2] + b2 * attrs.nrm[2][2],
-                    ]);
-                    if dot3(n, view_dir) < 0.0 {
-                        n = [-n[0], -n[1], -n[2]];
-                    }
-
-                    let mat = &materials[source.mat_idx as usize];
-                    let (albedo, rough) = if matches!(mat.procedural, neoblender_ir::ProceduralTex::None) {
-                        (mat.base_color, mat.roughness.clamp(0.02, 1.0))
-                    } else {
-                        let uv = [
-                            (b0 * attrs.uv[0][0] + b1 * attrs.uv[1][0] + b2 * attrs.uv[2][0]) as f64,
-                            (b0 * attrs.uv[0][1] + b1 * attrs.uv[1][1] + b2 * attrs.uv[2][1]) as f64,
-                        ];
-
-                        (
-                            eval_material_albedo(mat, wp_v3, uv),
-                            eval_material_roughness(mat, wp_v3, uv),
-                        )
-                    };
-                    let metallic = mat.metallic.clamp(0., 1.);
-                    let clearcoat = mat.clearcoat.clamp(0.0, 1.0);
-                    let ndotv = dot3(n, view_dir).clamp(0.02, 1.0);
-
-                    let f0_d = ((mat.ior.clamp(1.01, 2.5) - 1.0) / (mat.ior.clamp(1.01, 2.5) + 1.0)).powi(2);
-                    let f0 = [
-                        f0_d + (albedo[0] - f0_d) * metallic,
-                        f0_d + (albedo[1] - f0_d) * metallic,
-                        f0_d + (albedo[2] - f0_d) * metallic,
-                    ];
-
-                    // Direct studio key / fill / rim lighting
-                    let mut col = [0.0f32; 3];
-                    for l in &studio_lights {
-                        let cosine = dot3(n, l.dir);
-                        if cosine <= -0.12 {
-                            continue;
-                        }
-                        let ndotl = cosine.max(0.0);
-                        // Gentle wrap diffuse for smooth clay legibility on grazing turns
-                        let wrap_diff = ((cosine + 0.12) / 1.12).max(0.0);
-                        let h_vec = norm3([view_dir[0] + l.dir[0], view_dir[1] + l.dir[1], view_dir[2] + l.dir[2]]);
-                        let ndoth = dot3(n, h_vec).max(0.0);
-                        let vdoth = dot3(view_dir, h_vec).max(0.0);
-                        let fres_t = (1.0 - vdoth).powi(5);
-                        let f = [
-                            f0[0] + (1.0 - f0[0]) * fres_t,
-                            f0[1] + (1.0 - f0[1]) * fres_t,
-                            f0[2] + (1.0 - f0[2]) * fres_t,
-                        ];
-
-                        let spec_s = if ndotl > 0.0 {
-                            ggx_spec(ndoth, ndotv, ndotl, rough) * ndotl
-                        } else {
-                            0.0
-                        };
-                        let diff_k = (1.0 - metallic) * (1.0 / PI) * wrap_diff;
-                        col[0] += l.color[0] * (albedo[0] * diff_k * (1.0 - f[0]) + f[0] * spec_s);
-                        col[1] += l.color[1] * (albedo[1] * diff_k * (1.0 - f[1]) + f[1] * spec_s);
-                        col[2] += l.color[2] * (albedo[2] * diff_k * (1.0 - f[2]) + f[2] * spec_s);
-
-                        if clearcoat > 0.01 && ndotl > 0.0 {
-                            let cc_s = ggx_spec(ndoth, ndotv, ndotl, mat.clearcoat_roughness.clamp(0.03, 0.8))
-                                * ndotl
-                                * 0.25
-                                * clearcoat
-                                * (0.04 + 0.96 * fres_t);
-                            col[0] += l.color[0] * cc_s;
-                            col[1] += l.color[1] * cc_s;
-                            col[2] += l.color[2] * cc_s;
-                        }
-                    }
-
-                    // Analytical IBL studio reflection + hemisphere ambient
-                    let refl = norm3([
-                        2.0 * ndotv * n[0] - view_dir[0],
-                        2.0 * ndotv * n[1] - view_dir[1],
-                        2.0 * ndotv * n[2] - view_dir[2],
-                    ]);
-                    let env_refl = eval_environment(env, Vec3::new(refl[0] as f64, refl[1] as f64, refl[2] as f64));
-                    let hemi = 0.5 + 0.5 * n[2];
-                    let amb_sky = [0.16 + 0.22 * hemi, 0.17 + 0.24 * hemi, 0.20 + 0.28 * hemi];
-                    let fres_v = (1.0 - ndotv).powi(5);
-                    let fv = [
-                        f0[0] + (1.0 - f0[0]) * fres_v,
-                        f0[1] + (1.0 - f0[1]) * fres_v,
-                        f0[2] + (1.0 - f0[2]) * fres_v,
-                    ];
-                    let env_weight = (1.0 - rough * 0.72).clamp(0.12, 0.95);
-                    let ibl_spec = [
-                        (env_refl[0] * env_weight + amb_sky[0] * (1.0 - env_weight)) * 0.45,
-                        (env_refl[1] * env_weight + amb_sky[1] * (1.0 - env_weight)) * 0.45,
-                        (env_refl[2] * env_weight + amb_sky[2] * (1.0 - env_weight)) * 0.45,
-                    ];
-
-                    col[0] += (1.0 - metallic) * albedo[0] * amb_sky[0] * 0.55 + fv[0] * ibl_spec[0];
-                    col[1] += (1.0 - metallic) * albedo[1] * amb_sky[1] * 0.55 + fv[1] * ibl_spec[1];
-                    col[2] += (1.0 - metallic) * albedo[2] * amb_sky[2] * 0.55 + fv[2] * ibl_spec[2];
-
-                    if clearcoat > 0.01 {
-                        let cc_f = (0.04 + 0.96 * fres_v) * clearcoat * 0.35;
-                        col[0] += env_refl[0] * cc_f;
-                        col[1] += env_refl[1] * cc_f;
-                        col[2] += env_refl[2] * cc_f;
-                    }
-
-                    // Glass / transmissive preview polish so crystal/glass stands out in Studio mode
-                    if mat.transmission > 0.1 {
-                        let t_amt = mat.transmission.clamp(0.0, 1.0);
-                        let glass_f = (0.06 + 0.94 * (1.0 - ndotv).powi(4)).clamp(0.06, 0.98);
-                        let refr_tint = [
-                            (bg[0] * 0.85 + 0.08) * albedo[0],
-                            (bg[1] * 0.85 + 0.10) * albedo[1],
-                            (bg[2] * 0.85 + 0.13) * albedo[2],
-                        ];
-                        let glass_col = [
-                            refr_tint[0] * (1.0 - glass_f) + env_refl[0] * glass_f * 0.72 + col[0] * 0.28,
-                            refr_tint[1] * (1.0 - glass_f) + env_refl[1] * glass_f * 0.72 + col[1] * 0.28,
-                            refr_tint[2] * (1.0 - glass_f) + env_refl[2] * glass_f * 0.72 + col[2] * 0.28,
-                        ];
-                        col[0] = col[0] * (1.0 - t_amt) + glass_col[0] * t_amt;
-                        col[1] = col[1] * (1.0 - t_amt) + glass_col[1] * t_amt;
-                        col[2] = col[2] * (1.0 - t_amt) + glass_col[2] * t_amt;
-                    }
-
-                    // Emissive contribution
-                    if mat.emission_strength > 0.01 {
-                        col[0] += mat.emission[0] * mat.emission_strength;
-                        col[1] += mat.emission[1] * mat.emission_strength;
-                        col[2] += mat.emission[2] * mat.emission_strength;
-                        r_emi[px] = true;
-                    }
-
-                    r_col[px] = col;
-                    r_dep[px] = pz;
-                    r_nrm[px] = n;
-                    r_obj[px] = source.obj_idx;
+                    let surface = shader.shade(gp, bg);
+                    r_col[px] = surface.color;
+                    r_dep[px] = surface.depth;
+                    r_nrm[px] = surface.normal;
+                    r_emi[px] = surface.emissive;
+                    r_obj[px] = surface.object;
                 } else {
                     // Ground grid + soft contact shadow plane on background pixels
                     let (ro, rd) = cam.pixel_ray(ndc_x, ndc_y);
@@ -1294,10 +1109,20 @@ fn render_single_view(
 
     // Only wireframes need triangle identities after shading. Recover
     // original (pre-clip) barycentrics from the visible pixels on demand.
-    let wire = opts.wireframe.then_some((gbuf, screen_tris));
+    let wire = opts.wireframe.then(|| {
+        for (band, overlay) in gbuf.chunks_mut(wu * TILE).zip(&overlays) {
+            for (pixel, hit) in band.iter_mut().zip(&overlay.front) {
+                if hit.tri_idx != u32::MAX {
+                    *pixel = *hit;
+                }
+            }
+        }
+        (gbuf, screen_tris)
+    });
 
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
     let ssao_radius = ao_radius(w, h);
+    let ao = &resources.ao;
     debug_assert!(ao.offsets.is_empty() || ao.offsets.len() == total);
     let ssao_range = (diag as f32 * 0.14).max(0.05);
     let ssao_bias = (diag as f32 * 0.004).max(0.002);
@@ -1311,6 +1136,7 @@ fn render_single_view(
     img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, out_row)| {
         let yi = y as i32;
         let row_off = y * wu;
+        let overlay = &overlays[y / TILE].color;
         for x in 0..wu {
             let idx = row_off + x;
             let mut col = hdr_col[idx];
@@ -1380,10 +1206,17 @@ fn render_single_view(
                     col[1] *= factor;
                     col[2] *= factor;
                 }
-
-                // Wireframe overlay via same-triangle screen-space barycentric derivatives
-                if let Some((gbuf, screen_tris)) = &wire {
-                    let my_tri = gbuf[idx].tri_idx;
+            }
+            // Composite in linear light over the shaded background, before
+            // the display transform. Coverage never writes opaque depth.
+            if !overlay.is_empty() {
+                let over = overlay[(y % TILE) * wu + x];
+                col = std::array::from_fn(|i| over[i] + over[3] * col[i]);
+            }
+            // Wireframe overlay via same-triangle screen-space barycentric derivatives
+            if let Some((gbuf, screen_tris)) = &wire {
+                let my_tri = gbuf[idx].tri_idx;
+                if my_tri != u32::MAX {
                     let face = screen_tris.get(my_tri);
                     let bary = |i: usize| -> [f32; 3] {
                         let GPixel { b0, b1, .. } = gbuf[i];
@@ -1491,7 +1324,7 @@ fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
 /// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
 pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
     let (tris, materials, _) = flatten_scene_tris(scene, frame);
-    render_prepared(scene, frame, opts, &tris, &materials, &AoPattern::default())
+    render_prepared(scene, frame, opts, &tris, &materials, &StudioResources::default())
 }
 
 /// Render a view using the current pose's flattened mesh and materials.
@@ -1501,7 +1334,7 @@ pub(crate) fn render_prepared(
     opts: &StudioOptions,
     tris: &[PackedTri],
     materials: &[Material],
-    ao: &AoPattern,
+    resources: &StudioResources,
 ) -> ImageBuffer {
     let w = opts.width.max(2);
     let h = opts.height.max(2);
@@ -1550,7 +1383,7 @@ pub(crate) fn render_prepared(
                     &cam,
                     label,
                     &sub_opts,
-                    &AoPattern::default(),
+                    resources,
                 );
                 (ox, oy, buf)
             })
@@ -1569,7 +1402,7 @@ pub(crate) fn render_prepared(
     } else {
         let aspect = w as f64 / h as f64;
         let (cam, label) = build_view_camera(scene, frame, opts.view, &scene_aabb, aspect, None);
-        render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, opts, ao)
+        render_single_view(scene, frame, tris, materials, &scene_aabb, &cam, label, opts, resources)
     }
 }
 
@@ -1713,9 +1546,9 @@ pub fn render_filmstrip(
         && views[1..].iter().all(|&(i, view, cam)| {
             view == views[0].1 && cam == views[0].2 && frames[i].object_aabb == first.object_aabb
         });
-    let mut ao = AoPattern::default();
+    let mut resources = StudioResources::default();
     if !hold && views.len() >= 3 {
-        ao.prepare(cell_w, cell_h);
+        resources.prepare(cell_w, cell_h);
     }
     let render = |slot: usize| {
         let (i, view, cam) = views[slot];
@@ -1740,7 +1573,7 @@ pub fn render_filmstrip(
             show_labels: false,
             ssao: true,
         };
-        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts, &ao)
+        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts, &resources)
     };
     let still = hold.then(|| render(0));
     let rendered_cells: Vec<(usize, ImageBuffer)> = views

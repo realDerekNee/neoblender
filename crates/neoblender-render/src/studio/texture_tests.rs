@@ -1,0 +1,179 @@
+use super::*;
+use neoblender_ir::{ImageMap, MaterialMaps};
+
+fn map(name: &str) -> ImageMap {
+    ImageMap {
+        path: name.into(),
+        srgb: false,
+        nearest: true,
+        flip_y: false,
+        uv_set: 0,
+        channel: 0,
+        wrap_s: 33071,
+        wrap_t: 33071,
+        transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+    }
+}
+
+fn unlit(rgb: [f32; 3], alpha: f32) -> Material {
+    Material {
+        emission: rgb,
+        emission_strength: 1.,
+        base_color: rgb,
+        alpha,
+        maps: Some(MaterialMaps {
+            unlit: true,
+            ..Default::default()
+        }),
+        ..Material::default()
+    }
+}
+
+fn face(z: f32, slot: u32) -> PackedTri {
+    PackedTri {
+        v0: [-1., -1., z],
+        e1: [3., 0., 0.],
+        e2: [0., 3., 0.],
+        n0: [0., 0., 1.],
+        n1: [0., 0., 1.],
+        n2: [0., 0., 1.],
+        uv0: [0., 0.],
+        uv1: [1., 0.],
+        uv2: [0., 1.],
+        extra_uv: [[0.75, 0.5]; 3],
+        mat_idx: slot,
+        obj_idx: slot,
+        ..Default::default()
+    }
+}
+
+fn center(scene: &Scene, materials: &[Material], tris: &[PackedTri]) -> [u8; 4] {
+    let cam = ViewCamera::build_ortho(Vec3::new(0., 0., 4.), Vec3::ZERO, Vec3::Y, 1., 1., 0.1, 12.);
+    let opts = StudioOptions {
+        width: 65,
+        height: 65,
+        show_axes: false,
+        show_labels: false,
+        ssao: false,
+        ..Default::default()
+    };
+    let bounds = Aabb {
+        min: Vec3::new(-1., -1., -1.),
+        max: Vec3::new(2., 2., 2.),
+    };
+    let frame = EvaluatedFrame::default();
+    let img = render_single_view(
+        scene,
+        &frame,
+        tris,
+        materials,
+        &bounds,
+        &cam,
+        "",
+        &opts,
+        &StudioResources::default(),
+    );
+    let i = (32 * 65 + 32) * 4;
+    img.rgba[i..i + 4].try_into().unwrap()
+}
+
+#[test]
+fn mask_multiplies_scalar_base_alpha_and_opacity_green_before_depth() {
+    let mut scene = Scene::default();
+    scene.images.insert("base", 1, 1, vec![255, 0, 0, 128]).unwrap();
+    scene.images.insert("opacity", 1, 1, vec![255, 128, 255, 255]).unwrap();
+    let mut mats = [unlit([1.; 3], 0.5), unlit([0., 1., 0.], 1.)];
+    let spec = mats[0].maps.as_mut().unwrap();
+    spec.base_color = Some(map("base"));
+    spec.alpha = Some(map("opacity"));
+    spec.alpha_test = 0.14;
+    let mut tris = [face(1., 0), face(0., 1)];
+    for _ in 0..2 {
+        assert_eq!(center(&scene, &mats, &tris), hdr_to_rgba8([0., 1., 0.], 1.05));
+        tris.reverse();
+    }
+    mats[0].maps.as_mut().unwrap().alpha_test = 0.12;
+    assert_eq!(center(&scene, &mats, &tris), hdr_to_rgba8([1., 0., 0.], 1.05));
+    scene.images.insert("base", 1, 1, vec![0, 0, 255, 255]).unwrap();
+    assert_eq!(center(&scene, &mats, &tris), hdr_to_rgba8([0., 0., 1.], 1.05));
+}
+
+#[test]
+fn blend_orders_front_layers_ignores_occluded_hits_and_counts_shared_edges_once() {
+    let scene = Scene::default();
+    let mats = [
+        unlit([1., 0., 0.], 0.5),
+        unlit([0., 1., 0.], 0.5),
+        unlit([0., 0., 1.], 1.),
+    ];
+    let mut faces = [face(1., 0), face(-1., 0), face(0.5, 1), face(0., 2), face(1., 0)];
+    let want = hdr_to_rgba8([0.5, 0.25, 0.25], 1.05);
+    for _ in 0..faces.len() {
+        assert_eq!(center(&scene, &mats, &faces), want);
+        faces.rotate_left(1);
+    }
+}
+
+#[test]
+fn uv1_and_transform_survive_winding_and_near_clipping() {
+    let mut scene = Scene::default();
+    scene
+        .images
+        .insert("art", 2, 1, vec![255, 0, 0, 255, 0, 0, 255, 255])
+        .unwrap();
+    let mut mat = unlit([1.; 3], 1.);
+    let mut tri = face(4.25, 0);
+    tri.e1[2] = -5.;
+    tri.e2[2] = -5.;
+    let mut spec = map("art");
+    for _ in 0..2 {
+        for (set, offset, rgb) in [(0, 0., [1., 0., 0.]), (1, 0., [0., 0., 1.]), (1, -0.5, [1., 0., 0.])] {
+            spec.uv_set = set;
+            spec.transform[6] = offset;
+            mat.maps.as_mut().unwrap().base_color = Some(spec.clone());
+            assert_eq!(
+                center(&scene, std::slice::from_ref(&mat), &[tri]),
+                hdr_to_rgba8(rgb, 1.05)
+            );
+        }
+        std::mem::swap(&mut tri.e1, &mut tri.e2);
+    }
+}
+
+#[test]
+fn studio_material_channels_match_scalar_values_and_respond_to_normals() {
+    let mut scene = Scene::default();
+    scene.images.insert("orm", 1, 1, vec![24, 83, 143, 255]).unwrap();
+    scene.images.insert("bump", 1, 1, vec![236, 128, 174, 255]).unwrap();
+    let mut mapped = Material {
+        base_color: [0.45, 0.36, 0.14],
+        metallic: 1.,
+        roughness: 1.,
+        emission_strength: 0.3,
+        emission: [0.7, 0.15, 0.2],
+        maps: Some(MaterialMaps {
+            roughness: Some(map("orm")),
+            metallic: Some(map("orm")),
+            emissive: Some(map("orm")),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let expected = Material {
+        metallic: 143. / 255.,
+        roughness: 83. / 255.,
+        emission: [0.7 * 24. / 255., 0.15 * 83. / 255., 0.2 * 143. / 255.],
+        maps: None,
+        ..mapped.clone()
+    };
+    let tris = [face(0., 0)];
+    let plain = center(&scene, &[expected], &tris);
+    assert_eq!(center(&scene, std::slice::from_ref(&mapped), &tris), plain);
+    mapped.maps.as_mut().unwrap().normal = Some(map("bump"));
+    assert_ne!(center(&scene, std::slice::from_ref(&mapped), &tris), plain);
+    let spec = mapped.maps.as_mut().unwrap();
+    spec.normal = None;
+    spec.ao = Some(map("orm"));
+    spec.ao_indirect_only = true;
+    assert_ne!(center(&scene, &[mapped], &tris), plain);
+}
