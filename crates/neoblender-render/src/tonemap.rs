@@ -361,7 +361,13 @@ fn mat3(m: &[[f32; 3]; 3], c: [f32; 3]) -> [f32; 3] {
 }
 
 /// Analytic AgX approximation (Filament / three.js formulation of Blender's AgX).
+#[inline]
 fn agx_linear(c: [f32; 3]) -> [f32; 3] {
+    agx_with_power(c, |v| v.powf(2.2))
+}
+
+#[inline]
+fn agx_with_power(c: [f32; 3], power: impl Fn(f32) -> f32) -> [f32; 3] {
     const S2R: [[f32; 3]; 3] = [
         [0.6274, 0.3293, 0.0433],
         [0.0691, 0.9195, 0.0113],
@@ -393,7 +399,7 @@ fn agx_linear(c: [f32; 3]) -> [f32; 3] {
     }
     let mut o = mat3(&OUTSET, v);
     for x in o.iter_mut() {
-        *x = x.max(0.0).powf(2.2);
+        *x = power(x.max(0.0));
     }
     mat3(&R2S, o)
 }
@@ -454,13 +460,18 @@ fn exposure_scale(stops: f32) -> f32 {
 }
 
 #[inline]
-fn transform(c: [f32; 3], view: ViewTransform, k: f32) -> DisplayRgb {
-    use DisplayRgb::{Encoded, Linear};
-    let c = [
+fn exposed(c: [f32; 3], k: f32) -> [f32; 3] {
+    [
         if c[0].is_finite() { (c[0] * k).max(0.0) } else { 0.0 },
         if c[1].is_finite() { (c[1] * k).max(0.0) } else { 0.0 },
         if c[2].is_finite() { (c[2] * k).max(0.0) } else { 0.0 },
-    ];
+    ]
+}
+
+#[inline]
+fn transform(c: [f32; 3], view: ViewTransform, k: f32) -> DisplayRgb {
+    use DisplayRgb::{Encoded, Linear};
+    let c = exposed(c, k);
     match view {
         ViewTransform::Standard => Linear(c),
         ViewTransform::AcesThree => Linear(aces_three(c)),
@@ -506,8 +517,12 @@ fn agx_base_encoded(lut: &AgxLut, c: [f32; 3]) -> [f32; 3] {
 #[inline]
 fn punchy(o: [f32; 3]) -> [f32; 3] {
     const POWER: f32 = 1.35;
+    saturate(o.map(|v| v.clamp(0.0, 1.0).powf(POWER)))
+}
+
+#[inline]
+fn saturate(p: [f32; 3]) -> [f32; 3] {
     const SAT: f32 = 1.4;
-    let p = o.map(|v| v.clamp(0.0, 1.0).powf(POWER));
     let luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
     p.map(|v| (luma + SAT * (v - luma)).clamp(0.0, 1.0))
 }
@@ -521,8 +536,131 @@ pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> 
     }
 }
 
+// wasm32 implements powf in software. Only the 8-bit analytic path can
+// use an interpolant: retain the original float transform for other users.
+// At the final quantization boundary we use the original formula again.
+#[cfg(any(target_arch = "wasm32", test))]
+mod analytic_bytes {
+    use super::*;
+    const N: usize = 4096;
+    pub(super) struct Table {
+        power: Vec<f32>,
+        grade: Vec<f32>,
+    }
+    pub(super) fn tables() -> &'static Table {
+        static TABLE: OnceLock<Table> = OnceLock::new();
+        TABLE.get_or_init(|| {
+            let mut power = Vec::with_capacity(N + 1);
+            let mut grade = Vec::with_capacity(N + 1);
+            for i in 0..=N {
+                let x = i as f32 / N as f32;
+                power.push(x.powf(2.2));
+                grade.push(srgb_oetf(x * x).powf(1.35));
+            }
+            Table { power, grade }
+        })
+    }
+    #[inline]
+    fn interp(a: &[f32], x: f32) -> f32 {
+        let pos = x * N as f32;
+        let i = (pos as usize).min(N - 1);
+        a[i] + (a[i + 1] - a[i]) * (pos - i as f32)
+    }
+
+    // Stay on the analytic transform even if a native test host has
+    // Blender's LUT installed. The byte encoder selects this path once.
+    fn reference(input: [f32; 3], punch: bool) -> [u8; 4] {
+        let [r, g, b] = if punch {
+            punchy(agx_analytic(input)).map(|v| (v * 255. + 0.5) as u8)
+        } else {
+            agx_linear(input).map(linear_to_srgb_u8)
+        };
+        [r, g, b, 255]
+    }
+
+    #[inline]
+    pub(super) fn pixel(t: &Table, input: [f32; 3], punch: bool) -> [u8; 4] {
+        // On [0,1], max |(x^2.2)''| <= 2.64. Linear interpolation
+        // contributes <2e-8 before f32 rounding. Preserve extended values.
+        let linear = agx_with_power(input, |v| if v <= 1. { interp(&t.power, v) } else { v.powf(2.2) });
+        let mut out = [0, 0, 0, 255];
+        if punch {
+            // Sampling in sqrt coordinates keeps the shadow end dense.
+            // The sRGB break falls in one interval, where we use powf.
+            let p = linear.map(|x| {
+                let x = x.clamp(0., 1.);
+                if (0.0030..0.0033).contains(&x) {
+                    srgb_oetf(x).powf(1.35)
+                } else {
+                    interp(&t.grade, x.sqrt())
+                }
+            });
+            let rgb = saturate(p);
+            for i in 0..3 {
+                let y = rgb[i] * 255.;
+                let byte = (y + 0.5) as u8;
+                // Reserve 0.01 of a code (about 4e-5 encoded) for
+                // interpolation and accumulated f32 rounding, including
+                // the matrix, the steepest shadow slope and saturation.
+                if (y - byte as f32).abs() >= 0.49 {
+                    return reference(input, punch);
+                }
+                out[i] = byte;
+            }
+        } else {
+            for i in 0..3 {
+                let a = linear_to_srgb_u8(linear[i] - 0.000002);
+                let b = linear_to_srgb_u8(linear[i] + 0.000002);
+                if a != b {
+                    return reference(input, punch);
+                }
+                out[i] = a;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn interpolated_bytes_match_the_analytic_transform() {
+        let table = tables();
+        let check = |input| {
+            for punch in [true, false] {
+                assert_eq!(
+                    pixel(table, input, punch),
+                    reference(input, punch),
+                    "{input:?} punch={punch}"
+                );
+            }
+        };
+        for c in [
+            [f32::MAX, 0., 1.],
+            [f32::INFINITY, f32::NAN, -1.],
+            [0., 0.0031308, 0.],
+            [0.; 3],
+            [f32::MIN_POSITIVE; 3],
+        ] {
+            for scale in [0., 1., 2., f32::INFINITY] {
+                check(exposed(c, scale));
+            }
+        }
+        // Traverse all the output code boundaries on a log-grey ramp,
+        // plus a reproducible HDR sweep including deeply saturated colors.
+        let mut seed = 42_u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 16777216.
+        };
+        for i in 0..65536 {
+            let v = (i as f32 * (24. / 65536.) - 17.).exp2();
+            check([v; 3]);
+            check([v * next(), v * next(), v * next()]);
+            check([v, 0., v * next()]);
+        }
+    }
+}
+
 #[inline]
-fn rgba8(c: [f32; 3], view: ViewTransform, scale: f32) -> [u8; 4] {
+fn exact_bytes(c: [f32; 3], view: ViewTransform, scale: f32) -> [u8; 4] {
     let [r, g, b] = match transform(c, view, scale) {
         DisplayRgb::Linear(l) => l.map(linear_to_srgb_u8),
         DisplayRgb::Encoded(d) => d.map(|x| (x * 255.0 + 0.5).clamp(0.0, 255.0) as u8),
@@ -530,9 +668,27 @@ fn rgba8(c: [f32; 3], view: ViewTransform, scale: f32) -> [u8; 4] {
     [r, g, b, 255]
 }
 
+/// Prepare the view and exposure once when encoding many pixels, including
+/// films whose RGB channels must first be averaged or deinterleaved.
+#[inline]
+pub fn rgba8_encoder(view: ViewTransform, exposure_stops: f32) -> impl Fn([f32; 3]) -> [u8; 4] + Copy {
+    let scale = exposure_scale(exposure_stops);
+    #[cfg(target_arch = "wasm32")]
+    let analytic = (view == ViewTransform::AgxThree
+        || (matches!(view, ViewTransform::AgX | ViewTransform::AgXPunchy) && !agx_is_exact()))
+    .then(analytic_bytes::tables);
+    move |c| {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(t) = analytic {
+            return analytic_bytes::pixel(t, exposed(c, scale), view == ViewTransform::AgXPunchy);
+        }
+        exact_bytes(c, view, scale)
+    }
+}
+
 #[inline]
 pub fn display_rgba8(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [u8; 4] {
-    rgba8(c, view, exposure_scale(exposure_stops))
+    rgba8_encoder(view, exposure_stops)(c)
 }
 
 pub(crate) fn display_image(
@@ -544,10 +700,10 @@ pub(crate) fn display_image(
 ) -> crate::ImageBuffer {
     use rayon::prelude::*;
     let count = width as usize * height as usize;
-    let scale = exposure_scale(stops);
+    let encode = rgba8_encoder(view, stops);
     let mut rgba = vec![0; count * 4];
     rgba.par_chunks_exact_mut(4).zip(&hdr[..count]).for_each(|(dst, &c)| {
-        dst.copy_from_slice(&rgba8(c, view, scale));
+        dst.copy_from_slice(&encode(c));
     });
     crate::ImageBuffer { width, height, rgba }
 }
