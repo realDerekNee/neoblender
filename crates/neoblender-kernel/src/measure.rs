@@ -24,8 +24,23 @@ fn unknown_object(scene: &Scene, id: &str) -> String {
     format!("measure: no object '{id}' (objects: {})", names.join(", "))
 }
 
-/// The object's mesh in world space at the evaluated frame.
-pub fn world_mesh(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<TriMesh, String> {
+/// The same world positions and winding as a full transformed mesh.
+/// Spatial queries have no use for textures, skin weights or normals.
+pub(crate) fn world_surface(mesh: &TriMesh, world: &neoblender_ir::Mat4) -> TriMesh {
+    let mut surface = TriMesh {
+        positions: mesh.positions.clone(),
+        indices: mesh.indices.clone(),
+        ..TriMesh::default()
+    };
+    surface.transform(world);
+    surface
+}
+
+pub(crate) fn mesh_and_world<'s>(
+    scene: &'s Scene,
+    ev: &EvaluatedFrame,
+    id: &str,
+) -> Result<(&'s TriMesh, neoblender_ir::Mat4), String> {
     let obj = scene.objects.get(id).ok_or_else(|| unknown_object(scene, id))?;
     let mesh = scene
         .meshes
@@ -36,6 +51,12 @@ pub fn world_mesh(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<TriMes
         .get(id)
         .copied()
         .unwrap_or_else(|| obj.transform.to_mat4());
+    Ok((mesh, world))
+}
+
+/// The object's mesh in world space at the evaluated frame.
+pub fn world_mesh(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<TriMesh, String> {
+    let (mesh, world) = mesh_and_world(scene, ev, id)?;
     Ok(mesh.transformed(&world))
 }
 
@@ -250,6 +271,7 @@ fn deepest_vertex(a: &TriMesh, b: &TriMesh, bvh_b: &MeshBvh) -> f64 {
         .collect();
     picks
         .par_iter()
+        .with_min_len(128)
         .filter(|&&p| inside(bvh_b, b, p))
         .map(|&p| bvh_b.closest_distance(b, p))
         .reduce(|| 0.0, f64::max)
@@ -265,6 +287,77 @@ fn all_inside(a: &TriMesh, b: &TriMesh, bvh_b: &MeshBvh) -> bool {
             .all(|i| inside(bvh_b, b, Vec3::from_array(a.positions[i])))
 }
 
+/// World geometry and the search data for a single object at a single
+/// evaluated frame. Closedness is tested after the transform, since
+/// quantizing a scaled seam in object space can change the answer.
+pub(crate) struct MeasuredSurface {
+    mesh: TriMesh,
+    tree: MeshBvh,
+    faces: Vec<TriBounds>,
+    closed: bool,
+}
+
+impl MeasuredSurface {
+    pub(crate) fn new(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<Self, String> {
+        let (source, world) = mesh_and_world(scene, ev, id)?;
+        let mesh = world_surface(source, &world);
+        let tree = MeshBvh::build(&mesh);
+        let faces = TriBounds::of(&mesh);
+        let closed = mesh.is_watertight();
+        Ok(Self {
+            mesh,
+            tree,
+            faces,
+            closed,
+        })
+    }
+
+    pub(crate) fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.mesh.positions.capacity() * std::mem::size_of::<[f64; 3]>()
+            + self.mesh.indices.capacity() * std::mem::size_of::<[u32; 3]>()
+            + self.faces.capacity() * std::mem::size_of::<TriBounds>()
+            + self.tree.buffer_bytes()
+    }
+}
+
+fn crossing_count(a: &MeasuredSurface, b: &MeasuredSurface, eps: f64) -> usize {
+    // Keep small contacts serial. For dense meshes bound scratch storage
+    // even if every triangle box intersects every box in the other mesh.
+    const BATCH: usize = 16384;
+    let crosses = |(ta, tb)| {
+        let (t, u) = (tri(&a.mesh, ta), tri(&b.mesh, tb));
+        edge_pierces(t, u, eps) || edge_pierces(u, t, eps)
+    };
+    let mut count = 0;
+    if a.mesh.indices.len().min(b.mesh.indices.len()) <= 64 {
+        a.tree.visit_overlaps(&b.tree, |i, j| {
+            count += usize::from(crosses((i, j)));
+            true
+        });
+        return count;
+    }
+    let mut batch = Vec::new();
+    a.tree.visit_overlaps(&b.tree, |i, j| {
+        batch.push((i, j));
+        if batch.len() == BATCH {
+            count += batch
+                .par_iter()
+                .with_min_len(256)
+                .filter(|&&pair| crosses(pair))
+                .count();
+            batch.clear();
+        }
+        true
+    });
+    count
+        + batch
+            .par_iter()
+            .with_min_len(256)
+            .filter(|&&pair| crosses(pair))
+            .count()
+}
+
 /// Closest points between two objects' surfaces, whether they cross, and containment for closed meshes.
 pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> Result<PairMeasure, String> {
     if a == b {
@@ -272,15 +365,26 @@ pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> 
             "measure: --between needs two different objects (got '{a}' twice)"
         ));
     }
-    let (ma, mb) = (world_mesh(scene, ev, a)?, world_mesh(scene, ev, b)?);
+    let left = MeasuredSurface::new(scene, ev, a)?;
+    let right = MeasuredSurface::new(scene, ev, b)?;
+    measure_surfaces(a, b, &left, &right)
+}
+
+pub(crate) fn measure_surfaces(
+    a: &str,
+    b: &str,
+    left: &MeasuredSurface,
+    right: &MeasuredSurface,
+) -> Result<PairMeasure, String> {
+    let (ma, mb) = (&left.mesh, &right.mesh);
     if ma.indices.is_empty() || mb.indices.is_empty() {
         return Err(format!(
             "measure: '{}' has no triangles",
             if ma.indices.is_empty() { a } else { b }
         ));
     }
-    let (ba, bb) = (MeshBvh::build(&ma), MeshBvh::build(&mb));
-    let (fa, fb) = (TriBounds::of(&ma), TriBounds::of(&mb));
+    let (ba, bb) = (&left.tree, &right.tree);
+    let (fa, fb) = (&left.faces, &right.faces);
     // Rounding slack for the bounds: a pair is skipped only when it cannot beat the best pair so far.
     let reach = ba.bounds().merge(&bb.bounds());
     let slack = 1e-12
@@ -288,8 +392,8 @@ pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> 
             m.max(reach.min.axis(k).abs()).max(reach.max.axis(k).abs())
         });
     let mut best = (f64::INFINITY, Vec3::ZERO, Vec3::ZERO);
-    ba.nearest_pair_search(&bb, |ta, tb| {
-        let (t, u) = (tri(&ma, ta), tri(&mb, tb));
+    ba.nearest_pair_search(bb, |ta, tb| {
+        let (t, u) = (tri(ma, ta), tri(mb, tb));
         // Cheap lower bounds reject most pairs before the exact test: around a part nested in a hollow one (or on
         // a ring's axis) thousands of pairs sit at nearly the same distance, and their boxes cannot tell them apart.
         let lower = fa[ta].lower(&t, &fb[tb], &u, best.0 + slack) - slack;
@@ -302,7 +406,7 @@ pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> 
         }
         d * d
     });
-    let (a_closed, b_closed) = (ma.is_watertight(), mb.is_watertight());
+    let (a_closed, b_closed) = (left.closed, right.closed);
     let scale = ba.bounds().merge(&bb.bounds()).diagonal();
     let eps = scale * 1e-7;
     let mut out = PairMeasure {
@@ -319,14 +423,7 @@ pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> 
     };
     if best.0 <= eps {
         out.distance = 0.0;
-        out.crossing_tri_pairs = ba
-            .overlapping_pairs(&bb)
-            .par_iter()
-            .filter(|&&(ta, tb)| {
-                let (t, u) = (tri(&ma, ta), tri(&mb, tb));
-                edge_pierces(t, u, eps) || edge_pierces(u, t, eps)
-            })
-            .count();
+        out.crossing_tri_pairs = crossing_count(left, right, eps);
         out.relation = if out.crossing_tri_pairs > 0 {
             PairRelation::Intersecting
         } else {
@@ -335,16 +432,16 @@ pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> 
         if out.relation == PairRelation::Intersecting {
             let mut depth: f64 = 0.0;
             if b_closed {
-                depth = depth.max(deepest_vertex(&ma, &mb, &bb));
+                depth = depth.max(deepest_vertex(ma, mb, bb));
             }
             if a_closed {
-                depth = depth.max(deepest_vertex(&mb, &ma, &ba));
+                depth = depth.max(deepest_vertex(mb, ma, ba));
             }
             out.depth = (depth > eps).then_some(depth);
         }
-    } else if b_closed && all_inside(&ma, &mb, &bb) {
+    } else if b_closed && all_inside(ma, mb, bb) {
         out.relation = PairRelation::AInsideB;
-    } else if a_closed && all_inside(&mb, &ma, &ba) {
+    } else if a_closed && all_inside(mb, ma, ba) {
         out.relation = PairRelation::BInsideA;
     }
     Ok(out)
@@ -373,7 +470,8 @@ pub fn measure_ray(scene: &Scene, ev: &EvaluatedFrame, origin: [f64; 3], dir: [f
         if t_enter > t_max {
             break;
         }
-        let m = world_mesh(scene, ev, id)?;
+        let (source, world) = mesh_and_world(scene, ev, id)?;
+        let m = world_surface(source, &world);
         if let Some(h) = MeshBvh::build(&m).raycast(&m, &ray, 0.0, t_max) {
             t_max = h.t;
             best = Some(RayHitMeasure {

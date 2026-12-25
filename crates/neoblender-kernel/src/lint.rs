@@ -277,12 +277,7 @@ struct ContactMesh {
 
 impl ContactMesh {
     fn new(m: &TriMesh, world: &Mat4, oriented: bool) -> Self {
-        let mut mesh = TriMesh {
-            positions: m.positions.clone(),
-            indices: m.indices.clone(),
-            ..TriMesh::default()
-        };
-        mesh.transform(world);
+        let mesh = crate::measure::world_surface(m, world);
         let tree = MeshBvh::build(&mesh);
         let oriented = oriented && mesh.indices.len() >= 64 && stable_transform(world);
         Self {

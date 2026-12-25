@@ -5,16 +5,17 @@
 //! GPL-3.0-or-later): typed checks stated next to an edit and verified by the host, a failure reports what was
 //! observed instead of a bare `false`, and only stated checks certify intent. Design only, from angelo's public
 //! design documents; no angelo source code was copied or translated. The measurements are NeoBlender's own:
-//! [`measure_between`] / [`measure_bounds`], [`check_objects`], and the camera projection of lint's framing.
+//! [`crate::measure_between`] / [`measure_bounds`], [`check_objects`], and the camera projection of lint's framing.
 
 use crate::check::{analyze_mesh, check_objects, CheckOptions};
 use crate::kinematics::{camera_at, evaluate_frame};
-use crate::measure::{measure_between, measure_bounds, world_mesh};
+use crate::measure::{measure_bounds, measure_surfaces, mesh_and_world, MeasuredSurface};
 use neoblender_ir::{
-    fmt_len, unit_suffix, Anchor, EvaluatedFrame, ExpectReport, ExpectResult, ExpectSpec, Expectation, Mat4,
+    fmt_len, unit_suffix, Aabb, Anchor, EvaluatedFrame, ExpectReport, ExpectResult, ExpectSpec, Expectation, Mat4,
     MeshAnalysis, PairMeasure, PairRelation, Scene, Units, Vec3,
 };
 use std::collections::{BTreeMap, HashMap};
+use std::rc::Rc;
 
 /// Default tolerance of the length comparisons: 0.1 mm, in scene units.
 pub fn default_tolerance(units: Units) -> f64 {
@@ -50,6 +51,7 @@ pub fn verify_expectations(scene: &Scene, exps: &[Expectation], frame: Option<f6
     let start = scene.timeline.start_frame as f64;
     let mut frames: Vec<EvaluatedFrame> = Vec::new();
     let mut analyses: HashMap<String, MeshAnalysis> = HashMap::new();
+    let mut queries = Measurements::new(exps.len() > 1);
     let mut results = Vec::with_capacity(exps.len());
     for e in exps {
         let f = e.frame.or(frame).unwrap_or(start);
@@ -65,7 +67,7 @@ pub fn verify_expectations(scene: &Scene, exps: &[Expectation], frame: Option<f6
             ev: &frames[idx],
             units: scene.units,
         };
-        results.push(cx.verify(e, &mut analyses));
+        results.push(cx.verify(e, &mut analyses, &mut queries));
     }
     let failed = results.iter().filter(|r| !r.pass).count();
     ExpectReport {
@@ -119,12 +121,117 @@ impl Verdict {
     }
 }
 
-/// Objects (or pairs) and their verdicts, or why there was nothing to check.
-type Members = Result<Vec<(Vec<String>, Verdict)>, String>;
+/// Only the worst observation is reported. Keep the first on a tie and
+/// count every member without retaining a Cartesian product of strings.
+#[derive(Default)]
+struct Observations {
+    checked: usize,
+    failed: usize,
+    worst: Option<(Vec<String>, Verdict)>,
+}
 
-struct Ctx<'a> {
-    scene: &'a Scene,
-    ev: &'a EvaluatedFrame,
+impl Observations {
+    fn record(&mut self, ids: &[&str], verdict: Verdict) {
+        self.checked += 1;
+        self.failed += usize::from(!verdict.pass);
+        if self
+            .worst
+            .as_ref()
+            .is_none_or(|(_, w)| (!verdict.pass, verdict.dev) > (!w.pass, w.dev))
+        {
+            self.worst = Some((ids.iter().map(|id| id.to_string()).collect(), verdict));
+        }
+    }
+}
+
+type Members = Result<Observations, String>;
+
+/// Valid only inside one verification of an immutable scene. Ordered
+/// pairs preserve the original closest-point witness for reversed queries.
+struct Measurements<'s> {
+    remaining: usize,
+    meshes: HashMap<(u64, &'s str), Rc<MeasuredSurface>>,
+    pairs: HashMap<(u64, &'s str, &'s str), PairMeasure>,
+    reuse_pairs: bool,
+}
+
+impl<'s> Measurements<'s> {
+    fn new(reuse_pairs: bool) -> Self {
+        Self {
+            remaining: 32 << 20,
+            meshes: HashMap::new(),
+            pairs: HashMap::new(),
+            reuse_pairs,
+        }
+    }
+
+    fn surface(&mut self, cx: &Ctx<'s, '_>, id: &'s str, keep: bool) -> Result<Rc<MeasuredSurface>, String> {
+        let key = (cx.ev.frame.to_bits(), id);
+        if let Some(hit) = self.meshes.get(&key) {
+            return Ok(hit.clone());
+        }
+        let surface = Rc::new(MeasuredSurface::new(cx.scene, cx.ev, id)?);
+        let cost = surface.bytes();
+        if keep && cost <= self.remaining && self.meshes.len() < 8192 {
+            self.remaining -= cost;
+            self.meshes.insert(key, surface.clone());
+        }
+        Ok(surface)
+    }
+
+    fn verdict(
+        &mut self,
+        cx: &Ctx<'s, '_>,
+        a: &'s str,
+        b: &'s str,
+        keep: [bool; 2],
+        judge: &impl Fn(&str, &str, &PairMeasure) -> Verdict,
+    ) -> Result<Verdict, String> {
+        let key = (cx.ev.frame.to_bits(), a, b);
+        if let Some(m) = self.pairs.get(&key) {
+            return Ok(judge(a, b, m));
+        }
+        let left = self.surface(cx, a, keep[0])?;
+        let right = self.surface(cx, b, keep[1])?;
+        let m = measure_surfaces(a, b, &left, &right)?;
+        let v = judge(a, b, &m);
+        if self.reuse_pairs && self.pairs.len() < 4096 && a.len() + b.len() <= 512 {
+            self.pairs.insert(key, m);
+        }
+        Ok(v)
+    }
+}
+
+/// In an apart or minimum-gap check a successful pair with a larger
+/// gap cannot replace the worst result. Never approximate a reported
+/// distance, a failed count or a closest point.
+struct Minimum {
+    pass_above: f64,
+    offset: f64,
+}
+
+impl Minimum {
+    fn can_omit(&self, a: &Aabb, b: &Aabb, worst: &Verdict) -> bool {
+        let lower = a.signed_distance(b);
+        let threshold = if worst.pass {
+            self.pass_above.max(self.offset - worst.dev)
+        } else {
+            self.pass_above
+        };
+        if lower <= threshold.max(0.) {
+            return false;
+        }
+        let bb = a.merge(b);
+        // measure_between treats tiny separations as touching. Also keep
+        // the full test around ties and large world-space translations.
+        let margin = bb.diagonal() * 1e-7 + 1e-12 * (bb.min.length() + bb.max.length());
+        lower > threshold.max(0.) + margin
+    }
+}
+
+struct Ctx<'s, 'f> {
+    scene: &'s Scene,
+    ev: &'f EvaluatedFrame,
     units: Units,
 }
 
@@ -134,7 +241,7 @@ fn v3(p: [f64; 3]) -> String {
 
 const AXES: [&str; 3] = ["x", "y", "z"];
 
-impl Ctx<'_> {
+impl<'s> Ctx<'s, '_> {
     /// A distance, gap or tolerance (small metre values in mm).
     fn len(&self, v: f64) -> String {
         fmt_len(v, self.units)
@@ -150,52 +257,91 @@ impl Ctx<'_> {
     }
 
     /// The ids a subject stands for: the object itself, or every visible mesh object matching a pattern.
-    fn resolve(&self, subject: &str) -> Result<Vec<String>, String> {
+    fn resolve(&self, subject: &str) -> Result<Vec<&'s str>, String> {
         let scene = self.scene;
         if subject.contains('*') {
-            let ids: Vec<String> = scene
+            let ids: Vec<&str> = scene
                 .objects
                 .values()
                 .filter(|o| o.visible && scene.meshes.contains_key(&o.mesh_id) && pattern_matches(subject, &o.id))
-                .map(|o| o.id.clone())
+                .map(|o| o.id.as_str())
                 .collect();
             if ids.is_empty() {
                 Err(format!("no visible object matches '{subject}'"))
             } else {
                 Ok(ids)
             }
-        } else if scene.objects.contains_key(subject) {
-            Ok(vec![subject.to_string()])
+        } else if let Some((name, _)) = scene.objects.get_key_value(subject) {
+            Ok(vec![name.as_str()])
         } else {
             Err(format!("no object '{subject}'"))
         }
     }
 
-    /// Every pair of (different) objects the two subjects stand for, measured.
-    fn pairs(&self, a: &str, b: &str, judge: impl Fn(&str, &str, &PairMeasure) -> Verdict) -> Members {
+    /// Every pair of different objects the two subjects stand for, in
+    /// scene order. Missing geometry yields the same diagnostic as measure.
+    fn pairs(
+        &self,
+        a: &str,
+        b: &str,
+        queries: &mut Measurements<'s>,
+        minimum: Option<Minimum>,
+        judge: impl Fn(&str, &str, &PairMeasure) -> Verdict,
+    ) -> Members {
         let (ia, ib) = (self.resolve(a)?, self.resolve(b)?);
-        let mut out = Vec::new();
-        for x in &ia {
-            for y in ib.iter().filter(|y| *y != x) {
-                let v = match measure_between(self.scene, self.ev, x, y) {
-                    Ok(m) => judge(x, y, &m),
-                    Err(e) => Verdict::broken(e),
-                };
-                out.push((vec![x.clone(), y.clone()], v));
+        let mut out = Observations::default();
+        // In a one-to-many check retain the common object. Each member
+        // on the other side is needed only once, and repeated declarations
+        // can reuse the exact pair result without pinning all its geometry.
+        let keep = [ia.len() == 1 || ib.len() > 1, ib.len() == 1 || ia.len() > 1];
+        let many = minimum.is_some() && ia.len().saturating_mul(ib.len()) >= 4;
+        let bounds = |id: &str| -> Option<&Aabb> {
+            if !many {
+                return None;
+            }
+            let object = self.scene.objects.get(id)?;
+            let mesh = self.scene.meshes.get(&object.mesh_id)?;
+            if mesh.indices.is_empty() || !mesh.skin_joints.is_empty() {
+                return None;
+            }
+            self.ev.object_aabb.get(id)
+        };
+        let right: Vec<_> = ib.into_iter().map(|y| (y, bounds(y))).collect();
+        for x in ia {
+            let left = bounds(x);
+            for &(y, bb) in &right {
+                if y == x {
+                    continue;
+                }
+                if let (Some(rule), Some(a), Some(b), Some((_, worst))) = (&minimum, left, bb, &out.worst) {
+                    if rule.can_omit(a, b, worst) {
+                        out.checked += 1;
+                        continue;
+                    }
+                }
+                let v = queries
+                    .verdict(self, x, y, keep, &judge)
+                    .unwrap_or_else(Verdict::broken);
+                out.record(&[x, y], v);
             }
         }
         Ok(out)
     }
 
     fn singles(&self, a: &str, mut judge: impl FnMut(&str) -> Verdict) -> Members {
-        Ok(self
-            .resolve(a)?
-            .into_iter()
-            .map(|id| (vec![id.clone()], judge(&id)))
-            .collect())
+        let mut out = Observations::default();
+        for id in self.resolve(a)? {
+            out.record(&[id], judge(id));
+        }
+        Ok(out)
     }
 
-    fn verify(&self, e: &Expectation, analyses: &mut HashMap<String, MeshAnalysis>) -> ExpectResult {
+    fn verify(
+        &self,
+        e: &Expectation,
+        analyses: &mut HashMap<String, MeshAnalysis>,
+        queries: &mut Measurements<'s>,
+    ) -> ExpectResult {
         let mut res = ExpectResult {
             line: e.line,
             kind: e.kind(),
@@ -214,7 +360,7 @@ impl Ctx<'_> {
             ExpectSpec::Touch { a, b, tol } => {
                 let tol = self.tol(*tol);
                 res.want = format!("touch within {}", self.len(tol));
-                self.pairs(a, b, |x, y, m| self.touch(x, y, m, tol))
+                self.pairs(a, b, queries, None, |x, y, m| self.touch(x, y, m, tol))
             }
             ExpectSpec::Gap { a, b, min, max, tol } => {
                 let tol = self.tol(*tol);
@@ -223,17 +369,35 @@ impl Ctx<'_> {
                     Some(hi) => format!("gap {}..{}", self.len(lo), self.len(*hi)),
                     None => format!("gap >= {}", self.len(lo)),
                 } + &format!(" +- {}", self.len(tol));
-                self.pairs(a, b, |x, y, m| self.gap(x, y, m, lo, hi, tol))
+                self.pairs(
+                    a,
+                    b,
+                    queries,
+                    max.is_none().then_some(Minimum {
+                        pass_above: lo - tol,
+                        offset: lo,
+                    }),
+                    |x, y, m| self.gap(x, y, m, lo, hi, tol),
+                )
             }
             ExpectSpec::Apart { a, b, tol } => {
                 let tol = self.tol(*tol);
                 res.want = format!("apart: gap > {}", self.len(tol));
-                self.pairs(a, b, |x, y, m| self.apart(x, y, m, tol))
+                self.pairs(
+                    a,
+                    b,
+                    queries,
+                    Some(Minimum {
+                        pass_above: tol,
+                        offset: 0.,
+                    }),
+                    |x, y, m| self.apart(x, y, m, tol),
+                )
             }
             ExpectSpec::Inside { a, b, tol } => {
                 let tol = self.tol(*tol);
                 res.want = format!("inside {b} (its solid, or its bounds without crossing it)");
-                self.pairs(a, b, |x, y, m| self.inside(x, y, m, tol))
+                self.pairs(a, b, queries, None, |x, y, m| self.inside(x, y, m, tol))
             }
             ExpectSpec::Size { a, want, tol } => {
                 let tol = self.tol(*tol);
@@ -530,7 +694,9 @@ impl Ctx<'_> {
             tri_budget: None,
             frame: Some(self.ev.frame),
         };
-        let rep = check_objects(self.scene, &opts, |o| ids.as_ref().is_none_or(|v| v.contains(&o.id)));
+        let rep = check_objects(self.scene, &opts, |o| {
+            ids.as_ref().is_none_or(|v| v.contains(&o.id.as_str()))
+        });
         let bad: Vec<_> = rep.objects.iter().filter(|o| !o.errors.is_empty()).collect();
         res.checked = rep.objects.len();
         res.failed = bad.len();
@@ -564,7 +730,7 @@ impl Ctx<'_> {
     }
 
     fn in_frame(&self, id: &str, cam: &neoblender_ir::Camera, aspect: f64) -> Verdict {
-        let mesh = match world_mesh(self.scene, self.ev, id) {
+        let (mesh, world) = match mesh_and_world(self.scene, self.ev, id) {
             Ok(m) => m,
             Err(e) => return Verdict::broken(e),
         };
@@ -580,7 +746,7 @@ impl Ctx<'_> {
         let vp = Mat4::perspective(cam.fov_y_rad(aspect), aspect, 0.05, 500.0).mul(&view);
         let (mut lo, mut hi, mut behind) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2], 0usize);
         for p in &mesh.positions {
-            match vp.project_point(Vec3::from_array(*p)) {
+            match vp.project_point(world.transform_point(Vec3::from_array(*p))) {
                 Some((ndc, w)) if w > 0.0 => {
                     for (k, c) in [ndc.x, ndc.y].into_iter().enumerate() {
                         lo[k] = lo[k].min(c);
@@ -694,28 +860,21 @@ fn fold(res: &mut ExpectResult, members: Members) {
             return;
         }
     };
-    res.checked = members.len();
-    res.failed = members.iter().filter(|(_, v)| !v.pass).count();
+    res.checked = members.checked;
+    res.failed = members.failed;
     res.pass = res.checked > 0 && res.failed == 0;
-    let mut worst: Option<&(Vec<String>, Verdict)> = None;
-    for m in &members {
-        let worse = worst.is_none_or(|w| ((!m.1.pass), m.1.dev) > ((!w.1.pass), w.1.dev));
-        if worse {
-            worst = Some(m);
-        }
-    }
-    let Some((names, v)) = worst else {
+    let Some((names, v)) = members.worst else {
         res.observed = "nothing to check (the subjects are the same object)".to_string();
         return;
     };
-    res.observed = if members.len() > 1 {
-        res.worst = names.clone();
-        format!("{}: {}", names.join("~"), v.observed)
+    res.observed = if res.checked > 1 {
+        res.worst = names;
+        format!("{}: {}", res.worst.join("~"), v.observed)
     } else {
-        v.observed.clone()
+        v.observed
     };
-    res.measured = v.measured.clone();
-    res.hint = v.hint.clone();
+    res.measured = v.measured;
+    res.hint = v.hint;
 }
 
 #[cfg(test)]
@@ -724,6 +883,89 @@ mod tests {
     use crate::check::tests::{moved, scene_of};
     use crate::primitives::make_box;
     use neoblender_ir::{AnimChannel, AnimTrack, AutoFrameSpec, Camera, Easing, Keyframe, Transform};
+
+    #[test]
+    fn minimum_bounds_match_exhaustive_pairs_including_failures_ties_and_empty_meshes() {
+        use crate::primitives::make_sphere;
+        let mut empty = make_box(1., 1., 1.);
+        empty.indices.clear();
+        let mut scene = scene_of(vec![
+            ("a0", make_box(1., 1., 1.), Transform::IDENTITY),
+            ("a1", make_sphere(0.5, 12, 6), moved(0., 3., 0.)),
+            ("b0", make_box(1., 1., 1.), moved(2., 0., 0.)),
+            ("b1", make_box(1., 1., 1.), moved(-2., 0., 0.)),
+            ("b2", make_sphere(0.5, 12, 6), moved(2.1, 3., 0.)),
+            ("b3", make_box(1., 1., 1.), moved(1e6, 0., 0.)),
+            ("b4", empty, moved(2e6, 0., 0.)),
+        ]);
+        for x in [3., 1.9, 1.00000001, 0.9, 0.] {
+            scene.objects.get_mut("b2").unwrap().transform = moved(x, 3., 0.);
+            let ev = evaluate_frame(&scene, 0.);
+            let cx = Ctx {
+                scene: &scene,
+                ev: &ev,
+                units: scene.units,
+            };
+            for min in [None, Some(-0.1), Some(0.), Some(1.), Some(1.1)] {
+                for tol in [0., 0.1, 1.] {
+                    let run = |fast: bool| {
+                        let mut cache = Measurements::new(true);
+                        let rule = fast.then_some(Minimum {
+                            pass_above: min.map_or(tol, |v| v - tol),
+                            offset: min.unwrap_or(0.),
+                        });
+                        let obs = cx
+                            .pairs("a*", "b*", &mut cache, rule, |a, b, m| {
+                                if let Some(lo) = min {
+                                    cx.gap(a, b, m, lo, f64::INFINITY, tol)
+                                } else {
+                                    cx.apart(a, b, m, tol)
+                                }
+                            })
+                            .unwrap();
+                        let calls = cache.pairs.len();
+                        let (names, v) = obs.worst.unwrap();
+                        ((obs.checked, obs.failed, names, v.observed, v.measured, v.hint), calls)
+                    };
+                    let (full, n) = run(false);
+                    let (fast, k) = run(true);
+                    assert_eq!(fast, full);
+                    assert_eq!(fast.0, 10);
+                    assert!(k < n, "{k} {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn measured_geometry_is_scoped_to_a_frame_and_pair_order() {
+        let scene = scene_of(vec![
+            ("plate", make_box(1., 1., 1.), Transform::IDENTITY),
+            ("cap", make_box(1., 1., 1.), moved(0., 0., 1.)),
+        ]);
+        let mut queries = Measurements::new(true);
+        for (frame, z, touching) in [(0., 1., true), (7., 2., false), (0., 1., true)] {
+            let mut ev = evaluate_frame(&scene, frame);
+            ev.object_world
+                .insert("cap".into(), Mat4::from_translation(Vec3::new(0., 0., z)));
+            let cx = Ctx {
+                scene: &scene,
+                ev: &ev,
+                units: scene.units,
+            };
+            for (a, b) in [("plate", "cap"), ("cap", "plate")] {
+                let v = queries
+                    .verdict(&cx, a, b, [true, true], &|a, b, m| cx.touch(a, b, m, 0.))
+                    .unwrap();
+                assert_eq!(v.pass, touching);
+                let m = &queries.pairs[&(frame.to_bits(), a, b)];
+                assert_eq!((m.a.as_str(), m.b.as_str()), (a, b));
+                assert_eq!(m.distance, z - 1.);
+            }
+        }
+        assert_eq!(queries.meshes.len(), 4);
+        assert_eq!(queries.pairs.len(), 4);
+    }
 
     #[test]
     fn patterns_match_ids() {
