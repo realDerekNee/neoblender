@@ -367,7 +367,10 @@ occlusion and outlines. Samples share transformed geometry, tile lists and
 ground shadows. The renderer averages linear light before tone mapping.
 It draws labels and axes once at output size. More samples cost more CPU
 time. Both sampled modes store one extra 12-byte RGB sum per output pixel
-(about 24 MiB at 1920 × 1080), independent of sample count.
+(about 24 MiB at 1920 × 1080), independent of sample count. Each view
+reuses the same depth, visibility, guide and transparency buffers across
+samples. Repeated passes can cache four bytes of occlusion offsets per
+pixel (up to 16 MiB per view). Small four-sample views skip this cache.
 
 Studio previews, filmstrips and Studio movies read base colour, emission,
 metallic, roughness, normal and occlusion images. They use the image's UV

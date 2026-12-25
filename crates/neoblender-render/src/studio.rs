@@ -956,6 +956,32 @@ impl AoPattern {
     }
 }
 
+/// Per-view memory. Refill the depth buffer before drawing each sample
+/// and overwrite the guide channels only where there is a visible hit.
+struct PassBuffers {
+    gbuf: Vec<GPixel>,
+    overlays: Vec<blend::Overlay>,
+    hdr_col: Vec<[f32; 3]>,
+    lin_depth: Vec<f32>,
+    world_nrm: Vec<[f32; 3]>,
+    obj_id_buf: Vec<u32>,
+    emissive_mask: Vec<bool>,
+}
+
+impl PassBuffers {
+    fn new(pixels: usize, bands: usize) -> Self {
+        Self {
+            gbuf: vec![GPixel::default(); pixels],
+            overlays: (0..bands).map(|_| blend::Overlay::default()).collect(),
+            hdr_col: vec![[0.; 3]; pixels],
+            lin_depth: vec![0.; pixels],
+            world_nrm: vec![[0.; 3]; pixels],
+            obj_id_buf: vec![0; pixels],
+            emissive_mask: vec![false; pixels],
+        }
+    }
+}
+
 fn render_single_view(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -980,7 +1006,7 @@ fn render_single_view(
         || contact.get_or_init(|| contact::Contact::new(scene, frame, scene_aabb, tris, materials, bindings));
     let tiles_x = wu.div_ceil(TILE);
     let projection = OnceLock::new();
-    let rasterize = |sample: [f32; 2]| {
+    let rasterize = |buffers: &mut PassBuffers, pass: usize, sample: [f32; 2]| {
         let (screen_tris, tile_bins) = projection.get_or_init(|| {
             let screen_tris = Projected::new(tris, cam, w, h);
 
@@ -1007,16 +1033,20 @@ fn render_single_view(
         // 3. Each worker owns complete horizontal bands, so rasterize straight
         // into the final G-buffer. Keep the 32x32 edge-function origins and
         // primitive order intact (both affect depth ties along shared edges).
-        let mut gbuf = vec![GPixel::default(); total];
+        let PassBuffers { gbuf, overlays, .. } = buffers;
         let overlay_shader = bindings
             .alpha
             .then(|| shading::Shader::new(scene, cam, screen_tris, tris, materials, bindings, make_contact()));
-        let overlays: Vec<_> = gbuf
-            .par_chunks_mut(wu * TILE)
+        gbuf.par_chunks_mut(wu * TILE)
             .zip(tile_bins.par_chunks(tiles_x))
+            .zip(overlays.par_iter_mut())
             .enumerate()
-            .map_init(blend::Scratch::default, |scratch, (ty, (band, bins))| {
-                let mut overlay = blend::Overlay::default();
+            .for_each_init(blend::Scratch::default, |scratch, (ty, ((band, bins), overlay))| {
+                if pass > 0 {
+                    band.fill(GPixel::default());
+                    overlay.color.clear();
+                    overlay.front.clear();
+                }
                 let y0 = ty * TILE;
                 let th = TILE.min(hu - y0);
                 for (tx, bin) in bins.iter().enumerate() {
@@ -1052,27 +1082,44 @@ fn render_single_view(
                         }
                     }
                     if let Some(shader) = &overlay_shader {
-                        scratch.resolve(band, &mut overlay, shader, [x0, y0], [wu, hu], opts.wireframe, sample);
+                        scratch.resolve(band, overlay, shader, [x0, y0], [wu, hu], opts.wireframe, sample);
                     }
                 }
-                overlay
-            })
-            .collect();
-        (screen_tris, gbuf, overlays)
+            });
+        screen_tris
     };
     let samples = resources.samples.points();
     let mut film = sampling::Film::new(w, h, samples.len());
+    let mut buffers = PassBuffers::new(total, hu.div_ceil(TILE));
+    let mut local = AoPattern::default();
+    // A short pass over a thumbnail costs less than preparing another
+    // offset field. Reuse a sheet's pattern whenever one already exists.
+    let repeated = samples.len() >= 16 || (samples.len() >= 4 && total >= 65_536);
+    let ao = if opts.ssao && repeated && resources.ao.offsets.is_empty() {
+        local.prepare(w, h);
+        &local
+    } else {
+        &resources.ao
+    };
     // The first pass builds the ground map alongside camera-space
     // visibility. Reuse projection and tile bins for all later passes.
     for (pass, &sample) in samples.iter().enumerate() {
-        let ((screen_tris, gbuf, overlays), shadows) = if let Some(shadows) = contact.get() {
-            (rasterize(sample), shadows)
+        let (screen_tris, shadows) = if let Some(shadows) = contact.get() {
+            (rasterize(&mut buffers, pass, sample), shadows)
         } else {
-            rayon::join(|| rasterize(sample), make_contact)
+            rayon::join(|| rasterize(&mut buffers, pass, sample), make_contact)
         };
         let shader = shading::Shader::new(scene, cam, screen_tris, tris, materials, bindings, shadows);
         shade_sample(
-            &mut film, pass, sample, &shader, gbuf, overlays, scene_aabb, opts, resources, shadows,
+            &mut film,
+            pass,
+            sample,
+            &shader,
+            &mut buffers,
+            scene_aabb,
+            opts,
+            ao,
+            shadows,
         );
     }
     let mut img = film.image;
@@ -1103,11 +1150,10 @@ fn shade_sample(
     pass: usize,
     sample: [f32; 2],
     shader: &shading::Shader<'_>,
-    mut gbuf: Vec<GPixel>,
-    overlays: Vec<blend::Overlay>,
+    buffers: &mut PassBuffers,
     scene_aabb: &Aabb,
     opts: &StudioOptions,
-    resources: &StudioResources,
+    ao: &AoPattern,
     shadows: &contact::Contact,
 ) {
     let cam = shader.cam;
@@ -1134,11 +1180,15 @@ fn shade_sample(
     };
     let grid_fade_radius = (diag * 3.2).max(3.5);
     let show_floor_plane = !cam.is_ortho || cam.forward.z.abs() > 0.25;
-    let mut hdr_col = vec![[0.0f32; 3]; total];
-    let mut lin_depth = vec![0.0f32; total];
-    let mut world_nrm = vec![[0.0f32; 3]; total];
-    let mut obj_id_buf = vec![u32::MAX; total];
-    let mut emissive_mask = vec![false; total];
+    let PassBuffers {
+        gbuf,
+        overlays,
+        hdr_col,
+        lin_depth,
+        world_nrm,
+        obj_id_buf,
+        emissive_mask,
+    } = buffers;
 
     let inv_w = 1.0 / w as f64;
     let inv_h = 1.0 / h as f64;
@@ -1231,6 +1281,7 @@ fn shade_sample(
                     }
 
                     r_col[px] = bg;
+                    r_obj[px] = u32::MAX;
                 }
             }
         });
@@ -1238,19 +1289,18 @@ fn shade_sample(
     // Only wireframes need triangle identities after shading. Recover
     // original (pre-clip) barycentrics from the visible pixels on demand.
     let wire = opts.wireframe.then(|| {
-        for (band, overlay) in gbuf.chunks_mut(wu * TILE).zip(&overlays) {
+        for (band, overlay) in gbuf.chunks_mut(wu * TILE).zip(overlays.iter()) {
             for (pixel, hit) in band.iter_mut().zip(&overlay.front) {
                 if hit.tri_idx != u32::MAX {
                     *pixel = *hit;
                 }
             }
         }
-        gbuf
+        gbuf.as_slice()
     });
 
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
     let angles = AoAngles::new(w, h);
-    let ao = &resources.ao;
     debug_assert!(ao.offsets.is_empty() || ao.offsets.len() == total);
     let projection = occlusion::Projection::new(cam, w, h, sample);
     let ssao_range = (diag as f32 * 0.14).max(0.05);
