@@ -2267,9 +2267,8 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     if crate::pathtracer::source().is_some() || material_specialization() || curve_specialization()
         || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || !crate::pathtracer::filter_glossy() || crate::pathtracer::physics_unclamped()
-        // R6 product shaders use the generic material layout by default.
-        // Specialised uploads must also compile the corresponding variant.
-        || layer_mean_enabled()
+        // Match the defaults baked into metal_pt.metal.
+        || !layer_mean_enabled() || fixed_reference_enabled()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
         || neoblender_ir::envvar::var_os("CLAMP_VALUE").is_some()
@@ -2951,12 +2950,11 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
 }
 
 // Pipeline specialization and material uploads must agree for this process.
-// The default path keeps the R2 reference evaluation intact.
+// Set NB_CORE_LAYER_MEAN=0 to evaluate the same integral at every hit.
 fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        crate::pathtracer::specialized_transport()
-            && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
+        crate::pathtracer::reciprocal_bsdf() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() != Ok("0")
     })
 }
 
@@ -2965,7 +2963,9 @@ fn layer_mean_enabled() -> bool {
 fn fixed_reference_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
+        crate::pathtracer::specialized_transport()
+            && layer_mean_enabled()
+            && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
     })
 }
 
@@ -3231,8 +3231,8 @@ fn cached_conductor_uses_the_same_knots_and_direction_on_both_legs() {
     }
 }
 
-fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
-    let extended = if curve_specialization() {
+fn material_buffer(g: &Gpu, mats: &[MatG], ctx: &Ctx, still: bool) -> Result<Buffer, String> {
+    let extended = if still && curve_specialization() {
         direction_records(mats, material_specialization())
     } else {
         None
@@ -3243,7 +3243,8 @@ fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
         }
     }
     let buffer = buf_with(&g.dev, extended.as_deref().unwrap_or(mats)).ok_or("material buffer")?;
-    if !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0) {
+    if ctx.transport.directional != 0 || !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0)
+    {
         return Ok(buffer);
     }
     static PREPARE: OnceLock<Result<Pso, String>> = OnceLock::new();
@@ -4269,7 +4270,7 @@ fn render_attempt(
     let upload_shading = || -> Result<ShadingBuffers, String> {
         Ok(ShadingBuffers {
             key: shading_key,
-            b_mats: still_materials(g, &mats)?,
+            b_mats: material_buffer(g, &mats, ctx, true)?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: if di != 0 {
@@ -8056,7 +8057,7 @@ impl GpuAnimSession {
                 meshl.is_empty() && ls.mesh_entry.is_none(),
                 env.solid.is_some(),
             ),
-            b_mats: buf_with(dev, &mats).ok_or("buffer")?,
+            b_mats: material_buffer(g, &mats, ctx, false)?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,

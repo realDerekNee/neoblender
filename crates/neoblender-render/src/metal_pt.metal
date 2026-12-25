@@ -43,7 +43,7 @@ constant uint MAX_TRANSPARENT = 8;
 #define NB_FIXED_REF 0
 #endif
 #ifndef NB_LAYER_MEAN
-#define NB_LAYER_MEAN 0
+#define NB_LAYER_MEAN 1
 #endif
 #ifndef NB_UNCLAMPED
 #define NB_UNCLAMPED 0
@@ -1158,35 +1158,38 @@ inline float2 coat_loss(device const float *tab, float alpha, float mu, float et
 }
 
 #if NB_RECIPROCAL
-// The same midpoint integral as exit_layer, independent of both ray
-// directions. Store the sum, retaining the original order and final scale.
-inline float layer_sum(device const float *tab, float alpha, float eta) {
-    float avg = 0.f;
-    for (uint j = 0; j < 16; ++j) {
-        float mu = sqrt((float(j) + 0.5f) / 16.f);
-        avg += layer_reflection(tab, alpha, mu, eta);
+// exit_layer needs the mean joint transmission. Integrate the specular
+// reflection beneath its coat, retaining the same 16 samples and order.
+inline float2 layer_sums(device const float *tab, float coat_w, float coat_alpha,
+                         bool spec, float spec_alpha, float spec_eta) {
+    float coat_sum = 0.f, spec_sum = 0.f;
+    for (uint i = 0; i < 16; ++i) {
+        float mu = sqrt((float(i) + 0.5f) / 16.f);
+        float r = coat_w > 0.f ? layer_reflection(tab, coat_alpha, mu, COAT_IOR) : 0.f;
+        coat_sum += r;
+        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(tab, spec_alpha, mu, spec_eta);
     }
-    return avg;
+    return float2(coat_sum, spec_sum);
 }
 
-#endif
-
-#if NB_RECIPROCAL && NB_LAYER_MEAN
-// One thread per material on a still shading-cache miss. Two unused .w
-// channels in MatG carry the sums. Zero requests the uncached evaluation
-// (also covers animation, where this prepass is never submitted).
+#if NB_LAYER_MEAN
+// Ordinary materials leave two unused lanes in MatG. Zero requests
+// per-hit evaluation, including any dynamically modified parameters.
 kernel void prepare_layer_means(device MatG *mats [[buffer(0)]],
                                 device const float *tab [[buffer(1)]],
                                 uint i [[thread_position_in_grid]]) {
     device MatG &m = mats[i];
-    // Prepared materials use color2.w for layer weights, never overwrite them.
     if ((m.flags & ~3u) != 0u) return;
     float cr = saturate(m.p2.x);
     float r = saturate(m.base.w);
     float ior = max(m.p1.y, 1.e-5f);
-    if (m.p1.w > WEIGHT_CUTOFF) m.emis.w = layer_sum(tab, cr*cr, COAT_IOR);
-    if (abs(ior - 1.f) > 1.e-6f) m.color2.w = layer_sum(tab, r*r, ior);
+    float coat = m.p1.w > WEIGHT_CUTOFF ? saturate(m.p1.w) : 0.f;
+    bool spec = abs(ior - 1.f) > 1.e-6f;
+    float2 sums = layer_sums(tab, coat, cr*cr, spec, r*r, ior);
+    m.emis.w = sums.x;
+    m.color2.w = sums.y;
 }
+#endif
 #endif
 
 // Directional LTC scale, shear and single-scatter albedo. See sheen_ltc.in.
@@ -1283,7 +1286,8 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
 #if NB_RECIPROCAL && NB_LAYER_MEAN
-        if ((m.flags & ~3u) == 0u && l.alpha == ca && cr == saturate(m.p2.x)) c.layer_sums.x = m.emis.w;
+        if ((m.flags & ~3u) == 0u && gain == 1.f && !second && cr == saturate(m.p2.x))
+            c.layer_sums.x = m.emis.w;
 #endif
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
         push_lobe(c, l, cw * albedo, ca, want_aov, aov);
@@ -1373,9 +1377,13 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior;
         l.tint = (m.flags & (524288u | 128u)) ? coat_n : float3(0);
 #if NB_RECIPROCAL && NB_LAYER_MEAN
-        // Brushed or mapped roughness can vary across the same material.
+        // Intrinsic roughness drives the integral, even after Filter Glossy.
+        // A map, a mixed closure or a missing coat can change the joint term.
         float static_r = saturate(m.base.w);
-        if ((m.flags & ~3u) == 0u && l.alpha == static_r * static_r && ior == max(m.p1.y, 1.e-5f)) c.layer_sums.y = m.color2.w;
+        if ((m.flags & ~3u) == 0u && gain == 1.f && !second &&
+            alpha0 == static_r * static_r && ior == max(m.p1.y, 1.e-5f) &&
+            (coat_w <= WEIGHT_CUTOFF || c.layer_sums.x > 0.f))
+            c.layer_sums.y = m.color2.w;
 #endif
         l.weight = w * em; l.sw = avg3(w) * layer;
         float escaped = layer;
@@ -1656,14 +1664,16 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         }
     }
     if (coat_w == 0.f && !spec) return 1.f;
-    float coat_sum = 0.f, spec_sum = 0.f;
-    for (uint i = 0; i < 16; ++i) {
-        float mu = sqrt((float(i) + 0.5f) / 16.f);
-        float r = coat_w > 0.f ? layer_reflection(c.tab, coat_alpha, mu, COAT_IOR) : 0.f;
-        coat_sum += r;
-        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+    float2 sums;
+#if NB_LAYER_MEAN
+    if ((coat_w > 0.f) == (c.layer_sums.x > 0.f) && (!spec || c.layer_sums.y > 0.f)) {
+        sums = float2(c.layer_sums.x, spec ? c.layer_sums.y : 0.f);
+    } else
+#endif
+    {
+        sums = layer_sums(c.tab, coat_w, coat_alpha, spec, spec_alpha, spec_eta);
     }
-    float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f + returned_mean;
+    float mean = 1.f - coat_w * (sums.x / 16.f) - sums.y / 16.f + returned_mean;
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 
