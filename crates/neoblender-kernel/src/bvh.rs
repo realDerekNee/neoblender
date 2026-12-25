@@ -122,6 +122,59 @@ impl MeshBvh {
         node_idx
     }
 
+    /// Visit boxes at most `gap` apart in original index order. The BVH
+    /// only prunes groups using the same signed distance as the final test.
+    /// No rounding of expanded bounds at exact physical thresholds.
+    pub(crate) fn nearby_boxes(boxes: &[Aabb], gap: f64, mut visit: impl FnMut(usize, usize, f64)) {
+        let n = boxes.len();
+        let mut check = |i: usize, j: usize| {
+            let d = boxes[i].signed_distance(&boxes[j]);
+            if d <= gap {
+                visit(i, j, d);
+            }
+        };
+        if n <= 32 {
+            for i in 0..n {
+                for j in i + 1..n {
+                    check(i, j);
+                }
+            }
+            return;
+        }
+        let centers: Vec<_> = boxes.iter().map(Aabb::center).collect();
+        let mut ids: Vec<_> = (0..n).collect();
+        let mut nodes = Vec::with_capacity(n);
+        Self::build_node(&mut nodes, &mut ids, boxes, &centers, 0, n);
+        let mut stack = Vec::new();
+        let mut candidates = Vec::new();
+        for (i, b) in boxes.iter().enumerate() {
+            candidates.clear();
+            stack.push(0u32);
+            while let Some(idx) = stack.pop() {
+                let node = &nodes[idx as usize];
+                if node.bounds.signed_distance(b) > gap {
+                    continue;
+                }
+                if node.prim_count == 0 {
+                    stack.push(node.left);
+                    stack.push(node.right);
+                } else {
+                    let at = node.first_prim as usize;
+                    candidates.extend(
+                        ids[at..at + node.prim_count as usize]
+                            .iter()
+                            .copied()
+                            .filter(|&j| j > i),
+                    );
+                }
+            }
+            candidates.sort_unstable();
+            for &j in &candidates {
+                check(i, j);
+            }
+        }
+    }
+
     pub fn bounds(&self) -> Aabb {
         self.nodes.first().map(|n| n.bounds).unwrap_or(Aabb::EMPTY)
     }
@@ -265,8 +318,23 @@ impl MeshBvh {
     /// Find all pairs `(tri_a, tri_b)` whose AABBs overlap between two BVHs.
     pub fn overlapping_pairs(&self, other: &MeshBvh) -> Vec<(usize, usize)> {
         let mut pairs = Vec::new();
+        self.visit_overlaps(other, |a, b| {
+            pairs.push((a, b));
+            true
+        });
+        pairs
+    }
+
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.nodes.capacity() * std::mem::size_of::<BvhNode>()
+            + self.prim_indices.capacity() * std::mem::size_of::<usize>()
+            + self.tri_aabbs.capacity() * std::mem::size_of::<Aabb>()
+    }
+
+    /// Visit overlapping triangles in traversal order until the visitor returns false.
+    pub(crate) fn visit_overlaps(&self, other: &MeshBvh, mut visit: impl FnMut(usize, usize) -> bool) {
         if self.nodes.is_empty() || other.nodes.is_empty() {
-            return pairs;
+            return;
         }
         let mut stack = vec![(0u32, 0u32)];
         while let Some((ia, ib)) = stack.pop() {
@@ -283,8 +351,8 @@ impl MeshBvh {
                     let sb = nb.first_prim as usize;
                     for &ta in &self.prim_indices[sa..sa + na.prim_count as usize] {
                         for &tb in &other.prim_indices[sb..sb + nb.prim_count as usize] {
-                            if self.tri_aabbs[ta].intersects(&other.tri_aabbs[tb]) {
-                                pairs.push((ta, tb));
+                            if self.tri_aabbs[ta].intersects(&other.tri_aabbs[tb]) && !visit(ta, tb) {
+                                return;
                             }
                         }
                     }
@@ -308,7 +376,6 @@ impl MeshBvh {
                 }
             }
         }
-        pairs
     }
 
     /// Fast O(log N) inside/outside classification via BVH ray-parity, automatically falling back
@@ -617,6 +684,73 @@ pub fn point_triangle_dist_sq(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
 mod tests {
     use super::*;
     use crate::primitives::make_sphere;
+
+    #[test]
+    fn nearby_boxes_match_full_scans_and_keep_order_at_physical_thresholds() {
+        let mut seed = 31_u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 32) as u32) as f64 / (u32::MAX as f64)
+        };
+        for scale in [0.001, 1.0, 25.4, 1000.0] {
+            let gap = 0.025 * scale;
+            let mut boxes = vec![
+                Aabb {
+                    min: Vec3::ZERO,
+                    max: Vec3::ZERO
+                };
+                33
+            ];
+            boxes.push(Aabb {
+                min: Vec3::X * gap,
+                max: Vec3::X * gap,
+            });
+            boxes.push(Aabb {
+                min: Vec3::X * f64::from_bits(gap.to_bits() + 1),
+                max: Vec3::X * 2.0 * gap,
+            });
+            boxes.push(Aabb {
+                min: Vec3::new(-2., -2., -0.1) * scale,
+                max: Vec3::new(2., 2., 0.) * scale,
+            });
+            for _ in 0..384 {
+                let p = Vec3::new(random() - 0.5, random() - 0.5, random() - 0.5) * scale;
+                let span = Vec3::new(random(), random(), random()) * (0.2 * scale);
+                boxes.push(Aabb {
+                    min: p - span,
+                    max: p + span,
+                });
+            }
+            for n in [0, 1, 12, 32, 33, boxes.len()] {
+                let mut reference = Vec::new();
+                for i in 0..n {
+                    for j in i + 1..n {
+                        let d = boxes[i].signed_distance(&boxes[j]);
+                        if d <= gap {
+                            reference.push((i, j, d.to_bits()));
+                        }
+                    }
+                }
+                let mut actual = Vec::new();
+                MeshBvh::nearby_boxes(&boxes[..n], gap, |i, j, d| actual.push((i, j, d.to_bits())));
+                assert_eq!(actual, reference);
+            }
+        }
+    }
+
+    #[test]
+    fn overlap_visitor_stops_without_materializing_the_other_pairs() {
+        let mut mesh = make_sphere(1., 12, 8);
+        mesh.indices = vec![mesh.indices[0]; 1024];
+        let bvh = MeshBvh::build(&mesh);
+        let mut seen = Vec::new();
+        bvh.visit_overlaps(&bvh, |i, j| {
+            seen.push((i, j));
+            seen.len() < 9
+        });
+        assert_eq!(seen, (0..9).map(|j| (0, j)).collect::<Vec<_>>());
+        assert_eq!(MeshBvh::build(&TriMesh::default()).overlapping_pairs(&bvh), vec![]);
+    }
 
     #[test]
     fn axis_aligned_rays_hit_spheres_through_the_bvh() {
