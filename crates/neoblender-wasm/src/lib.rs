@@ -11,7 +11,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod core {
-    use neoblender_dsl::SceneSession;
+    use neoblender_dsl::EditorSession;
     use neoblender_ir::{EvaluatedFrame, ExpectReport, Scene, SceneDiff, SceneSummary};
     use neoblender_kernel::evaluate_frame;
     use neoblender_render::{
@@ -90,7 +90,7 @@ pub mod core {
     }
 
     pub struct Core {
-        pub session: SceneSession,
+        pub session: EditorSession,
         pub summary: SceneSummary,
     }
 
@@ -102,7 +102,7 @@ pub mod core {
 
     impl Core {
         pub fn new() -> Self {
-            let session = SceneSession::new();
+            let session = EditorSession::new();
             let summary = SceneSummary::from_scene(&session.scene);
             Self { session, summary }
         }
@@ -568,7 +568,7 @@ impl Session {
 
     pub fn rollback(&mut self, name: &str) -> Result<(), JsError> {
         self.core.session.rollback(name).map_err(|e| JsError::new(&e))?;
-        self.core.summary = neoblender_ir::SceneSummary::from_scene(&self.core.session.scene);
+        self.core.summary = self.core.session.summary();
         Ok(())
     }
 }

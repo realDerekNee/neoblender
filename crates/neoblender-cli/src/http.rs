@@ -1,5 +1,5 @@
 use crate::{mcp::render_preview_sampled, requests};
-use neoblender_dsl::SceneSession;
+use neoblender_dsl::EditorSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{render_pathtrace, PathTraceOptions};
 use serde_json::{json, Value};
@@ -67,7 +67,7 @@ fn arguments(body: &[u8], path: &str) -> Result<Value, String> {
     Ok(v)
 }
 
-fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response, String> {
+fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Response, String> {
     let (w, h) = requests::size(args, (512, 512))?;
     match path {
         "/eval" => {
@@ -144,7 +144,7 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {}: {}", addr, e))?;
     eprintln!("NeoBlender HTTP worker listening on http://{}", addr);
-    let mut session = SceneSession::new();
+    let mut session = EditorSession::new();
     let mut live = crate::live::LiveTap::from_env();
 
     for stream in listener.incoming().flatten() {
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn studio_sampling_is_shared_by_http_and_mcp() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         post(&mut s, "/eval", &json!({"code":"part=cube(1)"})).unwrap();
         for n in [0, 2, 8, 32] {
             assert!(post(&mut s, "/render", &json!({"studio_samples":n})).is_err());
@@ -270,7 +270,7 @@ mod tests {
 
     #[test]
     fn requested_frame_is_shared_by_http_checks_and_stills() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let model = include_str!("../tests/fixtures/hinge.nb");
         let req = json!({"code":model,"require_expect":true,"frame":10.});
         let output = post(&mut s, "/eval", &req).unwrap();
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn http_rejects_malformed_edits_and_rolls_back_missing_or_failed_expectations() {
-        let mut session = SceneSession::new();
+        let mut session = EditorSession::new();
         let model = "plate = cube(1) | ground()\nknob = cube(0.2) | on(plate)\nexpect(\"touch\", knob, plate)";
         let ok = post(&mut session, "/eval", &json!({"code":model,"require_expect":true})).unwrap();
         assert_eq!(serde_json::from_slice::<Value>(&ok.2).unwrap()["expect"]["passed"], 1);

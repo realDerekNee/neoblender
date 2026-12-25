@@ -2,7 +2,7 @@ mod lightmix;
 
 use base64::Engine;
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
-use neoblender_dsl::SceneSession;
+use neoblender_dsl::EditorSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip_sampled, render_pathtrace_with_stats,
@@ -28,7 +28,7 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut out = stdout.lock();
-    let mut session = SceneSession::new();
+    let mut session = EditorSession::new();
     let mut bridge: Option<BlenderBridge> = None;
     let mut capture = None;
     let mut live = crate::live::LiveTap::from_env();
@@ -325,7 +325,7 @@ fn ensure_bridge<'a>(slot: &'a mut Option<BlenderBridge>) -> Result<&'a BlenderB
 }
 
 fn dispatch_tool(
-    session: &mut SceneSession,
+    session: &mut EditorSession,
     bridge: &mut Option<BlenderBridge>,
     capture: &mut Option<lightmix::Capture>,
     name: &str,
@@ -1027,13 +1027,13 @@ pub fn sample_timeline_frames(
 mod tests {
     use super::*;
 
-    fn call(session: &mut SceneSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
+    fn call(session: &mut EditorSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
         dispatch_tool(session, &mut None, &mut None, name, &args)
     }
 
     #[test]
     fn studio_samples_are_validated_before_changing_the_scene() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let change = json!({"code":"item=cube(1)","preview":"cam","studio_samples":2});
         assert!(call(&mut s, "nb_eval", change).is_err());
         assert!(s.scene.objects.is_empty());
@@ -1066,7 +1066,7 @@ mod tests {
 
     #[test]
     fn relight_reuses_only_the_current_capture_and_validates_edits_before_tracing() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let mut capture = None;
         let mut request = |name: &str, arg: Value| dispatch_tool(&mut s, &mut None, &mut capture, name, &arg);
         let code = "item = cube(1)\nlight_area(\"key\",pos=(2,-2,3),target=(0,0,0),size=(1,1),energy=10)";
@@ -1138,7 +1138,7 @@ mod tests {
             }
         }
         img.save_png(&png).unwrap();
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         call(
             &mut s,
             "nb_eval",
@@ -1172,7 +1172,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nb-mcp-readback-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (glb, obj) = (dir.join("a.glb"), dir.join("a.obj"));
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let code = "a = box(1, 1, 1) | mat(\"gold\")\nanim(a, 10..40, from_pos=(3, 0, 0), to_pos=(3, 2, 0))";
         let out = call(
             &mut s,
@@ -1254,7 +1254,7 @@ mod tests {
 
     #[test]
     fn selected_eval_pose_matches_observation_preview_and_static_output() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let input = include_str!("../tests/fixtures/hinge.nb");
         let dir = std::env::temp_dir().join(format!("nb-mcp-frame-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1299,7 +1299,7 @@ mod tests {
 
     #[test]
     fn eval_previews_every_view_and_rejects_unknown_ones() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let code = "a = box(1,0.5,0.3) | ground()";
         for view in ["quad", "iso", "front", "right", "left", "back", "top", "filmstrip"] {
             let out = call(&mut s, "nb_eval", json!({"code": code, "reset": true, "preview": view})).unwrap();
@@ -1322,7 +1322,7 @@ mod tests {
 
     #[test]
     fn observe_check_and_measure() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let code = "units(\"mm\")\na = box(10, 10, 10) | ground()\nb = box(10, 10, 10) | move(30, 0, 5)";
         call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap();
         let text = |out: Vec<Value>| out[0]["text"].as_str().unwrap().to_string();
@@ -1349,7 +1349,7 @@ mod tests {
 
     #[test]
     fn eval_and_observe_report_expectations() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let text = |out: Vec<Value>| out[0]["text"].as_str().unwrap().to_string();
         // Without expect(...) the reply is what it was.
         let t = text(
@@ -1388,7 +1388,7 @@ mod tests {
 
     #[test]
     fn delta_reports_global_edits_and_pending_restores_once() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         let model = "p=cube(1)\ntimeline(fps=30,frames=20)";
         call(&mut s, "nb_eval", json!({"code":model,"reset":true})).unwrap();
         call(&mut s, "nb_tx", json!({"action":"snapshot"})).unwrap();
@@ -1415,7 +1415,7 @@ mod tests {
 
     #[test]
     fn guarded_mcp_edit_rolls_back_before_any_export() {
-        let mut session = SceneSession::new();
+        let mut session = EditorSession::new();
         let model = "plate = cube(1) | ground()\nknob = cube(0.2) | on(plate)\nexpect(\"touch\", knob, plate)";
         call(&mut session, "nb_eval", json!({"code":model, "require_expect":true})).unwrap();
         let path = std::env::temp_dir().join(format!("nb-guard-mcp-{}.glb", std::process::id()));
@@ -1446,7 +1446,7 @@ mod tests {
 
     #[test]
     fn invalid_render_fields_and_mistyped_flags_fail_before_the_scene_changes() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         call(&mut s, "nb_eval", json!({"code":"base = cube(1)"})).unwrap();
         for arg in [
             json!({"width": -1}),
@@ -1468,7 +1468,7 @@ mod tests {
 
     #[test]
     fn failing_eval_says_the_scene_is_unchanged() {
-        let mut s = SceneSession::new();
+        let mut s = EditorSession::new();
         call(&mut s, "nb_eval", json!({"code": "a = box(1,1,1)", "reset": true})).unwrap();
         let err = call(&mut s, "nb_eval", json!({"code": "b = cube(1)\nc = nosuch(1)"})).unwrap_err();
         assert!(err.contains("SCENE UNCHANGED"), "{err}");

@@ -149,6 +149,15 @@ impl SceneSession {
 }
 
 impl EditLog {
+    pub(super) fn into_mesh_changes(self) -> std::collections::HashSet<String> {
+        let Some(log) = self.0 else { return Default::default() };
+        log.meshes
+            .into_keys()
+            .chain(log.uvs.into_keys())
+            .chain(log.skin.into_keys())
+            .collect()
+    }
+
     /// Called only before computing new weights for a nonempty rig and mesh.
     pub(super) fn before_rebind(&mut self, key: &str, mesh: &mut TriMesh) {
         if let Some(log) = &mut self.0 {
