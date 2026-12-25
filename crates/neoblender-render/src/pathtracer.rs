@@ -5741,14 +5741,23 @@ impl CpuGuidePlanes {
     // Zipping against a zero-length plane would also drop all radiance
     // chunks. Emit one empty option per work item for a color-only render.
     fn chunks(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = Option<CpuGuideChunk<'_>>> {
+        self.chunks_in(0..self.albedo.len(), span, count)
+    }
+
+    fn chunks_in(
+        &mut self,
+        range: std::ops::Range<usize>,
+        span: usize,
+        count: usize,
+    ) -> impl IndexedParallelIterator<Item = Option<CpuGuideChunk<'_>>> {
         use rayon::iter::Either;
         if self.albedo.is_empty() {
             Either::Left((0..count).into_par_iter().map(|_| None))
         } else {
             Either::Right(
-                self.albedo
+                self.albedo[range.clone()]
                     .par_chunks_mut(span)
-                    .zip(self.normal.par_chunks_mut(span))
+                    .zip(self.normal[range].par_chunks_mut(span))
                     .map(Some),
             )
         }

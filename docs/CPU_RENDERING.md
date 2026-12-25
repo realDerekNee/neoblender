@@ -134,6 +134,14 @@ Previews created without guides support only `Off`. The uniform passes
 skip adaptive stopping and liquid pilot passes. A standalone still with
 OIDN or adaptive sampling may look different.
 
+To yield between batches, `step(max_pixels)` visits up to that many
+pixels in the next pass. It stops on a complete pass and returns the
+number of pixels remaining, zero at a checkpoint. Call `partial_pixels()`
+to query progress. Only complete checkpoints can be displayed. A call to
+`advance(1)` during a partial pass finishes that pass. No extra film is
+allocated. The [JavaScript example](../npm/README.md#pausing-a-pass)
+shows how to pause and resume in a Worker.
+
 The [npm package](../npm/README.md#progressive-previews) exposes the same
 workflow through `Scene.createPreview`. For external meshes, each
 `createTracer()` view keeps separate images and world maps. Its geometry,

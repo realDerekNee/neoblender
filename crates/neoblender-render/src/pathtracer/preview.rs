@@ -29,6 +29,8 @@ pub struct CpuPreview {
     // An ideal pixel reuses the two guide slots for its deterministic sums.
     // All other slots continue accumulating the sampled guides as usual.
     fixed: Vec<bool>,
+    // Row-major prefix that already contains sample opts.samples.
+    partial: usize,
     resolved: [Option<Vec<[f32; 3]>>; 3],
 }
 
@@ -95,11 +97,13 @@ impl CpuPreview {
             color: vec![[0.; 3]; count as usize],
             guides: CpuGuidePlanes::new(count as usize, mode),
             fixed: Vec::new(),
+            partial: 0,
             resolved: [None, None, None],
         })
     }
 
-    /// Samples accumulated per pixel.
+    /// Number of complete samples per pixel. A pending pass counts only
+    /// once all pixels have received it.
     pub fn samples(&self) -> u32 {
         self.opts.samples
     }
@@ -122,26 +126,65 @@ impl CpuPreview {
         Ok(())
     }
 
-    /// Append a consecutive range of sample indices and return the total.
-    /// Keep the running sums intact when resolving an intermediate image.
+    /// Pixels already traced in the next sample pass. Zero at a checkpoint.
+    pub fn partial_pixels(&self) -> u32 {
+        self.partial as u32
+    }
+
+    /// Trace at most `max_pixels` of the next sample, in row-major order.
+    /// The return value counts pixels remaining to reach the checkpoint.
+    /// Pause between calls or call [Self::advance] to finish a pending pass.
+    /// A partial pass cannot be displayed or mistaken for a complete film.
+    pub fn step(&mut self, max_pixels: u32) -> Result<u32, String> {
+        if max_pixels == 0 {
+            return Err("step requires at least one pixel".into());
+        }
+        let start = self.samples();
+        let end = start.checked_add(1).ok_or("preview sample count overflow")?;
+        let next = self.partial.saturating_add(max_pixels as usize).min(self.color.len());
+        self.trace_range(self.partial..next, start, end);
+        let remaining = self.color.len() - next;
+        self.partial = if remaining == 0 {
+            self.opts.samples = end;
+            0
+        } else {
+            next
+        };
+        Ok(remaining as u32)
+    }
+
+    /// Add `samples` complete passes to the last checkpoint and return the
+    /// total. A pass started with [Self::step] counts as the first one.
     pub fn advance(&mut self, samples: u32) -> Result<u32, String> {
         if samples == 0 {
             return Err("advance requires at least one sample".into());
         }
         let start = self.samples();
         let end = start.checked_add(samples).ok_or("preview sample count overflow")?;
+        if self.partial > 0 {
+            self.step(u32::MAX)?;
+        }
+        if self.samples() < end {
+            self.trace_range(0..self.color.len(), self.samples(), end);
+            self.opts.samples = end;
+        }
+        Ok(end)
+    }
+
+    fn trace_range(&mut self, pixels: std::ops::Range<usize>, start: u32, end: u32) {
         self.resolved = [None, None, None];
         let fixed = &self.fixed;
         let (cam, ctx, mode, seed) = (&self.cam, &self.ctx, self.mode, self.opts.seed as u32);
         let span = cam.work_span();
-        let chunks = self.color.len().div_ceil(span);
-        self.color
+        let chunks = pixels.len().div_ceil(span);
+        let begin = pixels.start;
+        self.color[pixels.clone()]
             .par_chunks_mut(span)
-            .zip(self.guides.chunks(span, chunks))
+            .zip(self.guides.chunks_in(pixels, span, chunks))
             .enumerate()
             .for_each(|(chunk, (pixels, mut guides))| {
                 for (px, color) in pixels.iter_mut().enumerate() {
-                    let idx = chunk * span + px;
+                    let idx = begin + chunk * span + px;
                     let (x, y) = cam.frame_xy(idx);
                     let mode = if fixed.get(idx) == Some(&true) {
                         CpuGuideMode::Off
@@ -167,8 +210,6 @@ impl CpuPreview {
                     }
                 }
             });
-        self.opts.samples = end;
-        Ok(end)
     }
 
     fn prepare_fixed_guides(&mut self) {
@@ -250,6 +291,9 @@ impl CpuPreview {
     /// Display the current film. Exposure and view changes reuse the
     /// previous linear resolve, including any denoising and bloom.
     pub fn image(&mut self, view: ViewTransform, exposure: f32) -> Result<ImageBuffer, String> {
+        if self.partial != 0 {
+            return Err("partial preview pass: finish it with step() or advance() before displaying".into());
+        }
         if self.samples() == 0 {
             return Err("call advance() before displaying the preview".into());
         }
@@ -384,6 +428,49 @@ mod tests {
             }
             preview.set_filter(PreviewFilter::Atrous).unwrap();
             assert_eq!(preview.resolve(), denoise_atrous(&b, 4));
+        }
+    }
+
+    #[test]
+    fn sliced_sampling_matches_full_passes_across_rows_and_filter_changes() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            include_str!("../../../../examples/02_studio_product_turntable.nb"),
+            true,
+        )
+        .unwrap();
+        let frame = neoblender_kernel::evaluate_frame(&s.scene, 26.125);
+        for denoise in [true, false] {
+            let make = || CpuPreview::new(&s.scene, &frame, 43, 21, 6, 1234, denoise).unwrap();
+            let (mut p, mut reference) = (make(), make());
+            let show = |p: &mut CpuPreview| p.image(ViewTransform::AgxThree, 0.);
+            for budget in [1, 7, 42, 43, 91, 407, 903, u32::MAX] {
+                let n = p.samples();
+                while p.step(budget).unwrap() > 0 {
+                    let offset = p.partial_pixels();
+                    assert_eq!(p.samples(), n);
+                    assert!(show(&mut p).is_err());
+                    assert!(p.step(0).is_err());
+                    assert!(p.advance(0).is_err());
+                    if n > 0 {
+                        assert!(p.advance(u32::MAX).is_err());
+                    }
+                    assert_eq!(p.partial_pixels(), offset);
+                }
+                assert_eq!(p.partial_pixels(), 0);
+                assert_eq!(p.samples(), reference.advance(1).unwrap());
+                assert_eq!(show(&mut p).unwrap().rgba, show(&mut reference).unwrap().rgba);
+            }
+            assert_eq!(p.step(65).unwrap(), 838);
+            if denoise {
+                p.set_filter(PreviewFilter::Guided).unwrap();
+                reference.set_filter(PreviewFilter::Guided).unwrap();
+            }
+            assert_eq!(p.advance(3).unwrap(), reference.advance(3).unwrap());
+            assert_eq!(p.color, reference.color);
+            assert_eq!(p.guides.albedo, reference.guides.albedo);
+            assert_eq!(p.guides.normal, reference.guides.normal);
+            assert_eq!(show(&mut p).unwrap().rgba, show(&mut reference).unwrap().rgba);
         }
     }
 

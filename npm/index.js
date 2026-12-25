@@ -134,6 +134,14 @@ class Preview {
   get samples() {
     return this._live().samples;
   }
+  get partialPixels() {
+    return this._live().partialPixels;
+  }
+  step(maxPixels) {
+    const p = this._live();
+    uint(maxPixels, 'maxPixels', 1);
+    return call(() => p.step(maxPixels));
+  }
   advance(samples = 1) {
     const p = this._live();
     uint(samples, 'samples', 1);

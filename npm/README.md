@@ -108,6 +108,32 @@ With either option and dimensions of at least 4 × 4, call
 requires a new preview. The separate `renderPathtrace` method still takes a
 boolean for `denoise`.
 
+#### Pausing a pass
+
+A Worker can yield between short batches. `step(maxPixels)` traces the
+next pixels in row order. It returns the number still needed to finish
+one pass. A large budget stops at the next complete pass. The budget
+counts pixels, so elapsed time varies with scene complexity.
+
+```js
+// Call this on a fresh preview or to resume one that was paused.
+// Each invocation stops as soon as one more pass has finished.
+async function nextImage(frame, isPaused) {
+  while (!isPaused()) {
+    if (frame.step(2048) === 0) return frame.rgba();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  return null;
+}
+```
+
+While paused, keep the previous image on screen. `frame.samples` counts
+complete passes. `frame.partialPixels` tracks progress within the next
+one. Calls to `png()` or `rgba()` during a partial pass throw. Resume
+with more `step()` calls or use `advance()` to finish that pass in one
+call. `advance(3)` advances three checkpoints, including the pending one.
+Denoising and encoding still run synchronously at a checkpoint.
+
 ### Viewers with their own meshes
 
 After `await init()`, `createTracer()` returns a lower-level renderer for

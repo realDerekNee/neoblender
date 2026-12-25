@@ -81,6 +81,49 @@ try {
 }
 assert.throws(() => film.setDenoise(false), /freed/);
 assert.throws(() => scene.createPreview({ width: 3, height: 10, denoise: 'guided' }), /4x4/);
+// A worker may pause on an arbitrary pixel and later resume or finish
+// the current pass with advance(). Only complete checkpoints can display.
+for (const denoise of [false, true, 'guided']) {
+  const sliced = scene.createPreview({ ...size, denoise });
+  const whole = scene.createPreview({ ...size, denoise });
+  const area = size.width * size.height;
+  try {
+    for (const budget of [37, 103, area, 0xFFFFFFFF]) {
+      let left = area;
+      do {
+        const pixels = sliced.step(budget);
+        left = Math.max(0, left - budget);
+        assert.equal(pixels, left);
+        if (left) {
+          assert.equal(sliced.samples, whole.samples);
+          assert.throws(() => sliced.rgba(), /partial preview/);
+          assert.throws(() => sliced.png(), /partial preview/);
+          for (const bad of [0, -1, NaN, 1.5, 2 ** 32]) assert.throws(() => sliced.step(bad), RangeError);
+          assert.equal(sliced.partialPixels, area - left);
+        }
+      } while (left);
+      assert.equal(sliced.partialPixels, 0);
+      assert.equal(sliced.samples, whole.advance());
+      assert.deepEqual(sliced.png(), whole.png());
+    }
+    assert.equal(sliced.step(75), area - 75);
+    assert.throws(() => sliced.advance(0xFFFFFFFF), /overflow/);
+    assert.equal(sliced.partialPixels, 75);
+    if (denoise) {
+      sliced.setDenoise(denoise === true ? 'guided' : true);
+      whole.setDenoise(denoise === true ? 'guided' : true);
+    }
+    assert.equal(sliced.advance(3), whole.advance(3));
+    assert.equal(sliced.partialPixels, 0);
+    assert.deepEqual(sliced.rgba(), whole.rgba());
+  } finally {
+    sliced.free();
+    whole.free();
+  }
+  assert.throws(() => sliced.step(1), /freed/);
+  assert.throws(() => sliced.partialPixels, /freed/);
+}
+
 const snapshot = scene.createPreview(size);
 assert.throws(() => snapshot.setDenoise('guided'), /denoising enabled/);
 const expected = scene.renderPathtrace({ ...size, denoise: false, samples: 3 }).png;
