@@ -221,30 +221,30 @@ pub fn tool_schemas() -> Value {
     json!([
         {
             "name": "nb_eval",
-            "description": "Apply NeoBlender DSL, lint, check expect(), preview and export in one call. Failed scripts leave the scene unchanged. Fix and resend the full script.",
+            "description": "Apply NeoBlender DSL, lint, check expect(), preview and export. Script errors roll back the edit. Fix and retry.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "code": { "type": "string", "description": "NeoBlender DSL source" },
-                    "reset": { "type": "boolean", "description": "Clear first (default false)" },
-                    "frame": { "type": "number", "description": "Still frame for preview, bounds, lint, unpinned checks and OBJ/STL/3MF" },
-                    "require_expect": { "type": "boolean", "description": "Roll back if expect() fails or is absent" },
-                    "lint": { "type": "boolean", "description": "Topology, contacts, framing and motion (default on)" },
-                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad shows front/right/top/camera" },
-                    "wireframe": { "type": "boolean", "description": "Show preview edges" },
-                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Subpixel samples for Studio stills and filmstrips (default 1)" },
-                    "out": { "type": "array", "items": { "type": "string" }, "description": "Output paths (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4). GLB, OBJ, STL and native 3MF exports report read-back differences." }
+                    "code": { "type": "string" },
+                    "reset": { "type": "boolean", "default": false, "description": "Clear first" },
+                    "frame": { "type": "number", "description": "Pose for preview, bounds, lint, unpinned checks, OBJ/STL/3MF" },
+                    "require_expect": { "type": "boolean", "description": "Roll back on missing or failed expect()" },
+                    "lint": { "type": "boolean", "description": "Topology, contacts, framing, motion (default on)" },
+                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad = front/right/top/cam" },
+                    "wireframe": { "type": "boolean" },
+                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Samples per Studio/filmstrip pixel (default 1)" },
+                    "out": { "type": "array", "items": { "type": "string" }, "description": "Paths for GLB, OBJ, STL or native 3MF with read-back checks, or .blend/.usda/.svg/.mp4" }
                 },
                 "required": ["code"]
             }
         },
         {
             "name": "nb_observe",
-            "description": "Inspect scene or part, lint, check exports and expectations, measure bounds (a), overlap/distance (a,b) or ray hits, compare silhouettes (IoU and fixes).",
+            "description": "Inspect parts, lint and check exports or expectations. Measure bounds (a), gap/overlap (a,b) or ray hits. Compare silhouettes (IoU and fixes).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure", "compare", "expect"], "description": "Default delta" },
+                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure", "compare", "expect"], "default": "delta" },
                     "part": { "type": "string", "description": "Object ID" },
                     "frame": { "type": "number" },
                     "profile": { "type": "string", "enum": ["general", "game", "print"] },
@@ -262,33 +262,33 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_render",
-            "description": "Studio, filmstrip, denoised pathtrace, shots, cached relight, Blender, SVG or MP4. Change gains, look or exposure to reuse a relight capture.",
+            "description": "Render a view, shots or video. Relight reuses a capture across gains, look and exposure edits.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "shots", "relight", "cycles", "eevee", "mp4", "svg"] },
-                    "gains": { "type": "object", "description": "Relight a group by a non-negative gain or [r,g,b] (default 1, zero off)" },
-                    "aliases": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Map light IDs to up to 8 groups plus world and emissive for relight" },
+                    "gains": { "type": "object", "description": "Per-group nonnegative gain or [r,g,b] (default 1, 0 off)" },
+                    "aliases": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Map light IDs to 8 groups max, plus world and emissive" },
                     "device": { "type": "string", "enum": ["auto", "cpu", "gpu"] },
                     "look": { "type": "string", "description": "View transform, e.g. agx or standard" },
-                    "exposure": { "type": "number", "description": "Exposure in stops for pathtrace or relight" },
+                    "exposure": { "type": "number", "description": "Stops for pathtrace/relight" },
                     "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
-                    "wireframe": { "type": "boolean", "description": "Show studio edges" },
-                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Subpixel samples for Studio stills and filmstrips (default 1)" },
+                    "wireframe": { "type": "boolean" },
+                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Samples per Studio/filmstrip pixel (default 1)" },
                     "out": { "type": "string", "description": "Path, else inline PNG" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
                     "samples": { "type": "integer", "description": "12 pathtrace/relight, 32 Cycles/EEVEE" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
-                    "region": { "type": "array", "description": "Pathtrace patch [x,y,w,h] over an existing out file" }
+                    "region": { "type": "array", "description": "Pathtrace [x,y,w,h] into existing out" }
                 },
                 "required": ["mode"]
             }
         },
         {
             "name": "nb_blend",
-            "description": "Inspect or compile .blend, or run unrestricted bpy in NeoBlender's background Blender. Each compile starts a fresh file.",
+            "description": "Inspect .blend, compile a fresh file or run unrestricted bpy in background Blender.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -302,12 +302,12 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_tx",
-            "description": "Save or restore named snapshots of scene and variables, list or reset.",
+            "description": "Snapshot scene and variables, restore, list or reset.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["snapshot", "rollback", "list", "reset"] },
-                    "name": { "type": "string", "description": "Snapshot name" }
+                    "name": { "type": "string" }
                 },
                 "required": ["action"]
             }
