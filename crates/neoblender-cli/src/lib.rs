@@ -408,26 +408,42 @@ fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
         "ms":st.compile_ms, "editable_booleans":st.editable_booleans,"boolean_fallbacks":st.boolean_fallbacks})
 }
 
-// Slice after evaluation so camera paths, lights and timeline-dependent
-// scene construction still use the complete source timeline. A slice
-// starts a new render (fresh history, sample phase zero).
-fn movie_window<'a, T>(frames: &'a [T], window: Option<&str>) -> Result<&'a [T], String> {
-    let Some(spec) = window else {
-        return Ok(frames);
-    };
+// Resolve offsets before sampling any poses. Keep the scene's timeline
+// intact, including the original origin and key interpolation.
+fn movie_window(scene: &neoblender_ir::Scene, window: Option<&str>) -> Result<std::ops::RangeInclusive<u32>, String> {
+    let start = scene.timeline.start_frame;
+    let end = scene.timeline.end_frame.max(start);
+    let Some(spec) = window else { return Ok(start..=end) };
     let invalid = || {
         format!(
             "NB_MP4_FRAME_RANGE expects inclusive zero-based START:END within {} frames",
-            frames.len()
+            u64::from(end - start) + 1
         )
     };
     let (first, last) = spec.split_once(':').ok_or_else(invalid)?;
-    let first: usize = first.parse().map_err(|_| invalid())?;
-    let last: usize = last.parse().map_err(|_| invalid())?;
-    if first > last || last >= frames.len() {
+    let first: u32 = first.parse().map_err(|_| invalid())?;
+    let last: u32 = last.parse().map_err(|_| invalid())?;
+    if first > last || last > end - start {
         return Err(invalid());
     }
-    Ok(&frames[first..=last])
+    Ok(start + first..=start + last)
+}
+
+fn studio_movie(
+    scene: &neoblender_ir::Scene,
+    range: std::ops::RangeInclusive<u32>,
+    width: u32,
+    height: u32,
+    path: &Path,
+) -> Result<AnimRenderStats, String> {
+    use neoblender_render::video::render_studio_video;
+    if scene.animations.is_empty() && scene.cameras.first().is_none_or(|c| c.up_keys.is_empty()) {
+        let fixed = evaluate_frame(scene, *range.start() as f64);
+        return render_studio_video(scene, range.map(|_| &fixed), width, height, path);
+    }
+    let mut sampler = neoblender_kernel::FrameSampler::new(scene);
+    let frames = range.map(|i| sampler.sample(i as f64).clone());
+    render_studio_video(scene, frames, width, height, path)
 }
 
 fn movie_sampling(samples: Option<u32>) -> Result<(u32, neoblender_render::video::VideoSampling), String> {
@@ -505,6 +521,7 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
         })),
         "cpu_frames": st.cpu_frames, "single_frame_gpu_frames": st.single_frame_gpu_frames,
         "static_reuse_frames": st.static_reuse_frames,
+        "studio_rasterized_frames": matches!(mode, VideoMode::Studio).then(|| st.cpu_frames.saturating_sub(st.static_reuse_frames)),
         "moving_glass_adaptive_frames": st.moving_glass_adaptive_frames,
         "moving_glass_full_frames": st.moving_glass_full_frames,
     })
@@ -1301,8 +1318,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     if let Some(ref p) = mp4_out {
         let t = Instant::now();
-        let frames = mcp::sample_timeline_frames(&session.scene, None);
-        let frames = movie_window(&frames, neoblender_ir::envvar::var("MP4_FRAME_RANGE").ok().as_deref())?;
+        let range = movie_window(
+            &session.scene,
+            neoblender_ir::envvar::var("MP4_FRAME_RANGE").ok().as_deref(),
+        )?;
         let (movie_spp, sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
         let mode = if mp4_pathtrace {
             VideoMode::PathTrace {
@@ -1317,22 +1336,28 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             motion_steps,
             temporal_stability: !no_temporal,
         };
-        let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
-        // Path-traced frames use the same view transform and exposure as a still of the scene (a shot's grade).
-        let st = neoblender_render::video::render_video_mp4_with_sampling(
-            &session.scene,
-            frames,
-            Some(&eval_fn),
-            width,
-            height,
-            mode,
-            vopts,
-            device,
-            look,
-            exposure,
-            sampling,
-            Path::new(p),
-        )?;
+        let st = if mp4_pathtrace {
+            // Path-traced transport can consult earlier and later poses.
+            let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
+            let frames: Vec<_> = range.map(|i| eval_fn(i as f64)).collect();
+            // Path-traced frames use the same view transform and exposure as a still of the scene (a shot's grade).
+            neoblender_render::video::render_video_mp4_with_sampling(
+                &session.scene,
+                &frames,
+                Some(&eval_fn),
+                width,
+                height,
+                mode,
+                vopts,
+                device,
+                look,
+                exposure,
+                sampling,
+                Path::new(p),
+            )?
+        } else {
+            studio_movie(&session.scene, range, width, height, Path::new(p))?
+        };
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
         if json_out {
             artifact(Path::new(p), "mp4", video_details(&st, width, height, mode, wall_ms));
@@ -1654,13 +1679,23 @@ mod video_tests {
 
     #[test]
     fn movie_windows_use_original_positions_and_are_inclusive() {
-        let f = [10, 11, 12, 13];
-        assert_eq!(movie_window(&f, None).unwrap(), &f);
-        assert_eq!(movie_window(&f, Some("1:2")).unwrap(), &[11, 12]);
-        assert_eq!(movie_window(&f, Some("3:3")).unwrap(), &[13]);
-        for input in ["0", "3:2", "0:4", "1:1:2", "-1:2", "0:"] {
-            assert!(movie_window(&f, Some(input)).is_err());
+        let mut scene = neoblender_ir::Scene::new();
+        scene.timeline.start_frame = 10;
+        scene.timeline.end_frame = 13;
+        assert_eq!(movie_window(&scene, None).unwrap(), 10..=13);
+        assert_eq!(movie_window(&scene, Some("1:2")).unwrap(), 11..=12);
+        assert_eq!(movie_window(&scene, Some("3:3")).unwrap(), 13..=13);
+        for input in ["0", "3:2", "0:4", "1:1:2", "-1:2", "0:", "0:4294967296"] {
+            assert!(movie_window(&scene, Some(input)).is_err());
         }
+        scene.timeline.end_frame = 0;
+        assert_eq!(movie_window(&scene, None).unwrap(), 10..=10);
+        scene.timeline.start_frame = 0;
+        scene.timeline.end_frame = u32::MAX;
+        assert_eq!(
+            movie_window(&scene, Some("4294967294:4294967295")).unwrap(),
+            u32::MAX - 1..=u32::MAX
+        );
     }
 
     #[test]

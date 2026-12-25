@@ -6,7 +6,7 @@ use neoblender_dsl::SceneSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode,
+    PathTraceOptions, StudioOptions, StudioView,
 };
 
 /// Width / height of MCP's previews and renders when the call gives no size (512 x 512): what lint frames for.
@@ -420,9 +420,14 @@ fn dispatch_tool(
                                 text.push_str(&format!("EXPORT[{}]: studio quad png\n", p_str));
                             }
                             "mp4" | "gif" => {
-                                let frames = sample_timeline_frames(&session.scene, None);
-                                render_video_mp4(&session.scene, &frames, 640, 360, VideoMode::Studio, p)?;
-                                text.push_str(&format!("EXPORT[{}]: {} frames video\n", p_str, frames.len()));
+                                let stats = crate::studio_movie(
+                                    &session.scene,
+                                    crate::movie_window(&session.scene, None)?,
+                                    640,
+                                    360,
+                                    p,
+                                )?;
+                                text.push_str(&format!("EXPORT[{}]: {} frames video\n", p_str, stats.frames_rendered));
                             }
                             _ => {
                                 let (info, prepared) = crate::export_native(&session.scene, p, pose.as_ref())?;
@@ -699,10 +704,10 @@ fn dispatch_tool(
                 }
                 "mp4" => {
                     let p = Path::new(out_path.unwrap_or("neoblender_anim.mp4"));
-                    let frames = sample_timeline_frames(&session.scene, None);
-                    render_video_mp4(&session.scene, &frames, w, h, VideoMode::Studio, p)?;
+                    let stats =
+                        crate::studio_movie(&session.scene, crate::movie_window(&session.scene, None)?, w, h, p)?;
                     Ok(vec![
-                        json!({"type":"text","text":format!("MP4 rendered to {} ({} frames, {:.1}ms)", p.display(), frames.len(), t0.elapsed().as_secs_f64()*1000.0)}),
+                        json!({"type":"text","text":format!("MP4 rendered to {} ({} frames, {:.1}ms)", p.display(), stats.frames_rendered, t0.elapsed().as_secs_f64()*1000.0)}),
                     ])
                 }
                 "cycles" | "eevee" => {

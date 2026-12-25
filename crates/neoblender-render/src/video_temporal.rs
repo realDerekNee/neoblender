@@ -381,7 +381,10 @@ pub(crate) fn render(
     // A stationary camera provides no travel signal for an animated
     // reflector or off-screen emitter. Measure the light at every time.
     let fixed = poses.iter().all(|p| p.0 == poses[0].0);
-    let relit = fixed && frames.iter().any(|f| !crate::video::same_radiance_state(f, &frames[0]));
+    let relit = fixed
+        && frames
+            .iter()
+            .any(|f| !crate::video::same_radiance_state(scene, f, &frames[0]));
     let motion = moving.contains(&1) || plan.is_none() || relit;
     let mut keys: Vec<_> = if motion {
         (0..frames.len()).collect()
@@ -533,7 +536,7 @@ pub(crate) fn render(
             for i in start + 1..end {
                 // A held exposure has the exact same solution as the independent
                 // observation. A light or object change invalidates this shortcut.
-                if crate::video::same_radiance_state(&frames[i], &frames[end]) {
+                if crate::video::same_radiance_state(scene, &frames[i], &frames[end]) {
                     emit(i, right.image())?;
                     renderer.stats.static_reuse_frames += 1;
                     continue;

@@ -1,22 +1,26 @@
 use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer, PendingAnimFrame, RenderDevice};
-use crate::studio::{render_studio, StudioOptions, StudioView};
+mod encoder;
+mod studio_clip;
 use neoblender_ir::{EvaluatedFrame, Scene};
-use rayon::prelude::*;
 use std::io::Write;
 use std::path::Path;
-use std::process::{Command, Stdio};
+pub use studio_clip::render_studio_video;
 
 // The entire sampled scene/camera state must be exactly unchanged. A static
 // primary surface alone is not proof that its indirect illumination or shadow
 // visibility is unchanged, so partial dynamic regions are deliberately excluded.
-#[cfg(target_os = "macos")]
-pub(crate) fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
-    a.object_world == b.object_world
-        && a.object_aabb == b.object_aabb
-        && a.bone_world == b.bone_world
-        && a.camera_pos == b.camera_pos
-        && a.camera_target == b.camera_target
-        && a.scene_aabb == b.scene_aabb
+pub(crate) fn same_radiance_state(scene: &Scene, a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
+    std::ptr::eq(a, b)
+        || (a.camera_pos == b.camera_pos
+            && a.camera_target == b.camera_target
+            && scene
+                .cameras
+                .first()
+                .is_none_or(|c| c.up_keys.is_empty() || c.up_at(a.frame) == c.up_at(b.frame))
+            && a.scene_aabb == b.scene_aabb
+            && a.object_world == b.object_world
+            && a.object_aabb == b.object_aabb
+            && a.bone_world == b.bone_world)
 }
 
 // Avoid calibrating on holds and two-frame glass oscillations. Slot changes
@@ -136,16 +140,6 @@ pub use choose::render_auto_rgba;
 mod coverage;
 #[cfg(target_os = "macos")]
 pub use coverage::shot_coverage;
-
-fn find_ffmpeg() -> &'static str {
-    if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
-        "/opt/homebrew/bin/ffmpeg"
-    } else if Path::new("/usr/local/bin/ffmpeg").exists() {
-        "/usr/local/bin/ffmpeg"
-    } else {
-        "ffmpeg"
-    }
-}
 
 /// Render an animation sequence to H.264 MP4 (or palette-optimized GIF if `.gif` extension)
 /// by streaming raw RGBA frames directly into `ffmpeg` stdin.
@@ -297,28 +291,10 @@ pub fn render_video_mp4_with_sampling(
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
-    if width == 0 || height == 0 {
-        return Err(format!("Invalid video dimensions: {}x{}", width, height));
+    if matches!(mode, VideoMode::Studio) {
+        return render_studio_video(scene, frames, width, height, out_path);
     }
-
-    if let Some(parent) = out_path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.exists() {
-            std::fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create output directory {:?}: {}", parent, e))?;
-        }
-    }
-
-    let fps = if scene.timeline.fps.is_finite() && scene.timeline.fps > 0.0 {
-        scene.timeline.fps.clamp(1.0, 120.0)
-    } else {
-        30.0
-    };
-
-    let is_gif = out_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.eq_ignore_ascii_case("gif"))
-        .unwrap_or(false);
+    let is_gif = encoder::destination(width, height, out_path)?;
 
     let path_traced = matches!(mode, VideoMode::PathTrace { .. });
     // Ray visibility lives in the still renderer's per-object material copies: such scenes render frame by frame.
@@ -373,124 +349,12 @@ pub fn render_video_mp4_with_sampling(
     if (stills || temporal) && (shot.is_some() || transport.is_some()) {
         return Err("select only one of NB_VIDEO_DENOISE, NB_ANIM_SHOT or NB_ANIM_TRANSPORT".into());
     }
-    let ffmpeg = find_ffmpeg();
-    let size_arg = format!("{}x{}", width, height);
-    let fps_arg = format!("{:.3}", fps);
-
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args([
-        "-y",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-f",
-        "rawvideo",
-        "-pixel_format",
-        "rgba",
-        "-video_size",
-        &size_arg,
-        "-framerate",
-        &fps_arg,
-        "-i",
-        "pipe:0",
-    ]);
-
-    if is_gif {
-        cmd.args([
-            "-vf",
-            "split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer",
-        ]);
-    } else if rgb {
-        // Preserve the displayed RGB bytes, even on saturated one-pixel
-        // highlights. No 4:2:0 chroma resampling or limited-range roundtrip.
-        cmd.args([
-            "-c:v",
-            "libx264rgb",
-            "-pix_fmt",
-            "rgb24",
-            "-crf",
-            "0",
-            "-preset",
-            "ultrafast",
-            "-movflags",
-            "+faststart",
-        ]);
-    } else {
-        cmd.args([
-            "-vf",
-            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
-            "-c:v",
-            "libx264",
-            "-pix_fmt",
-            "yuv420p",
-            "-crf",
-            "18",
-            "-preset",
-            "fast",
-            "-movflags",
-            "+faststart",
-        ]);
-        if let Some(depth) = pathtrace_lookahead(mode, frames.len()) {
-            if neoblender_ir::envvar::var("ANIM_BOUNDED_LOOKAHEAD").map_or(true, |v| v != "0") {
-                cmd.arg("-x264-params")
-                    .arg(format!("rc-lookahead={depth}:sync-lookahead=0"));
-            }
-        }
-    }
-
-    cmd.arg(out_path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
-
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn ffmpeg ({}): {}", ffmpeg, e))?;
-
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| "Failed to open ffmpeg stdin pipe".to_string())?;
+    let (encoder, mut stdin) =
+        encoder::Encoder::start(scene, (width, height), mode, frames.len(), is_gif, rgb, out_path)?;
 
     let mut anim_stats = AnimRenderStats::default();
     let write_res: Result<(), String> = match mode {
-        VideoMode::Studio => {
-            // Render in parallel chunks so multi-core speed is high while memory stays bounded
-            let view = if !scene.cameras.is_empty() {
-                StudioView::Camera
-            } else {
-                StudioView::Iso
-            };
-            let opts = StudioOptions {
-                width,
-                height,
-                view,
-                wireframe: false,
-                show_axes: false,
-                show_labels: false,
-                ssao: true,
-            };
-            let mut res = Ok(());
-            for chunk in frames.chunks(16) {
-                let render = std::time::Instant::now();
-                let batch: Vec<_> = chunk.par_iter().map(|fr| render_studio(scene, fr, &opts)).collect();
-                anim_stats.render_cpu_ms += render.elapsed().as_secs_f64() * 1e3;
-                anim_stats.frames_rendered += batch.len();
-                anim_stats.cpu_frames += batch.len();
-                let write = std::time::Instant::now();
-                for img in batch {
-                    if let Err(e) = stdin.write_all(&img.rgba) {
-                        res = Err(format!("Failed writing frame to ffmpeg stdin: {}", e));
-                        break;
-                    }
-                }
-                anim_stats.write_ms += write.elapsed().as_secs_f64() * 1e3;
-                if res.is_err() {
-                    break;
-                }
-            }
-            res
-        }
+        VideoMode::Studio => unreachable!("studio sequence already dispatched"),
         #[cfg(target_os = "macos")]
         VideoMode::PathTrace { samples, .. } if temporal => crate::pathtracer::video_temporal::render(
             scene,
@@ -547,7 +411,7 @@ pub fn render_video_mp4_with_sampling(
             #[cfg(target_os = "macos")]
             let has_static_run = frames
                 .windows(5)
-                .any(|w| w.windows(2).all(|p| same_radiance_state(&p[0], &p[1])));
+                .any(|w| w.windows(2).all(|p| same_radiance_state(scene, &p[0], &p[1])));
             #[cfg(not(target_os = "macos"))]
             let has_static_run = false;
             let pixels = u64::from(width) * u64::from(height);
@@ -663,7 +527,7 @@ pub fn render_video_mp4_with_sampling(
                     if reuse && i >= run_end {
                         run_start = i;
                         run_end = i + 1;
-                        while run_end < frames.len() && same_radiance_state(fr, &frames[run_end]) {
+                        while run_end < frames.len() && same_radiance_state(scene, fr, &frames[run_end]) {
                             run_end += 1;
                         }
                         cached_mask = 0;
@@ -789,30 +653,7 @@ pub fn render_video_mp4_with_sampling(
         }
     };
 
-    // Close stdin so ffmpeg flushes and exits
-    let encode_flush_start = std::time::Instant::now();
-    drop(stdin);
-
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Failed waiting for ffmpeg process: {}", e))?;
-    anim_stats.encoder_flush_ms = encode_flush_start.elapsed().as_secs_f64() * 1e3;
-    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
-        eprintln!("hb: ffmpeg flush  {:7.2} ms", anim_stats.encoder_flush_ms);
-    }
-
-    write_res?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!(
-            "ffmpeg exited with status {}: {}",
-            output.status,
-            stderr.trim()
-        ));
-    }
-
-    Ok(anim_stats)
+    encoder.finish(stdin, write_res, anim_stats)
 }
 
 #[cfg(test)]
@@ -830,19 +671,21 @@ mod tests {
         }
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn repeating_a_frame_requires_identical_geometry_and_camera() {
-        let mut from = EvaluatedFrame::default();
-        from.frame = 179.;
+        let scene = Scene::default();
+        let from = EvaluatedFrame {
+            frame: 179.,
+            ..Default::default()
+        };
         let mut to = from.clone();
         to.frame = 180.;
-        assert!(same_radiance_state(&from, &to));
+        assert!(same_radiance_state(&scene, &from, &to));
         to.camera_pos[0] += 1e-9;
-        assert!(!same_radiance_state(&from, &to));
+        assert!(!same_radiance_state(&scene, &from, &to));
         to.camera_pos = from.camera_pos;
         to.object_aabb.insert("emitter".into(), to.scene_aabb);
-        assert!(!same_radiance_state(&from, &to));
+        assert!(!same_radiance_state(&scene, &from, &to));
     }
 
     #[test]

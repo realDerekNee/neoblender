@@ -4,6 +4,7 @@ use super::choose::{depth_map, H, W};
 use super::*;
 use crate::pathtracer::resolve_gpu_camera;
 use crate::temporal::CameraFrame;
+use rayon::prelude::*;
 use serde_json::{json, Value};
 
 type Cell = (f32, u32);
