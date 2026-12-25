@@ -33,6 +33,9 @@ libm = { version = "0.2.16", optional = true }
 # Live view (src/live.rs): a render travels to viewers as a progressive JPEG, not the agent's PNG.
 png = "0.17"
 jpeg-encoder = "0.7.1"
+# Stable within a build across one-shot CLI calls. Only for live mesh IDs.
+bytemuck = "1"
+foldhash = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 # `neoblender daemon`: descriptor passing (SCM_RIGHTS), peer credentials, flock, setsid.

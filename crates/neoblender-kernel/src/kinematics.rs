@@ -98,7 +98,9 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
     // 3b. Evaluate object constraints (LookAt, CopyLocation, CopyRotation, LimitLocation) in declaration order
     apply_object_constraints(&scene.constraints, &mut object_world);
 
-    // 4. Compute per-object world AABBs and global scene AABB
+    // 4. Instanced objects share local bounds, never world or posed
+    // bounds. A frame-local cache cannot go stale after an in-place edit.
+    let mut local_bounds: HashMap<&str, Aabb> = HashMap::new();
     let mut object_aabb = BTreeMap::new();
     let mut scene_aabb = Aabb::EMPTY;
     for (id, obj) in &scene.objects {
@@ -106,38 +108,48 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
             continue;
         }
         if let (Some(mesh), Some(wmat)) = (scene.meshes.get(&obj.mesh_id), object_world.get(id)) {
-            let mut aabb = mesh.aabb().transform(wmat);
-            if let Some(attach) = &obj.rig_attach {
+            let skin = obj.rig_attach.as_ref().and_then(|attach| {
                 if attach.bone_name.is_none()
                     && mesh.skin_joints.len() == mesh.positions.len()
                     && mesh.skin_weights.len() == mesh.positions.len()
                 {
-                    if let Some(rig) = scene.rigs.get(&attach.rig_id) {
-                        let matrices: Vec<Mat4> = rig
-                            .bones
-                            .iter()
-                            .map(|b| {
-                                bone_world
-                                    .get(&(rig.id.clone(), b.name.clone()))
-                                    .map_or(Mat4::IDENTITY, |v| v.0)
-                            })
-                            .collect();
-                        aabb = Aabb::EMPTY;
-                        for (i, p) in mesh.positions.iter().enumerate() {
-                            let p = wmat.transform_point(Vec3::from_array(*p));
-                            let mut posed = Vec3::ZERO;
-                            let mut sum = 0.;
-                            for (&j, &w) in mesh.skin_joints[i].iter().zip(&mesh.skin_weights[i]) {
-                                if let Some(m) = matrices.get(j as usize).filter(|_| w > 0.) {
-                                    posed += m.transform_point(p) * w as f64;
-                                    sum += w as f64;
-                                }
-                            }
-                            aabb.expand_point(if sum > 1e-6 { posed / sum } else { p });
+                    scene.rigs.get(&attach.rig_id)
+                } else {
+                    None
+                }
+            });
+            let aabb = if let Some(rig) = skin {
+                let matrices: Vec<Mat4> = rig
+                    .bones
+                    .iter()
+                    .map(|b| {
+                        bone_world
+                            .get(&(rig.id.clone(), b.name.clone()))
+                            .map_or(Mat4::IDENTITY, |v| v.0)
+                    })
+                    .collect();
+                let mut aabb = Aabb::EMPTY;
+                for (i, p) in mesh.positions.iter().enumerate() {
+                    let p = wmat.transform_point(Vec3::from_array(*p));
+                    let mut posed = Vec3::ZERO;
+                    let mut sum = 0.;
+                    for (&j, &w) in mesh.skin_joints[i].iter().zip(&mesh.skin_weights[i]) {
+                        if let Some(m) = matrices.get(j as usize).filter(|_| w > 0.) {
+                            posed += m.transform_point(p) * w as f64;
+                            sum += w as f64;
                         }
                     }
+                    aabb.expand_point(if sum > 1e-6 { posed / sum } else { p });
                 }
-            }
+                aabb
+            } else if scene.objects.len() == 1 || mesh.positions.len() < 32 {
+                mesh.aabb().transform(wmat)
+            } else {
+                local_bounds
+                    .entry(&obj.mesh_id)
+                    .or_insert_with(|| mesh.aabb())
+                    .transform(wmat)
+            };
             if aabb.is_valid() {
                 scene_aabb = scene_aabb.merge(&aabb);
                 object_aabb.insert(id.clone(), aabb);
@@ -966,6 +978,46 @@ pub fn bake_ik_to_bone_tracks(scene: &Scene) -> Scene {
 mod tests {
     use super::*;
     use neoblender_ir::{Bone, Transform};
+
+    #[test]
+    fn shared_bounds_follow_each_transform_and_in_place_edit() {
+        let mut scene = Scene::new();
+        let mut mesh = TriMesh::default();
+        mesh.positions = (0..65).map(|i| [i as f64, i as f64 * 0.5, (i % 3) as f64]).collect();
+        scene.meshes.insert("shape".into(), mesh);
+        for (i, id) in ["one", "two", "hidden"].into_iter().enumerate() {
+            scene.objects.insert(
+                id.into(),
+                neoblender_ir::SceneObject {
+                    id: id.into(),
+                    mesh_id: "shape".into(),
+                    material_id: "studio_clay".into(),
+                    transform: Transform {
+                        translation: [i as f64 * 120., 2., 3.],
+                        scale: [if i == 1 { -0.5 } else { 1.0 }, 2., 1.],
+                        rotation_deg: [0., i as f64 * 20., 30.],
+                    },
+                    parent: None,
+                    visible: i != 2,
+                    collection: "all".into(),
+                    tags: vec![],
+                    rig_attach: None,
+                },
+            );
+        }
+        for x in [64., 85.] {
+            scene.meshes.get_mut("shape").unwrap().positions[64][0] = x;
+            let ev = evaluate_frame(&scene, 0.);
+            assert_eq!(ev.object_aabb.len(), 2);
+            let mut expected = Aabb::EMPTY;
+            for id in ["one", "two"] {
+                let bounds = scene.meshes["shape"].aabb().transform(&ev.object_world[id]);
+                assert_eq!(ev.object_aabb[id], bounds);
+                expected = expected.merge(&bounds);
+            }
+            assert_eq!(ev.scene_aabb, expected);
+        }
+    }
 
     fn chain_scene(
         bones: &[(&str, Option<&str>, [f64; 3], [f64; 3])],

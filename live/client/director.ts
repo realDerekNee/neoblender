@@ -5,6 +5,8 @@
 import { connectLive, replay, Session, params, type Frame, type Step, type Header } from "./live";
 import { Theatre, type Look } from "./theatre";
 import { connectRoom } from "./room";
+import { isPhoto, isRender } from "./lapse";
+export { isPhoto };
 
 export type Hooks = {
   onTask?(text: string): void;
@@ -88,7 +90,8 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
       shown = -1;
       follow = true;
       open = [];
-      view.clear();
+      recent = [];
+      view.clear(true);
       hooks.onReset?.();
     } else if (ev.type === "task") hooks.onTask?.(ev.text);
     else if (ev.type === "thought") hooks.onThought?.(ev.text, sess.steps.length + 1, ev.agent);
@@ -236,10 +239,7 @@ export function dsl(src: string): string {
     .replace(/\|/g, '<span class="p">|</span>');
 }
 
-const isRender = (h: Header) => h.tool === "nb_render" || h.tool === "render";
 const isObserve = (h: Header) => h.tool === "nb_observe" || h.tool === "observe";
-/** A finished picture (path trace, Cycles, EEVEE), not one of the engine's viewport glances. */
-export const isPhoto = (h: Header) => isRender(h) && ["pathtrace", "cycles", "eevee"].includes(h.args?.mode ?? "pathtrace");
 const OBSERVE: Record<string, string> = { measure: "Measure", part: "Inspect", lint: "Lint", check: "Export check", expect: "Checks", compare: "Compare" };
 
 /** One readable line for a call: `case = cyl(0.02, 0.0085, …)`. Long point lists collapse to `[…]`. */

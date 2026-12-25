@@ -11,7 +11,8 @@ import { BokehPass } from "three/examples/jsm/postprocessing/BokehPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { MeshSurfaceSampler } from "three/examples/jsm/math/MeshSurfaceSampler.js";
-import type { Session, SceneMsg } from "./live";
+import { sameMatrix, type Session, type SceneMsg } from "./live";
+import { decodeGeometry } from "./geometry";
 
 type Mat = SceneMsg["materials"][string] & { ccr?: number; an?: number; th?: number | null; name?: string };
 
@@ -81,7 +82,12 @@ type Part = {
 };
 
 /** Many settled parts of one material drawn in one call (a big scene: thousands of draw calls become a few). */
-type Batch = { mesh: THREE.BatchedMesh; geo: Map<string, number>; verts: number; idx: number; inst: number; capV: number; capI: number; capN: number; dielectric: boolean };
+type Batch = {
+  mesh: THREE.BatchedMesh;
+  geo: Map<string, { id: number; refs: number; vertices: number; indices: number }>;
+  verts: number; idx: number; capV: number; capI: number; capN: number;
+  dielectric: boolean;
+};
 const BATCH_FROM = 200; // parts; below this every part keeps its own mesh, exactly as before
 
 export type Dim = { id: string; a: THREE.Vector3; b: THREE.Vector3; from: number; to: number; t0: number; dur: number; until: number };
@@ -331,38 +337,7 @@ export class Theatre {
   private geometry(hash: string, sess: Session) {
     let g = this.geoms.get(hash);
     if (g) return g;
-    const blob = sess.meshBlobs.get(hash)!;
-    const { buf, off, m } = blob;
-    if (m.enc === "q16w") {
-      g = decodeQ16w(buf, off, m);
-      g.computeBoundingBox();
-      g.computeBoundingSphere();
-      this.geoms.set(hash, g);
-      return g;
-    }
-    g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, off, m.nv * 3), 3));
-    let o = off + m.nv * 12;
-    if (m.n) {
-      g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(buf, o, m.nv * 3), 3));
-      o += m.nv * 12;
-    }
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, o, m.nt * 3), 1));
-    // Engine normals can be degenerate at tight bevels (zero or NaN): one bad normal makes a blinding glint.
-    let bad = !m.n;
-    if (m.n) {
-      const nrm = g.getAttribute("normal") as THREE.BufferAttribute;
-      for (let i = 0; i < nrm.count && !bad; i++) {
-        const l = Math.hypot(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
-        if (!(l > 0.5 && l < 1.5)) bad = true;
-      }
-    }
-    if (bad) {
-      g.deleteAttribute("normal");
-      g.computeVertexNormals();
-    }
-    g.computeBoundingBox();
-    g.computeBoundingSphere();
+    g = decodeGeometry(sess.meshBlobs.get(hash)!);
     this.geoms.set(hash, g);
     return g;
   }
@@ -581,6 +556,7 @@ export class Theatre {
   /** Show any step's scene. New parts perform in when `animate`; changed ones slide or resize. */
   show(sess: Session, scene: SceneMsg, animate: boolean, focusIds: string[] = []) {
     const seen = new Set<string>();
+    const matKeys = new Map<string, string>();
     let stagger = 0;
     for (const o of scene.objects) {
       if (!o.vis || !o.mesh) continue;
@@ -588,12 +564,16 @@ export class Theatre {
       if (!outline && !sess.meshBlobs.has(o.mesh)) continue;
       seen.add(o.id);
       const msg = (scene.materials[o.mat] ?? Object.values(scene.materials)[0]) as Mat;
-      const key = `${o.mesh}|${JSON.stringify(msg)}|${o.m.join()}`;
+      let matKey = matKeys.get(o.mat);
+      if (matKey === undefined) {
+        matKey = JSON.stringify(msg);
+        matKeys.set(o.mat, matKey);
+      }
       const cur = this.parts.get(o.id);
-      if (cur && cur.key === key) continue;
+      if (cur && cur.key === o.mesh && cur.matKey === matKey && cur.outline === !!outline && sameMatrix(cur.engine, o.m)) continue;
       const geo = outline ? this.outlineGeometry(o.mesh, outline) : this.geometry(o.mesh, sess);
       const p = this.part(o.id, geo, msg, o.m);
-      p.matKey = JSON.stringify(msg);
+      p.matKey = matKey;
       p.outline = !!outline;
       if (outline) {
         // Too large to stream: its box, faint, with crisp edges.
@@ -604,7 +584,7 @@ export class Theatre {
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: this.look.develop.edge.color, transparent: true, opacity: 0.8 }));
         p.mesh.add(edges);
       }
-      p.key = key;
+      p.key = o.mesh;
       if (cur) {
         // Same part, new shape or place: move or resize from where it was instead of appearing again.
         const a = cur.box, b = p.box;
@@ -612,7 +592,7 @@ export class Theatre {
         if (animate && sa.distanceTo(sb) < 1e-5 * (1 + sb.length() * 1e3)) {
           p.slide = { from: a.getCenter(new THREE.Vector3()).sub(b.getCenter(new THREE.Vector3())), t0: performance.now(), dur: 1100 };
         } else if (animate && sb.lengthSq() > 0) {
-          const k = new THREE.Vector3(sa.x / sb.x, sa.y / sb.y, sa.z / sb.z);
+          const k = new THREE.Vector3(sb.x ? sa.x / sb.x : 1, sb.y ? sa.y / sb.y : 1, sb.z ? sa.z / sb.z : 1);
           const anchor = new THREE.Vector3(b.getCenter(new THREE.Vector3()).x, b.min.y, b.getCenter(new THREE.Vector3()).z);
           p.grow = { from: k, anchor, t0: performance.now(), dur: 1300 };
           this.dimension(o.id, a, b);
@@ -633,10 +613,10 @@ export class Theatre {
     for (const p of this.parts.values()) this.sceneBox.union(p.box);
     if (this.sceneBox.isEmpty()) this.sceneBox.set(new THREE.Vector3(-0.1, 0, -0.1), new THREE.Vector3(0.1, 0.05, 0.1));
     this.subjectBox.copy(this.sceneBox);
+    this.basePart = null;
     if (this.parts.size >= 1) {
       let base: Part | null = null;
-      this.basePart = null;
-      let area = 0;
+      let area = -1; // a vertical sheet can have zero horizontal footprint
       for (const p of this.parts.values()) {
         const s3 = p.box.getSize(new THREE.Vector3());
         if (s3.x * s3.z > area) (area = s3.x * s3.z), (base = p);
@@ -733,8 +713,20 @@ export class Theatre {
     if (this.parts.size < BATCH_FROM || now - this.batchedAt < 400) return;
     this.batchedAt = now;
     let n = 0;
+    // A batch only saves draws once a second part can use it.
+    const first = new Map<string, Part>();
     for (const p of this.parts.values()) {
       if (p.batched || !this.settled(p)) continue;
+      const key = p.matKey!;
+      if (!this.batches.has(key)) {
+        const match = first.get(key);
+        if (!match) {
+          first.set(key, p);
+          continue;
+        }
+        this.batch(match);
+        n++;
+      }
       this.batch(p);
       if (++n >= 600) break;
     }
@@ -742,6 +734,8 @@ export class Theatre {
   }
 
   private batch(p: Part) {
+    const g = p.mesh.geometry;
+    const v = g.getAttribute("position").count, i = g.index!.count;
     let b = this.batches.get(p.matKey!);
     if (!b) {
       // The batch's material: the part's own (same finish shader), fixed at its finished state.
@@ -749,34 +743,48 @@ export class Theatre {
       this.root.remove(proto.mesh);
       proto.uni.uDissolve.value = 1;
       proto.uni.uClay.value = 0;
-      const mesh = new THREE.BatchedMesh(64, 65536, 196608, proto.mat);
+      const capV = Math.max(256, v), capI = Math.max(768, i), capN = 16;
+      const mesh = new THREE.BatchedMesh(capN, capV, capI, proto.mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.frustumCulled = false;
       this.root.add(mesh);
-      b = { mesh, geo: new Map(), verts: 0, idx: 0, inst: 0, capV: 65536, capI: 196608, capN: 64, dielectric: !!proto.mat.userData.dielectric };
+      b = { mesh, geo: new Map(), verts: 0, idx: 0, capV, capI, capN, dielectric: !!proto.mat.userData.dielectric };
       this.batches.set(p.matKey!, b);
     }
-    const g = p.mesh.geometry;
-    let gid = b.geo.get(g.uuid);
-    if (gid === undefined) {
-      const v = g.getAttribute("position").count, i = g.index!.count;
+    let entry = b.geo.get(g.uuid);
+    if (!entry) {
+      // Repack retired shapes only when new geometry needs the space.
+      // This keeps editing one part from growing a shared batch forever.
+      if (b.verts + v > b.capV || b.idx + i > b.capI) {
+        let dirty = false;
+        for (const [key, old] of b.geo) {
+          if (old.refs) continue;
+          b.mesh.deleteGeometry(old.id);
+          b.geo.delete(key);
+          b.verts -= old.vertices;
+          b.idx -= old.indices;
+          dirty = true;
+        }
+        if (dirty) b.mesh.optimize();
+      }
       if (b.verts + v > b.capV || b.idx + i > b.capI) {
         while (b.verts + v > b.capV) b.capV *= 2;
         while (b.idx + i > b.capI) b.capI *= 2;
         b.mesh.setGeometrySize(b.capV, b.capI);
       }
-      gid = b.mesh.addGeometry(g);
-      b.geo.set(g.uuid, gid);
+      entry = { id: b.mesh.addGeometry(g), refs: 0, vertices: v, indices: i };
+      b.geo.set(g.uuid, entry);
       b.verts += v;
       b.idx += i;
     }
-    if (b.inst + 1 > b.capN) {
+    // Three reuses the IDs freed by deleteInstance.
+    if (b.mesh.instanceCount >= b.capN) {
       b.capN *= 2;
       b.mesh.setInstanceCount(b.capN);
     }
-    const id = b.mesh.addInstance(gid);
-    b.inst++;
+    const id = b.mesh.addInstance(entry.id);
+    entry.refs++;
     b.mesh.setMatrixAt(id, p.mesh.matrix);
     p.mesh.visible = false;
     p.batched = { b, id };
@@ -784,17 +792,25 @@ export class Theatre {
 
   private unbatch(p: Part) {
     if (!p.batched) return;
-    p.batched.b.mesh.deleteInstance(p.batched.id);
+    const { b, id } = p.batched;
+    b.mesh.deleteInstance(id);
+    b.geo.get(p.mesh.geometry.uuid)!.refs--;
+    if (!b.mesh.instanceCount) {
+      this.disposeBatch(b);
+      this.batches.delete(p.matKey!);
+    }
     p.batched = undefined;
     p.mesh.visible = true;
   }
 
+  private disposeBatch(b: Batch) {
+    this.root.remove(b.mesh);
+    b.mesh.dispose();
+    (b.mesh.material as THREE.Material).dispose();
+  }
+
   private dropBatches() {
-    for (const b of this.batches.values()) {
-      this.root.remove(b.mesh);
-      b.mesh.dispose();
-      (b.mesh.material as THREE.Material).dispose();
-    }
+    for (const b of this.batches.values()) this.disposeBatch(b);
     this.batches.clear();
   }
 
@@ -859,11 +875,20 @@ export class Theatre {
     } else if (this.slowSince > 0) this.slowSince = 0;
   }
 
+  private removeEffect(obj: THREE.Points | THREE.LineSegments) {
+    obj.removeFromParent();
+    obj.geometry.dispose();
+    (obj.material as THREE.Material).dispose();
+  }
+
   private retire(p: Part) {
     if (p.batched && this.batches.has(p.matKey!)) this.unbatch(p);
     this.root.remove(p.mesh);
-    if (p.points) this.root.remove(p.points);
-    if (p.lines) this.root.remove(p.lines);
+    if (p.points) this.removeEffect(p.points);
+    if (p.lines) this.removeEffect(p.lines);
+    if (p.outline) {
+      for (const child of [...p.mesh.children]) if (child instanceof THREE.LineSegments) this.removeEffect(child);
+    }
     p.mat.dispose();
   }
 
@@ -928,7 +953,11 @@ export class Theatre {
   flagFail(a: string, b: string, text: string) {
     const pa = this.parts.get(a), pb = this.parts.get(b);
     if (!pa || !pb) return;
-    this.flags = this.flags.filter((f) => !(f.a === a && f.b === b));
+    this.flags = this.flags.filter((f) => {
+      if (f.a !== a || f.b !== b) return true;
+      this.removeFlag(f);
+      return false;
+    });
     const box = pb.box.clone().intersect(pa.box);
     if (box.isEmpty()) box.copy(pa.box);
     const planes = [
@@ -960,12 +989,26 @@ export class Theatre {
     }
   }
 
-  /** Back to an empty stage (a new session, or a scrub that rebuilds). */
-  clear() {
+  private removeFlag(f: Flag) {
+    if (!f.piece) return;
+    this.root.remove(f.piece);
+    // The flag borrows the part's geometry but owns its material.
+    (f.piece.material as THREE.Material).dispose();
+    f.piece = undefined;
+  }
+
+  /** Only a new session discards the geometry needed for scrubbing. */
+  clear(newSession = false) {
     this.dropBatches(); // all at once (retiring would delete each instance)
     for (const p of this.parts.values()) (p.batched = undefined), this.retire(p);
     this.parts.clear();
-    for (const f of this.flags) if (f.piece) this.root.remove(f.piece);
+    for (const f of this.flags) this.removeFlag(f);
+    this.basePart = null;
+    this.landed = [];
+    if (newSession) {
+      for (const geom of this.geoms.values()) geom.dispose();
+      this.geoms.clear();
+    }
     this.flags = [];
     this.dims = [];
     this.landing = null;
@@ -1073,8 +1116,8 @@ export class Theatre {
         p.uni.uDissolve.value = smooth(0.4, 0.72, k);
         if (this.look.develop.land !== "final") p.uni.uClay.value = 1 - smooth(0.66, 0.95, k);
         if (k >= 1 && hold === null) {
-          if (p.points) (this.root.remove(p.points), p.points.geometry.dispose(), (p.points = undefined));
-          if (p.lines && this.look.develop.lines.keep <= 0) (this.root.remove(p.lines), p.lines.geometry.dispose(), (p.lines = undefined));
+          if (p.points) (this.removeEffect(p.points), (p.points = undefined));
+          if (p.lines && this.look.develop.lines.keep <= 0) (this.removeEffect(p.lines), (p.lines = undefined));
         }
       }
       if (p.fly) {
@@ -1142,7 +1185,7 @@ export class Theatre {
       else {
         const k = clamp01((now - f.t0) / 1600);
         mat.opacity = 0.95 * (1 - k);
-        if (k >= 1) (this.root.remove(f.piece), (f.piece = undefined));
+        if (k >= 1) this.removeFlag(f);
       }
     }
     this.dims = this.dims.filter((d) => now < d.until || hold !== null);
@@ -1293,107 +1336,6 @@ export class Theatre {
     ctx.putImageData(img, 0, 0);
     return cv.toDataURL("image/jpeg", 0.88);
   }
-}
-
-/** v2 meshes: welded u16 vertices in the mesh's box, zigzag-delta varint triangles; normals rebuilt with the
- * engine's own rule (smooth below `smooth` degrees, creased above), so the shading matches its renders. */
-function decodeQ16w(buf: ArrayBuffer, off: number, m: import("./live").MeshMsg) {
-  const lo = m.min!, hi = m.max!;
-  const q = new DataView(buf, off, m.len);
-  const pos = new Float32Array(m.nv * 3);
-  for (let i = 0; i < m.nv * 3; i++) {
-    const k = i % 3;
-    pos[i] = lo[k] + (q.getUint16(i * 2, true) / 65535) * (hi[k] - lo[k]);
-  }
-  const idx = new Uint32Array(m.nt * 3);
-  let p = m.nv * 6, prev = 0;
-  for (let i = 0; i < idx.length; i++) {
-    let z = 0, shift = 0, b = 0;
-    do {
-      b = q.getUint8(p++);
-      z += (b & 0x7f) * Math.pow(2, shift);
-      shift += 7;
-    } while (b & 0x80);
-    const d = z % 2 ? -(z + 1) / 2 : z / 2;
-    prev += d;
-    idx[i] = prev;
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  g.setIndex(new THREE.BufferAttribute(idx, 1));
-  const crease = THREE.MathUtils.degToRad(m.smooth > 0 ? m.smooth : 1);
-  return creasedNormals(pos, idx, crease);
-}
-
-/** Smooth normals within the engine's crease angle, weighted by face area: a big flat cap stays flat instead of
- *  bending toward its small chamfer (equal weights fan a disc into visible wedges). Returns indexed geometry: a
- *  vertex is split only where its corners' normals differ (a crease), so a smooth surface keeps one vertex per
- *  point — about a third of the memory and vertex work of one vertex per corner, with the same shading. */
-function creasedNormals(P: Float32Array, idx: Uint32Array, crease: number) {
-  const nt = idx.length / 3, nv = P.length / 3;
-  const fn = new Float32Array(nt * 3), un = new Float32Array(nt * 3);
-  for (let t = 0; t < nt; t++) {
-    const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
-    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
-    const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
-    const l = Math.hypot(x, y, z);
-    fn[t * 3] = x;
-    fn[t * 3 + 1] = y;
-    fn[t * 3 + 2] = z;
-    if (l > 0) (un[t * 3] = x / l), (un[t * 3 + 1] = y / l), (un[t * 3 + 2] = z / l);
-  }
-  const start = new Uint32Array(nv + 1);
-  for (let i = 0; i < idx.length; i++) start[idx[i] + 1]++;
-  for (let v = 0; v < nv; v++) start[v + 1] += start[v];
-  const fill = start.slice(0, nv), tris = new Uint32Array(idx.length);
-  for (let i = 0; i < idx.length; i++) tris[fill[idx[i]]++] = (i / 3) | 0;
-  const cos = Math.cos(crease);
-  // Output vertices: one per (point, normal); per point a short chain of the ones made so far.
-  let cap = Math.max(16, Math.ceil(nv * 1.25));
-  let outP = new Float32Array(cap * 3), outN = new Float32Array(cap * 3), next = new Int32Array(cap);
-  const head = new Int32Array(nv).fill(-1);
-  const outI = new Uint32Array(idx.length);
-  let count = 0;
-  for (let i = 0; i < idx.length; i++) {
-    const v = idx[i], t = (i / 3) | 0;
-    let x = 0, y = 0, z = 0;
-    for (let j = start[v]; j < start[v + 1]; j++) {
-      const s = tris[j];
-      if (un[t * 3] * un[s * 3] + un[t * 3 + 1] * un[s * 3 + 1] + un[t * 3 + 2] * un[s * 3 + 2] < cos) continue;
-      x += fn[s * 3];
-      y += fn[s * 3 + 1];
-      z += fn[s * 3 + 2];
-    }
-    let l = Math.hypot(x, y, z);
-    if (l > 0) (x /= l), (y /= l), (z /= l);
-    else (x = un[t * 3]), (y = un[t * 3 + 1]), (z = un[t * 3 + 2] || 1);
-    let k = head[v];
-    while (k >= 0 && outN[k * 3] * x + outN[k * 3 + 1] * y + outN[k * 3 + 2] * z < 0.99999) k = next[k];
-    if (k < 0) {
-      if (count === cap) {
-        cap *= 2;
-        const p2 = new Float32Array(cap * 3), n2 = new Float32Array(cap * 3), x2 = new Int32Array(cap);
-        p2.set(outP), n2.set(outN), x2.set(next);
-        (outP = p2), (outN = n2), (next = x2);
-      }
-      k = count++;
-      outP[k * 3] = P[v * 3];
-      outP[k * 3 + 1] = P[v * 3 + 1];
-      outP[k * 3 + 2] = P[v * 3 + 2];
-      outN[k * 3] = x;
-      outN[k * 3 + 1] = y;
-      outN[k * 3 + 2] = z;
-      next[k] = head[v];
-      head[v] = k;
-    }
-    outI[i] = k;
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(outP.slice(0, count * 3), 3));
-  g.setAttribute("normal", new THREE.BufferAttribute(outN.slice(0, count * 3), 3));
-  g.setIndex(new THREE.BufferAttribute(outI, 1));
-  return g;
 }
 
 function spring(x: THREE.Vector3, v: THREE.Vector3, goal: THREE.Vector3, dt: number, w: number) {
