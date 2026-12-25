@@ -1,9 +1,11 @@
 use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
+use neoblender_ir::TopologyStats;
 use neoblender_ir::{
     Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4, PartLint, Scene,
     TemporalIssue, TriMesh, Units, Vec3,
 };
+use std::{collections::HashMap, rc::Rc};
 
 /// Lint's tolerances are physical lengths; this converts meters into the scene's `units()`.
 fn meters(units: Units, m: f64) -> f64 {
@@ -25,7 +27,10 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
     };
 
     // 1. Per-part topology & ground checks
-    let mut visible_ids: Vec<String> = Vec::new();
+    // Mesh topology is local. All instances share one result for this check.
+    let mut topology = HashMap::new();
+    let mut bounds = Vec::new();
+    let mut bounded = Vec::new();
     for (id, obj) in &scene.objects {
         if !obj.visible {
             continue;
@@ -33,9 +38,17 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
             continue;
         };
-        let stats = mesh.topology_stats();
-        let bb = f0.object_aabb.get(id).copied().unwrap_or_else(|| mesh.aabb());
-        visible_ids.push(id.clone());
+        let (stats, oriented) = topology
+            .entry(obj.mesh_id.as_str())
+            .or_insert_with(|| mesh.topology_with_orientation())
+            .clone();
+        let bb = if let (Some(&b), Some(world)) = (f0.object_aabb.get(id), f0.object_world.get(id)) {
+            bounds.push(b);
+            bounded.push((id.as_str(), obj.material_id.as_str(), mesh, world, oriented));
+            b
+        } else {
+            mesh.aabb()
+        };
         report.parts.push(PartLint {
             id: id.clone(),
             stats,
@@ -45,69 +58,53 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         });
     }
 
-    // 2. Pairwise Assembly Contact Graph (skip pairs linked by parent-child or floor tags when exact contact)
-    for i in 0..visible_ids.len() {
-        for j in (i + 1)..visible_ids.len() {
-            let ida = &visible_ids[i];
-            let idb = &visible_ids[j];
-            let (Some(bba), Some(bbb)) = (f0.object_aabb.get(ida), f0.object_aabb.get(idb)) else {
-                continue;
-            };
-            let sd = bba.signed_distance(bbb);
-            if sd > meters(u, 0.025) {
-                continue; // Clearly disjoint; omit from compact contact graph
+    // 2. Precise mesh checks only for parts that penetrate or may flicker.
+    // As in Rattle's ordinary scene checker (design only, see THIRD_PARTY_NOTICES.md),
+    // report same-facing flush surfaces of different materials.
+    let deep = meters(u, 0.002);
+    let touching = meters(u, 0.0025);
+    let tol = meters(u, 0.0001);
+    let mut budget = 32 << 20;
+    let mut prepared = vec![None; bounded.len()];
+    MeshBvh::nearby_boxes(&bounds, meters(u, 0.025), |i, j, sd| {
+        let (ida, mata, ma, wa, oriented_a) = bounded[i];
+        let (idb, matb, mb, wb, oriented_b) = bounded[j];
+        let penetration = sd < -deep;
+        let check_area = sd <= touching && mata != matb;
+        let mut relation = if sd <= touching {
+            ContactRelation::Contact
+        } else {
+            ContactRelation::NearGap { gap_m: sd * to_m }
+        };
+        if penetration || check_area {
+            let a = ContactMesh::prepare(ma, wa, oriented_a, &mut prepared[i], &mut budget);
+            let b = ContactMesh::prepare(mb, wb, oriented_b, &mut prepared[j], &mut budget);
+            let (intersects, area) = check_pair(&a, &b, penetration, check_area, deep, tol);
+            if intersects {
+                relation = ContactRelation::Intersecting { depth_m: -sd * to_m };
             }
-
-            let relation = if sd < -meters(u, 0.002) {
-                // Verify real mesh-level intersection using BVH overlap before flagging INTERSECTING!
-                if meshes_actually_intersect(scene, &f0, ida, idb, meters(u, 0.002)) {
-                    ContactRelation::Intersecting { depth_m: -sd * to_m }
-                } else {
-                    ContactRelation::Contact
-                }
-            } else if sd.abs() <= meters(u, 0.0025) {
-                ContactRelation::Contact
-            } else {
-                ContactRelation::NearGap { gap_m: sd * to_m }
-            };
-
-            if !matches!(relation, ContactRelation::Disjoint) {
-                report.contacts.push(ContactPair {
-                    a: ida.clone(),
-                    b: idb.clone(),
-                    relation,
-                });
-            }
-        }
-    }
-
-    // 2b. Ordinary-scene checks (after Rattle's `ordinary` scene checker, design only; see THIRD_PARTY_NOTICES.md):
-    // flush, same-facing faces of two objects with different materials (the picture flickers between them), and a
-    // camera inside a closed solid.
-    for c in &report.contacts {
-        if matches!(c.relation, ContactRelation::NearGap { .. }) {
-            continue;
-        }
-        if let Some(area) = z_fight_area(scene, &f0, &c.a, &c.b, meters(u, 0.0001)) {
             let a2 = area * to_m * to_m;
-            // Below 1 mm² it is a sliver along a seam, not a face that flickers.
-            if a2 < 1e-6 {
-                continue;
+            // Below 1 mm² the contact is a sliver along a seam.
+            if a2 >= 1e-6 {
+                report.warnings.push(format!(
+                    "Z_FIGHT[{} ~ {}]: {:.1} mm2 of flush, same-facing faces with different materials (renders as speckle); offset one by ~0.2 mm or give both one material",
+                    ida,idb,a2 * 1e6
+                ));
             }
-            report.warnings.push(format!(
-                "Z_FIGHT[{} ~ {}]: {:.1} mm2 of flush, same-facing faces with different materials (renders as speckle); offset one by ~0.2 mm or give both one material",
-                c.a,
-                c.b,
-                a2 * 1e6
-            ));
         }
-    }
-    if let Some(w) = camera_inside(scene, &f0) {
+        report.contacts.push(ContactPair {
+            a: ida.to_owned(),
+            b: idb.to_owned(),
+            relation,
+        });
+    });
+    drop(prepared);
+    if let Some(w) = camera_inside(scene, &f0, &topology) {
         report.warnings.push(w);
     }
 
     // 3. Camera Framing Analysis
-    if !visible_ids.is_empty() {
+    if !report.parts.is_empty() {
         report.framing = Some(analyze_camera_framing(scene, &f0, aspect));
     }
 
@@ -116,22 +113,18 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         let start = scene.timeline.start_frame as f64;
         let end = scene.timeline.end_frame as f64;
         let steps = 12usize;
-        let initial_grounded: Vec<String> = visible_ids
+        let initial_grounded: Vec<_> = bounded
             .iter()
-            .filter(|id| {
-                f0.object_aabb
-                    .get(*id)
-                    .map(|bb| bb.min.z >= -meters(u, 0.002) && bb.min.z <= meters(u, 0.02))
-                    .unwrap_or(false)
-            })
-            .cloned()
+            .zip(&bounds)
+            .filter(|(_, bb)| bb.min.z >= -meters(u, 0.002) && bb.min.z <= meters(u, 0.02))
+            .map(|(part, _)| part.0)
             .collect();
 
         for s in 1..=steps {
             let fr = start + (end - start) * (s as f64 / steps as f64);
             let ev = evaluate_frame(scene, fr);
 
-            for id in &initial_grounded {
+            for &id in &initial_grounded {
                 if let Some(bb) = ev.object_aabb.get(id) {
                     if bb.min.z < -meters(u, 0.015) {
                         report.temporal_issues.push(TemporalIssue {
@@ -168,38 +161,140 @@ pub fn floating_gap(bb: &Aabb, units: Units) -> Option<f64> {
     (bb.min.z > meters(units, 0.002) && bb.min.z < meters(units, 0.05)).then_some(bb.min.z)
 }
 
-/// `eps` (scene units): how deep a vertex must be inside the other mesh, or an edge across its face, to count.
-/// Area (scene units squared) where `ida` and `idb` have flush, same-facing coplanar faces, when their materials
-/// differ; `None` when there is none (or the materials are the same, which renders the same either way).
-fn z_fight_area(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str, tol: f64) -> Option<f64> {
-    let (oa, ob) = (scene.objects.get(ida)?, scene.objects.get(idb)?);
-    if oa.material_id == ob.material_id {
-        return None;
+/// Only the position and winding participate in these tests. UVs, vertex
+/// normals and skin weights can be much larger than an assembly's triangles.
+struct ContactMesh {
+    mesh: TriMesh,
+    tree: MeshBvh,
+    oriented: bool,
+}
+
+impl ContactMesh {
+    fn new(m: &TriMesh, world: &Mat4, oriented: bool) -> Self {
+        let mut mesh = TriMesh {
+            positions: m.positions.clone(),
+            indices: m.indices.clone(),
+            ..TriMesh::default()
+        };
+        mesh.transform(world);
+        let tree = MeshBvh::build(&mesh);
+        let oriented = oriented && mesh.indices.len() >= 64 && stable_transform(world);
+        Self { mesh, tree, oriented }
     }
-    let (ma, mb) = (scene.meshes.get(&oa.mesh_id)?, scene.meshes.get(&ob.mesh_id)?);
-    let (wa, wb) = (frame.object_world.get(ida)?, frame.object_world.get(idb)?);
-    let tma = ma.transformed(wa);
-    let tmb = mb.transformed(wb);
-    let bvh_a = MeshBvh::build(&tma);
-    let bvh_b = MeshBvh::build(&tmb);
-    let tri = |m: &TriMesh, t: usize| m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
+
+    fn triangle(&self, t: usize) -> [Vec3; 3] {
+        self.mesh.indices[t].map(|i| Vec3::from_array(self.mesh.positions[i as usize]))
+    }
+
+    fn contains_center(&self, tri: [Vec3; 3], eps: f64) -> bool {
+        let center = (tri[0] + tri[1] + tri[2]) / 3.0;
+        let bb = self.tree.bounds();
+        if self.oriented
+            && !(center.x > bb.min.x
+                && center.x < bb.max.x
+                && center.y > bb.min.y
+                && center.y < bb.max.y
+                && center.z > bb.min.z
+                && center.z < bb.max.z)
+        {
+            return false;
+        }
+        if self.tree.closest_distance(&self.mesh, center) <= eps {
+            return false;
+        }
+        let winding = if self.oriented {
+            self.tree.oriented_winding(&self.mesh, center)
+        } else {
+            MeshBvh::winding_number(&self.mesh, center)
+        };
+        winding > 0.65
+    }
+
+    /// Reuse a transformed mesh only for this frame. Charge its actual
+    /// allocated storage, including the BVH's reserved traversal nodes.
+    fn prepare(
+        m: &TriMesh,
+        world: &Mat4,
+        oriented: bool,
+        cached: &mut Option<Rc<Self>>,
+        budget: &mut usize,
+    ) -> Rc<Self> {
+        if let Some(ready) = cached {
+            return ready.clone();
+        }
+        let prepared = Rc::new(Self::new(m, world, oriented));
+        let bytes = std::mem::size_of::<Self>()
+            + prepared.mesh.positions.capacity() * std::mem::size_of::<[f64; 3]>()
+            + prepared.mesh.indices.capacity() * std::mem::size_of::<[u32; 3]>()
+            + prepared.tree.buffer_bytes();
+        if bytes <= *budget {
+            *budget -= bytes;
+            *cached = Some(prepared.clone());
+        }
+        prepared
+    }
+}
+
+/// A singular or near-collapsed world transform can turn an otherwise
+/// valid solid into a flat shell. Use the general test in those cases.
+fn stable_transform(world: &Mat4) -> bool {
+    let [x, y, z] = [Vec3::X, Vec3::Y, Vec3::Z].map(|axis| world.transform_vector(axis));
+    let scale = x.length().max(y.length()).max(z.length());
+    let volume = x.dot(y.cross(z)).abs();
+    volume.is_finite()
+        && volume > 1e-10 * scale * scale * scale
+        && world.cols.iter().map(|col| col[3]).eq([0., 0., 0., 1.])
+}
+
+/// Check penetration and same-facing flush surfaces in one traversal.
+/// The centroid and edge tests retain the previous traversal order and
+/// budgets. Z-fighting area needs every pair, even after a penetration.
+fn check_pair(
+    a: &ContactMesh,
+    b: &ContactMesh,
+    penetration: bool,
+    check_area: bool,
+    eps: f64,
+    tol: f64,
+) -> (bool, f64) {
+    let mut intersects = false;
     let mut area = 0.0;
-    for (ta, tb) in bvh_a.overlapping_pairs(&bvh_b) {
-        let (pa, pb) = (tri(&tma, ta), tri(&tmb, tb));
-        let na = (pa[1] - pa[0]).cross(pa[2] - pa[0]);
-        let nb = (pb[1] - pb[0]).cross(pb[2] - pb[0]);
-        let (la, lb) = (na.length(), nb.length());
-        if la < 1e-18 || lb < 1e-18 {
-            continue;
+    let mut seen = 0usize;
+    // One face often overlaps dozens of neighbors. The centroid test
+    // depends only on that face and the other mesh, not the other face.
+    let mut tested_a = [usize::MAX; 64];
+    let mut tested_b = [usize::MAX; 64];
+    let should_test = |ids: &mut [usize; 64], id: usize| {
+        let slot = &mut ids[id % 64];
+        std::mem::replace(slot, id) != id
+    };
+    a.tree.visit_overlaps(&b.tree, |ta, tb| {
+        let pa = a.triangle(ta);
+        let pb = b.triangle(tb);
+        seen += 1;
+        if penetration && !intersects && seen <= 4096 {
+            // A thin leg piercing a slab may have no centroid inside it.
+            intersects = (seen <= 64
+                && ((should_test(&mut tested_a, ta) && b.contains_center(pa, eps))
+                    || (should_test(&mut tested_b, tb) && a.contains_center(pb, eps))))
+                || edge_pierces(pa, pb, eps)
+                || edge_pierces(pb, pa, eps);
         }
-        let (na, nb) = (na / la, nb / lb);
-        // Same facing (opposite = a box resting on a floor, harmless), same plane.
-        if na.dot(nb) < 0.9999 || pb.iter().any(|q| na.dot(*q - pa[0]).abs() > tol) {
-            continue;
+        if check_area {
+            let na = (pa[1] - pa[0]).cross(pa[2] - pa[0]);
+            let nb = (pb[1] - pb[0]).cross(pb[2] - pb[0]);
+            let (la, lb) = (na.length(), nb.length());
+            if la >= 1e-18 && lb >= 1e-18 {
+                let (na, nb) = (na / la, nb / lb);
+                // Opposite-facing polygons (a box resting on the floor) are harmless.
+                if na.dot(nb) >= 0.9999 && pb.iter().all(|q| na.dot(*q - pa[0]).abs() <= tol) {
+                    area += coplanar_overlap(&pa, &pb, na);
+                }
+            }
         }
-        area += coplanar_overlap(&pa, &pb, na);
-    }
-    (area > 0.0).then_some(area)
+        check_area || (!intersects && seen < 4096)
+    });
+    (intersects, area)
 }
 
 /// Overlap area of two coplanar triangles with unit normal `n` (Sutherland-Hodgman in the plane).
@@ -256,7 +351,11 @@ fn coplanar_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
 
 /// A warning when the active camera's eye is inside a closed, outward-facing object (its winding number there is
 /// about 1; an inward-facing room shell gives about -1 and passes).
-fn camera_inside(scene: &Scene, frame: &EvaluatedFrame) -> Option<String> {
+fn camera_inside(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    topology: &HashMap<&str, (TopologyStats, bool)>,
+) -> Option<String> {
     let eye = Vec3::from_array(frame.camera_pos);
     for (id, bb) in &frame.object_aabb {
         if !(eye.x >= bb.min.x
@@ -275,7 +374,7 @@ fn camera_inside(scene: &Scene, frame: &EvaluatedFrame) -> Option<String> {
         let (Some(m), Some(w)) = (scene.meshes.get(&obj.mesh_id), frame.object_world.get(id)) else {
             continue;
         };
-        if !m.topology_stats().watertight {
+        if !topology[obj.mesh_id.as_str()].0.watertight {
             continue;
         }
         if MeshBvh::winding_number(&m.transformed(w), eye) > 0.5 {
@@ -286,51 +385,6 @@ fn camera_inside(scene: &Scene, frame: &EvaluatedFrame) -> Option<String> {
         }
     }
     None
-}
-
-fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str, eps: f64) -> bool {
-    let (Some(oa), Some(ob)) = (scene.objects.get(ida), scene.objects.get(idb)) else {
-        return false;
-    };
-    let (Some(ma), Some(mb)) = (scene.meshes.get(&oa.mesh_id), scene.meshes.get(&ob.mesh_id)) else {
-        return false;
-    };
-    let (Some(wa), Some(wb)) = (frame.object_world.get(ida), frame.object_world.get(idb)) else {
-        return false;
-    };
-    let tma = ma.transformed(wa);
-    let tmb = mb.transformed(wb);
-    let bvh_a = MeshBvh::build(&tma);
-    let bvh_b = MeshBvh::build(&tmb);
-    let pairs = bvh_a.overlapping_pairs(&bvh_b);
-    if pairs.is_empty() {
-        return false;
-    }
-    let tri = |m: &TriMesh, t: usize| m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
-    // Check if any vertex of overlapping triangles lies strictly inside the other mesh (by > eps, 2 mm)
-    for &(ta, tb) in pairs.iter().take(64) {
-        let [i0, i1, i2] = tma.indices[ta];
-        let c = (Vec3::from_array(tma.positions[i0 as usize])
-            + Vec3::from_array(tma.positions[i1 as usize])
-            + Vec3::from_array(tma.positions[i2 as usize]))
-            / 3.0;
-        if bvh_b.closest_distance(&tmb, c) > eps && MeshBvh::winding_number(&tmb, c) > 0.65 {
-            return true;
-        }
-        let [j0, j1, j2] = tmb.indices[tb];
-        let cb = (Vec3::from_array(tmb.positions[j0 as usize])
-            + Vec3::from_array(tmb.positions[j1 as usize])
-            + Vec3::from_array(tmb.positions[j2 as usize]))
-            / 3.0;
-        if bvh_a.closest_distance(&tma, cb) > eps && MeshBvh::winding_number(&tma, cb) > 0.65 {
-            return true;
-        }
-    }
-    // A thin part piercing a slab (a table leg through the top) has no triangle centroid inside the other
-    // mesh: look for an edge that passes through the interior of an overlapping triangle instead.
-    pairs.iter().take(4096).any(|&(ta, tb)| {
-        edge_pierces(tri(&tma, ta), tri(&tmb, tb), eps) || edge_pierces(tri(&tmb, tb), tri(&tma, ta), eps)
-    })
 }
 
 /// Does an edge of triangle `t` cross the plane of triangle `u` by more than `eps` on both sides, at a point
@@ -514,6 +568,30 @@ mod ordinary_scene_tests {
 
     fn tri(p: [[f64; 3]; 3]) -> [Vec3; 3] {
         p.map(Vec3::from_array)
+    }
+
+    #[test]
+    fn contact_probes_respect_orientation_collapse_and_distance() {
+        let mut m = crate::primitives::make_sphere(1., 24, 12);
+        let prepare = |mesh: &TriMesh, scale: Vec3| {
+            ContactMesh::new(mesh, &Mat4::from_scale(scale), mesh.topology_with_orientation().1)
+        };
+        let unit = Vec3::new(1., 1., 1.);
+        let a = prepare(&m, unit);
+        assert!(a.oriented);
+        assert!(a.contains_center([Vec3::ZERO; 3], 0.01));
+        assert!(!a.contains_center([Vec3::Z * 0.9999; 3], 0.01));
+        assert!(!a.contains_center([Vec3::Z * 1.2; 3], 0.01));
+        assert!(prepare(&m, Vec3::new(-1., 2., 1.)).contains_center([Vec3::ZERO; 3], 0.01));
+        assert!(!prepare(&m, Vec3::new(1., 1., 1e-15)).oriented);
+        for tri in &mut m.indices {
+            tri.swap(0, 1);
+        }
+        assert!(!prepare(&m, unit).contains_center([Vec3::ZERO; 3], 0.01));
+        m.indices[0].swap(0, 1);
+        assert!(!prepare(&m, unit).oriented);
+        m.indices.pop();
+        assert!(!prepare(&m, unit).oriented);
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub mod mesh;
 pub mod scene;
 pub mod sky;
 pub mod smoothing;
+mod topology;
 
 pub use anim::*;
 pub use boundary::*;

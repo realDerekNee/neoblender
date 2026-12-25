@@ -122,6 +122,59 @@ impl MeshBvh {
         node_idx
     }
 
+    /// Visit boxes at most `gap` apart in original index order. The BVH
+    /// only prunes groups using the same signed distance as the final test.
+    /// No rounding of expanded bounds at exact physical thresholds.
+    pub(crate) fn nearby_boxes(boxes: &[Aabb], gap: f64, mut visit: impl FnMut(usize, usize, f64)) {
+        let n = boxes.len();
+        let mut check = |i: usize, j: usize| {
+            let d = boxes[i].signed_distance(&boxes[j]);
+            if d <= gap {
+                visit(i, j, d);
+            }
+        };
+        if n <= 32 {
+            for i in 0..n {
+                for j in i + 1..n {
+                    check(i, j);
+                }
+            }
+            return;
+        }
+        let centers: Vec<_> = boxes.iter().map(Aabb::center).collect();
+        let mut ids: Vec<_> = (0..n).collect();
+        let mut nodes = Vec::with_capacity(n);
+        Self::build_node(&mut nodes, &mut ids, boxes, &centers, 0, n);
+        let mut stack = Vec::new();
+        let mut candidates = Vec::new();
+        for (i, b) in boxes.iter().enumerate() {
+            candidates.clear();
+            stack.push(0u32);
+            while let Some(idx) = stack.pop() {
+                let node = &nodes[idx as usize];
+                if node.bounds.signed_distance(b) > gap {
+                    continue;
+                }
+                if node.prim_count == 0 {
+                    stack.push(node.left);
+                    stack.push(node.right);
+                } else {
+                    let at = node.first_prim as usize;
+                    candidates.extend(
+                        ids[at..at + node.prim_count as usize]
+                            .iter()
+                            .copied()
+                            .filter(|&j| j > i),
+                    );
+                }
+            }
+            candidates.sort_unstable();
+            for &j in &candidates {
+                check(i, j);
+            }
+        }
+    }
+
     pub fn bounds(&self) -> Aabb {
         self.nodes.first().map(|n| n.bounds).unwrap_or(Aabb::EMPTY)
     }
@@ -265,8 +318,23 @@ impl MeshBvh {
     /// Find all pairs `(tri_a, tri_b)` whose AABBs overlap between two BVHs.
     pub fn overlapping_pairs(&self, other: &MeshBvh) -> Vec<(usize, usize)> {
         let mut pairs = Vec::new();
+        self.visit_overlaps(other, |a, b| {
+            pairs.push((a, b));
+            true
+        });
+        pairs
+    }
+
+    pub(crate) fn buffer_bytes(&self) -> usize {
+        self.nodes.capacity() * std::mem::size_of::<BvhNode>()
+            + self.prim_indices.capacity() * std::mem::size_of::<usize>()
+            + self.tri_aabbs.capacity() * std::mem::size_of::<Aabb>()
+    }
+
+    /// Visit overlapping triangles in traversal order until the visitor returns false.
+    pub(crate) fn visit_overlaps(&self, other: &MeshBvh, mut visit: impl FnMut(usize, usize) -> bool) {
         if self.nodes.is_empty() || other.nodes.is_empty() {
-            return pairs;
+            return;
         }
         let mut stack = vec![(0u32, 0u32)];
         while let Some((ia, ib)) = stack.pop() {
@@ -283,8 +351,8 @@ impl MeshBvh {
                     let sb = nb.first_prim as usize;
                     for &ta in &self.prim_indices[sa..sa + na.prim_count as usize] {
                         for &tb in &other.prim_indices[sb..sb + nb.prim_count as usize] {
-                            if self.tri_aabbs[ta].intersects(&other.tri_aabbs[tb]) {
-                                pairs.push((ta, tb));
+                            if self.tri_aabbs[ta].intersects(&other.tri_aabbs[tb]) && !visit(ta, tb) {
+                                return;
                             }
                         }
                     }
@@ -308,12 +376,22 @@ impl MeshBvh {
                 }
             }
         }
-        pairs
     }
 
     /// Fast O(log N) inside/outside classification via BVH ray-parity, automatically falling back
     /// to exact Generalized Winding Number whenever the ray grazes a triangle, edge, or vertex.
     pub fn classify_inside_fast(&self, mesh: &TriMesh, p: Vec3) -> f64 {
+        self.crossings::<false>(mesh, p)
+    }
+
+    /// Signed crossings preserve nesting and inward shells. Only for
+    /// closed oriented surfaces certified by topology_with_orientation,
+    /// with the point away from the surface. Otherwise integrate directly.
+    pub(crate) fn oriented_winding(&self, mesh: &TriMesh, p: Vec3) -> f64 {
+        self.crossings::<true>(mesh, p)
+    }
+
+    fn crossings<const SIGNED: bool>(&self, mesh: &TriMesh, p: Vec3) -> f64 {
         if self.nodes.is_empty() {
             return 0.0;
         }
@@ -326,7 +404,7 @@ impl MeshBvh {
         let ray = Ray::new(p, dir);
         let mut stack = [0u32; 64];
         let mut sp = 1usize;
-        let mut hits = 0u32;
+        let mut hits = 0i64;
         let mut hit_ts: [f64; 32] = [0.0; 32];
         let mut n_ts = 0usize;
 
@@ -348,6 +426,9 @@ impl MeshBvh {
                     let e2 = v2 - v0;
                     let h = ray.dir.cross(e2);
                     let a = e1.dot(h);
+                    if SIGNED && (!a.is_finite() || a.abs() < 1e-12) {
+                        return Self::winding_number(mesh, p);
+                    }
                     if a.abs() < 1e-12 {
                         continue;
                     }
@@ -384,15 +465,20 @@ impl MeshBvh {
                         hit_ts[n_ts] = t;
                         n_ts += 1;
                     }
-                    hits += 1;
+                    // a is -normal.dot(dir): an outward crossing adds one.
+                    hits += if SIGNED && a > 0.0 { -1 } else { 1 };
                 }
             } else if sp + 2 <= stack.len() {
                 stack[sp] = node.left;
                 stack[sp + 1] = node.right;
                 sp += 2;
+            } else {
+                return Self::winding_number(mesh, p);
             }
         }
-        if hits & 1 == 1 {
+        if SIGNED {
+            hits as f64
+        } else if hits & 1 == 1 {
             1.0
         } else {
             0.0
@@ -617,6 +703,115 @@ pub fn point_triangle_dist_sq(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
 mod tests {
     use super::*;
     use crate::primitives::make_sphere;
+
+    #[test]
+    fn nearby_boxes_match_full_scans_and_keep_order_at_physical_thresholds() {
+        let mut seed = 31_u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            ((seed >> 32) as u32) as f64 / (u32::MAX as f64)
+        };
+        for scale in [0.001, 1.0, 25.4, 1000.0] {
+            let gap = 0.025 * scale;
+            let mut boxes = vec![
+                Aabb {
+                    min: Vec3::ZERO,
+                    max: Vec3::ZERO
+                };
+                33
+            ];
+            boxes.push(Aabb {
+                min: Vec3::X * gap,
+                max: Vec3::X * gap,
+            });
+            boxes.push(Aabb {
+                min: Vec3::X * f64::from_bits(gap.to_bits() + 1),
+                max: Vec3::X * 2.0 * gap,
+            });
+            boxes.push(Aabb {
+                min: Vec3::new(-2., -2., -0.1) * scale,
+                max: Vec3::new(2., 2., 0.) * scale,
+            });
+            for _ in 0..384 {
+                let p = Vec3::new(random() - 0.5, random() - 0.5, random() - 0.5) * scale;
+                let span = Vec3::new(random(), random(), random()) * (0.2 * scale);
+                boxes.push(Aabb {
+                    min: p - span,
+                    max: p + span,
+                });
+            }
+            for n in [0, 1, 12, 32, 33, boxes.len()] {
+                let mut reference = Vec::new();
+                for i in 0..n {
+                    for j in i + 1..n {
+                        let d = boxes[i].signed_distance(&boxes[j]);
+                        if d <= gap {
+                            reference.push((i, j, d.to_bits()));
+                        }
+                    }
+                }
+                let mut actual = Vec::new();
+                MeshBvh::nearby_boxes(&boxes[..n], gap, |i, j, d| actual.push((i, j, d.to_bits())));
+                assert_eq!(actual, reference);
+            }
+        }
+    }
+
+    #[test]
+    fn overlap_visitor_stops_without_materializing_the_other_pairs() {
+        let mut mesh = make_sphere(1., 12, 8);
+        mesh.indices = vec![mesh.indices[0]; 1024];
+        let bvh = MeshBvh::build(&mesh);
+        let mut seen = Vec::new();
+        bvh.visit_overlaps(&bvh, |i, j| {
+            seen.push((i, j));
+            seen.len() < 9
+        });
+        assert_eq!(seen, (0..9).map(|j| (0, j)).collect::<Vec<_>>());
+        assert_eq!(MeshBvh::build(&TriMesh::default()).overlapping_pairs(&bvh), vec![]);
+    }
+
+    #[test]
+    fn signed_crossings_match_solid_angles_for_nested_inverted_and_mirrored_shells() {
+        use neoblender_ir::Mat4;
+        let outer = make_sphere(1., 24, 12);
+        let inner = make_sphere(0.45, 14, 8);
+        let mut seed = 95u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 32) as f64 / u32::MAX as f64 * 2.4 - 1.2
+        };
+        for (reverse_outer, reverse_inner, reflected, expected) in [
+            (false, false, false, 2.),
+            (false, true, false, 0.),
+            (true, true, false, -2.),
+            (false, false, true, 2.),
+        ] {
+            let shell = |m: &TriMesh, reverse: bool| {
+                let mut s = m.clone();
+                if reverse {
+                    for face in &mut s.indices {
+                        face.swap(0, 1);
+                    }
+                }
+                s
+            };
+            let mut m = shell(&outer, reverse_outer);
+            m.merge(&shell(&inner, reverse_inner));
+            if reflected {
+                m.transform(&Mat4::from_scale(Vec3::new(-0.7, 1.5, 1.1)));
+            }
+            assert!(m.topology_with_orientation().1);
+            let tree = MeshBvh::build(&m);
+            assert!((tree.oriented_winding(&m, Vec3::ZERO) - expected).abs() < 1e-9);
+            for _ in 0..512 {
+                let p = Vec3::new(random(), random(), random());
+                let expected = MeshBvh::winding_number(&m, p);
+                let actual = tree.oriented_winding(&m, p);
+                assert!((expected - actual).abs() < 1e-9, "{p:?} {actual} {expected}");
+            }
+        }
+    }
 
     #[test]
     fn axis_aligned_rays_hit_spheres_through_the_bvh() {
