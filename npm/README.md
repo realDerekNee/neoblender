@@ -60,6 +60,35 @@ s.free();
 Script errors throw `NeoBlenderError` (`kind: "eval"`) with the CLI's message. In browsers you can pass
 your own URL / `Response` / bytes to `init()`, or call `initFromBytes()`.
 
+## Change lighting after capture
+
+```js
+// scene is a Scene after eval(). This example uses lights named key, fill and rim.
+const mix = scene.captureLightMix({ width: 400, height: 240, samples: 8 });
+try {
+  console.log(mix.groups);
+  const png = mix.png({ gains: { key: [1.3, 0.8, 0.5], fill: 0.25, rim: 2 } });
+  const pixels = mix.rgba({ gains: { world: 0 }, look: 'neutral', exposure: 0.5 });
+  const keyOnly = mix.layer('key'); // Float32Array of unfiltered linear RGB
+} finally {
+  mix.free();
+}
+```
+
+The capture can outlive its scene. An edit gives **absolute** multipliers. Omitted
+groups stay at their original power. Apply a number or a linear RGB triple to
+each group. The engine sums the weighted layers before denoising, then applies
+display effects. The original and the latest edited balance stay available
+for display changes. Neither operation launches new rays.
+
+Use `aliases: { left: 'box', right: 'box' }` at capture time to combine lights.
+There are up to eight analytic groups, plus `world` and `emissive`. Zero-energy
+lights supply no layer. The capture retains 52 bytes per pixel plus 12 per
+group, with additional workspace for tracing, edits and display. Start small
+in a worker. Camera haze, raster fog and sun-disc post effects require ordinary
+rendering. A gain previews a change with the original sampling and clamping.
+Recapture after changing geometry, moving a light or changing a material.
+
 ## Progressive previews
 
 For a scene written in `.nb`, start from the authored camera. This example produces

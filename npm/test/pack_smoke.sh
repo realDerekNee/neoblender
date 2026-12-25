@@ -52,6 +52,10 @@ guided.setDenoise(false);
 guided.setDenoise('guided');
 if (guided.samples !== 2 || !Buffer.from(pixels).equals(Buffer.from(guided.rgba()))) throw new Error('filter changed film');
 guided.free();
+const mix = s.captureLightMix({ width: 32, height: 20, samples: 2 });
+if (!mix.groups.includes('world') || mix.layer('world').length !== 1920 ||
+    mix.rgba({ gains: { world: 0 } }).length !== 2560) throw new Error('light groups missing');
+mix.free();
 const viewer = createTracer();
 if (viewer.prepare(2) !== 0) throw new Error('empty viewer should have no triangles');
 viewer.free();
