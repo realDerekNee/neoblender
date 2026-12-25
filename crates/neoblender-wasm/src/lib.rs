@@ -430,6 +430,14 @@ impl Default for Tracer {
 }
 
 #[cfg(feature = "pathtrace")]
+impl Tracer {
+    /// Register a borrowed RGB slice from Rust. WebAssembly can transfer its allocation directly.
+    pub fn add_hdr(&mut self, path: &str, width: u32, height: u32, rgb: &[f32]) -> Result<(), JsError> {
+        self.add_hdr_pixels(path, width, height, rgb.into())
+    }
+}
+
+#[cfg(feature = "pathtrace")]
 fn chunks3(v: &[f32]) -> Vec<[f64; 3]> {
     v.chunks_exact(3)
         .map(|c| [c[0] as f64, c[1] as f64, c[2] as f64])
@@ -542,13 +550,14 @@ impl Tracer {
     /// Register a linear equirectangular world map (RGB floats, rows top to bottom) under `path`; name it
     /// as `environment.hdri_path` in `setWorld`.
     #[wasm_bindgen(js_name = addHdr)]
-    pub fn add_hdr(&mut self, path: &str, width: u32, height: u32, rgb: &[f32]) -> Result<(), JsError> {
-        if rgb.len() % 3 != 0 {
-            return Err(JsError::new("HDR pixels require complete RGB triples"));
-        }
-        let px: Vec<[f32; 3]> = rgb.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+    pub fn add_hdr_pixels(&mut self, path: &str, width: u32, height: u32, rgb: Box<[f32]>) -> Result<(), JsError> {
+        // The JavaScript glue has already copied the input into linear memory.
+        // Both element types have the same alignment. A partial pixel fails
+        // the checked cast before any existing registration is changed.
+        let px: Box<[[f32; 3]]> = bytemuck::allocation::try_cast_slice_box(rgb)
+            .map_err(|_| JsError::new("HDR pixels require complete RGB triples"))?;
         self.assets
-            .add_hdr(path, width as usize, height as usize, px)
+            .add_hdr(path, width as usize, height as usize, px.into_vec())
             .map_err(|e| JsError::new(&e))?;
         self.view.invalidate_lighting();
         Ok(())

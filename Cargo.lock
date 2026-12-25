@@ -512,6 +512,7 @@ dependencies = [
 name = "neoblender-wasm"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "neoblender-dsl",
  "neoblender-export",
  "neoblender-ir",

@@ -20,5 +20,7 @@ neoblender-render = { path = "../neoblender-render" }
 neoblender-export = { path = "../neoblender-export" }
 neoblender-dsl = { path = "../neoblender-dsl" }
 serde_json.workspace = true
+# Reuse the exact wasm-bindgen allocation when grouping an HDR upload into RGB triples.
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
 # Pinned: the generated JS glue must come from the same wasm-bindgen-cli version.
 wasm-bindgen = "=0.2.130"
