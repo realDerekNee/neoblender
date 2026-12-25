@@ -766,10 +766,14 @@ pub(crate) fn intersect_tri(
 
 /// Flatten all visible meshes in `scene` transformed by `frame.object_world` (plus optional LBS skinning).
 pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
-    flatten_still(scene, frame, crate::renderer_core_enabled())
+    flatten_still(scene, frame, true)
 }
 
-fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+fn flatten_still(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    parallel_objects: bool,
+) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let mut materials = Vec::with_capacity(scene.materials.len() + 1);
     let mut mat_map: HashMap<&str, u32> = HashMap::with_capacity(scene.materials.len() + 1);
     materials.push(Material::default());
@@ -809,24 +813,45 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
     let mut tris = Vec::with_capacity(total_tris);
     let mut obj_ids = Vec::with_capacity(scene.objects.len());
 
-    // Use the incremental renderer's object-local extractor on independent
-    // meshes. Preserve the BTreeMap order even when a worker removes degenerate
-    // faces: mesh-light and texture lookup tables depend on primitive indices.
-    // Bound temporary triangle vectors to ~18 MiB in addition to the final film
-    // geometry. Avoid a copy for scenes dominated by a single large mesh.
+    // Extract independent objects in scene order. Keep temporary storage
+    // below ~18 MiB in addition to the final geometry. A single large
+    // mesh already parallelizes internally and needs no extra copy.
     const BATCH: usize = 131_072;
-    if core && total_tris >= 8192 && max_tris <= BATCH && max_tris <= total_tris / 2 {
+    if parallel_objects
+        && total_tris >= 8192
+        && max_tris <= BATCH
+        && max_tris <= total_tris / 2
+        && !cfg!(target_arch = "wasm32")
+        && rayon::current_num_threads() > 1
+    {
         use rayon::prelude::*;
-        let mut batch = Vec::new();
-        let emit = |batch: &[(usize, &str, u32)], tris: &mut Vec<PackedTri>| {
+        struct Job<'a> {
+            id: &'a str,
+            object: &'a neoblender_ir::SceneObject,
+            mesh: &'a neoblender_ir::TriMesh,
+            mat: u32,
+            index: u32,
+        }
+        // Group small primitives to amortize allocation and scheduling.
+        // Larger objects retain an individual output buffer so a busy
+        // worker can't delay a long chain of meshes behind a single one.
+        let grain = (512 / max_tris).clamp(1, 64);
+        let emit = |batch: &[Job<'_>], tris: &mut Vec<PackedTri>| {
             let groups: Vec<_> = batch
-                .par_iter()
-                .map(|&(i, id, mat)| flatten_single_object(scene, frame, id, mat, i as u32, None))
+                .par_chunks(grain)
+                .map(|jobs| {
+                    let mut out = Vec::with_capacity(jobs.iter().map(|j| j.mesh.indices.len()).sum());
+                    for j in jobs {
+                        append_mesh(scene, frame, j.id, j.object, j.mesh, j.mat, j.index, None, &mut out);
+                    }
+                    out
+                })
                 .collect();
-            for part in groups {
-                tris.extend_from_slice(&part);
+            for group in groups {
+                tris.extend_from_slice(&group);
             }
         };
+        let mut batch = Vec::new();
         let mut count = 0;
         for (id, obj) in &scene.objects {
             if !obj.visible {
@@ -842,7 +867,13 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
             }
             count += mesh.indices.len();
             let mat = material_of(id, &obj.material_id, &mut materials);
-            batch.push((obj_ids.len(), id.as_str(), mat));
+            batch.push(Job {
+                id,
+                object: obj,
+                mesh,
+                mat,
+                index: obj_ids.len() as u32,
+            });
             obj_ids.push(id.clone());
         }
         emit(&batch, &mut tris);
@@ -1972,6 +2003,44 @@ mod core_flatten_tests {
     use super::*;
 
     #[test]
+    fn small_mesh_batches_keep_all_hidden_materials_and_corner_order() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script("a = box(1,2,3) | mat(\"gold\")", true).unwrap();
+        let scene = &mut s.scene;
+        let proto = scene.objects["a"].clone();
+        let mesh = scene.meshes.get_mut(&proto.mesh_id).unwrap();
+        mesh.indices.push([0; 3]);
+        for i in 0..820 {
+            let mut copy = proto.clone();
+            copy.id = format!("b{i:04}");
+            copy.transform.translation[0] = 3.0 * i as f64;
+            if i % 5 == 0 {
+                copy.transform.scale[2] = -1.;
+            }
+            scene.ray_visibility.insert(
+                copy.id.clone(),
+                neoblender_ir::RayVisibility {
+                    shadow: i % 3 > 0,
+                    camera: i % 7 > 0,
+                    ..Default::default()
+                },
+            );
+            scene.objects.insert(copy.id.clone(), copy);
+        }
+        let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+        let baseline = flatten_still(scene, &frame, false);
+        assert!(baseline.0.len() >= 8192 && baseline.1.len() >= 5);
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build().unwrap();
+        let result = pool.install(|| flatten_scene_tris(scene, &frame));
+        assert_eq!(baseline.1, result.1);
+        assert_eq!(baseline.2, result.2);
+        assert_eq!(baseline.0.len(), result.0.len());
+        for (i, (x, y)) in baseline.0.iter().zip(&result.0).enumerate() {
+            assert_eq!(x, y, "face {i}");
+        }
+    }
+
+    #[test]
     fn core_flatten_order_normals_and_degenerate_faces() {
         let mut session = neoblender_dsl::SceneSession::new();
         session
@@ -2004,7 +2073,7 @@ mod core_flatten_tests {
             let (p, materials, objects) = flatten_still(scene, &frame, true);
             assert!(t.len() > 131072);
             assert_eq!(ids, objects);
-            assert_eq!(m.len(), materials.len());
+            assert_eq!(m, materials);
             assert_eq!(t.len(), p.len());
             for (i, (x, y)) in t.iter().zip(&p).enumerate() {
                 assert_eq!(x, y, "triangle {i}");
