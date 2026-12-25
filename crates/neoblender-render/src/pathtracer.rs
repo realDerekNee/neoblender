@@ -5941,6 +5941,9 @@ fn render_cpu(
     adaptive: Option<crate::adaptive::Adaptive>,
     guides: bool,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    // Build contact data before workers enter the pixel loop. Its own
+    // parallel queries need the pool free of threads waiting on OnceLock.
+    let _ = ctx.contact_pairs();
     // Load once before launching pixel jobs. Otherwise an empty cache can
     // start the same parallel build on many Rayon workers at first hit.
     if ctx.transport.directional == 0 && reciprocal_bsdf() {
