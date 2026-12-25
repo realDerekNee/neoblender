@@ -94,7 +94,7 @@ impl SceneSession {
         let mut meshes = HashSet::new();
         for id in &ids {
             let old = self.scene.objects.remove(id).unwrap();
-            self.scene.editable_booleans.remove(id);
+            self.remove_boolean(id);
             meshes.insert(old.mesh_id);
         }
         Removed { ids, meshes }
@@ -126,7 +126,7 @@ impl SceneSession {
         if !meshes.is_empty() {
             self.resources.forget_meshes(&meshes);
             for mesh in meshes {
-                self.scene.meshes.remove(&mesh);
+                self.remove_mesh(&mesh);
             }
         }
         if ids.is_empty() {
@@ -134,7 +134,7 @@ impl SceneSession {
         }
         for id in &ids {
             if matches!(self.vars.get(id), Some(Value::ObjectRef(v)) if v == id) {
-                self.vars.remove(id);
+                self.remove_var(id);
             }
             if self.scene.ray_visibility.contains_key(id) && !self.scene.lights.iter().any(|l| &l.id == id) {
                 self.scene.ray_visibility.remove(id);

@@ -1,7 +1,7 @@
 //! Declarative pipe-based 3D modeling, material, animation, and constraint DSL (`neoblender-dsl`).
 //!
-//! Implements the lexer, parser, AST, and transactional `SceneSession` evaluator with O(1)
-//! snapshot/rollback support and nearest-match error diagnostics.
+//! Implements the lexer, parser, AST, transactional [`SceneSession`] evaluator,
+//! named snapshots and nearest-match error diagnostics.
 
 pub mod ast;
 mod editable;

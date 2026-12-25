@@ -169,6 +169,38 @@ fn picture_edit_detaches_one_instance_and_rolls_back_coordinates_and_material() 
     std::fs::remove_dir_all(&dir).ok();
 }
 
+#[test]
+fn rejected_uv_and_mesh_replacements_restore_the_first_projection() {
+    let dir = std::env::temp_dir().join(format!("nb-img-rollback-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let art = svg(&dir, "label.svg");
+    let mut s = eval("panel = box(2,0.1,3)");
+    let old = serde_json::to_vec(&s.scene).unwrap();
+    let uvs = s.scene.meshes["mesh_panel"].uvs.as_ptr();
+    let positions = s.scene.meshes["mesh_panel"].positions.as_ptr();
+    let edit = format!(
+        r#"
+        set_material(panel,"paper",image="{art}",project="flat")
+        set_material(panel,"paper",image="{art}",project="wrap")
+    "#
+    );
+    for finish in ["", "delete(panel)", "panel=cube(1)", "delete(panel)\npanel=cube(0.5)"] {
+        s.eval_script_checked(&format!("{edit}\n{finish}"), false, |candidate| {
+            if finish.is_empty() {
+                let mesh = &candidate.scene.meshes["mesh_panel"];
+                assert_eq!(mesh.positions.as_ptr(), positions);
+                assert_ne!(mesh.uvs.as_ptr(), uvs);
+            }
+            Err("reject".into())
+        })
+        .unwrap_err();
+        assert_eq!(serde_json::to_vec(&s.scene).unwrap(), old);
+        assert_eq!(s.scene.meshes["mesh_panel"].uvs.as_ptr(), uvs);
+        assert_eq!(s.scene.meshes["mesh_panel"].positions.as_ptr(), positions);
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 // Two RGBA8 texels with distinct channels and nontrivial alpha.
 fn map_png(test: &str) -> String {
     let file = std::env::temp_dir().join(format!("nb-map-{test}-{}.png", std::process::id()));
