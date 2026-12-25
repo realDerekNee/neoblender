@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug)]
 pub(super) struct Support {
-    target: String,
+    pub(super) target: String,
     center: bool,
 }
 

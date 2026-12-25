@@ -9,6 +9,7 @@ use std::sync::Arc;
 mod generation;
 mod images;
 mod instances;
+mod lifetime;
 mod placement;
 mod resources;
 mod rigs;
@@ -677,11 +678,9 @@ impl SceneSession {
             session.restore_state(before);
         };
         let declared_before = self.expectations.len();
-        for stmt in stmts {
-            if let Err(e) = self.exec_stmt(&stmt) {
-                rollback(self, before);
-                return Err(e);
-            }
+        if let Err(e) = self.exec_statements(&stmts) {
+            rollback(self, before);
+            return Err(e);
         }
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
         if let Err(e) = self
@@ -1666,9 +1665,10 @@ impl SceneSession {
             }
         }
         self.unlink_supports(id);
-        self.clear_object_parts(id);
+        let gone = self.begin_replacement(id);
         self.scene.meshes.entry(EMPTY_NODE_MESH.to_owned()).or_default();
         self.publish_object(id, &part, EMPTY_NODE_MESH.to_owned(), pos);
+        self.finish_removal(gone);
         let obj = self.scene.objects.get_mut(id).unwrap();
         obj.visible = false;
         obj.transform.rotation_deg = rot;
@@ -1676,27 +1676,8 @@ impl SceneSession {
         Ok(())
     }
 
-    fn clear_object_parts(&mut self, name: &str) {
-        self.scene.editable_booleans.remove(name);
-        // New names have no part children. Avoid a full scene scan per new mesh.
-        if !self.scene.objects.contains_key(name) {
-            return;
-        }
-        // Re-registering a multi-part asset object replaces its old part children.
-        for child in self.part_children(name) {
-            if let Some(o) = self.scene.objects.remove(&child) {
-                if o.mesh_id == format!("mesh_{child}")
-                    && !self.scene.objects.values().any(|peer| peer.mesh_id == o.mesh_id)
-                {
-                    self.resources.forget_mesh(&o.mesh_id);
-                    self.scene.meshes.remove(&o.mesh_id);
-                }
-            }
-        }
-    }
-
     fn register_mesh_object(&mut self, name: &str, mut part: MeshPart) {
-        self.clear_object_parts(name);
+        let gone = self.begin_replacement(name);
         let mut mesh = std::mem::take(&mut part.mesh);
         let translation = if part.keep_origin || part.rig_attach.is_some() {
             [0.0, 0.0, 0.0]
@@ -1723,6 +1704,7 @@ impl SceneSession {
 
         if part.parts.len() > 1 && part.tri_part.len() == mesh.indices.len() {
             self.register_parts(name, &part, mesh, translation);
+            self.finish_removal(gone);
             return;
         }
 
@@ -1733,6 +1715,7 @@ impl SceneSession {
 
         let mesh_id = self.store_mesh(name, mesh);
         self.publish_object(name, &part, mesh_id, translation);
+        self.finish_removal(gone);
     }
 
     fn publish_object(&mut self, name: &str, part: &MeshPart, mesh_id: String, translation: [f64; 3]) {
@@ -3467,17 +3450,7 @@ impl SceneSession {
                 }
                 Ok(Value::Unit)
             }
-            "delete" => {
-                let id = a.str_or(0, "id", "")?;
-                self.scene.ray_visibility.remove(&id);
-                for oid in self.part_children(&id) {
-                    self.scene.objects.remove(&oid);
-                }
-                self.unlink_supports(&id);
-                self.scene.objects.remove(&id);
-                self.scene.editable_booleans.remove(&id);
-                Ok(Value::Unit)
-            }
+            "delete" => self.delete(&a),
             unknown => {
                 const KNOWN: &[&str] = &[
                     "units",
