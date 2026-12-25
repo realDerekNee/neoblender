@@ -42,6 +42,10 @@ jobs:
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
+      - name: Exercise live mesh decoding and batch lifetimes without a GPU
+        working-directory: live
+        run: |
+          npm exec --yes --package=bun@1.3.14 --call 'bun install --frozen-lockfile --ignore-scripts && bun test client/geometry.test.ts && bun build.ts'
       - name: Install the glue generator pinned by the Rust bindings
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/neoblender-wasm/Cargo.toml", "rb"))["dependencies"]["wasm-bindgen"].removeprefix("="))')

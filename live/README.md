@@ -23,15 +23,18 @@ NEOBLENDER_LIVE=share neoblender mcp          # or: serve --port 8765, or: eval 
 - Anyone with the link can watch; nobody can type into a room. Late joiners get the session so far, also after
   the agent has finished: a room keeps its session for 30 days after its last frame, then it is deleted.
 - What is sent: each call's tool, arguments, result text, the scene (objects, materials, lights, camera, meshes),
-  the pictures the agent was shown and its finished stills (path trace, Cycles, EEVEE; also read from the file when
+  the pictures the agent was shown and its finished stills (path trace, LightMix, Cycles, EEVEE; also read from the file when
   they are saved). Nothing is sent unless `NEOBLENDER_LIVE` is set.
 
 ### Big scenes
 
 - Each call sends only the meshes the room does not have yet. CLI calls remember this per folder too, so a
   long CLI session costs about what an MCP one does.
-- A call with many new meshes goes out as several frames (meshes first), none near the room's 30 MB limit.
-- One mesh too large for any frame (about 10 M triangles) is not sent to a room: watchers see its outline, the
+- Each mesh ID covers all positions, indices, authored normals and the smoothing angle.
+  If delivery fails, the next call resends the current geometry. Frame sizes are checked
+  after encoding against the room's 30 MiB limit. Large calls split into several frames
+  with meshes before the step. An image that does not fit can be omitted.
+- A mesh over the sender budget or too large for a frame appears as an outline. The
   page says why, and the engine prints it for the user. A local relay has no such limit.
 - A room keeps the first 384 MB of a session (in memory up to 48 MB, the rest streamed from its storage to
   people who join later). Past that, later steps reach only people watching live; the engine and the page say so.
@@ -75,7 +78,9 @@ Viewer parameters: `?theme=light|dark`, `?rec=<url>` (a recording), `?lapse=1`, 
   (what viewers really see, in real time), `cdp.ts`.
 
 ```bash
-bun install && bun build.ts            # the viewer bundle
+bun install --frozen-lockfile
+bun test client/geometry.test.ts        # recorded and synthetic geometry, no GPU or room
+bun build.ts                            # the viewer bundle
 bun relay.ts                           # local relay on :7788
 bun agent-duo.ts                       # the scripted build, through the relay
 ```

@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { lapseDelays } from "./lapse";
 import { inflateSync } from "fflate";
+import { decodeGeometry, type MeshBlob } from "./geometry";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 // ---------- frames ----------
@@ -60,7 +61,12 @@ export function decode(buf: ArrayBuffer, tRecv = nowMs()): Frame {
   const hb = new Uint8Array(buf, 16, hl);
   const h = JSON.parse(dec.decode(v2 ? inflateSync(trimPad(hb)) : hb)) as Header;
   const f: Frame = { h, blobs: buf, blobOff: 16 + hl, tRelay, tRecv };
-  if (h.z && h.z.len) f.section = inflateSync(new Uint8Array(buf, f.blobOff, h.z.len)).slice().buffer;
+  if (h.z?.len) {
+    const bytes = inflateSync(new Uint8Array(buf, f.blobOff, h.z.len));
+    if (bytes.byteLength !== h.z.raw) throw new RangeError("Wrong inflated live mesh size");
+    f.section = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength && bytes.buffer instanceof ArrayBuffer
+      ? bytes.buffer : bytes.slice().buffer;
+  }
   if (h.image) {
     const bytes = new Uint8Array(buf, f.blobOff + h.image.off, h.image.len);
     f.imageUrl = URL.createObjectURL(new Blob([bytes], { type: h.image.type }));
@@ -161,6 +167,12 @@ export type Step = {
   t: number;
 };
 
+export function sameMatrix(a: number[], b: number[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 export class Session {
   steps: Step[] = [];
   task = "";
@@ -168,7 +180,7 @@ export class Session {
   pendingBy = new Map<string, string>(); // agent → its thought for its next call
   done = false;
   lastScene: SceneMsg | null = null;
-  meshBlobs = new Map<string, { buf: ArrayBuffer; off: number; m: MeshMsg }>();
+  meshBlobs = new Map<string, MeshBlob>();
   /** Meshes the engine did not send (too large to stream): their box and size, drawn as an outline. */
   omitted = new Map<string, { nt: number; min: number[]; max: number[] }>();
   listeners: ((ev: SessionEvent) => void)[] = [];
@@ -183,6 +195,10 @@ export class Session {
   push(f: Frame) {
     const h = f.h;
     if (h.kind === "reset") {
+      for (const step of this.steps) {
+        if (step.call.imageUrl) URL.revokeObjectURL(step.call.imageUrl);
+      }
+      this.meshBlobs.clear();
       this.steps = [];
       this.task = "";
       this.pendingThought = undefined;
@@ -212,19 +228,30 @@ export class Session {
       return;
     }
     for (const m of h.meshes ?? []) this.meshBlobs.set(m.h, f.section ? { buf: f.section, off: m.off, m } : { buf: f.blobs, off: f.blobOff + m.off, m });
-    if (h.kind === "meshes") return; // ahead of their call
     for (const o of h.omitted ?? []) {
       if (!this.omitted.has(o.h)) this.emit({ type: "omitted", tris: o.nt });
       this.omitted.set(o.h, o);
     }
-    const prev = new Map((this.lastScene?.objects ?? []).map((o) => [o.id, o]));
+    if (h.kind === "meshes") return; // meshes and outlines can arrive ahead of their call
+    const previous = this.lastScene;
+    const prev = new Map<string, SceneMsg["objects"][number]>();
+    for (const obj of previous?.objects ?? []) prev.set(obj.id, obj);
+    const materialChanges = new Map<string, boolean>();
     const next = h.scene!;
     const added: string[] = [];
     const changed: string[] = [];
     for (const o of next.objects) {
       const p = prev.get(o.id);
       if (!p) added.push(o.id);
-      else if (p.mesh !== o.mesh || p.mat !== o.mat || p.m.join() !== o.m.join() || p.vis !== o.vis) changed.push(o.id);
+      else if (p.mesh !== o.mesh || p.mat !== o.mat || p.vis !== o.vis || !sameMatrix(p.m, o.m)) changed.push(o.id);
+      else {
+        let different = materialChanges.get(o.mat);
+        if (different === undefined) {
+          different = JSON.stringify(previous!.materials[o.mat]) !== JSON.stringify(next.materials[o.mat]);
+          materialChanges.set(o.mat, different);
+        }
+        if (different) changed.push(o.id);
+      }
       prev.delete(o.id);
     }
     const removed = [...prev.keys()];
@@ -387,22 +414,10 @@ export class LiveView {
     this.camera.updateProjectionMatrix();
   }
 
-  private geometry(hash: string, blob: { buf: ArrayBuffer; off: number; m: MeshMsg }) {
+  private geometry(hash: string, blob: MeshBlob) {
     let g = this.geoms.get(hash);
     if (g) return g;
-    const { buf, off, m } = blob;
-    g = new THREE.BufferGeometry();
-    const pos = new Float32Array(buf, off, m.nv * 3);
-    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    let o = off + m.nv * 12;
-    if (m.n) {
-      g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(buf, o, m.nv * 3), 3));
-      o += m.nv * 12;
-    }
-    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, o, m.nt * 3), 1));
-    if (!m.n) g.computeVertexNormals();
-    g.computeBoundingBox();
-    g.computeBoundingSphere();
+    g = decodeGeometry(blob);
     this.geoms.set(hash, g);
     return g;
   }
@@ -479,6 +494,8 @@ export class LiveView {
     const kill = () => {
       this.root.remove(mesh, edges);
       edges.geometry.dispose();
+      (edges.material as THREE.Material).dispose();
+      (mesh.material as THREE.Material).dispose();
     };
     if (!animate) return kill();
     const mat = mesh.material as THREE.MeshPhysicalMaterial;
@@ -733,7 +750,7 @@ export function measure(view: LiveView, f: Frame, bytes: number, then?: (l: Lat)
 
 // ---------- small helpers for the pages ----------
 
-export const params = new URLSearchParams(location.search);
+export const params = new URLSearchParams(globalThis.location?.search);
 export function pickTheme(def: Theme = "dark"): Theme {
   const t = params.get("theme");
   return t === "light" || t === "dark" ? t : def;

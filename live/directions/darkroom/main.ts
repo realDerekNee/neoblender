@@ -162,11 +162,8 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       const ms = h.t_emit - (h.t_call ?? h.t_emit);
       tagMs.set(step.agent, { text: ms < 1 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(0)} ms`, until: performance.now() + 1100 });
     }
-    if (h.tool === "nb_render" || h.tool === "render") {
-      // Only a finished picture (path trace, Cycles, EEVEE) develops on screen; the engine's viewport previews
-      // (grids, axes, CAM/QUAD labels) are the agent's own glances and stay off stage.
-      if (step.call.imageUrl && isPhoto(h)) develop(step);
-    } else showPhoto(false);
+    if (step.call.imageUrl && isPhoto(h)) develop(step);
+    else showPhoto(false);
   },
   onNotice(kind, n) {
     if (kind === "truncated")
@@ -228,7 +225,9 @@ function caption(agent: string, no: string, what: string, text: string) {
 
 // The photo replaces the live scene, so the scene's marks and tags step back (they point into the 3D view, not
 // the picture); who made it is credited on the picture's own line instead.
+let photoTimer: ReturnType<typeof setTimeout> | undefined;
 function showPhoto(on: boolean) {
+  clearTimeout(photoTimer);
   photo.classList.toggle("on", on);
   document.documentElement.classList.toggle("photo-on", on);
 }
@@ -248,14 +247,15 @@ function develop(step: Step) {
   photoImg.src = step.call.imageUrl!;
   const h = step.call.h;
   const a = h.args ?? {};
-  const how = a.mode === "cycles" ? "Cycles" : a.mode === "eevee" ? "EEVEE" : "Path traced";
+  const how = a.mode === "relight" ? "LightMix" : a.mode === "cycles" ? "Cycles" : a.mode === "eevee" ? "EEVEE" : "Path traced";
   const facts = [how, a.width && a.height ? `${a.width}×${a.height}` : "", a.samples ? `${a.samples} spp` : ""];
   const took = h.t_call ? `<span class="tm"> · ${((h.t_emit - h.t_call) / 1000).toFixed(1)} s</span>` : ""; // dropped on narrow screens
   const by = AGENTS[step.agent];
   $("pm").innerHTML =
     (by ? `<span class="by"><span class="gl" style="color:${css(step.agent)}">${by.glyph}</span>${esc(by.name)}</span> · ` : "") + esc(facts.filter(Boolean).join(" · ")) + took;
   placePhotoLine();
-  setTimeout(() => showPhoto(true), 400);
+  clearTimeout(photoTimer);
+  photoTimer = setTimeout(() => showPhoto(true), 400);
 }
 photo.onclick = () => showPhoto(false);
 

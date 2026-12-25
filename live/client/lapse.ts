@@ -50,7 +50,7 @@ export function lapseDelays(hs: Header[], ts: number[]): number[] {
       if (nx && nx.kind === "call" && (nx.agent ?? "") === (h.agent ?? "")) return MS.thoughtBeforeCall;
       return MS.thought;
     }
-    if (h.kind === "call") return isRender(h) && isPhoto(h) ? (repeat[k] ? MS.renderRepeat : MS.render) : MS.eval; // a viewport preview is only a glance
+    if (h.kind === "call") return isPhoto(h) ? (repeat[k] ? MS.renderRepeat : MS.render) : MS.eval; // a viewport preview is only a glance
     return MS.other;
   };
   const out = [0];
@@ -58,5 +58,5 @@ export function lapseDelays(hs: Header[], ts: number[]): number[] {
   return out;
 }
 
-const isRender = (h: Header) => h.tool === "render" || h.tool === "nb_render";
-const isPhoto = (h: Header) => ["pathtrace", "cycles", "eevee"].includes(h.args?.mode ?? "pathtrace");
+export const isRender = (h: Header) => h.tool === "render" || h.tool === "nb_render";
+export const isPhoto = (h: Header) => isRender(h) && ["pathtrace", "relight", "cycles", "eevee"].includes(h.args?.mode ?? "pathtrace");
