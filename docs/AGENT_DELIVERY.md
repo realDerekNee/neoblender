@@ -38,11 +38,19 @@ overhangs and holes can make a bounding-box placement miss the intended contact.
 | --- | --- |
 | Native or Node CLI | `eval --require-expect` |
 | MCP | `nb_eval` with `require_expect: true` |
+| HTTP | `POST /eval` with `"require_expect": true` |
 | JavaScript | `scene.eval(code, {reset: false, requireExpect: true})` or `evaluate(code, {requireExpect: true})` |
 
 By default, failed checks are diagnostic. With the guard, missing or failing expectations
 reject the script before export or rendering. Native CLI JSON reports `error.code = "EXPECT"`.
-The MCP and JavaScript sessions restore the previous state even when the call requested a reset.
+MCP, HTTP and JavaScript sessions restore the previous state even when the call requested a reset.
+HTTP and JavaScript replace the scene by default. Send `"reset": false` to HTTP
+for an incremental edit. MCP defaults to incremental edits. HTTP accepts a JSON
+object with an explicit string `code` and a Content-Length up to 16 MiB. A
+malformed body or a failed guard returns HTTP 400, and an oversized body
+returns 413. An explicit empty script with reset enabled clears the scene.
+Use `GET /observe` to check the current scene. `POST /render` accepts a
+boolean `denoise` for path tracing.
 Checks run at the timeline start or at their declared frame. The guard covers only declared
 expectations. Lint, later I/O errors and post-export read-back are separate. Check the exit
 status, artifact list and `artifacts[].readback.clean` in native CLI JSON.

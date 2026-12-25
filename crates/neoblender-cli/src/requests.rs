@@ -1,0 +1,70 @@
+//! Shared request validation for the stateful JSON frontends.
+use neoblender_dsl::SceneSession;
+use neoblender_ir::{ExpectReport, SceneDiff, SceneSummary};
+use serde_json::Value;
+
+pub(crate) fn flag(args: &Value, key: &str, default: bool) -> Result<bool, String> {
+    match args.get(key) {
+        None => Ok(default),
+        Some(v) => v.as_bool().ok_or_else(|| format!("{key} must be a boolean")),
+    }
+}
+
+pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
+    args.get(key)
+        .map(|v| {
+            v.as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| *n != 0)
+                .ok_or_else(|| format!("{key} must be a positive 32-bit integer"))
+        })
+        .transpose()
+}
+
+/// Packed RGBA offsets and several per-frame kernels use 32-bit indices.
+pub(crate) fn check_image(width: u32, height: u32) -> Result<(), String> {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels == 0 || pixels > u64::from(u32::MAX) / 4 {
+        return Err(format!("invalid value for image dimensions {width} by {height}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn size(args: &Value, defaults: (u32, u32)) -> Result<(u32, u32), String> {
+    let w = number(args, "width")?.unwrap_or(defaults.0);
+    let h = number(args, "height")?.unwrap_or(defaults.1);
+    check_image(w, h)?;
+    Ok((w, h))
+}
+
+pub(crate) struct Edit {
+    pub reset: bool,
+    pub summary: SceneSummary,
+    pub diff: SceneDiff,
+    pub expectation: Option<ExpectReport>,
+}
+
+/// A rejected edit must leave both the scene and its DSL variables intact.
+/// HTTP defaults to replacing a scene, while MCP defaults to incremental edits.
+pub(crate) fn evaluate(session: &mut SceneSession, args: &Value, reset_default: bool) -> Result<Edit, String> {
+    let code = args
+        .get("code")
+        .and_then(Value::as_str)
+        .ok_or("missing 'code' string")?;
+    let reset = flag(args, "reset", reset_default)?;
+    let guard = flag(args, "require_expect", false)?;
+    let mut expectation = None;
+    let (summary, diff) = session.eval_script_checked(code, reset, |candidate| {
+        expectation = candidate.verify_expectations(None);
+        if guard {
+            neoblender_dsl::require_expect(expectation.as_ref())?;
+        }
+        Ok(())
+    })?;
+    Ok(Edit {
+        reset,
+        summary,
+        diff,
+        expectation,
+    })
+}

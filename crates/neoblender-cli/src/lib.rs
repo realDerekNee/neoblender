@@ -25,6 +25,7 @@ mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
 mod readback;
+mod requests;
 mod studio_shots;
 mod three;
 
@@ -751,6 +752,17 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         || frame.is_some_and(|f| !f.is_finite())
     {
         return Err("invalid value: dimensions, samples, and motion steps must be positive; frame/exposure/shutter must be finite".into());
+    }
+    if studio_out.is_some()
+        || mp4_out.is_some()
+        || pathtrace_out.is_some() && !revert
+        || shots_out.is_some()
+        || lights_out.is_some()
+    {
+        requests::check_image(width.max(2), height.max(2))?;
+    }
+    if filmstrip_out.is_some() {
+        requests::check_image((width / 3).max(200) * 3, (height / 3).max(150) * 3)?;
     }
     if (region_arg.is_some() || revert) && pathtrace_out.is_none() {
         return Err("--region and --revert work on a path-traced still: add --pathtrace <out.png>".into());
