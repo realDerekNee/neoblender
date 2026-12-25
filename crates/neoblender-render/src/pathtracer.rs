@@ -24,7 +24,7 @@ use crate::microfacet::{
     ggx_lambda, ggx_lambda_aniso, glass_energy_multiplier, sample_vndf, sample_vndf_aniso, tables,
 };
 use crate::sampler::Sampler;
-use crate::textures::{LoadedMaps, Surface};
+use crate::textures::{LoadedMaps, Surface, TextureLoader};
 use crate::tonemap::{display_rgba8, ViewTransform};
 use neoblender_ir::{EvaluatedFrame, LightKind, Material, ProceduralTex, Scene, Vec3};
 use rayon::prelude::*;
@@ -1778,6 +1778,17 @@ pub(crate) struct MatInfo {
 }
 
 impl MatInfo {
+    fn load(m: Material, textures: &mut TextureLoader) -> Self {
+        Self {
+            emission: scale(m.emission, m.emission_strength.max(0.0)),
+            transparency: (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0),
+            bump: material_bump(&m),
+            has_proc: !matches!(m.procedural, ProceduralTex::None),
+            maps: m.maps.as_ref().map(|s| textures.maps(s)),
+            m,
+        }
+    }
+
     fn alpha_pass(&self, tri: &PackedTri, uv: Option<[f32; 2]>) -> f32 {
         match &self.maps {
             Some(m) if m.has_alpha() => uv.map_or(1.0, |[u, v]| m.transparency(&self.m, tri, u, v)),
@@ -3775,7 +3786,7 @@ mod guide_tests {
             mat_idx: 0,
             obj_idx: 0,
         };
-        let mut maps = LoadedMaps::load(&neoblender_ir::MaterialMaps::default());
+        let mut maps = TextureLoader::default().maps(&neoblender_ir::MaterialMaps::default());
         maps.emission = Some(crate::textures::LoadedMap {
             spec: neoblender_ir::ImageMap {
                 path: String::new(),
@@ -5036,24 +5047,8 @@ fn prepare_still(
     };
     lap("bvh", tp);
     let tp = Instant::now();
-    let mats: Vec<MatInfo> = materials
-        .into_iter()
-        .map(|m| {
-            let emission = scale(m.emission, m.emission_strength.max(0.0));
-            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = material_bump(&m);
-            let has_proc = !matches!(m.procedural, ProceduralTex::None);
-            let maps = m.maps.as_ref().map(LoadedMaps::load);
-            MatInfo {
-                m,
-                maps,
-                emission,
-                transparency,
-                bump,
-                has_proc,
-            }
-        })
-        .collect();
+    let mut textures = TextureLoader::default();
+    let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
     let obj_inv = object_inverses(scene, frame, &obj_ids);
     let obj_tex = object_texspaces(scene, &obj_ids);
     let env = cached_env_map(&scene.environment);
@@ -5120,7 +5115,7 @@ fn prepare_still(
             .environment
             .camera_background_map
             .as_ref()
-            .and_then(crate::textures::LoadedMap::load),
+            .and_then(|spec| textures.load(spec)),
         camera_basis: Some((fwd_f, right_f, up_f, half_w, half_h)),
         raster_fog: scene.environment.raster_fog.clone(),
         raster_ambient: scene
@@ -5485,24 +5480,8 @@ impl Progressive {
             .nodes
             .first()
             .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
-        let mats: Vec<MatInfo> = materials
-            .into_iter()
-            .map(|m| {
-                let emission = scale(m.emission, m.emission_strength.max(0.0));
-                let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                let bump = material_bump(&m);
-                let has_proc = !matches!(m.procedural, ProceduralTex::None);
-                let maps = m.maps.as_ref().map(LoadedMaps::load);
-                MatInfo {
-                    m,
-                    maps,
-                    emission,
-                    transparency,
-                    bump,
-                    has_proc,
-                }
-            })
-            .collect();
+        let mut textures = TextureLoader::default();
+        let mats: Vec<MatInfo> = materials.into_iter().map(|m| MatInfo::load(m, &mut textures)).collect();
         let obj_inv = object_inverses(scene, frame, &obj_ids);
         let obj_tex = object_texspaces(scene, &obj_ids);
         let env = cached_env_map(&scene.environment);
@@ -5532,7 +5511,7 @@ impl Progressive {
                 .environment
                 .camera_background_map
                 .as_ref()
-                .and_then(crate::textures::LoadedMap::load),
+                .and_then(|spec| textures.load(spec)),
             camera_basis: None,
             raster_fog: scene.environment.raster_fog.clone(),
             raster_ambient: scene
@@ -7770,23 +7749,12 @@ impl AnimSequenceRenderer {
         let resident = device != RenderDevice::Cpu && !inc.tris.is_empty() && scene.environment.bloom.is_none();
         #[cfg(target_os = "macos")]
         let (gpu, secondary) = if resident {
+            let mut textures = TextureLoader::default();
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()
-                .map(|m| {
-                    let emission = scale(m.emission, m.emission_strength.max(0.0));
-                    let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                    let bump = material_bump(&m);
-                    let has_proc = !matches!(m.procedural, ProceduralTex::None);
-                    MatInfo {
-                        m: m.clone(),
-                        maps: m.maps.as_ref().map(LoadedMaps::load),
-                        emission,
-                        transparency,
-                        bump,
-                        has_proc,
-                    }
-                })
+                .cloned()
+                .map(|m| MatInfo::load(m, &mut textures))
                 .collect();
             let env = cached_env_map(&scene.environment);
             let radius = scene_radius_from_tris(&inc.tris);
@@ -7813,7 +7781,7 @@ impl AnimSequenceRenderer {
                     .environment
                     .camera_background_map
                     .as_ref()
-                    .and_then(crate::textures::LoadedMap::load),
+                    .and_then(|spec| textures.load(spec)),
                 camera_basis: None,
                 raster_fog: scene.environment.raster_fog.clone(),
                 raster_ambient: scene
@@ -8499,23 +8467,12 @@ impl AnimSequenceRenderer {
 /// incremental set, updated per frame by the session).
 #[cfg(feature = "cuda")]
 fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -> Ctx<'a> {
+    let mut textures = TextureLoader::default();
     let mats: Vec<MatInfo> = inc
         .materials
         .iter()
-        .map(|m| {
-            let emission = scale(m.emission, m.emission_strength.max(0.0));
-            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = material_bump(&m);
-            let has_proc = !matches!(m.procedural, ProceduralTex::None);
-            MatInfo {
-                m: m.clone(),
-                maps: m.maps.as_ref().map(LoadedMaps::load),
-                emission,
-                transparency,
-                bump,
-                has_proc,
-            }
-        })
+        .cloned()
+        .map(|m| MatInfo::load(m, &mut textures))
         .collect();
     let env = cached_env_map(&scene.environment);
     let radius = scene_radius_from_tris(&inc.tris);
@@ -8542,7 +8499,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .environment
             .camera_background_map
             .as_ref()
-            .and_then(crate::textures::LoadedMap::load),
+            .and_then(|spec| textures.load(spec)),
         // The NVIDIA kernels take the camera basis per frame from the launch parameters.
         camera_basis: None,
         raster_fog: scene.environment.raster_fog.clone(),

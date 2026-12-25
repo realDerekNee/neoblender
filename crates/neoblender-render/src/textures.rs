@@ -4,8 +4,8 @@
 use crate::bvh::PackedTri;
 use neoblender_ir::{ImageMap, Material, MaterialMaps};
 use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 #[derive(Debug)]
@@ -14,8 +14,51 @@ pub(crate) struct Image {
     pub(crate) height: u32,
     pub(crate) rgba: Vec<u8>,
 }
-type ImageCache = Mutex<HashMap<String, Weak<Image>>>;
-static IMAGES: OnceLock<ImageCache> = OnceLock::new();
+
+// A render owns immutable pixels. A different render may reference the same
+// path after an in-place edit, even with unchanged size and timestamp. Retain
+// the encoded bytes for an exact check and charge both buffers to the budget.
+const IMAGE_CACHE_BYTES: usize = 96 << 20;
+const IMAGE_CACHE_ENTRIES: usize = 64;
+
+struct FileImage {
+    path: String,
+    source: Vec<u8>,
+    image: Arc<Image>,
+}
+
+impl FileImage {
+    fn size(&self) -> usize {
+        self.path.capacity() + self.source.capacity() + self.image.rgba.capacity()
+    }
+}
+
+#[derive(Default)]
+struct FileCache(VecDeque<Arc<FileImage>>);
+
+impl FileCache {
+    fn recent(&mut self, path: &str) -> Option<Arc<FileImage>> {
+        let i = self.0.iter().position(|e| e.path == path)?;
+        let entry = self.0.remove(i)?;
+        self.0.push_back(entry.clone());
+        Some(entry)
+    }
+
+    fn insert(&mut self, entry: FileImage, budget: usize) {
+        self.0.retain(|e| e.path != entry.path);
+        if entry.size() > budget {
+            return;
+        }
+        let mut size = self.0.iter().map(|e| e.size()).sum::<usize>() + entry.size();
+        while self.0.len() >= IMAGE_CACHE_ENTRIES || size > budget {
+            size -= self.0.pop_front().unwrap().size();
+        }
+        self.0.push_back(Arc::new(entry));
+    }
+}
+
+static IMAGES: Mutex<FileCache> = Mutex::new(FileCache(VecDeque::new()));
+
 /// Images handed over in memory (decoded RGBA8, rows top to bottom), looked up by the `ImageMap::path`
 /// they were registered under before any file is read. Browsers (WebAssembly) have no file system: a
 /// viewer decodes its textures itself and registers them here, e.g. as `mem:<key>`.
@@ -59,17 +102,71 @@ fn load_image(path: &str) -> Result<Arc<Image>, String> {
     {
         return Ok(image);
     }
-    let mut cache = IMAGES
-        .get_or_init(|| Mutex::new(HashMap::new()))
-        .lock()
-        .map_err(|_| "texture cache lock")?;
-    if let Some(image) = cache.get(path).and_then(Weak::upgrade) {
-        return Ok(image);
+    let enabled = neoblender_ir::envvar::var("TEXTURE_CACHE").as_deref() != Ok("0");
+    load_file(path, enabled.then_some(&IMAGES))
+}
+
+fn load_file(path: &str, cache: Option<&Mutex<FileCache>>) -> Result<Arc<Image>, String> {
+    // Never serialize file I/O, byte comparison or decoding behind the global lock.
+    let source = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let cached = cache.and_then(|c| c.lock().ok()?.recent(path));
+    if let Some(hit) = cached {
+        if hit.source == source {
+            return Ok(hit.image.clone());
+        }
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
-    let img = Arc::new(decode_image(&bytes).map_err(|e| format!("{path}: {e}"))?);
-    cache.insert(path.to_owned(), Arc::downgrade(&img));
-    Ok(img)
+    let image = Arc::new(decode_image(&source).map_err(|e| format!("{path}: {e}"))?);
+    if let Some(mut cache) = cache.and_then(|c| c.lock().ok()) {
+        cache.insert(
+            FileImage {
+                path: path.to_owned(),
+                source,
+                image: image.clone(),
+            },
+            IMAGE_CACHE_BYTES,
+        );
+    }
+    Ok(image)
+}
+
+/// Share one snapshot per path while preparing a scene, including missing
+/// maps. Several materials and the camera can use different samplers on it.
+#[derive(Default)]
+pub(crate) struct TextureLoader {
+    images: HashMap<String, Option<Arc<Image>>>,
+}
+
+impl TextureLoader {
+    pub(crate) fn load(&mut self, spec: &ImageMap) -> Option<LoadedMap> {
+        let image = self.images.entry(spec.path.clone()).or_insert_with(|| {
+            load_image(&spec.path)
+                .map_err(|e| eprintln!("neoblender texture: {e}"))
+                .ok()
+        });
+        Some(LoadedMap {
+            spec: spec.clone(),
+            image: image.clone()?,
+        })
+    }
+
+    pub(crate) fn maps(&mut self, s: &MaterialMaps) -> LoadedMaps {
+        let mut l = |o: &Option<ImageMap>| o.as_ref().and_then(|spec| self.load(spec));
+        LoadedMaps {
+            base: l(&s.base_color),
+            rough: l(&s.roughness),
+            metallic: l(&s.metallic),
+            emission: l(&s.emissive),
+            alpha: l(&s.alpha),
+            normal: l(&s.normal),
+            // glTF occlusion only scales indirect light, which the path tracer computes itself.
+            ao: if s.ao_indirect_only { None } else { l(&s.ao) },
+            scale: s.normal_scale,
+            ao_strength: s.ao_strength,
+            alpha_test: s.alpha_test,
+            transparent: s.transparent,
+            unlit: s.unlit,
+        }
+    }
 }
 
 /// Largest decoded texture accepted (16384 x 16384 RGBA8 = 1 GiB): imported assets are untrusted input.
@@ -110,10 +207,18 @@ fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     let mut bytes = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut bytes).map_err(|e| e.to_string())?;
     let n = info.width as usize * info.height as usize;
-    let mut rgba = Vec::with_capacity(n * 4);
+    // In the common RGBA case the decoder has already filled the final buffer.
+    let mut rgba = Vec::with_capacity(if info.color_type == png::ColorType::Rgba {
+        0
+    } else {
+        n * 4
+    });
     let data = &bytes[..info.buffer_size()];
     match info.color_type {
-        png::ColorType::Rgba => rgba.extend_from_slice(data),
+        png::ColorType::Rgba => {
+            bytes.truncate(info.buffer_size());
+            rgba = bytes;
+        }
         png::ColorType::Rgb => {
             for p in data.chunks_exact(3) {
                 rgba.extend_from_slice(&[p[0], p[1], p[2], 255])
@@ -227,18 +332,6 @@ impl LoadedMap {
         sum.map(|v| (v / (self.image.rgba.len() / 4).max(1) as f64) as f32)
     }
 
-    pub(crate) fn load(spec: &ImageMap) -> Option<Self> {
-        match load_image(&spec.path) {
-            Ok(image) => Some(Self {
-                spec: spec.clone(),
-                image,
-            }),
-            Err(e) => {
-                eprintln!("neoblender texture: {e}");
-                None
-            }
-        }
-    }
     fn transform(&self, uv: [f32; 2]) -> [f32; 2] {
         let m = self.spec.transform;
         [m[0] * uv[0] + m[3] * uv[1] + m[6], m[1] * uv[0] + m[4] * uv[1] + m[7]]
@@ -351,24 +444,6 @@ fn uv(t: &PackedTri, u: f32, v: f32, set: u32) -> [f32; 2] {
     std::array::from_fn(|i| w * a[i] + u * b[i] + v * c[i])
 }
 impl LoadedMaps {
-    pub(crate) fn load(s: &MaterialMaps) -> Self {
-        let l = |o: &Option<ImageMap>| o.as_ref().and_then(LoadedMap::load);
-        Self {
-            base: l(&s.base_color),
-            rough: l(&s.roughness),
-            metallic: l(&s.metallic),
-            emission: l(&s.emissive),
-            alpha: l(&s.alpha),
-            normal: l(&s.normal),
-            // glTF occlusion only scales indirect light, which the path tracer computes itself.
-            ao: if s.ao_indirect_only { None } else { l(&s.ao) },
-            scale: s.normal_scale,
-            ao_strength: s.ao_strength,
-            alpha_test: s.alpha_test,
-            transparent: s.transparent,
-            unlit: s.unlit,
-        }
-    }
     pub(crate) fn has_alpha(&self) -> bool {
         self.transparent || self.alpha_test > 0.
     }
@@ -497,6 +572,97 @@ mod tests {
     }
 
     #[test]
+    fn file_edits_are_visible_while_an_old_preview_is_alive() {
+        // Simulate an asset tool replacing pixels in place and preserving the timestamp.
+        let mut a = fixture("solid_8x8.jpg");
+        let mut b = fixture("gray_8x8.jpg");
+        let size = a.len().max(b.len());
+        a.resize(size, 0);
+        b.resize(size, 0);
+        let path = std::env::temp_dir().join(format!("nb_tex_edit_{}.jpg", std::process::id()));
+        let key = path.to_str().unwrap();
+        std::fs::write(&path, &a).unwrap();
+        let time = path.metadata().unwrap().modified().unwrap();
+        let old = load_image(key).unwrap();
+        std::fs::write(&path, &b).unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+        let edited = load_image(key).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(&old.rgba[..4], &decode_image(&a).unwrap().rgba[..4]);
+        assert_eq!(&edited.rgba[..4], &decode_image(&b).unwrap().rgba[..4]);
+        assert!(!Arc::ptr_eq(&old, &edited));
+        assert!(load_image(key).is_err());
+    }
+
+    #[test]
+    fn unchanged_files_reuse_decoded_pixels_between_renders() {
+        let path = std::env::temp_dir().join(format!("nb_tex_reuse_{}.jpg", std::process::id()));
+        let key = path.to_str().unwrap();
+        std::fs::write(&path, fixture("solid_8x8.jpg")).unwrap();
+        let cache = Mutex::new(FileCache::default());
+        let previous = Arc::downgrade(&load_file(key, Some(&cache)).unwrap());
+        let next = load_file(key, Some(&cache)).unwrap();
+        let uncached = load_file(key, None).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(!Arc::ptr_eq(&next, &uncached));
+        assert_eq!(next.rgba, uncached.rgba);
+        assert!(std::sync::Weak::ptr_eq(&previous, &Arc::downgrade(&next)));
+    }
+
+    #[test]
+    fn image_cache_accounts_for_both_buffers_and_evicts_the_least_recent() {
+        let entry = |key: &str| FileImage {
+            path: key.to_owned(),
+            source: vec![0; 16],
+            image: map(false, false, false).image,
+        };
+        let mut cache = FileCache::default();
+        let budget = entry("a").size() * 2;
+        cache.insert(entry("a"), budget);
+        cache.insert(entry("b"), budget);
+        let held = cache.recent("a").unwrap();
+        cache.insert(entry("c"), budget);
+        assert!(cache.recent("b").is_none());
+        assert!(cache.recent("a").is_some());
+        cache.insert(
+            FileImage {
+                source: vec![0; budget],
+                ..entry("a")
+            },
+            budget,
+        );
+        assert!(cache.recent("a").is_none());
+        assert!(cache.recent("c").is_some());
+        assert_eq!(held.image.rgba.len(), 16);
+        for i in 0..IMAGE_CACHE_ENTRIES + 3 {
+            cache.insert(entry(&i.to_string()), IMAGE_CACHE_BYTES);
+        }
+        assert_eq!(cache.0.len(), IMAGE_CACHE_ENTRIES);
+        assert!(cache.recent("0").is_none());
+    }
+
+    #[test]
+    fn a_scene_shares_a_snapshot_even_across_different_samplers() {
+        let path = std::env::temp_dir().join(format!("nb_tex_snapshot_{}.jpg", std::process::id()));
+        std::fs::write(&path, fixture("solid_8x8.jpg")).unwrap();
+        let mut spec = map(false, false, false).spec;
+        spec.path = path.to_str().unwrap().into();
+        let mut scene = TextureLoader::default();
+        let a = scene.load(&spec).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        spec.srgb = true;
+        let b = scene.load(&spec).unwrap();
+        assert!(Arc::ptr_eq(&a.image, &b.image));
+        assert_ne!(a.sample([0.; 2]), b.sample([0.; 2]));
+        assert!(TextureLoader::default().load(&spec).is_none());
+    }
+
+    #[test]
     fn gltf_occlusion_is_kept_but_not_applied() {
         let dir = std::env::temp_dir().join(format!("nb_ao_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -508,9 +674,9 @@ mod tests {
             ao: Some(spec),
             ..MaterialMaps::default()
         };
-        assert!(LoadedMaps::load(&maps).ao.is_some());
+        assert!(TextureLoader::default().maps(&maps).ao.is_some());
         maps.ao_indirect_only = true;
-        assert!(LoadedMaps::load(&maps).ao.is_none());
+        assert!(TextureLoader::default().maps(&maps).ao.is_none());
     }
 
     #[test]

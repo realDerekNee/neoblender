@@ -58,6 +58,13 @@ within the requested rectangle. Liquid pilot passes and the optional
   sweep order on every backend. Metal also keeps ordered near-face lists for
   barycentric culling. Preparing the tables before tracing lets their parallel
   work use the full worker pool.
+- File-backed PNG and JPEG maps share a pixel snapshot per path while
+  preparing a scene. A new scene reads each file again and checks its bytes
+  before reusing decoded pixels, even when an older preview is still alive.
+  The process keeps up to 64 paths and 96 MiB of encoded files, paths and
+  decoded buffers combined. Larger entries bypass retention. Set
+  `NB_TEXTURE_CACHE=0` to turn off reuse between scenes. Explicitly
+  registered in-memory images still take precedence over files.
 - Procedural bump mapping evaluates the center and both tangent offsets
   together. At each octave, points in the same noise cell share corner
   hashes. Their gradients and interpolation weights remain independent.
