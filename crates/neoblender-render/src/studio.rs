@@ -644,102 +644,93 @@ fn render_single_view(
         }
     }
 
-    // 3. Parallel tile rasterization -> G-buffer (only winning visible pixel per coordinate!)
-    let tile_results: Vec<(usize, usize, usize, usize, Vec<GPixel>)> = tile_bins
-        .par_iter()
+    // 3. Each worker owns complete horizontal bands, so rasterize straight
+    // into the final G-buffer. Keep the 32x32 edge-function origins and
+    // primitive order intact (both affect depth ties along shared edges).
+    let mut gbuf = vec![GPixel::default(); total];
+    gbuf.par_chunks_mut(wu * TILE)
+        .zip(tile_bins.par_chunks(tiles_x))
         .enumerate()
-        .map(|(tile_id, bin)| {
-            let tx = tile_id % tiles_x;
-            let ty = tile_id / tiles_x;
-            let x0 = tx * TILE;
+        .for_each(|(ty, (band, bins))| {
             let y0 = ty * TILE;
-            let tw = TILE.min(wu - x0);
             let th = TILE.min(hu - y0);
-            let mut local = vec![GPixel::default(); tw * th];
+            for (tx, bin) in bins.iter().enumerate() {
+                let x0 = tx * TILE;
+                let tw = TILE.min(wu - x0);
 
-            for &tri_u32 in bin {
-                let st = &screen_tris[tri_u32 as usize];
-                let bx0 = (st.min_x as usize).max(x0);
-                let bx1 = (st.max_x as usize).min(x0 + tw - 1);
-                let by0 = (st.min_y as usize).max(y0);
-                let by1 = (st.max_y as usize).min(y0 + th - 1);
+                for &tri_u32 in bin {
+                    let st = &screen_tris[tri_u32 as usize];
+                    let bx0 = (st.min_x as usize).max(x0);
+                    let bx1 = (st.max_x as usize).min(x0 + tw - 1);
+                    let by0 = (st.min_y as usize).max(y0);
+                    let by1 = (st.max_y as usize).min(y0 + th - 1);
 
-                // Edge functions: e_i(p) = (p - v_j) x (v_k - v_j)
-                let (vx0, vy0) = (st.sx[0], st.sy[0]);
-                let (vx1, vy1) = (st.sx[1], st.sy[1]);
-                let (vx2, vy2) = (st.sx[2], st.sy[2]);
+                    // Edge functions: e_i(p) = (p - v_j) x (v_k - v_j)
+                    let (vx0, vy0) = (st.sx[0], st.sy[0]);
+                    let (vx1, vy1) = (st.sx[1], st.sy[1]);
+                    let (vx2, vy2) = (st.sx[2], st.sy[2]);
 
-                let a0 = vy1 - vy2;
-                let b0 = vx2 - vx1;
-                let a1 = vy2 - vy0;
-                let b1 = vx0 - vx2;
-                let a2 = vy0 - vy1;
-                let b2 = vx1 - vx0;
+                    let a0 = vy1 - vy2;
+                    let b0 = vx2 - vx1;
+                    let a1 = vy2 - vy0;
+                    let b1 = vx0 - vx2;
+                    let a2 = vy0 - vy1;
+                    let b2 = vx1 - vx0;
 
-                let start_x = bx0 as f32 + 0.5;
-                let start_y = by0 as f32 + 0.5;
+                    let start_x = bx0 as f32 + 0.5;
+                    let start_y = by0 as f32 + 0.5;
 
-                // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
-                // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)
-                let mut row_e0 = (vx2 - vx1) * (start_y - vy1) - (vy2 - vy1) * (start_x - vx1);
-                let mut row_e1 = (vx0 - vx2) * (start_y - vy2) - (vy0 - vy2) * (start_x - vx2);
-                let mut row_e2 = (vx1 - vx0) * (start_y - vy0) - (vy1 - vy0) * (start_x - vx0);
+                    // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
+                    // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)
+                    let mut row_e0 = (vx2 - vx1) * (start_y - vy1) - (vy2 - vy1) * (start_x - vx1);
+                    let mut row_e1 = (vx0 - vx2) * (start_y - vy2) - (vy0 - vy2) * (start_x - vx2);
+                    let mut row_e2 = (vx1 - vx0) * (start_y - vy0) - (vy1 - vy0) * (start_x - vx0);
 
-                // d/dx = -(vy_k - vy_j) = vy_j - vy_k = a_i; d/dy = vx_k - vx_j = b_i
-                let dx0 = a0;
-                let dy0 = b0;
-                let dx1 = a1;
-                let dy1 = b1;
-                let dx2 = a2;
-                let dy2 = b2;
+                    // d/dx = -(vy_k - vy_j) = vy_j - vy_k = a_i; d/dy = vx_k - vx_j = b_i
+                    let dx0 = a0;
+                    let dy0 = b0;
+                    let dx1 = a1;
+                    let dy1 = b1;
+                    let dx2 = a2;
+                    let dy2 = b2;
 
-                // Tiny negative tolerance bridges FP accumulation drift along shared triangle diagonals
-                const EDGE_EPS: f32 = -1e-2;
-                for py in by0..=by1 {
-                    let mut e0 = row_e0;
-                    let mut e1 = row_e1;
-                    let mut e2 = row_e2;
-                    let ly = (py - y0) * tw;
-                    for px in bx0..=bx1 {
-                        if e0 >= EDGE_EPS && e1 >= EDGE_EPS && e2 >= EDGE_EPS {
-                            let l0 = (e0 * st.inv_area).max(0.0);
-                            let l1 = (e1 * st.inv_area).max(0.0);
-                            let l2 = (1.0 - l0 - l1).max(0.0);
-                            let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
-                            let slot = &mut local[ly + (px - x0)];
-                            if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
-                                let iw0 = l0 * st.inv_w[0];
-                                let iw1 = l1 * st.inv_w[1];
-                                let iw2 = l2 * st.inv_w[2];
-                                let inv_s = 1.0 / (iw0 + iw1 + iw2).max(1e-12);
-                                slot.z_ndc = z;
-                                slot.tri_idx = tri_u32;
-                                slot.b0 = iw0 * inv_s;
-                                slot.b1 = iw1 * inv_s;
+                    // Tiny negative tolerance bridges FP accumulation drift along shared triangle diagonals
+                    const EDGE_EPS: f32 = -1e-2;
+                    for py in by0..=by1 {
+                        let mut e0 = row_e0;
+                        let mut e1 = row_e1;
+                        let mut e2 = row_e2;
+                        let ly = (py - y0) * wu;
+                        for px in bx0..=bx1 {
+                            if e0 >= EDGE_EPS && e1 >= EDGE_EPS && e2 >= EDGE_EPS {
+                                let l0 = (e0 * st.inv_area).max(0.0);
+                                let l1 = (e1 * st.inv_area).max(0.0);
+                                let l2 = (1.0 - l0 - l1).max(0.0);
+                                let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
+                                let slot = &mut band[ly + px];
+                                if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
+                                    let iw0 = l0 * st.inv_w[0];
+                                    let iw1 = l1 * st.inv_w[1];
+                                    let iw2 = l2 * st.inv_w[2];
+                                    let inv_s = 1.0 / (iw0 + iw1 + iw2).max(1e-12);
+                                    slot.z_ndc = z;
+                                    slot.tri_idx = tri_u32;
+                                    slot.b0 = iw0 * inv_s;
+                                    slot.b1 = iw1 * inv_s;
+                                }
                             }
+                            e0 += dx0;
+                            e1 += dx1;
+                            e2 += dx2;
                         }
-                        e0 += dx0;
-                        e1 += dx1;
-                        e2 += dx2;
+                        row_e0 += dy0;
+                        row_e1 += dy1;
+                        row_e2 += dy2;
                     }
-                    row_e0 += dy0;
-                    row_e1 += dy1;
-                    row_e2 += dy2;
                 }
             }
-            (x0, y0, tw, th, local)
-        })
-        .collect();
-
-    // Scatter tiles into full G-buffer
-    let mut gbuf = vec![GPixel::default(); total];
-    for (x0, y0, tw, th, local) in tile_results {
-        for ly in 0..th {
-            let dst_off = (y0 + ly) * wu + x0;
-            let src_off = ly * tw;
-            gbuf[dst_off..dst_off + tw].copy_from_slice(&local[src_off..src_off + tw]);
-        }
-    }
+        });
+    drop(tile_bins);
 
     // 4. Deferred shading pass -> linear HDR color, linear depth, world normal, object ID, wireframe edge factor
     let studio_lights = build_studio_lights(scene, cam);
@@ -770,7 +761,6 @@ fn render_single_view(
     let mut world_nrm = vec![[0.0f32; 3]; total];
     let mut obj_id_buf = vec![u32::MAX; total];
     let mut emissive_mask = vec![false; total];
-    let mut wire_bary = vec![[1.0f32; 3]; total];
 
     let inv_w = 1.0 / w as f64;
     let inv_h = 1.0 / h as f64;
@@ -782,9 +772,8 @@ fn render_single_view(
         .zip(world_nrm.par_chunks_mut(wu))
         .zip(obj_id_buf.par_chunks_mut(wu))
         .zip(emissive_mask.par_chunks_mut(wu))
-        .zip(wire_bary.par_chunks_mut(wu))
         .enumerate()
-        .for_each(|(py, (((((r_col, r_dep), r_nrm), r_obj), r_emi), r_wb))| {
+        .for_each(|(py, ((((r_col, r_dep), r_nrm), r_obj), r_emi))| {
             let v_frac = (py as f64 + 0.5) * inv_h;
             let ndc_y = 1.0 - 2.0 * v_frac;
 
@@ -960,14 +949,6 @@ fn render_single_view(
                     r_dep[px] = pz;
                     r_nrm[px] = n;
                     r_obj[px] = st.obj_idx;
-
-                    if opts.wireframe {
-                        r_wb[px] = [
-                            b0 * st.orig_bary[0][0] + b1 * st.orig_bary[1][0] + b2 * st.orig_bary[2][0],
-                            b0 * st.orig_bary[0][1] + b1 * st.orig_bary[1][1] + b2 * st.orig_bary[2][1],
-                            b0 * st.orig_bary[0][2] + b1 * st.orig_bary[1][2] + b2 * st.orig_bary[2][2],
-                        ];
-                    }
                 } else {
                     // Ground grid + soft contact shadow plane on background pixels
                     let (ro, rd) = cam.pixel_ray(ndc_x, ndc_y);
@@ -1046,6 +1027,10 @@ fn render_single_view(
             }
         });
 
+    // Only wireframes need triangle identities after shading. Recover
+    // original (pre-clip) barycentrics from the visible pixels on demand.
+    let wire = opts.wireframe.then_some((gbuf, screen_tris));
+
     // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
     const SSAO_OFFSETS: [(f32, f32); 8] = [
         (1.0, 0.0),
@@ -1062,7 +1047,11 @@ fn render_single_view(
     let ssao_bias = (diag as f32 * 0.004).max(0.002);
     let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
 
-    let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+    let mut img = ImageBuffer {
+        width: w,
+        height: h,
+        rgba: vec![0; total * 4],
+    };
     img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, out_row)| {
         let yi = y as i32;
         let row_off = y * wu;
@@ -1136,20 +1125,26 @@ fn render_single_view(
                 }
 
                 // Wireframe overlay via same-triangle screen-space barycentric derivatives
-                if opts.wireframe {
-                    let wb = wire_bary[idx];
+                if let Some((gbuf, screen_tris)) = &wire {
                     let my_tri = gbuf[idx].tri_idx;
+                    let orig = &screen_tris[my_tri as usize].orig_bary;
+                    let bary = |i: usize| -> [f32; 3] {
+                        let GPixel { b0, b1, .. } = gbuf[i];
+                        let b2 = 1.0 - b0 - b1;
+                        std::array::from_fn(|k| b0 * orig[0][k] + b1 * orig[1][k] + b2 * orig[2][k])
+                    };
+                    let wb = bary(idx);
                     let wb_x = if x + 1 < wu && gbuf[idx + 1].tri_idx == my_tri {
-                        wire_bary[idx + 1]
+                        bary(idx + 1)
                     } else if x > 0 && gbuf[idx - 1].tri_idx == my_tri {
-                        wire_bary[idx - 1]
+                        bary(idx - 1)
                     } else {
                         wb
                     };
                     let wb_y = if y + 1 < hu && gbuf[idx + wu].tri_idx == my_tri {
-                        wire_bary[idx + wu]
+                        bary(idx + wu)
                     } else if y > 0 && gbuf[idx - wu].tri_idx == my_tri {
-                        wire_bary[idx - wu]
+                        bary(idx - wu)
                     } else {
                         wb
                     };
