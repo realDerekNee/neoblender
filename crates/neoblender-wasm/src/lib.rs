@@ -436,6 +436,17 @@ impl Preview {
         self.inner.samples()
     }
 
+    /// Pixels completed so far in the in-progress pass.
+    #[wasm_bindgen(getter, js_name = partialPixels)]
+    pub fn partial_pixels(&self) -> u32 {
+        self.inner.partial_pixels()
+    }
+
+    /// Trace up to max_pixels. Returns zero on reaching the next full pass.
+    pub fn step(&mut self, max_pixels: u32) -> Result<u32, JsError> {
+        self.inner.step(max_pixels).map_err(|e| JsError::new(&e))
+    }
+
     /// Add this many samples per pixel, returning the cumulative count.
     pub fn advance(&mut self, samples: u32) -> Result<u32, JsError> {
         self.inner.advance(samples).map_err(|e| JsError::new(&e))

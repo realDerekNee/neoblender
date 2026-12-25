@@ -43,6 +43,21 @@ fn doctor_respects_process_metal_opt_out_even_during_warmup() {
 
 #[test]
 fn invalid_arguments_are_actionable_and_machine_readable() {
+    let issue = run(
+        &[
+            "eval",
+            "-W",
+            "65536",
+            "-H",
+            "65536",
+            "--render",
+            "invalid.png",
+            "--json",
+        ],
+        false,
+    );
+    assert_eq!(issue["error"]["code"], "ARGUMENT");
+    assert!(issue["error"]["message"].as_str().unwrap().contains("dimensions"));
     let issue = run(&["eval", "--sampls", "4", "--json"], false);
     assert_eq!(issue["error"]["code"], "ARGUMENT");
     assert!(issue["error"]["message"].as_str().unwrap().contains("--samples"));

@@ -1,22 +1,135 @@
-use crate::mcp::{render_preview_png, sample_timeline_frames};
+use crate::{mcp::render_preview_png, requests};
 use neoblender_dsl::SceneSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{render_pathtrace, PathTraceOptions};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::sync::{Arc, Mutex};
+
+const MAX_BODY: usize = 16 * 1024 * 1024;
+type Response = (&'static str, &'static str, Vec<u8>);
+
+fn error(status: &'static str, message: &str) -> Response {
+    (
+        status,
+        "application/json",
+        json!({"ok": false, "error":message}).to_string().into_bytes(),
+    )
+}
+
+// Only a complete request may modify the live scene. In particular, never
+// turn a truncated JSON object into an empty script with reset=true.
+fn read_body(reader: &mut impl BufRead) -> Result<Vec<u8>, Response> {
+    let bad = |s| error("400 Bad Request", s);
+    let mut len = None;
+    let mut header = String::new();
+    loop {
+        header.clear();
+        if reader.read_line(&mut header).unwrap_or(0) == 0 {
+            return Err(bad("incomplete headers"));
+        }
+        if header == "\r\n" || header == "\n" {
+            break;
+        }
+        let (name, value) = header.split_once(':').ok_or_else(|| bad("invalid header"))?;
+        if name.trim().eq_ignore_ascii_case("transfer-encoding") {
+            return Err(bad("send JSON with Content-Length"));
+        }
+        if name.trim().eq_ignore_ascii_case("content-length") {
+            let n = value
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| bad("invalid Content-Length"))?;
+            if len.replace(n).is_some() {
+                return Err(bad("duplicate Content-Length"));
+            }
+        }
+    }
+    let len = len.unwrap_or(0);
+    if len > MAX_BODY {
+        return Err(error("413 Payload Too Large", "request body exceeds 16 MiB"));
+    }
+    let mut body = vec![0; len];
+    reader
+        .read_exact(&mut body)
+        .map_err(|_| bad("incomplete request body"))?;
+    Ok(body)
+}
+
+fn arguments(body: &[u8], path: &str) -> Result<Value, String> {
+    if body.is_empty() && path == "/render" {
+        return Ok(json!({}));
+    }
+    let v: Value = serde_json::from_slice(body).map_err(|e| format!("invalid JSON: {e}"))?;
+    if !v.is_object() {
+        return Err("expected a JSON object".into());
+    }
+    Ok(v)
+}
+
+fn post(session: &mut SceneSession, path: &str, args: &Value) -> Result<Response, String> {
+    let (w, h) = requests::size(args, (512, 512))?;
+    match path {
+        "/eval" => {
+            let edit = requests::evaluate(session, args, true)?;
+            let lint = session.lint(true, w as f64 / h as f64);
+            let mut resp = json!({"ok": true, "summary": edit.summary, "diff": edit.diff,
+                "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text(), "warnings": session.warnings()});
+            if let Some(rep) = edit.expectation {
+                resp["expect_text"] = json!(rep.to_compact_text());
+                resp["expect"] = json!(rep);
+            }
+            Ok(("200 OK", "application/json", resp.to_string().into_bytes()))
+        }
+        "/render" => {
+            let mode = match args.get("mode") {
+                Some(v) => v.as_str().ok_or("mode must be a string")?,
+                None => "quad",
+            };
+            let samples = requests::number(args, "samples")?.unwrap_or(neoblender_render::PREVIEW_SPP);
+            let png = if mode == "pathtrace" {
+                let denoise = requests::flag(args, "denoise", true)?;
+                let ev = evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
+                render_pathtrace(
+                    &session.scene,
+                    &ev,
+                    &PathTraceOptions {
+                        width: w,
+                        height: h,
+                        samples,
+                        denoise,
+                        ..Default::default()
+                    },
+                )
+                .encode_png()
+            } else {
+                render_preview_png(&session.scene, mode, w, h)?
+            };
+            Ok(("200 OK", "image/png", png))
+        }
+        _ => Ok(error("404 Not Found", "not found")),
+    }
+}
+
+fn reply(stream: &mut impl Write, (status, ctype, payload): Response) -> std::io::Result<()> {
+    write!(
+        stream,
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        payload.len()
+    )?;
+    stream.write_all(&payload)
+}
 
 pub fn run_http_server(port: u16) -> Result<(), String> {
     let addr = format!("127.0.0.1:{}", port);
     let listener = TcpListener::bind(&addr).map_err(|e| format!("bind {}: {}", addr, e))?;
     eprintln!("NeoBlender HTTP worker listening on http://{}", addr);
-    let session = Arc::new(Mutex::new(SceneSession::new()));
+    let mut session = SceneSession::new();
     let mut live = crate::live::LiveTap::from_env();
 
     for stream in listener.incoming().flatten() {
         let mut s = stream;
-        let mut reader = BufReader::new(s.try_clone().map_err(|e| e.to_string())?);
+        let mut reader = BufReader::new(&s);
         let mut req_line = String::new();
         if reader.read_line(&mut req_line).is_err() {
             continue;
@@ -28,25 +141,16 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
         let method = parts[0];
         let path = parts[1];
 
-        let mut content_len = 0usize;
-        loop {
-            let mut h = String::new();
-            if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" || h == "\n" {
-                break;
+        let body = match read_body(&mut reader) {
+            Err(response) => {
+                let _ = reply(&mut s, response);
+                continue;
             }
-            if let Some((k, v)) = h.split_once(':') {
-                if k.trim().eq_ignore_ascii_case("content-length") {
-                    content_len = v.trim().parse().unwrap_or(0);
-                }
-            }
-        }
-        let mut body = vec![0u8; content_len.min(16 * 1024 * 1024)];
-        if content_len > 0 {
-            let _ = reader.read_exact(&mut body);
-        }
-
+            Ok(bytes) => bytes,
+        };
         let t_call = crate::live::now_ms();
-        let (status, ctype, payload): (&str, &str, Vec<u8>) = match (method, path) {
+        let mut args = Value::Null;
+        let (status, ctype, payload) = match (method, path) {
             ("GET", "/health") => (
                 "200 OK",
                 "application/json",
@@ -56,86 +160,22 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 .into_bytes(),
             ),
             ("GET", "/observe") => {
-                let guard = session.lock().unwrap();
-                let sum = neoblender_ir::SceneSummary::from_scene(&guard.scene);
+                let sum = neoblender_ir::SceneSummary::from_scene(&session.scene);
                 (
                     "200 OK",
                     "application/json",
                     serde_json::to_vec(&sum).unwrap_or_default(),
                 )
             }
-            ("POST", "/eval") => {
-                let v: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
-                let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
-                let reset = v.get("reset").and_then(|x| x.as_bool()).unwrap_or(true);
-                let mut guard = session.lock().unwrap();
-                match guard.eval_script(code, reset) {
-                    Ok((sum, diff)) => {
-                        // Framing for the picture /render makes: the body's width / height, default 512 x 512.
-                        let w = v.get("width").and_then(|x| x.as_u64()).unwrap_or(512).max(1);
-                        let h = v.get("height").and_then(|x| x.as_u64()).unwrap_or(512).max(1);
-                        let lint = guard.lint(true, w as f64 / h as f64);
-                        let mut resp = json!({"ok": true, "summary": sum, "diff": diff, "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text(), "warnings": guard.warnings()});
-                        if let Some(rep) = guard.verify_expectations(None) {
-                            resp["expect_text"] = json!(rep.to_compact_text());
-                            resp["expect"] = json!(rep);
-                        }
-                        ("200 OK", "application/json", resp.to_string().into_bytes())
-                    }
-                    Err(e) => (
-                        "400 Bad Request",
-                        "application/json",
-                        json!({"ok": false, "error": e}).to_string().into_bytes(),
-                    ),
-                }
-            }
-            ("POST", "/render") => {
-                let v: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
-                let mode = v.get("mode").and_then(|x| x.as_str()).unwrap_or("quad");
-                let w = v.get("width").and_then(|x| x.as_u64()).unwrap_or(512) as u32;
-                let h = v.get("height").and_then(|x| x.as_u64()).unwrap_or(512) as u32;
-                let samples = v
-                    .get("samples")
-                    .and_then(|x| x.as_u64())
-                    .map(|x| x as u32)
-                    .unwrap_or(neoblender_render::PREVIEW_SPP);
-                let guard = session.lock().unwrap();
-                let res = if mode == "pathtrace" {
-                    let ev = evaluate_frame(&guard.scene, guard.scene.timeline.start_frame as f64);
-                    Ok(render_pathtrace(
-                        &guard.scene,
-                        &ev,
-                        &PathTraceOptions {
-                            width: w,
-                            height: h,
-                            samples,
-                            denoise: true,
-                            ..PathTraceOptions::default()
-                        },
-                    )
-                    .encode_png())
-                } else {
-                    let _ = sample_timeline_frames(&guard.scene, Some(1));
-                    render_preview_png(&guard.scene, mode, w, h)
-                };
-                match res {
-                    Ok(png) => ("200 OK", "image/png", png),
-                    Err(e) => (
-                        "500 Internal Server Error",
-                        "application/json",
-                        json!({"error": e}).to_string().into_bytes(),
-                    ),
-                }
-            }
-            _ => (
-                "404 Not Found",
-                "application/json",
-                b"{\"error\":\"not found\"}".to_vec(),
-            ),
+            ("POST", "/eval" | "/render") => arguments(&body, path)
+                .and_then(|v| {
+                    args = v;
+                    post(&mut session, path, &args)
+                })
+                .unwrap_or_else(|e| error("400 Bad Request", &e)),
+            _ => error("404 Not Found", "not found"),
         };
-
         if let (Some(tap), "POST") = (live.as_mut(), method) {
-            let args: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
             let ok = status.starts_with("200");
             let (text, image) = if ctype == "image/png" {
                 (String::new(), Some(payload.as_slice()))
@@ -161,7 +201,6 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 (text, None)
             };
             let tool = path.trim_start_matches('/');
-            let guard = session.lock().unwrap();
             tap.emit(
                 crate::live::Call {
                     iface: "http",
@@ -172,17 +211,74 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                     t_call,
                     image,
                 },
-                &guard.scene,
+                &session.scene,
             );
         }
-        let header = format!(
-            "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            status,
-            ctype,
-            payload.len()
-        );
-        let _ = s.write_all(header.as_bytes());
-        let _ = s.write_all(&payload);
+        let _ = reply(&mut s, (status, ctype, payload));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_requests_do_not_reach_the_evaluator() {
+        for data in [
+            "Content-Length: 2\r\n",
+            "Content-Length: 3\r\n\r\n{}",
+            "Content-Length: abc\n\n",
+            "Content-Length: 1\ncontent-length: 2\n\n{}",
+            "Transfer-Encoding: chunked\n\n",
+        ] {
+            assert_eq!(read_body(&mut data.as_bytes()).unwrap_err().0, "400 Bad Request");
+        }
+        let big = format!("Content-Length: {}\r\n\r\n", MAX_BODY + 1);
+        assert_eq!(read_body(&mut big.as_bytes()).unwrap_err().0, "413 Payload Too Large");
+        assert_eq!(read_body(&mut &b"Content-Length: 2\n\n{}"[..]).unwrap(), b"{}");
+    }
+
+    #[test]
+    fn http_rejects_malformed_edits_and_rolls_back_missing_or_failed_expectations() {
+        let mut session = SceneSession::new();
+        let model = "plate = cube(1) | ground()\nknob = cube(0.2) | on(plate)\nexpect(\"touch\", knob, plate)";
+        let ok = post(&mut session, "/eval", &json!({"code":model,"require_expect":true})).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&ok.2).unwrap()["expect"]["passed"], 1);
+        for data in [
+            "",
+            "{",
+            "{}",
+            "[]",
+            "null",
+            r#"{"code":77}"#,
+            r#"{"code":"","reset":"false"}"#,
+            r#"{"code":"","width":0}"#,
+            r#"{"code":"","require_expect":"false"}"#,
+        ] {
+            assert!(arguments(data.as_bytes(), "/eval")
+                .and_then(|a| post(&mut session, "/eval", &a))
+                .is_err());
+        }
+        for args in [
+            json!({"code":"b = cube(1)", "require_expect":true}),
+            json!({"code":"knob = knob | move(0,0,0.1)", "reset":false,"require_expect":true}),
+        ] {
+            assert!(post(&mut session, "/eval", &args).unwrap_err().contains("EXPECT"));
+        }
+        assert_eq!(session.scene.objects.len(), 2);
+        post(
+            &mut session,
+            "/eval",
+            &json!({"code":"plate = plate | scale(1,1,2)","reset":false,"require_expect":true}),
+        )
+        .unwrap();
+        assert_eq!(session.scene.objects["knob"].transform.translation[2], 2.);
+        let png = post(&mut session, "/render", &json!({"mode":"iso","width":63,"height":37})).unwrap();
+        assert!(png.2.starts_with(b"\x89PNG"));
+        assert!(post(&mut session, "/render", &json!({"width":4294967296u64})).is_err());
+        // An explicit empty script still intentionally clears a scene.
+        post(&mut session, "/eval", &json!({"code":""})).unwrap();
+        assert!(session.scene.objects.is_empty());
+    }
 }

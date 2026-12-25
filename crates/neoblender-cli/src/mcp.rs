@@ -323,28 +323,15 @@ fn dispatch_tool(
     match name {
         "nb_eval" | "hb_eval" => {
             let t0 = Instant::now();
-            let code = args.get("code").and_then(|v| v.as_str()).ok_or("missing 'code'")?;
-            let reset = args.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
-            let do_lint = args.get("lint").and_then(|v| v.as_bool()).unwrap_or(true);
-            let mut expectation = None;
-            let guard = match args.get("require_expect") {
-                None => false,
-                Some(v) => v.as_bool().ok_or("require_expect must be a boolean")?,
-            };
-            let (summary, diff) = session
-                .eval_script_checked(code, reset, |candidate| {
-                    expectation = candidate.verify_expectations(None);
-                    if guard {
-                        neoblender_dsl::require_expect(expectation.as_ref())?;
-                    }
-                    Ok(())
-                })
-                .map_err(|e| {
-                    format!(
-                        "{e}\nSCENE UNCHANGED: nothing from this call was applied; fix and resend the whole script."
-                    )
-                })?;
-
+            let do_lint = crate::requests::flag(args, "lint", true)?;
+            let crate::requests::Edit {
+                summary,
+                diff,
+                expectation,
+                reset,
+            } = crate::requests::evaluate(session, args, false).map_err(|e| {
+                format!("{e}\nSCENE UNCHANGED: nothing from this call was applied; fix and resend the whole script.")
+            })?;
             let mut text = if reset {
                 summary.to_compact_text()
             } else {
@@ -610,8 +597,8 @@ fn dispatch_tool(
         "nb_render" | "hb_render" => {
             let t0 = Instant::now();
             let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("quad");
-            let w = args.get("width").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
-            let h = args.get("height").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
+            let defaults = if mode == "shots" { (480, 270) } else { (512, 512) };
+            let (w, h) = crate::requests::size(args, defaults)?;
             let quality = args.get("quality").and_then(|v| v.as_str());
             let quality_spp = match quality {
                 Some(q) => Some(
@@ -620,11 +607,7 @@ fn dispatch_tool(
                 ),
                 None => None,
             };
-            let samples_arg = args
-                .get("samples")
-                .and_then(|v| v.as_u64())
-                .map(|v| v as u32)
-                .or(quality_spp);
+            let samples_arg = crate::requests::number(args, "samples")?.or(quality_spp);
             let samples = samples_arg.unwrap_or(if mode == "pathtrace" {
                 neoblender_render::PREVIEW_SPP
             } else if mode == "shots" {
@@ -640,7 +623,7 @@ fn dispatch_tool(
                 .get("frame")
                 .and_then(|v| v.as_f64())
                 .unwrap_or(session.scene.timeline.start_frame as f64);
-            let denoise = args.get("denoise").and_then(|v| v.as_bool()).unwrap_or(true);
+            let denoise = crate::requests::flag(args, "denoise", true)?;
             let out_path = args.get("out").and_then(|v| v.as_str());
 
             match mode {
@@ -743,10 +726,7 @@ fn dispatch_tool(
                         args.get("presets").and_then(|v| v.as_str()).unwrap_or("all"),
                     )?;
                     let cols = if presets.len() > 4 { 3 } else { 2 };
-                    let (cw, ch) = (
-                        args.get("width").and_then(|v| v.as_u64()).unwrap_or(480) as u32,
-                        args.get("height").and_then(|v| v.as_u64()).unwrap_or(270) as u32,
-                    );
+                    let (cw, ch) = (w, h);
                     let (sheet, cells) = crate::studio_shots::contact_sheet(session, &presets, cw, ch, samples, cols)?;
                     let png = sheet.encode_png();
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
@@ -929,6 +909,7 @@ pub fn render_preview_png_opts(
         let frames = sample_timeline_frames(scene, Some(9));
         let cell_w = (w / 3).max(160);
         let cell_h = (h / 3).max(120);
+        crate::requests::check_image(cell_w * 3, cell_h * 3)?;
         let img = render_filmstrip(scene, &frames, 3, 3, cell_w, cell_h, true);
         return Ok(img.encode_png());
     }
@@ -1243,6 +1224,28 @@ mod tests {
         assert!(report[0]["text"].as_str().unwrap().contains("follows=plate axes=xyz"));
         assert!(std::fs::read(&path).unwrap().starts_with(b"glTF"));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn invalid_render_fields_and_mistyped_flags_fail_before_the_scene_changes() {
+        let mut s = SceneSession::new();
+        call(&mut s, "nb_eval", json!({"code":"base = cube(1)"})).unwrap();
+        for arg in [
+            json!({"width": -1}),
+            json!({"height":0}),
+            json!({"samples":4294967296u64}),
+            json!({"width":65536,"height":65536}),
+            json!({"denoise":"false"}),
+        ] {
+            assert!(call(&mut s, "nb_render", arg).is_err());
+        }
+        for field in ["reset", "lint", "require_expect"] {
+            let mut args = json!({"code":"piece = cube(2)"});
+            args[field] = json!("false");
+            assert!(call(&mut s, "nb_eval", args).is_err());
+            assert!(s.scene.objects.contains_key("base"));
+            assert_eq!(s.scene.objects.len(), 1);
+        }
     }
 
     #[test]

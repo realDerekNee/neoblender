@@ -59,9 +59,12 @@ function cmdEval(args) {
   let width = 800, height = 600, samples = 12, frame;
   let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
-  const num = (v, d) => {
-    const n = Number.parseInt(v, 10);
-    return Number.isFinite(n) && n >= 0 ? n : d;
+  const num = (v, flag) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n <= 0 || n > 0xFFFFFFFF) {
+      throw new RangeError(`${flag} must be a positive 32-bit integer`);
+    }
+    return n;
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -75,24 +78,32 @@ function cmdEval(args) {
     else if (a === '--filmstrip' && hasVal) filmstripOut = args[++i];
     else if ((a === '--draw' || a === '--svg') && hasVal) svgOut = args[++i];
     else if ((a === '--pathtrace' || a === '--pt') && hasVal) ptOut = args[++i];
-    else if ((a === '--width' || a === '-W') && hasVal) width = num(args[++i], 800);
-    else if ((a === '--height' || a === '-H') && hasVal) height = num(args[++i], 600);
-    else if ((a === '--samples' || a === '-s') && hasVal) samples = num(args[++i], 12);
+    else if ((a === '--width' || a === '-W') && hasVal) width = num(args[++i], a);
+    else if ((a === '--height' || a === '-H') && hasVal) height = num(args[++i], a);
+    else if ((a === '--samples' || a === '-s') && hasVal) samples = num(args[++i], a);
     else if ((a === '--frame' || a === '-f') && hasVal) {
-      const f = Number.parseFloat(args[++i]);
-      frame = Number.isFinite(f) ? f : undefined;
+      frame = Number(args[++i]);
+      if (!Number.isFinite(frame)) throw new RangeError('frame must be finite');
     } else if (a === '--no-denoise') noDenoise = true;
     else if ((a === '--look' || a === '--view-transform') && hasVal) {
       look = args[++i];
       if (!['agx', 'standard', 'srgb', 'none'].includes(look.toLowerCase())) {
         throw new NeoBlenderError(`unknown view transform '${look}' (agx|standard)`, 'eval');
       }
-    } else if (a === '--exposure' && hasVal) exposure = Number.parseFloat(args[++i]) || 0;
-    else if (a === '--require-expect') requireExpect = true;
+    } else if (a === '--exposure' && hasVal) {
+      exposure = Number(args[++i]);
+      if (!Number.isFinite(Math.fround(exposure))) throw new RangeError('exposure must be finite in f32');
+    } else if (a === '--require-expect') requireExpect = true;
     else if (a === '--lint') doLint = true;
     else if (a === '--json') json = true;
     else if (scriptPath === null) scriptPath = a;
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
+  }
+  // Validate every requested output before the first export.
+  const pixelBytes = ptOut ? (noDenoise ? 24 : 60) : studioOut ? 8 : 0;
+  const cells = Math.max(200, Math.floor(width / 3)) * Math.max(150, Math.floor(height / 3));
+  if (width * height * pixelBytes > 0xFFFFFFFF || (filmstripOut && 9 * cells * 8 > 0xFFFFFFFF)) {
+    throw new RangeError('image dimensions exceed WASM32 memory');
   }
   for (const o of outs) {
     if (extname(o).toLowerCase() !== '.glb') {
@@ -189,8 +200,9 @@ async function main() {
 }
 
 main().catch((e) => {
-  if (process.argv.includes('--json') && e instanceof Error && e.message.startsWith('EXPECT')) {
-    console.log(JSON.stringify({ ok: false, error: { code: 'EXPECT', message: e.message } }));
+  if (process.argv.includes('--json') && e instanceof Error) {
+    const code = e.message.startsWith('EXPECT') ? 'EXPECT' : e instanceof RangeError ? 'ARGUMENT' : 'EVAL';
+    console.log(JSON.stringify({ ok: false, error: { code, message: e.message } }));
   } else console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
 });

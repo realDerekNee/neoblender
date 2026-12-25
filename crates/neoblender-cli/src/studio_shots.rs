@@ -21,6 +21,24 @@ pub fn display_settings(
     Ok((view, exposure))
 }
 
+fn sheet_size(cols: u32, rows: u32, w: u32, h: u32, label: u32) -> Result<(u32, u32), String> {
+    let width = cols.checked_mul(w).ok_or("invalid value for sheet width")?;
+    let height = h
+        .checked_add(label)
+        .and_then(|v| rows.checked_mul(v))
+        .ok_or("invalid value for sheet height")?;
+    crate::requests::check_image(width, height)?;
+    Ok((width, height))
+}
+
+#[test]
+fn sheet_dimensions_include_labels_before_allocation() {
+    assert_eq!(sheet_size(3, 2, 100, 40, 22).unwrap(), (300, 124));
+    assert!(sheet_size(2, 1, u32::MAX, 1, 22).is_err());
+    assert!(sheet_size(1, 2, 1, u32::MAX, 22).is_err());
+    assert!(sheet_size(3, 3, 16384, 16384, 22).is_err());
+}
+
 /// One cell of a contact sheet.
 pub struct ShotCell {
     pub preset: String,
@@ -52,7 +70,8 @@ pub fn contact_sheet(
     let cols = cols.clamp(1, presets.len() as u32);
     let rows = (presets.len() as u32).div_ceil(cols);
     const LABEL: u32 = 22;
-    let mut sheet = ImageBuffer::new(cols * cell_w, rows * (cell_h + LABEL), [18, 18, 20, 255]);
+    let (width, height) = sheet_size(cols, rows, cell_w, cell_h, LABEL)?;
+    let mut sheet = ImageBuffer::new(width, height, [18, 18, 20, 255]);
     let mut cells = Vec::new();
     for (i, p) in presets.iter().enumerate() {
         let t = std::time::Instant::now();
@@ -198,6 +217,12 @@ pub fn light_sheet(
     cols: u32,
 ) -> Result<(ImageBuffer, Vec<SheetCell>, f64), String> {
     use neoblender_kernel::shot;
+    let (cw, ch) = (opts.width, opts.height);
+    let all = shot::balances();
+    let cols = cols.clamp(1, all.len() as u32);
+    let rows = (all.len() as u32).div_ceil(cols);
+    const LABEL: u32 = 22;
+    let (width, height) = sheet_size(cols, rows, cw, ch, LABEL)?;
     let t = std::time::Instant::now();
     let ev = evaluate_frame(capture, frame);
     // The capture holds at most eight light groups: the shots' lights each get their own (the balances act on
@@ -230,12 +255,7 @@ pub fn light_sheet(
         Err(e) => return Err(e),
     };
     let capture_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let (cw, ch) = (opts.width, opts.height);
-    let all = shot::balances();
-    let cols = cols.clamp(1, all.len() as u32);
-    let rows = (all.len() as u32).div_ceil(cols);
-    const LABEL: u32 = 22;
-    let mut sheet = ImageBuffer::new(cols * cw, rows * (ch + LABEL), [18, 18, 20, 255]);
+    let mut sheet = ImageBuffer::new(width, height, [18, 18, 20, 255]);
     let mut cells = Vec::new();
     for (i, b) in all.iter().enumerate() {
         let mut gains = std::collections::BTreeMap::new();

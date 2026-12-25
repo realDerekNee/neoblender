@@ -79,7 +79,13 @@ export interface DisplayOptions {
 /** Frozen scene and camera. Call advance before reading the first image. */
 export interface Preview {
   readonly samples: number;
-  /** Add samples per pixel (one by default), returning the new total. */
+  /** Number of pixels already sampled in an incomplete pass. Zero at a checkpoint. */
+  readonly partialPixels: number;
+  /** Trace at most maxPixels of one pass. Returns pixels remaining in that pass.
+   *  Read rgba() or png() only at a checkpoint, when this returns zero. */
+  step(maxPixels: number): number;
+  /** Add samples per pixel (one by default), returning the new total.
+   *  A pass started with step() counts as the first. */
   advance(samples?: number): number;
   /** Leave samples intact. Enabling filtering requires a film created with guides. */
   setDenoise(denoise: PreviewDenoise): void;
