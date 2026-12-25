@@ -26,9 +26,7 @@ impl EvalArgs {
     }
 }
 
-fn check(kind: &str, vertices: u128, triangles: u128, extra_per_vertex: u128) -> Result<(), String> {
-    // positions, normals, primary UV set, and u32 triangle indices
-    let bytes = vertices * (24 + 24 + 16 + extra_per_vertex) + triangles * 12;
+pub(super) fn limit_mib() -> u64 {
     #[cfg(target_arch = "wasm32")]
     let limit_mib = 256_u64;
     #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +35,13 @@ fn check(kind: &str, vertices: u128, triangles: u128, extra_per_vertex: u128) ->
         .and_then(|v| v.parse::<u64>().ok())
         .filter(|&v| v > 0)
         .unwrap_or(1024);
+    limit_mib
+}
+
+fn check(kind: &str, vertices: u128, triangles: u128, extra_per_vertex: u128) -> Result<(), String> {
+    // positions, normals, primary UV set, and u32 triangle indices
+    let bytes = vertices * (24 + 24 + 16 + extra_per_vertex) + triangles * 12;
+    let limit_mib = limit_mib();
     if vertices > u32::MAX as u128 || triangles > u32::MAX as u128 || bytes > (limit_mib as u128) << 20 {
         return Err(format!("{kind}() requests {vertices} vertices and {triangles} triangles, exceeding the {limit_mib} MiB or 32-bit mesh limit. Reduce the segment or copy count."));
     }

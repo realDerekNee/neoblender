@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 mod generation;
 mod images;
+mod instances;
 mod placement;
 mod resources;
 mod rigs;
@@ -43,6 +44,16 @@ const EMPTY_NODE_MESH: &str = "empty:transform";
 const MAX_LOAD_PARTS: usize = 64;
 
 impl MeshPart {
+    // Copy modifiers preserve the triangle order of each input, even
+    // when a mirror reverses winding within individual triangles.
+    fn prepare_copies(&mut self, op: &str, count: u32) -> Result<(), String> {
+        generation::copies(op, &self.mesh, count)?;
+        if count > 1 && self.parts.len() > 1 && self.tri_part.len() == self.mesh.indices.len() {
+            self.tri_part = self.tri_part.repeat(count as usize);
+        }
+        Ok(())
+    }
+
     fn from_mesh(mesh: TriMesh) -> Self {
         Self {
             mesh,
@@ -1667,6 +1678,10 @@ impl SceneSession {
 
     fn clear_object_parts(&mut self, name: &str) {
         self.scene.editable_booleans.remove(name);
+        // New names have no part children. Avoid a full scene scan per new mesh.
+        if !self.scene.objects.contains_key(name) {
+            return;
+        }
         // Re-registering a multi-part asset object replaces its old part children.
         for child in self.part_children(name) {
             if let Some(o) = self.scene.objects.remove(&child) {
@@ -1747,6 +1762,17 @@ impl SceneSession {
         );
     }
 
+    fn part_id(&self, name: &str, part: &str) -> String {
+        let base = format!("{name}_{part}");
+        let mut id = base.clone();
+        let mut k = 2;
+        while self.scene.objects.contains_key(&id) || self.vars.contains_key(&id) {
+            id = format!("{base}_{k}");
+            k += 1;
+        }
+        id
+    }
+
     /// One object per part: the first part is `name` (pivot `translation`), the others are its children
     /// `<name>_<part>` (identity transform, same local frame), tagged `part_of:<name>`.
     fn register_parts(&mut self, name: &str, part: &MeshPart, local_mesh: TriMesh, translation: [f64; 3]) {
@@ -1759,14 +1785,7 @@ impl SceneSession {
             let id = if i == 0 {
                 name.to_string()
             } else {
-                let base = format!("{name}_{pname}");
-                let mut id = base.clone();
-                let mut k = 2;
-                while self.scene.objects.contains_key(&id) || self.vars.contains_key(&id) {
-                    id = format!("{base}_{k}");
-                    k += 1;
-                }
-                id
+                self.part_id(name, pname)
             };
             if !self.scene.materials.contains_key(mat) {
                 self.scene.materials.insert(mat.clone(), Material::preset(mat));
@@ -1859,7 +1878,7 @@ impl SceneSession {
                     let mut asset = neoblender_export::ImportedAsset::default();
                     asset.parts.push(neoblender_export::ImportedPart {
                         name: String::new(),
-                        mesh: world_mesh.clone(),
+                        mesh: world_mesh,
                         material: None,
                     });
                     let owner = obj.transform.to_mat4();
@@ -2722,85 +2741,7 @@ impl SceneSession {
                 Ok(Value::Mesh(self.load_asset(&path)?))
             }
 
-            // === O(V) Instancing ===
-            "inst" | "instance" => {
-                let proto_val = a
-                    .get(0, "proto")
-                    .ok_or("inst requires a prototype mesh or object")?
-                    .clone();
-                let proto = self.resolve_mesh_part(proto_val, "inst")?;
-                let at_val = a.get(1, "at").ok_or("inst requires at=[(x,y,z), ...]")?;
-                let positions = parse_vec3_list(at_val, "inst.at")?;
-                let rots = a.kw.get("rot").map(|v| parse_vec3_list(v, "inst.rot")).transpose()?;
-                let scales =
-                    a.kw.get("scale")
-                        .map(|v| parse_vec3_list(v, "inst.scale"))
-                        .transpose()?;
-                let prefix = a.str_or(99, "prefix", "inst")?;
-                let mat_override = a.kw.get("mat").map(|v| v.as_str("mat")).transpose()?;
-
-                // Explicit names let downstream edits and tracks address the original
-                // design ids without relying on the order of inst() statements.
-                let names = self.instance_names(a.kw.get("names"), positions.len())?;
-                let pivot = a.str_or(99, "pivot", "bottom")?;
-                if !matches!(pivot.as_str(), "bottom" | "origin" | "center") {
-                    return Err("inst.pivot expects bottom, center or origin".into());
-                }
-                self.inst_counter += 1;
-                let shared_mesh_id = format!("inst_mesh_{}_{}", prefix, self.inst_counter);
-                let mut mesh = proto.mesh;
-                if pivot != "origin" {
-                    let bb = mesh.aabb();
-                    if bb.is_valid() {
-                        let mut piv = bb.center();
-                        if pivot == "bottom" {
-                            piv.z = bb.min.z;
-                        }
-                        mesh.transform(&Mat4::from_translation(-piv));
-                    }
-                }
-                self.scene.meshes.insert(shared_mesh_id.clone(), mesh);
-
-                let mat_id = self.resources.material(mat_override.unwrap_or(proto.material_id));
-                if !self.scene.materials.contains_key(&mat_id) {
-                    self.scene.materials.insert(mat_id.clone(), Material::preset(&mat_id));
-                }
-
-                for (idx, pos) in positions.iter().enumerate() {
-                    let obj_id = if let Some(ids) = &names {
-                        let id = ids[idx].clone();
-                        self.vars.insert(id.clone(), Value::ObjectRef(id.clone()));
-                        id
-                    } else {
-                        format!("{}_{}_{}", prefix, self.inst_counter, idx)
-                    };
-                    let rot = rots.as_ref().and_then(|r| r.get(idx).copied()).unwrap_or([0.0; 3]);
-                    let scale = scales.as_ref().and_then(|s| s.get(idx).copied()).unwrap_or([1.0; 3]);
-                    if self.scene.objects.contains_key(&obj_id) {
-                        self.unlink_supports(&obj_id);
-                    }
-                    self.scene.editable_booleans.remove(&obj_id);
-                    self.scene.objects.insert(
-                        obj_id.clone(),
-                        SceneObject {
-                            id: obj_id,
-                            mesh_id: shared_mesh_id.clone(),
-                            material_id: mat_id.clone(),
-                            transform: Transform {
-                                translation: *pos,
-                                rotation_deg: rot,
-                                scale,
-                            },
-                            parent: proto.parent.clone(),
-                            rig_attach: None,
-                            visible: true,
-                            collection: proto.collection.clone(),
-                            tags: proto.tags.clone(),
-                        },
-                    );
-                }
-                Ok(Value::Unit)
-            }
+            "inst" | "instance" => self.instantiate(a),
 
             // === Lights ===
             // Positional lights, optionally placed by effect (`highlight=` / `direct=` / `shadow=` + `caster=`), and
@@ -3713,6 +3654,9 @@ impl SceneSession {
             "mirror" => {
                 let axis = parse_axis(&a.str_or(0, "axis", "x")?);
                 let merge_orig = a.bool_or(1, "merge", true)?;
+                if merge_orig {
+                    part.prepare_copies(op, 2)?;
+                }
                 part.mesh = mirror_mesh(&part.mesh, axis, merge_orig);
             }
             "array_linear" | "array" => {
@@ -3722,14 +3666,14 @@ impl SceneSession {
                     .map(|v| v.as_vec3("offset"))
                     .transpose()?
                     .unwrap_or([1.0, 0.0, 0.0]);
-                generation::copies(op, &part.mesh, count)?;
+                part.prepare_copies(op, count)?;
                 part.mesh = array_linear(&part.mesh, count, offset);
             }
             "array_radial" | "radial" => {
                 let count = a.count_or(0, "count", 6)?;
                 let axis = parse_axis(&a.str_or(1, "axis", "z")?);
                 let angle = a.f64_or(2, "angle", 360.0)?;
-                generation::copies(op, &part.mesh, count)?;
+                part.prepare_copies(op, count)?;
                 part.mesh = array_radial(&part.mesh, count, axis, angle);
             }
             "ground" => {
@@ -3847,8 +3791,8 @@ impl SceneSession {
         }
 
         if part.parts.len() > 1 {
-            // Whole-object placement keeps every triangle (and so the per-part materials); an explicit
-            // material overrides all parts; anything that rebuilds the mesh leaves one material.
+            // Placement and ordered copies keep the part table. An explicit
+            // material override or a topology rebuild leaves one material.
             let keeps = matches!(
                 op,
                 "move"
@@ -3864,6 +3808,11 @@ impl SceneSession {
                     | "beside"
                     | "attach"
                     | "skin"
+                    | "mirror"
+                    | "array"
+                    | "array_linear"
+                    | "radial"
+                    | "array_radial"
                     | "parent"
                     | "collection"
                     | "tag"

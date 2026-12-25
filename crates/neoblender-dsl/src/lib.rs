@@ -398,6 +398,118 @@ rig("arm") {
     }
 
     #[test]
+    fn copy_modifiers_keep_imported_layers_materials_and_triangle_assignments() {
+        let dir = std::env::temp_dir().join(format!("nb_dsl_copies_{}", std::process::id()));
+        let path = write_two_material_gltf(&dir);
+        let mut gltf: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for prim in gltf["meshes"][0]["primitives"].as_array_mut().unwrap() {
+            prim["attributes"]["TEXCOORD_1"] = prim["attributes"]["TEXCOORD_0"].clone();
+        }
+        gltf["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = 1.into();
+        std::fs::write(&path, serde_json::to_vec(&gltf).unwrap()).unwrap();
+        let p = path.to_string_lossy().replace('\\', "/");
+        let mut s = SceneSession::new();
+        for (op, n) in [
+            ("array(1)", 1),
+            ("array_linear(3)", 3),
+            ("mirror(merge=false)", 1),
+            ("array_radial(6)", 6),
+            ("mirror() | array(3) | radial(4)", 24),
+        ] {
+            for expr in [
+                format!(r#"car=load("{p}") | {op}"#),
+                format!("car=load(\"{p}\")\ncar=car | {op}"),
+            ] {
+                s.eval_script(&expr, true).unwrap();
+                assert!(s.warnings().is_empty(), "{expr}: {:?}", s.warnings());
+                assert_eq!(s.scene.objects.len(), 2);
+                for (id, mat) in [("car", "car/paint"), ("car_body_glass", "car/glass")] {
+                    let obj = &s.scene.objects[id];
+                    assert_eq!(obj.material_id, mat);
+                    let mesh = &s.scene.meshes[&obj.mesh_id];
+                    assert_eq!(mesh.indices.len(), 2 * n);
+                    assert_eq!(mesh.positions.len(), 4 * n);
+                    assert!(mesh.source_normals);
+                    assert_eq!(mesh.extra_uvs, mesh.uvs);
+                }
+            }
+        }
+        s.eval_script(&format!(r#"car=load("{p}") | array(3) | mat("gold")"#), true)
+            .unwrap();
+        assert_eq!(s.scene.objects.len(), 1);
+        assert_eq!(s.scene.objects["car"].material_id, "gold");
+    }
+
+    #[test]
+    fn instanced_assemblies_share_meshes_but_detach_per_edit() {
+        let dir = std::env::temp_dir().join(format!("nb_dsl_assembly_{}", std::process::id()));
+        let p = write_two_material_gltf(&dir).to_string_lossy().replace('\\', "/");
+        let mut s = SceneSession::new();
+        let src = format!(
+            r#"
+            _proto=load("{p}") | tag("vehicle") | collection("cars")
+            inst(_proto, names=["a","a_body_glass","b"], at=[(0,0,0),(3,0,0),(6,0,0)],
+                rot=[(0,0,90)], scale=[(2,1,1)], pivot="center")
+        "#
+        );
+        let (summary, _) = s.eval_script(&src, true).unwrap();
+        assert_eq!((summary.object_count, summary.unique_meshes), (6, 2));
+        assert!(s.warnings().is_empty());
+        for (owner, child) in [
+            ("a", "a_body_glass_2"),
+            ("a_body_glass", "a_body_glass_body_glass"),
+            ("b", "b_body_glass"),
+        ] {
+            let root = &s.scene.objects[owner];
+            let part = &s.scene.objects[child];
+            assert_eq!(root.mesh_id, s.scene.objects["b"].mesh_id);
+            assert_eq!(part.mesh_id, s.scene.objects["b_body_glass"].mesh_id);
+            assert_eq!(part.parent.as_deref(), Some(owner));
+            assert_eq!(part.material_id, "car/glass");
+            assert_eq!(root.material_id, "car/paint");
+            assert_eq!(part.collection, "cars");
+            assert!(part.tags.contains(&format!("part_of:{owner}")));
+            assert!(part.tags.contains(&"vehicle".to_string()));
+            assert_eq!(part.transform.translation, [0.; 3]);
+            assert_eq!(s.scene.object_world(child).cols, s.scene.object_world(owner).cols);
+        }
+        let frame = evaluate_frame(&s.scene, 0.);
+        let glass = frame.object_aabb["a_body_glass_2"];
+        assert!((glass.min.y - 0.).abs() < 1e-9 && (glass.max.y - 2.).abs() < 1e-9);
+        s.snapshot("cars");
+        let (_, diff) = s.eval_script("b=b | mirror()\nhide(a)", false).unwrap();
+        assert!(diff.removed.contains(&"a_body_glass_2".to_string()));
+        assert!(!s.scene.objects["a_body_glass_2"].visible);
+        assert!(s.scene.objects["a_body_glass"].visible);
+        for (car, n) in [("b", 4), ("b_body_glass", 4), ("a", 2), ("a_body_glass_2", 2)] {
+            assert_eq!(s.scene.meshes[&s.scene.objects[car].mesh_id].indices.len(), n);
+        }
+        s.rollback("cars").unwrap();
+        s.eval_script("delete(a)", false).unwrap();
+        assert_eq!(s.scene.objects.len(), 4);
+        assert!(!s.scene.objects.contains_key("a_body_glass_2"));
+        s.eval_script(r#"instance(proto=b, at=(0,0,0), mat="gold", prefix="paint")"#, false)
+            .unwrap();
+        assert_eq!(s.scene.objects.len(), 5);
+        assert_eq!(s.scene.objects["paint_2_0"].material_id, "gold");
+    }
+
+    #[test]
+    fn generated_instance_names_never_replace_earlier_objects_or_variables() {
+        let mut s = SceneSession::new();
+        for def in ["pin_1_1 = cube(1)", "pin_1_1 = 42"] {
+            s.eval_script(def, true).unwrap();
+            let error = s
+                .eval_script(r#"inst(cube(2), at=[(1,0,0),(2,0,0)], prefix="pin")"#, false)
+                .unwrap_err();
+            assert!(error.contains("pin_1_1"), "{error}");
+            assert!(!s.scene.objects.contains_key("pin_1_0"));
+            s.eval_script("inst(cube(2), at=(0,0,0))", false).unwrap();
+            assert!(s.scene.objects.contains_key("inst_1_0"));
+        }
+    }
+
+    #[test]
     fn binding_a_multi_material_asset_preserves_both_parts_through_edits_and_glb() {
         let dir = std::env::temp_dir().join(format!("nb_dsl_rig_{}", std::process::id()));
         let path = write_two_material_gltf(&dir);

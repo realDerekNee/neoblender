@@ -1252,17 +1252,52 @@ pub fn mirror_mesh(mesh: &TriMesh, axis: usize, merge_with_original: bool) -> Tr
     }
 }
 
+// Keep all vertex data in the same copy-major order as positions. Rotation
+// changes normals, but not a vertex's skin binding or either UV set.
+fn array_buffers(mesh: &TriMesh, n: usize, rotate: bool) -> TriMesh {
+    let nv = mesh.positions.len();
+    let skinned = mesh.skin_joints.len() == nv && mesh.skin_weights.len() == nv;
+    let has_normals = mesh.normals.len() == nv;
+    TriMesh {
+        positions: Vec::with_capacity(n * nv),
+        indices: Vec::with_capacity(n * mesh.indices.len()),
+        normals: if !has_normals {
+            Vec::new()
+        } else if rotate {
+            Vec::with_capacity(n * nv)
+        } else {
+            mesh.normals.repeat(n)
+        },
+        uvs: if mesh.uvs.len() == nv {
+            mesh.uvs.repeat(n)
+        } else {
+            Vec::new()
+        },
+        extra_uvs: if mesh.extra_uvs.len() == nv {
+            mesh.extra_uvs.repeat(n)
+        } else {
+            Vec::new()
+        },
+        skin_joints: if skinned {
+            mesh.skin_joints.repeat(n)
+        } else {
+            Vec::new()
+        },
+        skin_weights: if skinned {
+            mesh.skin_weights.repeat(n)
+        } else {
+            Vec::new()
+        },
+        smooth_angle_deg: mesh.smooth_angle_deg,
+        source_normals: mesh.source_normals && has_normals,
+    }
+}
+
 /// Linear array repetition of a mesh (pre-allocated single pass).
 pub fn array_linear(mesh: &TriMesh, count: u32, offset: [f64; 3]) -> TriMesh {
     let n = count.max(1) as usize;
     let nv = mesh.positions.len();
-    let nt = mesh.indices.len();
-    let has_nrm = mesh.normals.len() == nv;
-    let has_uv = mesh.uvs.len() == nv;
-    let mut positions = Vec::with_capacity(nv * n);
-    let mut normals = Vec::with_capacity(if has_nrm { nv * n } else { 0 });
-    let mut uvs = Vec::with_capacity(if has_uv { nv * n } else { 0 });
-    let mut indices = Vec::with_capacity(nt * n);
+    let mut out = array_buffers(mesh, n, false);
     for i in 0..n {
         let f = i as f64;
         let dx = offset[0] * f;
@@ -1270,29 +1305,13 @@ pub fn array_linear(mesh: &TriMesh, count: u32, offset: [f64; 3]) -> TriMesh {
         let dz = offset[2] * f;
         let base = (i * nv) as u32;
         for &[x, y, z] in &mesh.positions {
-            positions.push([x + dx, y + dy, z + dz]);
-        }
-        if has_nrm {
-            normals.extend_from_slice(&mesh.normals);
-        }
-        if has_uv {
-            uvs.extend_from_slice(&mesh.uvs);
+            out.positions.push([x + dx, y + dy, z + dz]);
         }
         for &[a, b, c] in &mesh.indices {
-            indices.push([base + a, base + b, base + c]);
+            out.indices.push([base + a, base + b, base + c]);
         }
     }
-    TriMesh {
-        positions,
-        normals,
-        uvs,
-        indices,
-        smooth_angle_deg: mesh.smooth_angle_deg,
-        skin_joints: Vec::new(),
-        skin_weights: Vec::new(),
-        extra_uvs: Vec::new(),
-        source_normals: mesh.source_normals && has_nrm,
-    }
+    out
 }
 
 /// Radial array around axis (0=X, 1=Y, 2=Z), pre-allocated single pass.
@@ -1309,43 +1328,24 @@ pub fn array_radial(mesh: &TriMesh, count: u32, axis: usize, total_angle_deg: f6
         (n.saturating_sub(1)).max(1) as f64
     };
     let nv = mesh.positions.len();
-    let nt = mesh.indices.len();
-    let has_nrm = mesh.normals.len() == nv;
-    let has_uv = mesh.uvs.len() == nv;
-    let mut positions = Vec::with_capacity(nv * n);
-    let mut normals = Vec::with_capacity(if has_nrm { nv * n } else { 0 });
-    let mut uvs = Vec::with_capacity(if has_uv { nv * n } else { 0 });
-    let mut indices = Vec::with_capacity(nt * n);
+    let mut out = array_buffers(mesh, n, true);
     for i in 0..n {
         let ang = (total_angle_deg * (i as f64) / denom).to_radians();
         let q = Quat::from_axis_angle(ax, ang);
         let base = (i * nv) as u32;
         for &p in &mesh.positions {
-            positions.push(q.rotate_vec3(Vec3::from_array(p)).to_array());
+            out.positions.push(q.rotate_vec3(Vec3::from_array(p)).to_array());
         }
-        if has_nrm {
+        if mesh.normals.len() == nv {
             for &nr in &mesh.normals {
-                normals.push(q.rotate_vec3(Vec3::from_array(nr)).to_array());
+                out.normals.push(q.rotate_vec3(Vec3::from_array(nr)).to_array());
             }
         }
-        if has_uv {
-            uvs.extend_from_slice(&mesh.uvs);
-        }
         for &[a, b, c] in &mesh.indices {
-            indices.push([base + a, base + b, base + c]);
+            out.indices.push([base + a, base + b, base + c]);
         }
     }
-    TriMesh {
-        positions,
-        normals,
-        uvs,
-        indices,
-        smooth_angle_deg: mesh.smooth_angle_deg,
-        skin_joints: Vec::new(),
-        skin_weights: Vec::new(),
-        extra_uvs: Vec::new(),
-        source_normals: mesh.source_normals && has_nrm,
-    }
+    out
 }
 
 /// Centroid-averaged grid-clustering decimation reducing vertex/triangle density cleanly.
@@ -1408,4 +1408,58 @@ pub fn decimate_mesh(mesh: &TriMesh, ratio: f64) -> TriMesh {
     out.compute_normals(35.0);
     out.compute_box_uvs();
     out
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    fn patch() -> TriMesh {
+        TriMesh {
+            positions: vec![[0., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            normals: vec![[1., 0., 0.]; 3],
+            uvs: vec![[0.5; 2]; 3],
+            extra_uvs: vec![[0.; 2], [1., 0.], [0., 1.]],
+            indices: vec![[0, 1, 2]],
+            skin_joints: vec![[1, 2, 0, 0], [1, 3, 0, 0], [2, 3, 0, 0]],
+            skin_weights: vec![[0.75, 0.25, 0., 0.], [0.5, 0.5, 0., 0.], [0.9, 0.1, 0., 0.]],
+            smooth_angle_deg: 45.,
+            source_normals: true,
+        }
+    }
+
+    #[test]
+    fn copies_preserve_both_uvs_skin_normals_and_winding() {
+        let mesh = patch();
+        let moved = array_linear(&mesh, 3, [0., 1., 0.]);
+        let rotated = array_radial(&mesh, 4, 2, 360.);
+        let mirrored = mirror_mesh(&mesh, 0, true);
+        for (copy, n) in [(&moved, 3), (&rotated, 4), (&mirrored, 2)] {
+            assert_eq!(copy.uvs, mesh.uvs.repeat(n));
+            assert_eq!(copy.extra_uvs, mesh.extra_uvs.repeat(n));
+            assert_eq!(copy.skin_joints, mesh.skin_joints.repeat(n));
+            assert_eq!(copy.skin_weights, mesh.skin_weights.repeat(n));
+            assert_eq!(copy.normals.len(), 3 * n);
+            assert!(copy.source_normals);
+        }
+        assert_eq!(moved.normals, mesh.normals.repeat(3));
+        assert!((rotated.normals[3][1] - 1.).abs() < 1e-12);
+        assert_eq!(mirrored.normals[3], [-1., 0., 0.]);
+        assert_eq!(mirrored.indices[1], [3, 5, 4]);
+    }
+
+    #[test]
+    fn partial_skin_channels_never_leave_short_arrays() {
+        let mut incomplete = patch();
+        incomplete.skin_weights.pop();
+        let mut merged = patch();
+        merged.merge(&incomplete);
+        for copy in [
+            merged,
+            array_radial(&incomplete, 3, 2, 360.),
+            array_linear(&incomplete, 1, [0.; 3]),
+        ] {
+            assert!(copy.skin_joints.is_empty() && copy.skin_weights.is_empty());
+        }
+    }
 }

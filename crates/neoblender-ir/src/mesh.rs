@@ -236,6 +236,18 @@ impl TriMesh {
         } else {
             self.extra_uvs.clear();
         }
+        if self.skin_joints.len() == base as usize
+            && self.skin_weights.len() == base as usize
+            && other.skin_joints.len() == other.positions.len()
+            && other.skin_weights.len() == other.positions.len()
+        {
+            self.skin_joints.extend_from_slice(&other.skin_joints);
+            self.skin_weights.extend_from_slice(&other.skin_weights);
+        } else {
+            // Never leave the old vertex range bound to only half the mesh.
+            self.skin_joints.clear();
+            self.skin_weights.clear();
+        }
         for &[a, b, c] in &other.indices {
             self.indices.push([a + base, b + base, c + base]);
         }
