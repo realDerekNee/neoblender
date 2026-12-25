@@ -52,10 +52,12 @@ within the requested rectangle. Liquid pilot passes and the optional
   bypass reuse. Set `NB_CPU_BVH_CACHE=0` to compare with unconditional
   construction. `NB_DEBUG=1` logs each type of cache hit separately.
 - A scene without solid transmitting materials only needs zero contact
-  flags. Dense glass scenes query a spatial index for coincident and nearby
-  triangles. CPU and CUDA need only a flag for nearby faces. Both check it
-  in the same pass as exact matches. Exact partner lists retain the original
-  sweep order on every backend. Metal also keeps ordered near-face lists for
+  flags. For glass scenes the CPU queries the existing binary BVH and
+  allocates partner lists only if it finds exact contacts. CUDA and Metal
+  can build an independent spatial index. CPU and CUDA need only a flag for
+  nearby faces. Both check it in the same pass as exact matches. Exact
+  partner lists retain the original sweep order on every backend, including
+  ties. Metal also keeps ordered near-face lists for
   barycentric culling. Preparing the tables before tracing lets their parallel
   work use the full worker pool.
 - File-backed PNG and JPEG maps share a pixel snapshot per path while

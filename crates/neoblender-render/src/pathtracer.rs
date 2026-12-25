@@ -3692,14 +3692,14 @@ mod guide_tests {
     use super::*;
 
     #[test]
-    fn only_solid_dielectrics_need_cpu_contact_lists() {
+    fn isolated_surfaces_need_no_cpu_partner_lists() {
         let mut session = neoblender_dsl::SceneSession::new();
         session
             .eval_script("a = sphere(0.4, segs=12, rings=6) | mat(\"studio_clay\")", true)
             .unwrap();
         let scene = &mut session.scene;
         let id = scene.objects["a"].material_id.clone();
-        for (transmission, thickness, need_pairs) in [(0., None, false), (1., Some(0.), false), (1., None, true)] {
+        for (transmission, thickness) in [(0., None), (1., Some(0.)), (1., None)] {
             let m = scene.materials.get_mut(&id).unwrap();
             m.transmission = transmission;
             m.thickness = thickness;
@@ -3708,8 +3708,7 @@ mod guide_tests {
             assert!(preview.ctx.bvh4.get().is_some());
             assert!(preview.triangles() > 0);
             assert_eq!(pairs.flags, vec![0.; preview.triangles()]);
-            let n = if need_pairs { preview.triangles() } else { 0 };
-            assert_eq!(pairs.partners.len(), n);
+            assert!(pairs.partners.is_empty());
             assert!(pairs.near_partners.is_empty());
         }
     }

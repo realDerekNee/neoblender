@@ -96,7 +96,7 @@ impl CpuBvh {
     pub(crate) fn contacts(&self, solid: impl Fn(u32) -> bool) -> Arc<ContactPairs> {
         let tris = &self.tree.tris;
         let Some(layout) = &self.layout else {
-            return Arc::new(contact_pair::build(tris, solid));
+            return Arc::new(contact_pair::build_cpu(&self.tree, solid));
         };
         let key = |t: &PackedTri| ContactKey {
             normal: t.geo_n.map(f32::to_bits),
@@ -112,7 +112,7 @@ impl CpuBvh {
                 return c.pairs.clone();
             }
         }
-        let pairs = Arc::new(contact_pair::build(tris, &solid));
+        let pairs = Arc::new(contact_pair::build_cpu(&self.tree, &solid));
         let bytes = size_of::<ContactSnapshot>() + pairs.retained_bytes();
         if bytes + tris.len() * size_of::<ContactKey>() <= layout.budget {
             let keys: Vec<_> = tris.iter().map(key).collect();

@@ -1,7 +1,7 @@
 //! Resolve opposing dielectric/opaque contacts in the positive-gap limit.
 //! Broad-phase flags do not modify model geometry. Exact partners are
 //! candidates; the actual hit position must lie in both triangles.
-use crate::bvh::PackedTri;
+use crate::bvh::{Bvh, BvhNode, PackedTri};
 use std::cmp::Ordering;
 
 pub(crate) struct ContactPairs {
@@ -352,15 +352,81 @@ fn nearby(t: &PackedTri, u: &PackedTri, v: [[f32; 3]; 3], (lo, hi): Bounds, (a, 
     true
 }
 
+/// CPU already has the final, reordered triangle BVH. Its leaf boxes are
+/// conservative for contact culling (also with core traversal padding).
+pub(crate) fn build_cpu(tree: &Bvh, transmissive: impl Fn(u32) -> bool) -> ContactPairs {
+    if tree.nodes.is_empty() {
+        return build(&tree.tris, transmissive);
+    }
+    discover::<false>(&tree.tris, transmissive, false, SWEEP_BLOCK, Some(&tree.nodes))
+}
+
+fn visit_leaves(
+    nodes: &[BvhNode],
+    (lo, hi): Bounds,
+    margin: f32,
+    stack: &mut Vec<usize>,
+    mut visit: impl FnMut(usize),
+) {
+    let lo = lo.map(|v| v - margin);
+    let hi = hi.map(|v| v + margin);
+    stack.push(0);
+    while let Some(i) = stack.pop() {
+        let node = &nodes[i];
+        if (0..3).any(|k| node.aabb_max[k] < lo[k] || node.aabb_min[k] > hi[k]) {
+            continue;
+        }
+        let first = node.left_or_first as usize;
+        if node.tri_count == 0 {
+            stack.push(first + 1);
+            stack.push(first);
+        } else {
+            for j in first..first + node.tri_count as usize {
+                visit(j);
+            }
+        }
+    }
+}
+
+fn sweep_order(bounds: &[Bounds]) -> Vec<usize> {
+    // Sort by extent start. The interval query avoids work on triangles
+    // to the right of the query, then tests the other two axes.
+    let mut order: Vec<usize> = (0..bounds.len()).collect();
+    if bounds.len() >= 65536 {
+        // Preserve the exact comparator and tie order with a smaller working set.
+        let starts: Vec<f32> = bounds.iter().map(|b| b.0[0]).collect();
+        order.sort_unstable_by(|&a, &b| starts[a].total_cmp(&starts[b]));
+    } else {
+        order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]));
+    }
+    order
+}
+
 fn build_impl<const KEEP_NEAR: bool>(
     tris: &[PackedTri],
     transmissive: impl Fn(u32) -> bool,
     legacy_if_no_pair: bool,
     block: usize,
 ) -> ContactPairs {
+    discover::<KEEP_NEAR>(tris, transmissive, legacy_if_no_pair, block, None)
+}
+
+fn discover<const KEEP_NEAR: bool>(
+    tris: &[PackedTri],
+    transmissive: impl Fn(u32) -> bool,
+    legacy_if_no_pair: bool,
+    block: usize,
+    nodes: Option<&[BvhNode]>,
+) -> ContactPairs {
     let mut ret = ContactPairs {
         flags: vec![0.; tris.len()],
-        partners: vec![Vec::new(); tris.len()],
+        // Device packers zip one list per face. The CPU can skip the
+        // entire array when there are no coincident interfaces.
+        partners: if nodes.is_some() {
+            Vec::new()
+        } else {
+            vec![Vec::new(); tris.len()]
+        },
         near_partners: if KEEP_NEAR {
             vec![Vec::new(); tris.len()]
         } else {
@@ -372,16 +438,12 @@ fn build_impl<const KEEP_NEAR: bool>(
         return ret;
     }
     let bounds: Vec<_> = tris.iter().map(|t| t.aabb()).collect();
-    // Sort by extent start. The interval query avoids work on triangles
-    // to the right of the query, then tests the other two axes.
-    let mut order: Vec<usize> = (0..tris.len()).collect();
-    if bounds.len() >= 65536 {
-        // Preserve the exact comparator and tie order with a smaller working set.
-        let starts: Vec<f32> = bounds.iter().map(|b| b.0[0]).collect();
-        order.sort_unstable_by(|&a, &b| starts[a].total_cmp(&starts[b]));
+    let nodes = nodes.filter(|_| bounds.iter().all(|(a, b)| a.iter().chain(b).all(|x| x.is_finite())));
+    let order = if nodes.is_none() {
+        sweep_order(&bounds)
     } else {
-        order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]));
-    }
+        Vec::new()
+    };
     // The triangles of `order` whose extent can reach [lo_x, hi_x] on x, in `order` sequence. A block whose largest
     // max-x is left of lo_x holds only triangles the tests below reject, so it is skipped whole (the scan used to
     // visit every triangle left of the query: 40 ms for a 6k-triangle glass scene). NaN extents keep their block.
@@ -417,7 +479,8 @@ fn build_impl<const KEEP_NEAR: bool>(
     // On smaller scenes a few isolated glass faces are cheaper to sweep
     // than to index every opaque triangle. Keep the old large-scene rule.
     let dense = !legacy_if_no_pair && sources.len() >= tris.len().div_ceil(8);
-    let index = (block == SWEEP_BLOCK
+    let index = (nodes.is_none()
+        && block == SWEEP_BLOCK
         && (tris.len() >= 65536 || dense)
         && sources.len() >= 512
         && bounds.iter().all(|(a, b)| a.iter().chain(b).all(|x| x.is_finite())))
@@ -441,11 +504,10 @@ fn build_impl<const KEEP_NEAR: bool>(
             // Only the surviving exact links need a defined traversal order.
             index.candidates(&bounds, (lo, hi), margin, hits);
         }
-        let scan = index.is_none().then(|| sweep(lo[0] - margin, hi[0] + margin));
-        for j in hits.iter().copied().chain(scan.into_iter().flatten()) {
+        let consider = |j: usize| {
             let (a, b) = bounds[j];
             if i == j || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin) {
-                continue;
+                return;
             }
             let u = &tris[j];
             if !(glass[j] || t.obj_idx == u.obj_idx || dot(t.geo_n, u.geo_n) >= -0.9999)
@@ -457,9 +519,14 @@ fn build_impl<const KEEP_NEAR: bool>(
                 // partners, which take precedence over any near candidate.
                 near = nearby(t, u, v, (lo, hi), (a, b), margin);
             }
-        }
-        if let Some(index) = &index {
+        };
+        if let Some(nodes) = nodes {
+            visit_leaves(nodes, (lo, hi), margin, hits, consider);
+        } else if let Some(index) = &index {
+            hits.iter().copied().for_each(consider);
             matches.sort_unstable_by_key(|&j| index.ranks[j as usize]);
+        } else {
+            sweep(lo[0] - margin, hi[0] + margin).for_each(consider);
         }
         (matches, near)
     };
@@ -469,12 +536,27 @@ fn build_impl<const KEEP_NEAR: bool>(
         let mut hits = Vec::new();
         sources.iter().map(|i| exact(&mut hits, i)).collect()
     };
-    for (&i, (list, near)) in sources.iter().zip(links) {
+    // A dielectric with multiple coincident faces must still choose them
+    // in the sweep's tie order. Near-only scenes need no sort at all.
+    let ranks = (nodes.is_some() && links.iter().any(|(list, _)| list.len() > 1)).then(|| {
+        let mut ranks = vec![0u32; tris.len()];
+        for (r, i) in sweep_order(&bounds).into_iter().enumerate() {
+            ranks[i] = r as u32;
+        }
+        ranks
+    });
+    for (&i, (mut list, near)) in sources.iter().zip(links) {
         if list.is_empty() {
             if near {
                 ret.flags[i] = 1.;
             }
             continue;
+        }
+        if ret.partners.is_empty() {
+            ret.partners.resize_with(tris.len(), Vec::new);
+        }
+        if let Some(ranks) = ranks.as_ref() {
+            list.sort_unstable_by_key(|&j| ranks[j as usize]);
         }
         ret.flags[i] = 2.;
         for &j in &list {
@@ -703,6 +785,42 @@ mod tests {
         assert!(p.flags.iter().all(|&v| v < 1.5));
         assert!(p.partners.iter().all(Vec::is_empty));
     }
+    fn check_cpu(tris: &[PackedTri]) {
+        for tree in [Bvh::build(tris.to_vec()), Bvh::build_core(tris.to_vec())] {
+            // Compare in the actual post-partition triangle order. A single
+            // sweep block bypasses both spatial indices.
+            let glass = |m| m == 1;
+            let expected = build_impl::<true>(&tree.tris, glass, false, tree.tris.len());
+            let actual = build_cpu(&tree, glass);
+            assert_eq!(actual.flags, expected.flags);
+            if expected.flags.contains(&2.) {
+                assert_eq!(actual.partners, expected.partners);
+            } else {
+                assert!(actual.partners.is_empty());
+            }
+            assert!(actual.near_partners.is_empty());
+        }
+    }
+
+    #[test]
+    fn cpu_contacts_handle_padded_nodes_gaps_and_shared_edges() {
+        check_cpu(&[]);
+        for gap in [0., 1e-5, contact_margin(1.), 0.002] {
+            for scale in [1.0, 1e4] {
+                let mut tris = Vec::new();
+                for i in 0..96 {
+                    for (z, g, obj) in [(0., true, 0), (gap, false, 1), (-gap, false, 2), (gap, true, 0)] {
+                        let mut t = tri(z, g, u32::from(g), obj);
+                        t.v0[0] = (i % 12) as f32 * scale;
+                        t.v0[1] = (i / 12) as f32;
+                        tris.push(t);
+                    }
+                }
+                check_cpu(&tris);
+            }
+        }
+    }
+
     /// The block sweep visits exactly the candidates of the plain scan (one block): same flags, same partner lists
     /// in the same order, on a scene mixing small glass tiles, coincident and near opaque tiles and large floors.
     #[test]
@@ -738,6 +856,7 @@ mod tests {
             tris.push(t);
         }
         let glass = |m: u32| m == 1;
+        check_cpu(&tris);
         let compact = build(&tris, glass);
         let a = build_impl::<true>(&tris, glass, false, SWEEP_BLOCK);
         // One block disables both the block shortcut and the index.
@@ -798,6 +917,7 @@ mod tests {
         let glass = |m| m == 1;
         let a = build_impl::<true>(&tris, glass, true, SWEEP_BLOCK);
         let b = build_impl::<true>(&tris, glass, false, SWEEP_BLOCK);
+        check_cpu(&tris);
         assert!(a.flags.contains(&2.) && a.flags.contains(&1.));
         assert_eq!(a.flags, b.flags);
         assert_eq!(a.partners, b.partners);
