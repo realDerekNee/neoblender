@@ -1756,6 +1756,49 @@ mod tests {
     }
 
     #[test]
+    fn glb_shared_clock_and_duplicate_channels_are_checked_against_the_cuts() {
+        // The last nonempty translation track also controls the live pose.
+        let scene = eval(
+            r#"units("m")
+a=box(1,1,1)
+cam("main",pos=(4,-7,3),target=(0,0,0))
+anim(a,96..192,move=(100,0,0),ease="linear")
+follow_path(a,96..192,points=[(0,0,0),(8,0,0)],ease="linear")
+dolly_cam("main",96..192,from=(0,-7,3),to=(8,-7,3),target=(0,0,0),ease="linear")
+timeline(fps=24,start=120,end=168)"#,
+        );
+        let file = temp("shared-clock.glb");
+        let mut bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let check = |b: &[u8]| {
+            std::fs::write(&file, b).unwrap();
+            read_back_from(&scene, &scene, &file, None).unwrap()
+        };
+        let rb = check(&bytes);
+        assert!(rb.clean, "{rb:?}");
+        let stats = rb.animation.unwrap();
+        assert_eq!(
+            (stats.file_channels, stats.checked_keys, stats.end_seconds),
+            (3, 100, 2.)
+        );
+        let bad = tamper(&bytes, |doc| {
+            doc["animations"][0]["samplers"][0]["interpolation"] = Value::from("STEP")
+        });
+        assert!(check(&bad).findings.iter().any(|f| f.text.contains("interpolation")));
+        // A file written on the old absolute frame clock would start five
+        // seconds late. Preserve its key values, count and static transform.
+        let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let doc: Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
+        let input = doc["animations"][0]["samplers"][0]["input"].as_u64().unwrap() as usize;
+        let view = doc["accessors"][input]["bufferView"].as_u64().unwrap() as usize;
+        let at = 28 + n + doc["bufferViews"][view]["byteOffset"].as_u64().unwrap_or(0) as usize;
+        bytes[at..at + 4].copy_from_slice(&5f32.to_le_bytes());
+        bytes[at + 4..at + 8].copy_from_slice(&7f32.to_le_bytes());
+        let shifted = check(&bytes);
+        assert!(!shifted.clean);
+        assert!(shifted.findings.iter().any(|f| f.text.contains("time span")));
+    }
+
+    #[test]
     fn glb_motion_is_checked_when_the_static_pose_matches() {
         let source = example("03_robot_arm_ik.nb");
         let scene = neoblender_kernel::scene_for_glb(&source);

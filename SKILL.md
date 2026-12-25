@@ -300,6 +300,11 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 
 ### Animation & Articulated Rigs (FK + IK)
 - `timeline(fps=30, frames=90)`
+  - Frame numbers are inclusive. To export only the middle of an animation,
+    write the tracks first and then `timeline(fps=24, start=120, end=168)`.
+    GLB puts the object, bone and camera channels on the same 0–2 second
+    clock and samples the original curves at the cuts. Later animation
+    commands can extend the end frame again.
 - `anim(obj, 0..60, move=(0,0,1), rot=(0,0,180), scale=(1.2,1.2,1.2), ease="cubic_in_out")`
   - `move=` / `rot=` are offsets from the object's **rest** transform, not from the end of an earlier `anim`; `scale=` is the end scale.
   - To chain moves, give each leg absolute positions:

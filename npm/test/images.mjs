@@ -172,6 +172,25 @@ try {
   const light = changes.eval('env("dark_studio",strength=0.3)', { reset: false });
   assert.equal(light.delta.environment_changed, true);
   assert.equal(changes.observe().delta.environment_changed, undefined);
+  // Read binary sampler timestamps independently of the native CLI checker.
+  changes.eval(`a=box(1,1,1)
+cam("main",pos=(4,-7,3),target=(0,0,0))
+anim(a,96..192,to_pos=(8,0,0),ease="linear")
+dolly_cam("main",96..192,from=(0,-7,3),to=(8,-7,3),target=(0,0,0),ease="linear")
+timeline(fps=24,start=120,end=168)`);
+  const clip = Buffer.from(changes.glb());
+  const jsonLength = clip.readUInt32LE(12);
+  const doc = JSON.parse(clip.toString('utf8', 20, 20 + jsonLength));
+  const { samplers, channels } = doc.animations[0];
+  assert.equal(channels.length, 3);
+  for (const { input } of samplers) {
+    const { bufferView, byteOffset = 0, count } = doc.accessors[input];
+    const at = 28 + jsonLength + (doc.bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
+    assert.equal(clip.readFloatLE(at), 0);
+    assert.equal(clip.readFloatLE(at + 4 * (count - 1)), 2);
+  }
+  changes.eval('timeline(fps=24,frames=4294967295)', { reset: false });
+  assert.throws(() => changes.glb(), /camera animation.*frames/);
 } finally {
   changes.free();
 }
