@@ -39,6 +39,8 @@ mod source_settings;
 pub(crate) use source_settings::source;
 mod glass_flux;
 mod layer_mean;
+mod preview;
+pub use preview::CpuPreview;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -5420,12 +5422,6 @@ pub struct ProgressiveCamera {
     pub focus: f32,
 }
 
-/// A scene prepared once for progressive CPU rendering: the BVH, materials, lights and world map are
-/// built by [`Progressive::new`], then every [`Progressive::render_rows`] call traces `spp` more samples
-/// per pixel for a band of rows, from any camera. Interactive viewers (browsers, where WebAssembly has no
-/// threads) run one per worker, split the rows between them and keep the running sums, so the picture
-/// refines while the camera rests and starts over when it moves. Same kernel, materials and lights as
-/// [`render_pathtrace`] on the CPU, without adaptive sampling or the denoiser.
 /// Above this many triangles [`Progressive`] skips coincident-contact pairing (see `contact_pair`).
 pub const PROGRESSIVE_CONTACT_LIMIT: usize = 150_000;
 
@@ -5499,6 +5495,12 @@ impl ProgressiveGeometry {
     }
 }
 
+/// A scene prepared once for progressive CPU rendering: the BVH, materials, lights and world map are
+/// built by [`Progressive::new`], then every [`Progressive::render_rows`] call traces `spp` more samples
+/// per pixel for a band of rows, from any camera. Interactive viewers (browsers, where WebAssembly has no
+/// threads) run one per worker, split the rows between them and keep the running sums, so the picture
+/// refines while the camera rests and starts over when it moves. Same kernel, materials and lights as
+/// [`render_pathtrace`] on the CPU, without adaptive sampling or the denoiser.
 pub struct Progressive {
     ctx: Ctx<'static>,
     tris: usize,
@@ -5701,6 +5703,18 @@ enum CpuGuideMode {
     Off,
     Standard,
     Hdr,
+}
+
+impl CpuGuideMode {
+    fn for_render(ctx: &Ctx, guides: bool) -> Self {
+        if !guides {
+            Self::Off
+        } else if cpu_hdr_guide(ctx) {
+            Self::Hdr
+        } else {
+            Self::Standard
+        }
+    }
 }
 
 struct CpuGuidePlanes {
@@ -6087,23 +6101,7 @@ fn render_cpu_adaptive(
     (color, planes.albedo, planes.normal)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn render_cpu(
-    ctx: &Ctx,
-    win: Window,
-    spp: u32,
-    seed: u32,
-    eye_f: [f32; 3],
-    fwd_f: [f32; 3],
-    right_f: [f32; 3],
-    up_f: [f32; 3],
-    half_w: f32,
-    half_h: f32,
-    aperture: f32,
-    focus: f32,
-    adaptive: Option<crate::adaptive::Adaptive>,
-    guides: bool,
-) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+fn prepare_cpu_tables(ctx: &Ctx) {
     // Build contact data before workers enter the pixel loop. Its own
     // parallel queries need the pool free of threads waiting on OnceLock.
     let _ = ctx.contact_pairs();
@@ -6132,14 +6130,28 @@ fn render_cpu(
             crate::microfacet::reflection_tables();
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_cpu(
+    ctx: &Ctx,
+    win: Window,
+    spp: u32,
+    seed: u32,
+    eye_f: [f32; 3],
+    fwd_f: [f32; 3],
+    right_f: [f32; 3],
+    up_f: [f32; 3],
+    half_w: f32,
+    half_h: f32,
+    aperture: f32,
+    focus: f32,
+    adaptive: Option<crate::adaptive::Adaptive>,
+    guides: bool,
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    prepare_cpu_tables(ctx);
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
-    let mode = if !guides {
-        CpuGuideMode::Off
-    } else if cpu_hdr_guide(ctx) {
-        CpuGuideMode::Hdr
-    } else {
-        CpuGuideMode::Standard
-    };
+    let mode = CpuGuideMode::for_render(ctx, guides);
     let ideal = ideal_guide_samples(&ctx.mats, mode);
     let cam = CpuCam {
         w: win.film_w,

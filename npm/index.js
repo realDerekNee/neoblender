@@ -90,6 +90,43 @@ export function createTracer() {
   return call(() => new wasm.Tracer());
 }
 
+function uint(value, name, min = 0) {
+  if (!Number.isInteger(value) || value < min || value > 0xFFFFFFFF) {
+    throw new RangeError(`${name} must be an integer in [${min}, 4294967295]`);
+  }
+  return value;
+}
+
+class Preview {
+  constructor(inner) {
+    this._preview = inner;
+  }
+  _live() {
+    if (!this._preview) throw new Error('Preview has been freed');
+    return this._preview;
+  }
+  get samples() {
+    return this._live().samples;
+  }
+  advance(samples = 1) {
+    const p = this._live();
+    uint(samples, 'samples', 1);
+    return call(() => p.advance(samples));
+  }
+  rgba({ look = 'agx', exposure = 0 } = {}) {
+    const p = this._live();
+    return call(() => p.rgba(String(look), +exposure));
+  }
+  png({ look = 'agx', exposure = 0 } = {}) {
+    const p = this._live();
+    return call(() => p.png(String(look), +exposure));
+  }
+  free() {
+    this._preview?.free();
+    this._preview = null;
+  }
+}
+
 /** One modeling session. `eval()` replaces the scene by default (like `neoblender eval`); `{reset:false}` edits it. */
 export class Scene {
   constructor() {
@@ -160,6 +197,21 @@ export class Scene {
     );
     const st = JSON.parse(wasm.lastPathtraceStats());
     return { png, stats: { total_ms: performance.now() - t0, denoiser: st.denoiser } };
+  }
+
+  /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
+  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false } = {}) {
+    if (!this._s) throw new Error('Scene has been freed');
+    if (typeof this._s.createPreview !== 'function') {
+      throw new NeoBlenderError('This build does not include path tracing.', 'eval');
+    }
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
+    uint(maxBounces, 'maxBounces');
+    uint(seed, 'seed');
+    if (frame !== undefined && !Number.isFinite(frame)) throw new RangeError('frame must be finite');
+    if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean');
+    return new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, denoise)));
   }
 
   snapshot(name) {

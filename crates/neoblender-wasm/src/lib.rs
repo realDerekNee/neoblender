@@ -121,7 +121,7 @@ pub mod core {
             Ok(out.to_string())
         }
 
-        fn frame_or_start(&self, frame: Option<f64>) -> f64 {
+        pub(super) fn frame_or_start(&self, frame: Option<f64>) -> f64 {
             frame.unwrap_or(self.session.scene.timeline.start_frame as f64)
         }
 
@@ -361,6 +361,29 @@ impl Session {
         Ok(png)
     }
 
+    /// Start a progressive preview of the selected frame in the scene camera.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = createPreview)]
+    pub fn create_preview(
+        &self,
+        width: u32,
+        height: u32,
+        frame: Option<f64>,
+        max_bounces: u32,
+        seed: u32,
+        denoise: bool,
+    ) -> Result<Preview, JsError> {
+        let scene = &self.core.session.scene;
+        let frame = self.core.frame_or_start(frame);
+        if !frame.is_finite() {
+            return Err(JsError::new("frame must be finite"));
+        }
+        let ev = neoblender_kernel::evaluate_frame(scene, frame);
+        let inner = neoblender_render::CpuPreview::new(scene, &ev, width, height, max_bounces, seed, denoise)
+            .map_err(|e| JsError::new(&e))?;
+        Ok(Preview { inner })
+    }
+
     pub fn snapshot(&mut self, name: &str) {
         self.core.session.snapshot(name);
     }
@@ -387,6 +410,46 @@ pub fn last_pathtrace_stats() -> String {
 // ---------------------------------------------------------------------------------------------
 // Progressive path tracing for interactive viewers
 // ---------------------------------------------------------------------------------------------
+
+/// A fixed scene snapshot with a running linear film. No scene or camera
+/// data needs to cross the JS boundary between sample passes.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+pub struct Preview {
+    inner: neoblender_render::CpuPreview,
+}
+
+#[cfg(feature = "pathtrace")]
+impl Preview {
+    fn image(&mut self, look: &str, exposure: f32) -> Result<neoblender_render::ImageBuffer, JsError> {
+        let view = neoblender_render::ViewTransform::from_str_loose(look)
+            .ok_or_else(|| JsError::new(&format!("unknown view transform '{look}'")))?;
+        self.inner.image(view, exposure).map_err(|e| JsError::new(&e))
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+impl Preview {
+    #[wasm_bindgen(getter)]
+    pub fn samples(&self) -> u32 {
+        self.inner.samples()
+    }
+
+    /// Add this many samples per pixel, returning the cumulative count.
+    pub fn advance(&mut self, samples: u32) -> Result<u32, JsError> {
+        self.inner.advance(samples).map_err(|e| JsError::new(&e))
+    }
+
+    /// Row-major, top-left RGBA8. Display changes leave the film untouched.
+    pub fn rgba(&mut self, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
+        Ok(self.image(look, exposure)?.rgba)
+    }
+
+    pub fn png(&mut self, look: &str, exposure: f32) -> Result<Vec<u8>, JsError> {
+        Ok(self.image(look, exposure)?.encode_png())
+    }
+}
 
 /// A scene for progressive path tracing in a browser viewer. The viewer hands over what it already has in
 /// memory: world-space triangles (NeoBlender Z-up, meters), materials as `neoblender_ir::Material` JSON

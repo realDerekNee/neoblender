@@ -79,7 +79,7 @@ pub use pathtracer::apply_render_settings;
 pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
-    quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer,
+    quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, CpuPreview,
     PathTraceOptions, PathTraceStats, PixelRect, Progressive, ProgressiveCamera, RenderDevice, BLENDER_SPP, FINAL_SPP,
     PREVIEW_SPP,
 };

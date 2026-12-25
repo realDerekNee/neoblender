@@ -55,13 +55,42 @@ export interface LintResult {
   report: Record<string, unknown>;
 }
 
+export type DisplayLook =
+  'agx' | 'agx-punchy' | 'standard' | 'aces-three' | 'neutral' | 'agx-three' | 'reinhard' | 'cineon';
+
+export interface PreviewOptions {
+  width?: number;
+  height?: number;
+  frame?: number;
+  maxBounces?: number;
+  seed?: number;
+  /** Use A-Trous for displayed images. Defaults to false. */
+  denoise?: boolean;
+}
+
+export interface DisplayOptions {
+  look?: DisplayLook;
+  exposure?: number;
+}
+
+/** Frozen scene and camera. Call advance before reading the first image. */
+export interface Preview {
+  readonly samples: number;
+  /** Add samples per pixel (one by default), returning the new total. */
+  advance(samples?: number): number;
+  /** Top-down RGBA8 display pixels. Color settings never retrace the film. */
+  rgba(options?: DisplayOptions): Uint8Array;
+  png(options?: DisplayOptions): Uint8Array;
+  free(): void;
+}
+
 export interface PathtraceOptions {
   width?: number;
   height?: number;
   samples?: number;
   frame?: number;
   denoise?: boolean;
-  look?: 'agx' | 'standard';
+  look?: DisplayLook;
   exposure?: number;
 }
 
@@ -111,6 +140,8 @@ export class Scene {
   renderFilmstrip(opts?: { width?: number; height?: number }): Uint8Array;
   blueprintSvg(opts?: { frame?: number }): string;
   renderPathtrace(opts?: PathtraceOptions): { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
+  /** A snapshot of one frame, independent of the lifetime of the scene. */
+  createPreview(options?: PreviewOptions): Preview;
   snapshot(name: string): void;
   rollback(name: string): void;
   free(): void;
