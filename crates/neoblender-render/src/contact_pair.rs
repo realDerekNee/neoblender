@@ -8,7 +8,7 @@ pub(crate) struct ContactPairs {
     /// 0: separated; 1: possible nearby interface; 2: coincident candidate.
     pub(crate) flags: Vec<f32>,
     pub(crate) partners: Vec<Vec<u32>>,
-    /// Nearby distinct-object/opposing triangles for flag == 1 triangles (for barycentric culling).
+    /// Metal only. CPU and CUDA consume the near flag without a list of neighbors.
     pub(crate) near_partners: Vec<Vec<u32>>,
 }
 
@@ -50,7 +50,7 @@ impl ContactPairs {
 }
 
 pub(crate) fn build(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
-    build_impl(tris, transmissive, false, SWEEP_BLOCK)
+    build_impl::<false>(tris, transmissive, false, SWEEP_BLOCK)
 }
 
 /// Sweep block: the sorted order is cut into blocks of this many triangles, each with its largest max-x.
@@ -61,7 +61,7 @@ const SWEEP_BLOCK: usize = 64;
 /// to overwrite its flags in those scenes (notably moving glass).
 #[cfg(target_os = "macos")]
 pub(crate) fn build_metal(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
-    build_impl(tris, transmissive, true, SWEEP_BLOCK)
+    build_impl::<true>(tris, transmissive, true, SWEEP_BLOCK)
 }
 
 /// Prove that Metal's no-contact policy applies without sorting every opaque
@@ -277,7 +277,7 @@ impl ContactIndex {
         }
     }
 
-    fn query(&self, bounds: &[Bounds], query: Bounds, margin: f32, hits: &mut Vec<usize>) {
+    fn candidates(&self, bounds: &[Bounds], query: Bounds, margin: f32, hits: &mut Vec<usize>) {
         hits.clear();
         let overlaps = |(a, b): Bounds| (0..3).all(|k| b[k] >= query.0[k] - margin && a[k] <= query.1[k] + margin);
         let mut i = 0;
@@ -292,11 +292,55 @@ impl ContactIndex {
                 hits.extend(self.faces[start..end].iter().copied().filter(|&j| overlaps(bounds[j])));
             }
         }
+    }
+
+    fn query(&self, bounds: &[Bounds], query: Bounds, margin: f32, hits: &mut Vec<usize>) {
+        self.candidates(bounds, query, margin, hits);
         hits.sort_unstable_by_key(|&j| self.ranks[j]);
     }
 }
 
-fn build_impl(
+// Test the same near-interface geometry for both the ordered list and flag-only paths.
+fn nearby(t: &PackedTri, u: &PackedTri, v: [[f32; 3]; 3], (lo, hi): Bounds, (a, b): Bounds, margin: f32) -> bool {
+    let ndot = dot(t.geo_n, u.geo_n);
+    let scale = lo
+        .iter()
+        .chain(hi.iter())
+        .chain(a.iter())
+        .chain(b.iter())
+        .map(|x| x.abs())
+        .fold(0.0f32, f32::max);
+    let w = vertices(u);
+    // Connected same-mesh faces are the ordinary surface, not a
+    // separate dielectric interface. Keep opposing double sheets.
+    if t.obj_idx == u.obj_idx
+        && ndot > -0.9999
+        && w.iter().any(|p| {
+            v.iter()
+                .any(|q| (0..3).all(|k| (p[k] - q[k]).abs() <= 4. * f32::EPSILON * scale))
+        })
+    {
+        return false;
+    }
+    if separated(&v, &w, t.geo_n, margin) || separated(&v, &w, u.geo_n, margin) {
+        return false;
+    }
+    for x in [t.e1, t.e2, std::array::from_fn(|k| t.e2[k] - t.e1[k])] {
+        for y in [u.e1, u.e2, std::array::from_fn(|k| u.e2[k] - u.e1[k])] {
+            let n = [
+                x[1] * y[2] - x[2] * y[1],
+                x[2] * y[0] - x[0] * y[2],
+                x[0] * y[1] - x[1] * y[0],
+            ];
+            if separated(&v, &w, n, margin) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn build_impl<const KEEP_NEAR: bool>(
     tris: &[PackedTri],
     transmissive: impl Fn(u32) -> bool,
     legacy_if_no_pair: bool,
@@ -305,7 +349,11 @@ fn build_impl(
     let mut ret = ContactPairs {
         flags: vec![0.; tris.len()],
         partners: vec![Vec::new(); tris.len()],
-        near_partners: vec![Vec::new(); tris.len()],
+        near_partners: if KEEP_NEAR {
+            vec![Vec::new(); tris.len()]
+        } else {
+            Vec::new()
+        },
     };
     let glass: Vec<_> = tris.iter().map(|t| transmissive(t.mat_idx)).collect();
     if !glass.iter().any(|&x| x) {
@@ -351,9 +399,8 @@ fn build_impl(
     // This bounds the existing robust *ray origin displacement*, not a
     // physical gap or an acceptance tolerance.
     let margin = contact_margin(max_coord);
-    // The full CPU sweep also needs near contacts, even without exact
-    // partners. Index medium glass meshes before that second scan. Metal
-    // can skip it entirely and retains the larger crossover.
+    // CPU and CUDA also need near flags without exact partners. Metal
+    // can skip near detection in that case and retains the larger crossover.
     let sources: Vec<usize> = glass.iter().enumerate().filter_map(|(i, &g)| g.then_some(i)).collect();
     // On smaller scenes a few isolated glass faces are cheaper to sweep
     // than to index every opaque triangle. Keep the old large-scene rule.
@@ -375,26 +422,34 @@ fn build_impl(
     let exact = |hits: &mut Vec<usize>, &i: &usize| {
         let t = &tris[i];
         let mut matches = Vec::new();
+        let mut near = false;
         let (lo, hi) = bounds[i];
+        let v = vertices(t);
         if let Some(index) = &index {
-            index.query(&bounds, (lo, hi), margin, hits);
+            // Only the surviving exact links need a defined traversal order.
+            index.candidates(&bounds, (lo, hi), margin, hits);
         }
         let scan = index.is_none().then(|| sweep(lo[0] - margin, hi[0] + margin));
         for j in hits.iter().copied().chain(scan.into_iter().flatten()) {
             let (a, b) = bounds[j];
-            let u = &tris[j];
-            if glass[j]
-                || t.obj_idx == u.obj_idx
-                || dot(t.geo_n, u.geo_n) >= -0.9999
-                || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin)
-            {
+            if i == j || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin) {
                 continue;
             }
-            if coplanar(t, u, (lo, hi), (a, b)) {
+            let u = &tris[j];
+            if !(glass[j] || t.obj_idx == u.obj_idx || dot(t.geo_n, u.geo_n) >= -0.9999)
+                && coplanar(t, u, (lo, hi), (a, b))
+            {
                 matches.push(j as u32);
+            } else if !KEEP_NEAR && !near && matches.is_empty() {
+                // CPU and CUDA need just the flag. Still collect *all* exact
+                // partners, which take precedence over any near candidate.
+                near = nearby(t, u, v, (lo, hi), (a, b), margin);
             }
         }
-        matches
+        if let Some(index) = &index {
+            matches.sort_unstable_by_key(|&j| index.ranks[j as usize]);
+        }
+        (matches, near)
     };
     let links: Vec<_> = if parallel {
         sources.par_iter().map_init(Vec::new, exact).collect()
@@ -402,8 +457,11 @@ fn build_impl(
         let mut hits = Vec::new();
         sources.iter().map(|i| exact(&mut hits, i)).collect()
     };
-    for (&i, list) in sources.iter().zip(links) {
+    for (&i, (list, near)) in sources.iter().zip(links) {
         if list.is_empty() {
+            if near {
+                ret.flags[i] = 1.;
+            }
             continue;
         }
         ret.flags[i] = 2.;
@@ -412,6 +470,9 @@ fn build_impl(
             ret.partners[j as usize].push(i as u32);
         }
         ret.partners[i] = list;
+    }
+    if !KEEP_NEAR {
+        return ret;
     }
     if legacy_if_no_pair && !ret.flags.contains(&2.) {
         for (f, g) in ret.flags.iter_mut().zip(glass) {
@@ -438,48 +499,7 @@ fn build_impl(
             if i == j || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin) {
                 continue;
             }
-            let u = &tris[j];
-            let ndot = dot(t.geo_n, u.geo_n);
-            let scale = lo
-                .iter()
-                .chain(hi.iter())
-                .chain(a.iter())
-                .chain(b.iter())
-                .map(|x| x.abs())
-                .fold(0.0f32, f32::max);
-            let w = vertices(u);
-            // Connected same-mesh faces are the ordinary surface, not a
-            // separate dielectric interface. Keep opposing double sheets.
-            if t.obj_idx == u.obj_idx
-                && ndot > -0.9999
-                && w.iter().any(|p| {
-                    v.iter()
-                        .any(|q| (0..3).all(|k| (p[k] - q[k]).abs() <= 4. * f32::EPSILON * scale))
-                })
-            {
-                continue;
-            }
-            if separated(&v, &w, t.geo_n, margin) || separated(&v, &w, u.geo_n, margin) {
-                continue;
-            }
-            let mut away = false;
-            for x in [t.e1, t.e2, std::array::from_fn(|k| t.e2[k] - t.e1[k])] {
-                for y in [u.e1, u.e2, std::array::from_fn(|k| u.e2[k] - u.e1[k])] {
-                    let n = [
-                        x[1] * y[2] - x[2] * y[1],
-                        x[2] * y[0] - x[0] * y[2],
-                        x[0] * y[1] - x[1] * y[0],
-                    ];
-                    if separated(&v, &w, n, margin) {
-                        away = true;
-                        break;
-                    }
-                }
-                if away {
-                    break;
-                }
-            }
-            if !away {
+            if nearby(t, &tris[j], v, (lo, hi), (a, b), margin) {
                 adjacent.push(j as u32);
             }
         }
@@ -605,7 +625,7 @@ mod tests {
         scene[3].e1[2] = 0.0005;
         scene[3].geo_n = [-0.0005, 0., 0.9999999];
         assert!(isolated_dielectrics(&scene, glass));
-        assert!(!build_impl(&scene, glass, true, SWEEP_BLOCK).flags.contains(&2.));
+        assert!(!build_impl::<true>(&scene, glass, true, SWEEP_BLOCK).flags.contains(&2.));
         scene[3] = tri(0.2, false, 0, 0);
         scene[3].v0[2] += 1e-5;
         assert!(isolated_dielectrics(&scene, glass));
@@ -638,7 +658,7 @@ mod tests {
                 let mut t = tri(face as f32 * 0.25 + offset, false, 0, 42);
                 t.v0[0] = 22.;
                 scene.push(t);
-                let paired = build_impl(&scene, glass, true, SWEEP_BLOCK).flags.contains(&2.);
+                let paired = build_impl::<true>(&scene, glass, true, SWEEP_BLOCK).flags.contains(&2.);
                 assert_eq!(paired, offset == 0.);
                 assert_eq!(isolated_dielectrics(&scene, glass), !paired);
                 scene.pop();
@@ -706,9 +726,13 @@ mod tests {
             tris.push(t);
         }
         let glass = |m: u32| m == 1;
-        let a = build(&tris, glass);
+        let compact = build(&tris, glass);
+        let a = build_impl::<true>(&tris, glass, false, SWEEP_BLOCK);
         // One block disables both the block shortcut and the index.
-        let b = build_impl(&tris, glass, false, tris.len());
+        let b = build_impl::<true>(&tris, glass, false, tris.len());
+        assert!(compact.near_partners.is_empty());
+        assert_eq!(compact.flags, b.flags);
+        assert_eq!(compact.partners, b.partners);
         assert_eq!(a.flags, b.flags);
         assert_eq!(a.partners, b.partners);
         assert_eq!(a.near_partners, b.near_partners);
@@ -732,8 +756,8 @@ mod tests {
             tris.push(t);
         }
         let glass = |m| m == 1;
-        let a = build_impl(&tris, glass, true, SWEEP_BLOCK);
-        let b = build_impl(&tris, glass, true, SWEEP_BLOCK + 1);
+        let a = build_impl::<true>(&tris, glass, true, SWEEP_BLOCK);
+        let b = build_impl::<true>(&tris, glass, true, SWEEP_BLOCK + 1);
         assert!(a.flags.contains(&2.));
         assert_eq!(a.flags, b.flags);
         assert_eq!(a.partners, b.partners);
@@ -760,8 +784,8 @@ mod tests {
             }
         }
         let glass = |m| m == 1;
-        let a = build_impl(&tris, glass, true, SWEEP_BLOCK);
-        let b = build_impl(&tris, glass, false, SWEEP_BLOCK);
+        let a = build_impl::<true>(&tris, glass, true, SWEEP_BLOCK);
+        let b = build_impl::<true>(&tris, glass, false, SWEEP_BLOCK);
         assert!(a.flags.contains(&2.) && a.flags.contains(&1.));
         assert_eq!(a.flags, b.flags);
         assert_eq!(a.partners, b.partners);

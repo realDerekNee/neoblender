@@ -3675,7 +3675,7 @@ mod guide_tests {
             assert_eq!(pairs.flags, vec![0.; preview.triangles()]);
             let n = if need_pairs { preview.triangles() } else { 0 };
             assert_eq!(pairs.partners.len(), n);
-            assert_eq!(pairs.near_partners.len(), n);
+            assert!(pairs.near_partners.is_empty());
         }
     }
 
