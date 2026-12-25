@@ -487,6 +487,7 @@ name = "neoblender-render"
 version = "0.1.0"
 dependencies = [
  "adler2",
+ "arrayvec",
  "block2",
  "cc",
  "crc32fast",

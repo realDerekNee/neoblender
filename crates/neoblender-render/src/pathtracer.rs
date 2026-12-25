@@ -1836,14 +1836,16 @@ const MAX_LOBES: usize = 5;
 
 struct Closure {
     directional: bool,
+    reciprocal: bool,
     caustics: u32,
-    lobes: [Lobe; MAX_LOBES],
-    n: usize,
+    // Initialize only active lobes. Most surfaces use one or two of the five slots.
+    lobes: arrayvec::ArrayVec<Lobe, MAX_LOBES>,
     sw_sum: f32,
     emission: [f32; 3],
     ng: [f32; 3],
 }
 
+#[cfg(test)]
 const EMPTY_LOBE: Lobe = Lobe {
     kind: LobeKind::Diffuse,
     n: [0.0, 0.0, 1.0],
@@ -1860,9 +1862,8 @@ const EMPTY_LOBE: Lobe = Lobe {
 
 impl Closure {
     fn push(&mut self, l: Lobe) {
-        if self.n < MAX_LOBES && l.sw > 0.0 {
-            self.lobes[self.n] = l;
-            self.n += 1;
+        if l.sw > 0.0 {
+            self.lobes.push(l);
             self.sw_sum += l.sw;
         }
     }
@@ -1908,9 +1909,9 @@ fn build_closure_for_ray(
     let t = tables();
     let mut c = Closure {
         directional,
+        reciprocal,
         caustics,
-        lobes: [EMPTY_LOBE; MAX_LOBES],
-        n: 0,
+        lobes: arrayvec::ArrayVec::new(),
         sw_sum: 0.0,
         emission: [0.0; 3],
         ng,
@@ -1933,6 +1934,10 @@ fn build_closure_for_ray(
         _ => None,
     };
 
+    // The coat and the substrate use the same adjusted shading normal.
+    let sn = ensure_valid_specular_reflection(ng, wi, n);
+    let mu = dot(wi, sn).max(0.0);
+
     // Coat
     let coat_w = if reciprocal {
         m.clearcoat.clamp(0., 1.)
@@ -1940,10 +1945,8 @@ fn build_closure_for_ray(
         m.clearcoat.max(0.)
     };
     if caustics & 1 != 0 && coat_w > WEIGHT_CUTOFF {
-        let cn = ensure_valid_specular_reflection(ng, wi, n);
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
         let ca = cr * cr;
-        let mu = dot(wi, cn).max(0.0);
         let f0 = f0_from_ior(COAT_IOR);
         let albedo = if reciprocal {
             layer_reflection(ca, mu, COAT_IOR)
@@ -1958,7 +1961,7 @@ fn build_closure_for_ray(
         let cw = scale(w, coat_w);
         c.push(Lobe {
             kind: LobeKind::Coat,
-            n: cn,
+            n: sn,
             alpha: blur_alpha(ca),
             intrinsic: ca,
             eta: COAT_IOR,
@@ -1983,8 +1986,6 @@ fn build_closure_for_ray(
         c.emission = mul(emission, w);
     }
 
-    let sn = ensure_valid_specular_reflection(ng, wi, n);
-    let mu = dot(wi, sn).max(0.0);
     let clamped_base = [
         base[0].clamp(0.0, 1.0),
         base[1].clamp(0.0, 1.0),
@@ -2132,7 +2133,7 @@ fn build_closure_for_ray(
         });
     }
     if caustics != 3 {
-        for l in &mut c.lobes[..c.n] {
+        for l in &mut c.lobes {
             let blocked = match l.kind {
                 LobeKind::Metal | LobeKind::Spec | LobeKind::Coat => caustics & 1 == 0,
                 LobeKind::Glass => caustics == 0,
@@ -2321,14 +2322,14 @@ pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if c.directional || !reciprocal_bsdf() {
+    if !c.reciprocal {
         return 1.;
     }
     if kind == LobeKind::Coat {
         return 1.;
     }
     // The packed order starts with coat when present.
-    let lobes = &c.lobes[..c.n];
+    let lobes = c.lobes.as_slice();
     let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
     let mut exit = 1.0_f32;
     if let Some(l) = coat {
@@ -2387,14 +2388,17 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
-    if l.kind == LobeKind::Glass && c.caustics & (if trans { 2 } else { 1 }) == 0 {
+    // Only glass has support below the geometric surface. On the
+    // reflection side the residual cosine lobe vanishes below the shading
+    // normal as well. Reject these directions before fetching any tables.
+    if (trans && l.kind != LobeKind::Glass)
+        || (!trans && dot(l.n, wo) < 0.)
+        || (l.kind == LobeKind::Glass && c.caustics & (if trans { 2 } else { 1 }) == 0)
+    {
         return ([0.; 3], 0.);
     }
     let (mut f, mut pdf) = eval_lobe_for_ray(c.directional, l, wi, wo, trans);
-    if c.directional {
-        return (f, pdf);
-    }
-    if !reciprocal_bsdf() {
+    if !c.reciprocal {
         return (f, pdf);
     }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
@@ -2433,7 +2437,7 @@ fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
-    for l in &c.lobes[..c.n] {
+    for l in &c.lobes {
         let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2456,10 +2460,7 @@ fn eval_closure_masked(c: &Closure, wi: [f32; 3], wo: [f32; 3], hidden: u32) -> 
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
-    for l in c.lobes[..c.n]
-        .iter()
-        .filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0)
-    {
+    for l in c.lobes.iter().filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0) {
         let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2483,9 +2484,9 @@ fn physics_matched_glass_uses_discrete_mass() {
     let wi = [0.6, 0., 0.8];
     let mut c = Closure {
         directional: false,
+        reciprocal: reciprocal_bsdf(),
         caustics: 3,
-        lobes: [EMPTY_LOBE; MAX_LOBES],
-        n: 0,
+        lobes: arrayvec::ArrayVec::new(),
         ng: n,
         sw_sum: 0.,
         emission: [0.; 3],
@@ -2550,9 +2551,9 @@ fn delta_glass_fresnel_mass_tir_and_tint() {
     let n = [0., 0., 1.];
     let mut c = Closure {
         directional: false,
+        reciprocal: reciprocal_bsdf(),
         caustics: 3,
-        lobes: [EMPTY_LOBE; MAX_LOBES],
-        n: 0,
+        lobes: arrayvec::ArrayVec::new(),
         sw_sum: 0.,
         emission: [0.; 3],
         ng: n,
@@ -2674,14 +2675,14 @@ fn sample_closure(
     u: [f32; 4],
     guide: Option<(&LightSet, [f32; 3])>,
 ) -> Option<([f32; 3], [f32; 3], f32, Label)> {
-    if c.n == 0 || c.sw_sum <= 0.0 {
+    if c.lobes.is_empty() || c.sw_sum <= 0.0 {
         return None;
     }
     // pick lobe
     let target = u[0] * c.sw_sum;
     let mut acc = 0.0;
-    let mut li = c.n - 1;
-    for (i, l) in c.lobes[..c.n].iter().enumerate() {
+    let mut li = c.lobes.len() - 1;
+    for (i, l) in c.lobes.iter().enumerate() {
         acc += l.sw;
         if target < acc {
             li = i;
@@ -2746,7 +2747,7 @@ fn sample_closure(
         None => make_frame(l.n),
     };
     let mut u = u;
-    let (loss, _) = if !c.directional && reciprocal_bsdf() {
+    let (loss, _) = if c.reciprocal {
         residual_energy(l, dot(l.n, wi).max(0.))
     } else {
         (0., 0.)
@@ -3540,7 +3541,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                 let mut spec_w = 0.0;
                 let mut glass_lobe = None;
                 let mut spec_lobe = None;
-                for l in &cl.lobes[..cl.n] {
+                for l in &cl.lobes {
                     if is_delta_guide(l) {
                         spec_alb = add(spec_alb, l.albedo);
                         spec_w += l.sw;
@@ -4625,7 +4626,7 @@ fn trace_path<const SPLIT: bool>(
             let mut sum_w = 0.0f32;
             let mut nonspec_w = 0.0f32;
             let mut nsum = [0.0f32; 3];
-            for l in &cl.lobes[..cl.n] {
+            for l in &cl.lobes {
                 if !is_delta_guide(l) {
                     diff_alb = add(diff_alb, l.albedo);
                     nonspec_w += l.sw;
@@ -4653,7 +4654,7 @@ fn trace_path<const SPLIT: bool>(
             break;
         }
 
-        if cl.n == 0 {
+        if cl.lobes.is_empty() {
             break;
         }
 
@@ -4662,7 +4663,7 @@ fn trace_path<const SPLIT: bool>(
         let u_bsdf = s.next4();
 
         let delta = ctx.delta_glass
-            && cl.n == 1
+            && cl.lobes.len() == 1
             && cl.lobes[0].kind == LobeKind::Glass
             && cl.lobes[0].alpha == 0.
             && cl.lobes[0].eta != 1.;
@@ -8702,9 +8703,9 @@ fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
         assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
         let mut c = Closure {
             directional: false,
+            reciprocal: reciprocal_bsdf(),
             caustics: 3,
-            lobes: [EMPTY_LOBE; MAX_LOBES],
-            n: 0,
+            lobes: arrayvec::ArrayVec::new(),
             ng: n,
             sw_sum: 0.,
             emission: [0.; 3],
