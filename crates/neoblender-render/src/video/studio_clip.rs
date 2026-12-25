@@ -1,7 +1,7 @@
 //! Ordered, bounded studio video rendering. Only adjacent identical
 //! exposures may share pixels. A moving camera can still share geometry.
 use super::{encoder, same_radiance_state, AnimRenderStats, EvaluatedFrame, Scene, VideoMode};
-use crate::bvh::{flatten_scene_tris, FrameBatch};
+use crate::bvh::{render_tris, FrameBatch};
 #[cfg(test)]
 use crate::studio::render_studio;
 use crate::studio::{render_prepared, StudioOptions, StudioResources, StudioView};
@@ -126,7 +126,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
             contacts = std::sync::OnceLock::new();
         }
         if fixed && !runs.is_empty() && geometry.is_none() {
-            let (tris, materials, _) = flatten_scene_tris(scene, first);
+            let (tris, materials, _) = render_tris(scene, first);
             geometry = Some((tris, materials));
         }
         if runs.len() >= 3 {
@@ -150,7 +150,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
                     let (tris, materials) = parts.geometry(slot);
                     render_prepared(scene, frame, &opts, &tris, materials, &resources, shadow)
                 } else {
-                    let (tris, materials, _) = flatten_scene_tris(scene, frame);
+                    let (tris, materials, _) = render_tris(scene, frame);
                     render_prepared(scene, frame, &opts, &tris, &materials, &resources, shadow)
                 }
             })

@@ -74,7 +74,7 @@ fn sources(scene: &Scene) -> Option<Vec<(String, Vec<u8>)>> {
     if let Some(path) = &scene.environment.hdri_path {
         paths.insert(path);
     }
-    for map in scene.image_maps() {
+    for map in scene.surface_image_maps() {
         // Host memory and file bytes have distinct lifetimes. Never key a
         // capture with in-memory images by a coincidentally named file.
         if scene.images.get(&map.path).is_some() {
@@ -146,6 +146,25 @@ pub(super) fn relight(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_visible_surfaces_and_the_camera_plate_invalidate_a_capture() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session.scene.images.insert("ink", 1, 1, vec![255; 4]).unwrap();
+        session
+            .eval_script(r#"a=cube(1)|mat("print",base_color_map="ink")"#, false)
+            .unwrap();
+        let scene = &mut session.scene;
+        assert!(sources(scene).is_none());
+        let ink = scene.image_maps().next().unwrap().clone();
+        scene.objects.get_mut("a").unwrap().visible = false;
+        assert_eq!(sources(scene), Some(vec![]));
+        scene.environment.camera_background_map = Some(ink);
+        assert!(sources(scene).is_none());
+        scene.environment.camera_background_map = None;
+        scene.objects.get_mut("a").unwrap().visible = true;
+        assert!(sources(scene).is_none());
+    }
 
     #[test]
     fn asset_checks_compare_content_and_limit_retention() {

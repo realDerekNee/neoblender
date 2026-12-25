@@ -1364,6 +1364,37 @@ impl Scene {
         s
     }
 
+    /// Materials assigned to visible, nonempty meshes. Hidden parents can
+    /// still carry transforms, but have no drawable surface. Check the
+    /// source mesh here: an animated mesh can collapse for a single pose.
+    pub fn surface_material_ids(&self) -> std::collections::HashSet<&str> {
+        let mut ids = std::collections::HashSet::with_capacity(self.materials.len().min(self.objects.len()));
+        for object in self.objects.values() {
+            if object.visible
+                && !ids.contains(object.material_id.as_str())
+                && self
+                    .meshes
+                    .get(&object.mesh_id)
+                    .is_some_and(|m| !m.positions.is_empty() && !m.indices.is_empty())
+            {
+                ids.insert(object.material_id.as_str());
+            }
+        }
+        ids
+    }
+
+    /// Image dependencies of a surface render, including the camera plate.
+    /// The complete editable palette is still available via [`Self::image_maps`].
+    pub fn surface_image_maps(&self) -> impl Iterator<Item = &ImageMap> {
+        let used = self.surface_material_ids();
+        self.materials
+            .iter()
+            .filter(move |(id, _)| used.contains(id.as_str()))
+            .filter_map(|(_, m)| m.maps.as_ref())
+            .flat_map(MaterialMaps::images)
+            .chain(self.environment.camera_background_map.iter())
+    }
+
     /// Material and camera texture references, including maps kept for later edits.
     pub fn image_maps(&self) -> impl Iterator<Item = &ImageMap> {
         self.materials

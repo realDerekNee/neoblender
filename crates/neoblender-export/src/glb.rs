@@ -977,10 +977,16 @@ fn export_glb_bytes_with_camera_specs(
         ..TextureWriter::default()
     };
 
-    // 1. Export materials
+    // 1. Only pack materials referenced by the emitted primitives. An
+    // editing session retains old materials across replacements, helper
+    // imports and deletes. Their images do not belong in the exported file.
+    let used_materials = scene.surface_material_ids();
     let mut materials_json: Vec<Value> = Vec::new();
     let mut mat_id_to_idx: HashMap<String, usize> = HashMap::new();
     for (mat_id, mat) in &scene.materials {
+        if !used_materials.contains(mat_id.as_str()) {
+            continue;
+        }
         let idx = materials_json.len();
         materials_json.push(build_material_json(
             mat,
@@ -1235,7 +1241,7 @@ fn export_glb_bytes_with_camera_specs(
         let node_idx = obj_node_map[obj_id];
 
         // Resolve material index if object is visible and has a mesh
-        let mat_idx = if obj.visible && scene.meshes.contains_key(&obj.mesh_id) {
+        let mat_idx = if obj.visible && used_materials.contains(obj.material_id.as_str()) {
             if let Some(&idx) = mat_id_to_idx.get(&obj.material_id) {
                 Some(idx)
             } else if !obj.material_id.is_empty() {

@@ -41,6 +41,24 @@ try {
   a.eval(source);
   a.snapshot('red');
   const first = a.glb();
+  // The editor keeps its palette across incremental edits. A delivery should
+  // only include the textures on the exported primitives.
+  const finish = a.summary().objects.badge.mat;
+  a.eval('set_material(badge,"gold")', { reset: false });
+  const swapped = glbInfo(a.glb());
+  assert.equal(swapped.doc.materials.length, 1);
+  assert.equal(swapped.mat.name, 'gold');
+  for (const key of ['images', 'textures', 'samplers']) assert.equal(swapped.doc[key], undefined);
+  assert.throws(() => a.clearImages(), /referenced/);
+  a.eval(`set_material(badge,${JSON.stringify(finish)})`, { reset: false });
+  assert.deepEqual(a.glb(), first);
+  a.eval('hide(badge)', { reset: false });
+  const hidden = Buffer.from(a.glb());
+  const doc = JSON.parse(hidden.toString('utf8', 20, 20 + hidden.readUInt32LE(12)));
+  for (const key of ['meshes', 'materials', 'images']) assert.equal(doc[key], undefined);
+  a.rollback('red');
+  assert.deepEqual(a.observe().delta.added, ['badge']);
+  assert.deepEqual(a.glb(), first);
   const { pbr, pixels } = glbInfo(first);
   assert.deepEqual(pixels(pbr.baseColorTexture), [...red]);
   assert.throws(() => b.eval(source), /addImage/);
@@ -203,6 +221,8 @@ try {
   packed.addImage('wide', 4097, 1, new Uint8Array(4097 * 4));
   packed.eval('a = cube(1) | mat("finish", roughness_map="tall", metallic_map="wide")');
   assert.throws(() => packed.glb(), /invalid combined size/);
+  packed.eval('set_material(a, "gold")', { reset: false });
+  assert.equal(glbInfo(packed.glb()).doc.images, undefined);
   packed.eval('a = cube(1) | mat("finish", orm_map="brass")');
   const orm = glbInfo(packed.glb());
   assert.equal(orm.doc.images.length, 1);

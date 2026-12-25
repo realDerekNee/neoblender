@@ -12,7 +12,7 @@
 //! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
 //!   Intel OIDN itself (`oidn`), A-Trous fallback (`HB_DENOISER`); AgX Base display transform
 
-use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
+use crate::bvh::{flatten_scene_tris, render_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
 use crate::cycles_tex::{eval_height, graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
@@ -5060,7 +5060,7 @@ fn prepare_still(
     let aspect = w as f64 / h as f64;
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
-        let (raw, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let (raw, materials, obj_ids) = render_tris(scene, frame);
         let bvh = Bvh::build_still(raw);
         let radius = if let Some(root) = bvh.tree().nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
@@ -5533,7 +5533,8 @@ pub struct ProgressiveGeometry {
 impl ProgressiveGeometry {
     /// Snapshot all geometry and material specifications for this frame.
     pub fn new(scene: &Scene, frame: &EvaluatedFrame) -> Self {
-        let (tree, materials, ids) = Bvh::from_scene(scene, frame);
+        let (raw, materials, ids) = render_tris(scene, frame);
+        let tree = Bvh::build(raw);
         Self {
             tree: tree.into(),
             wide: OnceLock::new(),

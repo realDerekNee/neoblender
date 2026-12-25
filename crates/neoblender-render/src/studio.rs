@@ -1,4 +1,4 @@
-use crate::bvh::{flatten_scene_tris, resolve_camera, resolve_scene_aabb, FrameBatch, PackedTri};
+use crate::bvh::{render_tris, resolve_camera, resolve_scene_aabb, FrameBatch, PackedTri};
 use crate::image::ImageBuffer;
 use neoblender_ir::{Aabb, EvaluatedFrame, LightKind, Mat4, Material, Scene, Vec3};
 use rayon::prelude::*;
@@ -1493,7 +1493,7 @@ pub fn render_studio_sampled(
     opts: &StudioOptions,
     samples: StudioSamples,
 ) -> ImageBuffer {
-    let (tris, materials, _) = flatten_scene_tris(scene, frame);
+    let (tris, materials, _) = render_tris(scene, frame);
     render_prepared(
         scene,
         frame,
@@ -1749,7 +1749,7 @@ pub fn render_filmstrip_sampled(
         && views[1..]
             .iter()
             .all(|&(i, _, _)| frames[i].object_world == first.object_world && frames[i].bone_world == first.bone_world);
-    let shared = fixed_pose.then(|| flatten_scene_tris(scene, first));
+    let shared = fixed_pose.then(|| render_tris(scene, first));
     let partial = if fixed_pose {
         None
     } else {
@@ -1779,7 +1779,7 @@ pub fn render_filmstrip_sampled(
             updated = parts.geometry(slot);
             (updated.0.as_ref(), updated.1)
         } else {
-            owned = flatten_scene_tris(scene, fr);
+            owned = render_tris(scene, fr);
             (owned.0.as_slice(), owned.1.as_slice())
         };
         let opts = StudioOptions {
