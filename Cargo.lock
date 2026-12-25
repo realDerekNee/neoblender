@@ -484,6 +484,8 @@ dependencies = [
 name = "neoblender-ir"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
+ "foldhash",
  "serde",
 ]
 
@@ -531,6 +533,7 @@ dependencies = [
  "neoblender-ir",
  "neoblender-kernel",
  "neoblender-render",
+ "serde",
  "serde_json",
  "wasm-bindgen",
 ]

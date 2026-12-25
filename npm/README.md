@@ -67,6 +67,21 @@ s.free();
 Script errors throw `NeoBlenderError` (`kind: "eval"`) with the CLI's message. In browsers you can pass
 your own URL / `Response` / bytes to `init()`, or call `initFromBytes()`.
 
+Each successful `s.eval(...)` or `s.observe({ frame })` reports changes since
+the previous successful evaluation or observation. Use `observe()` after
+`addImage` or `rollback` to consume the delta without running another script
+or checking expectations. `summary()` alone leaves the delta pending.
+The optional frame selects the reported bounds. Moving the playhead alone
+does not mark objects as edited.
+
+`delta.modified` includes visible objects affected by parent transforms,
+mesh attributes, ray visibility, rig bindings, material parameters and
+replacement pixels under a bound name. `anim_changed` covers timing,
+keyframes, rigs and constraints. Optional `camera_changed`, `lights_changed`,
+`environment_changed` and `settings_changed` appear when true. Use these
+flags even if no individual object changed. The compact summary's `hash`
+remains a rounded geometry and local-transform hint.
+
 ## Use named images without file access
 
 Supply top-down, unpremultiplied RGBA8 pixels before evaluating a script.

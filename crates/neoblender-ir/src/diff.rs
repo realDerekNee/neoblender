@@ -3,7 +3,10 @@ use crate::scene::Scene;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+mod observation;
+pub use observation::SceneObservation;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ObjectSummary {
     pub id: String,
     pub mesh: String,
@@ -29,8 +32,32 @@ pub struct SceneSummary {
     pub objects: BTreeMap<String, ObjectSummary>,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct MeshSummary {
+    bounds: Aabb,
+    closed: bool,
+    hash: u64,
+}
+
+impl MeshSummary {
+    fn new(mesh: &crate::TriMesh) -> Self {
+        let (bounds, closed, hash) = mesh.summary_geometry();
+        Self { bounds, closed, hash }
+    }
+}
+
 impl SceneSummary {
     pub fn from_scene(scene: &Scene) -> Self {
+        Self::collect(scene, |_, mesh| (MeshSummary::new(mesh), ()), |_, _, _, _| {})
+    }
+
+    // The observation hook sees each distinct mesh once and uses the
+    // same world transform and visibility rules as the public summary.
+    fn collect<'s, T: Copy>(
+        scene: &'s Scene,
+        mut mesh_info: impl FnMut(&'s str, &crate::TriMesh) -> (MeshSummary, T),
+        mut observe: impl FnMut(&str, &'s crate::SceneObject, &crate::Mat4, T),
+    ) -> Self {
         let mut objects = BTreeMap::new();
         let mut total_tris = 0usize;
         let mut scene_box = Aabb::EMPTY;
@@ -42,26 +69,22 @@ impl SceneSummary {
                 continue;
             }
             if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
-                let (local_aabb, triangles, watertight, mesh_hash) =
-                    *mesh_cache.entry(&obj.mesh_id).or_insert_with(|| {
-                        (
-                            mesh.aabb(),
-                            mesh.indices.len(),
-                            mesh.is_watertight(),
-                            mesh.content_hash(),
-                        )
-                    });
+                let (stats, extra) = *mesh_cache
+                    .entry(&obj.mesh_id)
+                    .or_insert_with(|| mesh_info(&obj.mesh_id, mesh));
+                let triangles = mesh.indices.len();
                 let world = if obj.parent.is_some() {
                     scene.object_world(id)
                 } else {
                     obj.transform.to_mat4()
                 };
-                let aabb = mesh.transformed_bounds(&world, Some(local_aabb));
+                observe(id, obj, &world, extra);
+                let aabb = mesh.transformed_bounds(&world, Some(stats.bounds));
                 if aabb.is_valid() {
                     scene_box = scene_box.merge(&aabb);
                 }
                 total_tris += triangles;
-                let mut h = mesh_hash;
+                let mut h = stats.hash;
                 for v in obj
                     .transform
                     .translation
@@ -81,7 +104,7 @@ impl SceneSummary {
                         pos: aabb.center().to_array(),
                         size: aabb.size().to_array(),
                         tris: triangles,
-                        wt: watertight,
+                        wt: stats.closed,
                         hash: h,
                     },
                 );
@@ -169,24 +192,48 @@ pub struct SceneDiff {
     pub modified: Vec<String>,
     pub unchanged_count: usize,
     pub anim_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub camera_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lights_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub environment_changed: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub settings_changed: bool,
 }
 
 impl SceneDiff {
+    /// Compare the fields carried in two (possibly deserialized) summaries.
+    /// For material parameters, vertex attributes, keyframe values and other
+    /// scene data outside that format, use [`SceneObservation`].
     pub fn compute(prev: &SceneSummary, curr: &SceneSummary) -> Self {
+        let mut diff = Self::compare(prev.objects.iter(), curr.objects.iter());
+        diff.anim_changed = prev.anim_tracks != curr.anim_tracks
+            || prev.frames != curr.frames
+            || prev.fps != curr.fps
+            || prev.rig_count != curr.rig_count;
+        diff
+    }
+
+    // Both sources are ordered by object id. Visit each entry once,
+    // even if an edit adds, removes and changes interleaved instances.
+    fn compare<'a, T: PartialEq>(
+        prev: impl Iterator<Item = (&'a String, T)>,
+        curr: impl Iterator<Item = (&'a String, T)>,
+    ) -> Self {
         let mut diff = Self::default();
-        for (id, o) in &curr.objects {
-            match prev.objects.get(id) {
+        let mut old = prev.peekable();
+        for (id, current) in curr {
+            while old.peek().is_some_and(|(key, _)| *key < id) {
+                diff.removed.push(old.next().unwrap().0.clone());
+            }
+            match old.next_if(|(key, _)| *key == id) {
                 None => diff.added.push(id.clone()),
-                Some(old) if old.hash != o.hash || old.mat != o.mat => diff.modified.push(id.clone()),
+                Some((_, value)) if value != current => diff.modified.push(id.clone()),
                 _ => diff.unchanged_count += 1,
             }
         }
-        for id in prev.objects.keys() {
-            if !curr.objects.contains_key(id) {
-                diff.removed.push(id.clone());
-            }
-        }
-        diff.anim_changed = prev.anim_tracks != curr.anim_tracks || prev.frames != curr.frames;
+        diff.removed.extend(old.map(|(id, _)| id.clone()));
         diff
     }
 
@@ -202,6 +249,17 @@ impl SceneDiff {
             curr.frames[0],
             curr.frames[1]
         );
+        for (changed, kind) in [
+            (self.anim_changed, "animation"),
+            (self.camera_changed, "camera"),
+            (self.lights_changed, "lights"),
+            (self.environment_changed, "environment"),
+            (self.settings_changed, "settings"),
+        ] {
+            if changed {
+                out.push_str(&format!("  ~ {kind} changed\n"));
+            }
+        }
         for id in &self.added {
             if let Some(o) = curr.objects.get(id) {
                 out.push_str(&format!(

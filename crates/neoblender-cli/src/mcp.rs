@@ -461,7 +461,10 @@ fn dispatch_tool(
 
         "nb_observe" | "hb_observe" => {
             let frame = crate::requests::frame(args)?;
-            let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("delta");
+            let mode = match args.get("mode") {
+                Some(v) => v.as_str().ok_or("observe mode must be a string")?,
+                None => "delta",
+            };
             if mode == "compare" {
                 let reference = args
                     .get("reference")
@@ -617,13 +620,14 @@ fn dispatch_tool(
                     };
                     m.to_compact_text(scene.units)
                 }
-                _ => {
+                "delta" => {
                     let (mut curr, diff) = session.observe_delta();
                     if let Some(f) = frame {
                         curr.set_frame_bounds(&evaluate_frame(&session.scene, f));
                     }
                     diff.to_compact_text(&curr)
                 }
+                other => return Err(format!("unknown observe mode '{other}'")),
             };
             Ok(vec![json!({ "type": "text", "text": text })])
         }
@@ -1325,6 +1329,33 @@ mod tests {
         assert!(t.contains("EXPECT: all 2 passed"), "{t}");
         let schema = tool_schemas().to_string();
         assert!(schema.contains("\"compare\",\"expect\"]"), "{schema}");
+    }
+
+    #[test]
+    fn delta_reports_global_edits_and_pending_restores_once() {
+        let mut s = SceneSession::new();
+        let model = "p=cube(1)\ntimeline(fps=30,frames=20)";
+        call(&mut s, "nb_eval", json!({"code":model,"reset":true})).unwrap();
+        call(&mut s, "nb_tx", json!({"action":"snapshot"})).unwrap();
+        let change = "timeline(fps=24,frames=20)\nenv(\"dark_studio\",strength=.2)";
+        let edit = call(&mut s, "nb_eval", json!({"code":change,"lint":false})).unwrap();
+        let check = |response: &[Value]| {
+            let text = response[0]["text"].as_str().unwrap();
+            assert!(
+                text.contains("animation changed") && text.contains("environment changed"),
+                "{text}"
+            );
+        };
+        check(&edit);
+        call(&mut s, "nb_tx", json!({"action":"rollback"})).unwrap();
+        assert!(call(&mut s, "nb_eval", json!({"code":"bad_operator()"})).is_err());
+        for invalid in [json!(1), json!(null), json!("delat")] {
+            assert!(call(&mut s, "nb_observe", json!({"mode":invalid})).is_err());
+        }
+        call(&mut s, "nb_observe", json!({"mode":"full"})).unwrap();
+        check(&call(&mut s, "nb_observe", json!({"mode":"delta","frame":5})).unwrap());
+        let repeated = call(&mut s, "nb_observe", json!({"mode":"delta","frame":9})).unwrap();
+        assert!(!repeated[0]["text"].as_str().unwrap().contains(" changed"));
     }
 
     #[test]

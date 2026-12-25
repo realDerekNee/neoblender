@@ -82,6 +82,14 @@ try {
     mix = a.captureLightMix(opts);
   }
   a.addImage('art', 1, 1, blue);
+  assert.throws(() => a.observe({ frame: Infinity }), /finite/);
+  const replaced = a.observe();
+  assert.deepEqual(replaced.delta.modified, ['badge']);
+  assert.deepEqual(replaced.summary, a.summary());
+  assert.match(replaced.delta_text, /~ badge /);
+  assert.deepEqual(a.observe().delta.modified, []);
+  a.addImage('art', 1, 1, blue);
+  assert.deepEqual(a.eval('', { reset: false }).delta.modified, []);
   assert.deepEqual(a.glb(), second);
   assert.deepEqual(a.renderStudio(studioOpts), studioBlue);
   if (tracing) assert.deepEqual(a.renderPathtrace(opts).png, b.renderPathtrace(opts).png);
@@ -89,6 +97,8 @@ try {
   a.clearImages();
   assert.throws(() => a.eval(source), /addImage/);
   a.rollback('red');
+  assert.deepEqual(a.observe().delta.added, ['badge']);
+  assert.deepEqual(a.observe().delta.modified, []);
   assert.deepEqual(a.renderStudio(studioOpts), studioRed);
   assert.deepEqual(a.renderFilmstrip({ width: 600, height: 450 }), sheetRed);
   assert.deepEqual(a.glb(), first);
@@ -108,6 +118,25 @@ try {
   b.free();
   preview?.free();
   mix?.free();
+}
+
+const changes = new Scene();
+try {
+  const src = 'a=box(1,2,1)\ntimeline(fps=25, frames=24)\nturntable(a,0..24,deg=90)';
+  changes.eval(src);
+  const motion = changes.eval(src.replace('deg=90', 'deg=180'));
+  assert.equal(motion.delta.anim_changed, true);
+  assert.match(motion.delta_text, /animation changed/);
+  const frame = changes.observe({ frame: 12 });
+  assert.equal(frame.delta.anim_changed, false);
+  assert.equal(frame.delta.unchanged_count, 1);
+  assert.deepEqual(frame.summary, changes.summary());
+  assert.deepEqual(changes.observe({ frame: 0 }).delta.modified, []);
+  const light = changes.eval('env("dark_studio",strength=0.3)', { reset: false });
+  assert.equal(light.delta.environment_changed, true);
+  assert.equal(changes.observe().delta.environment_changed, undefined);
+} finally {
+  changes.free();
 }
 
 const cutout = new Scene();

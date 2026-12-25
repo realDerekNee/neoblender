@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 
 pub mod core {
     use neoblender_dsl::SceneSession;
-    use neoblender_ir::{EvaluatedFrame, Scene, SceneSummary};
+    use neoblender_ir::{EvaluatedFrame, ExpectReport, Scene, SceneDiff, SceneSummary};
     use neoblender_kernel::evaluate_frame;
     use neoblender_render::{render_blueprint_svg, render_filmstrip, render_studio, StudioOptions, StudioView};
     use serde_json::json;
@@ -73,6 +73,20 @@ pub mod core {
         }
     }
 
+    // Serialize directly into the response buffer. A serde_json::Value tree
+    // duplicates every id, property and numeric field of large assemblies.
+    #[derive(serde::Serialize)]
+    struct Observation<'a> {
+        summary: &'a SceneSummary,
+        delta: SceneDiff,
+        text: String,
+        delta_text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expect: Option<ExpectReport>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        expect_text: Option<String>,
+    }
+
     pub struct Core {
         pub session: SceneSession,
         pub summary: SceneSummary,
@@ -128,18 +142,37 @@ pub mod core {
             if let Some(ev) = pose {
                 summary.set_frame_bounds(&ev);
             }
-            let mut out = json!({
-                "summary": summary,
-                "delta": diff,
-                "text": summary.to_compact_text(),
-                "delta_text": diff.to_compact_text(&summary),
-            });
-            if let Some(rep) = expectation {
-                out["expect_text"] = json!(rep.to_compact_text());
-                out["expect"] = json!(rep);
+            self.response(summary, diff, expectation)
+        }
+
+        /// Report host changes or a rollback without running DSL or settling expectations.
+        pub fn observe(&mut self, frame: Option<f64>) -> Result<String, String> {
+            if frame.is_some_and(|f| !f.is_finite()) {
+                return Err("frame must be finite".into());
             }
+            let (mut summary, diff) = self.session.observe_delta();
+            if let Some(f) = frame {
+                summary.set_frame_bounds(&evaluate_frame(&self.session.scene, f));
+            }
+            self.response(summary, diff, None)
+        }
+
+        fn response(
+            &mut self,
+            summary: SceneSummary,
+            diff: SceneDiff,
+            expect: Option<ExpectReport>,
+        ) -> Result<String, String> {
             self.summary = summary;
-            Ok(out.to_string())
+            let out = Observation {
+                summary: &self.summary,
+                text: self.summary.to_compact_text(),
+                delta_text: diff.to_compact_text(&self.summary),
+                delta: diff,
+                expect_text: expect.as_ref().map(|rep| rep.to_compact_text()),
+                expect,
+            };
+            serde_json::to_string(&out).map_err(|e| e.to_string())
         }
 
         pub(super) fn frame_or_start(&self, frame: Option<f64>) -> f64 {
@@ -346,6 +379,11 @@ impl Session {
         self.core
             .eval_checked_at(src, reset, guard, Some(frame))
             .map_err(|e| JsError::new(&e))
+    }
+
+    /// Return the next edit delta without evaluating a script.
+    pub fn observe(&mut self, frame: Option<f64>) -> Result<String, JsError> {
+        self.core.observe(frame).map_err(|e| JsError::new(&e))
     }
 
     #[wasm_bindgen(js_name = summaryJson)]

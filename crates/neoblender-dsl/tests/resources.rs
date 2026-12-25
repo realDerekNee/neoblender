@@ -25,8 +25,10 @@ fn named_primitives_share_buffers_and_detach_on_geometry_edits() {
     let child = s.scene.objects["b"].mesh_id.clone();
     let old = serde_json::to_value(&s.scene.meshes[&child]).unwrap();
     s.snapshot("shared");
-    let (_, diff) = s.eval_script("a = cube(3)\na = cube(2)", false).unwrap();
-    assert_eq!(diff.modified, ["a"]);
+    let (edited, diff) = s.eval_script("a = cube(3)\na = cube(2)", false).unwrap();
+    // The child still uses the shared mesh, but follows its moved parent.
+    assert_ne!(summary.objects["b"].pos, edited.objects["b"].pos);
+    assert_eq!(diff.modified, ["a", "b"]);
     assert_ne!(s.scene.objects["a"].mesh_id, child);
     assert_eq!(serde_json::to_value(&s.scene.meshes[&child]).unwrap(), old);
     s.rollback("shared").unwrap();

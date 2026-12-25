@@ -4,6 +4,7 @@ use neoblender_ir::*;
 use neoblender_kernel::*;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::Arc;
 
 mod images;
 mod placement;
@@ -259,7 +260,9 @@ pub struct SceneSession {
     vars: HashMap<String, Value>,
     /// Named copies of the whole session (scene, variables, counters, helper uses); their own `snapshots` are empty.
     snapshots: BTreeMap<String, Box<SceneSession>>,
-    last_summary: SceneSummary,
+    // Shared by rollback copies. Keep the last accepted observation across
+    // restores so the next successful edit also reports the rollback.
+    last_observation: Arc<SceneObservation>,
     resources: resources::Resources,
     mat_counter: u32,
     inst_counter: u32,
@@ -361,12 +364,11 @@ impl Default for SceneSession {
 impl SceneSession {
     pub fn new() -> Self {
         let scene = Scene::new();
-        let last_summary = SceneSummary::from_scene(&scene);
         Self {
             scene,
             vars: HashMap::new(),
             snapshots: BTreeMap::new(),
-            last_summary,
+            last_observation: Arc::default(),
             resources: resources::Resources::default(),
             mat_counter: 0,
             inst_counter: 0,
@@ -505,7 +507,7 @@ impl SceneSession {
     pub fn reset(&mut self) {
         self.scene = Scene::new();
         self.vars.clear();
-        self.last_summary = SceneSummary::from_scene(&self.scene);
+        self.last_observation = Arc::default();
         self.resources = resources::Resources::default();
         self.mat_counter = 0;
         self.inst_counter = 0;
@@ -587,12 +589,15 @@ impl SceneSession {
     /// next delta shows what the restore changed).
     fn restore_state(&mut self, mut state: SceneSession) {
         state.snapshots = std::mem::take(&mut self.snapshots);
-        state.last_summary = std::mem::take(&mut self.last_summary);
+        state.last_observation = std::mem::take(&mut self.last_observation);
         *self = state;
     }
 
     pub fn snapshot(&mut self, name: &str) {
-        let copy = self.state_copy();
+        let mut copy = self.state_copy();
+        // restore_state always keeps the live observation. Don't retain
+        // geometry caches or old materials in named snapshots.
+        copy.last_observation = Arc::default();
         self.snapshots.insert(name.to_string(), Box::new(copy));
     }
 
@@ -633,12 +638,11 @@ impl SceneSession {
                 .restyles
                 .iter()
                 .any(|(_, kw)| kw.keys().any(|k| images::changes_uvs(k)));
-        let prev = SceneSummary::from_scene(&self.scene);
         let before = if reset_scene {
             // Nothing to copy: move the old state out and start from an empty one.
             let mut fresh = SceneSession::new();
             fresh.snapshots = std::mem::take(&mut self.snapshots);
-            fresh.last_summary = self.last_summary.clone();
+            fresh.last_observation = self.last_observation.clone();
             fresh.shot_capture = self.shot_capture;
             fresh.scene.images = self.scene.images.clone();
             std::mem::replace(self, fresh)
@@ -677,20 +681,11 @@ impl SceneSession {
             rollback(self, before);
             return Err(e);
         }
+        // Validation committed the edit. Free any rollback geometry before
+        // allocating new observation data.
+        drop(before);
         self.resources.finish();
-        let curr = if appearance {
-            // No geometry, transforms or animation channels were changed.
-            let mut summary = prev.clone();
-            for (id, obj) in &mut summary.objects {
-                obj.mat.clone_from(&self.scene.objects[id].material_id);
-            }
-            summary
-        } else {
-            SceneSummary::from_scene(&self.scene)
-        };
-        let diff = SceneDiff::compute(&prev, &curr);
-        self.last_summary = curr.clone();
-        Ok((curr, diff))
+        Ok(self.observe_delta())
     }
 
     fn swap_geometry(&mut self, other: &mut Self) {
@@ -750,9 +745,9 @@ impl SceneSession {
 
     /// Delta-first observation since the previous turn.
     pub fn observe_delta(&mut self) -> (SceneSummary, SceneDiff) {
-        let curr = SceneSummary::from_scene(&self.scene);
-        let diff = SceneDiff::compute(&self.last_summary, &curr);
-        self.last_summary = curr.clone();
+        let (curr, observation) = self.last_observation.next(&self.scene);
+        let diff = observation.diff(&self.last_observation);
+        self.last_observation = Arc::new(observation);
         (curr, diff)
     }
 

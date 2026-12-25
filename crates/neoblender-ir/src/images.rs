@@ -12,7 +12,13 @@ pub struct TexturePixels {
     pub rgba: Vec<u8>,
 }
 
-type Bindings = BTreeMap<String, Arc<TexturePixels>>;
+#[derive(Clone)]
+struct Binding {
+    pixels: Arc<TexturePixels>,
+    fingerprint: u64,
+}
+
+type Bindings = BTreeMap<String, Binding>;
 
 /// In-memory images for rendering and GLB export. Cloning a scene or taking
 /// a snapshot does not duplicate its texture buffers. The library stays
@@ -40,7 +46,11 @@ impl SceneImages {
     pub const MAX_TEXELS: u64 = 4096 * 4096;
 
     pub fn get(&self, name: &str) -> Option<&Arc<TexturePixels>> {
-        self.bindings.as_ref()?.get(name)
+        self.bindings.as_ref()?.get(name).map(|b| &b.pixels)
+    }
+
+    pub(crate) fn fingerprint(&self, name: &str) -> Option<u64> {
+        self.bindings.as_ref()?.get(name).map(|b| b.fingerprint)
     }
 
     /// Register or replace one image. A rejected update leaves the old pixels intact.
@@ -69,7 +79,20 @@ impl SceneImages {
         }
         let rgba = rgba.into_boxed_slice().into_vec();
         let bindings = Arc::make_mut(self.bindings.get_or_insert_with(Arc::default));
-        bindings.insert(name.to_owned(), Arc::new(TexturePixels { width, height, rgba }));
+        // Compute this once on publication. Observations must see replacements
+        // under the same name without scanning or retaining previous RGBA slabs.
+        use std::hash::{BuildHasher, Hasher};
+        let mut h = foldhash::quality::FixedState::default().build_hasher();
+        h.write_u32(width);
+        h.write_u32(height);
+        h.write(&rgba);
+        bindings.insert(
+            name.to_owned(),
+            Binding {
+                pixels: Arc::new(TexturePixels { width, height, rgba }),
+                fingerprint: h.finish(),
+            },
+        );
         self.bytes = bytes;
         Ok(())
     }

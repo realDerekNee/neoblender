@@ -41,6 +41,36 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+/// The stable rounded geometry hash carried in serialized summaries.
+/// Consume the same quantized coordinates as the seam topology pass.
+pub(crate) struct ContentHash(u64);
+
+impl ContentHash {
+    pub fn new(mesh: &TriMesh) -> Self {
+        let mut hash = Self(0xcbf29ce484222325);
+        hash.mix(mesh.positions.len() as u64);
+        hash.mix(mesh.indices.len() as u64);
+        hash
+    }
+
+    fn mix(&mut self, v: u64) {
+        self.0 = (self.0 ^ v).wrapping_mul(0x100000001b3);
+    }
+
+    pub fn point(&mut self, key: [i64; 3]) {
+        for x in key {
+            self.mix(x as u64);
+        }
+    }
+
+    pub fn finish(mut self, faces: &[[u32; 3]]) -> u64 {
+        for t in faces {
+            self.mix(((t[0] as u64) << 42) ^ ((t[1] as u64) << 21) ^ (t[2] as u64));
+        }
+        self.0
+    }
+}
+
 impl TriMesh {
     pub fn new(positions: Vec<[f64; 3]>, indices: Vec<[u32; 3]>) -> Self {
         let mut m = Self {
@@ -322,22 +352,11 @@ impl TriMesh {
     }
 
     pub fn content_hash(&self) -> u64 {
-        let mut h: u64 = 0xcbf29ce484222325;
-        let mix = |h: &mut u64, v: u64| {
-            *h ^= v;
-            *h = h.wrapping_mul(0x100000001b3);
-        };
-        mix(&mut h, self.positions.len() as u64);
-        mix(&mut h, self.indices.len() as u64);
+        let mut h = ContentHash::new(self);
         for p in &self.positions {
-            for &x in p {
-                mix(&mut h, (x * 1e6).round() as i64 as u64);
-            }
+            h.point(p.map(|x| (x * 1e6).round() as i64));
         }
-        for t in &self.indices {
-            mix(&mut h, ((t[0] as u64) << 42) ^ ((t[1] as u64) << 21) ^ (t[2] as u64));
-        }
-        h
+        h.finish(&self.indices)
     }
 
     /// Per-corner shading normals with Blender's split-normal rule, the same one the
