@@ -13,15 +13,15 @@ struct Key {
 const SLOTS: usize = 64;
 thread_local! {
     // A private, bounded cache for each tracing worker. Check all float
-    // bits on every hit, including the effective roughness after blurring.
+    // bits on every hit, using intrinsic roughness independently of glossy filtering.
     static MEANS: [Cell<Option<(Key, f32)>>; SLOTS] = const { [const { Cell::new(None) }; SLOTS] };
 }
 
 #[inline]
 pub(super) fn transmission(coat: Option<&Lobe>, spec: Option<&Lobe>) -> f32 {
     let key = Key {
-        coat: coat.map(|l| [l.alpha, l.eta, l.weight[0]].map(f32::to_bits)),
-        spec: spec.map(|l| [l.alpha, l.eta].map(f32::to_bits)),
+        coat: coat.map(|l| [l.intrinsic, l.eta, l.weight[0]].map(f32::to_bits)),
+        spec: spec.map(|l| [l.intrinsic, l.eta].map(f32::to_bits)),
     };
     let [a, b, c] = key.coat.unwrap_or_default();
     let [d, e] = key.spec.unwrap_or_default();
@@ -47,10 +47,10 @@ fn integrate(coat: Option<&Lobe>, spec: Option<&Lobe>) -> f32 {
     let mut spec_sum = 0.;
     for i in 0..16 {
         let mu = ((i as f32 + 0.5) / 16.).sqrt();
-        let r = coat.map_or(0., |l| layer_reflection(l.alpha, mu, l.eta));
+        let r = coat.map_or(0., |l| layer_reflection(l.intrinsic, mu, l.eta));
         coat_sum += r;
         if let Some(l) = spec {
-            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
+            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.intrinsic, mu, l.eta);
         }
     }
     1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16.
@@ -61,13 +61,13 @@ fn cached_layers_match_quadrature_after_eviction() {
     use super::EMPTY_LOBE;
     for index in (0..257).chain((0..257).rev()) {
         let upper = Lobe {
-            alpha: (index % 13) as f32 / 15.,
+            intrinsic: (index % 13) as f32 / 15.,
             eta: 1.5,
             weight: [(index % 5) as f32 / 4.; 3],
             ..EMPTY_LOBE
         };
         let lower = Lobe {
-            alpha: (index % 17) as f32 / 16.,
+            intrinsic: (index % 17) as f32 / 16.,
             eta: 1. + (index % 7) as f32 / 8.,
             ..EMPTY_LOBE
         };

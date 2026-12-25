@@ -1809,8 +1809,11 @@ enum LobeKind {
 struct Lobe {
     kind: LobeKind,
     n: [f32; 3],
+    /// Sampling distribution and PDF, broadened by Filter Glossy.
     alpha: f32,
-    guide_alpha: f32,
+    /// Original GGX width for guides, energy compensation and the
+    /// reciprocal exit integral. Matches Lobe.intrinsic in Metal.
+    intrinsic: f32,
     /// ior used for Fresnel (relative for glass: inverted on back faces)
     eta: f32,
     f0: [f32; 3],
@@ -1826,7 +1829,7 @@ struct Lobe {
 const GUIDE_ROUGHNESS: f32 = 0.075;
 
 fn is_delta_guide(l: &Lobe) -> bool {
-    l.kind != LobeKind::Diffuse && l.guide_alpha <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS
+    l.kind != LobeKind::Diffuse && l.intrinsic <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS
 }
 
 const MAX_LOBES: usize = 5;
@@ -1845,7 +1848,7 @@ const EMPTY_LOBE: Lobe = Lobe {
     kind: LobeKind::Diffuse,
     n: [0.0, 0.0, 1.0],
     alpha: 0.0,
-    guide_alpha: 0.0,
+    intrinsic: 0.0,
     eta: 1.0,
     f0: [0.0; 3],
     tint_t: [1.0; 3],
@@ -1957,7 +1960,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Coat,
             n: cn,
             alpha: blur_alpha(ca),
-            guide_alpha: ca,
+            intrinsic: ca,
             eta: COAT_IOR,
             f0: [f0; 3],
             tint_t: [1.0; 3],
@@ -2012,7 +2015,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Metal,
             n: sn,
             alpha: blur_alpha(alpha0),
-            guide_alpha: alpha0,
+            intrinsic: alpha0,
             eta: 1.0,
             f0: clamped_base,
             tint_t: [1.0; 3],
@@ -2051,7 +2054,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Glass,
             n: sn,
             alpha: blur_alpha(alpha0),
-            guide_alpha: alpha0,
+            intrinsic: alpha0,
             eta,
             f0: [f0_from_ior(ior); 3],
             tint_t,
@@ -2096,7 +2099,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Spec,
             n: sn,
             alpha: blur_alpha(alpha0),
-            guide_alpha: alpha0,
+            intrinsic: alpha0,
             eta: ior,
             f0: [f0; 3],
             tint_t: [1.0; 3],
@@ -2119,7 +2122,7 @@ fn build_closure_for_ray(
             kind: LobeKind::Diffuse,
             n,
             alpha: 1.0,
-            guide_alpha: 1.0,
+            intrinsic: 1.0,
             eta: 1.0,
             f0: [0.0; 3],
             tint_t: [1.0; 3],
@@ -2329,7 +2332,7 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
     let mut exit = 1.0_f32;
     if let Some(l) = coat {
-        exit -= l.weight[0] * layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
+        exit -= l.weight[0] * layer_reflection(l.intrinsic, dot(wo, l.n).abs(), l.eta);
         if kind == LobeKind::Spec {
             let entry = 1. - l.sw;
             return if entry > 0. { exit.min(entry) / entry } else { 0. };
@@ -2343,9 +2346,9 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     let mut returned_mean = 0.;
     if let Some(l) = spec {
         let mu = dot(wo, l.n).abs();
-        let mut escaped = layer_reflection(l.alpha, mu, l.eta);
+        let mut escaped = layer_reflection(l.intrinsic, mu, l.eta);
         if let Some(upper) = coat {
-            let (blocked, mean) = coat::loss(l.alpha, mu, l.eta, upper.alpha);
+            let (blocked, mean) = coat::loss(l.intrinsic, mu, l.eta, upper.intrinsic);
             if exit > 0. {
                 escaped = (escaped - upper.weight[0] * blocked / exit).max(0.);
             }
@@ -2361,16 +2364,16 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
 }
 
 fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
-    if l.kind == LobeKind::Diffuse || l.alpha <= 1e-4 {
+    if l.kind == LobeKind::Diffuse || l.intrinsic <= 1e-4 {
         return (0., 0.);
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
         if l.eta == 1. {
             return (0., 0.);
         }
-        return crate::microfacet::glass_reflection_loss(l.alpha, mu, l.eta);
+        return crate::microfacet::glass_reflection_loss(l.intrinsic, mu, l.eta);
     } else {
-        tables().e(l.alpha, mu)
+        tables().e(l.intrinsic, mu)
     };
     ((1. - e).max(0.), (1. - ea).max(0.))
 }
@@ -2380,7 +2383,7 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
 // Pure reflection gets the complementary energy as a symmetric additive lobe.
 fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
     let mu = if l.eta >= 1. { dot(l.n, wi) } else { -dot(l.n, wo) };
-    glass_energy_multiplier(l.alpha, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
+    glass_energy_multiplier(l.intrinsic, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
@@ -2401,10 +2404,10 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     pdf *= 1. - p;
     let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
     if l.kind == LobeKind::Metal && l.aniso.is_none() {
-        if !trans && mu > 0. && l.alpha > 1e-4 {
+        if !trans && mu > 0. && l.intrinsic > 1e-4 {
             pdf += p * mu * FRAC_1_PI;
-            let x = conductor::gain(l.alpha, dot(l.n, wi), l.f0);
-            let y = conductor::gain(l.alpha, mu, l.f0);
+            let x = conductor::gain(l.intrinsic, dot(l.n, wi), l.f0);
+            let y = conductor::gain(l.intrinsic, mu, l.f0);
             f = mul(f, mul(x, y));
         }
     } else if trans && l.kind == LobeKind::Glass && l.eta != 1. {
@@ -4559,7 +4562,7 @@ fn trace_path<const SPLIT: bool>(
             );
         }
 
-        // Denoising features: follow near-delta specular chains. `guide_alpha` is
+        // Denoising features: follow near-delta specular chains. `intrinsic` is
         // GGX alpha (perceptual roughness squared), not perceptual roughness.
         // Comparing it to 0.075 directly incorrectly classified roughness up
         // to sqrt(0.075) as a perfect mirror, including softly reflecting metals.
