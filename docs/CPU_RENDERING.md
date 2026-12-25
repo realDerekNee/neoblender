@@ -65,6 +65,10 @@ within the requested rectangle. Liquid pilot passes and the optional
   decoded buffers combined. Larger entries bypass retention. Set
   `NB_TEXTURE_CACHE=0` to turn off reuse between scenes. Explicitly
   registered in-memory images still take precedence over files.
+  Occlusion, roughness and metallic slots sharing one image and sampler
+  use one filtered result per hit. The red, green and blue channels retain
+  their original meanings. Different UVs, transforms, color spaces or
+  wrap and filtering modes keep independent samples.
 - Procedural bump mapping evaluates the center and both tangent offsets
   together. At each octave, points in the same noise cell share corner
   hashes. Their gradients and interpolation weights remain independent.
