@@ -5293,8 +5293,11 @@ fn try_trace(
             Ok(g) => {
                 if let Some(rgba) = g.rgba {
                     // Denoised and display-transformed on the GPU: nothing left for the CPU.
-                    let mut img = ImageBuffer::new(win.w, win.h, [0, 0, 0, 255]);
-                    img.rgba = rgba;
+                    let img = ImageBuffer {
+                        width: win.w,
+                        height: win.h,
+                        rgba,
+                    };
                     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - g.denoise_ms;
                     return Ok((
                         img,
@@ -7258,17 +7261,7 @@ fn to_image(opts: &PathTraceOptions, w: u32, h: u32, final_hdr: &[[f32; 3]]) -> 
     {
         return display_agx_floor(w, h, final_hdr);
     }
-    let wu = w as usize;
-    let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
-    let view = opts.view;
-    let exposure = opts.exposure;
-    img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
-        for x in 0..wu {
-            let p = display_rgba8(final_hdr[y * wu + x], view, exposure);
-            row[x * 4..x * 4 + 4].copy_from_slice(&p);
-        }
-    });
-    img
+    crate::tonemap::display_image(w, h, final_hdr, opts.view, opts.exposure)
 }
 
 pub(crate) fn relight_hdr(
@@ -7646,14 +7639,7 @@ impl AnimPostprocess {
             &frame_out.hdr_color
         };
         let tone_start = Instant::now();
-        let wu = self.width as usize;
-        let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
-        img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
-            for x in 0..wu {
-                let p = display_rgba8(final_hdr[y * wu + x], self.display.0, self.display.1);
-                row[x * 4..x * 4 + 4].copy_from_slice(&p);
-            }
-        });
+        let img = crate::tonemap::display_image(self.width, self.height, final_hdr, self.display.0, self.display.1);
         self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
         img
     }
@@ -7667,9 +7653,11 @@ impl AnimPostprocess {
     ) -> ImageBuffer {
         if let Some(rgba) = frame_out.rgba {
             // Temporal filter and display transform already ran on the GPU.
-            let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
-            img.rgba = rgba;
-            return img;
+            return ImageBuffer {
+                width: self.width,
+                height: self.height,
+                rgba,
+            };
         }
         let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
             let ttf = Instant::now();
@@ -7686,14 +7674,7 @@ impl AnimPostprocess {
             &frame_out.hdr_color
         };
         let tone_start = Instant::now();
-        let wu = self.width as usize;
-        let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
-        img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
-            for x in 0..wu {
-                let p = display_rgba8(final_hdr[y * wu + x], self.display.0, self.display.1);
-                row[x * 4..x * 4 + 4].copy_from_slice(&p);
-            }
-        });
+        let img = crate::tonemap::display_image(self.width, self.height, final_hdr, self.display.0, self.display.1);
         self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
         img
     }
