@@ -1,6 +1,8 @@
 use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
 use std::collections::HashMap;
 
+mod still;
+
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(test, derive(PartialEq))]
 pub struct PackedTri {
@@ -182,16 +184,16 @@ impl Bvh {
         if crate::renderer_core_enabled() {
             Self::build_core(raw_tris)
         } else {
-            Self::build_impl::<false>(raw_tris)
+            Self::build_impl::<false>(raw_tris, None)
         }
     }
 
     /// Parallel triangle SAH and conservative bounds for the optional renderer.
     pub fn build_core(raw_tris: Vec<PackedTri>) -> Self {
-        Self::build_impl::<true>(raw_tris)
+        Self::build_impl::<true>(raw_tris, None)
     }
 
-    fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>) -> Self {
+    fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>, order: Option<&mut Vec<u32>>) -> Self {
         if raw_tris.is_empty() {
             return Self::empty();
         }
@@ -223,6 +225,9 @@ impl Bvh {
         // temporary node arena for the right child only when both jobs are large.
         Self::subdivide::<CORE>(0, 0, &mut prims, &mut nodes, 0, n / 256 + 1000);
 
+        if let Some(order) = order {
+            order.extend(prims.iter().map(|p| p.tri_idx));
+        }
         // Reorder triangles into contiguous leaf order for cache locality
         let mut ordered = Vec::with_capacity(n);
         for p in &prims {

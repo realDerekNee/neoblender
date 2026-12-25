@@ -4954,7 +4954,8 @@ fn prepare_still(
     let aspect = w as f64 / h as f64;
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
-        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        let (raw, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let bvh = Bvh::build_still(raw);
         let radius = if let Some(root) = bvh.nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
         } else {
@@ -5300,7 +5301,7 @@ fn try_trace(
         None => {
             // If GPU fallback occurred after skipping CPU BVH, build the CPU BVH and rebuild mesh light indices.
             if ctx.cpu_bvh.get().is_none() {
-                let bvh = Bvh::build(std::mem::take(&mut ctx.tris));
+                let bvh = Bvh::build_still(std::mem::take(&mut ctx.tris));
                 let radius = bvh
                     .nodes
                     .first()
