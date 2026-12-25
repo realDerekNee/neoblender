@@ -232,7 +232,7 @@ pub fn tool_schemas() -> Value {
                     "lint": { "type": "boolean", "description": "Topology, contacts, framing and motion (default on)" },
                     "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad shows front/right/top/camera" },
                     "wireframe": { "type": "boolean", "description": "Show preview edges" },
-                    "out": { "type": "array", "items": { "type": "string" }, "description": "Output paths (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4)" }
+                    "out": { "type": "array", "items": { "type": "string" }, "description": "Output paths (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4). GLB, OBJ, STL and native 3MF exports report read-back differences." }
                 },
                 "required": ["code"]
             }
@@ -432,7 +432,7 @@ fn dispatch_tool(
                             _ => {
                                 let (info, prepared) = crate::export_native(&session.scene, p, pose.as_ref())?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
-                                // .glb / .obj / .stl read back: lines only when the file differs from the scene.
+                                // .glb / .obj / .stl / .3mf read back: lines only when the file differs from the scene.
                                 if let Some(rb) =
                                     crate::readback::read_back_from(&prepared, &session.scene, p, pose.as_ref())
                                 {
@@ -1213,10 +1213,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nb-mcp-frame-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("part.stl");
-        let args = json!({"code":input,"frame":10,"require_expect":true,"preview":"cam","out":[out]});
+        let print = dir.join("part.3mf");
+        let args = json!({"code":input,"frame":10,"require_expect":true,"preview":"cam","out":[out,print]});
         let result = call(&mut s, "nb_eval", args).unwrap();
         assert!(result[0]["text"].as_str().unwrap().contains("all 3 passed"));
         assert!(!result[0]["text"].as_str().unwrap().contains("READBACK"));
+        let ev = neoblender_kernel::evaluate_frame(&s.scene, 10.);
+        assert_eq!(
+            neoblender_export::threemf::verify_3mf_at(&s.scene, Some(&ev), &print)
+                .unwrap()
+                .objects,
+            2
+        );
+        assert!(neoblender_export::threemf::verify_3mf_at(&s.scene, None, &print).is_err());
         let mesh = neoblender_export::import_mesh(&out).unwrap();
         assert!((mesh.aabb().min.x - 0.9).abs() < 1e-5);
         let still = call(&mut s, "nb_render", json!({"mode":"cam","frame":10})).unwrap();

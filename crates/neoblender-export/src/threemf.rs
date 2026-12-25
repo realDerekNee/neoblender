@@ -8,6 +8,13 @@ use std::path::Path;
 
 use crate::mesh_pose;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod package;
+#[cfg(not(target_arch = "wasm32"))]
+mod verify;
+#[cfg(not(target_arch = "wasm32"))]
+pub use verify::{verify_3mf_at, VerifiedBuild};
+
 /// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320), as used by ZIP.
 #[cfg(test)]
 pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
@@ -23,26 +30,76 @@ struct ZipEntryRecord {
     local_header_offset: u32,
 }
 
-/// Compress straight into the archive. The CRC covers the uncompressed
-/// bytes, while storage stays proportional to the compressed model.
+// Large model XML is a single DEFLATE stream. At a sync-flush boundary
+// the next block can start on a byte boundary with no history references.
+// Use a fresh dictionary for each block and finish only the final block.
+// Bound scratch space by a batch, independent of the full model size.
+const CHUNK: usize = 256 * 1024;
+const BATCH: usize = 8 * CHUNK;
+
 struct XmlSink<'a> {
-    encoder: DeflateEncoder<&'a mut Vec<u8>>,
+    archive: &'a mut Vec<u8>,
+    pending: Vec<u8>,
     crc: crc32fast::Hasher,
     size: u32,
 }
 
+fn compress_part(data: &[u8], last: bool) -> std::io::Result<Vec<u8>> {
+    let mut encoder = DeflateEncoder::new(Vec::with_capacity(data.len() / 8), Compression::new(4));
+    encoder.write_all(data)?;
+    if last {
+        encoder.finish()
+    } else {
+        encoder.flush()?;
+        Ok(std::mem::take(encoder.get_mut()))
+    }
+}
+
+impl XmlSink<'_> {
+    fn encode(&mut self, last: bool) -> std::io::Result<()> {
+        let len = self.pending.len();
+        if len <= CHUNK {
+            self.archive.extend_from_slice(&compress_part(&self.pending, last)?);
+        } else {
+            use rayon::prelude::*;
+            let pieces: Vec<_> = self
+                .pending
+                .par_chunks(CHUNK)
+                .enumerate()
+                .map(|(i, part)| compress_part(part, last && (i + 1) * CHUNK >= len))
+                .collect();
+            for piece in pieces {
+                self.archive.extend_from_slice(&piece?);
+            }
+        }
+        self.pending.clear();
+        Ok(())
+    }
+}
+
 impl IoWrite for XmlSink<'_> {
-    fn write(&mut self, input: &[u8]) -> std::io::Result<usize> {
-        self.size = u32::try_from(input.len())
+    fn write(&mut self, mut input: &[u8]) -> std::io::Result<usize> {
+        let size = input.len();
+        self.size = u32::try_from(size)
             .ok()
             .and_then(|n| self.size.checked_add(n))
             .ok_or_else(|| std::io::Error::other("3MF entry exceeds ZIP32 size limit"))?;
-        self.encoder.write_all(input)?;
         self.crc.update(input);
-        Ok(input.len())
+        while !input.is_empty() {
+            let n = input.len().min(BATCH - self.pending.len());
+            self.pending.extend_from_slice(&input[..n]);
+            input = &input[n..];
+            if self.pending.len() == BATCH {
+                self.encode(false)?;
+            }
+        }
+        Ok(size)
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        self.encoder.flush()
+        if !self.pending.is_empty() {
+            self.encode(false)?;
+        }
+        Ok(())
     }
 }
 
@@ -66,13 +123,15 @@ fn write_entry(
     out.extend_from_slice(name.as_bytes());
     let start = out.len();
     let mut rows = Rows::new(XmlSink {
-        encoder: DeflateEncoder::new(out, Compression::new(4)),
+        archive: out,
+        pending: Vec::new(),
         crc: crc32fast::Hasher::new(),
         size: 0,
     });
     fill(&mut rows)?;
-    let sink = rows.finish()?;
-    let out = sink.encoder.finish()?;
+    let mut sink = rows.finish()?;
+    sink.encode(true)?;
+    let out = sink.archive;
     let crc32 = sink.crc.finalize();
     let compressed_size = u32::try_from(out.len() - start).map_err(|_| limit())?;
     let uncompressed_size = sink.size;
@@ -150,6 +209,10 @@ fn xml_escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            '\t' => out.push_str("&#9;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\0'..='\u{1F}' | '\u{FFFE}' | '\u{FFFF}' => out.push('\u{FFFD}'),
             _ => out.push(c),
         }
     }

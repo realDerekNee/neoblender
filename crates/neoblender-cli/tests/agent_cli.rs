@@ -1055,8 +1055,12 @@ fn frame_guard_matches_exported_vertices_and_protects_all_outputs() {
     assert_eq!(ok["lint"]["report"]["contacts"].as_array().unwrap().len(), 1);
     assert_eq!(ok["expect"]["passed"], 3);
     assert_eq!(ok["expect"]["results"][0]["frame"], 0.);
-    for index in [0, 1, 3] {
-        assert_eq!(ok["artifacts"][index]["readback"]["clean"], true);
+    for (i, format) in ["obj", "stl", "3mf", "glb"].iter().enumerate() {
+        let rb = &ok["artifacts"][i]["readback"];
+        assert_eq!(rb["format"], *format);
+        assert_eq!(rb["clean"], true, "{rb}");
+        assert_eq!(rb["frame"], if *format == "glb" { 0. } else { 10. });
+        assert_eq!(rb["tris"], rb["file_tris"]);
     }
     for p in &outputs[..2] {
         let mesh = neoblender_export::import_mesh(p).unwrap();

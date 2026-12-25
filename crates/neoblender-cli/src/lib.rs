@@ -1037,7 +1037,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
         }
         artifact(p, p.extension().and_then(|e| e.to_str()).unwrap_or("export"), details);
-        // Read the written file back (.glb / .obj / .stl): silent when it matches the scene.
+        // Read the written file back (.glb / .obj / .stl / .3mf): silent when it matches the scene.
         if let Some(rb) = exported.and_then(|s| readback::read_back_from(&s, &session.scene, p, explicit)) {
             artifact_field(p, "readback", rb.to_json(out_str));
             if !json_out {
@@ -1610,7 +1610,7 @@ USAGE:
   neoblender relight <capture.exr> --out <directory> --batch <edits.jsonl>
   neoblender eval <script.nb | -> [options]
     --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable); a written
-                           .glb/.obj/.stl is read back and compared with the scene (READBACK lines only
+                           .glb/.obj/.stl/.3mf is read back and compared with the scene (READBACK lines only
                            when they differ; --json: \"readback\" on the artifact)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails

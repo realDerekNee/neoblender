@@ -100,7 +100,7 @@ default behavior of each exporter.
 
 ### Inspect a static delivery
 
-In CLI JSON, look for `artifacts[].readback` after writing OBJ or STL.
+In CLI JSON, look for `artifacts[].readback` after writing OBJ, STL or 3MF.
 MCP reports differences as `READBACK` lines. The OBJ check reads each
 object's serialized positions, verifies the matching UV and normal
 references, then compares referenced bounds, face count and material
@@ -108,12 +108,28 @@ factors. It does not compare UV values or shading against the original.
 Binary STL joins all objects. Its check counts the actual records and
 measures stored corners before welding, including very small features.
 
-For large assemblies, OBJ and 3MF format numbers with six decimal places
-and buffer rows in 128 KiB batches. The 3MF writer compresses XML directly
-into the archive and reuses rigid resources. The final archive still
-occupies memory. Binary STL uses up to 8,192 buffered triangle records
-and a reusable array of transformed positions. 3MF, USDA and Blender
-artifacts have no automatic read-back.
+The native 3MF check reopens the written archive and verifies the ZIP
+headers, member sizes, CRCs and relationship files. It compares units,
+base colors, vertex coordinates, triangle indices and winding, resource
+bindings and every build transform. Counts include all placements of
+shared meshes. The first discrepancy produces a finding. This check
+understands the exact package layout emitted here. General third-party
+3MF import and slicer compatibility testing are outside its scope.
+Use the print profile separately to inspect wall thickness and topology.
+
+For a selected static pose, `readback.frame` gives the actual frame,
+including fractional values. With no frame request, 3MF checks the rest
+build and reports `null`. OBJ and STL compare with the timeline start,
+which can flag differences from a rest export. GLB checks the animation
+and its starting pose.
+
+OBJ and 3MF format coordinates with six decimal places and buffer rows
+in 128 KiB batches. Large 3MF packages use ordered 256 KiB compression
+blocks in batches of up to 2 MiB. The final archive and compressor
+buffers still occupy memory. Verification streams the XML and keeps
+resource references for each build item. Binary STL uses up to 8,192
+buffered triangle records and a reusable array of transformed positions.
+USDA and Blender artifacts have no automatic read-back.
 
 ### Load large assets
 
