@@ -183,6 +183,10 @@ export function resolveSums(sums: Float32Array, options: DisplayOptions & {
 
 export class Scene {
   constructor();
+  /** Bind decoded top-down RGBA8 to a DSL map name. Existing previews and snapshots retain their pixels. */
+  addImage(name: string, width: number, height: number, rgba: Uint8Array | Uint8ClampedArray): void;
+  /** Rejects while maps are bound. Use eval('') to reset the current scene first. */
+  clearImages(): void;
   eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean }): EvalInfo;
   summary(): SceneSummary;
   summaryText(): string;
@@ -203,7 +207,14 @@ export class Scene {
   free(): void;
 }
 
+export interface SceneImage {
+  width: number;
+  height: number;
+  rgba: Uint8Array | Uint8ClampedArray;
+}
+
 export interface EvaluateOptions {
+  images?: Record<string, SceneImage>;
   requireExpect?: boolean;
   lint?: boolean;
   glb?: boolean;

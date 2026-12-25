@@ -3,12 +3,7 @@
 use neoblender_ir::ImageMap;
 use std::sync::OnceLock;
 
-#[derive(Debug)]
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
+pub use neoblender_ir::TexturePixels as Image;
 
 /// Largest decoded texture accepted (16384 x 16384 RGBA8 = 1 GiB): imported assets are untrusted input.
 pub const MAX_TEXELS: u64 = 1 << 28;
@@ -161,51 +156,64 @@ pub fn linear_table(srgb: bool) -> &'static [f32; 256] {
     })
 }
 
-impl Image {
-    #[inline]
-    fn index(i: i64, n: u32, wrap: u32) -> usize {
-        if (i as u64) < n as u64 {
-            return i as usize;
-        }
-        let n = n as i64;
-        match wrap {
-            1000 => i.rem_euclid(n) as usize,
-            1002 => {
-                let x = i.rem_euclid(n * 2);
-                if x >= n {
-                    (n * 2 - 1 - x) as usize
-                } else {
-                    x as usize
-                }
+#[inline]
+fn index(i: i64, n: u32, wrap: u32) -> usize {
+    if (i as u64) < n as u64 {
+        return i as usize;
+    }
+    let n = n as i64;
+    match wrap {
+        1000 => i.rem_euclid(n) as usize,
+        1002 => {
+            let x = i.rem_euclid(n * 2);
+            if x >= n {
+                (n * 2 - 1 - x) as usize
+            } else {
+                x as usize
             }
-            _ => i.clamp(0, n - 1) as usize,
         }
+        _ => i.clamp(0, n - 1) as usize,
     }
+}
 
-    #[inline]
-    fn texel(&self, x: usize, y: usize, table: &[f32; 256]) -> [f32; 4] {
-        let i = (y * self.width as usize + x) * 4;
-        let p = &self.rgba[i..i + 4];
-        [
-            table[p[0] as usize],
-            table[p[1] as usize],
-            table[p[2] as usize],
-            p[3] as f32 / 255.,
-        ]
-    }
+#[inline]
+fn texel(image: &Image, x: usize, y: usize, table: &[f32; 256]) -> [f32; 4] {
+    let i = (y * image.width as usize + x) * 4;
+    let p = &image.rgba[i..i + 4];
+    [
+        table[p[0] as usize],
+        table[p[1] as usize],
+        table[p[2] as usize],
+        p[3] as f32 / 255.,
+    ]
+}
 
+/// Shared operations on a scene's immutable RGBA8 pixels.
+pub trait ImageExt {
+    /// Sample in texel coordinates with the specified wrapping and filtering.
+    fn sample_xy(&self, spec: &ImageMap, x: f32, y: f32) -> [f32; 4];
+    /// Lossless PNG encoding without a color transform.
+    fn encode_png(&self) -> Result<Vec<u8>, String>;
+}
+
+impl ImageExt for Image {
     /// Sample in texel coordinates. The upper-left texel center is (0, 0).
     /// The caller has already applied the UV transform and vertical flip.
     #[inline]
-    pub fn sample_xy(&self, spec: &ImageMap, x: f32, y: f32) -> [f32; 4] {
+    fn sample_xy(&self, spec: &ImageMap, x: f32, y: f32) -> [f32; 4] {
         if !x.is_finite() || !y.is_finite() {
             return [1.; 4];
         }
         let table = linear_table(spec.srgb);
-        let col = |i| Self::index(i, self.width, spec.wrap_s);
-        let row = |i| Self::index(i, self.height, spec.wrap_t);
+        let col = |i| index(i, self.width, spec.wrap_s);
+        let row = |i| index(i, self.height, spec.wrap_t);
         if spec.nearest {
-            return self.texel(col((x + 0.5).floor() as i64), row((y + 0.5).floor() as i64), table);
+            return texel(
+                self,
+                col((x + 0.5).floor() as i64),
+                row((y + 0.5).floor() as i64),
+                table,
+            );
         }
         let x0 = x.floor();
         let y0 = y.floor();
@@ -214,15 +222,15 @@ impl Image {
         let (x0, y0) = (x0 as i64, y0 as i64);
         let (left, right) = (col(x0), col(x0.saturating_add(1)));
         let (top, bottom) = (row(y0), row(y0.saturating_add(1)));
-        let a = self.texel(left, top, table);
-        let b = self.texel(right, top, table);
-        let c = self.texel(left, bottom, table);
-        let d = self.texel(right, bottom, table);
+        let a = texel(self, left, top, table);
+        let b = texel(self, right, top, table);
+        let c = texel(self, left, bottom, table);
+        let d = texel(self, right, bottom, table);
         std::array::from_fn(|i| (a[i] * (1. - fx) + b[i] * fx) * (1. - fy) + (c[i] * (1. - fx) + d[i] * fx) * fy)
     }
 
     /// Encode the complete RGBA8 image without applying a color transform.
-    pub fn encode_png(&self) -> Result<Vec<u8>, String> {
+    fn encode_png(&self) -> Result<Vec<u8>, String> {
         if self.width == 0
             || self.height == 0
             || u64::from(self.width) * u64::from(self.height) > MAX_TEXELS

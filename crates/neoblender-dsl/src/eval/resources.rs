@@ -365,7 +365,7 @@ impl SceneSession {
             mat.alpha = v.as_f64("alpha")? as f32;
             customized = true;
         }
-        customized |= self.resources.pictures.bind(&mut mat, a)?;
+        customized |= self.resources.pictures.bind(&mut mat, a, &self.scene.images)?;
         if let Some(tv) = a.kw.get("tex") {
             let tname = tv.as_str("tex")?;
             let sc = a.f64_or(99, "scale", 4.0)? as f32;

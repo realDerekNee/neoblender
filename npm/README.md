@@ -60,6 +60,45 @@ s.free();
 Script errors throw `NeoBlenderError` (`kind: "eval"`) with the CLI's message. In browsers you can pass
 your own URL / `Response` / bytes to `init()`, or call `initFromBytes()`.
 
+## Use named images without file access
+
+Supply top-down, unpremultiplied RGBA8 pixels before evaluating a script.
+A browser's `ImageData.data`, a Node `Buffer`, or any `Uint8Array` works.
+
+```js
+import { init, Scene } from 'neoblender';
+await init();
+const s = new Scene();
+try {
+  s.addImage('print', 2, 1, Uint8Array.of(230, 150, 44, 255, 0, 104, 112, 255));
+  s.addImage('surface', 1, 1, Uint8Array.of(255, 96, 210, 255));
+  s.eval('dial = box(2,0.02,1) | mat("dial", base_color_map="print", orm_map="surface", project="flat")');
+  const glb = s.glb(); // self-contained, including the two PNGs
+  const { png } = s.renderPathtrace({ width: 320, height: 192, samples: 8 });
+} finally {
+  s.free();
+}
+```
+
+The one-shot API accepts `evaluate(src, { images: { print: { width, height, rgba } } })`.
+The name matches the script exactly and has no network or filesystem meaning.
+`image=` tints a label or an emissive screen. Use `base_color_map` and
+`emission_map` for separate sRGB slots. Linear `orm_map` holds occlusion in
+R, roughness in G and metallic in B. The separate `roughness_map`,
+`metallic_map` and `ao_map` use the same channels. `alpha_map` uses G,
+`alpha_cutoff=0.5` makes a cutout, and `normal_map` takes OpenGL normals.
+The path tracer computes occlusion. GLB includes the occlusion map for raster viewers.
+Use the path tracer or progressive preview to evaluate texture appearance.
+
+Each scene owns its names. Uploading a replacement changes subsequent renders
+and exports. Existing previews, LightMix captures and named snapshots retain
+their original pixels. Bindings survive `eval` resets. Use `s.eval('')` and
+`s.clearImages()` to release the active set, or `s.free()` to release the
+scene and snapshots. A live set can contain 256 names, 128 MiB in total,
+at most 16,777,216 pixels per image or combined GLB map. Older snapshots
+can hold additional memory. Both builds support image bindings and GLB export.
+Rendering examples require the `pathtrace` feature.
+
 ## Change lighting after capture
 
 ```js

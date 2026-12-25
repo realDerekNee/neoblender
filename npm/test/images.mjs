@@ -1,0 +1,126 @@
+// Scene-local DSL images, GLB channel packing and render snapshots, with no browser or native files.
+import assert from 'node:assert/strict';
+import { evaluate, features, init, Scene } from '../index.js';
+import { decodePng } from './png.mjs';
+
+await init();
+assert(features().includes('images'));
+const rgba = (...bytes) => Uint8Array.from(bytes);
+const red = rgba(255, 0, 0, 255);
+const blue = rgba(0, 0, 255, 255);
+const source = `
+units("m")
+badge = box(2, 0.1, 1) | mat("paint", base_color_map="art", project="flat")
+env("solid", color=#ffffff, strength=1)
+cam("hero", pos=(0,-4,0),target=(0,0,0),lens=55)`;
+
+function glbInfo(bytes) {
+  const buf = Buffer.from(bytes);
+  const n = buf.readUInt32LE(12);
+  const doc = JSON.parse(buf.toString('utf8', 20, 20 + n));
+  const mat = doc.materials[doc.meshes[0].primitives[0].material];
+  function pixels(slot) {
+    const image = doc.images[doc.textures[slot.index].source];
+    assert.equal(image.mimeType, 'image/png');
+    const view = doc.bufferViews[image.bufferView];
+    const at = 28 + n + (view.byteOffset ?? 0);
+    return [...decodePng(buf.subarray(at, at + view.byteLength)).rgba];
+  }
+  return { doc, mat, pbr: mat.pbrMetallicRoughness, pixels };
+}
+
+const a = new Scene(), b = new Scene();
+let preview, mix;
+try {
+  assert.throws(() => a.eval(source), /art.*addImage/);
+  assert.throws(() => a.eval(source, { reset: 1 }), TypeError);
+  const input = new Uint8ClampedArray(8);
+  input.set(red, 2);
+  a.addImage('art', 1, 1, input.subarray(2, 6));
+  input.fill(0);
+  a.eval(source);
+  a.snapshot('red');
+  const first = a.glb();
+  const { pbr, pixels } = glbInfo(first);
+  assert.deepEqual(pixels(pbr.baseColorTexture), [...red]);
+  assert.throws(() => b.eval(source), /addImage/);
+  b.addImage('art', 1, 1, blue);
+  b.eval(source);
+  const second = b.glb();
+  assert.notDeepEqual(second, first);
+  assert.deepEqual(a.glb(), first);
+  assert.throws(() => a.clearImages(), /referenced/);
+  for (const args of [
+    ['', 1, 1, red], ['a\0b', 1, 1, red], ['界'.repeat(400), 1, 1, red], ['art', 0, 1, red],
+    ['art', 1, 1.5, red], ['art', 2 ** 32 + 1, 1, red], ['art', 4097, 4097, red],
+    ['art', 1, 1, [1, 2, 3, 4]], ['art', 1, 1, red.subarray(0, 3)],
+  ]) assert.throws(() => a.addImage(...args));
+  assert.throws(() => a.eval(source.replace('"art"', '"missing"')), /missing.*addImage/);
+  assert.deepEqual(a.glb(), first);
+  const opts = { width: 32, height: 18, samples: 3, denoise: false };
+  const tracing = features().includes('pathtrace');
+  let frame;
+  if (tracing) {
+    frame = a.renderPathtrace(opts).png;
+    assert.notDeepEqual(frame, b.renderPathtrace(opts).png);
+    preview = a.createPreview(opts);
+    preview.step(91);
+    mix = a.captureLightMix(opts);
+  }
+  a.addImage('art', 1, 1, blue);
+  assert.deepEqual(a.glb(), second);
+  if (tracing) assert.deepEqual(a.renderPathtrace(opts).png, b.renderPathtrace(opts).png);
+  a.eval('');
+  a.clearImages();
+  assert.throws(() => a.eval(source), /addImage/);
+  a.rollback('red');
+  assert.deepEqual(a.glb(), first);
+  if (tracing) assert.deepEqual(a.renderPathtrace(opts).png, frame);
+  a.free();
+  b.free();
+  if (tracing) {
+    preview.advance(3);
+    assert.deepEqual(preview.png(), frame);
+    assert.deepEqual(mix.png(), frame);
+  }
+  const images = { art: { width: 1, height: 1, rgba: red } };
+  assert.deepEqual((await evaluate(source, { images })).glb, first);
+  await assert.rejects(evaluate(source, { images: [] }), TypeError);
+} finally {
+  a.free();
+  b.free();
+  preview?.free();
+  mix?.free();
+}
+
+const packed = new Scene();
+try {
+  const channels = {
+    ink: [10, 30, 70, 255, 4, 7, 9, 128],
+    satin: [0, 63, 241, 255, 0, 98, 240, 255],
+    brass: [0, 14, 120, 255, 0, 99, 221, 255],
+    opacity: [0, 192, 0, 255, 0, 128, 0, 255],
+  };
+  for (const [key, bytes] of Object.entries(channels)) packed.addImage(key, 2, 1, rgba(...bytes));
+  packed.eval(`a = cube(1) | mat("finish", base_color_map="ink", roughness_map="satin", metallic_map="brass",
+    alpha_map="opacity", alpha_cutoff=0.35, normal_map="ink", normal_scale=0.5, emission_map="ink")`);
+  const { mat, doc, pbr, pixels } = glbInfo(packed.glb());
+  assert.equal(doc.images.length, 3);
+  assert.equal(mat.alphaMode, 'MASK');
+  assert(Math.abs(mat.alphaCutoff - 0.35) < 1e-6);
+  assert.equal(mat.normalTexture.scale, 0.5);
+  assert.deepEqual(pixels(mat.normalTexture), channels.ink);
+  assert.deepEqual(pixels(pbr.baseColorTexture), [10, 30, 70, 192, 4, 7, 9, 64]);
+  assert.deepEqual(pixels(pbr.metallicRoughnessTexture), [255, 63, 120, 255, 255, 98, 221, 255]);
+  packed.addImage('tall', 1, 4097, new Uint8Array(4097 * 4));
+  packed.addImage('wide', 4097, 1, new Uint8Array(4097 * 4));
+  packed.eval('a = cube(1) | mat("finish", roughness_map="tall", metallic_map="wide")');
+  assert.throws(() => packed.glb(), /invalid combined size/);
+  packed.eval('a = cube(1) | mat("finish", orm_map="brass")');
+  const orm = glbInfo(packed.glb());
+  assert.equal(orm.doc.images.length, 1);
+  assert.deepEqual(orm.pixels(orm.mat.occlusionTexture), channels.brass);
+} finally {
+  packed.free();
+}
+console.log('Named scene images, GLB pixels, quotas, replacement and snapshot isolation passed');

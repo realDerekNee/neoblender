@@ -636,6 +636,7 @@ impl SceneSession {
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_summary = self.last_summary.clone();
             fresh.shot_capture = self.shot_capture;
+            fresh.scene.images = self.scene.images.clone();
             std::mem::replace(self, fresh)
         } else if appearance {
             // None of these operations can touch geometry or helper variables. Retain those

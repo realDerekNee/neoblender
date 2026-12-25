@@ -126,6 +126,23 @@ pub struct MaterialMaps {
     #[serde(default, skip_serializing_if = "is_false")]
     pub ao_indirect_only: bool,
 }
+impl MaterialMaps {
+    /// Every bound texture, including occlusion maps used only on export.
+    pub fn images(&self) -> impl Iterator<Item = &ImageMap> {
+        [
+            &self.base_color,
+            &self.roughness,
+            &self.metallic,
+            &self.emissive,
+            &self.alpha,
+            &self.normal,
+            &self.ao,
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -1289,6 +1306,9 @@ pub struct Scene {
     pub units: Units,
     pub meshes: BTreeMap<String, TriMesh>,
     pub materials: BTreeMap<String, Material>,
+    /// Images provided by this host. Serialized scenes carry the names in their material maps.
+    #[serde(skip)]
+    pub images: crate::SceneImages,
     pub objects: BTreeMap<String, SceneObject>,
     /// Object id to the original operands, only for objects with editable Booleans.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -1342,6 +1362,15 @@ impl Scene {
         s.materials
             .insert("studio_clay".to_string(), Material::preset("studio_clay"));
         s
+    }
+
+    /// Material and camera texture references, including maps kept for later edits.
+    pub fn image_maps(&self) -> impl Iterator<Item = &ImageMap> {
+        self.materials
+            .values()
+            .filter_map(|m| m.maps.as_ref())
+            .flat_map(MaterialMaps::images)
+            .chain(self.environment.camera_background_map.iter())
     }
 
     /// World transform before animation and constraints, including hidden parents.

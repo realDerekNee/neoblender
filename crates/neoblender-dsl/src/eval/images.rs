@@ -37,7 +37,12 @@ impl Pictures {
     /// Set the image slots after all scalar overrides have been applied. Keep the
     /// legacy image= routing and tint. Explicit PBR maps have neutral multipliers
     /// unless the user supplies factors (including a deliberate zero).
-    pub(super) fn bind(&mut self, mat: &mut Material, a: &EvalArgs) -> Result<bool, String> {
+    pub(super) fn bind(
+        &mut self,
+        mat: &mut Material,
+        a: &EvalArgs,
+        images: &neoblender_ir::SceneImages,
+    ) -> Result<bool, String> {
         let mut supplied = false;
         let mut control = false;
         for key in a.kw.keys() {
@@ -77,7 +82,9 @@ impl Pictures {
         for &key in SLOTS {
             let Some(v) = a.kw.get(key) else { continue };
             let name = v.as_str(key)?;
-            let path = if let Some(resolved) = self.0.get(&name) {
+            let path = if images.get(&name).is_some() {
+                name
+            } else if let Some(resolved) = self.0.get(&name) {
                 resolved.clone()
             } else {
                 let resolved = image_file(&name).map_err(|e| format!("material({key}=\"{name}\"): {e}"))?;
@@ -188,7 +195,7 @@ impl Pictures {
 // Avoid linking the native SVG rasterizer into the WebAssembly module.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 fn image_file(_path: &str) -> Result<String, String> {
-    Err("needs a local file. Register decoded pixels with Tracer.addImage in WebAssembly".into())
+    Err("no local file in WebAssembly. Register decoded pixels with Scene.addImage before eval".into())
 }
 
 /// The image as an absolute PNG/JPEG path (an SVG is rasterised once into the temp folder, keyed by its content).

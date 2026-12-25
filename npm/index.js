@@ -267,8 +267,28 @@ export class Scene {
     this._s = new wasm.Session();
   }
 
+  /** Supply top-down RGBA8 before eval. Replacing a name affects future renders in this scene. */
+  addImage(name, width, height, rgba) {
+    if (typeof name !== 'string' || !name.trim() || name.includes('\0') || name.length > 1024) {
+      throw new TypeError('expected an image name of 1..1024 UTF-8 bytes without NUL');
+    }
+    rasterSize(width, height, 4);
+    if (width * height > 4096 * 4096) throw new RangeError('scene images allow at most 16777216 pixels each');
+    if (!(rgba instanceof Uint8Array || rgba instanceof Uint8ClampedArray)) {
+      throw new TypeError('expected RGBA bytes in a Uint8Array or Uint8ClampedArray');
+    }
+    if (rgba.length !== width * height * 4) throw new RangeError('expected four RGBA bytes per pixel');
+    call(() => this._s.addImage(name, width, height, rgba));
+  }
+
+  /** Drop all current image bindings when unreferenced. Snapshots keep their own image versions. */
+  clearImages() {
+    call(() => this._s.clearImages());
+  }
+
   /** Evaluate DSL. Returns `{summary, delta, text, delta_text}`; `text` is what the CLI prints. */
   eval(src, { reset = true, requireExpect = false } = {}) {
+    if (typeof reset !== 'boolean') throw new TypeError('reset must be a boolean');
     if (typeof requireExpect !== 'boolean') throw new TypeError('requireExpect must be a boolean');
     return JSON.parse(call(() => requireExpect
       ? this._s.evalGuarded(String(src), reset) : this._s.eval(String(src), reset)));
@@ -412,6 +432,14 @@ export async function evaluate(src, opts = {}) {
   await init();
   const s = new Scene();
   try {
+    if (opts.images !== undefined) {
+      if (!opts.images || typeof opts.images !== 'object' || Array.isArray(opts.images)) {
+        throw new TypeError('images must be a record of named RGBA images');
+      }
+      for (const [name, image] of Object.entries(opts.images)) {
+        s.addImage(name, image?.width, image?.height, image?.rgba);
+      }
+    }
     const r = s.eval(src, { requireExpect: opts.requireExpect });
     const width = opts.width ?? 800;
     const height = opts.height ?? 600;
