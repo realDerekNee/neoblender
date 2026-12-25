@@ -5744,6 +5744,31 @@ fn render_cpu(
     focus: f32,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    // Load once before launching pixel jobs. Otherwise an empty cache can
+    // start the same parallel build on many Rayon workers at first hit.
+    if ctx.transport.directional == 0 && reciprocal_bsdf() {
+        if ctx
+            .mats
+            .iter()
+            .any(|m| m.m.metallic > WEIGHT_CUTOFF && m.m.anisotropic == 0.)
+        {
+            conductor::data();
+        }
+        if ctx
+            .mats
+            .iter()
+            .any(|m| m.m.clearcoat > WEIGHT_CUTOFF && m.m.metallic < 1.)
+        {
+            coat::data();
+        }
+        if ctx
+            .mats
+            .iter()
+            .any(|m| m.m.transmission > WEIGHT_CUTOFF && m.m.ior != 1.)
+        {
+            crate::microfacet::reflection_tables();
+        }
+    }
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
     if let Some(a) = adaptive.filter(|_| split.is_none()) {
         let cam = CpuCam {

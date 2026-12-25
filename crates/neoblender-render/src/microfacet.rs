@@ -311,21 +311,9 @@ fn build_tables() -> Tables {
     }
 }
 
-fn tables_cache_path() -> Option<std::path::PathBuf> {
-    Some(crate::cache_dir::neoblender_cache_dir().join("ggx_tables_v2.f32"))
-}
-
 fn load_cached_tables() -> Option<Tables> {
-    let path = tables_cache_path()?;
-    let bytes = std::fs::read(&path).ok()?;
-    let expected_floats = RES * RES + RES + RES * RES * RES * 3 + RES * RES * 2;
-    if bytes.len() != expected_floats * 4 {
-        return None;
-    }
-    let mut floats = Vec::with_capacity(expected_floats);
-    for c in bytes.chunks_exact(4) {
-        floats.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
-    }
+    let count = RES * RES + RES + RES * RES * RES * 3 + RES * RES * 2;
+    let floats = crate::lazy_table::read_floats(&crate::lazy_table::cache_path("base"), count)?;
     let mut off = 0;
     let mut take = |n: usize| -> Vec<f32> {
         let s = floats[off..off + n].to_vec();
@@ -344,10 +332,6 @@ fn load_cached_tables() -> Option<Tables> {
 }
 
 fn save_cached_tables(t: &Tables) {
-    let Some(path) = tables_cache_path() else { return };
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
     let total = t.e.len()
         + t.e_avg.len()
         + t.s_ior.len()
@@ -355,7 +339,7 @@ fn save_cached_tables(t: &Tables) {
         + t.glass_e_inv.len()
         + t.glass_e_avg.len()
         + t.glass_e_inv_avg.len();
-    let mut bytes = Vec::with_capacity(total * 4);
+    let mut data = Vec::with_capacity(total);
     for slice in [
         &t.e[..],
         &t.e_avg[..],
@@ -365,33 +349,14 @@ fn save_cached_tables(t: &Tables) {
         &t.glass_e_avg[..],
         &t.glass_e_inv_avg[..],
     ] {
-        for &v in slice {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
+        data.extend_from_slice(slice);
     }
-    let tmp = path.with_extension("tmp");
-    if std::fs::write(&tmp, &bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, &path);
-    }
+    crate::lazy_table::save_floats(&crate::lazy_table::cache_path("base"), &data);
 }
 
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
-    if let Some(t) = T.get() {
-        return t;
-    }
-    // Built outside the cell (crate::lazy_table): build_tables runs in parallel. Only the stored table is saved.
-    match load_cached_tables() {
-        Some(cached) => {
-            let _ = T.set(cached);
-        }
-        None => {
-            if T.set(build_tables()).is_ok() {
-                save_cached_tables(T.get().expect("just stored"));
-            }
-        }
-    }
-    T.get().expect("stored above or by another builder")
+    crate::lazy_table::load_or_build(&T, load_cached_tables, build_tables, save_cached_tables)
 }
 
 #[inline]
@@ -475,46 +440,45 @@ pub(crate) fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl
 /// by their two cosine-weighted means, in the same order as glass_e.
 pub(crate) fn reflection_tables() -> &'static [f32] {
     static DATA: OnceLock<Vec<f32>> = OnceLock::new();
-    crate::lazy_table::get_or_build(&DATA, || {
+    crate::lazy_table::cached_floats(&DATA, "reflection", 2 * RES * RES * (RES + 1), || {
         let tab = tables();
         let cells = 2 * RES * RES * RES;
-        let rows: Vec<f32> = (0..cells)
-            .into_par_iter()
-            .map(|i| {
-                let r = (i / (RES * RES)) % RES;
-                let y = (i / RES) % RES;
-                let z = i % RES;
-                let inv = i >= cells / 2;
-                if r == 0 || z == 0 {
-                    return 0.;
+        let axis = |p: usize| (p as f32 / (RES - 1) as f32).powi(2);
+        let eta: [f32; RES] = std::array::from_fn(|z| (1. + axis(z)) / (1. - axis(z)).max(1e-4));
+        let mut data = vec![0.; cells];
+        data.par_chunks_mut(RES).enumerate().for_each(|(i, row)| {
+            let r = (i / RES) % RES;
+            if r == 0 {
+                return;
+            }
+            let a = axis(r);
+            let mu = axis(i % RES).max(1e-4);
+            if i < RES * RES {
+                // Outside, restore the reflected share R / (R+T) of the missing
+                // flux. R is the unnormalised Fresnel-weighted reflection integral.
+                let e = tab.e(a, mu).0;
+                for z in 1..RES {
+                    let ef = tab.glass_e(a, mu, eta[z]).0;
+                    let f0 = f0_from_ior(eta[z]);
+                    let refl = e * (f0 + (1. - f0) * tab.s_ior(a, mu, eta[z]));
+                    row[z] = (refl / ef).min(1.) * (1. - ef);
                 }
-                let axis = |p: usize| (p as f32 / (RES - 1) as f32).powi(2);
-                let a = axis(r);
-                let mu = axis(y).max(1e-4);
-                let eta = (1. + axis(z)) / (1. - axis(z)).max(1e-4);
-                let (ef, _) = tab.glass_e(a, mu, eta);
-                if !inv {
-                    // Outside, restore the reflected share R / (R+T) of the missing
-                    // flux. R is the unnormalised Fresnel-weighted reflection integral.
-                    let f0 = f0_from_ior(eta);
-                    let r = tab.e(a, mu).0 * (f0 + (1. - f0) * tab.s_ior(a, mu, eta));
-                    return (r / ef).min(1.) * (1. - ef);
+                return;
+            }
+            // Inside, integrate the reverse transmission correction. VNDF
+            // directions only depend on roughness and angle. Reuse each one
+            // across all IORs while summing each cell in its original order.
+            let wi = [(1. - mu * mu).sqrt(), 0., mu];
+            let li = ggx_lambda(mu, a * a);
+            const N: u32 = 1024;
+            for k in 0..N {
+                let h = sample_vndf(wi, a, (k as f32 + 0.5) / N as f32, radical_inverse2(k));
+                let ci = wi[0] * h[0] + wi[2] * h[2];
+                if ci <= 0. {
+                    continue;
                 }
-
-                // Inside, Snell maps a ray to the low-index side at a different
-                // angle. Integrate that same correction in reverse, rather than
-                // applying a second, unrelated inverse-albedo gain. The leftover
-                // power stays on this side. VNDF integration includes rejected paths.
-                let wi = [(1. - mu * mu).sqrt(), 0., mu];
-                let li = ggx_lambda(mu, a * a);
-                let mut transmitted_gain = 0.;
-                const N: u32 = 1024;
-                for k in 0..N {
-                    let h = sample_vndf(wi, a, (k as f32 + 0.5) / N as f32, radical_inverse2(k));
-                    let ci = wi[0] * h[0] + wi[2] * h[2];
-                    if ci <= 0. {
-                        continue;
-                    }
+                for z in 1..RES {
+                    let eta = eta[z];
                     let (f, ct) = fresnel_dielectric(ci, 1. / eta);
                     let out = mu * eta - h[2] * (ci * eta - ct);
                     if f >= 1. || out <= 0. {
@@ -522,12 +486,13 @@ pub(crate) fn reflection_tables() -> &'static [f32] {
                     }
                     let g = (1. + li) / (1. + li + ggx_lambda(out, a * a));
                     let t = tab.glass_e(a, out, eta).0;
-                    transmitted_gain += (1. - f) * g * (1. / t - 1.);
+                    row[z] += (1. - f) * g * (1. / t - 1.);
                 }
-                (1. - tab.glass_e(a, mu, 1. / eta).0 - transmitted_gain / N as f32).max(0.)
-            })
-            .collect();
-        let mut data = rows;
+            }
+            for z in 1..RES {
+                row[z] = (1. - tab.glass_e(a, mu, 1. / eta[z]).0 - row[z] / N as f32).max(0.);
+            }
+        });
         for i in 0..2 * RES * RES {
             let base = (i / RES) * (RES * RES) + i % RES;
             // The LUT is linear between knots in sqrt(mu). Integrate
