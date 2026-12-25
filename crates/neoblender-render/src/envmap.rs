@@ -17,7 +17,7 @@ pub(crate) use resident::cached_env_map;
 
 /// Single entry in an O(1) Vose alias table (8 bytes, GPU-friendly alignment).
 #[repr(C)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, bytemuck::Zeroable, bytemuck::Pod)]
 pub(crate) struct AliasEntry {
     pub(crate) prob: f32,
     pub(crate) alias: u32,
@@ -182,7 +182,7 @@ impl EnvMap {
     }
 
     fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
-        Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v2.bin")))
+        Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v3.bin")))
     }
 
     /// `env("sky")`: the physical sky ([`neoblender_ir::sky::SkyModel`]) baked row-parallel, cached on disk by
@@ -195,7 +195,7 @@ impl EnvMap {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         format!("{sky:?}|{}", neoblender_ir::sky::SKY_MODEL_VERSION).hash(&mut hasher);
         let path =
-            crate::cache_dir::neoblender_cache_dir().join(format!("env_sky_{:016x}_{w}x{h}.bin", hasher.finish()));
+            crate::cache_dir::neoblender_cache_dir().join(format!("env_sky_{:016x}_{w}x{h}_v3.bin", hasher.finish()));
         if let Some(cached) = Self::load_cached(&path, w, h, strength) {
             return cached;
         }
@@ -216,35 +216,39 @@ impl EnvMap {
     }
 
     fn load_cached(path: &Path, w: usize, h: usize, strength: f32) -> Option<Self> {
-        let bytes = std::fs::read(path).ok()?;
-        let npx = w * h;
-        let expected = 4 + npx * 12 + npx * 8;
-        if bytes.len() != expected {
-            return None;
-        }
-        let total = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let npx = w.checked_mul(h)?;
+        let mut total = 0f32;
         let mut pixels = vec![[0.0f32; 3]; npx];
-        let mut alias = vec![AliasEntry { prob: 1.0, alias: 0 }; npx];
-        #[cfg(target_endian = "little")]
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4), pixels.as_mut_ptr() as *mut u8, npx * 12);
-            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4 + npx * 12), alias.as_mut_ptr() as *mut u8, npx * 8);
-        }
-        #[cfg(not(target_endian = "little"))]
+        let mut alias = vec![AliasEntry { prob: 0., alias: 0 }; npx];
+        crate::cache_dir::read_table(
+            path,
+            &mut [
+                bytemuck::bytes_of_mut(&mut total),
+                bytemuck::cast_slice_mut(&mut pixels),
+                bytemuck::cast_slice_mut(&mut alias),
+            ],
+        )?;
+        // The file represents little-endian floats and indices. On the
+        // common path the disk read above is already the final allocation.
+        #[cfg(target_endian = "big")]
         {
-            let mut off = 4usize;
-            for p in &mut pixels {
-                for c in p.iter_mut() {
-                    *c = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                    off += 4;
-                }
+            total = f32::from_le_bytes(total.to_ne_bytes());
+            for c in pixels.as_flattened_mut() {
+                *c = f32::from_le_bytes(c.to_ne_bytes());
             }
             for e in &mut alias {
-                e.prob = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                off += 4;
-                e.alias = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
-                off += 4;
+                e.prob = f32::from_le_bytes(e.prob.to_ne_bytes());
+                e.alias = u32::from_le(e.alias);
             }
+        }
+        // Check all texels in a vectorizable pass before exposing the
+        // computed indices to any CPU sample or device kernel.
+        let valid_pixels = pixels.as_flattened().iter().fold(true, |ok, c| ok & c.is_finite());
+        let valid_alias = alias.iter().fold(true, |ok, e| {
+            ok & (e.prob >= 0.) & (e.prob <= 1.) & ((e.alias as usize) < npx)
+        });
+        if !total.is_finite() || total <= 0. || !valid_pixels || !valid_alias {
+            return None;
         }
         Some(Self {
             width: w,
@@ -267,40 +271,27 @@ impl EnvMap {
     }
 
     fn save_cached(&self, path: &Path) {
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        let npx = self.pixels.len();
-        let mut bytes = vec![0u8; 4 + npx * 12 + npx * 8];
-        bytes[..4].copy_from_slice(&self.total.to_le_bytes());
         #[cfg(target_endian = "little")]
-        unsafe {
-            std::ptr::copy_nonoverlapping(self.pixels.as_ptr() as *const u8, bytes.as_mut_ptr().add(4), npx * 12);
-            std::ptr::copy_nonoverlapping(
-                self.alias.as_ptr() as *const u8,
-                bytes.as_mut_ptr().add(4 + npx * 12),
-                npx * 8,
-            );
-        }
-        #[cfg(not(target_endian = "little"))]
+        crate::cache_dir::write_table(
+            path,
+            &[
+                &self.total.to_le_bytes(),
+                bytemuck::cast_slice(&self.pixels),
+                bytemuck::cast_slice(&self.alias),
+            ],
+        );
+        #[cfg(target_endian = "big")]
         {
-            let mut off = 4usize;
-            for p in &self.pixels {
-                for &c in p {
-                    bytes[off..off + 4].copy_from_slice(&c.to_le_bytes());
-                    off += 4;
-                }
+            let mut bytes = Vec::with_capacity(4 + self.pixels.len() * 20);
+            bytes.extend_from_slice(&self.total.to_le_bytes());
+            for value in self.pixels.as_flattened() {
+                bytes.extend_from_slice(&value.to_le_bytes());
             }
             for e in &self.alias {
-                bytes[off..off + 4].copy_from_slice(&e.prob.to_le_bytes());
-                off += 4;
-                bytes[off..off + 4].copy_from_slice(&e.alias.to_le_bytes());
-                off += 4;
+                bytes.extend_from_slice(&e.prob.to_le_bytes());
+                bytes.extend_from_slice(&e.alias.to_le_bytes());
             }
-        }
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, &bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
+            crate::cache_dir::write_table(path, &[&bytes]);
         }
     }
 
@@ -747,6 +738,63 @@ fn decode_rgbe(p: [u8; 4]) -> [f32; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_world_table_recovers_from_partial_invalid_and_concurrent_writes() {
+        let dir = std::env::temp_dir().join(format!("nb-baked-world-{}", std::process::id()));
+        let path = dir.join("sky.bin");
+        let (w, h) = (7, 3);
+        let world = EnvMap::finish_baked(w, h, (0..w * h).map(|i| [i as f32, 1., 2.]).collect(), 0.5);
+        let read = || EnvMap::load_cached(&path, w, h, 1.);
+        world.save_cached(&path);
+        let valid = std::fs::read(&path).unwrap();
+        assert_eq!(valid.len(), 8 + w * h * 20);
+        assert_eq!(read().unwrap().pixels, world.pixels);
+        let mut damaged = valid.clone();
+        damaged[8] ^= 0x01;
+        for data in [valid[..6].to_vec(), damaged, [valid.as_slice(), &[0]].concat()] {
+            std::fs::write(&path, data).unwrap();
+            assert!(read().is_none());
+        }
+        // Check indices before a shader or a CPU sample can consume the
+        // table, even if the bytes have a matching checksum.
+        let alias = 4 + w * h * 12;
+        for (at, value) in [
+            (0, f32::NAN.to_bits()),
+            (0, 0),
+            (4, f32::INFINITY.to_bits()),
+            (alias, 1.01f32.to_bits()),
+            (alias, f32::NAN.to_bits()),
+            (alias + 4, (w * h) as u32),
+        ] {
+            let mut corrupt = valid[..valid.len() - 4].to_vec();
+            corrupt[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            crate::cache_dir::write_table(&path, &[&corrupt]);
+            assert!(read().is_none(), "{at} {value}");
+        }
+        world.save_cached(&path);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..8 {
+                        world.save_cached(&path);
+                        let saved = read().unwrap();
+                        assert_eq!(saved.strength, 1.);
+                        assert_eq!(saved.pixels, world.pixels);
+                        assert_eq!(saved.sampling_integral(), world.sampling_integral());
+                        assert!(saved
+                            .alias
+                            .iter()
+                            .zip(&world.alias)
+                            .all(|(a, b)| a.alias == b.alias && a.prob.to_bits() == b.prob.to_bits()));
+                    }
+                });
+            }
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), valid);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn hdri_rgbe_keeps_black_channels_black() {

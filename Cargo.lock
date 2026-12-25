@@ -489,6 +489,7 @@ dependencies = [
  "adler2",
  "arrayvec",
  "block2",
+ "bytemuck",
  "cc",
  "crc32fast",
  "dispatch2",

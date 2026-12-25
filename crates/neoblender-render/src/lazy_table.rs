@@ -6,8 +6,7 @@
 //! wait on the same cell and everything that uses the pool stops. Seen in CI: a CPU render's pixel job built
 //! `conductor::data()`, picked up another pixel job while `solve` ran in parallel, and that job asked for the table.
 
-use std::fs::{self, File};
-use std::io::{Read, Write};
+use crate::cache_dir::{read_table, write_table};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -53,51 +52,22 @@ pub(crate) fn cache_path(name: &str) -> PathBuf {
 }
 
 pub(crate) fn read_floats(path: &Path, count: usize) -> Option<Vec<f32>> {
-    if cfg!(target_arch = "wasm32") {
-        return None;
+    let mut values = vec![0.0f32; count];
+    read_table(path, &mut [bytemuck::cast_slice_mut(&mut values)])?;
+    #[cfg(target_endian = "big")]
+    for v in &mut values {
+        *v = f32::from_le_bytes(v.to_ne_bytes());
     }
-    let mut file = File::open(path).ok()?;
-    let len = count * 4;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.len() != (len + 4) as u64 {
-        return None;
-    }
-    // Allocate from the known table size, never the size on disk.
-    let mut bytes = vec![0; len + 4];
-    file.read_exact(&mut bytes).ok()?;
-    let (data, crc) = bytes.split_at(len);
-    if crc32fast::hash(data).to_le_bytes() != crc {
-        return None;
-    }
-    let values: Vec<_> = data
-        .chunks_exact(4)
-        .map(|x| f32::from_le_bytes(x.try_into().unwrap()))
-        .collect();
     values.iter().all(|v| v.is_finite()).then_some(values)
 }
 
 pub(crate) fn save_floats(path: &Path, data: &[f32]) {
-    if cfg!(target_arch = "wasm32") {
-        return;
-    }
-    if let Some(parent) = path.parent() {
-        if fs::create_dir_all(parent).is_err() {
-            return;
-        }
-    }
-    // One publisher per process and table. A simultaneous renderer must
-    // never truncate our temporary file. Read-only caches are optional.
-    let temp = path.with_extension(format!("{}.tmp", std::process::id()));
-    let Ok(mut file) = File::create_new(&temp) else { return };
-    let mut bytes = Vec::with_capacity((data.len() + 1) * 4);
-    for v in data {
-        bytes.extend_from_slice(&v.to_le_bytes());
-    }
-    bytes.extend_from_slice(&crc32fast::hash(&bytes).to_le_bytes());
-    let written = file.write_all(&bytes);
-    drop(file);
-    if written.is_err() || fs::rename(&temp, path).is_err() {
-        let _ = fs::remove_file(temp);
+    #[cfg(target_endian = "little")]
+    write_table(path, &[bytemuck::cast_slice(data)]);
+    #[cfg(target_endian = "big")]
+    {
+        let bytes: Vec<_> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        write_table(path, &[&bytes]);
     }
 }
 
@@ -127,6 +97,7 @@ mod tests {
     use super::*;
     use rayon::prelude::*;
     use std::cell::Cell;
+    use std::fs;
 
     fn get_or_build<T>(cell: &OnceLock<T>, build: impl FnOnce() -> T) -> &T {
         load_or_build(cell, || None, build, |_| {})
