@@ -35,6 +35,17 @@ including the last partial span. Adaptive convergence still uses neighbors
 within the requested rectangle. Liquid pilot passes and the optional
 `NB_GLASS_SPLIT` diagnostic retain their row-based history.
 
+## Scenes with many lights
+
+The CPU tracer and WebAssembly viewer cull indirect ray intersections with
+finite lights using a spatial index. Delta lights have no surface to hit.
+Area lights, point-light disks and finite suns still contribute in source
+order, including overlapping emitters. With up to 16 analytic lights the
+tracer walks a short mask directly. Direct sampling and the corresponding
+MIS weights use the same distribution as before, including world and mesh
+entries. Large area-light rigs reuse the fixed part of each light's weight
+and search the actual rounded CDF boundaries.
+
 ## Light groups
 
 `neoblender eval product.nb --device cpu --lights balances.png -W 1080 -H 648 -s 12`
