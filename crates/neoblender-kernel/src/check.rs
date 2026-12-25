@@ -509,6 +509,16 @@ pub fn check_scene(scene: &Scene, opts: &CheckOptions) -> CheckReport {
 pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObject) -> bool) -> CheckReport {
     let frame = opts.frame.unwrap_or(scene.timeline.start_frame as f64);
     let ev = evaluate_frame(scene, frame);
+    check_frame_objects(scene, &ev, opts, keep)
+}
+
+pub(crate) fn check_frame_objects(
+    scene: &Scene,
+    ev: &neoblender_ir::EvaluatedFrame,
+    opts: &CheckOptions,
+    keep: impl Fn(&SceneObject) -> bool,
+) -> CheckReport {
+    let frame = ev.frame;
     let profile = opts.profile;
     let (game, print) = (profile == CheckProfile::Game, profile == CheckProfile::Print);
     let budget = opts.tri_budget.or(game.then_some(GAME_TRI_BUDGET));
@@ -518,7 +528,7 @@ pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObj
         .objects
         .values()
         .filter(|o| o.visible && scene.meshes.contains_key(&o.mesh_id) && keep(o))
-        .map(|o| (o, MeshPose::at_frame(scene, &ev, o, &scene.meshes[&o.mesh_id])))
+        .map(|o| (o, MeshPose::at_frame(scene, ev, o, &scene.meshes[&o.mesh_id])))
         .collect();
     // Rigid instances share topology. Skinning can collapse faces,
     // change volume and alter thickness even for the same rest mesh.

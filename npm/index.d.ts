@@ -187,12 +187,13 @@ export class Scene {
   addImage(name: string, width: number, height: number, rgba: Uint8Array | Uint8ClampedArray): void;
   /** Rejects while maps are bound. Use eval('') to reset the current scene first. */
   clearImages(): void;
-  eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean }): EvalInfo;
+  /** The frame selects bounds and checks. Explicit expect(...,frame=...) takes priority. */
+  eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean; frame?: number }): EvalInfo;
   summary(): SceneSummary;
   summaryText(): string;
   materials(): Record<string, Record<string, unknown>>;
   /** Framing is judged for a width x height picture (default 800 x 600, as the CLI). */
-  lint(opts?: { width?: number; height?: number }): LintResult;
+  lint(opts?: { width?: number; height?: number; frame?: number }): LintResult;
   glb(): Uint8Array;
   renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number }): Uint8Array;
   renderFilmstrip(opts?: { width?: number; height?: number }): Uint8Array;

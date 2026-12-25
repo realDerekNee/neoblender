@@ -48,6 +48,25 @@ expect("in_frame",pin,frame=10)`;
   assert.throws(() => scene.eval('limit_loc(pin,min=(0,1,0),max=(0,0,0))', edit), /y limits/);
   assert.deepEqual(scene.glb(), posed);
 
+  const atStill = hinge.replaceAll(',frame=10)', ')');
+  for (const frame of [NaN, Infinity, null, '10']) {
+    assert.throws(() => scene.eval('a=cube(1)', { frame }), RangeError);
+    assert.throws(() => scene.lint({ frame }), RangeError);
+  }
+  assert.throws(() => scene.eval(atStill, { frame: 0, requireExpect: true }), /EXPECT/);
+  assert.deepEqual(scene.glb(), posed);
+  const at10 = scene.eval(atStill, { frame: 10, requireExpect: true });
+  assert.equal(at10.expect.passed, 3);
+  assert.deepEqual(at10.expect.results.map(r => r.frame), [0, 10, 10]);
+  assert.equal(scene.summary().objects.pin.pos[0], 1);
+  assert.equal(scene.lint({ frame: 10 }).report.contacts.length, 1);
+  assert.equal(scene.lint({ frame: 0 }).report.contacts.length, 0);
+  assert.deepEqual(scene.glb(), posed);
+  const middle = await evaluate(atStill, { frame: 2.5, glb: false });
+  assert.ok(Math.abs(middle.summary.objects.pin.pos[0] - Math.sin(Math.PI / 8)) < 1e-12);
+  assert.equal(middle.expect.failed, 2);
+  assert.equal(middle.lint.report.contacts.length, 0);
+
   // Loose bounding boxes alone cannot prove contact.
   scene.eval('units("m")\na=torus(.4,.09,32,16)\nb=sphere(.1,32,16)');
   assert.deepEqual(scene.lint().report.contacts, []);

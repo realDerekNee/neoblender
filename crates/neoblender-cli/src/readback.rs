@@ -240,12 +240,17 @@ impl Readback {
 /// importer (`.usda`, `.3mf`, `.blend`, ...).
 #[cfg(test)]
 pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
-    read_back_from(scene, scene, path)
+    read_back_from(scene, scene, path, None)
 }
 
 /// Read-back of a scene prepared for export from `source` (e.g. with its IK baked into bone tracks); `source`
 /// tells which rigs are posed by `ik()` for the explanation of rest-pose findings.
-pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Option<Readback> {
+pub(crate) fn read_back_from(
+    scene: &Scene,
+    source: &Scene,
+    path: &Path,
+    pose: Option<&neoblender_ir::EvaluatedFrame>,
+) -> Option<Readback> {
     let format = Format::of(path)?;
     let t = Instant::now();
     let ik_rigs: HashSet<&str> = source
@@ -254,7 +259,9 @@ pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Opti
         .filter(|t| matches!(t.channel, AnimChannel::IkTarget { .. }))
         .map(|t| t.target_id.as_str())
         .collect();
-    let expected = describe_scene(scene, format, &ik_rigs);
+    // Only static geometry gets a frame snapshot. The GLB still carries
+    // all animation channels and is checked at its actual start.
+    let expected = describe_scene(scene, format, &ik_rigs, pose.filter(|_| format != Format::Glb));
     let meters = scene.units.to_meters_scale();
     // glTF is written in meters; OBJ / STL in scene units.
     let to_scene = if format == Format::Glb { 1.0 / meters } else { 1.0 };
@@ -511,9 +518,17 @@ fn motion_note(scene: &Scene, id: &str, ik_rigs: &HashSet<&str>) -> Option<(Stri
     None
 }
 
-/// The scene's visible mesh objects at the timeline start, named as `format` names them (`.stl`: one merged mesh).
-pub(crate) fn describe_scene(scene: &Scene, format: Format, ik_rigs: &HashSet<&str>) -> Desc {
-    let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
+/// Visible meshes at the selected still or timeline start (.stl merges them).
+fn describe_scene(
+    scene: &Scene,
+    format: Format,
+    ik_rigs: &HashSet<&str>,
+    pose: Option<&neoblender_ir::EvaluatedFrame>,
+) -> Desc {
+    let start = pose
+        .is_none()
+        .then(|| evaluate_frame(scene, scene.timeline.start_frame as f64));
+    let ev = pose.or(start.as_ref()).unwrap();
     let mut objects = Vec::new();
     for (id, obj) in &scene.objects {
         let Some(mesh) = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible) else {
@@ -522,8 +537,12 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format, ik_rigs: &HashSet<&s
         if mesh.positions.is_empty() || mesh.indices.is_empty() {
             continue;
         }
-        let (min, max) = scene_bounds(MeshPose::at_frame(scene, &ev, obj, mesh));
-        let motion = motion_note(scene, id, ik_rigs);
+        let (min, max) = scene_bounds(MeshPose::at_frame(scene, ev, obj, mesh));
+        let motion = if pose.is_some() {
+            None
+        } else {
+            motion_note(scene, id, ik_rigs)
+        };
         let rest = motion.as_ref().map(|(_, cause)| {
             let (rmin, rmax) = scene_bounds(MeshPose::rigid(mesh, rest_world(scene, id)));
             (cause.clone(), rmin, rmax)
@@ -1442,7 +1461,7 @@ mod tests {
         for (ext, s) in [("glb", &baked), ("obj", &scene)] {
             let p = temp(&format!("rig.{ext}"));
             neoblender_export::export_by_extension(s, &p).unwrap();
-            let rb = read_back_from(s, &scene, &p).unwrap();
+            let rb = read_back_from(s, &scene, &p, None).unwrap();
             let got: Vec<(&str, &str)> = rb.findings.iter().map(|f| (f.kind, f.objects[0].as_str())).collect();
             assert_eq!(
                 got,
@@ -1625,7 +1644,7 @@ mod tests {
         let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
         let verify = |bytes: &[u8], expected: &str| {
             std::fs::write(&path, bytes).unwrap();
-            let rb = read_back_from(&scene, &source, &path).unwrap();
+            let rb = read_back_from(&scene, &source, &path, None).unwrap();
             assert!(!rb.clean && rb.tris == rb.file_tris);
             assert!(rb.findings.iter().all(|f| f.kind == "animation"));
             assert!(rb.lines("arm").join(" ").contains(expected), "{rb:?}");

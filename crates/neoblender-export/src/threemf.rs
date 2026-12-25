@@ -1,12 +1,12 @@
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
-use neoblender_ir::{Mat4, Material, Scene, Units, Vec3};
+use neoblender_ir::{EvaluatedFrame, Mat4, Material, Scene, Units};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as FmtWrite;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
-use crate::object_world_matrix;
+use crate::mesh_pose;
 
 /// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320), as used by ZIP.
 pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
@@ -140,13 +140,6 @@ fn units_to_3mf(units: Units) -> &'static str {
     }
 }
 
-fn mat4_det3(m: &Mat4) -> f64 {
-    let c0 = Vec3::new(m.cols[0][0], m.cols[0][1], m.cols[0][2]);
-    let c1 = Vec3::new(m.cols[1][0], m.cols[1][1], m.cols[1][2]);
-    let c2 = Vec3::new(m.cols[2][0], m.cols[2][1], m.cols[2][2]);
-    c0.dot(c1.cross(c2))
-}
-
 fn format_3mf_transform(m: &Mat4) -> String {
     // 3MF row-vector affine 4x3 matrix:
     // m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32
@@ -206,6 +199,11 @@ const RELS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 
 /// Build a complete `.3mf` ZIP archive in memory.
 pub fn export_3mf_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
+    export_3mf_bytes_at(scene, None)
+}
+
+/// Encode the selected pose without expanding rigid instances.
+pub fn export_3mf_bytes_at(scene: &Scene, frame: Option<&EvaluatedFrame>) -> Result<Vec<u8>, String> {
     let unit_str = units_to_3mf(scene.units);
 
     // Collect materials used by visible objects
@@ -267,14 +265,13 @@ pub fn export_3mf_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
             _ => continue,
         };
 
-        let world = object_world_matrix(scene, obj_id);
-        let is_mirrored = mat4_det3(&world) < 0.0;
+        let pose = mesh_pose(scene, frame, obj, mesh);
+        let world = *pose.object_world();
         let pindex_opt = mat_pindex.get(&obj.material_id).copied();
 
-        if is_mirrored {
-            // Bake negative-determinant transform & flipped winding into a dedicated resource
-            let mut baked = mesh.clone();
-            baked.transform(&world);
+        if pose.skinned() || world.reverses_winding() {
+            // A non-rigid pose or a winding change needs its own mesh.
+            let baked = pose.surface();
             let res_id = next_res_id;
             next_res_id += 1;
 
@@ -371,7 +368,11 @@ fn write_object_mesh_xml(
 
 /// Export a NeoBlender `Scene` to a 3D-printing `.3mf` file.
 pub fn export_3mf(scene: &Scene, out_path: &Path) -> Result<(), String> {
-    let bytes = export_3mf_bytes(scene)?;
+    export_3mf_at(scene, out_path, None)
+}
+
+pub(crate) fn export_3mf_at(scene: &Scene, out_path: &Path, frame: Option<&EvaluatedFrame>) -> Result<(), String> {
+    let bytes = export_3mf_bytes_at(scene, frame)?;
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)

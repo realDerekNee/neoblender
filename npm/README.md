@@ -30,6 +30,13 @@ declared and every check passed. Both `evaluate` and `Scene.eval` support
 The default returns `expect` and `expect_text` when checks exist. GLB export samples
 IK to joint rotations and leaves editable IK targets in the session.
 
+Use `eval --frame 10 --require-expect` to check and preview a specific pose.
+In JavaScript, `evaluate(src, { frame: 10, requireExpect: true, render: 'cam' })`
+uses that pose for returned bounds, spatial lint, stills and checks without
+their own `frame=`. Fractional frames are supported. In a session pass
+`{ frame: 10 }` to each of `scene.eval`, `scene.lint` and rendering calls.
+Each call has its own frame. GLB and filmstrip exports keep the timeline.
+
 ## Library
 
 ```js

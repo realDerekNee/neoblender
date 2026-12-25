@@ -5,10 +5,12 @@
 //! GPL-3.0-or-later): typed checks stated next to an edit and verified by the host, a failure reports what was
 //! observed instead of a bare `false`, and only stated checks certify intent. Design only, from angelo's public
 //! design documents; no angelo source code was copied or translated. The measurements are NeoBlender's own:
-//! [`crate::measure_between`] / [`measure_bounds`], [`check_objects`], and the camera projection of lint's framing.
+//! [`crate::measure_between`] / [`measure_bounds`], [`crate::check_objects`], and the camera projection of lint's framing.
 
-use crate::check::{analyze_mesh, check_objects, CheckOptions};
-use crate::kinematics::{camera_at, evaluate_frame};
+use crate::check::{analyze_mesh, check_frame_objects, CheckOptions};
+#[cfg(test)]
+use crate::kinematics::evaluate_frame;
+use crate::kinematics::{camera_at, FrameSampler};
 use crate::measure::{measure_bounds, measure_surfaces, mesh_pose, MeasuredSurface};
 use neoblender_ir::{
     fmt_len, unit_suffix, Aabb, Anchor, EvaluatedFrame, ExpectReport, ExpectResult, ExpectSpec, Expectation, Mat4,
@@ -48,27 +50,45 @@ pub fn pattern_matches(pattern: &str, id: &str) -> bool {
 /// Verify every expectation on `scene`. Each one is evaluated at its own `frame=`, else at `frame`, else at the
 /// timeline start. Missing objects make that expectation fail (they are not errors here).
 pub fn verify_expectations(scene: &Scene, exps: &[Expectation], frame: Option<f64>) -> ExpectReport {
-    let start = scene.timeline.start_frame as f64;
-    let mut frames: Vec<EvaluatedFrame> = Vec::new();
-    let mut analyses: HashMap<String, MeshAnalysis> = HashMap::new();
-    let mut queries = Measurements::new(exps.len() > 1);
-    let mut results = Vec::with_capacity(exps.len());
-    for e in exps {
-        let f = e.frame.or(frame).unwrap_or(start);
-        let idx = match frames.iter().position(|ev| ev.frame == f) {
-            Some(i) => i,
-            None => {
-                frames.push(evaluate_frame(scene, f));
-                frames.len() - 1
-            }
-        };
+    verify_scheduled(scene, exps, frame.unwrap_or(scene.timeline.start_frame as f64), None)
+}
+
+/// Reuse the requested pose. A statement's own frame still takes precedence.
+pub fn verify_expectations_at(scene: &Scene, exps: &[Expectation], ev: &EvaluatedFrame) -> ExpectReport {
+    verify_scheduled(scene, exps, ev.frame, Some(ev))
+}
+
+fn verify_scheduled(
+    scene: &Scene,
+    exps: &[Expectation],
+    default: f64,
+    selected: Option<&EvaluatedFrame>,
+) -> ExpectReport {
+    let frame = |i: usize| exps[i].frame.unwrap_or(default);
+    let mut analyses = HashMap::new();
+    // Group by frame so we only keep one additional pose and its query
+    // cache alive, even for thousands of interleaved checks. Preserve the
+    // original declaration order in the report and within each group.
+    let mut order: Vec<usize> = (0..exps.len()).collect();
+    if (1..exps.len()).any(|i| frame(i) != frame(0)) {
+        order.sort_unstable_by_key(|&i| (frame(i).to_bits(), i));
+    }
+    let mut results: Vec<_> = (0..exps.len()).map(|_| None).collect();
+    let mut sampler = FrameSampler::new(scene);
+    for group in order.chunk_by(|&i, &j| frame(i) == frame(j)) {
+        let f = frame(group[0]);
+        let ev = selected.filter(|ev| ev.frame == f).unwrap_or_else(|| sampler.sample(f));
         let cx = Ctx {
             scene,
-            ev: &frames[idx],
+            ev,
             units: scene.units,
         };
-        results.push(cx.verify(e, &mut analyses, &mut queries));
+        let mut queries = Measurements::new(group.len() > 1);
+        for &i in group {
+            results[i] = Some(cx.verify(&exps[i], &mut analyses, &mut queries));
+        }
     }
+    let results: Vec<_> = results.into_iter().map(Option::unwrap).collect();
     let failed = results.iter().filter(|r| !r.pass).count();
     ExpectReport {
         units: scene.units,
@@ -701,7 +721,7 @@ impl<'s> Ctx<'s, '_> {
             tri_budget: None,
             frame: Some(self.ev.frame),
         };
-        let rep = check_objects(self.scene, &opts, |o| {
+        let rep = check_frame_objects(self.scene, self.ev, &opts, |o| {
             ids.as_ref().is_none_or(|v| v.contains(&o.id.as_str()))
         });
         let bad: Vec<_> = rep.objects.iter().filter(|o| !o.errors.is_empty()).collect();

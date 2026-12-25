@@ -526,7 +526,13 @@ impl SceneSession {
     /// assigned to a new name) but are still visible.
     /// `aspect`: width / height of the picture the framing is judged for (the caller's output size).
     pub fn lint(&self, check_temporal: bool, aspect: f64) -> LintReport {
-        let mut report = analyze_scene_lint(&self.scene, check_temporal, aspect);
+        let ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        self.lint_at(&ev, check_temporal, aspect)
+    }
+
+    /// Session lint at an evaluated frame from the current scene.
+    pub fn lint_at(&self, ev: &EvaluatedFrame, check_temporal: bool, aspect: f64) -> LintReport {
+        let mut report = analyze_frame_lint(&self.scene, ev, check_temporal, aspect);
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {
@@ -544,11 +550,8 @@ impl SceneSession {
                 HelperUse::Base { op, into } => {
                     // Only when the two still overlap: `b = a | cut(h) | move(2,0,0)` is a deliberate copy.
                     let overlap = visible(into)
-                        && match (
-                            self.resolve_aabb(&Value::ObjectRef(id.clone()), "lint"),
-                            self.resolve_aabb(&Value::ObjectRef(into.clone()), "lint"),
-                        ) {
-                            (Ok(a), Ok(b)) => (0..3).all(|k| {
+                        && match (ev.object_aabb.get(id), ev.object_aabb.get(into)) {
+                            (Some(a), Some(b)) => (0..3).all(|k| {
                                 a.min.to_array()[k].max(b.min.to_array()[k]) + 1e-6
                                     < a.max.to_array()[k].min(b.max.to_array()[k])
                             }),
@@ -705,6 +708,11 @@ impl SceneSession {
     /// timeline start); `None` when none were declared, so scripts without `expect` report nothing new.
     pub fn verify_expectations(&self, frame: Option<f64>) -> Option<ExpectReport> {
         (!self.expectations.is_empty()).then(|| verify_expectations(&self.scene, &self.expectations, frame))
+    }
+
+    /// Use the already evaluated pose for checks without an explicit frame.
+    pub fn verify_at(&self, ev: &EvaluatedFrame) -> Option<ExpectReport> {
+        (!self.expectations.is_empty()).then(|| verify_expectations_at(&self.scene, &self.expectations, ev))
     }
 
     /// After a script ran: the objects and cameras its new expectations name must exist now (they may be defined

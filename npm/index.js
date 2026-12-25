@@ -287,9 +287,11 @@ export class Scene {
   }
 
   /** Evaluate DSL. Returns `{summary, delta, text, delta_text}`; `text` is what the CLI prints. */
-  eval(src, { reset = true, requireExpect = false } = {}) {
+  eval(src, { reset = true, requireExpect = false, frame } = {}) {
+    frameNumber(frame);
     if (typeof reset !== 'boolean') throw new TypeError('reset must be a boolean');
     if (typeof requireExpect !== 'boolean') throw new TypeError('requireExpect must be a boolean');
+    if (frame !== undefined) return JSON.parse(call(() => this._s.evalAt(String(src), reset, requireExpect, frame)));
     return JSON.parse(call(() => requireExpect
       ? this._s.evalGuarded(String(src), reset) : this._s.eval(String(src), reset)));
   }
@@ -311,10 +313,11 @@ export class Scene {
 
   /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `neoblender eval --lint -W width -H height`
    * prints. Framing is judged for a `width` x `height` picture. */
-  lint({ width = 800, height = 600 } = {}) {
+  lint({ width = 800, height = 600, frame } = {}) {
+    frameNumber(frame);
     uint(width, 'width', 1);
     uint(height, 'height', 1);
-    const l = JSON.parse(call(() => this._s.lintJson(width, height)));
+    const l = JSON.parse(call(() => this._s.lintJson(width, height, frame)));
     return { clean: l.clean, text: l.text, cliText: l.cli_text, report: l.report };
   }
 
@@ -440,12 +443,12 @@ export async function evaluate(src, opts = {}) {
         s.addImage(name, image?.width, image?.height, image?.rgba);
       }
     }
-    const r = s.eval(src, { requireExpect: opts.requireExpect });
+    const r = s.eval(src, { requireExpect: opts.requireExpect, frame: opts.frame });
     const width = opts.width ?? 800;
     const height = opts.height ?? 600;
     const out = { summary: r.summary, text: r.text, materials: s.materials() };
     if (r.expect) Object.assign(out, { expect: r.expect, expect_text: r.expect_text });
-    if (opts.lint !== false) out.lint = s.lint({ width, height });
+    if (opts.lint !== false) out.lint = s.lint({ width, height, frame: opts.frame });
     if (opts.glb !== false) out.glb = s.glb();
     if (opts.render) {
       const view = opts.render === true ? 'quad' : opts.render;

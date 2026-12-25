@@ -82,7 +82,9 @@ function cmdEval(args) {
     else if ((a === '--height' || a === '-H') && hasVal) height = num(args[++i], a);
     else if ((a === '--samples' || a === '-s') && hasVal) samples = num(args[++i], a);
     else if ((a === '--frame' || a === '-f') && hasVal) {
-      frame = Number(args[++i]);
+      const input = args[++i];
+      if (!input.trim()) throw new RangeError('frame must be finite');
+      frame = Number(input);
       if (!Number.isFinite(frame)) throw new RangeError('frame must be finite');
     } else if (a === '--no-denoise') noDenoise = true;
     else if ((a === '--look' || a === '--view-transform') && hasVal) {
@@ -129,10 +131,10 @@ function cmdEval(args) {
 
   const scene = new Scene();
   const tEval = performance.now();
-  const r = scene.eval(src, { requireExpect });
+  const r = scene.eval(src, { requireExpect, frame });
   const evalMs = performance.now() - tEval;
 
-  const lint = doLint ? scene.lint({ width, height }) : undefined;
+  const lint = doLint ? scene.lint({ width, height, frame }) : undefined;
   if (!json && lint) console.log(lint.cliText);
   if (!json && r.expect_text) console.log(r.expect_text);
   for (const o of outs) {
@@ -168,7 +170,7 @@ function cmdEval(args) {
   }
 
   if (json) {
-    console.log(JSON.stringify({ ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, summary: r.summary, expect: r.expect, lint }));
+    console.log(JSON.stringify({ ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, frame, summary: r.summary, expect: r.expect, lint }));
   } else {
     process.stdout.write(r.text);
     console.log(`DONE: eval=${evalMs.toFixed(2)}ms total=${(performance.now() - t0).toFixed(2)}ms`);

@@ -968,6 +968,66 @@ fn region_render_lays_into_the_last_render_and_reverts() {
 }
 
 #[test]
+fn frame_guard_matches_exported_vertices_and_protects_all_outputs() {
+    let dir = std::env::temp_dir().join(format!("nb-frame-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("input.nb");
+    std::fs::write(&src, include_str!("fixtures/hinge.nb")).unwrap();
+    let outputs = ["obj", "stl", "3mf", "glb", "usda"].map(|ext| dir.join(format!("snap.{ext}")));
+    let invoke = |f, pass| {
+        let mut args = vec![
+            "eval",
+            src.to_str().unwrap(),
+            "--frame",
+            f,
+            "--json",
+            "--lint",
+            "--require-expect",
+        ];
+        for p in &outputs {
+            args.extend(["--out", p.to_str().unwrap()]);
+        }
+        run(&args, pass)
+    };
+    for p in &outputs {
+        std::fs::write(p, b"old").unwrap();
+    }
+    for f in ["0", "2.5"] {
+        let v = invoke(f, false);
+        assert_eq!(v["error"]["code"], "EXPECT");
+        for p in &outputs {
+            assert_eq!(std::fs::read(p).unwrap(), b"old");
+        }
+    }
+    let ok = invoke("10", true);
+    assert_eq!(ok["frame"], 10.);
+    assert_eq!(ok["summary"]["objects"]["pin"]["pos"][0], 1.);
+    assert_eq!(ok["lint"]["report"]["contacts"].as_array().unwrap().len(), 1);
+    assert_eq!(ok["expect"]["passed"], 3);
+    assert_eq!(ok["expect"]["results"][0]["frame"], 0.);
+    for index in [0, 1, 3] {
+        assert_eq!(ok["artifacts"][index]["readback"]["clean"], true);
+    }
+    for p in &outputs[..2] {
+        let mesh = neoblender_export::import_mesh(p).unwrap();
+        assert!((mesh.aabb().min.x - 0.9).abs() < 1e-5);
+        assert!((mesh.aabb().max.z - 0.1).abs() < 1e-5);
+    }
+    let held = std::fs::read(&outputs[3]).unwrap();
+    let static_pose = std::fs::read(&outputs[2]).unwrap();
+    let mut rest = vec!["eval", src.to_str().unwrap(), "--json"];
+    for p in &outputs {
+        rest.extend(["--out", p.to_str().unwrap()]);
+    }
+    run(&rest, true);
+    assert_eq!(held, std::fs::read(&outputs[3]).unwrap());
+    assert_ne!(static_pose, std::fs::read(&outputs[2]).unwrap());
+    let mesh = neoblender_export::import_mesh(&outputs[1]).unwrap();
+    assert!((mesh.aabb().max.z - 1.1).abs() < 1e-5);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn require_expect_protects_existing_artifacts() {
     let d = std::env::temp_dir().join(format!("nb-guard-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

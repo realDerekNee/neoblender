@@ -21,6 +21,12 @@ fn meters(units: Units, m: f64) -> f64 {
 /// for a picture of `aspect` (width / height) — the size the caller renders, e.g. 1280 x 720 -> 16 / 9.
 pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> LintReport {
     let f0 = evaluate_frame(scene, scene.timeline.start_frame as f64);
+    analyze_frame_lint(scene, &f0, check_temporal, aspect)
+}
+
+/// Check a specific pose for spatial issues. Temporal checks still span
+/// the original timeline, independent of the requested still frame.
+pub fn analyze_frame_lint(scene: &Scene, f0: &EvaluatedFrame, check_temporal: bool, aspect: f64) -> LintReport {
     let u = scene.units;
     let to_m = u.to_meters_scale();
     let mut report = LintReport {
@@ -40,7 +46,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
             continue;
         };
-        let pose = MeshPose::at_frame(scene, &f0, obj, mesh);
+        let pose = MeshPose::at_frame(scene, f0, obj, mesh);
         if let Some(a) = &obj.rig_attach {
             let rig = &a.rig_id;
             match &a.bone_name {
@@ -183,7 +189,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
             relation,
         });
     });
-    if let Some(w) = camera_inside(scene, &f0, &bounded, &bounds, &prepared) {
+    if let Some(w) = camera_inside(scene, f0, &bounded, &bounds, &prepared) {
         report.warnings.push(w);
     }
 
@@ -191,7 +197,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
 
     // 3. Camera Framing Analysis
     if !report.parts.is_empty() {
-        report.framing = Some(analyze_camera_framing(scene, &f0, aspect));
+        report.framing = Some(analyze_camera_framing(scene, f0, aspect));
     }
 
     // 4. Temporal Animation Lint (scan sampled frames for mid-motion clipping, ground penetration, or leaving frame)
@@ -199,16 +205,21 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         let start = scene.timeline.start_frame as f64;
         let end = scene.timeline.end_frame as f64;
         let steps = 12usize;
-        let initial_grounded: Vec<_> = bounded
+        // A still taken mid-motion does not redefine the initial ground
+        // contact. Keep the same temporal scan for every selected frame.
+        let initial = (f0.frame != start).then(|| evaluate_frame(scene, start));
+        let start_pose = initial.as_ref().unwrap_or(f0);
+        let initial_grounded: Vec<_> = start_pose
+            .object_aabb
             .iter()
-            .zip(&bounds)
             .filter(|(_, bb)| bb.min.z >= -meters(u, 0.002) && bb.min.z <= meters(u, 0.02))
-            .map(|(part, _)| part.id)
+            .map(|(id, _)| id)
             .collect();
 
+        let mut sampler = crate::FrameSampler::new(scene);
         for s in 1..=steps {
             let fr = start + (end - start) * (s as f64 / steps as f64);
-            let ev = evaluate_frame(scene, fr);
+            let ev = if fr == f0.frame { f0 } else { sampler.sample(fr) };
 
             for &id in &initial_grounded {
                 if let Some(bb) = ev.object_aabb.get(id) {
@@ -227,7 +238,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
                 }
             }
 
-            let framing = analyze_camera_framing(scene, &ev, aspect);
+            let framing = analyze_camera_framing(scene, ev, aspect);
             if !framing.behind_camera.is_empty() {
                 report.temporal_issues.push(TemporalIssue {
                     frame: fr,
