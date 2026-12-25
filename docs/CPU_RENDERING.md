@@ -4,6 +4,52 @@ The CPU path tracer can run in a resident process or in a fresh CLI process.
 The two timings answer different questions. Measure both when changing
 scene preparation, shader tables or denoising.
 
+## Authoring image materials
+
+A printed dial can take four separate images. Run the script from the directory
+containing the images. Use the path tracer for material checks.
+
+```python
+units("m")
+dial = box(2, 0.002, 2) | mat("dial", project="flat",
+    base_color_map="ink.png", alpha_map="aperture.png", alpha_mode="mask",
+    roughness_map="satin.png", metallic_map="alloy.png")
+```
+
+The same slots work on `material`, `set_material` and `restyle`. Use PNG or
+JPEG files, or SVG artwork rasterized on the native host. One evaluation
+checks each raster header once. The renderer and GLB writer read the full pixels
+when needed.
+
+| Argument | Input | Effect |
+| --- | --- | --- |
+| `base_color_map` | sRGB RGB | Multiplies `color` or `base_color`. Use `alpha_mode="blend"` or `"mask"` for the A channel. |
+| `emission_map` | sRGB RGB | Multiplies `emission_color` and `emission_strength`. |
+| `roughness_map`, `metallic_map` | Linear G, B | Multiply the corresponding scalar. Single-channel grey images work for either. |
+| `alpha_map` | Linear G | Multiplies the base image's alpha and scalar `alpha`. Defaults to blending. |
+| `normal_map` | Linear RGB | OpenGL tangent normals, with nonnegative `normal_scale` (default 1). |
+| `ao_map` | Linear R | glTF occlusion with `ao_strength` in 0..1. The path tracer already computes occlusion. |
+| `orm_map` | Linear RGB | Packed occlusion, roughness and metallic. Use this in place of those three slots. |
+
+Explicit map multipliers default to white or 1, even on a preset. Explicit
+zeroes work. The older `image=` shorthand keeps the preset tint and selects
+emission on a glowing material, base colour otherwise. Use the explicit
+slots to control both. A positive `alpha_cutoff` up to 1 selects mask mode.
+Mask mode defaults to 0.5. Use `alpha_mode="opaque"` for an opaque base map.
+
+A new image uses `project="auto"` by default. Use `"flat"` for a screen,
+`"wrap"` around Z or `"uv"` to preserve existing UVs. Reusing a named
+material alone keeps the target's UVs. A projection edit detaches a shared
+mesh only when its coordinates change. Newly supplied maps clamp at the
+edges. Set `wrap="repeat"` or `wrap="mirror"` for tiling, and `flip_y=true`
+for bottom-up UVs such as OBJ. For example, on an imported part use
+`set_material(part, "finish", base_color_map="ink.png", project="uv", flip_y=true)`.
+
+GLB stores alpha with base colour and combines roughness and metallic into
+one image. Use matching dimensions, samplers and UVs for exact packing.
+Different dimensions need resampling. Incompatible samplers or UVs cannot
+share one glTF texture, so check the export's read-back findings.
+
 ## Rendering a still
 
 ```sh

@@ -42,11 +42,13 @@ pub(super) struct Resources {
     // Narrow candidates by color and surface properties, always verify the entire Material.
     custom: HashMap<(String, [u32; 3], u32, u32), Vec<String>>,
     aliases: HashMap<String, String>,
+    pictures: images::Pictures,
 }
 
 impl Resources {
     pub(super) fn finish(&mut self) {
         self.primitives.clear();
+        self.pictures.finish();
     }
 
     pub(super) fn forget_mesh(&mut self, key: &str) {
@@ -363,10 +365,7 @@ impl SceneSession {
             mat.alpha = v.as_f64("alpha")? as f32;
             customized = true;
         }
-        if let Some(v) = a.kw.get("image") {
-            super::images::attach_image(&mut mat, &v.as_str("image")?)?;
-            customized = true;
-        }
+        customized |= self.resources.pictures.bind(&mut mat, a)?;
         if let Some(tv) = a.kw.get("tex") {
             let tname = tv.as_str("tex")?;
             let sc = a.f64_or(99, "scale", 4.0)? as f32;

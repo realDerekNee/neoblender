@@ -58,6 +58,10 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    Pictures: `material(..., image="art.svg")` (SVG text and shapes, or PNG/JPEG) lights up on an
    emitting material, else is printed. UVs follow the part: thin parts flat across the face (upright as
    seen from -y), round parts around z centred on -y (`project="flat"|"wrap"`).
+   - PBR maps on `mat` or `set_material` take `base_color_map="ink.png"`, `emission_map=`,
+     `normal_map=`, `alpha_map=` (green, `alpha_cutoff=0.5` for a cutout), `orm_map=` (occlusion R,
+     roughness G, metallic B) or separate `ao_map=`, `roughness_map=`, `metallic_map=`. Use
+     `project="uv"` to keep imported UVs. See docs/CPU_RENDERING.md for factors and wrap modes.
    - Screen, watch face: `glass | material("black_glass", image="face.svg", emission_color=#fff,
      emission_strength=2.5)`, the SVG shaped like the glass on black. Products sell with the screen on.
    - Label: a 0.15 mm tube just outside the bottle (`revolve` a thin rectangle) `| material("paper",

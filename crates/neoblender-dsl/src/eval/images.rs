@@ -4,6 +4,7 @@
 //! part (a screen) is projected flat across its face, a round part (a label wrapped on a bottle) around z.
 use super::EvalArgs;
 use neoblender_ir::{ImageMap, Material, MaterialMaps, TriMesh};
+use std::collections::HashMap;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use std::path::{Path, PathBuf};
 
@@ -11,58 +12,202 @@ use std::path::{Path, PathBuf};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 const SVG_PIXELS: u32 = 2048;
 
-/// Attach `path` to `mat`: emission when the material emits, else base colour. Returns the image file used.
-pub(super) fn attach_image(mat: &mut Material, path: &str) -> Result<String, String> {
-    let file = image_file(path)?;
-    let map = ImageMap {
-        path: file.clone(),
-        transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
-        // Clamp: a label or a screen shows the picture once.
-        wrap_s: 1001,
-        wrap_t: 1001,
-        flip_y: false,
-        srgb: true,
-        channel: 0,
-        uv_set: 0,
-        nearest: false,
-    };
-    let maps = mat.maps.get_or_insert_with(MaterialMaps::default);
-    if mat.emission_strength > 0.0 && mat.emission.iter().any(|c| *c > 0.0) {
-        maps.emissive = Some(map);
-    } else {
-        maps.base_color = Some(map);
+/// A script often uses one image on hundreds of instances, or for several packed channels.
+/// Resolve once per evaluation. File-backed images are checked again on the next evaluation.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Pictures(HashMap<String, String>);
+
+const SLOTS: &[&str] = &[
+    "image",
+    "base_color_map",
+    "emission_map",
+    "roughness_map",
+    "metallic_map",
+    "alpha_map",
+    "normal_map",
+    "ao_map",
+    "orm_map",
+];
+
+impl Pictures {
+    pub(super) fn finish(&mut self) {
+        self.0.clear();
     }
-    Ok(file)
+
+    /// Set the image slots after all scalar overrides have been applied. Keep the
+    /// legacy image= routing and tint. Explicit PBR maps have neutral multipliers
+    /// unless the user supplies factors (including a deliberate zero).
+    pub(super) fn bind(&mut self, mat: &mut Material, a: &EvalArgs) -> Result<bool, String> {
+        let mut supplied = false;
+        let mut control = false;
+        for key in a.kw.keys() {
+            match key.as_str() {
+                "normal_scale" | "ao_strength" | "alpha_cutoff" | "alpha_mode" => control = true,
+                "image" => supplied = true,
+                s if s.ends_with("_map") => {
+                    if !SLOTS.contains(&s) {
+                        return Err(format!(
+                            "material: unknown map '{s}', use one of {}",
+                            SLOTS[1..].join(", ")
+                        ));
+                    }
+                    supplied = true;
+                }
+                _ => {}
+            }
+        }
+        if !supplied && !control {
+            return Ok(false);
+        }
+        let has = |key: &str| a.kw.contains_key(key);
+        if has("image") && (has("base_color_map") || has("emission_map")) {
+            return Err("material: choose image= or the explicit base_color_map= and emission_map= slots".into());
+        }
+        if has("orm_map") && (has("roughness_map") || has("metallic_map") || has("ao_map")) {
+            return Err("material: orm_map already supplies AO, roughness and metallic".into());
+        }
+        let wrap = match a.str_or(99, "wrap", "clamp")?.as_str() {
+            "clamp" => 1001,
+            "repeat" => 1000,
+            "mirror" => 1002,
+            other => return Err(format!("material(wrap=\"{other}\"): use clamp, repeat or mirror")),
+        };
+        let flip_y = a.bool_or(99, "flip_y", false)?;
+        let maps = mat.maps.get_or_insert_with(MaterialMaps::default);
+        for &key in SLOTS {
+            let Some(v) = a.kw.get(key) else { continue };
+            let name = v.as_str(key)?;
+            let path = if let Some(resolved) = self.0.get(&name) {
+                resolved.clone()
+            } else {
+                let resolved = image_file(&name).map_err(|e| format!("material({key}=\"{name}\"): {e}"))?;
+                self.0.insert(name, resolved.clone());
+                resolved
+            };
+            let map = ImageMap {
+                path,
+                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                wrap_s: wrap,
+                wrap_t: wrap,
+                flip_y,
+                srgb: matches!(key, "image" | "base_color_map" | "emission_map"),
+                channel: 0,
+                uv_set: 0,
+                nearest: false,
+            };
+            match key {
+                "image" if mat.emission_strength > 0.0 && mat.emission.iter().any(|c| *c > 0.0) => {
+                    maps.emissive = Some(map)
+                }
+                "image" | "base_color_map" => maps.base_color = Some(map),
+                "emission_map" => maps.emissive = Some(map),
+                "alpha_map" => maps.alpha = Some(map),
+                "normal_map" => maps.normal = Some(map),
+                "roughness_map" => maps.roughness = Some(map),
+                "metallic_map" => maps.metallic = Some(map),
+                "ao_map" => maps.ao = Some(map),
+                "orm_map" => {
+                    maps.roughness = Some(map.clone());
+                    maps.metallic = Some(map.clone());
+                    maps.ao = Some(map);
+                }
+                _ => unreachable!(),
+            }
+        }
+
+        if has("base_color_map") && !has("base_color") && !has("color") {
+            mat.base_color = [1.0; 3];
+        }
+        if has("emission_map") {
+            if !has("emission") && !has("emission_color") {
+                mat.emission = [1.0; 3];
+            }
+            if !has("emission_strength") {
+                mat.emission_strength = 1.0;
+            }
+        }
+        if (has("roughness_map") || has("orm_map")) && !has("roughness") {
+            mat.roughness = 1.0;
+        }
+        if (has("metallic_map") || has("orm_map")) && !has("metallic") {
+            mat.metallic = 1.0;
+        }
+        if has("normal_map") || has("normal_scale") {
+            let n = maps
+                .normal
+                .as_ref()
+                .ok_or("material: normal_scale requires a normal map")?;
+            let s = a.f64_or(99, "normal_scale", 1.0)? as f32;
+            if !s.is_finite() || s < 0.0 {
+                return Err("material: normal_scale must be finite and non-negative".into());
+            }
+            // OpenGL normals point up the image. The generated UVs run down it.
+            maps.normal_scale = [s, if n.flip_y { s } else { -s }];
+        }
+        if has("ao_map") || has("orm_map") || has("ao_strength") {
+            if maps.ao.is_none() {
+                return Err("material: ao_strength requires an occlusion map".into());
+            }
+            let s = a.f64_or(99, "ao_strength", 1.0)?;
+            if !(0.0..=1.0).contains(&s) {
+                return Err("material: ao_strength must be in 0..1".into());
+            }
+            // glTF occlusion is a raster approximation. Avoid baking it into traced albedo.
+            maps.ao_indirect_only = true;
+            maps.ao_strength = s as f32;
+        }
+        if has("alpha_map") || has("alpha_mode") || has("alpha_cutoff") {
+            if maps.alpha.is_none() && maps.base_color.is_none() {
+                return Err("material: alpha_mode and alpha_cutoff need a base colour or alpha map".into());
+            }
+            let default = if has("alpha_cutoff") { "mask" } else { "blend" };
+            let mode = a.str_or(99, "alpha_mode", default)?;
+            if mode != "mask" && has("alpha_cutoff") {
+                return Err("material: alpha_cutoff requires alpha_mode=\"mask\"".into());
+            }
+            maps.transparent = mode == "blend";
+            maps.alpha_test = match mode.as_str() {
+                "mask" => {
+                    let cutoff = a.f64_or(99, "alpha_cutoff", 0.5)?;
+                    if !(cutoff > 0.0 && cutoff <= 1.0 && cutoff as f32 > 0.0) {
+                        return Err("material: alpha_cutoff must be in (0, 1]".into());
+                    }
+                    cutoff as f32
+                }
+                "blend" => 0.0,
+                "opaque" if !has("alpha_map") && mat.alpha == 1.0 => 0.0,
+                "opaque" => return Err("material: opaque mode conflicts with alpha_map or alpha below 1".into()),
+                _ => return Err("material: alpha_mode must be blend, mask or opaque".into()),
+            };
+        }
+        Ok(true)
+    }
 }
 
 // Browser and Node builds have no filesystem or system font database.
 // Avoid linking the native SVG rasterizer into the WebAssembly module.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn image_file(path: &str) -> Result<String, String> {
-    Err(format!(
-        "material(image=\"{path}\") needs a local file. Register decoded pixels with Tracer.addImage in WebAssembly"
-    ))
+fn image_file(_path: &str) -> Result<String, String> {
+    Err("needs a local file. Register decoded pixels with Tracer.addImage in WebAssembly".into())
 }
 
 /// The image as an absolute PNG/JPEG path (an SVG is rasterised once into the temp folder, keyed by its content).
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 fn image_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
-    let bytes = std::fs::read(p).map_err(|e| format!("material(image=\"{path}\"): cannot read the file ({e})"))?;
     let ext = p
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" => Ok(std::fs::canonicalize(p)
-            .unwrap_or_else(|_| p.to_path_buf())
-            .to_string_lossy()
-            .into_owned()),
-        "svg" => rasterize_svg(path, &bytes),
-        _ => Err(format!(
-            "material(image=\"{path}\"): use an .svg (text and shapes, drawn here), .png or .jpg"
-        )),
+        "png" | "jpg" | "jpeg" => neoblender_export::gltf_import::checked_image_path(p.to_owned())
+            .map(|abs| abs.to_string_lossy().into_owned()),
+        "svg" => {
+            let bytes = std::fs::read(p).map_err(|e| format!("cannot read the file ({e})"))?;
+            rasterize_svg(path, &bytes)
+        }
+        _ => Err("use an .svg (text and shapes, drawn here), .png or .jpg".into()),
     }
 }
 
@@ -131,7 +276,7 @@ pub(super) enum Projection {
 }
 
 pub(super) fn changes_uvs(key: &str) -> bool {
-    matches!(key, "project" | "image")
+    key == "project" || SLOTS.contains(&key)
 }
 
 pub(super) fn projection(mat: &Material, args: &EvalArgs, has_uvs: bool) -> Result<Option<Projection>, String> {
