@@ -64,7 +64,10 @@ impl SceneSession {
                 continue;
             }
             if let Some(mesh) = self.scene.meshes.get_mut(&obj.mesh_id) {
-                compute_auto_skin_weights(mesh, &rig);
+                if !rig.bones.is_empty() && !mesh.positions.is_empty() {
+                    self.edits.before_rebind(&obj.mesh_id, mesh);
+                    compute_auto_skin_weights(mesh, &rig);
+                }
             }
         }
         self.scene.rigs.insert(rig.id.clone(), rig);

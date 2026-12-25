@@ -89,7 +89,7 @@ impl SceneSession {
             if self.scene.meshes.contains_key(&key) {
                 return Err(format!("inst: mesh '{key}' already exists. Choose a different prefix."));
             }
-            self.scene.meshes.insert(key.clone(), mesh);
+            self.put_mesh(key.clone(), mesh);
             self.scene
                 .materials
                 .entry(material.clone())
@@ -108,7 +108,7 @@ impl SceneSession {
                 let mut tags = proto.tags.clone();
                 let (id, parent, transform) = if i == 0 {
                     if explicit {
-                        self.vars.insert(root.clone(), Value::ObjectRef(root.clone()));
+                        self.put_var(root.clone(), Value::ObjectRef(root.clone()));
                     }
                     let transform = Transform {
                         translation: positions[idx],

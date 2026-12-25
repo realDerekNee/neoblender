@@ -440,7 +440,7 @@ flowchart LR
 | `crates/neoblender-kernel` | Watertight primitives, dual-BVH CSG, multi-loop bevel, Loop subsurf, shell, FK/IK solver, lint |
 | `crates/neoblender-render` | Metal and NVIDIA (OptiX + CUDA) path tracers, CPU BVH4 tracer, denoisers, temporal filter, studio raster, SVG, MP4 |
 | `crates/neoblender-export` | Pure-Rust `.glb`, `.usda`, `.obj`, `.stl`, `.3mf` exporters and importers |
-| `crates/neoblender-dsl` | Declarative pipe + timeline + rig/constraint DSL with O(1) snapshots |
+| `crates/neoblender-dsl` | Declarative pipe + timeline + rig/constraint DSL, transactional edits and named snapshots |
 | `crates/neoblender-bridge` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`neoblender_bridge/`) |
 | `crates/neoblender-cli` | Unified `neoblender` binary (CLI, MCP stdio server, HTTP worker, daemon) |
 | `npm/` | Private WebAssembly package (build and install the local tarball) |

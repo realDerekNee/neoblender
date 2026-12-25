@@ -1,5 +1,5 @@
 //! Share the assets of independently named parts without sharing their transforms or edits.
-use super::{images, unknown_with_hint, EvalArgs, Expr, MeshPart, SceneSession, Stmt, Value};
+use super::{images, unknown_with_hint, EvalArgs, Expr, MeshPart, SceneSession, Value};
 use neoblender_ir::{Material, ProceduralTex, TriMesh, Vec3};
 use std::collections::HashMap;
 
@@ -11,18 +11,6 @@ fn pure(expr: &Expr) -> bool {
         Expr::BinOp(l, _, r) | Expr::Range(l, r) => pure(l) && pure(r),
         Expr::Call { .. } | Expr::Pipe { .. } => false,
     }
-}
-
-/// Only expressions with no nested calls may borrow the live geometry during a transaction.
-/// New verbs and unknown syntax fall back to the ordinary full rollback path.
-pub(super) fn appearance_only(stmts: &[Stmt]) -> bool {
-    stmts.iter().all(|s| {
-        matches!(s, Stmt::Expr { expr: Expr::Call { name, args, .. }, .. }
-            if matches!(name.as_str(), "set_material" | "cam" | "camera" | "light_sun" |
-                "light_area" | "light_point" | "light_spot" | "light_rig" | "look" | "env")
-                && args.iter().all(|a| pure(&a.value))
-                && (name != "set_material" || !args.iter().any(|a| a.name.as_deref().is_some_and(images::changes_uvs))))
-    })
 }
 
 // The literal primitive recipe is an exact key. Neither rounded content hashes nor position
@@ -225,7 +213,7 @@ impl SceneSession {
         if self.scene.meshes.contains_key(&key) {
             self.resources.forget_mesh(&key);
         }
-        self.scene.meshes.insert(key.clone(), mesh);
+        self.put_mesh(key.clone(), mesh);
         key
     }
 
@@ -301,7 +289,7 @@ impl SceneSession {
                         self.scene.objects.get_mut(id).unwrap().mesh_id = private;
                     } else {
                         self.resources.forget_mesh(&key);
-                        self.scene.meshes.get_mut(&key).unwrap().uvs = uvs;
+                        self.put_uvs(&key, uvs);
                     }
                 }
             }

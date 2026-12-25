@@ -16,7 +16,7 @@ AI Agent (Fused 5-Tool MCP / CLI / HTTP API, about 1,200 schema tokens)
 ┌──────────────────────────────────────────────────────────────┐
 │ Core 1: Pure-Rust Fast Engine (`hb`, ~2-3 MB native binary)  │
 │  • neoblender-dsl:     Declarative Pipe + Scene + Timeline language  │
-│                Content-addressed DAG cache & O(1) snapshots  │
+│                Incremental rollback and named snapshots      │
 │  • neoblender-ir:      Compact Scene/Mesh/Material/Rig/Anim IR       │
 │  • neoblender-image:   Shared PNG/JPEG decoding and texture sampling  │
 │  • neoblender-kernel:  Double-precision watertight meshes, BVH CSG,  │
@@ -155,4 +155,4 @@ How metal-nn runs:
 3. **Zero-Noise Deterministic Lint**: Clean builds emit 0 lint tokens. Defects emit structured 1-line diagnostics with exact penetration/gap metrics and camera framing fix hints.
 4. **Delta-First State Observation**: `nb_observe` returns diffs from the prior turn rather than re-dumping the entire scene graph.
 5. **Visual Compression via Contact Sheets**: 4-view geometry quads and 3x3 animation filmstrips with motion trajectory overlays pack an entire geometry/motion review into a single compact PNG.
-6. **Transactional Exploration**: Instant content-addressed `snapshot` / `rollback` / `branch` lets agents backtrack without regenerating scripts.
+6. **Transactional exploration** saves scene metadata on incremental edits and records the original mesh, variable or Boolean operands on their first replacement. UV projection and rebinding a skin save only the attributes they change. A rejected edit restores the original buffers, including generated shot backdrops. A reset moves the previous state aside until validation succeeds. Explicit `SceneSession::snapshot` and `rollback` copy session state so the same saved scene can be restored repeatedly. Decoded image storage is shared.

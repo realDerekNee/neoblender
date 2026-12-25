@@ -265,9 +265,7 @@ impl SceneSession {
         if backdrop != Backdrop::None {
             let bid = spec.backdrop_id();
             let mesh_key = format!("mesh_{bid}");
-            self.scene
-                .meshes
-                .insert(mesh_key.clone(), TriMesh::new(Vec::new(), Vec::new()));
+            self.put_mesh(mesh_key.clone(), TriMesh::new(Vec::new(), Vec::new()));
             self.scene.objects.insert(
                 bid.clone(),
                 SceneObject {
@@ -507,7 +505,7 @@ impl SceneSession {
         for (lights, backdrop, hidden) in gone {
             self.scene.lights.retain(|l| !lights.contains(&l.id));
             if let Some(o) = self.scene.objects.remove(&backdrop) {
-                self.scene.meshes.remove(&o.mesh_id);
+                self.remove_mesh(&o.mesh_id);
                 self.scene.materials.remove(&o.material_id);
             }
             for h in hidden {
@@ -617,7 +615,7 @@ impl SceneSession {
             let floor_z = mesh.aabb().min.z;
             if let Some(o) = self.scene.objects.get(&bid) {
                 let key = o.mesh_id.clone();
-                self.scene.meshes.insert(key, mesh);
+                self.put_mesh(key, mesh);
             }
             self.scene.materials.insert(bid.clone(), mat);
             // A floor the script made would double the shot's (and fight it where they meet).

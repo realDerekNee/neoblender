@@ -14,6 +14,7 @@ mod placement;
 mod resources;
 mod rigs;
 mod shot;
+mod transaction;
 use placement::Support;
 
 #[derive(Debug, Clone)]
@@ -278,6 +279,7 @@ pub struct SceneSession {
     // restores so the next successful edit also reports the rollback.
     last_observation: Arc<SceneObservation>,
     resources: resources::Resources,
+    edits: transaction::EditLog,
     mat_counter: u32,
     inst_counter: u32,
     light_counter: u32,
@@ -384,6 +386,7 @@ impl SceneSession {
             snapshots: BTreeMap::new(),
             last_observation: Arc::default(),
             resources: resources::Resources::default(),
+            edits: transaction::EditLog::default(),
             mat_counter: 0,
             inst_counter: 0,
             light_counter: 0,
@@ -646,12 +649,6 @@ impl SceneSession {
         check: impl FnOnce(&Self) -> Result<(), String>,
     ) -> Result<(SceneSummary, SceneDiff), String> {
         let stmts = parse(src)?;
-        let appearance = !reset_scene
-            && resources::appearance_only(&stmts)
-            && !self
-                .restyles
-                .iter()
-                .any(|(_, kw)| kw.keys().any(|k| images::changes_uvs(k)));
         let before = if reset_scene {
             // Nothing to copy: move the old state out and start from an empty one.
             let mut fresh = SceneSession::new();
@@ -660,26 +657,12 @@ impl SceneSession {
             fresh.shot_capture = self.shot_capture;
             fresh.scene.images = self.scene.images.clone();
             std::mem::replace(self, fresh)
-        } else if appearance {
-            // None of these operations can touch geometry or helper variables. Retain those
-            // allocations in the live scene instead of cloning them for rollback.
-            let mut state = Self::new();
-            self.swap_geometry(&mut state);
-            let before = self.state_copy();
-            self.swap_geometry(&mut state);
-            before
         } else {
-            self.state_copy()
-        };
-        let rollback = |session: &mut Self, mut before: Self| {
-            if appearance {
-                session.swap_geometry(&mut before);
-            }
-            session.restore_state(before);
+            self.begin_edit()
         };
         let declared_before = self.expectations.len();
         if let Err(e) = self.exec_statements(&stmts) {
-            rollback(self, before);
+            self.reject_edit(before);
             return Err(e);
         }
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
@@ -690,20 +673,15 @@ impl SceneSession {
             .and_then(|()| self.settle_expectations(declared_before))
             .and_then(|()| check(self))
         {
-            rollback(self, before);
+            self.reject_edit(before);
             return Err(e);
         }
         // Validation committed the edit. Free any rollback geometry before
         // allocating new observation data.
         drop(before);
+        self.edits = transaction::EditLog::default();
         self.resources.finish();
         Ok(self.observe_delta())
-    }
-
-    fn swap_geometry(&mut self, other: &mut Self) {
-        std::mem::swap(&mut self.scene.meshes, &mut other.scene.meshes);
-        std::mem::swap(&mut self.scene.editable_booleans, &mut other.scene.editable_booleans);
-        std::mem::swap(&mut self.vars, &mut other.vars);
     }
 
     /// Expectations declared with `expect(...)` so far.
@@ -1462,7 +1440,7 @@ impl SceneSession {
                         .register_primitive(name, expr)
                         .map_err(|e| format!("L{line}: {e}"))?
                 {
-                    self.vars.insert(name.clone(), Value::ObjectRef(name.clone()));
+                    self.put_var(name.clone(), Value::ObjectRef(name.clone()));
                     return Ok(());
                 }
                 // `new = old | ... | merge(x) | ...`: remember `old` as consumed (lint: still visible?).
@@ -1497,15 +1475,15 @@ impl SceneSession {
                         let hidden_helper = name.starts_with('_');
                         if !hidden_helper {
                             self.register_placed(name, part)?;
-                            self.vars.insert(name.clone(), Value::ObjectRef(name.clone()));
+                            self.put_var(name.clone(), Value::ObjectRef(name.clone()));
                         } else {
                             // A helper is a by-value mesh, not a node in the scene's placement graph.
                             part.support = None;
-                            self.vars.insert(name.clone(), Value::Mesh(part));
+                            self.put_var(name.clone(), Value::Mesh(part));
                         }
                     }
                     other => {
-                        self.vars.insert(name.clone(), other);
+                        self.put_var(name.clone(), other);
                     }
                 }
                 Ok(())
@@ -1530,7 +1508,7 @@ impl SceneSession {
                                 k += 1;
                             }
                             self.register_placed(&id, part)?;
-                            self.vars.insert(id.clone(), Value::ObjectRef(id));
+                            self.put_var(id.clone(), Value::ObjectRef(id));
                         }
                         Expr::Ident(var) => {
                             return Err(format!(
@@ -1615,7 +1593,7 @@ impl SceneSession {
                     },
                     bones,
                 })?;
-                self.vars.insert(id.clone(), Value::ObjectRef(id.clone()));
+                self.put_var(id.clone(), Value::ObjectRef(id.clone()));
                 Ok(())
             }
         }
@@ -1666,13 +1644,15 @@ impl SceneSession {
         }
         self.unlink_supports(id);
         let gone = self.begin_replacement(id);
-        self.scene.meshes.entry(EMPTY_NODE_MESH.to_owned()).or_default();
+        if !self.scene.meshes.contains_key(EMPTY_NODE_MESH) {
+            self.put_mesh(EMPTY_NODE_MESH.to_owned(), TriMesh::default());
+        }
         self.publish_object(id, &part, EMPTY_NODE_MESH.to_owned(), pos);
         self.finish_removal(gone);
         let obj = self.scene.objects.get_mut(id).unwrap();
         obj.visible = false;
         obj.transform.rotation_deg = rot;
-        self.vars.insert(id.to_owned(), Value::ObjectRef(id.to_owned()));
+        self.put_var(id.to_owned(), Value::ObjectRef(id.to_owned()));
         Ok(())
     }
 
@@ -1710,7 +1690,7 @@ impl SceneSession {
 
         if let Some(mut local) = part.boolean_stack.take() {
             local.transform(&Mat4::from_translation(-Vec3::from_array(translation)));
-            self.scene.editable_booleans.insert(name.to_string(), *local);
+            self.put_boolean(name, *local);
         }
 
         let mesh_id = self.store_mesh(name, mesh);
