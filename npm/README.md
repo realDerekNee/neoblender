@@ -78,8 +78,10 @@ try {
   const first = frame.png();
   frame.advance(7);             // total of 8 samples
   const refined = frame.png();
+  frame.setDenoise('guided');   // reuse all 8 samples with the preview filter
+  const guided = frame.png();
   const brighter = frame.rgba({ exposure: 0.5, look: 'agx-punchy' });
-  console.log(frame.samples, first.length, refined.length, brighter.length);
+  console.log(frame.samples, first.length, refined.length, guided.length, brighter.length);
 } finally {
   frame.free();
 }
@@ -95,6 +97,16 @@ Create another preview for a new frame or a scene edit. The preview takes
 uniform samples and does not run the liquid pilot passes. Use
 `Scene.renderPathtrace` for a standalone still with its normal sampling policy.
 Tracing is synchronous. Run larger previews in a Web Worker.
+
+Use `denoise: true` for four A-Trous passes or `denoise: 'guided'` for
+three passes tuned for low sample counts. Guided filtering uses the sample
+count, albedo and normals to reduce speckles. It can soften tiny highlights.
+With either option and dimensions of at least 4 × 4, call
+`frame.setDenoise(false)`, `frame.setDenoise(true)` or
+`frame.setDenoise('guided')` to compare the same samples. The default
+`denoise: false` saves memory by omitting guides, so enabling a filter then
+requires a new preview. The separate `renderPathtrace` method still takes a
+boolean for `denoise`.
 
 ### Viewers with their own meshes
 
@@ -140,8 +152,9 @@ context.putImageData(image, 0, 0);
 
 The function leaves the sums intact for further passes. It defaults to AgX
 with zero exposure and accepts the same `look` and `exposure` options as
-`Preview.rgba`. Optional denoising uses four A-Trous passes with the averaged
-albedo and normal guides. Resolve the entire frame to avoid seams at row
+`Preview.rgba`. Use `denoise: true` or `denoise: 'guided'` for the same
+filters as `createPreview`. Both use the averaged albedo and normal guides.
+Resolve the entire frame to avoid seams at row
 boundaries. Camera effects from a scripted scene are available through
 `Scene.createPreview`.
 

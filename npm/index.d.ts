@@ -58,14 +58,17 @@ export interface LintResult {
 export type DisplayLook =
   'agx' | 'agx-punchy' | 'standard' | 'aces-three' | 'neutral' | 'agx-three' | 'reinhard' | 'cineon';
 
+/** false for raw, true for four A-Trous passes, 'guided' for sample-aware filtering. */
+export type PreviewDenoise = boolean | 'guided';
+
 export interface PreviewOptions {
   width?: number;
   height?: number;
   frame?: number;
   maxBounces?: number;
   seed?: number;
-  /** Use A-Trous for displayed images. Defaults to false. */
-  denoise?: boolean;
+  /** Defaults to false. Enable at creation to collect guides for later filter changes. */
+  denoise?: PreviewDenoise;
 }
 
 export interface DisplayOptions {
@@ -78,6 +81,8 @@ export interface Preview {
   readonly samples: number;
   /** Add samples per pixel (one by default), returning the new total. */
   advance(samples?: number): number;
+  /** Leave samples intact. Enabling filtering requires a film created with guides. */
+  setDenoise(denoise: PreviewDenoise): void;
   /** Top-down RGBA8 display pixels. Color settings never retrace the film. */
   rgba(options?: DisplayOptions): Uint8Array;
   png(options?: DisplayOptions): Uint8Array;
@@ -134,7 +139,7 @@ export function resolveSums(sums: Float32Array, options: DisplayOptions & {
   width: number;
   height: number;
   samples: number;
-  denoise?: boolean;
+  denoise?: PreviewDenoise;
 }): Uint8Array;
 
 export class Scene {

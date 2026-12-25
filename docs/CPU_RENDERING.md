@@ -19,6 +19,15 @@ to request a color-only image. Explicit guide consumers such as
 `NB_DUMP_AOV` still receive albedo and normals. The optional adaptive
 sampler uses the actual number of samples accepted at each pixel.
 
+Try `NB_DENOISER=guided` for a low-sample preview. The built-in filter
+uses three A-Trous passes. The first pass tolerates more noisy color at
+low sample counts, then later passes narrow the range. Albedo and normals
+limit mixing across surfaces. This can soften fine detail and isolated
+highlights. Use `NB_DENOISER=atrous` for the original four-pass filter.
+Both choices bypass OIDN. Automatic selection is unchanged. For a paired
+comparison, set `NB_ADAPTIVE=0` and keep the same scene, seed and sample
+count. The guided filter uses one sample count for the whole frame.
+
 For short, wide windows the CPU distributes spans of pixels across the
 worker pool. Film coordinates determine camera rays and sample sequences,
 including the last partial span. Adaptive convergence still uses neighbors
@@ -110,8 +119,11 @@ seed, denoise)` snapshots an evaluated camera and scene. Call `advance(1)`
 followed by `advance(7)` to see the first and eighth sample checkpoints.
 `image(ViewTransform::AgX, exposure)` reuses the resolved HDR image until
 the next advance. Linear color and optional guide sums survive every
-display change. Denoised previews use the built-in A-Trous filter. These
-uniform passes skip adaptive stopping and liquid pilot passes. A standalone
+display change. With `denoise=true` and both dimensions at least four,
+the initial filter is A-Trous. Call `set_filter(PreviewFilter::Guided)`,
+`set_filter(PreviewFilter::Off)` or `set_filter(PreviewFilter::Atrous)`
+to change it. Rebuilding the filtered image requires no new samples.
+Previews created without guides support only `Off`. The uniform passes skip adaptive stopping and liquid pilot passes. A standalone
 still with OIDN or adaptive sampling may look different.
 
 The [npm package](../npm/README.md#progressive-previews) exposes the same

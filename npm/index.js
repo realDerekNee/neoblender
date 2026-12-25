@@ -97,6 +97,13 @@ function uint(value, name, min = 0) {
   return value;
 }
 
+function previewFilter(denoise) {
+  if (denoise === true) return 'atrous';
+  if (denoise === false) return 'off';
+  if (denoise === 'guided') return denoise;
+  throw new TypeError('denoise must be a boolean or "guided"');
+}
+
 /** Display a complete frame from createTracer() sums. Neither input nor tracer is changed. */
 export function resolveSums(sums, { width, height, samples, denoise = false, look = 'agx', exposure = 0 } = {}) {
   requireInit();
@@ -108,8 +115,11 @@ export function resolveSums(sums, { width, height, samples, denoise = false, loo
   uint(samples, 'samples', 1);
   if (!(sums instanceof Float32Array)) throw new TypeError('sums must be a Float32Array');
   if (sums.length !== width * height * 9) throw new RangeError('expected nine sums per pixel');
-  if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean');
+  const mode = previewFilter(denoise);
   if (!Number.isFinite(exposure)) throw new TypeError('exposure must be finite');
+  if (mode === 'guided') {
+    return call(() => wasm.resolveGuidedSums(sums, width, height, samples, String(look), exposure));
+  }
   return call(() => wasm.resolveSums(sums, width, height, samples, denoise, String(look), exposure));
 }
 
@@ -128,6 +138,11 @@ class Preview {
     const p = this._live();
     uint(samples, 'samples', 1);
     return call(() => p.advance(samples));
+  }
+  setDenoise(denoise) {
+    const p = this._live();
+    const mode = previewFilter(denoise);
+    call(() => p.setFilter(mode));
   }
   rgba({ look = 'agx', exposure = 0 } = {}) {
     const p = this._live();
@@ -226,8 +241,15 @@ export class Scene {
     uint(maxBounces, 'maxBounces');
     uint(seed, 'seed');
     if (frame !== undefined && !Number.isFinite(frame)) throw new RangeError('frame must be finite');
-    if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean');
-    return new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, denoise)));
+    const mode = previewFilter(denoise);
+    const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')));
+    try {
+      if (mode === 'guided') preview.setDenoise('guided');
+      return preview;
+    } catch (e) {
+      preview.free();
+      throw e;
+    }
   }
 
   snapshot(name) {
