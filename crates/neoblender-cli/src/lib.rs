@@ -25,6 +25,7 @@ mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
 mod readback;
+mod relight;
 mod requests;
 mod studio_shots;
 mod three;
@@ -191,6 +192,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
         command.as_str(),
         "eval"
             | "render"
+            | "relight"
             | "bpy"
             | "three"
             | "inspect"
@@ -240,6 +242,7 @@ fn run(args: &[String]) -> Result<(), String> {
         args[1].as_str(),
         "eval"
             | "render"
+            | "relight"
             | "bpy"
             | "three"
             | "inspect"
@@ -276,6 +279,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 )
             }
         }
+        "relight" => relight::run(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
         "check" => check::cmd_check(&args[2..]),
         "measure" => check::cmd_measure(&args[2..]),
@@ -354,6 +358,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--shots",
     "--presets",
     "--lights",
+    "--lightmix",
+    "--light-groups",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
@@ -524,6 +530,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut studio_view = StudioView::Quad;
     let mut filmstrip_out: Option<String> = None;
     let mut pathtrace_out: Option<String> = None;
+    let mut lightmix_out: Option<String> = None;
+    let mut light_groups: Option<std::collections::BTreeMap<String, String>> = None;
     let mut blend_out: Option<String> = None;
     let mut cycles_out: Option<String> = None;
     let mut eevee_out: Option<String> = None;
@@ -673,6 +681,17 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 shots_out = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--lightmix" => {
+                lightmix_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--light-groups" => {
+                light_groups = Some(
+                    serde_json::from_str(&args[i + 1])
+                        .map_err(|_| "--light-groups expects a JSON object mapping light ids to group names")?,
+                );
+                i += 2;
+            }
             "--lights" if i + 1 < args.len() => {
                 lights_out = Some(args[i + 1].clone());
                 i += 2;
@@ -758,11 +777,22 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         || pathtrace_out.is_some() && !revert
         || shots_out.is_some()
         || lights_out.is_some()
+        || lightmix_out.is_some()
     {
         requests::check_image(width.max(2), height.max(2))?;
     }
     if filmstrip_out.is_some() {
         requests::check_image((width / 3).max(200) * 3, (height / 3).max(150) * 3)?;
+    }
+    if let Some(file) = lightmix_out.as_ref() {
+        if region_arg.is_some() || revert {
+            return Err("--lightmix requires a full frame without --region or --revert".into());
+        }
+        if !file.to_ascii_lowercase().ends_with(".exr") || pathtrace_out.as_ref() == Some(file) {
+            return Err("--lightmix needs a distinct .exr output path".into());
+        }
+    } else if light_groups.is_some() {
+        return Err("--light-groups requires --lightmix".into());
     }
     if (region_arg.is_some() || revert) && pathtrace_out.is_none() {
         return Err("--region and --revert work on a path-traced still: add --pathtrace <out.png>".into());
@@ -1099,6 +1129,25 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 r.prev.display()
             );
         }
+    } else if let Some(ref path) = lightmix_out {
+        let opts = PathTraceOptions {
+            width,
+            height,
+            samples: pt_samples,
+            denoise: !no_denoise,
+            view: look,
+            exposure,
+            device,
+            ..PathTraceOptions::default()
+        };
+        relight::capture(
+            &session.scene,
+            eval_frame_num,
+            &opts,
+            &light_groups.unwrap_or_default(),
+            Path::new(path),
+            pathtrace_out.as_deref().map(Path::new),
+        )?;
     } else if let Some(ref p) = pathtrace_out {
         let samples = pt_samples;
         let t = Instant::now();
@@ -1519,12 +1568,16 @@ fn print_usage() {
         "NeoBlender (hb) {} — Agent-Native Headless 3D Modeling, Animation & PBR Engine
 
 USAGE:
+  neoblender relight <capture.exr> --out <out.png> [--gains <json>] [--look <view>] [--exposure <stops>]
+  neoblender relight <capture.exr> --out <directory> --batch <edits.jsonl>
   neoblender eval <script.nb | -> [options]
     --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable); a written
                            .glb/.obj/.stl is read back and compared with the scene (READBACK lines only
                            when they differ; --json: \"readback\" on the artifact)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
+    --lightmix <out.exr>   Save full-frame light layers and effects. --pathtrace can share that capture
+      --light-groups <json>  Map light IDs to at most eight analytic group names
     --lights <out.png>     Six lighting balances of a studio shot (CPU or Metal)
     --shots <out.png>      Contact sheet of studio presets
     --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser

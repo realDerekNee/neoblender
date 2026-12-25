@@ -755,6 +755,135 @@ fn readback_and_device_budgets() {
 }
 
 #[test]
+fn lightmix_capture_batch_and_reopen_without_the_scene() {
+    let d = std::env::temp_dir().join(format!("nb-lightmix-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let run = |args: &[&str], success| {
+        run_cli(
+            Command::new(CLI)
+                .current_dir(&d)
+                .env("NB_DISABLE_METAL", "1")
+                .env("NB_DEVICE", "cpu")
+                .env("NEOBLENDER_DAEMON", "0"),
+            args,
+            success,
+        )
+    };
+    let src = d.join("scene.nb");
+    std::fs::write(&src, include_str!("../../../examples/02_studio_product_turntable.nb")).unwrap();
+    let capture = run(
+        &[
+            "eval",
+            "scene.nb",
+            "-W",
+            "55",
+            "-H",
+            "31",
+            "-s",
+            "5",
+            "--device",
+            "cpu",
+            "--no-denoise",
+            "--lightmix",
+            "capture.exr",
+            "--light-groups",
+            r#"{"key":"box","fill":"box"}"#,
+            "--pathtrace",
+            "still.png",
+            "--look",
+            "standard",
+            "--exposure",
+            "-0.5",
+            "--json",
+        ],
+        true,
+    );
+    let first = &capture["artifacts"][0];
+    assert_eq!(first["kind"], "lightmix");
+    assert_eq!(
+        first["details"]["groups"],
+        serde_json::json!(["box", "emissive", "rim", "world"])
+    );
+    assert_eq!(capture["artifacts"][1]["kind"], "pathtrace");
+    run(
+        &[
+            "eval",
+            "scene.nb",
+            "--lightmix",
+            "output.exr",
+            "--pathtrace",
+            "still.png",
+            "--region",
+            "0,0,5,5",
+            "--json",
+        ],
+        false,
+    );
+    assert!(!d.join("output.exr").exists());
+    std::fs::remove_file(&src).unwrap();
+    let saved = std::fs::read(d.join("capture.exr")).unwrap();
+    let v = run(&["relight", "capture.exr", "--out", "restart.png", "--json"], true);
+    assert_eq!(v["artifacts"][0]["details"]["trace_ms"], 0);
+    let read = |file| std::fs::read(d.join(file)).unwrap();
+    assert_eq!(read("restart.png"), read("still.png"));
+    let edits = d.join("edits.jsonl");
+    std::fs::write(&edits, "{}\n{\"gains\":{\"key\":0}}").unwrap();
+    run(
+        &[
+            "relight",
+            "capture.exr",
+            "--batch",
+            "edits.jsonl",
+            "--out",
+            "bad",
+            "--json",
+        ],
+        false,
+    );
+    assert!(!d.join("bad").exists());
+    std::fs::write(&edits, "{}\n{\"gains\":{\"box\":[0.5,0.15,0.22]},\"exposure\":1}").unwrap();
+    let batch = run(
+        &[
+            "relight",
+            "capture.exr",
+            "--batch",
+            "edits.jsonl",
+            "--out",
+            "edits",
+            "--json",
+        ],
+        true,
+    );
+    assert_eq!(batch["artifacts"].as_array().unwrap().len(), 2);
+    assert_eq!(read("edits/edit_0.png"), read("still.png"));
+    assert_ne!(read("edits/edit_1.png"), read("still.png"));
+    run(
+        &[
+            "relight",
+            "capture.exr",
+            "--gains",
+            r#"{"box":[0.5,0.15,0.22]}"#,
+            "--out",
+            "single.png",
+            "--exposure",
+            "1",
+            "--json",
+        ],
+        true,
+    );
+    assert_eq!(read("single.png"), read("edits/edit_1.png"));
+    for bad in [r#"{"box":-1}"#, r#"{"box":null}"#, r#"{"absent":0}"#] {
+        run(
+            &["relight", "capture.exr", "--out", "bad.png", "--gains", bad, "--json"],
+            false,
+        );
+    }
+    assert!(!d.join("bad.png").exists());
+    assert_eq!(saved, read("capture.exr"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
 fn region_render_lays_into_the_last_render_and_reverts() {
     let d = std::env::temp_dir().join(format!("nb-region-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
