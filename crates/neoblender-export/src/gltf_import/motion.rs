@@ -109,7 +109,7 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
         report.issues.push("invalid frame rate".into());
         return report;
     }
-    let needed = crate::glb::needed_objects(scene);
+    let needed: std::collections::HashSet<_> = scene.visible_hierarchy().into_iter().map(|(id, _, _)| id).collect();
     for tr in scene.animations.iter().filter(|t| !t.keyframes.is_empty()) {
         let id = tr.target_id.as_str();
         let (target, path) = match &tr.channel {
@@ -193,14 +193,38 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
     }
     report.expected_channels = expected.len();
     let nodes = arr(&doc.json, "nodes");
-    let mut parent = vec![None; nodes.len()];
-    for (i, n) in nodes.iter().enumerate() {
-        for c in arr(n, "children") {
-            if let Some(slot) = c.as_u64().and_then(|v| parent.get_mut(v as usize)) {
-                *slot = Some(i)
+    // Only joints need root lookup, to distinguish identical bone names.
+    // Walk once from each exported skeleton root, even on long chains.
+    let mut joint_roots = vec![None; nodes.len()];
+    if !scene.rigs.is_empty() {
+        let mut stack = Vec::new();
+        for (root, n) in nodes.iter().enumerate() {
+            let Some(rig) = n["name"].as_str().and_then(|id| scene.rigs.get(id)) else {
+                continue;
+            };
+            if n.get("mesh").is_some() || n.get("camera").is_some() {
+                continue;
+            }
+            let names: std::collections::HashSet<_> = rig.bones.iter().map(|b| b.name.as_str()).collect();
+            stack.push(root);
+            while let Some(i) = stack.pop() {
+                for child in arr(&nodes[i], "children")
+                    .iter()
+                    .filter_map(|v| usize::try_from(v.as_u64()?).ok())
+                {
+                    if child < nodes.len()
+                        && joint_roots[child].is_none()
+                        && nodes[child].get("mesh").is_none()
+                        && nodes[child]["name"].as_str().is_some_and(|s| names.contains(s))
+                    {
+                        joint_roots[child] = Some(root);
+                        stack.push(child);
+                    }
+                }
             }
         }
     }
+    let mut cached_time: Option<(usize, Vec<f64>)> = None;
     let name = |i: usize| nodes[i]["name"].as_str().unwrap_or("");
     for clip in clips {
         for c in arr(clip, "channels") {
@@ -210,21 +234,11 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                 report.issues.push("invalid animation target node".into());
                 continue;
             };
-            let mut root = node;
-            for _ in 0..nodes.len() {
-                let Some(p) = parent[root] else { break };
-                root = p;
-            }
             let path = t["path"].as_str().unwrap_or("");
             let id = name(node);
             let target = if nodes[node].get("camera").is_some() {
                 Target::Camera(id)
-            } else if nodes[node].get("mesh").is_none()
-                && scene
-                    .rigs
-                    .get(name(root))
-                    .is_some_and(|rig| rig.bones.iter().any(|b| b.name == id))
-            {
+            } else if let Some(root) = joint_roots[node] {
                 Target::Joint(name(root), id)
             } else {
                 Target::Object(id)
@@ -233,16 +247,21 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                 report.issues.push(format!("unexpected or duplicate {id}.{path}"));
                 continue;
             };
-            let check = || {
+            let mut check = || {
                 let s = idx(c, "sampler")
                     .and_then(|i| arr(clip, "samplers").get(i))
                     .ok_or("invalid sampler")?;
-                let (times, d) = doc.accessor(idx(s, "input").ok_or("missing sampler input")?)?;
-                if d != 1 {
-                    return Err("invalid time accessor".to_string());
+                let input = idx(s, "input").ok_or("missing sampler input")?;
+                if cached_time.as_ref().map(|(i, _)| *i) != Some(input) {
+                    let (times, d) = doc.accessor(input)?;
+                    if d != 1 {
+                        return Err("invalid time accessor".to_string());
+                    }
+                    cached_time = Some((input, times));
                 }
+                let times = &cached_time.as_ref().unwrap().1;
                 let (output, width) = doc.accessor(idx(s, "output").ok_or("missing sampler output")?)?;
-                let count = keys.verify(path, &times, &output, width)?;
+                let count = keys.verify(path, times, &output, width)?;
                 let mode = s["interpolation"].as_str().unwrap_or("LINEAR");
                 if mode != if keys.step { "STEP" } else { "LINEAR" } {
                     return Err("interpolation differs from the scene".to_string());

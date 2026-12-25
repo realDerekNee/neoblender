@@ -13,6 +13,7 @@ pub mod check;
 pub mod diff;
 pub mod envvar;
 pub mod expect;
+mod hierarchy;
 pub mod images;
 pub mod lint;
 pub mod math;

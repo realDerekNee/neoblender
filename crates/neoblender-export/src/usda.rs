@@ -303,24 +303,16 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
     }
 
     // 2. Determine visible objects and ancestor chain, plus referenced meshes
-    let mut needed_objects: HashSet<String> = HashSet::new();
+    let hierarchy = scene.visible_hierarchy();
     let mut used_mesh_ids: HashSet<String> = HashSet::new();
-    for (id, obj) in &scene.objects {
-        if obj.visible {
-            if let Some(m) = scene.meshes.get(&obj.mesh_id) {
-                if !m.positions.is_empty() && !m.indices.is_empty() {
-                    used_mesh_ids.insert(obj.mesh_id.clone());
-                }
-            }
-            let mut cur = Some(id.as_str());
-            let mut visited = HashSet::new();
-            while let Some(cid) = cur {
-                if !visited.insert(cid) {
-                    break;
-                }
-                needed_objects.insert(cid.to_string());
-                cur = scene.objects.get(cid).and_then(|o| o.parent.as_deref());
-            }
+    for &(_, obj, _) in &hierarchy {
+        if obj.visible
+            && scene
+                .meshes
+                .get(&obj.mesh_id)
+                .is_some_and(|m| !m.positions.is_empty() && !m.indices.is_empty())
+        {
+            used_mesh_ids.insert(obj.mesh_id.clone());
         }
     }
 
@@ -426,62 +418,37 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
     }
 
     // 5. Build parent -> children map for Xform hierarchy
-    let mut root_objs: Vec<String> = Vec::new();
-    let mut child_objs: HashMap<String, Vec<String>> = HashMap::new();
-
-    for id in scene.objects.keys() {
-        if !needed_objects.contains(id) {
-            continue;
-        }
-        let obj = &scene.objects[id];
-        let valid_parent = obj.parent.as_ref().and_then(|pid| {
-            if pid == id || !needed_objects.contains(pid) {
-                return None;
-            }
-            // Cycle guard
-            let mut cur = Some(pid.as_str());
-            let mut guard = 0;
-            while let Some(c) = cur {
-                if c == id {
-                    return None;
-                }
-                guard += 1;
-                if guard > scene.objects.len() {
-                    return None;
-                }
-                cur = scene.objects.get(c).and_then(|o| o.parent.as_deref());
-            }
-            Some(pid.clone())
-        });
-
-        if let Some(pid) = valid_parent {
-            child_objs.entry(pid).or_default().push(id.clone());
+    let mut root_objs = Vec::new();
+    let mut child_objs: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (id, _, parent) in hierarchy {
+        if let Some(pid) = parent {
+            child_objs.entry(pid).or_default().push(id);
         } else {
-            root_objs.push(id.clone());
+            root_objs.push(id);
         }
     }
 
-    // Recursive Xform emitter
     struct EmitCtx<'a> {
         scene: &'a Scene,
         mat_usd_ident: &'a HashMap<String, String>,
         mesh_usd_ident: &'a HashMap<String, String>,
-        child_objs: &'a HashMap<String, Vec<String>>,
         anim_trans: &'a HashMap<String, Vec<(f64, [f64; 3])>>,
         anim_rot: &'a HashMap<String, Vec<(f64, [f64; 3])>>,
         anim_scale: &'a HashMap<String, Vec<(f64, [f64; 3])>>,
     }
 
-    fn emit_object(
+    fn open_object(
         out: &mut String,
         ctx: &EmitCtx<'_>,
         obj_id: &str,
         depth: usize,
         sibling_names: &mut HashSet<String>,
-    ) {
+    ) -> HashSet<String> {
         let obj = &ctx.scene.objects[obj_id];
-        let indent = "    ".repeat(depth);
-        let body_indent = "    ".repeat(depth + 1);
+        // Whitespace is cosmetic. Bound the indentation so a chain of
+        // thousands of pivots has linear output size and stack usage.
+        let indent = "    ".repeat(depth.min(32));
+        let body_indent = "    ".repeat((depth + 1).min(32));
         let prim_name = sanitize_usd_ident(obj_id, sibling_names);
 
         let mat_binding = if obj.visible {
@@ -569,37 +536,47 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
             }
         }
 
-        // Recurse into child Xforms
-        if let Some(children) = ctx.child_objs.get(obj_id) {
-            for ch_id in children {
-                let _ = writeln!(out);
-                emit_object(out, ctx, ch_id, depth + 1, &mut local_child_names);
-            }
-        }
-
-        let _ = writeln!(out, "{}}}", indent);
+        local_child_names
     }
 
     let ctx = EmitCtx {
         scene,
         mat_usd_ident: &mat_usd_ident,
         mesh_usd_ident: &mesh_usd_ident,
-        child_objs: &child_objs,
         anim_trans: &anim_trans,
         anim_rot: &anim_rot,
         anim_scale: &anim_scale,
     };
 
-    let mut top_names: HashSet<String> = HashSet::from([
+    let top_names: HashSet<String> = HashSet::from([
         "Materials".to_string(),
         "_Prototypes".to_string(),
         "Cameras".to_string(),
         "Lights".to_string(),
     ]);
 
-    for root_id in &root_objs {
-        emit_object(&mut out, &ctx, root_id, 1, &mut top_names);
-        let _ = writeln!(out);
+    // Keep one sibling namespace per open parent and write its closing
+    // brace when that level is exhausted. Child order stays deterministic.
+    let mut stack = vec![(root_objs.iter(), top_names)];
+    while !stack.is_empty() {
+        let depth = stack.len();
+        let (ids, names) = stack.last_mut().unwrap();
+        if let Some(&id) = ids.next() {
+            if depth > 1 {
+                let _ = writeln!(out);
+            }
+            let reserved = open_object(&mut out, &ctx, id, depth, names);
+            let children = child_objs.get(id).map(Vec::as_slice).unwrap_or_default();
+            stack.push((children.iter(), reserved));
+        } else {
+            stack.pop();
+            if depth > 1 {
+                let _ = writeln!(out, "{}}}", "    ".repeat((depth - 1).min(32)));
+                if depth == 2 {
+                    let _ = writeln!(out);
+                }
+            }
+        }
     }
 
     // 6. Export Cameras (if present)

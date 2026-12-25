@@ -1404,25 +1404,6 @@ impl Scene {
             .chain(self.environment.camera_background_map.iter())
     }
 
-    /// World transform before animation and constraints, including hidden parents.
-    pub fn object_world(&self, id: &str) -> Mat4 {
-        let Some(obj) = self.objects.get(id) else {
-            return Mat4::IDENTITY;
-        };
-        let mut world = obj.transform.to_mat4();
-        let mut parent = obj.parent.as_deref();
-        let mut seen = std::collections::HashSet::new();
-        while let Some(key) = parent {
-            if key == id || !seen.insert(key) {
-                break;
-            }
-            let Some(obj) = self.objects.get(key) else { break };
-            world = obj.transform.to_mat4().mul(&world);
-            parent = obj.parent.as_deref();
-        }
-        world
-    }
-
     pub fn ensure_default_lighting(&mut self) {
         if self.lights.is_empty() {
             self.lights.push(Light {

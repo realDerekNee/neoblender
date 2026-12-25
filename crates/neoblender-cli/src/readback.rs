@@ -527,63 +527,80 @@ fn scene_bounds(pose: MeshPose<'_>) -> ([f64; 3], [f64; 3]) {
     b
 }
 
-/// An object's world matrix from the rest transforms of it and its parents (bones and animation ignored): what the
-/// OBJ / STL / 3MF exporters write, and a rigged part's static pose in a `.glb`.
-fn rest_world(scene: &Scene, id: &str) -> Mat4 {
-    let mut chain = Vec::new();
-    let mut cur = Some(id);
-    let mut seen = HashSet::new();
-    while let Some(c) = cur.filter(|c| seen.insert(*c)) {
-        let Some(obj) = scene.objects.get(c) else { break };
-        chain.push(obj.transform.to_mat4());
-        cur = obj.parent.as_deref();
-    }
-    chain.iter().rev().fold(Mat4::IDENTITY, |w, m| w.mul(m))
+// Cache the nearest source of motion and each rest transform in one
+// parent-first pass. Static assemblies without rigs need neither map.
+#[derive(Clone, Copy)]
+enum Driver<'a> {
+    Track(&'a str),
+    Rig(&'a neoblender_ir::RigAttachment, bool, bool),
 }
 
-/// What poses an object besides its own rest transform: a bone or skin of a rig, or transform tracks on it or a
-/// parent.
-fn motion_note(scene: &Scene, id: &str, ik_rigs: &HashSet<&str>) -> Option<(String, RestCause)> {
-    let mut cur = Some(id);
-    let mut seen = HashSet::new();
-    while let Some(c) = cur.filter(|c| seen.insert(*c)) {
-        let obj = scene.objects.get(c)?;
-        if let Some(ra) = &obj.rig_attach {
-            let note = match &ra.bone_name {
-                Some(b) => format!("follows bone {}.{b}", ra.rig_id),
-                None => format!("skinned to rig {}", ra.rig_id),
-            };
-            let on_rig = |f: fn(&AnimChannel) -> bool| {
-                scene
-                    .animations
-                    .iter()
-                    .any(|t| t.target_id == ra.rig_id && f(&t.channel))
-            };
-            let cause = RestCause::Rig {
-                rig: ra.rig_id.clone(),
-                ik: ik_rigs.contains(ra.rig_id.as_str()) || on_rig(|ch| matches!(ch, AnimChannel::IkTarget { .. })),
-                tracks: on_rig(|ch| matches!(ch, AnimChannel::BoneRotDeg { .. })),
-            };
-            return Some((note, cause));
-        }
-        let animated = scene.animations.iter().any(|t| {
-            t.target_id == c
-                && matches!(
-                    t.channel,
-                    AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale
+impl Driver<'_> {
+    fn describe(self, id: &str) -> (String, RestCause) {
+        match self {
+            Self::Track(parent) => {
+                let note = if parent == id {
+                    "animated".into()
+                } else {
+                    format!("parent {parent} is animated")
+                };
+                (note, RestCause::Animation)
+            }
+            Self::Rig(ra, ik, tracks) => {
+                let note = match &ra.bone_name {
+                    Some(b) => format!("follows bone {}.{b}", ra.rig_id),
+                    None => format!("skinned to rig {}", ra.rig_id),
+                };
+                (
+                    note,
+                    RestCause::Rig {
+                        rig: ra.rig_id.clone(),
+                        ik,
+                        tracks,
+                    },
                 )
-        });
-        if animated {
-            let note = if c == id {
-                "animated".into()
-            } else {
-                format!("parent {c} is animated")
-            };
-            return Some((note, RestCause::Animation));
+            }
         }
-        cur = obj.parent.as_deref();
     }
-    None
+}
+
+fn rest_poses<'s>(scene: &'s Scene, ik_rigs: &HashSet<&str>) -> BTreeMap<String, (Mat4, Option<Driver<'s>>)> {
+    let (mut animated, mut ik, mut bones) = (HashSet::new(), HashSet::new(), HashSet::new());
+    for tr in &scene.animations {
+        let id = tr.target_id.as_str();
+        match tr.channel {
+            AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
+                animated.insert(id);
+            }
+            AnimChannel::IkTarget { .. } => {
+                ik.insert(id);
+            }
+            AnimChannel::BoneRotDeg { .. } => {
+                bones.insert(id);
+            }
+            _ => {}
+        }
+    }
+    if animated.is_empty() && scene.objects.values().all(|o| o.rig_attach.is_none()) {
+        return BTreeMap::new();
+    }
+    scene.map_hierarchy::<(Mat4, Option<Driver>)>(|id, obj, parent| {
+        let local = obj.transform.to_mat4();
+        let world = parent.map_or(local, |(p, _)| p.mul(&local));
+        let driver = if let Some(ra) = &obj.rig_attach {
+            let rig = ra.rig_id.as_str();
+            Some(Driver::Rig(
+                ra,
+                ik_rigs.contains(rig) || ik.contains(rig),
+                bones.contains(rig),
+            ))
+        } else if animated.contains(id) {
+            Some(Driver::Track(id))
+        } else {
+            parent.and_then(|(_, d)| *d)
+        };
+        (world, driver)
+    })
 }
 
 /// Visible meshes at the selected still or timeline start (.stl merges them).
@@ -597,6 +614,11 @@ fn describe_scene(
         .is_none()
         .then(|| evaluate_frame(scene, scene.timeline.start_frame as f64));
     let ev = pose.or(start.as_ref()).unwrap();
+    let poses = if pose.is_none() {
+        rest_poses(scene, ik_rigs)
+    } else {
+        BTreeMap::new()
+    };
     let mut objects = Vec::new();
     for (id, obj) in &scene.objects {
         let Some(mesh) = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible) else {
@@ -606,15 +628,14 @@ fn describe_scene(
             continue;
         }
         let (min, max) = scene_bounds(MeshPose::at_frame(scene, ev, obj, mesh));
-        let motion = if pose.is_some() {
-            None
-        } else {
-            motion_note(scene, id, ik_rigs)
+        let (note, rest) = match poses.get(id) {
+            Some((world, Some(driver))) => {
+                let (note, cause) = driver.describe(id);
+                let (rmin, rmax) = scene_bounds(MeshPose::rigid(mesh, *world));
+                (Some(note), Some((cause, rmin, rmax)))
+            }
+            _ => (None, None),
         };
-        let rest = motion.as_ref().map(|(_, cause)| {
-            let (rmin, rmax) = scene_bounds(MeshPose::rigid(mesh, rest_world(scene, id)));
-            (cause.clone(), rmin, rmax)
-        });
         objects.push(ObjDesc {
             name: if format == Format::Obj {
                 obj_name(id)
@@ -625,7 +646,7 @@ fn describe_scene(
             min,
             max,
             material: scene_material(scene, obj, format),
-            note: motion.map(|(n, _)| n),
+            note,
             rest,
         });
     }

@@ -62,11 +62,19 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         }
     }
 
-    // 3. Evaluate hierarchical object world matrices (resolve parents recursively with cycle guard)
-    let mut object_world: BTreeMap<String, Mat4> = BTreeMap::new();
-    for id in scene.objects.keys() {
-        resolve_object_world(id, scene, &trs_override, &bone_world, &mut object_world, 0);
-    }
+    // Resolve hidden and visible ancestors once, regardless of lexical order.
+    let mut object_world = scene.map_hierarchy::<Mat4>(|id, obj, parent| {
+        let local = trs_override.get(id).unwrap_or(&obj.transform).to_mat4();
+        if let Some(attachment) = &obj.rig_attach {
+            if let Some(bone) = &attachment.bone_name {
+                if let Some((delta, _, _)) = bone_world.get(&(attachment.rig_id.clone(), bone.clone())) {
+                    return delta.mul(&local);
+                }
+            }
+            return local;
+        }
+        parent.map_or(local, |p| p.mul(&local))
+    });
 
     // 3b. Evaluate object constraints (LookAt, CopyLocation, CopyRotation, LimitLocation) in declaration order
     apply_object_constraints(&scene.constraints, &mut object_world);
@@ -377,46 +385,6 @@ pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option
         auto_frame_camera(scene, &mut cam, &ev.object_aabb, ev.scene_aabb);
     }
     Some(cam)
-}
-
-fn resolve_object_world(
-    id: &str,
-    scene: &Scene,
-    trs: &HashMap<&str, Transform>,
-    bone_world: &BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>,
-    out: &mut BTreeMap<String, Mat4>,
-    depth: usize,
-) -> Mat4 {
-    if let Some(&m) = out.get(id) {
-        return m;
-    }
-    if depth > 32 {
-        return Mat4::IDENTITY;
-    }
-    let Some(obj) = scene.objects.get(id) else {
-        return Mat4::IDENTITY;
-    };
-    let local = trs.get(id).unwrap_or(&obj.transform).to_mat4();
-
-    let world = if let Some(attach) = &obj.rig_attach {
-        if let Some(bname) = &attach.bone_name {
-            if let Some(&(bone_delta, _, _)) = bone_world.get(&(attach.rig_id.clone(), bname.clone())) {
-                bone_delta.mul(&local)
-            } else {
-                local
-            }
-        } else {
-            local
-        }
-    } else if let Some(pid) = &obj.parent {
-        let pm = resolve_object_world(pid, scene, trs, bone_world, out, depth + 1);
-        pm.mul(&local)
-    } else {
-        local
-    };
-
-    out.insert(id.to_string(), world);
-    world
 }
 
 // DSL callers get a line error on invalid intervals. A raw IR scene can

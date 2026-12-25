@@ -934,12 +934,17 @@ impl<'a> Doc<'a> {
         let mut worlds: Vec<Option<Mat4>> = vec![None; nodes.len()];
         let mut instances: Vec<(usize, usize, Option<usize>, Mat4)> = Vec::new();
         let mut visited = Vec::new();
-        let mut stack: Vec<(usize, Mat4, usize)> = roots.iter().rev().map(|&r| (r, Mat4::IDENTITY, 0)).collect();
+        let mut stack: Vec<_> = roots.iter().rev().map(|&r| (r, Mat4::IDENTITY)).collect();
         let mut visits = 0usize;
-        while let Some((ni, parent, depth)) = stack.pop() {
+        while let Some((ni, parent)) = stack.pop() {
             visits += 1;
-            if ni >= nodes.len() || worlds[ni].is_some() || depth > 512 || visits > 4 * nodes.len() + 16 {
-                continue; // invalid index, cycle / DAG re-visit (glTF node graphs are strict trees), too deep
+            // Iterative traversal. Every node can expand at most once, so a
+            // valid deep chain needs no cut-off. Also bound malformed fan-in.
+            if visits > nodes.len().saturating_mul(4).saturating_add(16) {
+                break;
+            }
+            if ni >= nodes.len() || worlds[ni].is_some() {
+                continue;
             }
             let node = &nodes[ni];
             let world = parent.mul(&node_local_mat4(node));
@@ -949,7 +954,9 @@ impl<'a> Doc<'a> {
                 instances.push((ni, mi, idx(node, "skin"), world));
             }
             for c in arr(node, "children").iter().rev().filter_map(|x| x.as_u64()) {
-                stack.push((c as usize, world, depth + 1));
+                if let Ok(child) = usize::try_from(c) {
+                    stack.push((child, world));
+                }
             }
         }
         Traversal {

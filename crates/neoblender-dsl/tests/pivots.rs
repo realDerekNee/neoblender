@@ -75,3 +75,59 @@ fn rotated_bounds_use_vertices_for_placement_and_summaries() {
         assert!(!TriMesh::default().transformed_aabb(&world).is_valid());
     }
 }
+
+#[test]
+fn reverse_named_pivots_survive_evaluation_export_and_import() {
+    use std::fmt::Write;
+    const N: usize = 1024;
+    let mut s = SceneSession::new();
+    let mut source = String::from("units(\"m\")\n");
+    for i in (1..=N).rev() {
+        write!(source, "p{i:04}=pivot()|move(1,0,0)").unwrap();
+        if i != N {
+            write!(source, "|parent(p{:04})", i + 1).unwrap();
+        }
+        source.push('\n');
+    }
+    source.push_str("leaf=cube(1)|ground()|parent(p0001)\nanim(p1024,0..10,move=(10,0,0),ease=\"linear\")");
+    let (summary, _) = s.eval_script(&source, true).unwrap();
+    let scene = &s.scene;
+    assert_eq!(summary.objects["leaf"].pos, [1024., 0., 0.5]);
+    for f in [0., 5., 10.] {
+        let frame = evaluate_frame(scene, f);
+        assert_eq!(frame.object_aabb["leaf"].center().x, 1024. + f);
+    }
+    let bytes = neoblender_export::export_glb_bytes(scene).unwrap();
+    let imported = neoblender_export::import_gltf_asset_bytes(&bytes, None).unwrap();
+    let mesh = imported.merged().0;
+    assert_eq!(mesh.indices.len(), 12);
+    assert_eq!(mesh.aabb().center().to_array(), [1024., 0., 0.5]);
+    let usd = neoblender_export::usda::export_usda_string(scene).unwrap();
+    assert_eq!(usd.matches("def Xform \"p").count(), N);
+    assert!(usd.contains("def Xform \"leaf\""));
+    assert_eq!(usd.matches('{').count(), usd.matches('}').count());
+    assert!(usd.len() < 2 << 20);
+}
+
+#[test]
+fn cycles_do_not_repeat_transforms_or_swallow_valid_children() {
+    let mut s = SceneSession::new();
+    s.eval_script(
+        r#"a=pivot()|move(1,0,0)
+b=pivot()|move(9,0,0)|parent(a)
+parent(a,b)
+leaf=cube(1)|ground()|parent(a)
+other=cube(1)|ground()|parent("absent")"#,
+        true,
+    )
+    .unwrap();
+    let scene = &s.scene;
+    let frame = evaluate_frame(scene, 0.);
+    for (name, x) in [("leaf", 1.), ("other", 0.)] {
+        assert_eq!(frame.object_aabb[name].center().x, x);
+        assert_eq!(scene.object_world(name), frame.object_world[name]);
+    }
+    let usd = neoblender_export::usda::export_usda_string(scene).unwrap();
+    assert!(usd.contains("def Xform \"other\""));
+    assert!(usd.contains("def Xform \"leaf\""));
+}

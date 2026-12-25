@@ -1,6 +1,6 @@
 use neoblender_ir::{AnimChannel, ImageMap, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3};
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
 use crate::object_world_matrix;
@@ -11,25 +11,6 @@ use binary::{BinBuilder, FileParts};
 mod textures;
 pub use textures::packed_texture_issues;
 use textures::Packing;
-
-pub(crate) fn needed_objects(scene: &Scene) -> HashSet<String> {
-    let mut needed_objects: HashSet<String> = HashSet::new();
-    for (id, obj) in &scene.objects {
-        if obj.visible {
-            let mut cur = Some(id.as_str());
-            let mut visited = HashSet::new();
-            while let Some(cid) = cur {
-                if !visited.insert(cid) {
-                    break;
-                }
-                needed_objects.insert(cid.to_string());
-                cur = scene.objects.get(cid).and_then(|o| o.parent.as_deref());
-            }
-        }
-    }
-
-    needed_objects
-}
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const GLB_VERSION: u32 = 2;
@@ -772,7 +753,7 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     }
 
     // 2. Determine which objects need nodes (visible objects + their ancestor chain)
-    let needed_objects = needed_objects(scene);
+    let ordered_objects = scene.visible_hierarchy();
 
     // 3. Build node array: first rigs + bones, then scene objects
     let mut nodes_json: Vec<Map<String, Value>> = Vec::new();
@@ -971,28 +952,22 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     };
 
     // 5. Allocate object nodes
-    let mut obj_node_map: HashMap<String, usize> = HashMap::new();
-    let ordered_obj_ids: Vec<String> = scene
-        .objects
-        .keys()
-        .filter(|id| needed_objects.contains(*id))
-        .cloned()
-        .collect();
-
-    for obj_id in &ordered_obj_ids {
+    let mut obj_node_map = HashMap::with_capacity(ordered_objects.len());
+    let first_object = nodes_json.len();
+    nodes_json.reserve(ordered_objects.len());
+    for &(obj_id, _, _) in &ordered_objects {
         let node_idx = nodes_json.len();
         let mut node = Map::new();
         node.insert("name".to_string(), json!(obj_id));
         nodes_json.push(node);
-        obj_node_map.insert(obj_id.clone(), node_idx);
+        obj_node_map.insert(obj_id, node_idx);
     }
 
     // Track children added to existing nodes (objects or bones)
     let mut extra_children: HashMap<usize, Vec<usize>> = HashMap::new();
 
-    for obj_id in &ordered_obj_ids {
-        let obj = &scene.objects[obj_id];
-        let node_idx = obj_node_map[obj_id];
+    for (offset, (obj_id, obj, parent)) in ordered_objects.into_iter().enumerate() {
+        let node_idx = first_object + offset;
 
         // Resolve material index if object is visible and has a mesh
         let mat_idx = if obj.visible && used_materials.contains(obj.material_id.as_str()) {
@@ -1054,30 +1029,10 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
 
         match &attach_mode {
             AttachMode::Standard => {
-                let (t, r, s) = trs_to_gltf(clip.poses.get(obj_id.as_str()).unwrap_or(&obj.transform), unit_scale);
+                let (t, r, s) = trs_to_gltf(clip.poses.get(obj_id).unwrap_or(&obj.transform), unit_scale);
                 write_trs_to_node(&mut nodes_json[node_idx], t, r, s);
 
-                // Wire parent if valid and acyclic
-                let parent_node = obj.parent.as_ref().and_then(|pid| {
-                    if pid == obj_id {
-                        return None;
-                    }
-                    // Cycle check
-                    let mut cur = Some(pid.as_str());
-                    let mut guard = 0;
-                    while let Some(c) = cur {
-                        if c == obj_id {
-                            return None;
-                        }
-                        guard += 1;
-                        if guard > scene.objects.len() {
-                            return None;
-                        }
-                        cur = scene.objects.get(c).and_then(|o| o.parent.as_deref());
-                    }
-                    obj_node_map.get(pid).copied()
-                });
-
+                let parent_node = parent.and_then(|p| obj_node_map.get(p).copied());
                 if let Some(p_node) = parent_node {
                     extra_children.entry(p_node).or_default().push(node_idx);
                 } else {
@@ -1208,15 +1163,15 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
 
     for track in &clip.tracks {
         let (target_node, path_str, is_rot, is_trans, is_scale) = match &track.channel {
-            AnimChannel::Translation => match obj_node_map.get(&track.target_id) {
+            AnimChannel::Translation => match obj_node_map.get(track.target_id.as_str()) {
                 Some(&n) => (n, "translation", false, true, false),
                 None => continue,
             },
-            AnimChannel::RotationDeg => match obj_node_map.get(&track.target_id) {
+            AnimChannel::RotationDeg => match obj_node_map.get(track.target_id.as_str()) {
                 Some(&n) => (n, "rotation", true, false, false),
                 None => continue,
             },
-            AnimChannel::Scale => match obj_node_map.get(&track.target_id) {
+            AnimChannel::Scale => match obj_node_map.get(track.target_id.as_str()) {
                 Some(&n) => (n, "scale", false, false, true),
                 None => continue,
             },
