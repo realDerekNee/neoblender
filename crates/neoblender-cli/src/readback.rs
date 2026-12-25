@@ -1,4 +1,4 @@
-//! Export read-back: after `eval --out` (or MCP `nb_eval` `out`) writes a `.glb`, `.obj` or `.stl`, the file is
+//! Export read-back: after `eval --out` (or MCP `nb_eval` `out`) writes a `.glb`, `.obj`, `.3mf` or `.stl`, the file is
 //! reopened and compared with the scene it was written from. Native OBJ and STL files are inspected in
 //! bounded batches before mesh reconstruction. An explicit frame poses static exports. GLB is compared
 //! at the start of its timeline (the pose the file holds outside its animation).
@@ -10,7 +10,8 @@
 //! Bounds off by one factor on every object are one *units* finding; bounds that match once axes are swapped or
 //! flipped are an *up-axis* finding (several objects alike) or a *facing* / *mirrored* finding (one object). A file
 //! the importer cannot read is a finding, never a failed export. `.stl` holds one merged mesh, so only its total
-//! triangle count and bounds are compared; `.usda`, `.3mf` and `.blend` have no importer and are not read back.
+//! triangle count and bounds are compared. The native 3MF verifier checks the package, physical units,
+//! indexed data, material bindings and build transforms. USDA and Blend files skip read-back.
 //!
 //! The design follows angelo's engine preflight re-import comparison (call-me-sensei-app/angelo, Copyright
 //! Hyperbond Studio Pte. Ltd., GPL-3.0-or-later): describe the objects before export, import the written file,
@@ -34,6 +35,8 @@ pub(crate) enum Format {
     Glb,
     Obj,
     Stl,
+    #[serde(rename = "3mf")]
+    ThreeMf,
 }
 
 impl Format {
@@ -42,6 +45,7 @@ impl Format {
             "glb" => Some(Self::Glb),
             "obj" => Some(Self::Obj),
             "stl" => Some(Self::Stl),
+            "3mf" => Some(Self::ThreeMf),
             _ => None,
         }
     }
@@ -141,6 +145,7 @@ fn rest_line(cause: &RestCause, n: usize, format: Format) -> String {
         Format::Glb => ".glb",
         Format::Obj => ".obj",
         Format::Stl => ".stl",
+        Format::ThreeMf => ".3mf",
     };
     match cause {
         RestCause::Rig { rig, ik, tracks } => {
@@ -186,8 +191,8 @@ fn rest_line(cause: &RestCause, n: usize, format: Format) -> String {
 pub(crate) struct Readback {
     pub clean: bool,
     pub format: Format,
-    /// The scene frame compared against (the timeline start).
-    pub frame: f64,
+    /// The selected reference frame. None checks the default 3MF rest build.
+    pub frame: Option<f64>,
     /// Mesh objects in the scene / in the file (`.stl`: 1 each, the merged mesh).
     pub objects: usize,
     pub file_objects: usize,
@@ -239,10 +244,66 @@ impl Readback {
 }
 
 /// Read `path` back and compare it with `scene` (the scene handed to the exporter). `None` for formats without an
-/// importer (`.usda`, `.3mf`, `.blend`, ...).
+/// importer or verifier (`.usda`, `.blend`, ...).
 #[cfg(test)]
 pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
     read_back_from(scene, scene, path, None)
+}
+
+/// Verify the exact writer dialect in one pass. Do not expand shared
+/// meshes merely to count their uses in the build.
+fn read_print(scene: &Scene, path: &Path, pose: Option<&neoblender_ir::EvaluatedFrame>) -> Readback {
+    let t = Instant::now();
+    let mut objects = 0;
+    let mut tris = 0;
+    for obj in scene.objects.values().filter(|o| o.visible) {
+        if let Some(mesh) = scene
+            .meshes
+            .get(&obj.mesh_id)
+            .filter(|m| !m.positions.is_empty() && !m.indices.is_empty())
+        {
+            objects += 1;
+            tris += mesh.indices.len();
+        }
+    }
+    let mut findings = Vec::new();
+    let result = neoblender_export::threemf::verify_3mf_at(scene, pose, path);
+    let (file_objects, file_tris) = match result {
+        Ok(build) => (build.objects, build.triangles),
+        Err(text) => {
+            findings.push(Finding {
+                kind: "unreadable",
+                objects: Vec::new(),
+                text,
+                global: true,
+                group: None,
+                cause: None,
+            });
+            (0, 0)
+        }
+    };
+    Readback {
+        clean: findings.is_empty(),
+        format: Format::ThreeMf,
+        frame: pose.map(|p| p.frame),
+        objects,
+        file_objects,
+        tris,
+        file_tris,
+        animation: None,
+        compared: vec![
+            "package",
+            "units",
+            "objects",
+            "vertices",
+            "tris",
+            "winding",
+            "materials",
+            "build",
+        ],
+        findings,
+        ms: t.elapsed().as_secs_f64() * 1000.0,
+    }
 }
 
 /// Read-back of a scene prepared for export from `source` (e.g. with its IK baked into bone tracks); `source`
@@ -254,6 +315,9 @@ pub(crate) fn read_back_from(
     pose: Option<&neoblender_ir::EvaluatedFrame>,
 ) -> Option<Readback> {
     let format = Format::of(path)?;
+    if format == Format::ThreeMf {
+        return Some(read_print(scene, path, pose));
+    }
     let t = Instant::now();
     let ik_rigs: HashSet<&str> = source
         .animations
@@ -263,7 +327,8 @@ pub(crate) fn read_back_from(
         .collect();
     // Only static geometry gets a frame snapshot. The GLB still carries
     // all animation channels and is checked at its actual start.
-    let expected = describe_scene(scene, format, &ik_rigs, pose.filter(|_| format != Format::Glb));
+    let pose = pose.filter(|_| format != Format::Glb);
+    let expected = describe_scene(scene, format, &ik_rigs, pose);
     let meters = scene.units.to_meters_scale();
     // glTF is written in meters; OBJ / STL in scene units.
     let to_scene = if format == Format::Glb { 1.0 / meters } else { 1.0 };
@@ -306,11 +371,12 @@ pub(crate) fn read_back_from(
         Format::Glb => vec!["objects", "tris", "bounds", "materials", "textures", "animation"],
         Format::Obj => vec!["objects", "tris", "bounds", "materials"],
         Format::Stl => vec!["tris", "bounds"],
+        Format::ThreeMf => unreachable!(),
     };
     Some(Readback {
         clean: findings.is_empty(),
         format,
-        frame: scene.timeline.start_frame as f64,
+        frame: Some(pose.map_or(scene.timeline.start_frame as f64, |p| p.frame)),
         objects: expected.objects.len(),
         file_objects: actual.objects.len(),
         tris: expected.objects.iter().map(|o| o.tris).sum(),
@@ -1275,7 +1341,7 @@ mod tests {
         let r = Readback {
             clean: false,
             format: Format::Glb,
-            frame: 0.0,
+            frame: Some(0.0),
             objects: 3,
             file_objects: 3,
             tris: 36,
@@ -1308,7 +1374,7 @@ mod tests {
         let lines = Readback {
             clean: false,
             format: Format::Glb,
-            frame: 0.0,
+            frame: Some(0.0),
             objects: 3,
             file_objects: 3,
             tris: 36,
@@ -1377,7 +1443,7 @@ mod tests {
         let rb = |format| Readback {
             clean: false,
             format,
-            frame: 0.0,
+            frame: Some(0.0),
             objects: 8,
             file_objects: 8,
             tris: 96,
