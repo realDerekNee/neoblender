@@ -7,7 +7,16 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+#[derive(Debug)]
+struct MeasuredMesh {
+    stats: MeshSummary,
+    key: u64,
+    // Lint is optional. Never walk all faces for area and volume on a
+    // summary-only request. Skinned surfaces always bypass this value.
+    topology: OnceLock<(crate::TopologyStats, bool)>,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Surface {
@@ -34,6 +43,7 @@ struct Entry {
 pub struct SceneObservation {
     entries: Vec<Entry>,
     geometry: BTreeMap<String, Arc<Geometry>>,
+    measured: Arc<BTreeMap<String, Arc<MeasuredMesh>>>,
     surfaces: Vec<Surface>,
     timeline: Timeline,
     tracks: Vec<AnimTrack>,
@@ -53,24 +63,97 @@ pub struct SceneObservation {
 impl SceneObservation {
     /// Capture the summary and richer edit state in the same pass.
     pub fn capture(scene: &Scene) -> (SceneSummary, Self) {
-        Self::collect(scene, None)
+        Self::collect(scene, None, None)
     }
 
     /// Capture a subsequent edit. Up to 16 MiB of vertex and index bytes
     /// are retained for exact topology reuse on the following observation.
     pub fn next(&self, scene: &Scene) -> (SceneSummary, Self) {
-        Self::collect(scene, (!self.entries.is_empty()).then_some(self))
+        Self::collect(scene, (!self.entries.is_empty()).then_some(self), None)
     }
 
-    fn collect(scene: &Scene, previous: Option<&Self>) -> (SceneSummary, Self) {
+    /// Local, undeformed bounds for the mesh version captured by [`Self::next_tracked`].
+    pub fn local_bounds(&self, id: &str) -> Option<crate::Aabb> {
+        self.measured.get(id).map(|entry| entry.stats.bounds)
+    }
+
+    /// Compute rigid topology lazily, only for the exact mesh version captured by
+    /// [`Self::next_tracked`]. The caller must supply that version of the mesh.
+    pub fn rigid_topology(&self, id: &str, mesh: &TriMesh) -> Option<(crate::TopologyStats, bool)> {
+        let entry = self.measured.get(id)?;
+        Some(entry.topology.get_or_init(|| mesh.topology_with_orientation()).clone())
+    }
+
+    /// Compute a fresh static summary for a scene with exactly these mesh versions.
+    /// A mesh not previously observed is measured directly.
+    pub fn tracked_summary(&self, scene: &Scene) -> SceneSummary {
+        SceneSummary::collect(
+            scene,
+            |id, mesh| {
+                (
+                    self.measured
+                        .get(id)
+                        .map_or_else(|| MeshSummary::new(mesh), |m| m.stats),
+                    (),
+                )
+            },
+            |_, _, _, _| {},
+        )
+    }
+
+    /// Retain just the measurements for a snapshot. Does not keep materials,
+    /// animations or the public scene's byte cache alive.
+    pub fn measurements_only(&self) -> Self {
+        Self {
+            measured: self.measured.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Observe an editor that records all mesh writes. The predicate must return
+    /// true for every mesh whose contents, including shading attributes, may have
+    /// changed since this observation. If mutation is not tracked use [`Self::next`].
+    /// Retains only small measurements, never a second copy of mesh data.
+    pub fn next_tracked(&self, scene: &Scene, changed: impl Fn(&str) -> bool) -> (SceneSummary, Self) {
+        Self::collect(scene, Some(self), Some(&changed))
+    }
+
+    fn collect(scene: &Scene, previous: Option<&Self>, changed: Option<&dyn Fn(&str) -> bool>) -> (SceneSummary, Self) {
         let mut geometry = BTreeMap::new();
-        let mut budget = if previous.is_some() { GEOMETRY_BUDGET } else { 0 };
+        let mut measured = BTreeMap::new();
+        let mut budget = if previous.is_some() && changed.is_none() {
+            GEOMETRY_BUDGET
+        } else {
+            0
+        };
         let mut entries = Vec::with_capacity(scene.objects.len());
         let mut surfaces = Vec::new();
         let mut ids = BTreeMap::new();
         let summary = SceneSummary::collect(
             scene,
             |id, mesh| {
+                if let Some(dirty) = changed {
+                    // A freshly visible mesh may not have been measured yet. Retain
+                    // only this observation's working set, even after deletes or hides.
+                    let value = previous
+                        .and_then(|p| p.measured.get(id))
+                        .filter(|_| !dirty(id))
+                        .cloned()
+                        .unwrap_or_else(|| {
+                            let shape = shape_key(
+                                bytemuck::cast_slice(&mesh.positions),
+                                bytemuck::cast_slice(&mesh.indices),
+                            );
+                            Arc::new(MeasuredMesh {
+                                stats: MeshSummary::new(mesh),
+                                key: mesh_key(mesh, shape),
+                                topology: OnceLock::new(),
+                            })
+                        });
+                    let fields = (value.stats, value.key);
+                    measured.insert(id.to_owned(), value);
+                    return fields;
+                }
                 let prior = previous.and_then(|p| p.geometry.get(id));
                 let (stats, shape, saved) = Geometry::measure(mesh, prior, &mut budget);
                 if let Some(value) = saved {
@@ -104,6 +187,7 @@ impl SceneObservation {
         let details = Self {
             entries,
             geometry,
+            measured: Arc::new(measured),
             surfaces,
             timeline: scene.timeline,
             tracks: scene.animations.clone(),

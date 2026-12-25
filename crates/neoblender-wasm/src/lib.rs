@@ -11,7 +11,7 @@
 use wasm_bindgen::prelude::*;
 
 pub mod core {
-    use neoblender_dsl::SceneSession;
+    use neoblender_dsl::EditorSession;
     use neoblender_ir::{EvaluatedFrame, ExpectReport, Scene, SceneDiff, SceneSummary};
     use neoblender_kernel::evaluate_frame;
     use neoblender_render::{
@@ -90,7 +90,7 @@ pub mod core {
     }
 
     pub struct Core {
-        pub session: SceneSession,
+        pub session: EditorSession,
         pub summary: SceneSummary,
     }
 
@@ -102,7 +102,7 @@ pub mod core {
 
     impl Core {
         pub fn new() -> Self {
-            let session = SceneSession::new();
+            let session = EditorSession::new();
             let summary = SceneSummary::from_scene(&session.scene);
             Self { session, summary }
         }
@@ -154,7 +154,7 @@ pub mod core {
             }
             let (mut summary, diff) = self.session.observe_delta();
             if let Some(f) = frame {
-                summary.set_frame_bounds(&evaluate_frame(&self.session.scene, f));
+                summary.set_frame_bounds(&self.session.evaluate_frame(f));
             }
             self.response(summary, diff, None)
         }
@@ -201,7 +201,7 @@ pub mod core {
         pub fn lint_at(&self, width: Option<u32>, height: Option<u32>, frame: Option<f64>) -> String {
             // Framing for a width x height picture; without one, the CLI's default 800 x 600 (as `cli_text`).
             let (w, h) = (width.unwrap_or(800).max(1), height.unwrap_or(600).max(1));
-            let pose = evaluate_frame(&self.session.scene, self.frame_or_start(frame));
+            let pose = self.session.evaluate_frame(self.frame_or_start(frame));
             let lint = self.session.lint_at(&pose, true, w as f64 / h as f64);
             let text = lint.to_compact_text();
             let cli_text = if text.is_empty() {
@@ -230,7 +230,7 @@ pub mod core {
             samples: StudioSamples,
         ) -> Vec<u8> {
             let scene = &self.session.scene;
-            let ev = evaluate_frame(scene, self.frame_or_start(frame));
+            let ev = self.session.evaluate_frame(self.frame_or_start(frame));
             let opts = StudioOptions {
                 width,
                 height,
@@ -264,7 +264,7 @@ pub mod core {
         /// `neoblender eval --draw out.svg [--frame f]` (fixed 1200x900 sheet, like the CLI).
         pub fn blueprint_svg(&self, frame: Option<f64>) -> String {
             let scene = &self.session.scene;
-            let ev = evaluate_frame(scene, self.frame_or_start(frame));
+            let ev = self.session.evaluate_frame(self.frame_or_start(frame));
             render_blueprint_svg(scene, &ev, 1200, 900)
         }
 
@@ -287,7 +287,7 @@ pub mod core {
             let view = ViewTransform::from_str_loose(look)
                 .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", look))?;
             let scene = &self.session.scene;
-            let ev = evaluate_frame(scene, self.frame_or_start(frame));
+            let ev = self.session.evaluate_frame(self.frame_or_start(frame));
             let opts = PathTraceOptions {
                 width,
                 height,
@@ -568,7 +568,7 @@ impl Session {
 
     pub fn rollback(&mut self, name: &str) -> Result<(), JsError> {
         self.core.session.rollback(name).map_err(|e| JsError::new(&e))?;
-        self.core.summary = neoblender_ir::SceneSummary::from_scene(&self.core.session.scene);
+        self.core.summary = self.core.session.summary();
         Ok(())
     }
 }

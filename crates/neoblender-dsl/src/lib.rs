@@ -9,7 +9,7 @@ pub mod eval;
 pub mod lexer;
 pub mod parser;
 
-pub use eval::SceneSession;
+pub use eval::{EditorSession, SceneSession};
 pub use parser::parse;
 
 /// Require a nonempty, successful set of scene checks before committing an edit or writing a file.

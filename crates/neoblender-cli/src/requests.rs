@@ -1,5 +1,5 @@
 //! Shared request validation for the stateful JSON frontends.
-use neoblender_dsl::SceneSession;
+use neoblender_dsl::EditorSession;
 use neoblender_ir::{ExpectReport, SceneDiff, SceneSummary};
 use serde_json::Value;
 
@@ -67,7 +67,7 @@ pub(crate) struct Edit {
 
 /// A rejected edit must leave both the scene and its DSL variables intact.
 /// HTTP defaults to replacing a scene, while MCP defaults to incremental edits.
-pub(crate) fn evaluate(session: &mut SceneSession, args: &Value, reset_default: bool) -> Result<Edit, String> {
+pub(crate) fn evaluate(session: &mut EditorSession, args: &Value, reset_default: bool) -> Result<Edit, String> {
     let code = args
         .get("code")
         .and_then(Value::as_str)

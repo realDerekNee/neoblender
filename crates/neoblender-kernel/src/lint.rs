@@ -1,5 +1,5 @@
 use crate::bvh::MeshBvh;
-use crate::kinematics::evaluate_frame;
+use crate::kinematics::{evaluate_frame, evaluate_frame_measured};
 use crate::measure::{triangle_closest_points, TriBounds};
 use neoblender_ir::MeshPose;
 use neoblender_ir::{
@@ -27,6 +27,18 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
 /// Check a specific pose for spatial issues. Temporal checks still span
 /// the original timeline, independent of the requested still frame.
 pub fn analyze_frame_lint(scene: &Scene, f0: &EvaluatedFrame, check_temporal: bool, aspect: f64) -> LintReport {
+    analyze_frame_lint_measured(scene, f0, check_temporal, aspect, None)
+}
+
+/// Lint a frame using optional measurements of the same mesh versions.
+/// Recompute deformed topology, contact tests, framing and animation checks every time.
+pub fn analyze_frame_lint_measured(
+    scene: &Scene,
+    f0: &EvaluatedFrame,
+    check_temporal: bool,
+    aspect: f64,
+    measured: Option<&neoblender_ir::SceneObservation>,
+) -> LintReport {
     let u = scene.units;
     let to_m = u.to_meters_scale();
     let mut report = LintReport {
@@ -68,7 +80,11 @@ pub fn analyze_frame_lint(scene: &Scene, f0: &EvaluatedFrame, check_temporal: bo
         } else {
             topology
                 .entry(obj.mesh_id.as_str())
-                .or_insert_with(|| mesh.topology_with_orientation())
+                .or_insert_with(|| {
+                    measured
+                        .and_then(|m| m.rigid_topology(&obj.mesh_id, mesh))
+                        .unwrap_or_else(|| mesh.topology_with_orientation())
+                })
                 .clone()
         };
         let bb = if let Some(&b) = f0.object_aabb.get(id) {
@@ -207,7 +223,7 @@ pub fn analyze_frame_lint(scene: &Scene, f0: &EvaluatedFrame, check_temporal: bo
         let steps = 12usize;
         // A still taken mid-motion does not redefine the initial ground
         // contact. Keep the same temporal scan for every selected frame.
-        let initial = (f0.frame != start).then(|| evaluate_frame(scene, start));
+        let initial = (f0.frame != start).then(|| evaluate_frame_measured(scene, start, measured));
         let start_pose = initial.as_ref().unwrap_or(f0);
         let initial_grounded: Vec<_> = start_pose
             .object_aabb
@@ -216,7 +232,7 @@ pub fn analyze_frame_lint(scene: &Scene, f0: &EvaluatedFrame, check_temporal: bo
             .map(|(id, _)| id)
             .collect();
 
-        let mut sampler = crate::FrameSampler::new(scene);
+        let mut sampler = crate::FrameSampler::with_measurements(scene, measured);
         for s in 1..=steps {
             let fr = start + (end - start) * (s as f64 / steps as f64);
             let ev = if fr == f0.frame { f0 } else { sampler.sample(fr) };

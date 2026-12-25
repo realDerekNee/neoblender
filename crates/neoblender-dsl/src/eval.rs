@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
+mod editor;
+pub use editor::EditorSession;
 mod generation;
 mod images;
 mod instances;
@@ -551,7 +553,17 @@ impl SceneSession {
 
     /// Session lint at an evaluated frame from the current scene.
     pub fn lint_at(&self, ev: &EvaluatedFrame, check_temporal: bool, aspect: f64) -> LintReport {
-        let mut report = analyze_frame_lint(&self.scene, ev, check_temporal, aspect);
+        self.lint_measured(ev, check_temporal, aspect, None)
+    }
+
+    fn lint_measured(
+        &self,
+        ev: &EvaluatedFrame,
+        check_temporal: bool,
+        aspect: f64,
+        measured: Option<&SceneObservation>,
+    ) -> LintReport {
+        let mut report = analyze_frame_lint_measured(&self.scene, ev, check_temporal, aspect, measured);
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {
@@ -648,6 +660,16 @@ impl SceneSession {
         reset_scene: bool,
         check: impl FnOnce(&Self) -> Result<(), String>,
     ) -> Result<(SceneSummary, SceneDiff), String> {
+        self.apply_edit(src, reset_scene, check, None)
+    }
+
+    fn apply_edit(
+        &mut self,
+        src: &str,
+        reset_scene: bool,
+        check: impl FnOnce(&Self) -> Result<(), String>,
+        tracked: Option<&SceneObservation>,
+    ) -> Result<(SceneSummary, SceneDiff), String> {
         let stmts = parse(src)?;
         let before = if reset_scene {
             // Nothing to copy: move the old state out and start from an empty one.
@@ -679,9 +701,14 @@ impl SceneSession {
         // Validation committed the edit. Free any rollback geometry before
         // allocating new observation data.
         drop(before);
-        self.edits = transaction::EditLog::default();
         self.resources.finish();
-        Ok(self.observe_delta())
+        if tracked.is_some() {
+            let changes = std::mem::take(&mut self.edits).into_mesh_changes();
+            Ok(self.observe_changes(tracked, &changes))
+        } else {
+            self.edits = transaction::EditLog::default();
+            Ok(self.observe_edits(tracked))
+        }
     }
 
     /// Expectations declared with `expect(...)` so far.
@@ -735,7 +762,22 @@ impl SceneSession {
 
     /// Delta-first observation since the previous turn.
     pub fn observe_delta(&mut self) -> (SceneSummary, SceneDiff) {
-        let (curr, observation) = self.last_observation.next(&self.scene);
+        self.observe_edits(None)
+    }
+
+    fn observe_edits(&mut self, tracked: Option<&SceneObservation>) -> (SceneSummary, SceneDiff) {
+        self.observe_changes(tracked, &Default::default())
+    }
+
+    fn observe_changes(
+        &mut self,
+        tracked: Option<&SceneObservation>,
+        changes: &std::collections::HashSet<String>,
+    ) -> (SceneSummary, SceneDiff) {
+        let (curr, observation) = match tracked {
+            Some(previous) => previous.next_tracked(&self.scene, |id| changes.contains(id)),
+            None => self.last_observation.next(&self.scene),
+        };
         let diff = observation.diff(&self.last_observation);
         self.last_observation = Arc::new(observation);
         (curr, diff)
