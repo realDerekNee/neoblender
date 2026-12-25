@@ -164,6 +164,8 @@ export NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu NEOBLENDER_DAEMON=0
 cargo test --locked --release --workspace --exclude neoblender-bridge -- --test-threads=1
 NB_PHYSICS_REFERENCE=1 cargo test --locked --release -p neoblender-render \
   --lib pathtracer::physics_reference_tests -- --ignored --test-threads=1
+NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 cargo test --locked --release -p neoblender-render \
+  --lib pathtracer::cycles_directional_bsdf -- --ignored --test-threads=1
 ```
 
 Device-dependent tests may return early in this mode. A passing run

@@ -197,7 +197,14 @@ fn forwarded_commands_match_in_process() {
 
     // Settings read once per process (NB_* / HB_*) that differ from the daemon's run in-process.
     let before = status(exe, &sock);
-    let cpu = cli(exe, &sock, &work, &render, &[("NB_DEVICE", "cpu")], None);
+    let mut settings = vec![("NB_DEVICE", "cpu")];
+    if std::env::var("NB_DEVICE").as_deref() == Ok("cpu") {
+        // CPU-only test hosts already start the daemon on this device.
+        // Change a second process setting without enabling a GPU.
+        let cache = std::env::var("NB_CPU_BVH_CACHE");
+        settings.push(("NB_CPU_BVH_CACHE", if cache.as_deref() == Ok("0") { "1" } else { "0" }));
+    }
+    let cpu = cli(exe, &sock, &work, &render, &settings, None);
     assert!(cpu.status.success());
     let after = status(exe, &sock);
     assert_eq!(after["served"], before["served"]);
