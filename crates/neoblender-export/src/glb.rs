@@ -941,18 +941,20 @@ fn export_glb_bytes_with_camera_specs(
     scene: &Scene,
     camera_specs: &BTreeMap<String, [f64; 3]>,
 ) -> Result<Vec<u8>, String> {
-    // glTF stores one normal per vertex. Split vertices wherever the corner normals of
-    // the mesh's smoothing rule differ, so viewers shade flat / by-angle meshes like the
-    // path tracer and Blender's own glTF export instead of averaging across hard edges.
-    let split_scene;
-    let scene = {
-        let mut s = scene.clone();
-        for m in s.meshes.values_mut() {
-            *m = m.with_split_corner_normals().0;
+    // glTF stores one normal per vertex. Only visible geometry without
+    // authored normals needs split corners. Share the exact same split
+    // mesh between geometry and skin accessors, including instances.
+    let mut split = HashMap::new();
+    for obj in scene.objects.values().filter(|obj| obj.visible) {
+        if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+            if !mesh.source_normals || mesh.normals.len() != mesh.positions.len() {
+                split
+                    .entry(obj.mesh_id.as_str())
+                    .or_insert_with(|| mesh.with_split_corner_normals().0);
+            }
         }
-        split_scene = s;
-        &split_scene
-    };
+    }
+    let mesh_for = |id: &str| split.get(id).or_else(|| scene.meshes.get(id));
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();
@@ -1124,7 +1126,7 @@ fn export_glb_bytes_with_camera_specs(
         if let Some(&cached) = base_geom_cache.get(mesh_id) {
             return Some(cached);
         }
-        let mesh = scene.meshes.get(mesh_id)?;
+        let mesh = mesh_for(mesh_id)?;
         if mesh.positions.is_empty() || mesh.indices.is_empty() {
             return None;
         }
@@ -1345,7 +1347,7 @@ fn export_glb_bytes_with_camera_specs(
                 skin_idx_for_node = Some(skin_idx);
 
                 if obj.visible {
-                    if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+                    if let Some(mesh) = mesh_for(&obj.mesh_id) {
                         if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
                             let rig = &scene.rigs[rig_id];
                             let attr_key = if mesh.skin_joints.len() == mesh.positions.len()

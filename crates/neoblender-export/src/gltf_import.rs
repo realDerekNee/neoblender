@@ -91,14 +91,50 @@ pub struct ImportedNode {
 impl ImportedAsset {
     /// All parts concatenated into one mesh (part order), with the part index of every triangle.
     pub fn merged(&self) -> (TriMesh, Vec<u32>) {
+        self.merge_ordered(self.parts.iter().enumerate())
+    }
+
+    /// Merge in stable, first-seen material order. Return the new part ID
+    /// for each triangle and the material slot (or default) of each part.
+    /// The original node ranges still refer to the ungrouped parts.
+    pub fn merged_by_material(&self) -> (TriMesh, Vec<u32>, Vec<Option<usize>>) {
+        let mut slots = Vec::new();
+        let mut group_of = HashMap::new();
+        let mut groups: Vec<Vec<&ImportedPart>> = Vec::new();
+        for p in &self.parts {
+            let id = *group_of.entry(p.material).or_insert_with(|| {
+                slots.push(p.material);
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[id].push(p);
+        }
+        // Each vertex is copied only once, even for thousands of parts
+        // sharing a material. Preserve the input order inside each group.
+        let ordered = groups
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, parts)| parts.into_iter().map(move |p| (i, p)));
+        let (mesh, ids) = self.merge_ordered(ordered);
+        (mesh, ids, slots)
+    }
+
+    fn merge_ordered<'a>(&'a self, parts: impl Iterator<Item = (usize, &'a ImportedPart)>) -> (TriMesh, Vec<u32>) {
+        let nv: usize = self.parts.iter().map(|p| p.mesh.positions.len()).sum();
+        let nt: usize = self.parts.iter().map(|p| p.mesh.indices.len()).sum();
         let any_uv1 = self.parts.iter().any(|p| !p.mesh.extra_uvs.is_empty());
         let mut out = TriMesh {
+            positions: Vec::with_capacity(nv),
+            normals: Vec::with_capacity(nv),
+            uvs: Vec::with_capacity(nv),
+            extra_uvs: Vec::with_capacity(if any_uv1 { nv } else { 0 }),
+            indices: Vec::with_capacity(nt),
             smooth_angle_deg: self.parts.first().map_or(180.0, |p| p.mesh.smooth_angle_deg),
             source_normals: !self.parts.is_empty(),
             ..TriMesh::default()
         };
-        let mut tri_part = Vec::new();
-        for (i, p) in self.parts.iter().enumerate() {
+        let mut tri_part = Vec::with_capacity(nt);
+        for (i, p) in parts {
             let m = &p.mesh;
             let base = out.positions.len() as u32;
             let n = m.positions.len();
@@ -274,12 +310,63 @@ pub(crate) fn import_merged_mesh(bytes: &[u8], base_dir: Option<&Path>) -> Resul
 // Document, buffers, accessors
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Default)]
+struct Warnings {
+    seen: HashSet<String>,
+    messages: Vec<String>,
+}
+
+impl Warnings {
+    fn push(&mut self, message: String) {
+        if !self.seen.contains(&message) {
+            self.seen.insert(message.clone());
+            self.messages.push(message);
+        }
+    }
+}
+
+// Repeated glTF instances often share the same accessors. Remember
+// originals only on the second use and before morphs, skinning or node
+// transforms. A unique mesh never pays for a second copy of its data.
+#[derive(Default)]
+struct Accessors<T> {
+    entries: HashMap<usize, Option<Vec<T>>>,
+    bytes: usize,
+}
+
+impl<T: Clone> Accessors<T> {
+    // Three caches (XYZ, UV and triangle indices) live for one import.
+    const MAX_BYTES: usize = 8 << 20;
+    const MAX_KEYS: usize = 4096;
+
+    fn get(&mut self, id: usize, decode: impl FnOnce() -> Result<Vec<T>, String>) -> Result<Vec<T>, String> {
+        if let Some(entry) = self.entries.get_mut(&id) {
+            if let Some(values) = entry {
+                return Ok(values.clone());
+            }
+            let values = decode()?;
+            let bytes = std::mem::size_of_val(values.as_slice());
+            if bytes <= Self::MAX_BYTES - self.bytes {
+                self.bytes += bytes;
+                *entry = Some(values.clone());
+            }
+            return Ok(values);
+        }
+        let values = decode()?;
+        if self.entries.len() < Self::MAX_KEYS
+            && std::mem::size_of_val(values.as_slice()) <= Self::MAX_BYTES - self.bytes
+        {
+            self.entries.insert(id, None);
+        }
+        Ok(values)
+    }
+}
+
 struct Doc<'a> {
     json: Value,
     buffers: Vec<Cow<'a, [u8]>>,
     base_dir: Option<PathBuf>,
-    warnings: Vec<String>,
-    warned: HashSet<String>,
+    warnings: Warnings,
     /// Resolved image paths (`None`: unusable, already warned).
     images: HashMap<usize, Option<String>>,
     /// Scene nodes in traversal order (set by `primitives`).
@@ -540,12 +627,11 @@ impl<'a> Doc<'a> {
             json,
             buffers: Vec::new(),
             base_dir: base_dir.map(Path::to_path_buf),
-            warnings: Vec::new(),
-            warned: HashSet::new(),
+            warnings: Warnings::default(),
             images: HashMap::new(),
             visited: Vec::new(),
         };
-        let buffers: Vec<Value> = arr(&doc.json, "buffers").to_vec();
+        let buffers = arr(&doc.json, "buffers");
         for (i, b) in buffers.iter().enumerate() {
             let len = idx(b, "byteLength").unwrap_or(0);
             let data: Cow<'a, [u8]> = match b.get("uri").and_then(Value::as_str) {
@@ -570,12 +656,6 @@ impl<'a> Doc<'a> {
             doc.buffers.push(data);
         }
         Ok(doc)
-    }
-
-    fn warn(&mut self, msg: String) {
-        if self.warned.insert(msg.clone()) {
-            self.warnings.push(msg);
-        }
     }
 
     /// A relative URI resolved against the asset folder; absolute paths, remote URLs and paths leaving the
@@ -820,7 +900,7 @@ impl<'a> Doc<'a> {
                 x if x.starts_with("KHR_materials_") => "no NeoBlender material equivalent; ignored".into(),
                 _ => "unknown extension; ignored".into(),
             };
-            self.warn(format!("glTF extension {e}: {why}"));
+            self.warnings.push(format!("glTF extension {e}: {why}"));
         }
         Ok(())
     }
@@ -880,8 +960,8 @@ impl<'a> Doc<'a> {
     }
 
     fn primitives(&mut self) -> Result<Vec<Prim>, String> {
-        let nodes: Vec<Value> = arr(&self.json, "nodes").to_vec();
-        let meshes: Vec<Value> = arr(&self.json, "meshes").to_vec();
+        let nodes = arr(&self.json, "nodes");
+        let meshes = arr(&self.json, "meshes");
         if nodes.is_empty() {
             return Ok(Vec::new());
         }
@@ -894,22 +974,25 @@ impl<'a> Doc<'a> {
         if meshes.is_empty() {
             return Ok(Vec::new());
         }
-        let skins: Vec<Value> = arr(&self.json, "skins").to_vec();
+        let skins = arr(&self.json, "skins");
+        let mut xyz = Accessors::default();
+        let mut uv = Accessors::default();
+        let mut indices = Accessors::default();
         let n_anim = arr(&self.json, "animations").len();
         if n_anim > 0 {
-            self.warn(format!(
+            self.warnings.push(format!(
                 "{n_anim} animation(s) not imported (geometry is in the file's static pose)"
             ));
         }
         let n_cam = arr(&self.json, "cameras").len();
         if n_cam > 0 {
-            self.warn(format!("{n_cam} camera(s) not imported"));
+            self.warnings.push(format!("{n_cam} camera(s) not imported"));
         }
         let mut out = Vec::new();
         let (mut skipped_lines, mut bad_tris) = (0usize, 0usize);
         for (ni, mi, skin, world) in instances {
             let mesh = meshes.get(mi).ok_or_else(|| format!("Invalid mesh index {mi}"))?;
-            let mesh_name = mesh.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+            let mesh_name = mesh.get("name").and_then(Value::as_str).unwrap_or("");
             let skin_mats: Option<Vec<Mat4>> = match skin.and_then(|s| skins.get(s)) {
                 Some(sk) => {
                     let joints: Vec<usize> = arr(sk, "joints")
@@ -934,8 +1017,8 @@ impl<'a> Doc<'a> {
                         }
                         None => vec![Mat4::IDENTITY; joints.len()],
                     };
-                    let label = sk.get("name").and_then(Value::as_str).unwrap_or(&mesh_name).to_string();
-                    self.warn(format!(
+                    let label = sk.get("name").and_then(Value::as_str).unwrap_or(mesh_name);
+                    self.warnings.push(format!(
                         "skinned mesh '{label}' imported in its current pose; the skin and its animation are not imported"
                     ));
                     Some(
@@ -969,31 +1052,31 @@ impl<'a> Doc<'a> {
                 let Some(attrs) = prim.get("attributes") else { continue };
                 let Some(pos_acc) = idx(attrs, "POSITION") else {
                     if ext(prim, "KHR_draco_mesh_compression").is_some() {
-                        self.warn(format!(
+                        self.warnings.push(format!(
                             "mesh '{mesh_name}': a Draco-compressed primitive has no fallback geometry and was skipped"
                         ));
                     }
                     continue;
                 };
-                let mut pos = self.vec3s(pos_acc)?;
+                let mut pos = xyz.get(pos_acc, || self.vec3s(pos_acc))?;
                 if pos.is_empty() {
                     continue;
                 }
                 let n_verts = pos.len();
                 let mut nrm = match idx(attrs, "NORMAL") {
-                    Some(a) => Some(self.vec3s(a)?).filter(|v| v.len() == n_verts),
+                    Some(a) => Some(xyz.get(a, || self.vec3s(a))?).filter(|v| v.len() == n_verts),
                     None => None,
                 };
                 let uv0 = match idx(attrs, "TEXCOORD_0") {
-                    Some(a) => Some(self.vec2s(a)?).filter(|v| v.len() == n_verts),
+                    Some(a) => Some(uv.get(a, || self.vec2s(a))?).filter(|v| v.len() == n_verts),
                     None => None,
                 };
                 let uv1 = match idx(attrs, "TEXCOORD_1") {
-                    Some(a) => Some(self.vec2s(a)?).filter(|v| v.len() == n_verts),
+                    Some(a) => Some(uv.get(a, || self.vec2s(a))?).filter(|v| v.len() == n_verts),
                     None => None,
                 };
                 if attrs.get("COLOR_0").is_some() {
-                    self.warn(format!(
+                    self.warnings.push(format!(
                         "mesh '{mesh_name}': vertex colors (COLOR_0) are not imported (NeoBlender materials have no per-vertex color)"
                     ));
                 }
@@ -1004,14 +1087,14 @@ impl<'a> Doc<'a> {
                         continue;
                     }
                     if let Some(a) = idx(target, "POSITION") {
-                        for (p, d) in pos.iter_mut().zip(self.vec3s(a)?) {
+                        for (p, d) in pos.iter_mut().zip(xyz.get(a, || self.vec3s(a))?) {
                             for k in 0..3 {
                                 p[k] += w * d[k];
                             }
                         }
                     }
                     if let (Some(a), Some(ns)) = (idx(target, "NORMAL"), nrm.as_mut()) {
-                        for (n, d) in ns.iter_mut().zip(self.vec3s(a)?) {
+                        for (n, d) in ns.iter_mut().zip(xyz.get(a, || self.vec3s(a))?) {
                             for k in 0..3 {
                                 n[k] += w * d[k];
                             }
@@ -1019,7 +1102,7 @@ impl<'a> Doc<'a> {
                     }
                 }
                 let flat: Vec<u32> = match idx(prim, "indices") {
-                    Some(a) => self.accessor(a)?.0.into_iter().map(|x| x as u32).collect(),
+                    Some(a) => indices.get(a, || Ok(self.accessor(a)?.0.into_iter().map(|x| x as u32).collect()))?,
                     None => (0..n_verts as u32).collect(),
                 };
                 let mut tris: Vec<[u32; 3]> = Vec::with_capacity(flat.len() / 3);
@@ -1052,8 +1135,6 @@ impl<'a> Doc<'a> {
                     _ => None,
                 };
                 let mut flip = mat4_det3(&world) < 0.0;
-                let mut out_pos = Vec::with_capacity(n_verts);
-                let mut out_nrm = Vec::with_capacity(n_verts);
                 let mut neg = 0usize;
                 // `world.transform_normal` per vertex, with the inverse-transpose computed once (same result).
                 let world_normal = world.inverse().map(|inv| inv.transpose());
@@ -1086,15 +1167,15 @@ impl<'a> Doc<'a> {
                     if joints.is_some() && mat4_det3(&m) < 0.0 {
                         neg += 1;
                     }
-                    out_pos.push(y_to_z(m.transform_point(Vec3::from_array(pos[i])).to_array()));
-                    if let Some(ns) = &nrm {
+                    pos[i] = y_to_z(m.transform_point(Vec3::from_array(pos[i])).to_array());
+                    if let Some(ns) = &mut nrm {
                         let n = Vec3::from_array(ns[i]);
                         let n = match (&joints, &world_normal) {
                             (Some(_), _) => m.transform_normal(n),
                             (None, Some(t)) => t.transform_vector(n).normalized(),
                             (None, None) => world.transform_vector(n).normalized(),
                         };
-                        out_nrm.push(y_to_z(n.to_array()));
+                        ns[i] = y_to_z(n.to_array());
                     }
                 }
                 if joints.is_some() {
@@ -1107,7 +1188,7 @@ impl<'a> Doc<'a> {
                 }
                 // Triangles touching non-finite positions would break the BVH.
                 let before = tris.len();
-                tris.retain(|t| t.iter().all(|&i| out_pos[i as usize].iter().all(|x| x.is_finite())));
+                tris.retain(|t| t.iter().all(|&i| pos[i as usize].iter().all(|x| x.is_finite())));
                 bad_tris += before - tris.len();
                 if tris.is_empty() {
                     continue;
@@ -1116,8 +1197,8 @@ impl<'a> Doc<'a> {
                     mesh_idx: mi,
                     node_idx: ni,
                     material: idx(prim, "material"),
-                    positions: out_pos,
-                    normals: nrm.is_some().then_some(out_nrm),
+                    positions: pos,
+                    normals: nrm,
                     uv0,
                     uv1,
                     tris,
@@ -1125,10 +1206,11 @@ impl<'a> Doc<'a> {
             }
         }
         if skipped_lines > 0 {
-            self.warn(format!("{skipped_lines} point / line primitive(s) skipped"));
+            self.warnings
+                .push(format!("{skipped_lines} point / line primitive(s) skipped"));
         }
         if bad_tris > 0 {
-            self.warn(format!(
+            self.warnings.push(format!(
                 "{bad_tris} triangle(s) with out-of-range indices or non-finite positions dropped"
             ));
         }
@@ -1275,11 +1357,20 @@ impl<'a> Doc<'a> {
     // -----------------------------------------------------------------------------------------
 
     fn build_asset(mut self, prims: Vec<Prim>) -> Result<ImportedAsset, String> {
-        let nodes: Vec<Value> = arr(&self.json, "nodes").to_vec();
-        let meshes: Vec<Value> = arr(&self.json, "meshes").to_vec();
-        let materials_json: Vec<Value> = arr(&self.json, "materials").to_vec();
+        // Geometry decoding has finished. Take these arrays from the
+        // consumed document, keeping images and samplers for conversion.
+        let mut take = |key: &str| {
+            self.json
+                .get_mut(key)
+                .and_then(Value::as_array_mut)
+                .map(std::mem::take)
+                .unwrap_or_default()
+        };
+        let nodes = take("nodes");
+        let meshes = take("meshes");
+        let materials_json = take("materials");
         // Material names, unique.
-        let mut used_names = HashSet::new();
+        let mut used_names = HashMap::new();
         let mat_names: Vec<String> = materials_json
             .iter()
             .enumerate()
@@ -1301,7 +1392,7 @@ impl<'a> Doc<'a> {
         let mut asset = ImportedAsset::default();
         let mut mat_map: HashMap<usize, usize> = HashMap::new();
         let mut part_of: HashMap<(usize, Option<usize>), usize> = HashMap::new();
-        let mut part_names = HashSet::new();
+        let mut part_names = HashMap::new();
         // Further instances of a part's (mesh, material), merged once at the end.
         let mut more: HashMap<usize, Vec<ImportedPart>> = HashMap::new();
         let mut part_tris: Vec<usize> = Vec::new();
@@ -1318,7 +1409,7 @@ impl<'a> Doc<'a> {
                     }
                 }),
                 Some(m) => {
-                    self.warn(format!(
+                    self.warnings.push(format!(
                         "primitive references missing material {m}; default material used"
                     ));
                     None
@@ -1400,7 +1491,7 @@ impl<'a> Doc<'a> {
                 tris: node_tris.remove(&ni).unwrap_or_default(),
             })
             .collect();
-        asset.warnings = self.warnings;
+        asset.warnings = self.warnings.messages;
         Ok(asset)
     }
 
@@ -1556,7 +1647,7 @@ impl<'a> Doc<'a> {
             }
         }
         if !unmapped.is_empty() {
-            self.warn(format!(
+            self.warnings.push(format!(
                 "material '{name}': {} not imported (no NeoBlender equivalent)",
                 unmapped.join(", ")
             ));
@@ -1578,7 +1669,8 @@ impl<'a> Doc<'a> {
         let info = info?;
         let tex_idx = idx(info, "index")?;
         let Some(tex) = arr(&self.json, "textures").get(tex_idx).cloned() else {
-            self.warn(format!("material '{mat}' {slot}: texture {tex_idx} does not exist"));
+            self.warnings
+                .push(format!("material '{mat}' {slot}: texture {tex_idx} does not exist"));
             return None;
         };
         let img_idx = match idx(&tex, "source") {
@@ -1590,7 +1682,7 @@ impl<'a> Doc<'a> {
                     .map_or("an image without a PNG/JPEG source".to_string(), |(e, f)| {
                         format!("{f} only ({e})")
                     });
-                self.warn(format!(
+                self.warnings.push(format!(
                     "material '{mat}' {slot}: texture {tex_idx} is {what}; NeoBlender decodes PNG and JPEG, so the material factors are used instead"
                 ));
                 return None;
@@ -1628,7 +1720,7 @@ impl<'a> Doc<'a> {
             }
         }
         if tc > 1 {
-            self.warn(format!(
+            self.warnings.push(format!(
                 "material '{mat}' {slot}: uses TEXCOORD_{tc}; only TEXCOORD_0/1 are imported, TEXCOORD_0 used"
             ));
             tc = 0;
@@ -1681,7 +1773,7 @@ impl<'a> Doc<'a> {
         let out = match res {
             Ok(p) => Some(p),
             Err(e) => {
-                self.warn(format!(
+                self.warnings.push(format!(
                     "material '{mat}' {slot}: image '{label}' {e}; the material factors are used instead"
                 ));
                 None
@@ -1692,14 +1784,23 @@ impl<'a> Doc<'a> {
     }
 }
 
-fn unique(base: String, used: &mut HashSet<String>) -> String {
-    let mut name = base.clone();
-    let mut k = 2;
-    while !used.insert(name.clone()) {
-        name = format!("{base}_{k}");
-        k += 1;
+// Preserve first-available suffixes even when input names already have
+// suffixes. Each base name advances monotonically through occupied slots.
+fn unique(base: String, used: &mut HashMap<String, usize>) -> String {
+    let Some(mut next) = used.get(&base).copied() else {
+        used.insert(base.clone(), 2);
+        return base;
+    };
+    loop {
+        let name = format!("{base}_{next}");
+        next += 1;
+        if let std::collections::hash_map::Entry::Vacant(entry) = used.entry(name) {
+            let result = entry.key().clone();
+            entry.insert(2);
+            used.insert(base, next);
+            return result;
+        }
     }
-    name
 }
 
 /// A primitive as a part mesh: authored normals kept (`source_normals`), or flat normals (glTF's rule for
@@ -2553,6 +2654,216 @@ mod tests {
     }
 
     /// OBJ objects (`o`) become nodes over the material parts.
+    #[test]
+    fn shared_accessors_remain_local_to_each_pose_and_instance() {
+        let mut bin = Bin::default();
+        let mut acc = Vec::new();
+        let (p, n, t, t1, ix) = quad(&mut bin, &mut acc, 0.);
+        let delta = bin.f32s(&[0., 0., 1.].repeat(4));
+        let morph = acc.len();
+        acc.push(json!({"bufferView":delta,"componentType":5126,"count":4,"type":"VEC3"}));
+        let nodes: Vec<_> = (0..9)
+            .map(|i| {
+                json!({
+                    "name":format!("wall_{i}"),"mesh":0,
+                    "scale":[if i%2==0 {1} else {-1},1,1],
+                    "translation":[i*2,0,0], "weights":[(i%4) as f32*0.25]
+                })
+            })
+            .collect();
+        let doc = json!({
+            "asset":{"version":"2.0"},
+            "scenes":[{"nodes":(0..9).collect::<Vec<_>>()}],"nodes":nodes,
+            "meshes":[{"name":"panel","primitives":[{
+                "attributes":{"POSITION":p,"NORMAL":n,"TEXCOORD_0":t,"TEXCOORD_1":t1,"COLOR_0":p},
+                "targets":[{"POSITION":morph}],"indices":ix
+            }]}],
+            "accessors":acc,"bufferViews":bin.1,"buffers":[{"byteLength":bin.0.len()}]
+        });
+        let bytes = glb(&doc, &bin.0);
+        let result = import_gltf_asset_bytes(&bytes, None).unwrap();
+        assert_eq!(result.warnings.len(), 1);
+        assert!(result.warnings[0].contains("COLOR_0"));
+        assert_eq!(result.parts.len(), 1);
+        let mesh = &result.parts[0].mesh;
+        for i in 0..9 {
+            let start = (4 * i) as u32;
+            let sign = if i % 2 == 0 { 1. } else { -1. };
+            assert_eq!(
+                mesh.positions[4 * i + 1],
+                y_to_z([2. * i as f64 + sign, 0., (i % 4) as f64 * 0.25])
+            );
+            let face = if sign > 0. {
+                [start, start + 1, start + 2]
+            } else {
+                [start, start + 2, start + 1]
+            };
+            assert_eq!(mesh.indices[2 * i], face);
+            assert_eq!(mesh.normals[4 * i], y_to_z([0., 0., 1.]));
+            assert_eq!(mesh.uvs[4 * i + 1], [1., 1.]);
+            assert_eq!(mesh.extra_uvs[4 * i], [0.5, 0.5]);
+            assert_eq!(result.nodes[i].tris, [(0, 2 * i..2 * i + 2)]);
+        }
+    }
+
+    #[test]
+    fn geometry_cache_charges_copies_and_stops_at_capacity() {
+        let mut cache = Accessors::<u32>::default();
+        let limit = Accessors::<u32>::MAX_BYTES;
+        cache.bytes = limit - 8;
+        let mut calls = 0;
+        for i in 0..5 {
+            let mut v = cache
+                .get(3, || {
+                    calls += 1;
+                    Ok(vec![13, 8])
+                })
+                .unwrap();
+            assert_eq!(v, [13, 8]);
+            v[1] = 99;
+            assert_eq!(cache.bytes, if i == 0 { limit - 8 } else { limit });
+        }
+        assert_eq!(calls, 2);
+        for _ in 0..3 {
+            assert_eq!(
+                cache
+                    .get(4, || {
+                        calls += 1;
+                        Ok(vec![0])
+                    })
+                    .unwrap(),
+                [0]
+            );
+        }
+        assert_eq!(calls, 5);
+        assert_eq!(cache.bytes, limit);
+    }
+
+    #[test]
+    fn grouped_merge_matches_concatenating_stable_material_buckets() {
+        let mut src = ImportedAsset::default();
+        let slots = [Some(2), None, Some(0), Some(1)];
+        for i in 0..273 {
+            let mut part = TriMesh::new(
+                vec![[i as f64, 0., 0.], [i as f64, 2., 0.], [i as f64, 0., 1.]],
+                vec![[2, 1, 0]],
+            );
+            part.smooth_angle_deg = 25. + i as f64;
+            part.source_normals = i % 7 != 1;
+            if i % 3 == 0 {
+                part.uvs.clear();
+            }
+            if i % 5 == 0 {
+                part.extra_uvs = vec![[i as f64, 1.]; 3];
+            }
+            if i % 13 == 0 {
+                part.normals.clear();
+            }
+            src.parts.push(ImportedPart {
+                name: i.to_string(),
+                mesh: part,
+                material: slots[i % 4],
+            });
+        }
+        let (out, ids, materials) = src.merged_by_material();
+        assert_eq!(materials, slots);
+        let mut reference = ImportedAsset::default();
+        for slot in slots {
+            let group = ImportedAsset {
+                parts: src.parts.iter().filter(|p| p.material == slot).cloned().collect(),
+                ..Default::default()
+            };
+            reference.parts.push(ImportedPart {
+                name: String::new(),
+                mesh: group.merged().0,
+                material: slot,
+            });
+        }
+        let (expected, expected_ids) = reference.merged();
+        assert_eq!(ids, expected_ids);
+        assert_eq!(
+            serde_json::to_vec(&out).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
+    }
+
+    #[test]
+    fn name_suffixes_skip_names_used_explicitly_or_indirectly() {
+        let mut used = HashMap::new();
+        let names = [
+            "panel", "panel_2", "panel", "panel_3", "panel_5", "panel", "panel", "panel_2", "panel",
+        ];
+        assert_eq!(
+            names.map(|s| unique(s.into(), &mut used)),
+            [
+                "panel",
+                "panel_2",
+                "panel_3",
+                "panel_3_2",
+                "panel_5",
+                "panel_4",
+                "panel_6",
+                "panel_2_2",
+                "panel_7"
+            ]
+        );
+    }
+
+    #[test]
+    fn interleaved_obj_slots_keep_continuations_first_use_and_node_ranges() {
+        let dir = temp_dir("interleaved");
+        let path = dir.join("mesh.obj");
+        std::fs::write(dir.join("mesh.mtl"), "newmtl a\nKd 1 0 0\nnewmtl b\nKd 0 1 0\n").unwrap();
+        let obj = "mtllib mesh.mtl\r\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\ng group\nf -4 -3 -2\n\
+            o left\nusemtl b\nf 1 2 \\\r\n3 4 # two\nusemtl a\nf 1 2 4\no right\nusemtl b\nf 1 3 4\n\
+            o left\nusemtl b\nf 4 2 1\ng ignored\nusemtl a\nf 2 3 4 \\";
+        std::fs::write(&path, obj).unwrap();
+        let a = crate::import_asset(&path).unwrap();
+        let parts: Vec<_> = a
+            .parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.mesh.indices.len()))
+            .collect();
+        assert_eq!(parts, [("mesh", 1), ("b", 4), ("a", 2)]);
+        assert_eq!(a.parts[1].mesh.indices, [[0, 1, 2], [0, 2, 3], [0, 2, 3], [3, 1, 0]]);
+        assert_eq!(a.nodes.len(), 3);
+        assert_eq!(a.nodes[0].tris, [(0, 0..1)]);
+        assert_eq!(a.nodes[1].tris, [(1, 0..2), (2, 0..1), (1, 3..4), (2, 1..2)]);
+        assert_eq!(a.nodes[2].tris, [(1, 2..3)]);
+    }
+
+    #[test]
+    fn obj_repeated_positions_keep_uv_and_normal_seams() {
+        let dir = temp_dir("obj_seams");
+        let path = dir.join("creases.obj");
+        std::fs::write(
+            &path,
+            "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n\
+             vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvt 0.75 0.25\nvn 0 0 2\nvn 0 -3 0\n\
+             f 1/1/1 2/2/1 3/3/1\nf 1/5/1 3/3/1 4/4/1\nv 0 0 1\n\
+             f 1/1/2 2/2/2 5/3/2\nf -5/5/1 4/4/1 5/3/2\n",
+        )
+        .unwrap();
+        let asset = crate::import_asset(&path).unwrap();
+        let m = &asset.parts[0].mesh;
+        assert!(m.source_normals);
+        assert_eq!(m.indices, [[0, 1, 2], [3, 2, 4], [5, 6, 7], [3, 4, 7]]);
+        assert_eq!(m.positions.len(), 8);
+        assert_eq!(m.positions[0], m.positions[3]);
+        assert_eq!(m.positions[3], m.positions[5]);
+        assert_eq!(m.uvs[0], [0., 0.]);
+        assert_eq!(m.uvs[3], [0.75, 0.25]);
+        assert_eq!(m.normals[3], [0., 0., 1.]);
+        assert_eq!(m.normals[5], [0., -1., 0.]);
+        // The first face emits no triangles. Its unused position must
+        // not survive the single-material fast path.
+        std::fs::write(&path, "v 50 50 50\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 1 2\nf 4 2 3\n").unwrap();
+        let asset = crate::import_asset(&path).unwrap();
+        let m = &asset.parts[0].mesh;
+        assert_eq!(m.positions, [[0., 1., 0.], [0., 0., 0.], [1., 0., 0.]]);
+        assert_eq!(m.indices, [[0, 1, 2]]);
+    }
+
     #[test]
     fn obj_objects_become_nodes() {
         let dir = temp_dir("objnodes");

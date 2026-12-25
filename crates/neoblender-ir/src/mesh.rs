@@ -131,6 +131,57 @@ impl TriMesh {
         c
     }
 
+    /// Split into compact meshes in part order. The triangles within
+    /// each part retain their original order, with vertices in first-use
+    /// order. Missing IDs select part zero, out-of-range IDs are skipped.
+    pub fn split_by_part(&self, tri_part: &[u32], count: usize) -> Vec<Self> {
+        let nv = self.positions.len();
+        let mut out: Vec<Self> = (0..count)
+            .map(|_| Self {
+                smooth_angle_deg: self.smooth_angle_deg,
+                source_normals: self.source_normals,
+                ..Self::default()
+            })
+            .collect();
+        // Gather the triangles first. Their destination buffers are also
+        // the work lists, so no sorting or second triangle array is needed.
+        for (t, &tri) in self.indices.iter().enumerate() {
+            let part = tri_part.get(t).copied().unwrap_or(0) as usize;
+            if let Some(dst) = out.get_mut(part) {
+                dst.indices.push(tri);
+            }
+        }
+        // Dense source IDs let all parts reuse a single table, including
+        // when the same vertex occurs in different materials. Tag entries
+        // by part to avoid clearing the whole table between small draws.
+        let mut remap = vec![(usize::MAX, 0u32); nv];
+        for (id, m) in out.iter_mut().enumerate() {
+            for v in m.indices.iter_mut().flatten() {
+                let vi = *v as usize;
+                let slot = &mut remap[vi];
+                if slot.0 != id {
+                    *slot = (id, m.positions.len() as u32);
+                    m.positions.push(self.positions[vi]);
+                    if self.normals.len() == nv {
+                        m.normals.push(self.normals[vi]);
+                    }
+                    if self.uvs.len() == nv {
+                        m.uvs.push(self.uvs[vi]);
+                    }
+                    if self.extra_uvs.len() == nv {
+                        m.extra_uvs.push(self.extra_uvs[vi]);
+                    }
+                    if self.skin_joints.len() == nv && self.skin_weights.len() == nv {
+                        m.skin_joints.push(self.skin_joints[vi]);
+                        m.skin_weights.push(self.skin_weights[vi]);
+                    }
+                }
+                *v = slot.1;
+            }
+        }
+        out
+    }
+
     pub fn merge(&mut self, other: &Self) {
         let base = self.positions.len() as u32;
         self.source_normals = (self.source_normals || base == 0) && other.source_normals;
@@ -594,6 +645,41 @@ mod corner_normal_tests {
             .flat_map(|f| [[f[0], f[1], f[2]], [f[0], f[2], f[3]]])
             .collect();
         TriMesh::new(p.to_vec(), idx)
+    }
+
+    #[test]
+    fn material_parts_keep_corner_attributes_and_first_use_order() {
+        let mut m = cube();
+        m.uvs = (0..8).map(|i| [i as f64, 0.25]).collect();
+        m.extra_uvs = (0..8).map(|i| [1., 0.5 * i as f64]).collect();
+        m.skin_joints = (0..8).map(|i| [i, 1, 2, 3]).collect();
+        m.skin_weights = (0..8)
+            .map(|i| [i as f32 * 0.05, 0.2, 0.3, 0.5 - i as f32 * 0.05])
+            .collect();
+        m.source_normals = true;
+        let assignment = [2, 0, 2, 1, 1, 0, 2, 1, 0, 99];
+        let parts = m.split_by_part(&assignment, 4);
+        assert!(parts[3].positions.is_empty());
+        let mut indices = [0; 4];
+        for (i, tri) in m.indices.iter().enumerate() {
+            let id = assignment.get(i).copied().unwrap_or(0) as usize;
+            let Some(p) = parts.get(id) else { continue };
+            assert!(p.source_normals);
+            assert_eq!(p.smooth_angle_deg, m.smooth_angle_deg);
+            let local = p.indices[indices[id]];
+            indices[id] += 1;
+            for (&v, k) in tri.iter().zip(local) {
+                let (v, k) = (v as usize, k as usize);
+                assert_eq!(p.positions[k], m.positions[v]);
+                assert_eq!(p.normals[k], m.normals[v]);
+                assert_eq!(p.uvs[k], m.uvs[v]);
+                assert_eq!(p.extra_uvs[k], m.extra_uvs[v]);
+                assert_eq!(p.skin_joints[k], m.skin_joints[v]);
+                assert_eq!(p.skin_weights[k], m.skin_weights[v]);
+            }
+        }
+        assert_eq!(parts[2].indices[0], [0, 1, 2]);
+        assert_eq!(parts.iter().map(|p| p.indices.len()).collect::<Vec<_>>(), indices);
     }
 
     #[test]

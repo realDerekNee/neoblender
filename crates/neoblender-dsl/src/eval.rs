@@ -105,46 +105,6 @@ fn sanitize_id(s: &str) -> String {
     }
 }
 
-/// `mesh` split into one compact mesh per part index (`tri_part`, `n` parts).
-fn split_by_part(mesh: &TriMesh, tri_part: &[u32], n: usize) -> Vec<TriMesh> {
-    let nv = mesh.positions.len();
-    let mut out: Vec<TriMesh> = (0..n)
-        .map(|_| TriMesh {
-            smooth_angle_deg: mesh.smooth_angle_deg,
-            source_normals: mesh.source_normals,
-            ..TriMesh::default()
-        })
-        .collect();
-    let mut remap: Vec<HashMap<u32, u32>> = vec![HashMap::new(); n];
-    for (t, tri) in mesh.indices.iter().enumerate() {
-        let p = tri_part.get(t).copied().unwrap_or(0) as usize;
-        let Some(m) = out.get_mut(p) else { continue };
-        let mut new_tri = [0u32; 3];
-        for (k, &v) in tri.iter().enumerate() {
-            new_tri[k] = *remap[p].entry(v).or_insert_with(|| {
-                let vi = v as usize;
-                m.positions.push(mesh.positions[vi]);
-                if mesh.normals.len() == nv {
-                    m.normals.push(mesh.normals[vi]);
-                }
-                if mesh.uvs.len() == nv {
-                    m.uvs.push(mesh.uvs[vi]);
-                }
-                if mesh.extra_uvs.len() == nv {
-                    m.extra_uvs.push(mesh.extra_uvs[vi]);
-                }
-                if mesh.skin_joints.len() == nv && mesh.skin_weights.len() == nv {
-                    m.skin_joints.push(mesh.skin_joints[vi]);
-                    m.skin_weights.push(mesh.skin_weights[vi]);
-                }
-                (m.positions.len() - 1) as u32
-            });
-        }
-        m.indices.push(new_tri);
-    }
-    out
-}
-
 #[derive(Debug, Clone)]
 pub enum Value {
     Number(f64),
@@ -497,34 +457,26 @@ impl SceneSession {
         if asset.parts.is_empty() {
             return Err(format!("load(\"{label}\"): the file has no triangle geometry"));
         }
-        if asset.parts.len() > MAX_LOAD_PARTS {
-            // One part per material instead of per (mesh, material).
-            let n = asset.parts.len();
-            let mut by_mat: Vec<neoblender_export::ImportedPart> = Vec::new();
-            for part in std::mem::take(&mut asset.parts) {
-                match by_mat.iter_mut().find(|q| q.material == part.material) {
-                    Some(q) => {
-                        let pair = neoblender_export::ImportedAsset {
-                            parts: vec![q.clone(), part],
-                            ..Default::default()
-                        };
-                        q.mesh = pair.merged().0;
-                    }
-                    None => {
-                        let name = part
-                            .material
-                            .and_then(|m| asset.materials.get(m))
-                            .map_or("default".to_string(), |m| m.name.clone());
-                        by_mat.push(neoblender_export::ImportedPart { name, ..part });
-                    }
-                }
-            }
+        let (mesh, tri_part, names) = if asset.parts.len() > MAX_LOAD_PARTS {
+            let (mesh, ids, slots) = asset.merged_by_material();
             asset.warnings.push(format!(
-                "{n} parts merged into {} objects, one per material (more than {MAX_LOAD_PARTS} parts)",
-                by_mat.len()
+                "{} parts merged into {} objects, one per material (more than {MAX_LOAD_PARTS} parts)",
+                asset.parts.len(),
+                slots.len()
             ));
-            asset.parts = by_mat;
-        }
+            let names = slots
+                .into_iter()
+                .map(|slot| {
+                    let name = slot.and_then(|i| asset.materials.get(i)).map_or("default", |m| &m.name);
+                    (sanitize_id(name), slot)
+                })
+                .collect::<Vec<_>>();
+            (mesh, ids, names)
+        } else {
+            let (mesh, ids) = asset.merged();
+            let names = asset.parts.iter().map(|p| (sanitize_id(&p.name), p.material)).collect();
+            (mesh, ids, names)
+        };
         for w in &asset.warnings {
             self.warn(format!("load(\"{label}\"): {w}"));
         }
@@ -533,13 +485,11 @@ impl SceneSession {
             .iter()
             .map(|m| self.insert_imported_material(&stem, m))
             .collect();
-        let (mesh, tri_part) = asset.merged();
-        let parts: Vec<(String, String)> = asset
-            .parts
-            .iter()
-            .map(|q| {
-                let mat = q.material.and_then(|i| mat_ids.get(i).cloned());
-                (sanitize_id(&q.name), mat.unwrap_or_else(|| "studio_clay".to_string()))
+        let parts: Vec<(String, String)> = names
+            .into_iter()
+            .map(|(name, slot)| {
+                let mat = slot.and_then(|i| mat_ids.get(i).cloned());
+                (name, mat.unwrap_or_else(|| "studio_clay".to_string()))
             })
             .collect();
         let mut part = MeshPart::from_mesh(mesh);
@@ -1795,7 +1745,7 @@ impl SceneSession {
     /// One object per part: the first part is `name` (pivot `translation`), the others are its children
     /// `<name>_<part>` (identity transform, same local frame), tagged `part_of:<name>`.
     fn register_parts(&mut self, name: &str, part: &MeshPart, local_mesh: TriMesh, translation: [f64; 3]) {
-        let subs = split_by_part(&local_mesh, &part.tri_part, part.parts.len());
+        let subs = local_mesh.split_by_part(&part.tri_part, part.parts.len());
         let tag = format!("{PART_TAG}{name}");
         for (i, (sub, (pname, mat))) in subs.into_iter().zip(&part.parts).enumerate() {
             if sub.indices.is_empty() {
