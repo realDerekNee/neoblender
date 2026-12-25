@@ -50,6 +50,13 @@ one image. Use matching dimensions, samplers and UVs for exact packing.
 Different dimensions need resampling. Incompatible samplers or UVs cannot
 share one glTF texture, so check the export's read-back findings.
 
+After a material change, hide or delete, GLB packs only the materials of
+visible, nonempty meshes. A hidden parent can still carry a child transform.
+CPU stills and Studio skip loading the unused material maps. The editable
+scene keeps them for reuse and still tracks the camera background separately.
+An animated part with a zero scale at the current frame keeps its material.
+Use primitive references when comparing GLB files as material indices can change.
+
 ## Building hollow profiles
 
 A washer can be made in one operation. The section is expressed as a

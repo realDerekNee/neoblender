@@ -776,12 +776,37 @@ fn flatten_still(
     frame: &EvaluatedFrame,
     parallel_objects: bool,
 ) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    flatten_with_maps(scene, frame, parallel_objects, None)
+}
+
+/// Keep every material index stable, including visibility-specific copies.
+/// Only the renderer discards unreferenced image bindings. The public
+/// geometry API returns the full editable palette.
+pub(crate) fn render_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    let active = scene
+        .materials
+        .values()
+        .any(|m| m.maps.is_some())
+        .then(|| scene.surface_material_ids());
+    flatten_with_maps(scene, frame, true, active.as_ref())
+}
+
+fn flatten_with_maps(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    parallel_objects: bool,
+    active: Option<&std::collections::HashSet<&str>>,
+) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let mut materials = Vec::with_capacity(scene.materials.len() + 1);
     let mut mat_map: HashMap<&str, u32> = HashMap::with_capacity(scene.materials.len() + 1);
     materials.push(Material::default());
     for (name, mat) in &scene.materials {
         let idx = materials.len() as u32;
-        materials.push(mat.clone());
+        let mut material = mat.clone();
+        if material.maps.is_some() && active.is_some_and(|ids| !ids.contains(name.as_str())) {
+            material.maps = None;
+        }
+        materials.push(material);
         mat_map.insert(name.as_str(), idx);
     }
     // Objects with restricted ray visibility get their own copy of the material carrying the hidden ray types

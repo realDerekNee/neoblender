@@ -124,6 +124,14 @@ pixels reveal the surface behind them. Blend mode composites up to eight
 fractional layers per pixel in linear light. A new render sees replacement
 images. The path tracer computes occlusion and handles deeper transparency.
 
+GLB includes only the materials of visible, nonempty meshes. A hidden parent
+can still carry a transform. Switching a part back to an earlier finish
+restores its images from the editable palette. Save the generated ID
+with `const finish = s.summary().objects.badge.mat` before a swap and
+use ``s.eval(`set_material(badge, ${JSON.stringify(finish)})`, { reset: false })``
+to restore it. When comparing exports, follow each primitive's material
+reference as indices can change.
+
 Each scene owns its names. Uploading a replacement changes subsequent renders
 and exports. Existing previews, LightMix captures and named snapshots retain
 their original pixels. Bindings survive `eval` resets. Use `s.eval('')` and

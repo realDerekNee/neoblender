@@ -263,6 +263,57 @@ mod tests {
     }
 
     #[test]
+    fn glb_keeps_drawable_styles_and_transform_parents_only() {
+        let mut scene = Scene::new();
+        scene.meshes.insert("cube".into(), make_unit_cube());
+        scene.meshes.insert("empty".into(), TriMesh::new(vec![[0.; 3]], vec![]));
+        scene.materials.insert("retired".into(), Material::preset("glass"));
+        let object = |id: &str, mesh: &str, mat: &str| SceneObject {
+            id: id.into(),
+            mesh_id: mesh.into(),
+            material_id: mat.into(),
+            transform: Transform::default(),
+            parent: None,
+            rig_attach: None,
+            visible: true,
+            collection: "Scene".into(),
+            tags: vec![],
+        };
+        let mut parent = object("parent", "cube", "retired");
+        parent.visible = false;
+        scene.objects.insert("parent".into(), parent);
+        let mut leaf = object("leaf", "cube", "gold");
+        leaf.parent = Some("parent".into());
+        leaf.transform.scale = [0.; 3];
+        scene.objects.insert("leaf".into(), leaf);
+        scene
+            .objects
+            .insert("helper".into(), object("helper", "empty", "retired"));
+        scene
+            .objects
+            .insert("orphan".into(), object("orphan", "missing", "glass"));
+        let (doc, _) = parse_glb_json_and_bin(&export_glb_bytes(&scene).unwrap());
+        assert_eq!(doc["materials"].as_array().unwrap().len(), 1);
+        assert_eq!(doc["materials"][0]["name"], "gold");
+        assert_eq!(doc["meshes"][0]["primitives"][0]["material"], 0);
+        let parent = doc["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == "parent")
+            .unwrap();
+        assert!(parent.get("mesh").is_none());
+        let child = &doc["nodes"][parent["children"][0].as_u64().unwrap() as usize];
+        assert_eq!(child["name"], "leaf");
+        assert_eq!(child["mesh"], 0);
+        assert!(!doc.to_string().contains("KHR_materials_transmission"));
+        scene.objects.remove("leaf");
+        let (doc, _) = parse_glb_json_and_bin(&export_glb_bytes(&scene).unwrap());
+        assert!(doc.get("materials").is_none());
+        assert!(scene.materials.contains_key("retired"));
+    }
+
+    #[test]
     fn test_glb_roundtrip_transforms_hierarchy_and_instancing() {
         let mut scene = Scene::new();
         scene.meshes.insert("cube".into(), make_unit_cube());

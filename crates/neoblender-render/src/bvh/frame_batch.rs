@@ -1,7 +1,7 @@
 //! Reuse exact world-space triangle ranges within a short batch of poses.
 //! This has the same rounding and crease decisions as independent stills,
 //! even when a moving object changes winding or loses degenerate faces.
-use super::{append_mesh, flatten_scene_tris, EvaluatedFrame, Material, PackedTri, Scene};
+use super::{append_mesh, render_tris, EvaluatedFrame, Material, PackedTri, Scene};
 use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
 struct Change<'a> {
@@ -74,7 +74,7 @@ impl<'a> FrameBatch<'a> {
         if total < 4096 || moving > total / 2 {
             return None;
         }
-        let (base, materials, _) = flatten_scene_tris(scene, first);
+        let (base, materials, _) = render_tris(scene, first);
         for job in &mut changed {
             let start = base.partition_point(|t| t.obj_idx < job.index);
             let end = base.partition_point(|t| t.obj_idx <= job.index);
@@ -122,7 +122,38 @@ impl<'a> FrameBatch<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bvh::flatten_scene_tris;
     use neoblender_ir::{Mat4, RayVisibility, Vec3};
+
+    #[test]
+    fn render_copy_skips_retired_maps_without_changing_material_indices() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session.scene.images.insert("ink", 1, 1, vec![255; 4]).unwrap();
+        session
+            .eval_script(
+                r#"a=cube(1)|mat("print",base_color_map="ink")
+b=cube(1)|mat("gold")
+hide(a)"#,
+                false,
+            )
+            .unwrap();
+        let scene = &mut session.scene;
+        let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+        let (tris, mats, ids) = render_tris(scene, &frame);
+        let (original, palette, names) = flatten_scene_tris(scene, &frame);
+        assert_eq!(ids, names);
+        assert_eq!(tris.len(), original.len());
+        assert!(!tris.is_empty());
+        assert_eq!(mats.len(), palette.len());
+        assert!(palette.iter().any(|m| m.maps.is_some()));
+        assert!(mats.iter().all(|m| m.maps.is_none()));
+        for (a, b) in tris.iter().zip(&original) {
+            assert_eq!(a.mat_idx, b.mat_idx);
+        }
+        scene.objects.get_mut("a").unwrap().visible = true;
+        let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+        assert_eq!(render_tris(scene, &frame).1, palette);
+    }
 
     #[test]
     fn changing_mesh_lengths_and_mirrors_match_independent_frames() {
