@@ -134,8 +134,18 @@ impl TriMesh {
     }
 
     pub fn transform(&mut self, m: &Mat4) {
-        for p in &mut self.positions {
-            *p = m.transform_point(Vec3::from_array(*p)).to_array();
+        // Affine transforms have a constant homogeneous component. Keep
+        // the same dot products, without a per-vertex divide and branch.
+        let c = &m.cols;
+        if c[0][3] == 0. && c[1][3] == 0. && c[2][3] == 0. && c[3][3] == 1. {
+            let offset = Vec3::new(c[3][0], c[3][1], c[3][2]);
+            for p in &mut self.positions {
+                *p = (m.transform_vector(Vec3::from_array(*p)) + offset).to_array();
+            }
+        } else {
+            for p in &mut self.positions {
+                *p = m.transform_point(Vec3::from_array(*p)).to_array();
+            }
         }
         if m.reverses_winding() {
             for tri in &mut self.indices {

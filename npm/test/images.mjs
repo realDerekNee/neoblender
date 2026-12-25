@@ -120,6 +120,25 @@ try {
   mix?.free();
 }
 
+const profile = new Scene();
+try {
+  const washer = profile.eval('w=revolve([(.6,0),(1,0),(1,.2),(.6,.2)],segs=24,closed=true)');
+  assert.equal(washer.summary.objects.w.wt, true);
+  assert.equal(washer.summary.objects.w.tris, 192);
+  const bytes = profile.glb();
+  for (const invalid of [
+    'w=loft([[(0,0,0),(1,0,0),(0,1,0)],[]])',
+    'w=torus(1,.2,4294967295,4294967295)',
+    'w=cube(1) | array(4294967295)',
+    'w=revolve([(0,0),(1,0),(1,.2)],closed=true)',
+  ]) {
+    assert.throws(() => profile.eval(invalid), /rings|mesh limit|closed revolve/);
+    assert.deepEqual(profile.glb(), bytes);
+  }
+} finally {
+  profile.free();
+}
+
 const changes = new Scene();
 try {
   const src = 'a=box(1,2,1)\ntimeline(fps=25, frames=24)\nturntable(a,0..24,deg=90)';
