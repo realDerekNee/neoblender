@@ -6684,6 +6684,17 @@ fn render_attempt(
             Ok("0") => 0,
             Ok("small") => 131_072,
             _ if progress.backed_off || scattering => 131_072,
+            // Avoid a second, underfilled dispatch on small opaque previews.
+            // Large frames and more expensive materials keep the tighter cap.
+            _ if !core
+                && !has_transmission
+                && !has_transparent
+                && !has_volume
+                && !textured
+                && npx * batch as usize <= 524_288 =>
+            {
+                524_288
+            }
             _ => 393_216,
         };
         while s0 < stop {

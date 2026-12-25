@@ -5997,6 +5997,15 @@ fn render_cpu_impl<const SPLIT: bool>(
 /// Start initialising the Metal path tracer (device, shader, tables) on a background thread, so the first
 /// render does not pay for it. No-op when `HB_DEVICE=cpu` or without Metal.
 pub fn prewarm_gpu() {
+    prewarm_gpu_for_still(true, 1, 1);
+}
+
+/// Overlap a one-shot render's device start-up with scene evaluation. Skip
+/// denoiser compilation when this request cannot use the preview network.
+/// Scene-dependent decisions (e.g. glass) are still made after evaluation.
+pub fn prewarm_gpu_for_still(denoise: bool, samples: u32, pixels: usize) {
+    #[cfg(not(target_os = "macos"))]
+    let _ = (denoise, samples, pixels);
     #[cfg(feature = "cuda")]
     if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
         std::thread::spawn(|| {
@@ -6005,16 +6014,12 @@ pub fn prewarm_gpu() {
     }
     #[cfg(target_os = "macos")]
     if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
-        std::thread::spawn(|| {
+        std::thread::spawn(move || {
             let _ = crate::metal_pt::device_name();
-            // The Metal denoiser's pipelines (~2 ms from the OS shader cache, ~0.2 s the first time).
-            if neoblender_ir::envvar::var("DENOISER")
-                .map(|d| d.eq_ignore_ascii_case("oidn") || d.eq_ignore_ascii_case("atrous"))
-                .unwrap_or(false)
+            if denoise && !denoise_disabled_by_env() && pick_denoiser(true, samples, pixels, false) == Denoiser::MetalNn
             {
-                return;
+                let _ = crate::metal_nn::prewarm();
             }
-            let _ = crate::metal_nn::prewarm();
         });
     }
 }
