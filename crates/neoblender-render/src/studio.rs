@@ -43,7 +43,7 @@ impl Default for StudioOptions {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ViewCamera {
     pub(crate) eye: Vec3,
     pub(crate) right: Vec3,
@@ -1399,33 +1399,66 @@ pub fn render_filmstrip(
     let has_explicit_cam = !scene.cameras.is_empty();
     let aspect = cell_w as f64 / cell_h as f64;
 
-    let rendered_cells: Vec<(usize, ImageBuffer)> = selected_indices
-        .par_iter()
-        .enumerate()
-        .map(|(cell_idx, &frame_idx)| {
-            let fr = &frames[frame_idx];
-            let (tris, materials, _) = flatten_scene_tris(scene, fr);
-
+    // Resolve cameras before checking for holds. Camera roll can change at
+    // a new frame even when the eye, target and all mesh poses are fixed.
+    let views: Vec<_> = selected_indices
+        .iter()
+        .map(|&i| {
+            let fr = &frames[i];
             let frame_has_cam =
                 (Vec3::from_array(fr.camera_pos) - Vec3::from_array(fr.camera_target)).length_sq() > 1e-10;
-            let view_kind = if has_explicit_cam || frame_has_cam {
+            let view = if has_explicit_cam || frame_has_cam {
                 StudioView::Camera
             } else {
                 StudioView::Iso
             };
-            let (cam, _) = build_view_camera(scene, fr, view_kind, &global_aabb, aspect, Some(global_aabb));
+            let (cam, _) = build_view_camera(scene, fr, view, &global_aabb, aspect, Some(global_aabb));
+            (i, view, cam)
+        })
+        .collect();
 
-            let cell_opts = StudioOptions {
-                width: cell_w,
-                height: cell_h,
-                view: view_kind,
-                wireframe: false,
-                show_axes: false,
-                show_labels: false,
-                ssao: true,
-            };
-
-            let mut img = render_single_view(scene, fr, &tris, &materials, &global_aabb, &cam, "", &cell_opts);
+    // One set of triangles suffices for camera-only animation. Reuse a
+    // shaded image only when the camera and shadow-caster bounds also agree.
+    // Both are scoped to this sheet, before trails and per-frame labels.
+    let first = &frames[views[0].0];
+    let fixed_pose = views.len() > 1
+        && views[1..]
+            .iter()
+            .all(|&(i, _, _)| frames[i].object_world == first.object_world && frames[i].bone_world == first.bone_world);
+    let shared = fixed_pose.then(|| flatten_scene_tris(scene, first));
+    let render = |(i, view, cam): (usize, StudioView, ViewCamera)| {
+        let fr = &frames[i];
+        let owned;
+        let (tris, materials, _) = match &shared {
+            Some(geometry) => geometry,
+            None => {
+                owned = flatten_scene_tris(scene, fr);
+                &owned
+            }
+        };
+        let opts = StudioOptions {
+            width: cell_w,
+            height: cell_h,
+            view,
+            wireframe: false,
+            show_axes: false,
+            show_labels: false,
+            ssao: true,
+        };
+        render_single_view(scene, fr, tris, materials, &global_aabb, &cam, "", &opts)
+    };
+    let hold = fixed_pose
+        && views[1..].iter().all(|&(i, view, cam)| {
+            view == views[0].1 && cam == views[0].2 && frames[i].object_aabb == first.object_aabb
+        });
+    let still = hold.then(|| render(views[0]));
+    let rendered_cells: Vec<(usize, ImageBuffer)> = views
+        .par_iter()
+        .enumerate()
+        .map(|(cell_idx, &spec)| {
+            let (frame_idx, _, cam) = spec;
+            let fr = &frames[frame_idx];
+            let mut img = still.clone().unwrap_or_else(|| render(spec));
 
             // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
             if show_trails && frame_idx > 0 {

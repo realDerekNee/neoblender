@@ -509,6 +509,42 @@ mod tests {
     }
 
     #[test]
+    fn test_filmstrip_matches_separate_cells_on_holds_and_camera_roll() {
+        let mut scene = build_rich_test_scene();
+        let (w, h) = (121, 87);
+        let frames = [
+            evaluate_static(&scene, 1., &BTreeMap::new()),
+            evaluate_static(&scene, 9., &BTreeMap::new()),
+        ];
+        for roll in [false, true] {
+            if roll {
+                scene.cameras[0].up_keys = [(1., [0., 0., 1.]), (9., [1., 0., 0.])]
+                    .map(|(frame, value)| neoblender_ir::Keyframe {
+                        frame,
+                        value,
+                        easing: Default::default(),
+                    })
+                    .to_vec();
+            }
+            let sheet = render_filmstrip(&scene, &frames, 2, 1, w, h, true);
+            let mut changed = false;
+            for (i, fr) in frames.iter().enumerate() {
+                let single = render_filmstrip(&scene, std::slice::from_ref(fr), 1, 1, w, h, true);
+                for y in 1..h - 1 {
+                    for x in 1..w - 1 {
+                        let pixel = sheet.get_pixel(i as u32 * w + x, y);
+                        assert_eq!(pixel, single.get_pixel(x, y), "cell={i} at ({x},{y})");
+                        if y > 24 && pixel != sheet.get_pixel(x, y) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            assert_eq!(changed, roll);
+        }
+    }
+
+    #[test]
     fn test_filmstrip_3x3_with_motion_trails() {
         let scene = build_rich_test_scene();
         let mut frames = Vec::new();
