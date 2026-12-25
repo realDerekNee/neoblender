@@ -10,4 +10,5 @@ serde.workspace = true
 serde_json.workspace = true
 flate2.workspace = true
 crc32fast = "1.5"
+itoa = "1"
 base64.workspace = true

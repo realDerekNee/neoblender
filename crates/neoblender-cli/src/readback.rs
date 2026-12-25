@@ -1,6 +1,7 @@
 //! Export read-back: after `eval --out` (or MCP `nb_eval` `out`) writes a `.glb`, `.obj` or `.stl`, the file is
-//! imported again with NeoBlender's own importer and compared with the scene it was written from, as NeoBlender
-//! evaluates it at the timeline start (the pose a glTF file holds outside its animation).
+//! reopened and compared with the scene it was written from. Native OBJ and STL files are inspected in
+//! bounded batches before mesh reconstruction. An explicit frame poses static exports. GLB is compared
+//! at the start of its timeline (the pose the file holds outside its animation).
 //!
 //! Compared per object (glTF node / OBJ object name = object id): presence (missing, extra, arriving without
 //! triangles), triangle count, world bounds (within 1 % of the object's largest side, at least 1 mm), material
@@ -16,6 +17,7 @@
 //! describe what arrived the same way, compare, and classify a uniform scale as units and swapped axes as up-axis.
 //! Only the design was borrowed; no angelo source code was looked at or copied.
 
+mod static_mesh;
 use neoblender_export::gltf_import::{read_back_glb, MotionCheck};
 use neoblender_export::import_asset;
 use neoblender_ir::{AnimChannel, Mat4, Material, MeshPose, Scene, SceneObject, Units};
@@ -593,36 +595,12 @@ fn describe_file(
 ) -> Result<Desc, String> {
     let scaled = |p: &[f64; 3]| [p[0] * to_scene, p[1] * to_scene, p[2] * to_scene];
     if format == Format::Stl {
-        let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-        let mesh = neoblender_export::obj_stl::import_stl_bytes(&bytes)?;
-        // The importer welds and drops triangles that collapse; a binary file's header holds what was written.
-        let header = (bytes.len() >= 84)
-            .then(|| u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize)
-            .filter(|n| n.checked_mul(50).and_then(|x| x.checked_add(84)) == Some(bytes.len()));
-        let mut b = empty_box();
-        for t in &mesh.indices {
-            for &i in t {
-                grow(&mut b, scaled(&mesh.positions[i as usize]));
-            }
+        return static_mesh::stl(path);
+    }
+    if format == Format::Obj {
+        if let Some(desc) = static_mesh::obj(path)? {
+            return Ok(desc);
         }
-        let tris = header.unwrap_or(mesh.indices.len());
-        let objects = if tris == 0 {
-            Vec::new()
-        } else {
-            vec![ObjDesc {
-                name: STL_NAME.into(),
-                tris,
-                min: b.0,
-                max: b.1,
-                material: None,
-                note: None,
-                rest: None,
-            }]
-        };
-        return Ok(Desc {
-            objects,
-            empty_nodes: Vec::new(),
-        });
     }
     let asset = if format == Format::Glb {
         let (asset, motion) = read_back_glb(path, scene)?;
@@ -1587,6 +1565,81 @@ mod tests {
         let d = std::env::temp_dir().join(format!("nb-readback-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d.join(name)
+    }
+
+    #[test]
+    fn native_obj_inspection_matches_full_import_and_checks_attribute_references() {
+        let path = temp("mesh batches.obj");
+        for name in [
+            "01_precision_flange.nb",
+            "02_studio_product_turntable.nb",
+            "04_architectural_pavilion.nb",
+        ] {
+            let scene = example(name);
+            neoblender_export::export_obj(&scene, &path).unwrap();
+            let text = std::fs::read_to_string(&path).unwrap();
+            let native = static_mesh::obj(&path).unwrap().unwrap();
+            std::fs::write(&path, text.replacen("# NeoBlender OBJ Export", "# External writer", 1)).unwrap();
+            let full = describe_file(&path, Format::Obj, 1., &scene, &mut None).unwrap();
+            assert_eq!(native.objects, full.objects);
+            assert_eq!(native.empty_nodes, full.empty_nodes);
+        }
+        // The unused fourth position is deliberately far from the face.
+        let text = "# NeoBlender OBJ Export\no face\nv 0 0 0\nv 1 0 0\nv 0 1 0\nv 100 100 100\nvt 0 0\nvt 1 0\nvt 0 1\nvt 0 0\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nvn 0 0 1\nf 1/1/1 2/2/2 3/3/3\n";
+        std::fs::write(&path, text).unwrap();
+        let desc = static_mesh::obj(&path).unwrap().unwrap();
+        assert_eq!(desc.objects[0].max, [1., 1., 0.]);
+        for (old, new) in [
+            ("1/1/1", "0/0/0"),
+            ("1/1/1", "5/5/5"),
+            ("2/2/2", "2/9/2"),
+            ("3/3/3", "3/3/1"),
+            ("vt 0 0\n", ""),
+            ("vn 0 0 1", "vn 0 0 NaN"),
+            ("v 0 1 0", "v 0 inf 0"),
+            ("3/3/3", ""),
+        ] {
+            std::fs::write(&path, text.replacen(old, new, 1)).unwrap();
+            assert!(static_mesh::obj(&path).is_err(), "{old} -> {new}");
+        }
+    }
+
+    #[test]
+    fn binary_stl_verifies_the_exact_stored_extent_and_rejects_damaged_facets() {
+        let path = temp("tight.stl");
+        let mut raw = vec![0u8; 84];
+        let label = b"NeoBlender Binary STL";
+        raw[..label.len()].copy_from_slice(label);
+        // The far point belongs to a thin triangle that a global weld would discard.
+        let data = [
+            [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            [[2., 0., 0.], [2., 1e-8, 0.], [3., 0., 0.]],
+        ];
+        raw[80..].copy_from_slice(&4097u32.to_le_bytes());
+        for i in 0..4097 {
+            raw.extend_from_slice(&[0; 12]);
+            for &v in data[usize::from(i == 4096)].iter().flatten() {
+                raw.extend_from_slice(&f32::to_le_bytes(v));
+            }
+            raw.extend_from_slice(&[0; 2]);
+        }
+        std::fs::write(&path, &raw).unwrap();
+        let desc = static_mesh::stl(&path).unwrap();
+        assert_eq!(desc.objects[0].tris, 4097);
+        assert_eq!(desc.objects[0].max, [3., 1., 0.]);
+        for delta in [0, 12, 44] {
+            let mut damaged = raw.clone();
+            damaged[84 + delta..88 + delta].copy_from_slice(&f32::NAN.to_le_bytes());
+            std::fs::write(&path, damaged).unwrap();
+            assert!(static_mesh::stl(&path).is_err());
+        }
+        std::fs::write(&path, &raw[..raw.len() - 1]).unwrap();
+        assert!(static_mesh::stl(&path).is_err());
+        raw.push(0);
+        std::fs::write(&path, raw).unwrap();
+        assert!(static_mesh::stl(&path).is_err());
+        std::fs::write(&path, "solid flat\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 2 0 0\nvertex 0 3 0\nendloop\nendfacet\nendsolid flat\n").unwrap();
+        assert_eq!(static_mesh::stl(&path).unwrap().objects[0].max, [2., 3., 0.]);
     }
 
     #[test]

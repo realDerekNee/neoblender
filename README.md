@@ -339,6 +339,7 @@ A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and th
 
 **Import and export**
 - Pure Rust: `.glb` (PBR, instancing, keyframe and skeletal animation), `.usda`, `.obj`, `.stl`, `.3mf`, PNG, SVG, MP4/GIF (FFmpeg).
+- Use `eval --frame 10` to [check and deliver one pose](docs/AGENT_DELIVERY.md#deliver-a-specific-pose). The native OBJ, STL and 3MF writers follow the requested frame, including skinning. `--require-expect` checks the pose before writing. GLB and USDA keep the full timeline.
 - Through Blender: native `.blend` (collections, shared meshes, node materials, armatures, IK constraints, F-curve actions), Cycles and EEVEE renders, and `neoblender inspect file.blend` for a compact JSON summary of an existing project.
 
 **three.js interop**

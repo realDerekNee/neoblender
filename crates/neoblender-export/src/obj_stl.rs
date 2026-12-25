@@ -1,6 +1,8 @@
+use crate::text_mesh::{fixed6, Rows};
 use neoblender_ir::{EvaluatedFrame, Material, Scene, TriMesh, Vec3};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as FmtWrite;
+use std::io::Write as IoWrite;
 use std::path::Path;
 
 use crate::mesh_pose;
@@ -23,7 +25,7 @@ fn sanitize_mtl_name(name: &str) -> String {
     }
 }
 
-fn write_mtl(mats: &BTreeMap<String, Material>, mtl_path: &Path) -> Result<(), String> {
+fn write_mtl(mats: &BTreeMap<&str, std::borrow::Cow<'_, Material>>, mtl_path: &Path) -> Result<(), String> {
     let mut out = String::new();
     let _ = writeln!(out, "# NeoBlender MTL Export");
     for (id, mat) in mats {
@@ -91,95 +93,129 @@ pub(crate) fn export_obj_at(scene: &Scene, out_path: &Path, frame: Option<&Evalu
         }
     }
 
-    let mut used_mats: BTreeMap<String, Material> = scene.materials.clone();
-    for obj in scene.objects.values() {
-        if obj.visible && !obj.material_id.is_empty() && !used_mats.contains_key(&obj.material_id) {
-            used_mats.insert(obj.material_id.clone(), Material::preset(&obj.material_id));
-        }
-    }
-
-    let mut obj_text = String::with_capacity(4096);
-    let _ = writeln!(obj_text, "# NeoBlender OBJ Export");
-
+    let mut header = Vec::new();
+    let _ = writeln!(header, "# NeoBlender OBJ Export");
     if let Some(stem) = out_path.file_stem().and_then(|s| s.to_str()) {
         if !stem.is_empty() {
-            let mtl_filename = format!("{}.mtl", stem);
-            let mtl_path = out_path.with_file_name(&mtl_filename);
-            write_mtl(&used_mats, &mtl_path)?;
-            let _ = writeln!(obj_text, "mtllib {}", mtl_filename);
+            let mut used_mats = BTreeMap::new();
+            for (id, mat) in &scene.materials {
+                used_mats.insert(id.as_str(), std::borrow::Cow::Borrowed(mat));
+            }
+            for obj in scene
+                .objects
+                .values()
+                .filter(|o| o.visible && !o.material_id.is_empty())
+            {
+                let id = obj.material_id.as_str();
+                used_mats
+                    .entry(id)
+                    .or_insert_with(|| std::borrow::Cow::Owned(Material::preset(id)));
+            }
+            let mtl_filename = format!("{stem}.mtl");
+            write_mtl(&used_mats, &out_path.with_file_name(&mtl_filename))?;
+            let _ = writeln!(header, "mtllib {mtl_filename}");
         }
     }
 
-    let mut v_offset: u32 = 1;
-    let mut vt_offset: u32 = 1;
-    let mut vn_offset: u32 = 1;
+    let error = |e: std::io::Error| format!("Failed to write OBJ {}: {e}", out_path.display());
+    let writer = std::fs::File::create(out_path).map_err(error)?;
+    write_obj_meshes(writer, scene, frame, &header).map_err(error)
+}
 
-    for (id, obj) in &scene.objects {
-        if !obj.visible {
-            continue;
-        }
-        let raw_mesh = match scene.meshes.get(&obj.mesh_id) {
+fn write_obj_meshes(
+    writer: impl std::io::Write,
+    scene: &Scene,
+    frame: Option<&EvaluatedFrame>,
+    header: &[u8],
+) -> std::io::Result<()> {
+    let mut rows = Rows::new(writer);
+    rows.row()?.extend_from_slice(header);
+    let mut offset = 1u64;
+    for (id, obj) in scene.objects.iter().filter(|(_, o)| o.visible) {
+        let raw = match scene.meshes.get(&obj.mesh_id) {
             Some(m) if !m.positions.is_empty() && !m.indices.is_empty() => m,
             _ => continue,
         };
 
-        let pose = mesh_pose(scene, frame, obj, raw_mesh);
-        let mesh = if pose.skinned() {
+        let _ = writeln!(rows.row()?, "\no {}", sanitize_mtl_name(id));
+        if !obj.material_id.is_empty() {
+            let _ = writeln!(rows.row()?, "usemtl {}", sanitize_mtl_name(&obj.material_id));
+        }
+
+        // Rigid instances share their source arrays. Only bake deformed
+        // geometry or fill absent attributes when necessary.
+        let pose = mesh_pose(scene, frame, obj, raw);
+        let prepared;
+        let (mesh, transform) = if pose.skinned() {
             let mut baked = pose.baked();
             if baked.uvs.len() != baked.positions.len() {
                 baked.compute_box_uvs();
             }
-            baked
+            prepared = baked;
+            (&prepared, None)
         } else {
-            let mut mesh = raw_mesh.clone();
-            if mesh.normals.len() != mesh.positions.len() {
-                mesh.compute_normals(mesh.smooth_angle_deg.max(30.0));
-            }
-            if mesh.uvs.len() != mesh.positions.len() {
-                mesh.compute_box_uvs();
-            }
-            mesh.transform(pose.object_world());
-            mesh
+            let source = if raw.normals.len() == raw.positions.len() && raw.uvs.len() == raw.positions.len() {
+                raw
+            } else {
+                let mut fixed = raw.clone();
+                if fixed.normals.len() != fixed.positions.len() {
+                    fixed.compute_normals(fixed.smooth_angle_deg.max(30.));
+                }
+                if fixed.uvs.len() != fixed.positions.len() {
+                    fixed.compute_box_uvs();
+                }
+                prepared = fixed;
+                &prepared
+            };
+            (source, Some(pose.object_world()))
         };
 
-        let _ = writeln!(obj_text, "\no {}", sanitize_mtl_name(id));
-        if !obj.material_id.is_empty() {
-            let _ = writeln!(obj_text, "usemtl {}", sanitize_mtl_name(&obj.material_id));
+        for &p in &mesh.positions {
+            let p = transform.map_or(p, |m| m.transform_point(Vec3::from_array(p)).to_array());
+            vector(rows.row()?, b"v", p);
         }
-
-        for p in &mesh.positions {
-            let _ = writeln!(obj_text, "v {:.6} {:.6} {:.6}", p[0], p[1], p[2]);
+        for &uv in &mesh.uvs {
+            vector(rows.row()?, b"vt", uv);
         }
-        for uv in &mesh.uvs {
-            let _ = writeln!(obj_text, "vt {:.6} {:.6}", uv[0], uv[1]);
+        let normal = transform.map(|m| m.normal_matrix());
+        for &n in &mesh.normals {
+            let n = normal
+                .as_ref()
+                .map_or(n, |m| m.transform_vector(Vec3::from_array(n)).normalized().to_array());
+            vector(rows.row()?, b"vn", n);
         }
-        for n in &mesh.normals {
-            let _ = writeln!(obj_text, "vn {:.6} {:.6} {:.6}", n[0], n[1], n[2]);
-        }
+        // Every vertex now has exactly one texture coordinate and one
+        // normal. Format each index once for all three OBJ slots.
+        let flip = transform.is_some_and(|m| m.reverses_winding());
         for &[a, b, c] in &mesh.indices {
-            let va = v_offset + a;
-            let vb = v_offset + b;
-            let vc = v_offset + c;
-            let ta = vt_offset + a;
-            let tb = vt_offset + b;
-            let tc = vt_offset + c;
-            let na = vn_offset + a;
-            let nb = vn_offset + b;
-            let nc = vn_offset + c;
-            let _ = writeln!(
-                obj_text,
-                "f {}/{}/{} {}/{}/{} {}/{}/{}",
-                va, ta, na, vb, tb, nb, vc, tc, nc
-            );
+            let out = rows.row()?;
+            out.push(b'f');
+            for i in if flip { [a, c, b] } else { [a, b, c] } {
+                let mut digits = itoa::Buffer::new();
+                let token = digits.format(offset + i as u64).as_bytes();
+                out.push(b' ');
+                out.extend_from_slice(token);
+                out.push(b'/');
+                out.extend_from_slice(token);
+                out.push(b'/');
+                out.extend_from_slice(token);
+            }
+            out.push(b'\n');
         }
-
-        let n_verts = mesh.positions.len() as u32;
-        v_offset += n_verts;
-        vt_offset += mesh.uvs.len() as u32;
-        vn_offset += mesh.normals.len() as u32;
+        offset += mesh.positions.len() as u64;
     }
+    rows.finish()?;
+    Ok(())
+}
 
-    std::fs::write(out_path, obj_text).map_err(|e| format!("Failed to write OBJ {}: {}", out_path.display(), e))
+#[inline]
+fn vector<const N: usize>(out: &mut Vec<u8>, prefix: &[u8], v: [f64; N]) {
+    out.extend_from_slice(prefix);
+    for x in v {
+        out.push(b' ');
+        fixed6(out, x);
+    }
+    out.push(b'\n');
 }
 
 fn resolve_obj_index(raw: isize, len: usize) -> Result<usize, String> {
@@ -473,22 +509,19 @@ fn compact_in_face_order(mesh: &TriMesh) -> bool {
     next as usize == mesh.positions.len()
 }
 
-/// Wavefront `.obj` with its `.mtl` materials: one part per `usemtl` material. MTL `Kd`, `Ns` (roughness
-/// `1 - sqrt(Ns / 1000)`, Blender's rule) or PBR `Pr` / `Pm`, `d` / `Tr`, `Ke`, `Ni` and the maps `map_Kd`,
-/// `map_Bump` / `bump` / `norm` (tangent-space normal map, `-bm` scale), `map_Pr`, `map_Pm`, `map_Ke`, `map_d`
-/// with `-s` / `-o` / `-clamp` are mapped; OBJ UVs are v-up, so maps use `flip_y`. Faces with `vn` normals keep
-/// them as authored normals. Coordinates are taken as they are (NeoBlender Z-up), like [`import_obj`].
-pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
-    let obj = parse_obj(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+/// Read the material libraries referenced by an OBJ relative to the
+/// object file. Inspection and import use identical map and path rules.
+pub fn load_obj_materials<'a>(
+    path: &Path,
+    libraries: impl IntoIterator<Item = &'a str>,
+) -> (HashMap<String, Material>, Vec<String>) {
     let dir = path
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string();
     let mut warnings = Vec::new();
     let mut defs: HashMap<String, Material> = HashMap::new();
-    for lib in &obj.mtllibs {
+    for lib in libraries {
         let res = crate::gltf_import::resolve_relative(dir, lib)
             .and_then(|p| std::fs::read_to_string(&p).map_err(|e| e.to_string()).map(|t| (p, t)));
         match res {
@@ -502,6 +535,19 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
             Err(e) => warnings.push(format!("mtllib '{lib}': {e}; its materials are not imported")),
         }
     }
+    (defs, warnings)
+}
+
+/// Wavefront `.obj` with its `.mtl` materials: one part per `usemtl` material. MTL `Kd`, `Ns` (roughness
+/// `1 - sqrt(Ns / 1000)`, Blender's rule) or PBR `Pr` / `Pm`, `d` / `Tr`, `Ke`, `Ni` and the maps `map_Kd`,
+/// `map_Bump` / `bump` / `norm` (tangent-space normal map, `-bm` scale), `map_Pr`, `map_Pm`, `map_Ke`, `map_d`
+/// with `-s` / `-o` / `-clamp` are mapped; OBJ UVs are v-up, so maps use `flip_y`. Faces with `vn` normals keep
+/// them as authored normals. Coordinates are taken as they are (NeoBlender Z-up), like [`import_obj`].
+pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
+    let obj = parse_obj(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string();
+    let (defs, mut warnings) = load_obj_materials(path, obj.mtllibs.iter().map(String::as_str));
     let mut mesh = obj.mesh;
     if obj.authored_normals {
         mesh.source_normals = true;
@@ -771,7 +817,6 @@ pub(crate) fn export_stl_at(scene: &Scene, out_path: &Path, frame: Option<&Evalu
         }
     }
 
-    use std::io::Write;
     let visible = || {
         scene.objects.values().filter_map(|obj| {
             let mesh = scene.meshes.get(&obj.mesh_id)?;

@@ -1,20 +1,21 @@
+use crate::text_mesh::{fixed6, Rows};
 use flate2::write::DeflateEncoder;
 use flate2::Compression;
 use neoblender_ir::{EvaluatedFrame, Mat4, Material, Scene, Units};
 use std::collections::{BTreeMap, HashMap};
-use std::fmt::Write as FmtWrite;
 use std::io::Write as IoWrite;
 use std::path::Path;
 
 use crate::mesh_pose;
 
 /// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320), as used by ZIP.
+#[cfg(test)]
 pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
     crc32fast::hash(data)
 }
 
 struct ZipEntryRecord {
-    name: String,
+    name: &'static str,
     crc32: u32,
     method: u16,
     compressed_size: u32,
@@ -22,59 +23,84 @@ struct ZipEntryRecord {
     local_header_offset: u32,
 }
 
-fn build_zip(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut records: Vec<ZipEntryRecord> = Vec::with_capacity(entries.len());
+/// Compress straight into the archive. The CRC covers the uncompressed
+/// bytes, while storage stays proportional to the compressed model.
+struct XmlSink<'a> {
+    encoder: DeflateEncoder<&'a mut Vec<u8>>,
+    crc: crc32fast::Hasher,
+    size: u32,
+}
 
-    for &(name, raw) in entries {
-        let crc = crc32_ieee(raw);
-        let uncompressed_size = raw.len() as u32;
-
-        // Try raw DEFLATE (ZIP compression method 8); fall back to STORE (0) if not smaller.
-        // Level 4: the model XML comes out 2-5% larger than at the default level 6, ~3x faster.
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::new(4));
-        encoder
-            .write_all(raw)
-            .map_err(|e| format!("DEFLATE write error for {}: {}", name, e))?;
-        let deflated = encoder
-            .finish()
-            .map_err(|e| format!("DEFLATE finish error for {}: {}", name, e))?;
-
-        let (method, payload): (u16, &[u8]) = if deflated.len() < raw.len() {
-            (8u16, &deflated)
-        } else {
-            (0u16, raw)
-        };
-        let compressed_size = payload.len() as u32;
-        let local_header_offset = out.len() as u32;
-        let name_bytes = name.as_bytes();
-
-        // Local File Header (PK\x03\x04)
-        out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
-        out.extend_from_slice(&20u16.to_le_bytes()); // version needed (2.0)
-        out.extend_from_slice(&0u16.to_le_bytes()); // general purpose bit flag
-        out.extend_from_slice(&method.to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // last mod time
-        out.extend_from_slice(&0x0021u16.to_le_bytes()); // last mod date (1980-01-01)
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&compressed_size.to_le_bytes());
-        out.extend_from_slice(&uncompressed_size.to_le_bytes());
-        out.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes()); // extra field length
-        out.extend_from_slice(name_bytes);
-        out.extend_from_slice(payload);
-
-        records.push(ZipEntryRecord {
-            name: name.to_string(),
-            crc32: crc,
-            method,
-            compressed_size,
-            uncompressed_size,
-            local_header_offset,
-        });
+impl IoWrite for XmlSink<'_> {
+    fn write(&mut self, input: &[u8]) -> std::io::Result<usize> {
+        self.size = u32::try_from(input.len())
+            .ok()
+            .and_then(|n| self.size.checked_add(n))
+            .ok_or_else(|| std::io::Error::other("3MF entry exceeds ZIP32 size limit"))?;
+        self.encoder.write_all(input)?;
+        self.crc.update(input);
+        Ok(input.len())
     }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.encoder.flush()
+    }
+}
 
-    let cd_offset = out.len() as u32;
+fn write_entry(
+    out: &mut Vec<u8>,
+    name: &'static str,
+    fill: impl FnOnce(&mut Rows<XmlSink<'_>>) -> std::io::Result<()>,
+) -> std::io::Result<ZipEntryRecord> {
+    let limit = || std::io::Error::other("3MF archive exceeds ZIP32 size limit");
+    let local_header_offset = u32::try_from(out.len()).map_err(|_| limit())?;
+    // Raw DEFLATE, fixed timestamp (1980-01-01). Patch CRC and sizes
+    // after finishing the stream, with no extra ZIP data descriptor.
+    out.extend_from_slice(&0x0403_4B50u32.to_le_bytes());
+    for word in [20u16, 0, 8, 0, 0x0021] {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    let patch = out.len();
+    out.extend_from_slice(&[0; 12]);
+    out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(name.as_bytes());
+    let start = out.len();
+    let mut rows = Rows::new(XmlSink {
+        encoder: DeflateEncoder::new(out, Compression::new(4)),
+        crc: crc32fast::Hasher::new(),
+        size: 0,
+    });
+    fill(&mut rows)?;
+    let sink = rows.finish()?;
+    let out = sink.encoder.finish()?;
+    let crc32 = sink.crc.finalize();
+    let compressed_size = u32::try_from(out.len() - start).map_err(|_| limit())?;
+    let uncompressed_size = sink.size;
+    out[patch..patch + 4].copy_from_slice(&crc32.to_le_bytes());
+    out[patch + 4..patch + 8].copy_from_slice(&compressed_size.to_le_bytes());
+    out[patch + 8..patch + 12].copy_from_slice(&uncompressed_size.to_le_bytes());
+    Ok(ZipEntryRecord {
+        name,
+        crc32,
+        method: 8,
+        compressed_size,
+        uncompressed_size,
+        local_header_offset,
+    })
+}
+
+fn build_zip(fill: impl FnOnce(&mut Rows<XmlSink<'_>>) -> std::io::Result<()>) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut records = Vec::with_capacity(3);
+    for (name, content) in [("[Content_Types].xml", CONTENT_TYPES_XML), ("_rels/.rels", RELS_XML)] {
+        records.push(write_entry(&mut out, name, |rows| {
+            rows.row()?.extend_from_slice(content.as_bytes());
+            Ok(())
+        })?);
+    }
+    records.push(write_entry(&mut out, "3D/3dmodel.model", fill)?);
+    let cd_offset =
+        u32::try_from(out.len()).map_err(|_| std::io::Error::other("3MF archive exceeds ZIP32 size limit"))?;
 
     // Central Directory Headers (PK\x01\x02)
     for rec in &records {
@@ -99,7 +125,7 @@ fn build_zip(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
         out.extend_from_slice(name_bytes);
     }
 
-    let cd_size = (out.len() as u32) - cd_offset;
+    let cd_size = (out.len() - (cd_offset as usize)) as u32;
     let total_entries = records.len() as u16;
 
     // End of Central Directory Record (PK\x05\x06)
@@ -140,36 +166,22 @@ fn units_to_3mf(units: Units) -> &'static str {
     }
 }
 
-fn format_3mf_transform(m: &Mat4) -> String {
-    // 3MF row-vector affine 4x3 matrix:
-    // m00 m01 m02 m10 m11 m12 m20 m21 m22 m30 m31 m32
-    // In column-major Mat4, cols[0..4][0..3] maps directly to these 12 entries.
-    let f = |v: f64| -> f64 {
-        if v.is_finite() {
-            if v.abs() < 1e-12 {
-                0.0
-            } else {
-                v
-            }
-        } else {
-            0.0
+fn finite(v: f64) -> f64 {
+    if v.is_finite() {
+        v
+    } else {
+        0.
+    }
+}
+
+fn write_3mf_transform(out: &mut Vec<u8>, m: &Mat4) {
+    // 3MF stores the affine row-vector 4x3 matrix in this order.
+    for (i, v) in m.cols.iter().flat_map(|col| col[..3].iter().copied()).enumerate() {
+        if i != 0 {
+            out.push(b' ');
         }
-    };
-    format!(
-        "{:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6} {:.6}",
-        f(m.cols[0][0]),
-        f(m.cols[0][1]),
-        f(m.cols[0][2]),
-        f(m.cols[1][0]),
-        f(m.cols[1][1]),
-        f(m.cols[1][2]),
-        f(m.cols[2][0]),
-        f(m.cols[2][1]),
-        f(m.cols[2][2]),
-        f(m.cols[3][0]),
-        f(m.cols[3][1]),
-        f(m.cols[3][2]),
-    )
+        fixed6(out, if v.abs() < 1e-12 { 0. } else { finite(v) });
+    }
 }
 
 fn format_srgb_hex(mat: &Material) -> String {
@@ -204,6 +216,10 @@ pub fn export_3mf_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
 
 /// Encode the selected pose without expanding rigid instances.
 pub fn export_3mf_bytes_at(scene: &Scene, frame: Option<&EvaluatedFrame>) -> Result<Vec<u8>, String> {
+    build_zip(|rows| write_xml(rows, scene, frame)).map_err(|e| format!("3MF ZIP error: {e}"))
+}
+
+fn write_xml(rows: &mut Rows<XmlSink<'_>>, scene: &Scene, frame: Option<&EvaluatedFrame>) -> std::io::Result<()> {
     let unit_str = units_to_3mf(scene.units);
 
     // Collect materials used by visible objects
@@ -225,35 +241,34 @@ pub fn export_3mf_bytes_at(scene: &Scene, frame: Option<&EvaluatedFrame>) -> Res
     let base_mat_res_id: u32 = 1;
     let mut next_res_id: u32 = if has_materials { 2 } else { 1 };
 
-    let mut model_xml = String::with_capacity(4096);
-    let _ = writeln!(model_xml, r#"<?xml version="1.0" encoding="UTF-8"?>"#);
+    let _ = writeln!(rows.row()?, r#"<?xml version="1.0" encoding="UTF-8"?>"#);
     let _ = writeln!(
-        model_xml,
+        rows.row()?,
         r#"<model unit="{}" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">"#,
         unit_str
     );
     let _ = writeln!(
-        model_xml,
+        rows.row()?,
         r#"  <metadata name="Application">NeoBlender neoblender-export</metadata>"#
     );
-    let _ = writeln!(model_xml, "  <resources>");
+    let _ = writeln!(rows.row()?, "  <resources>");
 
     if has_materials {
-        let _ = writeln!(model_xml, r#"    <basematerials id="{}">"#, base_mat_res_id);
+        let _ = writeln!(rows.row()?, r#"    <basematerials id="{}">"#, base_mat_res_id);
         for (idx, (mat_id, mat)) in mats_ordered.iter().enumerate() {
             mat_pindex.insert(mat_id.clone(), idx);
             let _ = writeln!(
-                model_xml,
+                rows.row()?,
                 r#"      <base name="{}" displaycolor="{}"/>"#,
                 xml_escape(&mat.name),
                 format_srgb_hex(mat)
             );
         }
-        let _ = writeln!(model_xml, "    </basematerials>");
+        let _ = writeln!(rows.row()?, "    </basematerials>");
     }
 
     // Deduplicate positive-determinant object resources by (mesh_id, material_id)
-    let mut shared_obj_res: HashMap<(String, String), u32> = HashMap::new();
+    let mut shared_obj_res: HashMap<(&str, &str), u32> = HashMap::new();
     let mut build_items: Vec<(u32, Mat4)> = Vec::new();
 
     for (obj_id, obj) in &scene.objects {
@@ -271,99 +286,103 @@ pub fn export_3mf_bytes_at(scene: &Scene, frame: Option<&EvaluatedFrame>) -> Res
 
         if pose.skinned() || world.reverses_winding() {
             // A non-rigid pose or a winding change needs its own mesh.
-            let baked = pose.surface();
+            let flip = world.reverses_winding();
             let res_id = next_res_id;
             next_res_id += 1;
 
             write_object_mesh_xml(
-                &mut model_xml,
+                rows,
                 res_id,
                 obj_id,
                 pindex_opt.map(|p| (base_mat_res_id, p)),
-                &baked.positions,
-                &baked.indices,
-            );
+                pose.vertices().map(|p| p.to_array()),
+                mesh.indices.iter().copied().map(|mut tri| {
+                    if flip {
+                        tri.swap(1, 2);
+                    }
+                    tri
+                }),
+            )?;
             build_items.push((res_id, Mat4::IDENTITY));
         } else {
-            let key = (obj.mesh_id.clone(), obj.material_id.clone());
-            let res_id = *shared_obj_res.entry(key).or_insert_with(|| {
-                let id = next_res_id;
-                next_res_id += 1;
-                write_object_mesh_xml(
-                    &mut model_xml,
-                    id,
-                    &obj.mesh_id,
-                    pindex_opt.map(|p| (base_mat_res_id, p)),
-                    &mesh.positions,
-                    &mesh.indices,
-                );
-                id
-            });
+            let key = (obj.mesh_id.as_str(), obj.material_id.as_str());
+            let res_id = match shared_obj_res.entry(key) {
+                std::collections::hash_map::Entry::Occupied(e) => *e.get(),
+                std::collections::hash_map::Entry::Vacant(e) => {
+                    let id = next_res_id;
+                    next_res_id += 1;
+                    write_object_mesh_xml(
+                        rows,
+                        id,
+                        &obj.mesh_id,
+                        pindex_opt.map(|p| (base_mat_res_id, p)),
+                        mesh.positions.iter().copied(),
+                        mesh.indices.iter().copied(),
+                    )?;
+                    e.insert(id);
+                    id
+                }
+            };
             build_items.push((res_id, world));
         }
     }
 
-    let _ = writeln!(model_xml, "  </resources>");
-    let _ = writeln!(model_xml, "  <build>");
+    rows.row()?.extend_from_slice(b"  </resources>\n  <build>\n");
     for (res_id, world) in &build_items {
-        let _ = writeln!(
-            model_xml,
-            r#"    <item objectid="{}" transform="{}"/>"#,
-            res_id,
-            format_3mf_transform(world)
-        );
+        let out = rows.row()?;
+        let _ = write!(out, r#"    <item objectid="{}" transform=""#, res_id);
+        write_3mf_transform(out, world);
+        out.extend_from_slice(b"\"/>\n");
     }
-    let _ = writeln!(model_xml, "  </build>");
-    let _ = writeln!(model_xml, "</model>");
-
-    build_zip(&[
-        ("[Content_Types].xml", CONTENT_TYPES_XML.as_bytes()),
-        ("_rels/.rels", RELS_XML.as_bytes()),
-        ("3D/3dmodel.model", model_xml.as_bytes()),
-    ])
+    rows.row()?.extend_from_slice(b"  </build>\n</model>\n");
+    Ok(())
 }
 
 fn write_object_mesh_xml(
-    out: &mut String,
+    rows: &mut Rows<XmlSink<'_>>,
     res_id: u32,
     name: &str,
     mat_ref: Option<(u32, usize)>,
-    positions: &[[f64; 3]],
-    indices: &[[u32; 3]],
-) {
+    positions: impl Iterator<Item = [f64; 3]>,
+    indices: impl Iterator<Item = [u32; 3]>,
+) -> std::io::Result<()> {
+    let out = rows.row()?;
+    let _ = write!(
+        out,
+        r#"    <object id="{}" name="{}" type="model""#,
+        res_id,
+        xml_escape(name)
+    );
     if let Some((pid, pindex)) = mat_ref {
-        let _ = writeln!(
-            out,
-            r#"    <object id="{}" name="{}" type="model" pid="{}" pindex="{}">"#,
-            res_id,
-            xml_escape(name),
-            pid,
-            pindex
-        );
-    } else {
-        let _ = writeln!(
-            out,
-            r#"    <object id="{}" name="{}" type="model">"#,
-            res_id,
-            xml_escape(name)
-        );
+        let _ = write!(out, r#" pid="{}" pindex="{}""#, pid, pindex);
     }
-    let _ = writeln!(out, "      <mesh>");
-    let _ = writeln!(out, "        <vertices>");
+    out.extend_from_slice(b">\n      <mesh>\n        <vertices>\n");
     for p in positions {
-        let x = if p[0].is_finite() { p[0] } else { 0.0 };
-        let y = if p[1].is_finite() { p[1] } else { 0.0 };
-        let z = if p[2].is_finite() { p[2] } else { 0.0 };
-        let _ = writeln!(out, r#"          <vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#, x, y, z);
+        let out = rows.row()?;
+        out.extend_from_slice(b"          <vertex x=\"");
+        fixed6(out, finite(p[0]));
+        out.extend_from_slice(b"\" y=\"");
+        fixed6(out, finite(p[1]));
+        out.extend_from_slice(b"\" z=\"");
+        fixed6(out, finite(p[2]));
+        out.extend_from_slice(b"\"/>\n");
     }
-    let _ = writeln!(out, "        </vertices>");
-    let _ = writeln!(out, "        <triangles>");
-    for &[a, b, c] in indices {
-        let _ = writeln!(out, r#"          <triangle v1="{}" v2="{}" v3="{}"/>"#, a, b, c);
+    rows.row()?
+        .extend_from_slice(b"        </vertices>\n        <triangles>\n");
+    for [a, b, c] in indices {
+        let out = rows.row()?;
+        let mut digits = itoa::Buffer::new();
+        out.extend_from_slice(b"          <triangle v1=\"");
+        out.extend_from_slice(digits.format(a).as_bytes());
+        out.extend_from_slice(b"\" v2=\"");
+        out.extend_from_slice(digits.format(b).as_bytes());
+        out.extend_from_slice(b"\" v3=\"");
+        out.extend_from_slice(digits.format(c).as_bytes());
+        out.extend_from_slice(b"\"/>\n");
     }
-    let _ = writeln!(out, "        </triangles>");
-    let _ = writeln!(out, "      </mesh>");
-    let _ = writeln!(out, "    </object>");
+    rows.row()?
+        .extend_from_slice(b"        </triangles>\n      </mesh>\n    </object>\n");
+    Ok(())
 }
 
 /// Export a NeoBlender `Scene` to a 3D-printing `.3mf` file.

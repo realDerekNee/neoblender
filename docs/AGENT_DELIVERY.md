@@ -98,6 +98,23 @@ the matching geometry and camera metadata. GLB and USDA retain animation.
 Filmstrips and video use the timeline. Omitting the frame preserves the
 default behavior of each exporter.
 
+### Inspect a static delivery
+
+In CLI JSON, look for `artifacts[].readback` after writing OBJ or STL.
+MCP reports differences as `READBACK` lines. The OBJ check reads each
+object's serialized positions, verifies the matching UV and normal
+references, then compares referenced bounds, face count and material
+factors. It does not compare UV values or shading against the original.
+Binary STL joins all objects. Its check counts the actual records and
+measures stored corners before welding, including very small features.
+
+For large assemblies, OBJ and 3MF format numbers with six decimal places
+and buffer rows in 128 KiB batches. The 3MF writer compresses XML directly
+into the archive and reuses rigid resources. The final archive still
+occupies memory. Binary STL uses up to 8,192 buffered triangle records
+and a reusable array of transformed positions. 3MF, USDA and Blender
+artifacts have no automatic read-back.
+
 ### Load large assets
 
 Use `part = load("model.glb")` in a native scene. OBJ, glTF and GLB assets with up to 64
