@@ -25,11 +25,16 @@ pub(crate) struct AliasEntry {
 
 /// Build an O(1) Vose alias table for discrete non-negative `weights`.
 pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
+    let weights: Vec<f64> = weights.iter().map(|&w| (w as f64).max(0.0)).collect();
+    let sum = weights.iter().sum();
+    build_aliases(weights, sum)
+}
+
+// Keep the original LIFO order. The pending small and large stacks grow
+// toward one another, sharing exactly one u32 index per texel. Scale the
+// input weights in place to avoid a second full-resolution weight buffer.
+fn build_aliases(mut weights: Vec<f64>, sum: f64) -> Vec<AliasEntry> {
     let n = weights.len();
-    if n == 0 {
-        return Vec::new();
-    }
-    let sum: f64 = weights.iter().map(|&w| (w as f64).max(0.0)).sum();
     if sum <= 0.0 {
         return (0..n)
             .map(|i| AliasEntry {
@@ -39,42 +44,38 @@ pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
             .collect();
     }
     let scale = n as f64 / sum;
-    let mut scaled = vec![0.0f64; n];
-    let mut small = Vec::with_capacity(n);
-    let mut large = Vec::with_capacity(n);
-    for (i, &w) in weights.iter().enumerate() {
-        let p = (w as f64).max(0.0) * scale;
-        scaled[i] = p;
-        if p < 1.0 {
-            small.push(i);
+    let mut pending = vec![0u32; n];
+    let (mut small, mut large) = (0, n);
+    for (i, w) in weights.iter_mut().enumerate() {
+        *w *= scale;
+        if *w < 1.0 {
+            pending[small] = i as u32;
+            small += 1;
         } else {
-            large.push(i);
+            large -= 1;
+            pending[large] = i as u32;
         }
     }
     let mut out = vec![AliasEntry { prob: 1.0, alias: 0 }; n];
-    while let (Some(s), Some(l)) = (small.pop(), large.pop()) {
+    while small > 0 && large < n {
+        small -= 1;
+        let s = pending[small] as usize;
+        let l = pending[large] as usize;
         out[s] = AliasEntry {
-            prob: (scaled[s] as f32).clamp(0.0, 1.0),
+            prob: (weights[s] as f32).clamp(0., 1.),
             alias: l as u32,
         };
-        scaled[l] = (scaled[l] + scaled[s]) - 1.0;
-        if scaled[l] < 1.0 {
-            small.push(l);
-        } else {
-            large.push(l);
+        weights[l] = weights[l] + weights[s] - 1.;
+        if weights[l] < 1. {
+            pending[small] = l as u32;
+            small += 1;
+            large += 1;
         }
+        // Otherwise l remains at the top of the large stack.
     }
-    for l in large {
-        out[l] = AliasEntry {
-            prob: 1.0,
-            alias: l as u32,
-        };
-    }
-    for s in small {
-        out[s] = AliasEntry {
-            prob: 1.0,
-            alias: s as u32,
-        };
+    // Also give the last full bucket its own index for a draw exactly at 1.
+    for &i in pending[..small].iter().chain(&pending[large..]) {
+        out[i as usize].alias = i;
     }
     out
 }
@@ -302,7 +303,7 @@ impl EnvMap {
     }
 
     fn finish(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32, solid: Option<[f32; 3]>) -> Self {
-        let mut weights = vec![0.0f32; w * h];
+        let mut weights = Vec::with_capacity(w * h);
         let mut total = 0.0f64;
         for j in 0..h {
             let theta = (j as f32 + 0.5) / h as f32 * PI;
@@ -310,12 +311,12 @@ impl EnvMap {
             for i in 0..w {
                 let c = pixels[j * w + i];
                 let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0);
-                let wt = (lum + 1e-6) * st;
-                weights[j * w + i] = wt;
-                total += wt as f64;
+                let wt = ((lum + 1e-6) * st).max(0.) as f64;
+                weights.push(wt);
+                total += wt;
             }
         }
-        let alias = build_alias_table(&weights);
+        let alias = build_aliases(weights, total);
         Self {
             width: w,
             height: h,
@@ -546,6 +547,9 @@ fn to_rgbe(c: [f32; 3]) -> [u8; 4] {
 }
 
 pub fn write_hdr(path: &Path, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(), String> {
+    if w == 0 || h == 0 || w.checked_mul(h) != Some(px.len()) {
+        return Err(format!("expected {w}x{h} HDR pixels, got {}", px.len()));
+    }
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -651,6 +655,9 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
 fn decode_hdr(data: &[u8]) -> Result<HdrImage, String> {
     let mut pos = 0usize;
     let mut line = || -> Option<String> {
+        if pos >= data.len() {
+            return None;
+        }
         let start = pos;
         while pos < data.len() && data[pos] != b'\n' {
             pos += 1;
@@ -679,59 +686,58 @@ fn decode_hdr(data: &[u8]) -> Result<HdrImage, String> {
     if w == 0 || h == 0 || w.saturating_mul(h) > 1 << 28 {
         return Err(format!("unsupported HDR size {w}x{h}"));
     }
-    let mut px = vec![[0.0f32; 3]; w * h];
-    let mut scan = vec![[0u8; 4]; w];
-    for j in 0..h {
-        if pos + 4 <= data.len()
-            && data[pos] == 2
-            && data[pos + 1] == 2
-            && ((data[pos + 2] as usize) << 8 | data[pos + 3] as usize) == w
-        {
+    // Reserve from the data actually available. A truncated header alone
+    // should not allocate an entire high-resolution world.
+    let mut px = Vec::with_capacity((w * h).min(data.len() / 4));
+    let rle = (8..=0x7fff).contains(&w);
+    let mut scan = if rle { vec![0u8; 4 * w] } else { Vec::new() };
+    let prefix = [2, 2, (w >> 8) as u8, w as u8];
+    for _ in 0..h {
+        if rle && data.get(pos..pos + 4) == Some(&prefix) {
             pos += 4;
-            for c in 0..4 {
+            for channel in scan.chunks_exact_mut(w) {
                 let mut i = 0;
                 while i < w {
-                    let n = *data.get(pos).ok_or("truncated")? as usize;
+                    let tag = *data.get(pos).ok_or("truncated HDR run")? as usize;
                     pos += 1;
-                    if n > 128 {
-                        let cnt = n - 128;
-                        let v = *data.get(pos).ok_or("truncated")?;
-                        pos += 1;
-                        for k in 0..cnt.min(w - i) {
-                            scan[i + k][c] = v;
-                        }
-                        i += cnt;
-                    } else {
-                        for k in 0..n.min(w - i) {
-                            scan[i + k][c] = *data.get(pos + k).ok_or("truncated")?;
-                        }
-                        pos += n;
-                        i += n;
+                    let n = if tag > 128 { tag - 128 } else { tag };
+                    if n == 0 || n > w - i {
+                        return Err("invalid HDR run length".into());
                     }
+                    if tag > 128 {
+                        channel[i..i + n].fill(*data.get(pos).ok_or("truncated HDR run")?);
+                        pos += 1;
+                    } else {
+                        channel[i..i + n].copy_from_slice(data.get(pos..pos + n).ok_or("truncated HDR literals")?);
+                        pos += n;
+                    }
+                    i += n;
                 }
             }
+            px.extend((0..w).map(|i| decode_rgbe([scan[i], scan[w + i], scan[2 * w + i], scan[3 * w + i]])));
         } else {
-            for p in scan.iter_mut() {
-                let s = data.get(pos..pos + 4).ok_or("truncated")?;
-                *p = [s[0], s[1], s[2], s[3]];
-                pos += 4;
-            }
-        }
-        for i in 0..w {
-            let p = scan[i];
-            px[j * w + i] = decode_rgbe(p);
+            let row = data.get(pos..pos + 4 * w).ok_or("truncated HDR row")?;
+            px.extend(row.chunks_exact(4).map(|p| decode_rgbe([p[0], p[1], p[2], p[3]])));
+            pos += 4 * w;
         }
     }
     Ok((w, h, px))
 }
 
-// Blender expands the stored mantissa directly. A half-step offset
-// introduced nonzero energy in zero channels of saturated HDR lights.
+// Blender expands the stored mantissa directly. For a normal multiplier,
+// 2^(e-136) has biased IEEE exponent e-9. Keep black and tiny exponents
+// separate so no power function is needed for normal HDR texels.
+#[inline]
 fn decode_rgbe(p: [u8; 4]) -> [f32; 3] {
-    if p[3] == 0 {
+    let e = u32::from(p[3]);
+    if e == 0 {
         return [0.; 3];
     }
-    let f = 2.0f32.powi(i32::from(p[3]) - 136);
+    let f = if e > 9 {
+        f32::from_bits((e - 9) << 23)
+    } else {
+        f32::from_bits(1 << (e + 13))
+    };
     [p[0] as f32 * f, p[1] as f32 * f, p[2] as f32 * f]
 }
 
@@ -794,6 +800,80 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), valid);
         std::fs::remove_file(path).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn packed_alias_stacks_preserve_mass_and_full_bucket_indices() {
+        for n in [1, 2, 3, 7, 31, 512, 1025] {
+            for mode in 0..5 {
+                let weights: Vec<f32> = (0..n)
+                    .map(|i| match mode {
+                        0 => 0.,
+                        1 => 1.,
+                        2 => {
+                            if i == n / 2 {
+                                1.
+                            } else {
+                                0.
+                            }
+                        }
+                        3 => {
+                            if i == 0 {
+                                1e8
+                            } else {
+                                0.5
+                            }
+                        }
+                        _ => ((i * 317 + 173) % 53) as f32 - 12.,
+                    })
+                    .collect();
+                let t = build_alias_table(&weights);
+                let mut mass = vec![0f64; n];
+                let total: f64 = weights.iter().map(|&x| x.max(0.) as f64).sum();
+                for (i, entry) in t.iter().enumerate() {
+                    assert!((0.0..=1.0).contains(&entry.prob));
+                    if mode <= 1 {
+                        assert_eq!(entry.alias as usize, i);
+                    }
+                    mass[i] += entry.prob as f64;
+                    mass[entry.alias as usize] += 1. - entry.prob as f64;
+                }
+                for (i, &m) in mass.iter().enumerate() {
+                    let expected = if total > 0. {
+                        weights[i].max(0.) as f64 / total
+                    } else {
+                        1. / n as f64
+                    };
+                    assert!((m / n as f64 - expected).abs() < 1e-7);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_scanlines_reject_bad_runs_and_read_both_encodings() {
+        let encoded = |w, tail: &[u8]| {
+            let mut header = format!("#?RADIANCE\n\n-Y 1 +X {w}\n").into_bytes();
+            header.extend_from_slice(tail);
+            decode_hdr(&header)
+        };
+        assert!(decode_hdr(b"").is_err());
+        assert!(decode_hdr(b"#?RADIANCE").is_err());
+        assert!(decode_hdr(b"#?RADIANCE\n\n").is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 0]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 9, 2, 3]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 137, 2]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 8, 1, 2, 3, 4]).is_err());
+        assert!(encoded(8, &[2, 2, 0, 8, 136]).is_err());
+        let (_, _, row) = encoded(8, &[2, 2, 0, 8, 136, 128, 136, 64, 136, 32, 136, 129]).unwrap();
+        assert_eq!(row, vec![[1., 0.5, 0.25]; 8]);
+        let (_, _, flat) = encoded(1, &[2, 2, 0, 1]).unwrap();
+        assert_eq!(flat, [decode_rgbe([2, 2, 0, 1])]);
+        for e in 1u8..=255 {
+            let expected = 2f64.powi(i32::from(e) - 136) as f32;
+            assert_eq!(decode_rgbe([1, 0, 0, e])[0].to_bits(), expected.to_bits());
+        }
+        assert!(register_hdr("test://invalid-shape", usize::MAX, 2, vec![]).is_err());
     }
 
     #[test]
