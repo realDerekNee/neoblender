@@ -61,6 +61,34 @@ require the ordinary renderer.
 {"mode":"relight","device":"cpu","width":400,"height":240,"samples":8,"gains":{"key":[1.3,0.9,0.65],"rim":1.5}}
 ```
 
+### Save and reopen a LightMix EXR
+
+```sh
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  -W 640 -H 384 -s 16 --lightmix shot.exr --pathtrace original.png
+neoblender relight shot.exr --out warm.png --gains '{"key":[1.3,0.7,0.3],"rim":2}' --json
+printf '%s\n' '{"gains":{"key":0.5}}' '{"gains":{"fill":0},"look":"standard","exposure":-0.5}' > edits.jsonl
+neoblender relight shot.exr --batch edits.jsonl --out variants --json
+```
+
+`--lightmix` and `--pathtrace` together share one trace. An optional
+`--light-groups '{"key":"front","fill":"front"}'` merges those lights at capture.
+The batch reads one JSON object per non-blank line, checks all fields and
+group names first and writes `edit_0.png`, `edit_1.png`, … in order. The
+capture need only be loaded once. Each line is independent. Omit gains to
+display the saved beauty. The original scene and textures can be offline.
+
+The file stores full-resolution FLOAT channels in an uncompressed, single-part
+OpenEXR 2 image. RGB is the original beauty, with Raw, Albedo, Normal, Depth and
+Group00 through Group09 as applicable. The neoblenderLightGroups attribute maps
+each numeric layer to its name. The neoblenderCapture attribute preserves the
+sampling and display settings, including bloom and lens effects. Allow roughly
+`width × height × (52 + 12 × groups)` bytes plus scanline headers. Only this
+layout can be reopened. The default native reader accepts up to 2 GiB, the
+web reader up to 512 MiB. Older NeoBlender files without settings use defaults.
+Rebalancing uses the local CPU denoiser, so a change in denoiser or display
+LUT between machines can affect appearance. The unfiltered layers stay intact.
+
 ## What is reused
 
 - The mesh extractor writes directly into triangle storage. It transforms

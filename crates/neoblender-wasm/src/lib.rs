@@ -396,13 +396,8 @@ impl Session {
             ..Default::default()
         };
         let hdr = render_hdr_grouped(scene, &ev, &opts, &aliases).map_err(|e| JsError::new(&e))?;
-        // A frozen display grade is sufficient. Never clone the scene's meshes.
-        let mut display = neoblender_ir::Scene::default();
-        display.environment.look = scene.environment.look.clone();
-        display.environment.bloom = scene.environment.bloom.clone();
         Ok(LightMix {
             mixer: neoblender_render::LightMixer::new(hdr),
-            display,
         })
     }
 
@@ -456,12 +451,22 @@ pub fn last_pathtrace_stats() -> String {
 // Progressive path tracing for interactive viewers
 // ---------------------------------------------------------------------------------------------
 
+/// Reopen a standalone NeoBlender EXR without the original scene.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen(js_name = openLightMix)]
+pub fn open_light_mix(bytes: &[u8]) -> Result<LightMix, JsError> {
+    let hdr = neoblender_render::HdrFrame::read_exr_with_limit(std::io::Cursor::new(bytes), 512 << 20)
+        .map_err(|e| JsError::new(&e.to_string()))?;
+    Ok(LightMix {
+        mixer: neoblender_render::LightMixer::new(hdr),
+    })
+}
+
 /// Per-light HDR contributions of one captured camera frame.
 #[cfg(feature = "pathtrace")]
 #[wasm_bindgen]
 pub struct LightMix {
     mixer: neoblender_render::LightMixer,
-    display: neoblender_ir::Scene,
 }
 
 #[cfg(feature = "pathtrace")]
@@ -471,15 +476,36 @@ impl LightMix {
             .ok_or_else(|| JsError::new(&format!("unknown view transform '{look}'")))?;
         let value = serde_json::from_str(gains).map_err(|_| JsError::new("invalid gains"))?;
         let gains = neoblender_render::parse_light_gains(&value).map_err(|e| JsError::new(&e))?;
-        self.mixer
-            .display(&self.display, &gains, view, exposure)
-            .map_err(|e| JsError::new(&e))
+        self.mixer.image(&gains, view, exposure).map_err(|e| JsError::new(&e))
     }
 }
 
 #[cfg(feature = "pathtrace")]
 #[wasm_bindgen]
 impl LightMix {
+    #[wasm_bindgen(getter)]
+    pub fn settings(&self) -> String {
+        let opts = self.mixer.frame().options();
+        serde_json::json!({"width":opts.width, "height":opts.height, "samples":opts.samples,
+            "look":opts.view.name(), "exposure":opts.exposure, "denoise":opts.denoise})
+        .to_string()
+    }
+
+    /// The original capture, independent of the last previewed balance.
+    pub fn exr(&self) -> Result<Vec<u8>, JsError> {
+        let frame = self.mixer.frame();
+        let size = u64::from(frame.height) * (16 + u64::from(frame.width) * (52 + 12 * frame.groups.len() as u64));
+        if size > 512 << 20 {
+            return Err(JsError::new("LightMix EXR exceeds the 512 MiB web limit"));
+        }
+        let mut bytes = Vec::with_capacity(size as usize + 4096);
+        frame.write_exr(&mut bytes).map_err(|e| JsError::new(&e.to_string()))?;
+        if bytes.len() > 512 << 20 {
+            return Err(JsError::new("LightMix EXR exceeds the 512 MiB web limit"));
+        }
+        Ok(bytes)
+    }
+
     #[wasm_bindgen(getter)]
     pub fn groups(&self) -> Vec<String> {
         self.mixer.frame().groups.keys().cloned().collect()

@@ -33,7 +33,7 @@ echo "native-only flag rejected: ok"
 
 cat > use.mjs <<'EOF'
 import { readFileSync } from 'node:fs';
-import { createTracer, evaluate, init, resolveSums, Scene, NeoBlenderError } from 'neoblender';
+import { createTracer, evaluate, init, openLightMix, resolveSums, Scene, NeoBlenderError } from 'neoblender';
 const src = readFileSync('scene.hb', 'utf8');
 const r = await evaluate(src, { lint: true, glb: true, render: 'quad', svg: true, width: 160, height: 120 });
 if (!(r.glb.length > 0 && r.render.length > 0 && r.svg.length > 0 && r.lint)) throw new Error('evaluate output missing');
@@ -55,6 +55,9 @@ guided.free();
 const mix = s.captureLightMix({ width: 32, height: 20, samples: 2 });
 if (!mix.groups.includes('world') || mix.layer('world').length !== 1920 ||
     mix.rgba({ gains: { world: 0 } }).length !== 2560) throw new Error('light groups missing');
+const loaded = openLightMix(mix.exr());
+if (!Buffer.from(loaded.png()).equals(Buffer.from(mix.png()))) throw new Error('lost LightMix capture');
+loaded.free();
 mix.free();
 const viewer = createTracer();
 if (viewer.prepare(2) !== 0) throw new Error('empty viewer should have no triangles');

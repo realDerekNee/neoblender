@@ -173,7 +173,14 @@ pub(super) fn capture(
         depth: film.depth,
         groups: film.plan.names.into_iter().zip(film.groups).collect(),
         stats,
-        opts: opts.clone(),
+        opts: PathTraceOptions {
+            width,
+            height,
+            samples: opts.samples.max(1),
+            ..opts.clone()
+        },
         transmissive,
+        look: scene.environment.look,
+        bloom: scene.environment.bloom.clone(),
     })
 }

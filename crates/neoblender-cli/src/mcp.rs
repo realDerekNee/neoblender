@@ -216,34 +216,34 @@ fn live_call<'a>(name: &'a str, args: &'a Value, result: &Result<Vec<Value>, Str
     }
 }
 
-/// Ultra-compact 5-tool schema (about 1k tokens total)
+/// Five tools, about 1,200 schema tokens.
 pub fn tool_schemas() -> Value {
     json!([
         {
             "name": "nb_eval",
-            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint and expect() checks, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn. All or nothing: if a statement fails, the scene is unchanged; fix and resend the whole script.",
+            "description": "Apply NeoBlender DSL, lint, check expect(), preview and export in one call. Failed scripts leave the scene unchanged. Fix and resend the full script.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "code": { "type": "string", "description": "NeoBlender DSL source" },
-                    "reset": { "type": "boolean", "description": "Clear scene before eval (default false)" },
-                    "require_expect": { "type": "boolean", "description": "Rollback and skip outputs if expect checks fail or are absent" },
-                    "lint": { "type": "boolean", "description": "Run topology/contact/framing/temporal lint (default true; 0 tokens if clean)" },
-                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Return inline PNG preview (quad = labelled front/right/top/camera)" },
-                    "wireframe": { "type": "boolean", "description": "Overlay edges on the preview (default false)" },
-                    "out": { "type": "array", "items": { "type": "string" }, "description": "Output file paths by extension" }
+                    "reset": { "type": "boolean", "description": "Clear first (default false)" },
+                    "require_expect": { "type": "boolean", "description": "Roll back if expect() fails or is absent" },
+                    "lint": { "type": "boolean", "description": "Topology, contacts, framing and motion (default on)" },
+                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad shows front/right/top/camera" },
+                    "wireframe": { "type": "boolean", "description": "Show preview edges" },
+                    "out": { "type": "array", "items": { "type": "string" }, "description": "Output paths (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4)" }
                 },
                 "required": ["code"]
             }
         },
         {
             "name": "nb_observe",
-            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, measure: a+b distance/overlap, a bounds, ray hit, compare: silhouette vs a reference picture (IoU, gaps as 3D moves, picture), or expect: all expect() results.",
+            "description": "Inspect scene or part, lint, check exports and expectations, measure bounds (a), overlap/distance (a,b) or ray hits, compare silhouettes (IoU and fixes).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure", "compare", "expect"], "description": "Default delta" },
-                    "part": { "type": "string", "description": "Object ID for mode=part" },
+                    "part": { "type": "string", "description": "Object ID" },
                     "frame": { "type": "number" },
                     "profile": { "type": "string", "enum": ["general", "game", "print"] },
                     "device": { "type": "string", "description": "web|mobile|pc|<file>.json budgets" },
@@ -260,46 +260,46 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_render",
-            "description": "Render studio preview, 3x3 animation filmstrip w/ trails, pure-Rust PBR path trace + denoiser, shot() preset sheet, Blender Cycles/EEVEE GPU render, SVG blueprint, or MP4 video.",
+            "description": "Studio, filmstrip, denoised pathtrace, shots, cached relight, Blender, SVG or MP4. Change gains, look or exposure to reuse a relight capture.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "shots", "relight", "cycles", "eevee", "mp4", "svg"] },
-                    "gains": { "type": "object", "description": "relight: group -> non-negative gain or [r,g,b], omitted groups keep unit gain" },
-                    "aliases": { "type": "object", "additionalProperties": { "type": "string" }, "description": "relight: light id -> group, up to 8 active groups plus world and emissive" },
-                    "device": { "type": "string", "enum": ["auto", "cpu", "gpu"], "description": "Backend for pathtrace and relight" },
-                    "look": { "type": "string", "description": "View transform for pathtrace or relight, e.g. agx, agx-punchy, neutral or standard" },
+                    "gains": { "type": "object", "description": "Relight a group by a non-negative gain or [r,g,b] (default 1, zero off)" },
+                    "aliases": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Map light IDs to up to 8 groups plus world and emissive for relight" },
+                    "device": { "type": "string", "enum": ["auto", "cpu", "gpu"] },
+                    "look": { "type": "string", "description": "View transform, e.g. agx or standard" },
                     "exposure": { "type": "number", "description": "Exposure in stops for pathtrace or relight" },
                     "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
-                    "wireframe": { "type": "boolean", "description": "Edge overlay for studio views (default false)" },
-                    "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
+                    "wireframe": { "type": "boolean", "description": "Show studio edges" },
+                    "out": { "type": "string", "description": "Path, else inline PNG" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
-                    "samples": { "type": "integer", "description": "Samples per pixel (default 12 for pathtrace/relight, 32 for cycles/eevee)" },
+                    "samples": { "type": "integer", "description": "12 pathtrace/relight, 32 Cycles/EEVEE" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
-                    "region": { "type": "array" }
+                    "region": { "type": "array", "description": "Pathtrace patch [x,y,w,h] over an existing out file" }
                 },
                 "required": ["mode"]
             }
         },
         {
             "name": "nb_blend",
-            "description": "Persistent headless Blender bridge: inspect a .blend, compile the current scene to native .blend, or exec a bpy snippet (unrestricted Python in NeoBlender's own background Blender, not your open Blender; the next compile starts from a fresh file).",
+            "description": "Inspect or compile .blend, or run unrestricted bpy in NeoBlender's background Blender. Each compile starts a fresh file.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["inspect", "compile", "exec", "ping"] },
                     "path": { "type": "string", "description": ".blend path" },
                     "code": { "type": "string", "description": "bpy snippet for action=exec" },
-                    "export_glb": { "type": "string", "description": "Optional proxy .glb export path for inspect" }
+                    "export_glb": { "type": "string", "description": "Inspect proxy path (.glb)" }
                 },
                 "required": ["action"]
             }
         },
         {
             "name": "nb_tx",
-            "description": "Named scene snapshots (full copy of scene and variables): snapshot, rollback, list, or reset. nb_eval is already all-or-nothing on errors.",
+            "description": "Save or restore named snapshots of scene and variables, list or reset.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

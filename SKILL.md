@@ -31,6 +31,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    emissive, ...) to a non-negative multiplier or [r, g, b]. Use `device: "cpu"` for the CPU.
    The same session can change gains, `look` and `exposure` on a captured frame. Up to eight active
    groups plus world and emissive fit. Combine lights with `aliases` (light ID to group name).
+   Save one capture with `--lightmix shot.exr` alongside the optional `--pathtrace original.png`.
+   Reopen it without the scene via `neoblender relight shot.exr --out lit.png --gains '{"world":0.5}'`.
    Apply your final choices to the lights in the script. CLI `--lights sheet.png` shows these balances:
    `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
    bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.

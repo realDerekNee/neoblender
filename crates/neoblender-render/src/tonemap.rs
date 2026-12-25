@@ -34,6 +34,20 @@ impl Default for ViewTransform {
 }
 
 impl ViewTransform {
+    /// Canonical spelling used by the CLI and capture files.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::AgX => "agx",
+            Self::AgXPunchy => "agx-punchy",
+            Self::Standard => "standard",
+            Self::AcesThree => "aces-three",
+            Self::Neutral => "neutral",
+            Self::AgxThree => "agx-three",
+            Self::Reinhard => "reinhard",
+            Self::Cineon => "cineon",
+        }
+    }
+
     pub fn from_str_loose(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "agx" => Some(Self::AgX),
