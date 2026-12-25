@@ -93,7 +93,7 @@ pub struct AreaProfile {
 /// identify a single surface type. These are not Cycles' full closures.
 #[derive(Copy, Clone)]
 pub enum ScatterProfile {
-    /// RGB legacy radii in scene units and a [0,1] subsurface weight.
+    /// RGB legacy radii in scene units and a subsurface weight in `[0, 1]`.
     RandomWalk { radius: [f32; 3], weight: f32 },
     /// Principled legacy walk with rough dielectric entry, smooth exit.
     RefractiveWalk { radius: [f32; 3], weight: f32 },
