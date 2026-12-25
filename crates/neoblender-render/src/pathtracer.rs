@@ -37,6 +37,7 @@ pub(crate) mod coat;
 pub(crate) mod conductor;
 mod source_settings;
 pub(crate) use source_settings::source;
+mod cpu_emitters;
 mod cpu_lightmix;
 mod glass_flux;
 mod layer_mean;
@@ -699,6 +700,28 @@ pub(crate) struct AnalyticLight {
     /// Ray types that do not see the light (RayVisibility bits, from `Scene::ray_visibility`): its direct light
     /// skips lobes of those kinds and rays of those kinds pass through it. `glossy` is false iff GLOSSY is set.
     pub(crate) hidden: u32,
+    // Factor independent of the current shading position for local selection.
+    selection_scale: f32,
+}
+
+impl AnalyticLight {
+    fn new(shape: LightShape, le: [f32; 3], hidden: u32) -> Self {
+        let y = lum(le);
+        let selection_scale = match shape {
+            LightShape::Rect { lu, lv, .. } => y.max(1e-8) * (lu * lv),
+            LightShape::Point { r, .. } if r > 0. => y.max(1e-8) * PI * r * r,
+            LightShape::Point { .. } => y.max(1e-8),
+            LightShape::Sun { cos_half, .. } => (y * (0.5 * (1. + cos_half))).max(1e-8),
+        };
+        let glossy = hidden & neoblender_ir::RayVisibility::GLOSSY == 0;
+        Self {
+            shape,
+            le,
+            glossy,
+            hidden,
+            selection_scale,
+        }
+    }
 }
 
 pub(crate) struct MeshLight {
@@ -712,6 +735,7 @@ pub(crate) struct MeshLight {
 
 pub(crate) struct LightSet {
     flat_lights: bool,
+    cpu_emitters: cpu_emitters::Index,
     // Normal and plane distance of one mirror, a proposal only. Visibility,
     // actual materials, finite extent and multiple hits stay in the tracer.
     pub(crate) mirror_plane: [f32; 4],
@@ -968,7 +992,6 @@ fn build_light_table(
             continue;
         }
         let hidden = !scene.visibility(&l.id).bits() & neoblender_ir::RayVisibility::ALL;
-        let glossy = hidden & neoblender_ir::RayVisibility::GLOSSY == 0;
         let col = l.color;
         let p = l.energy;
         match l.kind {
@@ -980,8 +1003,8 @@ fn build_light_table(
                 let lv = (size[1] as f32).max(1e-4);
                 let area = lu * lv;
                 let rad = p / (PI * area);
-                analytic.push(AnalyticLight {
-                    shape: LightShape::Rect {
+                analytic.push(AnalyticLight::new(
+                    LightShape::Rect {
                         c: pos,
                         u: x,
                         v: y,
@@ -989,26 +1012,24 @@ fn build_light_table(
                         lv,
                         n: fwd,
                     },
-                    le: scale(col, rad),
-                    glossy,
+                    scale(col, rad),
                     hidden,
-                });
+                ));
                 powers.push(p * lum(col).max(1e-6));
             }
             LightKind::Point { position, radius: r } => {
                 let r = (r as f32).max(0.0);
                 let intensity = p / (4.0 * PI);
                 let le = if r > 0.0 { intensity / (PI * r * r) } else { intensity };
-                analytic.push(AnalyticLight {
-                    shape: LightShape::Point {
+                analytic.push(AnalyticLight::new(
+                    LightShape::Point {
                         p: [position[0] as f32, position[1] as f32, position[2] as f32],
                         r,
                         spot: None,
                     },
-                    le: scale(col, le),
-                    glossy,
+                    scale(col, le),
                     hidden,
-                });
+                ));
                 powers.push(p * lum(col).max(1e-6));
             }
             LightKind::Spot {
@@ -1025,16 +1046,15 @@ fn build_light_table(
                 let smooth = (1.0 - cos_half) * (blend as f32).clamp(0.0, 1.0);
                 // Blender spot default radius 0.1 is not exposed in the IR; use a point source.
                 let intensity = p / (4.0 * PI);
-                analytic.push(AnalyticLight {
-                    shape: LightShape::Point {
+                analytic.push(AnalyticLight::new(
+                    LightShape::Point {
                         p: pos,
                         r: 0.0,
                         spot: Some((axis, cos_half, smooth)),
                     },
-                    le: scale(col, intensity),
-                    glossy,
+                    scale(col, intensity),
                     hidden,
-                });
+                ));
                 powers.push(p * lum(col).max(1e-6) * (1.0 - cos_half).max(0.05));
             }
             LightKind::Sun { direction, angle_deg } => {
@@ -1043,16 +1063,15 @@ fn build_light_table(
                 // E = π sin²(half) L, whereas the uniform cone subtends
                 // 2π(1 - cos(half)). Store L / pdf, continuous at angle 0.
                 let cos_half = half.cos();
-                analytic.push(AnalyticLight {
-                    shape: LightShape::Sun {
+                analytic.push(AnalyticLight::new(
+                    LightShape::Sun {
                         d,
                         cos_half,
                         frame: make_frame(d),
                     },
-                    le: scale(scale(col, p), 2.0 / (1.0 + cos_half)),
-                    glossy,
+                    scale(scale(col, p), 2.0 / (1.0 + cos_half)),
                     hidden,
-                });
+                ));
                 powers.push(p * lum(col).max(1e-6) * disk);
             }
         }
@@ -1227,6 +1246,7 @@ fn build_light_table(
     }
     LightSet {
         flat_lights,
+        cpu_emitters: cpu_emitters::Index::build(&analytic),
         mirror_plane,
         analytic,
         mesh,
@@ -1286,14 +1306,14 @@ const LIGHT_MIX_FLOOR: f32 = 0.02;
 /// (behind a one-sided rect light or strictly outside a spotlight cone).
 #[inline]
 pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 {
-    if Some(idx) == ls.env_entry {
-        return ls.env_irrad;
-    }
-    if Some(idx) == ls.mesh_entry {
+    let Some(l) = ls.analytic.get(idx) else {
+        if Some(idx) == ls.env_entry {
+            return ls.env_irrad;
+        }
+        debug_assert_eq!(Some(idx), ls.mesh_entry);
         let d = (len(sub(ls.mesh_center, p)) - ls.mesh_radius).max(ls.mesh_radius.max(0.25));
         return ls.mesh_power / (4.0 * PI * d * d);
-    }
-    let l = &ls.analytic[idx];
+    };
     match l.shape {
         LightShape::Rect { c, lu, lv, n, .. } => {
             let dot_front = dot(sub(p, c), n);
@@ -1305,7 +1325,7 @@ pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 
             let dist2 = dot(to, to);
             let d2 = dist2.max(0.25 * area);
             let cos_e = (dot_front / (dist2 + 1e-12).sqrt()).max(0.05);
-            lum(l.le).max(1e-8) * area * cos_e / d2
+            l.selection_scale * cos_e / d2
         }
         LightShape::Point { p: lp, r, spot } => {
             let to = sub(lp, p);
@@ -1333,15 +1353,10 @@ pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 
                     return 0.0;
                 }
             }
-            let intensity = if r > 0.0 {
-                lum(l.le).max(1e-8) * PI * r * r
-            } else {
-                lum(l.le).max(1e-8)
-            };
-            intensity * att / d2
+            l.selection_scale * att / d2
         }
         // Retain the unprojected strength for selecting the light.
-        LightShape::Sun { cos_half, .. } => (lum(l.le) * (0.5 * (1. + cos_half))).max(1e-8),
+        LightShape::Sun { .. } => l.selection_scale,
     }
 }
 
@@ -1350,45 +1365,22 @@ pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 
 // The same routine evaluates the returned ray at the last scattering point.
 const PANEL_BLOCK: usize = 128;
 
-#[inline]
-fn panel_weight(ls: &LightSet, p: [f32; 3], i: usize) -> f32 {
-    if let Some(l) = ls.analytic.get(i) {
-        if let LightShape::Rect { c, lu, lv, n, .. } = l.shape {
-            let to = sub(p, c);
-            let d2 = dot(to, to);
-            let front = dot(to, n);
-            if front <= 0. {
-                return 0.;
-            }
-            // RMS flux treats all three film channels symmetrically.
-            let area = lu * lv;
-            let flux = (dot(l.le, l.le) / 3.).sqrt() * area;
-            let projected = (front / d2.max(1e-20).sqrt()).max(0.05);
-            return flux * projected / d2.max(0.25 * area);
-        }
-    }
-    light_local_weight(ls, p, i)
-}
-
 #[inline(never)]
 fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f32>) -> (usize, f32) {
     let start = target / PANEL_BLOCK * PANEL_BLOCK;
     let end = (start + PANEL_BLOCK).min(ls.sel_pdf.len());
     let base = ls.sel_cdf[start];
     let limit = ls.sel_cdf[end];
-    if !ls
-        .analytic
-        .iter()
-        .skip(start)
-        .take(end - start)
-        .any(|l| matches!(l.shape, LightShape::Rect { .. }))
-    {
+    let Some(panels) = ls.cpu_emitters.panels(target) else {
         return (target, ls.sel_pdf[target]);
-    }
+    };
     let mut sums = [0.; PANEL_BLOCK];
     let mut sum = 0.;
     for i in start..end {
-        sum += panel_weight(ls, p, i);
+        sum += match panels.get(i - start) {
+            Some(Some(panel)) => panel.weight(p),
+            _ => light_local_weight(ls, p, i),
+        };
         sums[i - start] = sum;
     }
     if !sum.is_finite() || sum <= 0. {
@@ -1398,20 +1390,36 @@ fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f3
     // support. Return the width of the actual, rounded CDF interval.
     let scale = (1. - LIGHT_MIX_FLOOR) / sum;
     let floor = LIGHT_MIX_FLOOR / (end - start) as f32;
-    let mut lo = base;
-    for i in start..end {
-        let t = sums[i - start] * scale + (i - start + 1) as f32 * floor;
-        let hi = if i + 1 == end {
-            limit
-        } else {
-            (base + (limit - base) * t).min(limit)
-        };
-        if draw.map_or(i == target, |u| u < hi) {
-            return (i, hi - lo);
+    let boundary = |slot: usize| {
+        if slot == start {
+            return base;
         }
-        lo = hi;
+        if slot == end {
+            return limit;
+        }
+        let t = sums[slot - start - 1] * scale + (slot - start) as f32 * floor;
+        (base + (limit - base) * t).min(limit)
+    };
+    // The prefix remains in source order. Evaluate only the two boundaries
+    // for a known emitter, or find the first upper bound strictly above u.
+    let mut slot = target;
+    if let Some(u) = draw {
+        let mut left = start;
+        let mut right = end;
+        while left < right {
+            let mid = left + (right - left) / 2;
+            if u < boundary(mid + 1) {
+                right = mid;
+            } else {
+                left = mid + 1;
+            }
+        }
+        if left == end {
+            return (target, 0.);
+        }
+        slot = left;
     }
-    (target, 0.)
+    (slot, boundary(slot + 1) - boundary(slot))
 }
 
 #[inline]
@@ -4218,7 +4226,8 @@ fn trace_recorded<const SPLIT: bool>(
 
         // The volume direct estimator already includes directly visible emitters.
         if !camera_ray && mis_pdf >= 0. {
-            for (li, l) in ctx.lights.analytic.iter().enumerate() {
+            for li in ctx.lights.cpu_emitters.candidates(o, d, t_geo) {
+                let l = &ctx.lights.analytic[li];
                 if l.hidden & rtype != 0 {
                     continue; // this ray type does not see the light (it reaches surfaces only through NEE)
                 }
@@ -8703,6 +8712,80 @@ mod analytic_light_tests {
         });
         let env = cached_env_map(&scene.environment);
         (build_lights(&scene, &[], 2., &[], &env), env)
+    }
+
+    #[test]
+    fn panel_draws_find_the_exact_rounded_interval_across_blocks() {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        // Two blocks plus a short one. Include zero local weights and
+        // non-panels in the same distribution.
+        for j in 0..2 * PANEL_BLOCK + 3 {
+            let position = [(j % 23) as f64 * 0.2, (j % 37) as f64 * 0.1, 3.];
+            let kind = if j % 5 == 1 {
+                LightKind::Point { position, radius: 0.02 }
+            } else {
+                LightKind::Area {
+                    position,
+                    target: if j % 7 == 0 { [0., 0., 9.] } else { [0.; 3] },
+                    size: [0.7, 0.45],
+                }
+            };
+            scene.lights.push(neoblender_ir::Light {
+                id: format!("lamp{j}"),
+                energy: (j % 13 + 1) as f32,
+                color: [0.2, 1., 0.6],
+                kind,
+            });
+        }
+        let env = cached_env_map(&scene.environment);
+        let ls = build_lights(&scene, &[], 3., &[], &env);
+        for p in [[0.; 3], [0.1, 0.3, 2.9], [1., 10., -2.]] {
+            for start in (0..ls.sel_pdf.len()).step_by(PANEL_BLOCK) {
+                let end = (start + PANEL_BLOCK).min(ls.sel_pdf.len());
+                let mut sums = Vec::new();
+                let mut sum = 0.;
+                for i in start..end {
+                    let l = &ls.analytic[i];
+                    let weight = if let LightShape::Rect { c, n, lu, lv, .. } = l.shape {
+                        let d = sub(p, c);
+                        let d2 = dot(d, d);
+                        if dot(d, n) <= 0. {
+                            0.
+                        } else {
+                            let area = lu * lv;
+                            (dot(l.le, l.le) / 3.).sqrt() * area * (dot(d, n) / d2.max(1e-20).sqrt()).max(0.05)
+                                / d2.max(0.25 * area)
+                        }
+                    } else {
+                        light_local_weight(&ls, p, i)
+                    };
+                    sum += weight;
+                    sums.push(sum);
+                }
+                let (base, limit) = (ls.sel_cdf[start], ls.sel_cdf[end]);
+                let scale = (1. - LIGHT_MIX_FLOOR) / sum;
+                let floor = LIGHT_MIX_FLOOR / (end - start) as f32;
+                let mut lo = base;
+                for (k, s) in sums.into_iter().enumerate() {
+                    let t = s * scale + (k + 1) as f32 * floor;
+                    let hi = if start + k + 1 == end {
+                        limit
+                    } else {
+                        (base + (limit - base) * t).min(limit)
+                    };
+                    let expected = (start + k, hi - lo);
+                    assert_eq!(panel_distribution(&ls, p, start + k, None), expected);
+                    if hi > lo {
+                        for u in [lo, f32::from_bits(hi.to_bits() - 1)] {
+                            assert_eq!(panel_distribution(&ls, p, find_cdf(&ls.sel_cdf, u), Some(u)), expected);
+                        }
+                    }
+                    lo = hi;
+                }
+                assert_eq!(lo, limit);
+            }
+        }
     }
 
     fn sample_and_hit(kind: LightKind, energy: f32) {
