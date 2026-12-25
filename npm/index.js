@@ -161,13 +161,33 @@ function lightMap(input, aliases) {
   return JSON.stringify(copy);
 }
 
+/** Load a standalone multi-layer EXR previously saved by NeoBlender. */
+export function openLightMix(bytes) {
+  requireInit();
+  if (typeof wasm.openLightMix !== 'function') {
+    throw new NeoBlenderError('This build does not include path tracing.', 'eval');
+  }
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('expected Uint8Array of LightMix EXR bytes');
+  if (bytes.byteLength > 512 * 1024 * 1024) throw new RangeError('LightMix EXR exceeds the 512 MiB web limit');
+  return new LightMix(call(() => wasm.openLightMix(bytes)));
+}
+
 class LightMix {
   constructor(inner) {
     this._mix = inner;
+    this._settings = Object.freeze(JSON.parse(inner.settings));
   }
   _live() {
     if (!this._mix) throw new Error('LightMix has been freed');
     return this._mix;
+  }
+  get settings() {
+    this._live();
+    return this._settings;
+  }
+  exr() {
+    const mix = this._live();
+    return call(() => mix.exr());
   }
   get groups() {
     return this._live().groups;
@@ -177,7 +197,7 @@ class LightMix {
     if (typeof name !== 'string') throw new TypeError('expected a group name');
     return call(() => mix.layer(name));
   }
-  _image(method, { gains = {}, look = 'agx', exposure = 0 } = {}) {
+  _image(method, { gains = {}, look = this._settings.look, exposure = this._settings.exposure } = {}) {
     const mix = this._live();
     if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
       throw new RangeError('exposure must be finite in f32');

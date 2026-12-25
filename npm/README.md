@@ -89,6 +89,28 @@ in a worker. Camera haze, raster fog and sun-disc post effects require ordinary
 rendering. A gain previews a change with the original sampling and clamping.
 Recapture after changing geometry, moving a light or changing a material.
 
+### Save a capture or open one from the desktop
+
+```js
+import { openLightMix } from 'neoblender';
+// After init(), pass bytes returned by mix.exr() or read from a .exr file.
+const stored = openLightMix(bytes);
+try {
+  const { width, height, samples, look, exposure } = stored.settings;
+  const png = stored.png({ gains: { world: 0.35 } });
+} finally {
+  stored.free();
+}
+```
+
+`mix.exr()` always exports the original layers and initial display settings.
+Keep your gain dictionary separately to reproduce an edit. A saved beauty
+pass can be displayed immediately. A new balance uses the host's denoiser.
+For exact transfer tests use the standard view and disable denoising at
+capture. The web limit is 512 MiB per EXR. Decoding and saving also require
+space for the JS byte array, WebAssembly memory and frame buffers. The reader
+accepts NeoBlender's uncompressed full-frame LightMix files only.
+
 ## Progressive previews
 
 For a scene written in `.nb`, start from the authored camera. This example produces

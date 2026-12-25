@@ -1,12 +1,13 @@
 // Standalone JS API and lifetime tests. No native renderer or GPU required.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { features, init, Scene } from '../index.js';
+import { features, init, openLightMix, Scene } from '../index.js';
 
 await init();
 const scene = new Scene();
 if (!features().includes('pathtrace')) {
   assert.throws(() => scene.captureLightMix(), /does not include path tracing/);
+  assert.throws(() => openLightMix(new Uint8Array()), /does not include path tracing/);
   scene.free();
   console.log('LightMix feature gating passed');
   process.exit(0);
@@ -53,6 +54,20 @@ for (const denoise of [false, true]) {
     assert.throws(() => mix.png({ exposure: NaN }));
     assert.throws(() => mix.png({ look: 'invalid' }));
     assert.deepEqual(mix.rgba({ gains }), edit);
+    const saved = mix.exr();
+    assert.equal(new DataView(saved.buffer, saved.byteOffset).getUint32(0, true), 20000630);
+    assert.throws(() => openLightMix(saved.subarray(0, saved.length - 8)), /EXR/);
+    assert.throws(() => openLightMix(saved.buffer), TypeError);
+    const loaded = openLightMix(saved);
+    try {
+      assert.equal(loaded.settings.width, size.width);
+      assert.deepEqual(loaded.settings, mix.settings);
+      assert.deepEqual(loaded.exr(), saved);
+      assert.deepEqual(loaded.groups, mix.groups);
+      assert.deepEqual(loaded.layer('fill'), fill);
+      assert.deepEqual(loaded.png(), all);
+      assert.deepEqual(loaded.rgba({ gains }), edit);
+    } finally { loaded.free(); }
     assert.deepEqual(mix.png(), all);
     assert.deepEqual(mix.png({ look: 'standard', exposure: -1 }),
       scene.renderPathtrace({ ...opts, look: 'standard', exposure: -1 }).png);
