@@ -29,7 +29,13 @@ export interface SceneDiff {
   removed: string[];
   modified: string[];
   unchanged_count: number;
+  /** Timeline, keyframes, rigs or constraints changed. */
   anim_changed: boolean;
+  /** Scene-wide flags are present only for changed categories. */
+  camera_changed?: boolean;
+  lights_changed?: boolean;
+  environment_changed?: boolean;
+  settings_changed?: boolean;
 }
 
 export interface ExpectInfo {
@@ -189,6 +195,8 @@ export class Scene {
   clearImages(): void;
   /** The frame selects bounds and checks. Explicit expect(...,frame=...) takes priority. */
   eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean; frame?: number }): EvalInfo;
+  /** Consume the next edit delta without evaluating DSL or checking expectations. */
+  observe(opts?: { frame?: number }): EvalInfo;
   summary(): SceneSummary;
   summaryText(): string;
   materials(): Record<string, Record<string, unknown>>;

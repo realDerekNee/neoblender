@@ -1,6 +1,6 @@
 //! Undirected edge incidence for seam-welded topology. Keep the same
 //! microunit rounding, triangle order and area thresholds.
-use crate::{TopologyStats, TriMesh, Vec3};
+use crate::{mesh::ContentHash, Aabb, TopologyStats, TriMesh, Vec3};
 use std::collections::HashMap;
 
 // Mix high bits down as scene coordinates often share powers of two.
@@ -19,6 +19,10 @@ struct Vertices {
 
 impl Vertices {
     fn new(mesh: &TriMesh) -> Self {
+        Self::collect(mesh, |_, _| {})
+    }
+
+    fn collect(mesh: &TriMesh, mut point: impl FnMut([f64; 3], [i64; 3])) -> Self {
         let n = mesh.positions.len();
         // Keep only indices in the probe table. Compare the entire key
         // after hashing. Bound probe runs even on deliberately clustered
@@ -30,6 +34,7 @@ impl Vertices {
         let mut keys = Vec::with_capacity(n);
         for p in &mesh.positions {
             let key = p.map(|x| (x * 1e6).round() as i64);
+            point(*p, key);
             let mut index = bucket(key);
             let mut probes = 0;
             let id = loop {
@@ -147,6 +152,22 @@ impl TriMesh {
         !self.indices.is_empty() && self.indices.len() % 2 == 0 && Vertices::new(self).incidence::<false>(self).closed()
     }
 
+    /// Form all three summary fields with one vertex pass. Preserve
+    /// the standalone predicates' early exit on impossible edge counts.
+    pub(crate) fn summary_geometry(&self) -> (Aabb, bool, u64) {
+        if self.indices.is_empty() || self.indices.len() % 2 != 0 {
+            return (self.aabb(), false, self.content_hash());
+        }
+        let mut bounds = Aabb::EMPTY;
+        let mut hash = ContentHash::new(self);
+        let vertices = Vertices::collect(self, |p, key| {
+            bounds.expand_point(Vec3::from_array(p));
+            hash.point(key);
+        });
+        let h = hash.finish(&self.indices);
+        (bounds, vertices.incidence::<false>(self).closed(), h)
+    }
+
     pub fn topology_stats(&self) -> TopologyStats {
         self.topology_with_orientation().0
     }
@@ -220,6 +241,7 @@ mod tests {
         );
         assert_eq!(stats.watertight, closed);
         assert_eq!(mesh.is_watertight(), closed);
+        assert_eq!(mesh.summary_geometry(), (mesh.aabb(), closed, mesh.content_hash()));
     }
 
     #[test]

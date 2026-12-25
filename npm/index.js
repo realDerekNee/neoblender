@@ -296,6 +296,12 @@ export class Scene {
       ? this._s.evalGuarded(String(src), reset) : this._s.eval(String(src), reset)));
   }
 
+  /** Consume the edit delta since the last successful eval or observe without running DSL. */
+  observe({ frame } = {}) {
+    frameNumber(frame);
+    return JSON.parse(call(() => this._s.observe(frame)));
+  }
+
   /** Scene summary (objects with material, triangle count, watertightness, bounds). */
   summary() {
     return JSON.parse(this._s.summaryJson());

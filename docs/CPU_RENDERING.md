@@ -50,6 +50,32 @@ one image. Use matching dimensions, samplers and UVs for exact packing.
 Different dimensions need resampling. Incompatible samplers or UVs cannot
 share one glTF texture, so check the export's read-back findings.
 
+## Observing scene edits
+
+The last successful evaluation or delta observation is the baseline.
+`nb_observe(mode="delta")` reports pending changes after a snapshot restore.
+`mode="full"`, invalid requests and rejected edits leave the baseline intact.
+Moving the playhead selects the bounds in the response without changing
+edit identity. In the npm session use `scene.observe({ frame })` to read
+the next delta without running the script or checking expectations.
+
+The object list tracks visible mesh instances. A change to a parent
+transform, material, bound in-memory pixels, mesh attributes, visibility,
+tags or rig binding can change multiple objects. The animation flag covers
+timing, keys, rigs and constraints. Camera, lights, environment and render
+settings have their own flags. The native API does not watch external
+files for changes at an unchanged path.
+
+Use `SceneObservation` to compare live scenes in Rust. A serialized
+`SceneSummary` keeps its existing format and rounded geometry hash.
+`SceneDiff::compute` on summaries compares the fields present in that
+format. Session observations also use local 64-bit fingerprints of mesh
+data and in-memory images. These are change indicators, with a small
+chance of collision. They never authorize geometry reuse. After the
+first observation, up to 16 MiB of vertex and triangle bytes can be
+retained for the next one. Reusing bounds, topology and the public hash
+requires an exact byte comparison. Named snapshots omit this cache.
+
 ## Rendering a still
 
 ```sh

@@ -19,6 +19,7 @@ neoblender-kernel = { path = "../neoblender-kernel" }
 neoblender-render = { path = "../neoblender-render" }
 neoblender-export = { path = "../neoblender-export" }
 neoblender-dsl = { path = "../neoblender-dsl" }
+serde.workspace = true
 serde_json.workspace = true
 # Reuse the exact wasm-bindgen allocation when grouping an HDR upload into RGB triples.
 bytemuck = { version = "1", features = ["extern_crate_alloc"] }

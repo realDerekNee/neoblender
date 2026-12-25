@@ -5,3 +5,5 @@ edition.workspace = true
 
 [dependencies]
 serde.workspace = true
+bytemuck = "1"
+foldhash = "0.2"
