@@ -220,7 +220,20 @@ struct ObjParse {
     objects: Vec<String>,
 }
 
+fn intern_name(names: &mut Vec<String>, ids: &mut HashMap<String, u32>, value: &str) -> u32 {
+    if let Some(&id) = ids.get(value) {
+        return id;
+    }
+    let id = names.len() as u32;
+    names.push(value.to_string());
+    ids.insert(value.to_string(), id);
+    id
+}
+
 fn parse_obj(text: &str) -> Result<ObjParse, String> {
+    let mut material_ids = HashMap::new();
+    let mut object_ids = HashMap::new();
+    let mut face_verts: Vec<u32> = Vec::new();
     let mut current_mat = u32::MAX;
     let mut materials: Vec<String> = Vec::new();
     let mut mtllibs: Vec<String> = Vec::new();
@@ -236,30 +249,29 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
     let mut out_norm: Vec<[f64; 3]> = Vec::new();
     let mut out_indices: Vec<[u32; 3]> = Vec::new();
 
-    let mut vert_map: HashMap<(usize, Option<usize>, Option<usize>), u32> = HashMap::new();
+    // Most positions use a single (texture coordinate, normal) pair.
+    // Index that pair directly and hash only additional corners at seams.
+    let mut first_corner: Vec<(usize, usize, u32)> = Vec::new();
+    let mut seams: HashMap<(usize, usize, usize), u32> = HashMap::new();
     let mut any_missing_uv = false;
     let mut any_missing_norm = false;
 
-    // Join backslash line continuations
-    let mut logical_lines: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for raw_line in text.lines() {
-        let trimmed = raw_line.trim_end_matches('\r');
-        if let Some(prefix) = trimmed.strip_suffix('\\') {
-            current.push_str(prefix);
-            current.push(' ');
-        } else if !current.is_empty() {
-            current.push_str(trimmed);
-            logical_lines.push(std::mem::take(&mut current));
-        } else {
-            logical_lines.push(trimmed.to_string());
+    // Borrow ordinary lines. Only OBJ backslash continuations need to
+    // be joined, and a face's temporary index buffer can be reused.
+    let mut lines = text.lines();
+    let mut continued = String::new();
+    while let Some(raw) = lines.next() {
+        let mut line = raw.trim_end_matches('\r');
+        if line.ends_with('\\') {
+            continued.clear();
+            while let Some(prefix) = line.strip_suffix('\\') {
+                continued.push_str(prefix);
+                continued.push(' ');
+                line = lines.next().unwrap_or_default().trim_end_matches('\r');
+            }
+            continued.push_str(line);
+            line = &continued;
         }
-    }
-    if !current.is_empty() {
-        logical_lines.push(current);
-    }
-
-    for line in &logical_lines {
         let line = match line.split('#').next() {
             Some(s) => s.trim(),
             None => continue,
@@ -275,26 +287,12 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
 
         match cmd {
             "usemtl" => {
-                let name = line[cmd.len()..].trim().to_string();
-                current_mat = match materials.iter().position(|m| *m == name) {
-                    Some(i) => i as u32,
-                    None => {
-                        materials.push(name);
-                        (materials.len() - 1) as u32
-                    }
-                };
+                current_mat = intern_name(&mut materials, &mut material_ids, line[cmd.len()..].trim());
             }
             "mtllib" => mtllibs.push(line[cmd.len()..].trim().to_string()),
             "o" | "g" if cmd == "o" || !seen_o => {
                 seen_o |= cmd == "o";
-                let name = line[cmd.len()..].trim().to_string();
-                current_obj = match objects.iter().position(|o| *o == name) {
-                    Some(i) => i as u32,
-                    None => {
-                        objects.push(name);
-                        (objects.len() - 1) as u32
-                    }
-                };
+                current_obj = intern_name(&mut objects, &mut object_ids, line[cmd.len()..].trim());
             }
             "v" => {
                 let x: f64 = parts
@@ -339,10 +337,16 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
                     .ok_or_else(|| "OBJ 'vn' missing z".to_string())?
                     .parse()
                     .map_err(|e| format!("Invalid OBJ 'vn' z: {}", e))?;
-                raw_norm.push([nx, ny, nz]);
+                let n = Vec3::new(nx, ny, nz).normalized();
+                raw_norm.push(if n.length_sq() > 1e-12 {
+                    n.to_array()
+                } else {
+                    [0., 0., 1.]
+                });
             }
             "f" => {
-                let mut face_verts: Vec<u32> = Vec::new();
+                face_verts.clear();
+                first_corner.resize(raw_pos.len(), (usize::MAX, usize::MAX, u32::MAX));
                 for tok in parts {
                     let mut segs = tok.split('/');
                     let v_str = segs.next().ok_or_else(|| format!("Empty OBJ face token: {}", tok))?;
@@ -378,26 +382,25 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
                         any_missing_norm = true;
                     }
 
-                    let key = (v_idx, vt_idx, vn_idx);
-                    let mapped = *vert_map.entry(key).or_insert_with(|| {
-                        let id = out_pos.len() as u32;
+                    let uv = vt_idx.unwrap_or(usize::MAX);
+                    let normal = vn_idx.unwrap_or(usize::MAX);
+                    let first = &mut first_corner[v_idx];
+                    let vertex = if first.2 == u32::MAX {
+                        first.0 = uv;
+                        first.1 = normal;
+                        &mut first.2
+                    } else if (first.0, first.1) == (uv, normal) {
+                        &mut first.2
+                    } else {
+                        seams.entry((v_idx, uv, normal)).or_insert(u32::MAX)
+                    };
+                    if *vertex == u32::MAX {
+                        *vertex = out_pos.len() as u32;
                         out_pos.push(raw_pos[v_idx]);
-                        out_uv.push(vt_idx.map(|i| raw_uv[i]).unwrap_or([0.0, 0.0]));
-                        out_norm.push(
-                            vn_idx
-                                .map(|i| {
-                                    let n = Vec3::from_array(raw_norm[i]).normalized();
-                                    if n.length_sq() > 1e-12 {
-                                        n.to_array()
-                                    } else {
-                                        [0.0, 0.0, 1.0]
-                                    }
-                                })
-                                .unwrap_or([0.0, 0.0, 1.0]),
-                        );
-                        id
-                    });
-                    face_verts.push(mapped);
+                        out_uv.push(vt_idx.map(|i| raw_uv[i]).unwrap_or([0., 0.]));
+                        out_norm.push(vn_idx.map(|i| raw_norm[i]).unwrap_or([0., 0., 1.]));
+                    }
+                    face_verts.push(*vertex);
                 }
 
                 // Fan triangulation for triangles, quads, and arbitrary n-gons
@@ -447,6 +450,21 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
         tri_object,
         objects,
     })
+}
+
+// With no dropped or degenerate faces the parser already emits vertices
+// in first-use order, so a single material needs no second mesh.
+fn compact_in_face_order(mesh: &TriMesh) -> bool {
+    let mut next = 0;
+    for &v in mesh.indices.iter().flatten() {
+        if v > next {
+            return false;
+        }
+        if v == next {
+            next += 1;
+        }
+    }
+    next as usize == mesh.positions.len()
 }
 
 /// Wavefront `.obj` with its `.mtl` materials: one part per `usemtl` material. MTL `Kd`, `Ns` (roughness
@@ -499,59 +517,24 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
             }
         });
     }
-    // One part per material slot (first use order), plus faces without usemtl.
-    let mut order: Vec<u32> = Vec::new();
-    for &m in &obj.tri_material {
-        if !order.contains(&m) {
-            order.push(m);
-        }
-    }
-    let nv = mesh.positions.len();
-    for &slot in &order {
-        let mut remap: HashMap<u32, u32> = HashMap::new();
-        let mut part = TriMesh {
-            smooth_angle_deg: mesh.smooth_angle_deg,
-            source_normals: mesh.source_normals,
-            ..TriMesh::default()
-        };
-        for (t, tri) in mesh.indices.iter().enumerate() {
-            if obj.tri_material[t] != slot {
-                continue;
-            }
-            let mut nt = [0u32; 3];
-            for (k, &v) in tri.iter().enumerate() {
-                nt[k] = *remap.entry(v).or_insert_with(|| {
-                    let vi = v as usize;
-                    part.positions.push(mesh.positions[vi]);
-                    if mesh.normals.len() == nv {
-                        part.normals.push(mesh.normals[vi]);
-                    }
-                    if mesh.uvs.len() == nv {
-                        part.uvs.push(mesh.uvs[vi]);
-                    }
-                    (part.positions.len() - 1) as u32
-                });
-            }
-            part.indices.push(nt);
-        }
-        let (name, material) = match obj.materials.get(slot as usize) {
-            Some(n) => (n.clone(), slot_material[slot as usize]),
-            None => (stem.clone(), None),
-        };
-        asset.parts.push(crate::ImportedPart {
-            name,
-            mesh: part,
-            material,
-        });
-    }
-    // Objects: each triangle's part is its material slot's (parts follow `order`), in file order within it.
-    let part_of_slot: HashMap<u32, usize> = order.iter().enumerate().map(|(i, &s)| (s, i)).collect();
-    let mut filled = vec![0usize; asset.parts.len()];
+    // Assign compact part IDs on first use. The final slot is for
+    // triangles before any usemtl statement. Reuse the ID buffer to
+    // preserve both material order and the per-object triangle ranges.
+    let mut by_slot = vec![None; obj.materials.len() + 1];
+    let mut order = Vec::new();
+    let mut sizes: Vec<usize> = Vec::new();
+    let mut tri_part = obj.tri_material;
     let mut node_tris: Vec<Vec<(usize, std::ops::Range<usize>)>> = vec![Vec::new(); obj.objects.len()];
-    for (t, &slot) in obj.tri_material.iter().enumerate() {
-        let part = part_of_slot[&slot];
-        let local = filled[part];
-        filled[part] += 1;
+    for (t, slot) in tri_part.iter_mut().enumerate() {
+        let key = (*slot as usize).min(obj.materials.len());
+        let part = *by_slot[key].get_or_insert_with(|| {
+            order.push(*slot);
+            sizes.push(0);
+            order.len() - 1
+        });
+        *slot = part as u32;
+        let local = sizes[part];
+        sizes[part] += 1;
         let Some(segs) = node_tris.get_mut(obj.tri_object[t] as usize) else {
             continue;
         };
@@ -560,14 +543,25 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
             _ => segs.push((part, local..local + 1)),
         }
     }
+    if !order.is_empty() {
+        let parts = if order.len() == 1 && compact_in_face_order(&mesh) {
+            vec![std::mem::take(&mut mesh)]
+        } else {
+            mesh.split_by_part(&tri_part, order.len())
+        };
+        for (slot, mesh) in order.into_iter().zip(parts) {
+            let (name, material) = match obj.materials.get(slot as usize) {
+                Some(n) => (n.clone(), slot_material[slot as usize]),
+                None => (stem.clone(), None),
+            };
+            asset.parts.push(crate::ImportedPart { name, mesh, material });
+        }
+    }
     asset.nodes = obj
         .objects
-        .iter()
+        .into_iter()
         .zip(node_tris)
-        .map(|(name, tris)| crate::ImportedNode {
-            name: name.clone(),
-            tris,
-        })
+        .map(|(name, tris)| crate::ImportedNode { name, tris })
         .collect();
     if asset.parts.is_empty() {
         mesh.source_normals = false;

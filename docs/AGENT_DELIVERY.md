@@ -55,6 +55,19 @@ Checks run at the timeline start or at their declared frame. The guard covers on
 expectations. Lint, later I/O errors and post-export read-back are separate. Check the exit
 status, artifact list and `artifacts[].readback.clean` in native CLI JSON.
 
+### Load large assets
+
+Use `part = load("model.glb")` in a native scene. OBJ, glTF and GLB assets with up to 64
+parts retain part order. Larger assets group parts by material, including a group for
+parts without a material if needed. Materials follow their first occurrence, and
+triangles keep their original order within a group. Inspect the warnings for the part
+and group counts. A group can contain several disconnected pieces.
+
+Repeated glTF instances reuse decoded coordinates, UVs and indices within one load.
+Each of the three caches holds at most 8 MiB of element data and tracks up to 4096
+accessors. Node transforms, morph weights and skinning apply to separate instances.
+The caches expire at the end of the import, so reloading an edited file reads new data.
+
 ### Check packed textures
 
 A GLB shares one image between base color and opacity, and another between roughness
