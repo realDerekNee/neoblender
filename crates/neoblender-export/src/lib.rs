@@ -392,6 +392,7 @@ mod tests {
         let byte_size = export_glb(&scene, &glb_path).expect("export_glb");
         let raw = std::fs::read(&glb_path).unwrap();
         assert_eq!(byte_size, raw.len());
+        assert_eq!(raw, export_glb_bytes(&scene).unwrap());
 
         let (gltf, _bin) = parse_glb_json_and_bin(&raw);
         // Verify O(V) instancing: 5 nodes share 1 glTF mesh!

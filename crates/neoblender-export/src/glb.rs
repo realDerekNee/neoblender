@@ -6,6 +6,8 @@ use std::path::Path;
 use crate::object_world_matrix;
 
 pub(crate) mod animation;
+mod binary;
+use binary::{BinBuilder, FileParts};
 mod textures;
 pub use textures::packed_texture_issues;
 use textures::Packing;
@@ -232,213 +234,6 @@ fn write_trs_to_node(node: &mut Map<String, Value>, t: [f64; 3], r: [f64; 4], s:
             "scale".to_string(),
             json!([sanitize_f64(s[0]), sanitize_f64(s[1]), sanitize_f64(s[2])]),
         );
-    }
-}
-
-struct BinBuilder {
-    data: Vec<u8>,
-    buffer_views: Vec<Value>,
-    accessors: Vec<Value>,
-}
-
-impl BinBuilder {
-    fn new() -> Self {
-        Self {
-            data: Vec::new(),
-            buffer_views: Vec::new(),
-            accessors: Vec::new(),
-        }
-    }
-
-    fn align4(&mut self) {
-        while self.data.len() % 4 != 0 {
-            self.data.push(0);
-        }
-    }
-
-    fn push_view(&mut self, bytes: &[u8], target: Option<u32>) -> usize {
-        self.align4();
-        let offset = self.data.len();
-        self.data.extend_from_slice(bytes);
-        let bv_idx = self.buffer_views.len();
-        let mut bv = Map::new();
-        bv.insert("buffer".to_string(), json!(0));
-        bv.insert("byteOffset".to_string(), json!(offset));
-        bv.insert("byteLength".to_string(), json!(bytes.len()));
-        if let Some(t) = target {
-            bv.insert("target".to_string(), json!(t));
-        }
-        self.buffer_views.push(Value::Object(bv));
-        bv_idx
-    }
-
-    fn push_f32_vec3(&mut self, vals: &[[f32; 3]], target: Option<u32>, with_minmax: bool) -> usize {
-        let mut bytes = Vec::with_capacity(vals.len() * 12);
-        let mut min_v = [f32::INFINITY; 3];
-        let mut max_v = [f32::NEG_INFINITY; 3];
-        for v in vals {
-            let x = sanitize_f32(v[0]);
-            let y = sanitize_f32(v[1]);
-            let z = sanitize_f32(v[2]);
-            min_v[0] = min_v[0].min(x);
-            min_v[1] = min_v[1].min(y);
-            min_v[2] = min_v[2].min(z);
-            max_v[0] = max_v[0].max(x);
-            max_v[1] = max_v[1].max(y);
-            max_v[2] = max_v[2].max(z);
-            bytes.extend_from_slice(&x.to_le_bytes());
-            bytes.extend_from_slice(&y.to_le_bytes());
-            bytes.extend_from_slice(&z.to_le_bytes());
-        }
-        let bv = self.push_view(&bytes, target);
-        let acc_idx = self.accessors.len();
-        let mut acc = Map::new();
-        acc.insert("bufferView".to_string(), json!(bv));
-        acc.insert("componentType".to_string(), json!(COMP_F32));
-        acc.insert("count".to_string(), json!(vals.len()));
-        acc.insert("type".to_string(), json!("VEC3"));
-        if with_minmax && !vals.is_empty() {
-            acc.insert("min".to_string(), json!([min_v[0], min_v[1], min_v[2]]));
-            acc.insert("max".to_string(), json!([max_v[0], max_v[1], max_v[2]]));
-        }
-        self.accessors.push(Value::Object(acc));
-        acc_idx
-    }
-
-    fn push_f32_vec2(&mut self, vals: &[[f32; 2]], target: Option<u32>) -> usize {
-        let mut bytes = Vec::with_capacity(vals.len() * 8);
-        for v in vals {
-            bytes.extend_from_slice(&sanitize_f32(v[0]).to_le_bytes());
-            bytes.extend_from_slice(&sanitize_f32(v[1]).to_le_bytes());
-        }
-        let bv = self.push_view(&bytes, target);
-        let acc_idx = self.accessors.len();
-        self.accessors.push(json!({
-            "bufferView": bv,
-            "componentType": COMP_F32,
-            "count": vals.len(),
-            "type": "VEC2"
-        }));
-        acc_idx
-    }
-
-    fn push_f32_vec4(&mut self, vals: &[[f32; 4]], target: Option<u32>) -> usize {
-        let mut bytes = Vec::with_capacity(vals.len() * 16);
-        for v in vals {
-            for &c in v {
-                bytes.extend_from_slice(&sanitize_f32(c).to_le_bytes());
-            }
-        }
-        let bv = self.push_view(&bytes, target);
-        let acc_idx = self.accessors.len();
-        self.accessors.push(json!({
-            "bufferView": bv,
-            "componentType": COMP_F32,
-            "count": vals.len(),
-            "type": "VEC4"
-        }));
-        acc_idx
-    }
-
-    fn push_u16_vec4(&mut self, vals: &[[u16; 4]], target: Option<u32>) -> usize {
-        let mut bytes = Vec::with_capacity(vals.len() * 8);
-        for v in vals {
-            for &c in v {
-                bytes.extend_from_slice(&c.to_le_bytes());
-            }
-        }
-        let bv = self.push_view(&bytes, target);
-        let acc_idx = self.accessors.len();
-        self.accessors.push(json!({
-            "bufferView": bv,
-            "componentType": COMP_U16,
-            "count": vals.len(),
-            "type": "VEC4"
-        }));
-        acc_idx
-    }
-
-    fn push_f32_scalar(&mut self, vals: &[f32], with_minmax: bool) -> usize {
-        let mut bytes = Vec::with_capacity(vals.len() * 4);
-        let mut min_v = f32::INFINITY;
-        let mut max_v = f32::NEG_INFINITY;
-        for &v in vals {
-            let s = sanitize_f32(v);
-            min_v = min_v.min(s);
-            max_v = max_v.max(s);
-            bytes.extend_from_slice(&s.to_le_bytes());
-        }
-        let bv = self.push_view(&bytes, None);
-        let acc_idx = self.accessors.len();
-        let mut acc = Map::new();
-        acc.insert("bufferView".to_string(), json!(bv));
-        acc.insert("componentType".to_string(), json!(COMP_F32));
-        acc.insert("count".to_string(), json!(vals.len()));
-        acc.insert("type".to_string(), json!("SCALAR"));
-        if with_minmax && !vals.is_empty() {
-            acc.insert("min".to_string(), json!([min_v]));
-            acc.insert("max".to_string(), json!([max_v]));
-        }
-        self.accessors.push(Value::Object(acc));
-        acc_idx
-    }
-
-    fn push_f32_mat4(&mut self, mats: &[Mat4]) -> usize {
-        let mut bytes = Vec::with_capacity(mats.len() * 64);
-        for m in mats {
-            for c in 0..4 {
-                for r in 0..4 {
-                    bytes.extend_from_slice(&sanitize_f32(m.cols[c][r] as f32).to_le_bytes());
-                }
-            }
-        }
-        let bv = self.push_view(&bytes, None);
-        let acc_idx = self.accessors.len();
-        self.accessors.push(json!({
-            "bufferView": bv,
-            "componentType": COMP_F32,
-            "count": mats.len(),
-            "type": "MAT4"
-        }));
-        acc_idx
-    }
-
-    fn push_indices(&mut self, indices: &[[u32; 3]], vert_count: usize) -> usize {
-        let count = indices.len() * 3;
-        // glTF 2.0 reserves 0xFFFF for primitive restart, so use u16 only when max index < 65535.
-        if vert_count < 65535 {
-            let mut bytes = Vec::with_capacity(count * 2);
-            for tri in indices {
-                for &idx in tri {
-                    bytes.extend_from_slice(&(idx as u16).to_le_bytes());
-                }
-            }
-            let bv = self.push_view(&bytes, Some(TARGET_ELEMENT_ARRAY_BUFFER));
-            let acc_idx = self.accessors.len();
-            self.accessors.push(json!({
-                "bufferView": bv,
-                "componentType": COMP_U16,
-                "count": count,
-                "type": "SCALAR"
-            }));
-            acc_idx
-        } else {
-            let mut bytes = Vec::with_capacity(count * 4);
-            for tri in indices {
-                for &idx in tri {
-                    bytes.extend_from_slice(&idx.to_le_bytes());
-                }
-            }
-            let bv = self.push_view(&bytes, Some(TARGET_ELEMENT_ARRAY_BUFFER));
-            let acc_idx = self.accessors.len();
-            self.accessors.push(json!({
-                "bufferView": bv,
-                "componentType": COMP_U32,
-                "count": count,
-                "type": "SCALAR"
-            }));
-            acc_idx
-        }
     }
 }
 
@@ -926,15 +721,12 @@ struct RigExportInfo {
 
 /// Export a NeoBlender `Scene` into a valid glTF 2.0 binary (`.glb`) byte buffer.
 pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
-    export_glb_bytes_with_camera_specs(scene, &BTreeMap::new())
+    Ok(build_glb(scene, &BTreeMap::new())?.into_bytes())
 }
 
 // Optional source-specific camera projection metadata: [aspect, znear, zfar].
 // Keep the public default camera export behavior unchanged.
-fn export_glb_bytes_with_camera_specs(
-    scene: &Scene,
-    camera_specs: &BTreeMap<String, [f64; 3]>,
-) -> Result<Vec<u8>, String> {
+fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result<FileParts, String> {
     let clip = animation::Plan::new(scene)?;
     // glTF stores one normal per vertex. Only visible geometry without
     // authored normals needs split corners. Share the exact same split
@@ -951,7 +743,7 @@ fn export_glb_bytes_with_camera_specs(
     }
     let mesh_for = |id: &str| split.get(id).or_else(|| scene.meshes.get(id));
     let unit_scale = scene.units.to_meters_scale();
-    let mut bin = BinBuilder::new();
+    let mut bin = BinBuilder::default();
     let mut extensions_used = BTreeSet::<String>::new();
     let mut textures = TextureWriter {
         sources: scene.images.clone(),
@@ -1144,46 +936,27 @@ fn export_glb_bytes_with_camera_specs(
             &temp_mesh_normals
         };
 
-        let positions_gltf: Vec<[f32; 3]> = mesh
+        let positions = mesh
             .positions
             .iter()
-            .map(|&p| {
-                let g = z_to_y(p);
-                [
-                    (g[0] * unit_scale) as f32,
-                    (g[1] * unit_scale) as f32,
-                    (g[2] * unit_scale) as f32,
-                ]
-            })
-            .collect();
-
-        let normals_gltf: Vec<[f32; 3]> = normals_slice
-            .iter()
-            .map(|&n| {
-                let g = z_to_y(n);
-                let v = Vec3::from_array(g).normalized();
-                if v.length_sq() > 1e-12 {
-                    [v.x as f32, v.y as f32, v.z as f32]
-                } else {
-                    [0.0, 1.0, 0.0]
-                }
-            })
-            .collect();
-
-        let pos_acc = bin.push_f32_vec3(&positions_gltf, Some(TARGET_ARRAY_BUFFER), true);
-        let norm_acc = bin.push_f32_vec3(&normals_gltf, Some(TARGET_ARRAY_BUFFER), false);
-        let uv_acc = if mesh.uvs.len() == mesh.positions.len() {
-            let uvs_f32: Vec<[f32; 2]> = mesh.uvs.iter().map(|&uv| [uv[0] as f32, uv[1] as f32]).collect();
-            Some(bin.push_f32_vec2(&uvs_f32, Some(TARGET_ARRAY_BUFFER)))
-        } else {
-            None
+            .map(|&p| z_to_y(p).map(|x| (x * unit_scale) as f32));
+        let normals = normals_slice.iter().map(|&n| {
+            let v = Vec3::from_array(z_to_y(n)).normalized();
+            if v.length_sq() > 1e-12 {
+                [v.x as f32, v.y as f32, v.z as f32]
+            } else {
+                [0.0, 1.0, 0.0]
+            }
+        });
+        let target = Some(TARGET_ARRAY_BUFFER);
+        let pos_acc = bin.floats(positions, target, true);
+        let norm_acc = bin.floats(normals, target, false);
+        let mut upload_uv = |uvs: &[[f64; 2]]| {
+            (uvs.len() == mesh.positions.len())
+                .then(|| bin.floats(uvs.iter().map(|&uv| uv.map(|x| x as f32)), target, false))
         };
-        let uv1_acc = if mesh.extra_uvs.len() == mesh.positions.len() && !mesh.positions.is_empty() {
-            let uvs_f32: Vec<[f32; 2]> = mesh.extra_uvs.iter().map(|&uv| [uv[0] as f32, uv[1] as f32]).collect();
-            Some(bin.push_f32_vec2(&uvs_f32, Some(TARGET_ARRAY_BUFFER)))
-        } else {
-            None
-        };
+        let uv_acc = upload_uv(&mesh.uvs);
+        let uv1_acc = upload_uv(&mesh.extra_uvs);
         let idx_acc = bin.push_indices(&mesh.indices, mesh.positions.len());
 
         let accs = BaseGeomAccessors {
@@ -1364,7 +1137,7 @@ fn export_glb_bytes_with_camera_specs(
                             let accs = *skin_attr_cache.entry(attr_key).or_insert_with(|| {
                                 let (j, w) = compute_smooth_skin_weights(mesh, &obj_world_hb, rig);
                                 let j_acc = bin.push_u16_vec4(&j, Some(TARGET_ARRAY_BUFFER));
-                                let w_acc = bin.push_f32_vec4(&w, Some(TARGET_ARRAY_BUFFER));
+                                let w_acc = bin.floats(w.into_iter(), Some(TARGET_ARRAY_BUFFER), false);
                                 (j_acc, w_acc)
                             });
                             skin_attr_accs = Some(accs);
@@ -1427,6 +1200,8 @@ fn export_glb_bytes_with_camera_specs(
         }
     }
 
+    drop(split);
+
     // 6. Export Animations
     let mut anim_samplers: Vec<Value> = Vec::new();
     let mut anim_channels: Vec<Value> = Vec::new();
@@ -1456,48 +1231,26 @@ fn export_glb_bytes_with_camera_specs(
             interpolation: interp_str,
             points: dedup_samples,
         } = clip.samples(track, is_rot)?;
-        let times: Vec<f32> = dedup_samples.iter().map(|(t, _)| *t).collect();
-        let input_acc = bin.push_f32_scalar(&times, true);
-
+        let input_acc = bin.floats(dedup_samples.iter().map(|s| [s.0]), None, true);
+        let values = dedup_samples.into_iter().map(|s| s.1);
         let output_acc = if is_trans {
-            let vals: Vec<[f32; 3]> = dedup_samples
-                .iter()
-                .map(|(_, v)| {
-                    let g = z_to_y(*v);
-                    [
-                        (g[0] * unit_scale) as f32,
-                        (g[1] * unit_scale) as f32,
-                        (g[2] * unit_scale) as f32,
-                    ]
-                })
-                .collect();
-            bin.push_f32_vec3(&vals, None, false)
+            bin.floats(values.map(|v| z_to_y(v).map(|x| (x * unit_scale) as f32)), None, false)
         } else if is_scale {
-            let vals: Vec<[f32; 3]> = dedup_samples
-                .iter()
-                .map(|(_, v)| {
-                    let g = scale_z_to_y(*v);
-                    [g[0] as f32, g[1] as f32, g[2] as f32]
-                })
-                .collect();
-            bin.push_f32_vec3(&vals, None, false)
-        } else if is_rot {
-            let mut vals: Vec<[f32; 4]> = Vec::with_capacity(dedup_samples.len());
+            bin.floats(values.map(|v| scale_z_to_y(v).map(|x| x as f32)), None, false)
+        } else {
             let mut prev_q: Option<[f64; 4]> = None;
-            for (_, v) in &dedup_samples {
-                let mut q = quat_z_to_y(Quat::from_euler_xyz_deg(*v));
+            let rotations = values.map(|v| {
+                let mut q = quat_z_to_y(Quat::from_euler_xyz_deg(v));
                 if let Some(pq) = prev_q {
                     let dot = pq[0] * q[0] + pq[1] * q[1] + pq[2] * q[2] + pq[3] * q[3];
                     if dot < 0.0 {
-                        q = [-q[0], -q[1], -q[2], -q[3]];
+                        q = q.map(|x| -x);
                     }
                 }
                 prev_q = Some(q);
-                vals.push([q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32]);
-            }
-            bin.push_f32_vec4(&vals, None)
-        } else {
-            continue;
+                q.map(|x| x as f32)
+            });
+            bin.floats(rotations, None, false)
         };
 
         let sampler_idx = anim_samplers.len();
@@ -1565,9 +1318,9 @@ fn export_glb_bytes_with_camera_specs(
                 translations.push(p.map(|v| v as f32));
                 rotations.push(q.map(|v| v as f32));
             }
-            let time = bin.push_f32_scalar(&times, true);
-            let pos = bin.push_f32_vec3(&translations, None, false);
-            let rot = bin.push_f32_vec4(&rotations, None);
+            let time = bin.floats(times.into_iter().map(|t| [t]), None, true);
+            let pos = bin.floats(translations.into_iter(), None, false);
+            let rot = bin.floats(rotations.into_iter(), None, false);
             for (path, output) in [("translation", pos), ("rotation", rot)] {
                 let sampler = anim_samplers.len();
                 anim_samplers.push(json!({"input":time,"output":output,"interpolation":"LINEAR"}));
@@ -1700,32 +1453,7 @@ fn export_glb_bytes_with_camera_specs(
         gltf.insert("buffers".to_string(), json!([{ "byteLength": bin.data.len() }]));
     }
 
-    let mut json_bytes =
-        serde_json::to_vec(&Value::Object(gltf)).map_err(|e| format!("Failed to serialize glTF JSON: {}", e))?;
-    while json_bytes.len() % 4 != 0 {
-        json_bytes.push(0x20); // JSON chunk padded with ASCII spaces
-    }
-
-    let has_bin = !bin.data.is_empty();
-    let total_len = 12 + 8 + json_bytes.len() + if has_bin { 8 + bin.data.len() } else { 0 };
-
-    let mut out = Vec::with_capacity(total_len);
-    // GLB Header
-    out.extend_from_slice(&GLB_MAGIC.to_le_bytes());
-    out.extend_from_slice(&GLB_VERSION.to_le_bytes());
-    out.extend_from_slice(&(total_len as u32).to_le_bytes());
-    // JSON Chunk
-    out.extend_from_slice(&(json_bytes.len() as u32).to_le_bytes());
-    out.extend_from_slice(&CHUNK_JSON.to_le_bytes());
-    out.extend_from_slice(&json_bytes);
-    // BIN Chunk
-    if has_bin {
-        out.extend_from_slice(&(bin.data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
-        out.extend_from_slice(&bin.data);
-    }
-
-    Ok(out)
+    FileParts::new(gltf, bin.data)
 }
 
 /// Export a NeoBlender `Scene` to a `.glb` file on disk, returning its byte size.
@@ -1739,15 +1467,16 @@ pub fn export_glb_with_camera_specs(
     out_path: &Path,
     camera_specs: &BTreeMap<String, [f64; 3]>,
 ) -> Result<usize, String> {
-    let bytes = export_glb_bytes_with_camera_specs(scene, camera_specs)?;
+    let parts = build_glb(scene, camera_specs)?;
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)
                 .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;
         }
     }
-    std::fs::write(out_path, &bytes).map_err(|e| format!("Failed to write GLB {}: {}", out_path.display(), e))?;
-    Ok(bytes.len())
+    std::fs::File::create(out_path)
+        .and_then(|out| parts.write_to(out))
+        .map_err(|e| format!("Failed to write GLB {}: {}", out_path.display(), e))
 }
 
 // ============================================================================
