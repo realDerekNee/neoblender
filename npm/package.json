@@ -26,6 +26,9 @@
     "pkg/neoblender_wasm.d.ts",
     "pkg/neoblender_wasm_bg.wasm",
     "pkg/neoblender_wasm_bg.wasm.d.ts",
+    "pkg/THIRD_PARTY_NOTICES.md",
+    "pkg/docs/licenses/rattle/LICENSE",
+    "pkg/docs/licenses/rattle/NOTICE",
     "SKILL.md",
     "README.md"
   ],

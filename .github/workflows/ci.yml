@@ -32,6 +32,35 @@ jobs:
       - name: NVIDIA backend compiles without a GPU (stub build of --features cuda)
         run: cargo clippy -p neoblender-render -p neoblender-cli --features neoblender-render/cuda --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious -D warnings
 
+  test-web:
+    name: WebAssembly package and progressive previews
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: Install the glue generator pinned by the Rust bindings
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/neoblender-wasm/Cargo.toml", "rb"))["dependencies"]["wasm-bindgen"].removeprefix("="))')
+          cargo install --locked --debug --version "=$version" wasm-bindgen-cli --bin wasm-bindgen
+      - name: Check feature gating and build both WebAssembly packages
+        env:
+          NO_WASM_OPT: "1"
+        run: |
+          FEATURES=--no-default-features npm/scripts/build-wasm.sh
+          node npm/test/progressive.mjs
+          node npm/test/preview.mjs
+          npm/scripts/build-wasm.sh
+      - name: Exercise the JS API and install the local tarball offline
+        run: |
+          node npm/test/delivery.mjs
+          node npm/test/progressive.mjs
+          node npm/test/preview.mjs
+          npm/test/pack_smoke.sh
+
   test-macos:
     name: Metal renderer tests (macOS Apple Silicon)
     runs-on: macos-15
@@ -68,8 +97,8 @@ jobs:
         env:
           NB_PHYSICS_REFERENCE: "1"
         run: |
-          cargo test --release --workspace --exclude neoblender-bridge pathtracer::physics_reference_tests -- --ignored --test-threads=1
-          NB_CYCLES_BSDF=1 cargo test --release --workspace --exclude neoblender-bridge pathtracer::cycles_directional_bsdf -- --ignored --test-threads=1
+          cargo test --release --workspace --exclude neoblender-bridge -- --ignored --test-threads=1 pathtracer::physics_reference_tests
+          NB_CYCLES_BSDF=1 cargo test --release --workspace --exclude neoblender-bridge -- --ignored --test-threads=1 pathtracer::cycles_directional_bsdf
       - name: Build release CLI binary
         run: cargo build --release -p neoblender-cli --bin neoblender
       - name: Verify incremental placement, protected outputs and GLB animation

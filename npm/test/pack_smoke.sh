@@ -14,6 +14,10 @@ trap 'rm -rf "$tmp"' EXIT
 tgz="$(ls "$tmp"/neoblender-*.tgz)"
 echo "packed $(basename "$tgz"): $(wc -c < "$tgz" | tr -d ' ') bytes, $(tar -tzf "$tgz" | wc -l | tr -d ' ') files"
 
+tar -tzf "$tgz" > "$tmp/files"
+for name in THIRD_PARTY_NOTICES.md docs/licenses/rattle/LICENSE docs/licenses/rattle/NOTICE; do
+  grep -Fx "package/pkg/$name" "$tmp/files" >/dev/null
+done
 mkdir "$tmp/app" && cd "$tmp/app"
 npm init -y >/dev/null
 npm install --offline --no-audit --no-fund "$tgz" >/dev/null
@@ -29,13 +33,19 @@ echo "native-only flag rejected: ok"
 
 cat > use.mjs <<'EOF'
 import { readFileSync } from 'node:fs';
-import { evaluate, init, Scene, NeoBlenderError } from 'neoblender';
+import { createTracer, evaluate, init, Scene, NeoBlenderError } from 'neoblender';
 const src = readFileSync('scene.hb', 'utf8');
 const r = await evaluate(src, { lint: true, glb: true, render: 'quad', svg: true, width: 160, height: 120 });
 if (!(r.glb.length > 0 && r.render.length > 0 && r.svg.length > 0 && r.lint)) throw new Error('evaluate output missing');
 await init();
 const s = new Scene();
 s.eval(src);
+const preview = s.createPreview({ width: 32, height: 20 });
+if (preview.advance() !== 1 || preview.rgba().length !== 32 * 20 * 4) throw new Error('preview pixels missing');
+preview.free();
+const viewer = createTracer();
+if (viewer.prepare(2) !== 0) throw new Error('empty viewer should have no triangles');
+viewer.free();
 s.snapshot('a');
 s.eval('extra = box(0.2,0.2,0.2) | ground() | move(2,0,0)', { reset: false });
 const added = s.summary().object_count;
@@ -47,7 +57,9 @@ if (added !== s.summary().object_count + 1 || !typed) throw new Error('Scene API
 s.free();
 EOF
 node use.mjs
-node -e "require('neoblender').evaluate('a = box(1,1,1)', { glb: true }).then((r) => console.log('api (CommonJS require): glb', r.glb.length, 'bytes'))"
+if node -e 'process.exit(process.features.require_module ? 0 : 1)'; then
+  node -e "require('neoblender').evaluate('a = box(1,1,1)', { glb: true }).then((r) => console.log('api (CommonJS require): glb', r.glb.length, 'bytes'))"
+fi
 
 if [ -n "$hb" ]; then
   "$hb" eval scene.hb --out native.glb >/dev/null
