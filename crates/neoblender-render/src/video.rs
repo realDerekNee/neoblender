@@ -98,14 +98,15 @@ fn pathtrace_lookahead(mode: VideoMode, frames: usize) -> Option<usize> {
     Some(frames.div_ceil(4).clamp(8, 16))
 }
 
-pub(crate) fn render_stills(
+pub(crate) fn render_stills<F: std::borrow::Borrow<EvaluatedFrame>>(
     scene: &Scene,
-    frames: &[EvaluatedFrame],
+    frames: impl IntoIterator<Item = F>,
     opts: &crate::PathTraceOptions,
     stdin: &mut dyn Write,
     anim_stats: &mut AnimRenderStats,
 ) -> Result<(), String> {
-    frames.iter().try_for_each(|frame| {
+    frames.into_iter().try_for_each(|frame| {
+        let frame = frame.borrow();
         let start = std::time::Instant::now();
         let (image, st) = crate::render_pathtrace_with_stats(scene, frame, opts);
         let ms = start.elapsed().as_secs_f64() * 1e3;
@@ -324,6 +325,163 @@ pub fn render_video_mp4_with_sampling(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    render_clip(
+        scene,
+        FrameSource {
+            ready: frames,
+            count: frames.len(),
+            eval_at,
+        },
+        width,
+        height,
+        mode,
+        vopts,
+        device,
+        view,
+        exposure,
+        sampling,
+        out_path,
+    )
+}
+
+fn fixed_timeline(scene: &Scene) -> bool {
+    scene.animations.is_empty() && scene.cameras.first().is_none_or(|c| c.up_keys.is_empty())
+}
+
+/// Stream the Studio preview for an inclusive range of scene times.
+pub fn render_studio_timeline(
+    scene: &Scene,
+    range: std::ops::RangeInclusive<u32>,
+    width: u32,
+    height: u32,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
+    if fixed_timeline(scene) {
+        let first = neoblender_kernel::evaluate_frame(scene, f64::from(*range.start()));
+        return render_studio_video(scene, range.map(|_| &first), width, height, out_path);
+    }
+    let mut sampler = neoblender_kernel::FrameSampler::new(scene);
+    let frames = range.map(|i| sampler.sample(f64::from(i)).clone());
+    render_studio_video(scene, frames, width, height, out_path)
+}
+
+/// Render an inclusive range of scene times. Studio and CPU paths stream
+/// the timeline. GPU paths keep random access for temporal reconstruction,
+/// transport and shot planning. For custom poses use [`render_video_mp4_with_sampling`].
+#[allow(clippy::too_many_arguments)]
+pub fn render_timeline_mp4_with_sampling(
+    scene: &Scene,
+    range: std::ops::RangeInclusive<u32>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    device: RenderDevice,
+    view: crate::ViewTransform,
+    exposure: f32,
+    sampling: VideoSampling,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
+    if range.is_empty() {
+        return Err("Cannot render video: empty timeline range".into());
+    }
+    if matches!(mode, VideoMode::Studio) {
+        return render_studio_timeline(scene, range, width, height, out_path);
+    }
+    let count = usize::try_from(u64::from(*range.end() - *range.start()) + 1)
+        .map_err(|_| "Video frame count exceeds addressable range")?;
+    let cpu = match device.resolve() {
+        RenderDevice::Cpu => true,
+        RenderDevice::Auto => !crate::pathtracer::gpu_backend_available(),
+        RenderDevice::Gpu => false,
+    };
+    if !cpu {
+        let eval = |f| neoblender_kernel::evaluate_frame(scene, f);
+        let frames: Vec<_> = range.map(|i| eval(f64::from(i))).collect();
+        return render_video_mp4_with_sampling(
+            scene,
+            &frames,
+            Some(&eval),
+            width,
+            height,
+            mode,
+            vopts,
+            device,
+            view,
+            exposure,
+            sampling,
+            out_path,
+        );
+    }
+
+    // The encoder can lag, but only the producer ever samples the scene.
+    // Keep a short prefix for the camera-only and sparse-motion cost tests.
+    let fixed = fixed_timeline(scene);
+    let sampler = std::cell::RefCell::new(neoblender_kernel::FrameSampler::new(scene));
+    let eval = |f| sampler.borrow_mut().sample(f).clone();
+    let head: Vec<_> = range
+        .take(if fixed { 2 } else { 3 })
+        .map(|i| eval(f64::from(i)))
+        .collect();
+    let input = FrameSource {
+        ready: &head,
+        count,
+        eval_at: if fixed { None } else { Some(&eval) },
+    };
+    render_clip(
+        scene,
+        input,
+        width,
+        height,
+        mode,
+        vopts,
+        RenderDevice::Cpu,
+        view,
+        exposure,
+        sampling,
+        out_path,
+    )
+}
+
+/// A complete custom sequence, or a nonempty contiguous prefix followed
+/// by lazily sampled scene times (a single repeated pose for a fixed scene).
+struct FrameSource<'a> {
+    ready: &'a [EvaluatedFrame],
+    count: usize,
+    eval_at: Option<&'a dyn Fn(f64) -> EvaluatedFrame>,
+}
+
+impl FrameSource<'_> {
+    fn iter(&self) -> impl ExactSizeIterator<Item = std::borrow::Cow<'_, EvaluatedFrame>> {
+        use std::borrow::Cow;
+        (0..self.count).map(move |i| {
+            if let Some(frame) = self.ready.get(i) {
+                Cow::Borrowed(frame)
+            } else if let Some(eval) = self.eval_at {
+                Cow::Owned(eval(self.ready[0].frame + i as f64))
+            } else {
+                Cow::Borrowed(&self.ready[0])
+            }
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_clip(
+    scene: &Scene,
+    input: FrameSource<'_>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    device: RenderDevice,
+    view: crate::ViewTransform,
+    exposure: f32,
+    sampling: VideoSampling,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
+    let frames = input.ready;
+    let eval_at = input.eval_at;
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
@@ -386,7 +544,7 @@ pub fn render_video_mp4_with_sampling(
         return Err("select only one of NB_VIDEO_DENOISE, NB_ANIM_SHOT or NB_ANIM_TRANSPORT".into());
     }
     let (encoder, mut stdin) =
-        encoder::Encoder::start(scene, (width, height), mode, frames.len(), is_gif, rgb, out_path)?;
+        encoder::Encoder::start(scene, (width, height), mode, input.count, is_gif, rgb, out_path)?;
 
     let mut anim_stats = AnimRenderStats::default();
     let write_res: Result<(), String> = match mode {
@@ -418,7 +576,7 @@ pub fn render_video_mp4_with_sampling(
                 exposure,
                 ..Default::default()
             };
-            render_stills(scene, frames, &opts, &mut stdin, &mut anim_stats)
+            render_stills(scene, input.iter(), &opts, &mut stdin, &mut anim_stats)
         }
         #[cfg(target_os = "macos")]
         VideoMode::PathTrace { samples, .. } if transport.is_some() => {
@@ -561,7 +719,8 @@ pub fn render_video_mp4_with_sampling(
                     && neoblender_ir::envvar::var("ANIM_STATIC_REUSE").map_or(true, |v| v != "0");
                 #[cfg(target_os = "macos")]
                 let (mut run_start, mut run_end, mut cached_mask) = (0usize, 0usize, 0u8);
-                for (i, fr) in frames.iter().enumerate() {
+                for (i, sample) in input.iter().enumerate() {
+                    let fr = sample.as_ref();
                     #[cfg(target_os = "macos")]
                     if reuse && i >= run_end {
                         run_start = i;
@@ -747,6 +906,59 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert_eq!(many.last().unwrap().frame, 3. - 1. / 128.);
         assert_eq!(calls.get(), 64);
+    }
+
+    #[test]
+    fn timeline_takes_only_requested_poses_after_the_prefix() {
+        let calls = std::cell::Cell::new(0u32);
+        let eval = |frame| {
+            calls.set(calls.get() + 1);
+            EvaluatedFrame {
+                frame,
+                ..Default::default()
+            }
+        };
+        let start = u32::MAX - 99;
+        let first = [
+            eval(f64::from(start)),
+            eval(f64::from(start + 1)),
+            eval(f64::from(start + 2)),
+        ];
+        let source = FrameSource {
+            ready: &first,
+            count: 100,
+            eval_at: Some(&eval),
+        };
+        let mut it = source.iter();
+        assert_eq!(it.len(), 100);
+        for f in &first {
+            assert!(std::ptr::eq(it.next().unwrap().as_ref(), f));
+        }
+        assert_eq!(calls.get(), 3);
+        assert_eq!(it.next().unwrap().frame, f64::from(start + 3));
+        assert_eq!(calls.get(), 4);
+        assert_eq!(it.last().unwrap().frame, f64::from(u32::MAX));
+
+        let hold = FrameSource {
+            ready: &first[..1],
+            count: 100,
+            eval_at: None,
+        };
+        assert!(hold.iter().all(|p| std::ptr::eq(p.as_ref(), &first[0])));
+    }
+
+    #[test]
+    fn supplied_poses_keep_their_own_fractional_scene_times() {
+        let poses = [7., 3.75, 3.25, 1.].map(|frame| EvaluatedFrame {
+            frame,
+            ..Default::default()
+        });
+        let source = FrameSource {
+            ready: &poses,
+            count: 4,
+            eval_at: Some(&|_| panic!("unexpected whole-frame evaluation")),
+        };
+        assert!(source.iter().zip(&poses).all(|(p, f)| std::ptr::eq(p.as_ref(), f)));
     }
 
     #[test]

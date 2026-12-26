@@ -22,7 +22,7 @@ fn include(mean: &mut Vec<[f32; 3]>, plane: Vec<[f32; 3]>, step: u32) {
     }
 }
 
-// Only video::render_video_mp4_with_sampling holds the same immutable
+// Only the movie renderers hold the same immutable
 // Scene for the entire sequence. Public frame-by-frame callers can change
 // materials or meshes between calls and never opt into this cache.
 #[derive(Default)]
