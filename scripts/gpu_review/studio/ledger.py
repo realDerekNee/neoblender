@@ -22,6 +22,8 @@ def evidence(path):
         txt = log.read_text(errors='replace')
         stages = STAGE.findall(txt)
         failures = LIMIT.findall(txt)
+        if not failures:
+            failures = re.findall(r'(?:out of budget|outside budget:)\s+([.\d]+) ms', txt)
         counters = COMMANDS.findall(txt)
         lease = log.with_name('lease.json')
         ticket = json.loads(lease.read_text()) if lease.exists() else {}
@@ -75,7 +77,7 @@ def write(root):
             w.writerow([r['name'],r['revision'],'x'.join(map(str,r['res'])),r['seed'],r['cap'],a['ok'],b['ok'],
                         *(side['linear'].get(k) for k in ('noise_pct','nrmse_pct') for side in (a,b)),
                         b['linear'].get('bias_pct'),b['linear'].get('worst_pct'),r['score'],
-                        '|'.join(str(ms) for t in r['tickets'] for ms in t['limit_ms']),r['status'],r['error']])
+                        '|'.join(str(ms) for t in r['tickets'] for ms in t['limit_ms']),r['status'],(r['error'] or '').split(', see /')[0]])
 
 
 if __name__ == '__main__':

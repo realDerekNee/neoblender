@@ -18,6 +18,13 @@ class ProductPairs(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.base = Path(tmp.name).resolve()
 
+    def test_trace_bands_preserve_limits_and_phone_receipt(self):
+        actual = s.product_flags("phone_dark")
+        self.assertEqual(actual["NB_CORE_TRACE_PATHS"], "65536")
+        for name in ("speaker_light", "perfume_glass"):
+            self.assertEqual(s.product_flags(name), dict(actual, NB_CORE_TRACE_PATHS="32768"))
+        self.assertEqual(actual, s.stills.FLAGS)
+
     def test_registered_caps_can_stop_before_ceiling(self):
         for name, cap in (("phone_dark", 256), ("perfume_glass", 128), ("speaker_light", 128)):
             _, job = s.products.jobs(name)

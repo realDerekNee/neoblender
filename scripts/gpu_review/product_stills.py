@@ -22,6 +22,15 @@ ROLES = stills.ROLES
 OLD_BENCH = "23497e1bf4f42d5509457b7671266982b3bf9421281f22b094d03e0b9d5d4307"
 
 
+def product_flags(scene):
+    # Preserve Phone's actual first-attempt settings. Remaining products
+    # use smaller physical bands, without changing coverage or sampling.
+    flags = stills.FLAGS.copy()
+    if scene in ("perfume_glass", "speaker_light"):
+        flags["NB_CORE_TRACE_PATHS"] = "32768"
+    return flags
+
+
 def binary_at(root):
     side = root / "candidate" if (root / "candidate/gpu_bench").is_file() else root
     binary = side / "gpu_bench"
@@ -73,7 +82,7 @@ def setup(scene, context, scratch, report, offline=False):
     report["reference"] = reference(ctx, original, job, context)
     ctx.job, ctx.cfg["cycles"] = job, job["cycles"]
     check(compare.preflight(job)["status"] != "blocked", "cap cannot exercise adaptive stopping")
-    ctx.env.update(stills.FLAGS)
+    ctx.env.update(product_flags(job["id"]))
     return ctx
 
 
@@ -227,7 +236,7 @@ def run(opt, out, scratch, report):
     revision = binary.parent / "revision"
     report.update(binary=dict(path=str(binary), sha256=digest(binary)), bulk_mesh=False,
                   revision=revision.read_text().strip() if revision.is_file() else None,
-                  flags=stills.FLAGS, blender_sha256=digest(BLENDER), oidn_sha256=digest(stills.OIDN),
+                  flags=product_flags(ctx.job["id"]), blender_sha256=digest(BLENDER), oidn_sha256=digest(stills.OIDN),
                   workers={f.name: digest(f) for f in (HERE / "blender_job.py", products.HERE / "products_pose.py",
                                                       products.HERE / "product_visual.py", Path(__file__))})
     timing = opt.phase == "timing"
