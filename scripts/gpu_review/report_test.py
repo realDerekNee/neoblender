@@ -107,6 +107,22 @@ class ScoreRows(unittest.TestCase):
         self.assertIn("原生 AgX 末帧", row["本页图像"])
         self.assertFalse(row["热帧中位 ms"])
 
+    def test_shared_ticket_only_attributes_tile_stop_to_its_owner(self):
+        root = self.work.resolve() / "speaker_light"
+        folder = root / "tickets/speaker_light-000-365"
+        folder.mkdir(parents=True)
+        log = folder / "main.log"
+        log.write_text("Metal trace tile 198 out of budget 59.39 ms")
+        (folder / "lease.json").write_text(json.dumps(dict(
+            ticket=folder.name, valid=False, device=True, files={"main.log": report.sha256(log)})))
+
+        def worker(role):
+            return report.ticket_evidence(self.work.resolve(), root, root.name, role, dict(ticket=folder.name), {})
+
+        self.assertIn("59.39", worker("main")["reason"])
+        self.assertIn("同票", worker("cycles")["reason"])
+        self.assertNotIn("log", worker("cycles"))
+
     def test_visual_product_never_inherits_clocks(self):
         scene = "phone_dark"
         src = self.work / (scene + "-visual")

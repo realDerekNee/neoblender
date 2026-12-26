@@ -235,6 +235,13 @@ def ticket_evidence(work, source, scene, role, arm, doc):
             log = path.parent / name
             if not log.is_file() or log.is_symlink() or sha256(log) != expected:
                 continue
+            if role == "cycles" or (name == "main.log" and role != "main") or (
+                    name == "candidate.log" and role != "candidate"):
+                # Product workers share a lease. The budget failure of one
+                # renderer invalidates its siblings' clocks, not their images.
+                if not (lease.get("competitors") or lease.get("events") or lease.get("watchdog")):
+                    record["reason"] = "同票其他渲染任务未通过，计时无效"
+                continue
             text = log.read_text(errors="replace")
             record["log"] = "work/" + str(log.relative_to(work))
             hit = re.search(r"^NB_REVIEW_LIMIT ms=(\d+(?:\.\d+)?)\b", text, re.M)
@@ -262,8 +269,6 @@ def product_visual(work, source, scene, doc, row, role):
     if row["tickets"].get(role) != str(path.relative_to(work)):
         raise ValueError("mismatched visual ticket")
     proof = ticket_evidence(work, root, scene, role, dict(ticket=ticket), doc)
-    if prior and role == "cycles":
-        proof.pop("log", None)  # A contested shared ticket can also contain main.log.
     expected = (doc["original_sha256"]["leases"][str(seed)] if prior
                 else doc.get("leases", {}).get(ticket, {}).get("sha256"))
     if not expected or not (path / "lease.json").is_file():
