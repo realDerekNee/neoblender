@@ -24,7 +24,7 @@ material separation and any cropped edges before increasing samples.
 
 ### Objects, characters and assemblies
 
-```text
+```nb
 units("m")
 base = cyl(0.085,0.025,segs=64) | bevel(0.004,segs=4) | ground() | mat("walnut")
 body = sphere(0.065,segs=64) | scale(1,1,1.25) | on(base) | mat("white_ceramic")
@@ -67,7 +67,7 @@ point for a metre-scale interior follows. Keep the camera side open.
 Extend walls and floor beyond the view, including reflections. Tag only
 deliberate scenery with `tag("backdrop")` so lint can isolate the subject.
 
-```text
+```nb
 floor = box(9,9,0.08) | move(0,0,-0.04) | mat("concrete",color=#baa798)
 wall = box(9,0.1,5) | move(0,1.5,2.5) | mat("matte_plastic",color=#dad2c4) | tag("backdrop")
 plinth = box(1.4,0.75,0.6) | bevel(0.025,segs=3) | ground() | mat("walnut")
@@ -91,7 +91,7 @@ hierarchy. Transform order matters. Rotate first, then translate. A bar along
 +X rises toward +Z with **negative** Y rotation. Check each end numerically
 before repeating a slope. Translation keys use bottom-center, not mesh center.
 
-```text
+```nb
 timeline(fps=24,frames=24)
 hinge = empty(pos=(-0.5,0,0.2))
 beam = box(1,0.12,0.1) | bevel(0.012) | move(0.5,0,0) | mat("car_paint",color=#d05729) | parent(hinge)
