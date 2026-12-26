@@ -1,0 +1,78 @@
+name: PR 72 and frozen 73 on Linux hosts
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['.github/workflows/combo72.yml']
+permissions:
+  contents: read
+env:
+  RAYON_NUM_THREADS: '2'
+  NB_DISABLE_METAL: '1'
+  HB_DEVICE: cpu
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4659ae5360a1c8c54eddb8235f1d31e2e4d046af
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Check each named audit regression
+        shell: bash
+        run: |
+          set -eo pipefail
+          cases=(
+            invalid_scene_indices_fail_before_summary_or_output
+            a_fully_masked_lamp_cannot_illuminate_a_wall
+            truncated_textures_with_valid_signatures_do_not_commit_an_edit
+            moving_only_the_procedural_texture_marks_all_instances_modified
+            identical_svg_labels_follow_their_own_relative_images_and_replacements
+            region_requires_the_same_physical_lens_even_at_equal_fov
+            region_matches_scene_transport_without_freezing_local_materials
+            cpu_depth_skips_null_layers_and_counts_the_whole_camera_path
+            replaying_a_continuation_keeps_the_previous_motion
+            dark_world_texels_do_not_steal_a_fixed_fraction_of_a_bright_light
+            camera_hidden_mirror_does_not_replace_wall_guides
+            adobe_cmyk_red_with_no_black_ink_stays_red
+            lossless_grayscale_jpegs_keep_the_most_significant_bits
+            aligned_region_without_denoising_keeps_the_full_frames_grain
+            unchanged_restyles_reuse_their_bindings_across_incremental_edits
+            transparent_overlay_cannot_steal_contact_from_the_opaque_floor
+            missing_or_truncated_svg_images_fail_without_losing_the_previous_material
+            nonzero_lossless_point_transform_cannot_silently_change_a_uniform_texture
+            region_sees_highlights_beyond_the_crop_and_their_displaced_channels
+            large_world_draws_reach_adjacent_buckets_and_fractional_thresholds
+            appending_explicit_endpoints_matches_replacing_the_same_span
+          )
+          cargo test --locked --workspace --exclude neoblender-bridge --lib --tests -- --test-threads=1 "${cases[@]}" | tee "$RUNNER_TEMP/tests"
+          for name in "${cases[@]}"; do
+            grep -Fq "$name ... ok" "$RUNNER_TEMP/tests" || { echo "Missing $name"; exit 1; }
+          done
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 4659ae5360a1c8c54eddb8235f1d31e2e4d046af
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+          targets: wasm32-unknown-unknown
+      - name: Check image delivery, preview and progressive rendering
+        env:
+          NO_WASM_OPT: "1"
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/neoblender-wasm/Cargo.toml", "rb"))["dependencies"]["wasm-bindgen"].removeprefix("="))')
+          cargo install --locked --debug --version "=$version" wasm-bindgen-cli --bin wasm-bindgen
+          npm/scripts/build-wasm.sh
+          node npm/test/delivery.mjs
+          node npm/test/images.mjs
+          node npm/test/progressive.mjs
+          node npm/test/preview.mjs
+          node npm/test/lightmix.mjs
