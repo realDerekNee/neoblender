@@ -1692,6 +1692,13 @@ NB_INLINE float filter_offset(float u) {
     return FTAB(i) * (1.0f - f) + FTAB(i + 1) * f;
 }
 
+// Use the same shutter time for the camera basis, field of view and thin lens.
+// Interpolate the extents before scaling the pixel so a static lens stays bit-identical.
+NB_INLINE float4 shutter_optics(const NbParams &p, float t) {
+    return make_float4(p.half_w + t * (p.eye1[3] - p.half_w), p.half_h + t * (p.fwd1[3] - p.half_h),
+                       p.aperture + t * (p.right1[3] - p.aperture), p.focus + t * (p.up1[3] - p.focus));
+}
+
 // Primary ray for (frame pixel, sample), identical to the Metal `render` kernel.
 NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s, float3 &o, float3 &d) {
     const NbParams &P = PP();
@@ -1702,8 +1709,14 @@ NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s,
     float sx = (2.0f * fx / W - 1.0f) * P.half_w;
     float sy = (1.0f - 2.0f * fy / H) * P.half_h;
     float3 eye = v3(P.eye), fwd = v3(P.fwd), right = v3(P.right), up = v3(P.up);
+    float aperture = P.aperture, focus = P.focus;
     if (P.has_cam_motion != 0u) {
         float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
+        float4 optics = shutter_optics(P, rt);
+        sx = (2.0f * fx / W - 1.0f) * optics.x;
+        sy = (1.0f - 2.0f * fy / H) * optics.y;
+        aperture = optics.z;
+        focus = optics.w;
         eye = mix3(eye, v3(P.eye1), rt);
         fwd = safe_normalize(mix3(fwd, v3(P.fwd1), rt));
         right = safe_normalize(mix3(right, v3(P.right1), rt));
@@ -1712,10 +1725,10 @@ NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s,
     float3 dir = safe_normalize(fwd + right * sx + up * sy);
     o = eye;
     d = dir;
-    if (P.aperture > 0.0f) {
+    if (aperture > 0.0f) {
         float2 dd = sample_disk(uc.z, uc.w);
-        float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
-        float ft = P.focus / fmaxf(dot(dir, fwd), 1e-6f);
+        float3 lens = right * (dd.x * aperture) + up * (dd.y * aperture);
+        float ft = focus / fmaxf(dot(dir, fwd), 1e-6f);
         float3 pf = eye + dir * ft;
         o = eye + lens;
         d = safe_normalize(pf - o);

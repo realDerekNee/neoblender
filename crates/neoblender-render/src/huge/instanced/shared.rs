@@ -1,11 +1,11 @@
 //! Direct Metal reconstruction into page-aligned, unlinked POSIX shared memory.
-//! The parent owns the fd. Blender receives it only once the tracer has exited.
+//! Blender reads after tracer exit, or after each fenced FILM response in live mode.
 use super::{Buffer, Device, MTLResourceOptions, Result};
 use objc2_metal::MTLDevice;
 use std::{ffi::c_void, ptr::NonNull};
 
-pub(super) fn frames(d: &Device, bytes: usize, count: u32, eligible: bool) -> Result<Option<Vec<Buffer>>> {
-    let Some(raw) = std::env::var_os("NB_FILM_FD") else {
+pub(super) fn frames(d: &Device, name: &str, bytes: usize, count: u32, eligible: bool) -> Result<Option<Vec<Buffer>>> {
+    let Some(raw) = std::env::var_os(name) else {
         return Ok(None);
     };
     let fd = raw

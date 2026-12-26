@@ -537,8 +537,14 @@ extern "C" __global__ void __raygen__guides() {
         sx = (2.0f * fx / W - 1.0f) * P.half_w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h;
         float3 eye = v3(P.eye), fwd = v3(P.fwd), right = v3(P.right), up = v3(P.up);
+        float aperture = P.aperture, focus = P.focus;
         if (P.has_cam_motion != 0u) {
             float rt = __ldg(random + 1).x;
+            float4 optics = shutter_optics(P, rt);
+            sx = (2.0f * fx / W - 1.0f) * optics.x;
+            sy = (1.0f - 2.0f * fy / H) * optics.y;
+            aperture = optics.z;
+            focus = optics.w;
             eye = mix3(eye, v3(P.eye1), rt);
             fwd = safe_normalize(mix3(fwd, v3(P.fwd1), rt));
             right = safe_normalize(mix3(right, v3(P.right1), rt));
@@ -546,10 +552,10 @@ extern "C" __global__ void __raygen__guides() {
         }
         d = safe_normalize(fwd + right * sx + up * sy);
         o = eye;
-        if (P.aperture > 0.0f) {
+        if (aperture > 0.0f) {
             float2 dd = sample_disk(uc.z, uc.w);
-            float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
-            float ft = P.focus / fmaxf(dot(d, fwd), 1e-6f);
+            float3 lens = right * (dd.x * aperture) + up * (dd.y * aperture);
+            float ft = focus / fmaxf(dot(d, fwd), 1e-6f);
             float3 pf = eye + d * ft;
             o = eye + lens;
             d = safe_normalize(pf - o);

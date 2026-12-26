@@ -203,29 +203,32 @@ fn cpu_poses<'a>(
         if let Some(evaluate) = eval_at {
             return evaluate(frame.frame + t);
         }
-        // An evaluator-free clip supplies only an end camera. Keep
-        // geometry fixed throughout this exposure.
-        let to = next.expect("interval has an end camera");
-        let mut pose = frame.clone();
-        let fraction = (t / (to.frame - frame.frame)).min(1.);
-        pose.frame += t;
-        let blend = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (Some(start), Some(end)) => Some(start + (end - start) * fraction),
-            _ if fraction < 1. => a,
-            _ => b,
-        };
-        let (a, b) = (frame.camera_optics, to.camera_optics);
-        pose.camera_optics = neoblender_ir::CameraOptics {
-            lens_mm: blend(a.lens_mm, b.lens_mm),
-            fstop: blend(a.fstop, b.fstop),
-            focus_distance: blend(a.focus_distance, b.focus_distance),
-        };
-        for k in 0..3 {
-            pose.camera_pos[k] += (to.camera_pos[k] - frame.camera_pos[k]) * fraction;
-            pose.camera_target[k] += (to.camera_target[k] - frame.camera_target[k]) * fraction;
-        }
-        pose
+        camera_pose(frame, next.expect("interval has an end camera"), t)
     })
+}
+
+fn camera_pose(frame: &EvaluatedFrame, to: &EvaluatedFrame, t: f64) -> EvaluatedFrame {
+    // An evaluator-free clip supplies only an end camera. Keep
+    // geometry fixed throughout this exposure.
+    let mut pose = frame.clone();
+    let fraction = (t / (to.frame - frame.frame)).min(1.);
+    pose.frame += t;
+    let blend = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(start), Some(end)) => Some(start + (end - start) * fraction),
+        _ if fraction < 1. => a,
+        _ => b,
+    };
+    let (a, b) = (frame.camera_optics, to.camera_optics);
+    pose.camera_optics = neoblender_ir::CameraOptics {
+        lens_mm: blend(a.lens_mm, b.lens_mm),
+        fstop: blend(a.fstop, b.fstop),
+        focus_distance: blend(a.focus_distance, b.focus_distance),
+    };
+    for k in 0..3 {
+        pose.camera_pos[k] += (to.camera_pos[k] - frame.camera_pos[k]) * fraction;
+        pose.camera_target[k] += (to.camera_target[k] - frame.camera_target[k]) * fraction;
+    }
+    pose
 }
 
 /// Render an animation sequence with explicit motion-blur shutter and temporal-stability controls.
@@ -378,7 +381,7 @@ impl VideoSampling {
         }
     }
 
-    /// Check the CPU temporal filter before producing any companion assets.
+    /// Reject conflicting sampling and device requests before producing companion assets.
     pub fn validate_filter(
         self,
         width: u32,
@@ -388,6 +391,13 @@ impl VideoSampling {
         device: RenderDevice,
     ) -> Result<(), String> {
         if !self.filtered() {
+            if device == RenderDevice::Gpu {
+                match self {
+                    Self::CpuGlass(_) => return Err("--glass-samples requires CPU video tracing".into()),
+                    Self::CpuSeeded { .. } => return Err("--seed requires CPU video tracing".into()),
+                    _ => {}
+                }
+            }
             return Ok(());
         }
         if device == RenderDevice::Gpu {
@@ -777,7 +787,8 @@ fn render_clip(
         }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
-            let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
+            // Allocate samples over the entire exposure even when spp < motion_steps.
+            let m_steps = vopts.motion_steps.clamp(1, 16).min(samples.max(1)) as usize;
             let pipeline = neoblender_ir::envvar::var("ANIM_PIPELINE").map_or(true, |s| s != "0");
             let mode = neoblender_ir::envvar::var("ANIM_GPU_PIPELINE").unwrap_or_else(|_| "auto".into());
             let readback_batch = matches!(mode.as_str(), "1" | "batch" | "overlap");
@@ -978,7 +989,12 @@ fn render_clip(
                                 let end_fr = ev_fn(fr.frame + shutter);
                                 (Some(end_fr), subs)
                             } else {
-                                (next_fr.cloned(), Vec::new())
+                                (
+                                    next_fr
+                                        .filter(|f| f.frame > fr.frame)
+                                        .map(|f| camera_pose(fr, f, shutter)),
+                                    Vec::new(),
+                                )
                             }
                         } else {
                             (None, Vec::new())
@@ -1129,6 +1145,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn explicit_gpu_never_redirects_cpu_video_options() {
+        let mode = VideoMode::PathTrace {
+            samples: 4,
+            denoise: true,
+        };
+        for (sampling, flag) in [
+            (VideoSampling::CpuGlass(8), "--glass-samples"),
+            (
+                VideoSampling::CpuSeeded {
+                    seed: 0,
+                    glass_samples: 0,
+                },
+                "--seed",
+            ),
+            (
+                VideoSampling::CpuReproject {
+                    seed: None,
+                    glass_samples: 0,
+                },
+                "--temporal-filter",
+            ),
+            (
+                VideoSampling::CpuCentered {
+                    seed: Some(0),
+                    glass_samples: 0,
+                },
+                "--temporal-filter",
+            ),
+        ] {
+            let err = sampling
+                .validate_filter(32, 24, mode, VideoOptions::default(), RenderDevice::Gpu)
+                .unwrap_err();
+            assert!(err.contains(flag), "{err}");
+            assert_eq!(sampling.device(RenderDevice::Auto), RenderDevice::Cpu);
+        }
+    }
+
+    #[test]
     fn fixed_samples_are_independent_of_display_stabilization() {
         assert!(!VideoSampling::Full.reuse(None));
         assert!(VideoSampling::Preview.reuse(None));
@@ -1137,6 +1191,20 @@ mod tests {
             assert!(mode.reuse(Some("1")));
             assert!(!mode.reuse(Some("invalid")));
         }
+    }
+
+    #[test]
+    fn partial_shutter_interpolates_only_the_requested_camera_interval() {
+        let mut frame = EvaluatedFrame::default();
+        frame.camera_optics.lens_mm = Some(40.);
+        let mut next = frame.clone();
+        next.frame = 2.;
+        next.camera_pos[0] = 8.;
+        next.camera_optics.lens_mm = Some(80.);
+        let end = camera_pose(&frame, &next, 0.5);
+        assert_eq!(end.frame, 0.5);
+        assert_eq!(end.camera_pos[0], 2.);
+        assert_eq!(end.camera_optics.lens_mm, Some(50.));
     }
 
     #[test]

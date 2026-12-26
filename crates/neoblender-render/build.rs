@@ -5,7 +5,6 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
-    println!("cargo:rerun-if-changed={src_rel}");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let lib_path = out_dir.join(format!("{name}.metallib"));
 
@@ -16,7 +15,13 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
     }
 
     let air_path = out_dir.join(format!("{name}.air"));
-    let mut args = vec!["-sdk", "macosx", "metal", "-c", "-O2"];
+    let embedded = name.starts_with("still_");
+    // Xcode can retain the placeholder metal driver after its toolchain is installed.
+    let mut args = Vec::new();
+    if embedded {
+        args.push("--no-cache");
+    }
+    args.extend(["-sdk", "macosx", "metal", "-c", "-O2"]);
     if fast_math {
         args.push("-ffast-math");
     } else {
@@ -32,6 +37,7 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
 
     let link_ok = compile_ok
         && Command::new("xcrun")
+            .args(embedded.then_some("--no-cache"))
             .args(["-sdk", "macosx", "metallib"])
             .arg(&air_path)
             .arg("-o")
@@ -42,14 +48,145 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
 
     if !link_ok {
         // Fallback to runtime Metal source compilation when Metal CLI tools are unavailable.
-        let _ = std::fs::write(&lib_path, []);
+        std::fs::write(&lib_path, []).expect("invalidate unavailable metallib");
+        if embedded {
+            println!("cargo:warning={name} unavailable, using the runtime Metal compiler");
+        }
     }
 }
 
+#[cfg(feature = "still-metallib")]
+fn still_libraries(plain: &std::path::Path) {
+    const FLAGS: &str = include_str!("src/metal_pt/still.defines");
+    println!("cargo:rerun-if-changed=src/metal_pt/still.defines");
+    for (name, extra, src) in [
+        ("still_base", "", plain),
+        (
+            "still_packed",
+            "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n",
+            std::path::Path::new("src/metal_pt.metal"),
+        ),
+        (
+            "still_simple",
+            "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n",
+            std::path::Path::new("src/metal_pt.metal"),
+        ),
+    ] {
+        let path = plain.with_file_name(format!("{name}.metal"));
+        let body = std::fs::read_to_string(src).expect("read still shader");
+        if name == "still_simple" && !body.contains("#ifdef NB_STILL_SIMPLE_DIFFUSE") {
+            // Some builds compile the short diffuse path into the packed shader.
+            std::fs::write(&path, []).expect("clear unused source");
+            std::fs::write(path.with_extension("metallib"), []).expect("clear unused library");
+            continue;
+        }
+        std::fs::write(&path, format!("{FLAGS}{extra}{body}")).expect("write still shader");
+        compile_metallib(path.to_str().expect("Metal source path"), name, true);
+    }
+}
+
+// Metal may cache the original source, including inactive #ifdef blocks.
+// Resolve just our two optional, non-nested switches before either compiler
+// sees a generic still. Emit byte ranges so the runtime fallback can reuse
+// the embedded optional shader without shipping a second copy of its body.
+fn generic_still_source() -> PathBuf {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let src = std::fs::read_to_string("src/metal_pt.metal").expect("read Metal tracer");
+    let mut ranges = Vec::new();
+    let mut offset = 0;
+    let mut start = 0;
+    let mut optional = false;
+    let mut keep = true;
+    for line in src.split_inclusive('\n') {
+        let next = offset + line.len();
+        match line.trim() {
+            "#ifdef NB_STILL_EXTRAS" | "#ifdef NB_PACKED_LOBES" | "#ifdef NB_STILL_SIMPLE_DIFFUSE" => {
+                assert!(!optional, "nested optional still block");
+                ranges.push((start, offset));
+                optional = true;
+                keep = false;
+            }
+            "#else" if optional => {
+                assert!(!keep, "duplicate #else in optional still block");
+                start = next;
+                keep = true;
+            }
+            "#endif" if optional => {
+                if keep {
+                    ranges.push((start, offset));
+                }
+                optional = false;
+                keep = true;
+                start = next;
+            }
+            mark if optional && mark.starts_with('#') => panic!("unexpected directive in optional still block: {mark}"),
+            _ => {}
+        }
+        offset = next;
+    }
+    assert!(!optional, "unterminated optional still block");
+    ranges.push((start, src.len()));
+    let body: String = ranges.iter().map(|&(a, b)| &src[a..b]).collect();
+    let path = out.join("metal_pt.metal");
+    std::fs::write(&path, body).expect("write generic Metal tracer");
+    std::fs::write(out.join("still_ranges.rs"), format!("&{ranges:?}")).expect("write Metal source ranges");
+    path
+}
+
 fn main() {
+    #[cfg(feature = "bench-oidn-commands")]
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/oidn_commands.m");
+        cc::Build::new()
+            .file("src/oidn_commands.m")
+            .flags(["-fblocks", "-fobjc-arc"])
+            .compile("nb_oidn_commands");
+    }
+
     // `nb_cuda_built`: the CUDA / OptiX backend was compiled for real (feature `cuda` plus toolkit found).
     println!("cargo::rustc-check-cfg=cfg(nb_cuda_built)");
-    compile_metallib("src/metal_pt.metal", "metal_pt", true);
+    for key in [
+        "NB_STILL_BUILD_KEY",
+        "DEVELOPER_DIR",
+        "SDKROOT",
+        "MACOSX_DEPLOYMENT_TARGET",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    println!("cargo:rerun-if-changed=src/metal_pt.metal");
+    println!("cargo:rerun-if-changed=src/metal_post.metal");
+    let plain = generic_still_source();
+    #[cfg(feature = "still-metallib")]
+    still_libraries(&plain);
+    // General-purpose builds retain their runtime source fallback. A Studio
+    // score build must instead produce fresh, real libraries on this host.
+    if let Ok(key) = env::var("NB_STILL_BUILD_KEY") {
+        assert!(cfg!(feature = "still-metallib"), "missing still-metallib feature");
+        assert_eq!(
+            env::var("HOST").unwrap(),
+            env::var("TARGET").unwrap(),
+            "native Metal build required"
+        );
+        assert_eq!(env::var("TARGET").unwrap(), "aarch64-apple-darwin");
+        assert!(
+            key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit()),
+            "bad build key"
+        );
+        let sizes: Vec<_> = ["base", "packed", "simple"]
+            .iter()
+            .map(|variant| {
+                let name = format!("still_{variant}.metallib");
+                let bytes = std::fs::read(plain.with_file_name(&name)).expect("read local Metal library");
+                assert!(
+                    bytes.len() > 4 && bytes.starts_with(b"MTLB"),
+                    "{name} not built locally. Check the active Xcode Metal Toolchain"
+                );
+                bytes.len().to_string()
+            })
+            .collect();
+        println!("cargo:rustc-env=NEOBLENDER_STILL_LOCAL={key}:{}", sizes.join(":"));
+    }
+    compile_metallib(plain.to_str().expect("Metal source path"), "metal_pt", true);
     compile_metallib("src/metal_post.metal", "metal_post", false);
     #[cfg(feature = "cuda")]
     build_cuda();

@@ -482,6 +482,7 @@ pub fn render_over_with_background(
     over: Option<&Path>,
     background: FilmBackground,
 ) -> Result<RegionReport, String> {
+    let dev = opts.trace_device()?;
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     if region.w == 0 || region.h == 0 || region.w > w.saturating_sub(region.x) || region.h > h.saturating_sub(region.y)
     {
@@ -529,7 +530,6 @@ pub fn render_over_with_background(
                 .push("the last render predates AgX table checks; a different table may leave a visible seam".into());
         }
         let last_dev = rec["device"].as_str().unwrap_or("");
-        let dev = opts.trace_device();
         if (last_dev == "cpu" && dev == RenderDevice::Gpu) || (last_dev != "cpu" && dev == RenderDevice::Cpu) {
             return Err(format!(
                 "{} was path-traced on {last_dev}: render the region on the same device (--device {})",

@@ -34,7 +34,11 @@ mod lazy_table;
 mod light_grid;
 mod lightmix;
 pub use lightmix::{light_group_names, parse_light_gains, render_hdr, render_hdr_grouped, HdrFrame, LightMixer};
+#[cfg(target_os = "macos")]
+mod camera_sampling;
 pub mod look;
+#[cfg(target_os = "macos")]
+mod metal_budget;
 #[cfg(target_os = "macos")]
 mod metal_nn;
 #[cfg(target_os = "macos")]
@@ -1126,10 +1130,15 @@ mod tests {
             aperture,
             focus,
         };
-        let mut sample = |start, count, ordered| {
+        let zoom = crate::metal_pt::Camera {
+            half_w: cam.half_w * 0.5,
+            half_h: cam.half_h * 0.5,
+            ..cam
+        };
+        let mut sample = |start, count, ordered, end| {
             gpu.trace_substep(
                 &cam,
-                None,
+                end,
                 crate::pathtracer::Window::full(w, h),
                 start,
                 count,
@@ -1147,15 +1156,18 @@ mod tests {
             .unwrap_or_else(|err| panic!("shutter at {start}: {err}"))
             .map(|f| f.finish().unwrap().hdr_color)
         };
-        assert!(sample(0, 3, true).is_none());
-        assert!(sample(3, 3, true).is_none());
-        let grouped = sample(6, 1, true).unwrap();
+        assert!(sample(0, 3, true, None).is_none());
+        assert!(sample(3, 3, true, None).is_none());
+        let grouped = sample(6, 1, true, None).unwrap();
         for start in 0..6 {
-            assert!(sample(start, 1, false).is_none());
+            assert!(sample(start, 1, false, None).is_none());
         }
-        let individual = sample(6, 1, false).unwrap();
+        let individual = sample(6, 1, false, None).unwrap();
         assert_eq!(grouped.len(), (w * h) as usize);
         assert!(grouped == individual, "ordered shutter changed the running sum");
+        let fixed = sample(0, 7, false, Some(&cam)).unwrap();
+        let changed = sample(0, 7, false, Some(&zoom)).unwrap();
+        assert!(fixed != changed, "shutter ignored a lens-only zoom");
     }
 
     /// Exercise both adaptive Metal kernels beyond the first convergence

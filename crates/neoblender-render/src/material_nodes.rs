@@ -44,6 +44,63 @@ pub(crate) struct Atlas {
 struct Streams {
     rows: usize,
     spans: Vec<(std::path::PathBuf, usize, usize, bool)>,
+    textures: Option<Textures>,
+}
+
+/// Rows at the start of a streamed atlas that hold Metal texture handles,
+/// two 8-byte handles per row.
+pub(crate) const TEXTURE_TABLE_ROWS: usize = 2048;
+/// Largest side of a hardware-sampled node image.
+pub(crate) const TEXTURE_MAX_SIDE: usize = 16384;
+
+/// A node image that the instanced renderer samples through a Metal texture.
+/// It is read from its own file and takes no atlas rows.
+pub(crate) struct NodeTexture {
+    pub path: std::path::PathBuf,
+    pub width: usize,
+    pub height: usize,
+    pub packed: bool,
+}
+
+impl NodeTexture {
+    /// Length of the image file: packed images are padded to whole rows.
+    pub(crate) fn bytes(&self) -> usize {
+        let texels = self.width * self.height;
+        (if self.packed { texels.div_ceil(4) } else { texels }) * 16
+    }
+}
+
+#[derive(Default)]
+struct Textures {
+    float_filter: bool,
+    images: Vec<NodeTexture>,
+    // Image id, width, height and packing -> 1-based table slot.
+    slots: std::collections::HashMap<(usize, usize, usize, bool), u32>,
+}
+
+impl Textures {
+    /// The table slot of an image, or 0 when it must stay in the atlas.
+    fn slot(&mut self, root: &Path, id: usize, width: usize, height: usize, packed: bool) -> u32 {
+        if width.max(height) > TEXTURE_MAX_SIDE || !(packed || self.float_filter) {
+            return 0;
+        }
+        let next = self.images.len() + 1;
+        if let Some(slot) = self.slots.get(&(id, width, height, packed)) {
+            return *slot;
+        }
+        if next > 2 * TEXTURE_TABLE_ROWS {
+            return 0;
+        }
+        let path = root.join(format!("node{id}.rgba"));
+        self.images.push(NodeTexture {
+            path,
+            width,
+            height,
+            packed,
+        });
+        self.slots.insert((id, width, height, packed), next as u32);
+        next as u32
+    }
 }
 
 #[cfg(any(test, feature = "huge-scenes"))]
@@ -55,8 +112,33 @@ impl Atlas {
         }
     }
 
+    /// A streaming atlas whose images are also sampled through Metal textures.
+    /// Float images need `float_filter` (32-bit float filtering) to qualify.
+    pub(crate) fn streaming_textures(float_filter: bool) -> Self {
+        Self {
+            plan: Some(Streams {
+                rows: TEXTURE_TABLE_ROWS,
+                textures: Some(Textures {
+                    float_filter,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn stream_rows(&self) -> usize {
         self.plan.as_ref().expect("streaming atlas").rows
+    }
+
+    /// Images to upload as textures, in table order (slot k is index k - 1).
+    pub(crate) fn textures(&self) -> &[NodeTexture] {
+        self.plan
+            .as_ref()
+            .and_then(|p| p.textures.as_ref())
+            .map(|t| t.images.as_slice())
+            .unwrap_or(&[])
     }
 
     pub(crate) fn read_span(path: &Path, dst: &mut [u8], packed: bool) -> Result<(), String> {
@@ -276,15 +358,14 @@ impl Program {
         }
         let instance: [Row; 11] = serde_json::from_value(desc["node_instance"].clone()).map_err(|e| e.to_string())?;
         let mut rows = instance.to_vec();
-        if !instanced {
-            // An unused inverse-transpose padding component. Older snapshots
-            // inherit Blender's enabled default without shifting any offsets.
-            rows[8][3] = match graph.get("bump_map_correction") {
-                None | Some(Value::Bool(true)) => 0.,
-                Some(Value::Bool(false)) => -1.,
-                _ => return Err("invalid bump map correction switch".into()),
-            };
-        }
+        // Use inverse-transpose padding. Instanced programs reserve 8.w for
+        // their opcode mask. Older snapshots inherit Blender's enabled default.
+        let correction_row = if instanced { 9 } else { 8 };
+        rows[correction_row][3] = match graph.get("bump_map_correction") {
+            None | Some(Value::Bool(true)) => 0.,
+            Some(Value::Bool(false)) => -1.,
+            _ => return Err("invalid bump map correction switch".into()),
+        };
         rows.push([ops.len() as f32, leaves.len() as f32, 0., 0.]);
         let mut images = Vec::new();
         for (i, op) in ops.iter().enumerate() {
@@ -332,6 +413,7 @@ impl Program {
                 Some("strand") if instanced => (40, 0),
                 Some("window") if instanced => (41, 0),
                 Some("channel_data") if instanced => (42, 0),
+                Some("hosek_sky") if instanced => (43, 1),
                 _ => return Err("unknown node operation".into()),
             };
             let packed = op[0] == "image8";
@@ -343,7 +425,7 @@ impl Program {
                     }
                     mode | (usize::from(packed) << 7)
                 }
-            } else if code == 37 && !instanced {
+            } else if code == 37 {
                 let query = index(&op[1], 128 << 4)?;
                 if query & 2 != 0 && query != 2 {
                     return Err("invalid bevel flags".into());
@@ -358,7 +440,13 @@ impl Program {
             let payload = list(&op[3])?.len();
             let valid = match code {
                 0 | 15 | 22 => payload == 1,
+                // Bump endpoints and their matching coordinate differences share
+                // a filter width. Older captures carry no explicit socket value.
+                1 | 13 | 42 if instanced && payload == 1 => op[3][0][0]
+                    .as_f64()
+                    .is_some_and(|width| width >= 0.0 && (width as f32).is_finite()),
                 24 | 31 | 39 => payload == 257,
+                43 => mode == 0 && payload == 11,
                 10 => (2..=64).contains(&payload) && payload % 2 == 0,
                 _ => payload == 0,
             };
@@ -378,10 +466,16 @@ impl Program {
                 if w == 0 || h == 0 {
                     return Err("empty node image".into());
                 }
-                images.push((rows.len(), id, w * h, packed));
+                images.push((rows.len(), id, w, h, packed, mode & 256 != 0));
             }
             for row in list(&op[3])? {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
+            }
+            if code == 15 && atlas.plan.as_ref().is_some_and(|p| p.textures.is_some()) {
+                // A second payload row carries the texture slot (set below).
+                let header = rows.len() - 5;
+                rows[header][2] = 2.;
+                rows.push([0.; 4]);
             }
         }
         if leaves
@@ -397,10 +491,23 @@ impl Program {
         {
             return Err("a medium must be the only closure on a null boundary".into());
         }
+        let bump_reference = match graph.get("bump_reference") {
+            None => 0,
+            Some(id) if instanced && graph["version"] == 2 && leaves.len() == 1 => {
+                let slot = index(id, ops.len())?;
+                if ops[slot][0] != "bump" {
+                    return Err("invalid displacement normal".into());
+                }
+                slot
+            }
+            Some(_) => return Err("unsupported displacement normal".into()),
+        };
         for leaf in leaves {
             let kind = index(&leaf[0], if instanced { 16 } else { 14 })?;
-            let multi = index(&leaf[1], 2)?;
-            rows.push([kind as f32, multi as f32, 0., 0.]);
+            // Only v2 instanced Glossy understands distribution 2 (Beckmann).
+            let glossy = instanced && graph["version"] == 2 && kind == 2;
+            let mode = index(&leaf[1], if glossy { 3 } else { 2 })?;
+            rows.push([kind as f32, mode as f32, bump_reference as f32, 0.]);
             let mut inputs = [[0.; 4]; 7];
             refs(
                 &leaf[2],
@@ -411,7 +518,18 @@ impl Program {
             rows.extend(inputs);
         }
 
-        for (slot, id, size, packed) in images {
+        for (slot, id, w, h, packed, cubic) in images {
+            // Cubic filtering reads the atlas in the shader; the rest go
+            // through the sampler and keep no copy in the atlas.
+            if let Some(t) = atlas.plan.as_mut().and_then(|p| p.textures.as_mut()).filter(|_| !cubic) {
+                let k = t.slot(root, id, w, h, packed);
+                if k != 0 {
+                    rows[slot][0] = 0.;
+                    rows[slot + 1][0] = k as f32;
+                    continue;
+                }
+            }
+            let size = w * h;
             let offset = if let Some(off) = atlas.loaded.get(&(id, size, packed)) {
                 *off
             } else {
@@ -511,6 +629,10 @@ mod tests {
                 "ops":[["constant",0,[],[[1,1,1,1]]],["occlusion",mode,[0,0,0],[]]],
                 "leaves":[[0,0,vec![0;28]]]}});
             let result = Program::read(Path::new("."), &d, &mut Atlas::default());
+            let mut instance = d.clone();
+            instance["channels"] = json!([]);
+            let query = Program::read_instanced(Path::new("."), &instance, &mut Atlas::default());
+            assert_eq!(query.is_ok(), valid, "instance query mode {mode}");
             assert_eq!(result.is_ok(), valid, "query mode {mode}");
             if let Ok(program) = result {
                 assert_eq!(program.rows[17][1], mode as f32);
@@ -519,15 +641,49 @@ mod tests {
     }
 
     #[test]
+    fn beckmann_tag_is_specific_to_instanced_glossy() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"channels":[],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[1,1,1,1]]]],"leaves":[[2,2,vec![0;28]]]}});
+        let load = |d: &Value| Program::read_instanced(Path::new("."), d, &mut Atlas::default());
+        let p = load(&d).unwrap();
+        assert_eq!(p.rows[p.rows.len() - 8], [2., 2., 0., 0.]);
+        assert!(Program::read(Path::new("."), &d, &mut Atlas::default()).is_err());
+        d["node_graph"]["leaves"][0][0] = json!(3);
+        assert!(load(&d).is_err());
+        d["node_graph"]["leaves"][0][0] = json!(2);
+        d["node_graph"]["leaves"][0][1] = json!(3);
+        assert!(load(&d).is_err());
+    }
+
+    #[test]
     fn bump_shadow_correction_defaults_on_and_round_trips_off() {
         let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
             "ops":[["constant",0,[],[[1,1,1,1]]]],"leaves":[[1,0,vec![0;28]]]}});
         let load = |d: &Value| Program::read(Path::new("."), d, &mut Atlas::default());
         assert_eq!(load(&d).unwrap().rows[8][3], 0.);
+        let instanced = |d: &Value| Program::read_instanced(Path::new("."), d, &mut Atlas::default());
+        d["channels"] = json!([]);
+        assert_eq!(instanced(&d).unwrap().rows[9][3], 0.);
         d["node_graph"]["bump_map_correction"] = json!(false);
         assert_eq!(load(&d).unwrap().rows[8][3], -1.);
+        d["node_instance"][8][3] = json!(7);
+        let p = instanced(&d).unwrap();
+        assert_eq!(p.rows[8][3], 7.);
+        assert_eq!(p.rows[9][3], -1.);
         d["node_graph"]["bump_map_correction"] = json!(0);
         assert!(load(&d).is_err());
+        assert!(instanced(&d).is_err());
+    }
+
+    #[test]
+    fn sky_requires_direction_and_all_xyz_coefficients() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[1,1,1,1]]],["hosek_sky",0,[0],vec![[1.;4];11]]],
+            "leaves":[[7,0,vec![0;28]]]}});
+        let read = |v: &Value| Program::read_instanced(Path::new("."), v, &mut Atlas::default());
+        assert!(read(&d).is_ok());
+        d["node_graph"]["ops"][1][3].as_array_mut().unwrap().pop();
+        assert!(read(&d).is_err());
     }
 
     #[test]
@@ -681,6 +837,15 @@ mod tests {
         stream.read_into(&mut bytes).unwrap();
         assert_eq!(bytes, [255u8; 16]);
         assert!(stream.read_into(&mut bytes[..15]).is_err());
+        // The same image through a texture: a table slot instead of a page.
+        let mut sampled = Atlas::streaming_textures(false);
+        for _ in 0..2 {
+            let p = Program::read_instanced(&root, &d, &mut sampled).unwrap();
+            assert_eq!(p.rows.len(), program.rows.len() + 1);
+            assert_eq!((p.rows[17][2], p.rows[21][0], p.rows[22][0]), (2., 0., 1.));
+        }
+        assert_eq!((sampled.textures().len(), sampled.textures()[0].bytes()), (1, 16));
+        assert_eq!(sampled.stream_rows(), TEXTURE_TABLE_ROWS);
         d["node_graph"]["ops"][1][3][0][1] = json!(3);
         assert!(Program::read(&root, &d, &mut atlas).is_err());
         d["node_graph"]["ops"][1] = json!(["image", 0, [0], [[0, 1, 1, 0]]]);

@@ -38,7 +38,8 @@ impl FilmBackground {
     /// Render a still, optionally with a transparent background. Transparent
     /// film keeps glass as a surface and uses the world behind it. A single
     /// coverage channel cannot describe depth-dependent volumes or a glow
-    /// extending beyond the silhouette.
+    /// extending beyond the silhouette. An explicit GPU request returns
+    /// an error if the device or the requested feature is unavailable.
     pub fn render(
         self,
         scene: &Scene,
@@ -46,6 +47,7 @@ impl FilmBackground {
         opts: &PathTraceOptions,
     ) -> Result<(ImageBuffer, PathTraceStats), String> {
         match self {
+            Self::Scene if opts.device == RenderDevice::Gpu => render_pathtrace_gpu_only(scene, frame, opts),
             Self::Scene => Ok(render_pathtrace_with_stats(scene, frame, opts)),
             Self::Transparent | Self::Contact(_) => transparent(scene, frame, opts, self.contact_shadow()),
         }
@@ -345,6 +347,21 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
         let (img, st) = FilmBackground::Transparent.render(scene, &frame, options).unwrap();
         assert_eq!(st.device, "cpu");
         img
+    }
+
+    #[test]
+    fn explicit_gpu_reports_unsupported_film_before_tracing() {
+        let s = scene("clear_glass");
+        let frame = evaluate_frame(&s, 0.);
+        let mut o = opts();
+        o.device = RenderDevice::Gpu;
+        let rejected =
+            |film: FilmBackground, options: &PathTraceOptions| film.render(&s, &frame, options).err().unwrap();
+        assert!(rejected(FilmBackground::Transparent, &o).contains("transparent film"));
+        #[cfg(not(any(target_os = "macos", feature = "cuda")))]
+        assert!(rejected(FilmBackground::Scene, &o).contains("GPU"));
+        o.glass_samples = o.samples + 1;
+        assert!(rejected(FilmBackground::Scene, &o).contains("glass"));
     }
 
     #[test]

@@ -31,6 +31,8 @@ use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::{Arc, OnceLock};
 
+mod guided_chroma;
+mod nested_faces;
 pub(crate) mod transport;
 use transport::Transport;
 pub(crate) mod coat;
@@ -145,7 +147,8 @@ pub struct PathTraceOptions {
     pub height: u32,
     pub samples: u32,
     /// Optional total sample count on directly visible transmissive surfaces.
-    /// Values above `samples` select CPU tracing. Zero uses the normal budget.
+    /// Values above `samples` select CPU tracing in auto mode and are
+    /// rejected by GPU-only APIs. Zero uses the normal budget.
     pub glass_samples: u32,
     /// Total bounce limit (Cycles "Total", default 12).
     pub max_bounces: u32,
@@ -270,13 +273,38 @@ pub fn quality_samples(name: &str) -> Option<u32> {
 pub const FINAL_SPP: u32 = 128;
 
 impl PathTraceOptions {
-    pub(crate) fn trace_device(&self) -> RenderDevice {
-        if self.glass_samples > self.samples.max(1) {
-            RenderDevice::Cpu
+    pub(crate) fn trace_device(&self) -> Result<RenderDevice, String> {
+        if self.glass_samples > self.samples.max(1) && self.device != RenderDevice::Gpu {
+            Ok(RenderDevice::Cpu)
         } else {
-            self.device.resolve()
+            self.gpu_compatible_device()
         }
     }
+
+    // Prepared stills and the strict tracing API must check Auto as well.
+    fn gpu_compatible_device(&self) -> Result<RenderDevice, String> {
+        if self.glass_samples > self.samples.max(1) {
+            return Err("GPU tracing does not support extra glass samples. Use CPU or auto.".into());
+        }
+        Ok(self.device.resolve())
+    }
+}
+
+#[test]
+fn extra_glass_samples_require_cpu_before_any_gpu_work() {
+    let mut opts = PathTraceOptions {
+        samples: 4,
+        glass_samples: 5,
+        device: RenderDevice::Gpu,
+        ..Default::default()
+    };
+    assert!(opts.trace_device().unwrap_err().contains("glass"));
+    opts.device = RenderDevice::Auto;
+    assert_eq!(opts.trace_device(), Ok(RenderDevice::Cpu));
+    assert!(opts.gpu_compatible_device().unwrap_err().contains("glass"));
+    opts.device = RenderDevice::Gpu;
+    opts.glass_samples = 4;
+    assert_eq!(opts.trace_device(), Ok(RenderDevice::Gpu));
 }
 
 impl Default for PathTraceOptions {
@@ -5364,7 +5392,15 @@ fn prepare_still_with_motion(
         (Vec::new(), lock, materials, obj_ids, radius)
     } else {
         // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
-        let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let (mut tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        // Prepared imports can have auxiliary arrays indexed by original
+        // face number. Keep that contract, even when this option is set.
+        if !sample_emission_maps && neoblender_ir::envvar::var("STILL_NESTED_FACES").as_deref() == Ok("1") {
+            let count = nested_faces::partition(&mut tris, &materials);
+            if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!("nb: partitioned {count} nested opaque faces");
+            }
+        }
         let radius = scene_radius_from_tris(&tris);
         (tris, OnceLock::new(), materials, obj_ids, radius)
     };
@@ -5489,7 +5525,16 @@ fn try_trace(
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let device = opts.trace_device();
+    // The infallible API promises CPU fallback. Honor the requested
+    // samples there and make any change of explicit device visible.
+    let device = if require_gpu {
+        opts.gpu_compatible_device()?
+    } else {
+        opts.trace_device().unwrap_or_else(|error| {
+            eprintln!("nb: {error} Falling back to CPU.");
+            RenderDevice::Cpu
+        })
+    };
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
     }
@@ -5534,7 +5579,7 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut volume_focus = None;
+    let mut passes = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
@@ -5589,7 +5634,11 @@ fn try_trace(
                     ms: g.denoise_ms,
                     scale: g.denoise_scale,
                 });
-                volume_focus = g.volume_focus;
+                passes = Some(StillPasses {
+                    volume_focus: g.volume_focus,
+                    variance: g.variance,
+                    direct_beam: g.beam,
+                });
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -5755,7 +5804,7 @@ fn try_trace(
         used_device,
         transmissive,
         scene.environment.fog_box.as_ref(),
-        volume_focus,
+        passes,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
         accumulator,
@@ -7456,6 +7505,7 @@ fn finish_hdr(
                 policy,
                 choice == Denoiser::OidnQuality,
                 opts.denoise_scale,
+                (output == Output::Still).then_some(opts.seed),
             ) {
                 denoiser = if on.starts_with("oidn-packed-") || on == "oidn-full-joint-metal" {
                     on
@@ -7525,6 +7575,19 @@ fn finish_hdr(
                     v
                 };
                 let mut v = v;
+                if output == Output::Still
+                    && !transmissive
+                    && choice == Denoiser::OidnQuality
+                    && win.w == win.film_w
+                    && win.h == win.film_h
+                    && neoblender_ir::envvar::var("STILL_GUIDED_CHROMA").as_deref() == Ok("1")
+                {
+                    let start = Instant::now();
+                    guided_chroma::apply(wu, &color, &albedo, &mut v);
+                    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                        eprintln!("nb: guided chroma {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+                    }
+                }
                 if output == Output::Still
                     && transmissive
                     && choice == Denoiser::OidnQuality
@@ -7606,6 +7669,14 @@ fn finish_hdr(
     )
 }
 
+/// Auxiliary scene-linear passes that only Metal stills can supply.
+#[derive(Default)]
+struct StillPasses {
+    volume_focus: Option<(u32, Vec<u16>)>,
+    variance: Option<Vec<f32>>,
+    direct_beam: Option<Vec<[f32; 3]>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_render(
     opts: &PathTraceOptions,
@@ -7619,17 +7690,22 @@ fn finish_render(
     device: &'static str,
     transmissive: bool,
     fog: Option<&neoblender_ir::FogBox>,
-    volume_focus: Option<(u32, Vec<u16>)>,
+    passes: Option<StillPasses>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
     accumulator: Option<&mut FilmMean>,
 ) -> (ImageBuffer, PathTraceStats) {
-    // Only the volume refinement below needs an independent noisy film.
+    let StillPasses {
+        volume_focus,
+        variance,
+        direct_beam,
+    } = passes.unwrap_or_default();
+    // Both glass detail and volume refinement need the original noisy film.
     // Hand ownership to finish_hdr in the common case so the raw path can
     // postprocess the traced radiance in place.
     let refine = fog.filter(|_| spp >= 64 && crate::renderer_core_enabled());
     let mut noisy = color;
-    let input = if refine.is_some() {
+    let input = if refine.is_some() || variance.is_some() {
         std::borrow::Cow::Borrowed(noisy.as_slice())
     } else {
         std::borrow::Cow::Owned(std::mem::take(&mut noisy))
@@ -7648,6 +7724,29 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
+    #[cfg(target_os = "macos")]
+    if let Some(variance) = variance.filter(|_| stats.denoiser == "oidn-quality-metal") {
+        let start = Instant::now();
+        let detail = neoblender_ir::envvar::var("STILL_GLASS_DETAIL");
+        let (line, chroma) = match detail.as_deref() {
+            Ok("tangent") => (true, false),
+            Ok("contrast") => (false, true),
+            Ok("full") => (true, true),
+            _ => (false, false),
+        };
+        if line || chroma || matches!(detail.as_deref(), Ok("edge" | "rgb")) {
+            crate::metal_still::edge_detail(w as usize, &noisy, &variance, &mut final_hdr);
+            if line || chroma || detail.as_deref() == Ok("rgb") {
+                crate::metal_still::reduce_ringing(w as usize, &noisy, &variance, &mut final_hdr);
+            }
+            if line || chroma {
+                crate::metal_still::glass_residuals(w as usize, &noisy, &variance, &mut final_hdr, line, chroma);
+            }
+        } else {
+            crate::metal_still::glass_detail(w as usize, &noisy, &variance, &mut final_hdr);
+        }
+        stats.denoise_ms += start.elapsed().as_secs_f64() * 1e3;
+    }
     if let Some(medium) = refine.filter(|_| stats.denoiser.starts_with("oidn-quality")) {
         let start = Instant::now();
         let (base, counts) = volume_focus.unwrap_or((spp, Vec::new()));
@@ -7662,6 +7761,16 @@ fn finish_render(
         }
         volume::refine(&mut final_hdr, &noisy, medium, base, w as usize, &counts);
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
+    }
+    // Keep resolved highlights out of the residual denoiser. Recombine
+    // in scene linear, before camera effects, exposure and bloom.
+    if let Some(beam) = direct_beam {
+        debug_assert_eq!(beam.len(), final_hdr.len());
+        for (c, src) in final_hdr.iter_mut().zip(beam) {
+            for k in 0..3 {
+                c[k] += src[k];
+            }
+        }
     }
     if let Some(post) = post {
         post.apply(&mut final_hdr);
@@ -7829,7 +7938,7 @@ pub(crate) fn capture_hdr(
     opts: &PathTraceOptions,
     plan: crate::lightmix::GroupPlan,
 ) -> Result<crate::HdrFrame, String> {
-    let device = opts.trace_device();
+    let device = opts.trace_device()?;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu && !crate::metal_pt::disabled() {
         return capture_metal(scene, frame, opts, plan);
@@ -8022,38 +8131,46 @@ impl AnimRenderStats {
     }
 }
 
-#[cfg(any(target_os = "macos", feature = "cuda"))]
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
 pub(crate) fn resolve_gpu_camera(
     scene: &Scene,
     frame: &EvaluatedFrame,
     aspect: f64,
 ) -> (crate::temporal::CameraFrame, f32, f32) {
-    let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
-    let forward = (target - eye).normalized();
-    let up_ref = if forward.dot(up).abs() > 0.999 {
-        if forward.y.abs() < 0.9 {
-            Vec3::Y
-        } else {
-            Vec3::X
-        }
-    } else {
-        up
-    };
-    let right = forward.cross(up_ref).normalized();
-    let cam_up = right.cross(forward).normalized();
-    let fov_y = cam.fov_y_rad(aspect).clamp(0.01, 3.0);
-    let half_h = (fov_y * 0.5).tan() as f32;
-    let half_w = half_h * aspect as f32;
+    let (rays, aperture, focus) = still_camera(scene, frame, aspect);
     let cf = crate::temporal::CameraFrame {
-        eye: [eye.x as f32, eye.y as f32, eye.z as f32],
-        fwd: [forward.x as f32, forward.y as f32, forward.z as f32],
-        right: [right.x as f32, right.y as f32, right.z as f32],
-        up: [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32],
-        half_w,
-        half_h,
+        eye: rays.eye,
+        fwd: rays.fwd,
+        right: rays.right,
+        up: rays.up,
+        half_w: rays.half_w,
+        half_h: rays.half_h,
     };
-    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
     (cf, aperture, focus)
+}
+
+#[test]
+fn gpu_camera_uses_the_evaluated_lens_focus_and_aperture() {
+    let scene = Scene {
+        units: neoblender_ir::Units::Meters,
+        ..Default::default()
+    };
+    let mut frame = EvaluatedFrame {
+        camera_pos: [0., -5., 0.],
+        ..Default::default()
+    };
+    for (lens, fstop, focus) in [(36., 2., 1.5), (72., 8., 4.)] {
+        frame.camera_optics = neoblender_ir::CameraOptics {
+            lens_mm: Some(lens),
+            fstop: Some(fstop),
+            focus_distance: Some(focus),
+        };
+        let (cam, radius, distance) = resolve_gpu_camera(&scene, &frame, 2.);
+        assert!((cam.half_w - (18. / lens) as f32).abs() < 1e-6);
+        assert_eq!(cam.half_h, cam.half_w * 0.5);
+        assert!((radius - (0.0005 * lens / fstop) as f32).abs() < 1e-6);
+        assert_eq!(distance, focus as f32);
+    }
 }
 
 /// Frame-owned output or in-flight GPU leases. The ordered writer waits for
@@ -9560,4 +9677,35 @@ fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
         assert!(label == Label::Mirror && mass > 0.);
         assert_eq!(wo, n);
     }
+}
+
+/// Benchmark-only reciprocity probe. Remove the projected cosine from the response.
+#[cfg(feature = "bench-linear")]
+#[doc(hidden)]
+pub fn physics_brdf(m: Material, a: f32, b: f32) -> [f32; 3] {
+    let mi = MatInfo {
+        m,
+        emission: [0.; 3],
+        transparency: 0.,
+        bump: None,
+        has_proc: false,
+        maps: None,
+    };
+    let n = [0., 0., 1.];
+    let wi = [a.sin(), 0., a.cos()];
+    let wo = [b.sin(), 0., b.cos()];
+    let c = build_closure(
+        &mi,
+        mi.m.base_color,
+        mi.m.roughness,
+        mi.m.metallic,
+        [0.; 3],
+        n,
+        n,
+        wi,
+        false,
+        0.,
+        None,
+    );
+    eval_closure(&c, wi, wo).0.map(|x| x / wo[2])
 }

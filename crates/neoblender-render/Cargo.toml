@@ -32,8 +32,16 @@ objc2-foundation = "0.3"
 objc2-metal = "0.3"
 
 [features]
+# macOS stills use libraries compiled for the local SDK. Keep a source-only build available.
+default = ["still-metallib"]
 # Opt-in, same-frame evidence for the standalone benchmark, never on by default.
 bench-linear = []
+# Local worker telemetry, never part of the normal product or Cycles.
+bench-oidn-commands = ["bench-linear", "dep:cc"]
+# Separate Studio R5 optical transport diagnostic. Excluded from official paired runs.
+huge-optical-probe = ["huge-scenes"]
+# Bundle the default still libraries on macOS. Unavailable tools fall back to runtime compilation.
+still-metallib = ["dep:dispatch2"]
 huge-scenes = ["dep:libc", "dep:block2", "dep:dispatch2"]
 # NVIDIA backend: OptiX (RT cores) + CUDA path tracer and OptiX denoiser (`src/cuda_pt.rs`, `src/cuda/`).
 # Building it for real needs the CUDA toolkit (CUDA_PATH) and the OptiX headers (OPTIX_ROOT); without them the
@@ -47,3 +55,7 @@ cc = { version = "1.2", optional = true }
 [[example]]
 name = "instanced"
 required-features = ["huge-scenes"]
+
+[[example]]
+name = "physics_audit"
+required-features = ["huge-scenes", "bench-linear"]
