@@ -22,6 +22,48 @@ Unsupported operations are deliberately not silently emulated. The historical co
 
 For isolated local Blender sessions, set `NEOBLENDER_BLENDER_SOCKET=/tmp/neoblender-example.sock`. Unix-domain socket paths have a small platform-specific maximum length; the bridge rejects overlong paths before launching a daemon and reaps a newly launched daemon if startup fails.
 
+### Zoom and focus pulls
+
+[The dolly example](../examples/10_bpy_focus_pull.py) moves the camera closer while
+shifting focus between two subjects. Try frames 1, 25 and 49.
+
+```sh
+neoblender bpy examples/10_bpy_focus_pull.py --native-only --ir pull.json
+neoblender render pull.json --frame 25 --pathtrace middle.png -W 640 -H 360 -s 16
+```
+
+Key the camera **object** for motion and its **data** for optics. The capture
+keeps fractional keys and copies shared data curves to each linked camera.
+
+```python
+import bpy
+data = bpy.context.scene.camera.data
+data.dof.use_dof = True
+for frame, mm, distance, fstop in [(1, 35, 2, 2.8), (49, 70, 5, 4)]:
+    data.lens = mm
+    data.dof.focus_distance = distance
+    data.dof.aperture_fstop = fstop
+    for path in ("lens", "dof.focus_distance", "dof.aperture_fstop"):
+        data.keyframe_insert(data_path=path, frame=frame)
+```
+
+Focus distance uses scene units. New cameras start at 50 mm with depth of field
+off. Enabling it defaults to a focus distance of 10 and f/2.8. A direct
+`data.dof.keyframe_insert(data_path="focus_distance", frame=1)` also works.
+Omit `frame` to use the current scene frame. For three or more keys, set
+`bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"`
+before inserting keys, or edit the data action's channel bag. Linear and
+constant segments and two-key auto-clamped Bezier curves are supported.
+Object-based focus, animated DOF switches, DOF keys with DOF disabled,
+nonconstant extrapolation and unsupported handle shapes require Blender.
+
+The default bpy GLB export omits cameras. To include them, end the script with
+`bpy.ops.export_scene.gltf(filepath="pull.glb", export_cameras=True)`.
+Standard glTF viewers see the first projection. Animated optics are preserved
+in `camera.extras.neoblenderOptics` and in the native scene IR.
+
+### Compatibility benchmark
+
 Corpus provenance: `bench/bpy_compat_bench.py` collects `bench/eval/results/*/responses/*/*/bpy/*.md`. Of the 889 files, 687 are bpy answers by four Claude models (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) to the project's own 24 eval tasks (runs `sub_pilot_v1`, `sub_v2`, `sub_v3`; the bpy replies repeat across the last two) and 202 are replay files from `make_replay.py` (reference, near and deliberately broken variants). No script comes from outside the project and there is no held-out set, and native support was developed against this corpus: coverage numbers measure in-distribution agent output, not bpy in general.
 
 R13 offline inventory (889 files, 875 parseable, 363 unique scripts): 322 native kernel passes (88.71%), up from 304 (83.75%). 18 additional scripts received real resident-Blender geometry checks. Remaining largest blocker: armatures/IK (14 distinct scripts). Deprecated/nonexistent operators and invalid scripts remain rejected; do not change the denominator or claim their compatibility.
