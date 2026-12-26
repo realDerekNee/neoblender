@@ -75,8 +75,7 @@ pub fn diagnostics(warm: bool) -> Value {
     let agx = crate::tonemap::agx_lut().is_some();
     if !agx {
         notes.push(
-            "Blender's AgX LUT not found: AgX uses the analytic fit (set NEOBLENDER_BLENDER to match Blender exactly)"
-                .into(),
+            "Using analytic AgX. For a table, unset NB_AGX_ANALYTIC and point NB_AGX_LUT to AgX_Base_sRGB.cube.".into(),
         );
     }
     let adaptive = crate::adaptive::Adaptive::new(1024, crate::adaptive::DEFAULT_THRESHOLD, 0).map(|a| {
@@ -91,6 +90,7 @@ pub fn diagnostics(warm: bool) -> Value {
         "gpu": gpu,
         "denoisers": { "gpu": gpu_denoiser, "oidn_gpu": oidn_gpu, "oidn_cpu": oidn_cpu },
         "agx_lut": agx,
+        "agx_profile": crate::tonemap::agx_profile(crate::ViewTransform::AgX),
         "cache_dir": crate::cache_dir::neoblender_cache_dir().to_string_lossy(),
         "adaptive_sampling": {
             "default": "on for denoised stills, off for --no-denoise (NB_ADAPTIVE=off|<threshold>|auto)",

@@ -215,6 +215,7 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions) -> V
         "max_bounces": opts.max_bounces.max(1),
         "denoise": denoise,
         "view": format!("{:?}", opts.view),
+        "agx_profile": crate::tonemap::agx_profile(opts.view),
         "exposure": opts.exposure,
         "seed": opts.seed,
         "adaptive": crate::adaptive::Adaptive::for_still(spp, denoise).map(|a| [a.threshold, a.min_samples as f32]),
@@ -306,6 +307,7 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("max_bounces", "bounce limit"),
         ("denoise", "denoising (--no-denoise)"),
         ("view", "view transform (--look)"),
+        ("agx_profile", "AgX display table (NB_AGX_LUT)"),
         ("exposure", "exposure"),
         ("seed", "seed"),
         ("adaptive", "adaptive sampling (NB_ADAPTIVE)"),
@@ -314,6 +316,9 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("haze", "haze / ground fog"),
         ("sky", "sky (its sun or turbidity)"),
     ] {
+        if key == "agx_profile" && last.get(key).is_none() {
+            continue; // Pre-profile records can only be checked by view name.
+        }
         if !same_value(last.get(key), now.get(key)) {
             let show = |v: Option<&Value>| match (key, v) {
                 ("camera", _) => String::new(),
@@ -457,6 +462,10 @@ pub fn render_over(
                 base_path.display(),
                 diff.join("; ")
             ));
+        }
+        if rec.get("agx_profile").is_none() && !now["agx_profile"].is_null() {
+            warnings
+                .push("the last render predates AgX table checks; a different table may leave a visible seam".into());
         }
         let last_dev = rec["device"].as_str().unwrap_or("");
         let dev = opts.trace_device();

@@ -1,8 +1,8 @@
 //! Display transforms matching Blender's color management, so NeoBlender PNGs look like Blender renders.
 //!
 //! * `AgX` (Blender's default view): exact when Blender's own `AgX_Base_sRGB.cube` can be found on this
-//!   machine (Blender.app, a `bpy` wheel next to the binary, or `HB_AGX_LUT`); the LUT is read at run
-//!   time and cached as raw floats, never redistributed. Without it, a published analytic AgX fit is used.
+//!   machine (Blender.app, a `bpy` wheel next to the binary, or `NB_AGX_LUT`); the LUT is read at run
+//!   time and cached with its source version, never redistributed. Without it a published analytic AgX fit is used.
 //! * `Standard`: plain sRGB OETF.
 //!
 //! Pipeline for AgX (Blender 5.x "AgX Base Rec.1886" view on an sRGB display):
@@ -10,7 +10,13 @@
 //!   -> Rec.1886 decode (x^2.4) -> sRGB piecewise encode.
 
 use crate::image::{linear_to_srgb as srgb_oetf, linear_to_srgb_u8};
-use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
+mod agx_file;
+#[cfg(any(not(target_arch = "wasm32"), test))]
+mod cube;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use agx_file::agx_daemon_stamp;
 use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,163 +86,15 @@ pub struct AgxLut {
 
 static LUT: OnceLock<Option<AgxLut>> = OnceLock::new();
 
-fn candidate_lut_paths() -> Vec<PathBuf> {
-    let mut v = Vec::new();
-    if let Ok(p) = neoblender_ir::envvar::var("AGX_LUT") {
-        v.push(PathBuf::from(p));
-    }
-    let rel = "datafiles/colormanagement/luts/AgX_Base_sRGB.cube";
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for app in [
-        "/Applications",
-        "/Applications/Blender",
-        &format!("{}/Applications", std::env::var("HOME").unwrap_or_default()),
-    ] {
-        if let Ok(rd) = std::fs::read_dir(app) {
-            for e in rd.flatten() {
-                let name = e.file_name().to_string_lossy().to_string();
-                if name.starts_with("Blender") && name.ends_with(".app") {
-                    roots.push(e.path().join("Contents/Resources"));
-                }
-            }
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        // <repo>/target/release/neoblender -> <repo>/.venv-bpy/lib/python3.*/site-packages/bpy
-        for anc in exe.ancestors().skip(1).take(4) {
-            let lib = anc.join(".venv-bpy/lib");
-            if let Ok(rd) = std::fs::read_dir(&lib) {
-                for e in rd.flatten() {
-                    roots.push(e.path().join("site-packages/bpy"));
-                }
-            }
-        }
-    }
-    for linux in ["/usr/share/blender", "/opt/blender"] {
-        roots.push(PathBuf::from(linux));
-    }
-    // Windows installs: C:\Program Files\Blender Foundation\Blender 5.x\<version>\datafiles
-    for var in ["ProgramFiles", "ProgramW6432"] {
-        if let Some(pf) = std::env::var_os(var) {
-            if let Ok(rd) = std::fs::read_dir(Path::new(&pf).join("Blender Foundation")) {
-                roots.extend(rd.flatten().map(|e| e.path()));
-            }
-        }
-    }
-    // A Blender install the bridge is pointed at (Linux / Windows tarballs keep `<version>/datafiles` next to the
-    // executable).
-    for var in ["NEOBLENDER_BLENDER", "HYPERBLEND_BLENDER"] {
-        if let Some(dir) = std::env::var_os(var).and_then(|b| PathBuf::from(b).parent().map(Path::to_path_buf)) {
-            roots.push(dir);
-        }
-    }
-    for r in roots {
-        if let Ok(rd) = std::fs::read_dir(&r) {
-            let mut vers: Vec<PathBuf> = rd
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.join(rel).is_file())
-                .collect();
-            vers.sort();
-            for p in vers.into_iter().rev() {
-                v.push(p.join(rel));
-            }
-        }
-    }
-    v
-}
+#[cfg(not(target_arch = "wasm32"))]
+use agx_file::load as load_lut;
 
-fn cache_path() -> Option<PathBuf> {
-    Some(crate::cache_dir::neoblender_cache_dir().join("agx_base_srgb.f32"))
-}
-
-fn parse_cube(text: &str) -> Option<AgxLut> {
-    let mut n = 0usize;
-    let mut vals: Vec<[f32; 3]> = Vec::new();
-    for line in text.lines() {
-        let s = line.trim();
-        if s.is_empty() || s.starts_with('#') {
-            continue;
-        }
-        if let Some(rest) = s.strip_prefix("LUT_3D_SIZE") {
-            n = rest.trim().parse().ok()?;
-            vals.reserve(n * n * n);
-            continue;
-        }
-        let c = s.as_bytes()[0];
-        if c.is_ascii_alphabetic() {
-            continue;
-        }
-        let mut it = s.split_whitespace().map(|t| t.parse::<f32>());
-        let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) = (it.next(), it.next(), it.next()) else {
-            continue;
-        };
-        vals.push([r, g, b]);
-    }
-    if n < 2 || vals.len() != n * n * n {
-        return None;
-    }
-    // .cube order: red fastest. Re-index to (r * n + g) * n + b.
-    let mut data = vec![[0.0f32; 3]; n * n * n];
-    for b in 0..n {
-        for g in 0..n {
-            for r in 0..n {
-                data[(r * n + g) * n + b] = vals[(b * n + g) * n + r];
-            }
-        }
-    }
-    Some(AgxLut { n, data })
-}
-
+#[cfg(target_arch = "wasm32")]
 fn load_lut() -> Option<AgxLut> {
-    if neoblender_ir::envvar::var("AGX_ANALYTIC").is_ok() {
-        return None;
-    }
-    if let Some(cp) = cache_path() {
-        if let Ok(bytes) = std::fs::read(&cp) {
-            if bytes.len() >= 4 {
-                let n = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
-                if n >= 2 && bytes.len() == 4 + n * n * n * 12 {
-                    let mut data = Vec::with_capacity(n * n * n);
-                    for c in bytes[4..].chunks_exact(12) {
-                        data.push([
-                            f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
-                            f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
-                            f32::from_le_bytes([c[8], c[9], c[10], c[11]]),
-                        ]);
-                    }
-                    return Some(AgxLut { n, data });
-                }
-            }
-        }
-    }
-    for p in candidate_lut_paths() {
-        if let Ok(text) = std::fs::read_to_string(&p) {
-            if let Some(lut) = parse_cube(&text) {
-                if let Some(cp) = cache_path() {
-                    let mut bytes = Vec::with_capacity(4 + lut.data.len() * 12);
-                    bytes.extend_from_slice(&(lut.n as u32).to_le_bytes());
-                    for v in &lut.data {
-                        for c in v {
-                            bytes.extend_from_slice(&c.to_le_bytes());
-                        }
-                    }
-                    if let Some(parent) = cp.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
-                    let tmp = cp.with_extension("tmp");
-                    if std::fs::write(&tmp, &bytes).is_ok() {
-                        let _ = std::fs::rename(&tmp, &cp);
-                    }
-                }
-                return Some(lut);
-            }
-        }
-    }
     None
 }
 
-/// True when Blender's exact AgX LUT is in use (false = analytic fallback).
+/// True when a lookup table is in use (false = analytic fallback).
 pub fn agx_is_exact() -> bool {
     LUT.get_or_init(load_lut).is_some()
 }
@@ -254,9 +112,24 @@ pub(crate) fn agx_gpu_lut() -> Option<(u32, &'static [[f32; 3]], [[f32; 4]; 3], 
 
 /// Blender's AgX Base sRGB LUT as loaded for [`display_encode`]: size `n` and `n^3` RGB entries indexed
 /// `(r * n + g) * n + b` (GPU display transforms upload it).
-#[allow(dead_code)]
 pub(crate) fn agx_lut() -> Option<(usize, &'static [[f32; 3]])> {
     LUT.get_or_init(load_lut).as_ref().map(|l| (l.n, l.data.as_slice()))
+}
+
+/// Display transform identity for matching a region against an existing
+/// frame. Hash the decoded data once so copies and comments do not matter.
+pub fn agx_profile(view: ViewTransform) -> Option<&'static str> {
+    if !matches!(view, ViewTransform::AgX | ViewTransform::AgXPunchy) {
+        return None;
+    }
+    let Some((size, data)) = agx_lut() else {
+        return Some("analytic");
+    };
+    static PROFILE: OnceLock<String> = OnceLock::new();
+    Some(PROFILE.get_or_init(|| {
+        let crc = crc32fast::hash(bytemuck::cast_slice(data));
+        format!("cube-{size}-{crc:08x}")
+    }))
 }
 
 /// Constants of the LUT path of [`display_encode`] (Rec.709 -> AgX log encoding), shared with GPU ports.

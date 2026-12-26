@@ -87,6 +87,9 @@ pub(crate) fn capture(
         img.save_png(path)?;
         details["capture"] = json!(file);
         details["ms"] = json!(elapsed(start));
+        if let Some(profile) = neoblender_render::tonemap::agx_profile(opts.view) {
+            details["agx_profile"] = json!(profile);
+        }
         artifact(path, "pathtrace", details);
         if !json_mode() {
             println!("PATHTRACE {} from {}", path.display(), file.display());
@@ -247,6 +250,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             &target,
             "relight",
             json!({"gains":e.gains,"look":e.view.name(),"exposure":e.exposure,
+            "agx_profile":neoblender_render::tonemap::agx_profile(e.view),
             "width":image.width,"height":image.height,"trace_ms":0,"edit_ms":edit_ms,"ms":elapsed(t)}),
         );
         if !json_mode() {
