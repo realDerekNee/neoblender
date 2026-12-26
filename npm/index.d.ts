@@ -107,17 +107,30 @@ export interface Preview {
   readonly samples: number;
   /** Number of pixels already sampled in an incomplete pass. Zero at a checkpoint. */
   readonly partialPixels: number;
+  /** Selected timeline position, including any fractional part. */
+  readonly frame: number;
+  /** True for self-contained scenes with no animation outside the camera. */
+  readonly canSetFrame: boolean;
+  /** Current focus plane in scene units and f-number, or null for a pinhole.
+   *  This snapshot also reflects target tracking and authored camera animation. */
+  readonly focus: { distance: number; fstop: number } | null;
+  /** Seek the authored camera and focus, replacing manual edits even at the current
+   *  frame. Returns true if sampling restarted. Throws on unsupported scenes or invalid poses. */
+  setFrame(frame: number): boolean;
   /** Reproject the current camera without auto-framing. Returns true if the size
    *  changed and all sample progress was reset. Films with guides need at least 4x4. */
   resize(width: number, height: number): boolean;
   /** A detached copy of the current framing, initially the evaluated scene camera. */
   readonly camera: PreviewCamera;
-  /** Edit any camera fields or pass null to restore the original framing. Keeps explicit
+  /** Edit any camera fields or pass null to restore this frame's authored camera. Keeps explicit
    *  focus settings. Returns true if the film restarted, including any partial pass. */
   setCamera(update: PreviewCameraUpdate | null): boolean;
   /** Axial distance in scene units to the first visible surface at an integer pixel
    *  (origin at top left). Returns undefined for sky. Does not affect sampling. */
   focusDistance(x: number, y: number): number | undefined;
+  /** Pick a point in the continuous image. Coordinates are normalized to
+   *  [0, 1] from the top left. This does not round to preview pixels. */
+  focusDistanceAt(u: number, v: number): number | undefined;
   /** Use a positive distance and fstop >= 0.1, or null for a pinhole.
    *  Returns true if optics changed and all passes, including partial progress, were reset. */
   setFocus(value: { distance: number; fstop: number } | null): boolean;
@@ -291,7 +304,7 @@ export class Scene {
   renderFilmstrip(opts?: { width?: number; height?: number; samples?: StudioSamples }): Uint8Array;
   blueprintSvg(opts?: { frame?: number }): string;
   renderPathtrace(opts?: PathtraceOptions): PathtraceResult;
-  /** A snapshot of one frame, independent of the lifetime of the scene. */
+  /** A snapshot with editable framing, independent of the lifetime of the scene. */
   createPreview(options?: PreviewOptions): Preview;
   /** Frozen light groups and display effects. Explicitly free after the last edit. */
   captureLightMix(options?: LightMixOptions): LightMix;

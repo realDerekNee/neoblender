@@ -1,31 +1,45 @@
 #!/usr/bin/env node
 import {NodeIO} from '@gltf-transform/core';
+import {CameraPointers} from './camera-pointer.mjs';
 import {ALL_EXTENSIONS,KHRTextureBasisu} from '@gltf-transform/extensions';
 import {meshopt,getTextureColorSpace} from '@gltf-transform/functions';
 import {encodeToKTX2} from 'ktx2-encoder';
 import sharp from 'sharp';
 import {MeshoptEncoder,MeshoptDecoder} from 'meshoptimizer';
-import {promises as fs} from 'node:fs';
+import {promises as fs, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const out=path.resolve(process.argv[2]||'three-viewer');
 const original=path.join(out,'raw.glb'), packed=path.join(out,'scene.glb');
+// The CLI has already decoded the source. Read just the selected frame's
+// viewer metadata before allocating the GLB and the meshopt working set.
+// Keep the file path for texture resolution and standalone pack.mjs calls.
+const source=process.argv[3], frameIndex=Number(process.argv[4]||0), mode=process.argv[5];
+async function viewerHints(){
+ if(!source||mode==='--native')return [];
+ if(mode==='--hints-stdin')return JSON.parse(readFileSync(0,'utf8'));
+ const capture=JSON.parse(await fs.readFile(source,'utf8'));
+ if(capture.format!=='neoblender-three-capture-v1')return [];
+ return [capture.frames[frameIndex]||capture.frames[0],capture.textures];
+}
+const [frame,textures]=await viewerHints();
 await Promise.all([MeshoptEncoder.ready,MeshoptDecoder.ready]);
-const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'meshopt.encoder':MeshoptEncoder,'meshopt.decoder':MeshoptDecoder});
+const io=new NodeIO().registerExtensions([...ALL_EXTENSIONS,CameraPointers]).registerDependencies({'meshopt.encoder':MeshoptEncoder,'meshopt.decoder':MeshoptDecoder});
 const doc=await io.read(original);
+const zoom=doc.getRoot().listExtensionsUsed().find(ext=>ext instanceof CameraPointers);
+const animatedCameras=new Set(zoom?.targets.values());
 // Reattach preserved image thumbnails to the reverse viewer. The native
 // material palette is still used by the native path tracer, not double-applied.
-const source=process.argv[3], frameIndex=Number(process.argv[4]||0), txRestored=new Map();
-if(source){
- const capture=JSON.parse(await fs.readFile(source,'utf8'));
- if(capture.format==='neoblender-three-capture-v1'){
-  const frame=capture.frames[frameIndex]||capture.frames[0], root=path.dirname(path.resolve(source));
-  if(frame.sourceCamera?.fov>0)for(const camera of doc.getRoot().listCameras()){if(camera.getType()==='perspective')camera.setYFov(frame.sourceCamera.fov*Math.PI/180);}
+const txRestored=new Map();
+if(frame){
+  const root=path.dirname(path.resolve(source)), assets=new Map();
+  for(const asset of textures??[])if(!assets.has(asset.key))assets.set(asset.key,asset);
+  if(frame.sourceCamera?.fov>0)for(const camera of doc.getRoot().listCameras()){if(camera.getType()==='perspective'&&!animatedCameras.has(camera))camera.setYFov(frame.sourceCamera.fov*Math.PI/180);}
   for(const node of doc.getRoot().listNodes()){
    const ref=frame.textureRefs?.[node.getName()];
    if(!ref||typeof ref==='string'||!node.getMesh())continue;
-   const asset=capture.textures.find(t=>t.key===ref.key);if(!asset)continue;
+   const asset=assets.get(ref.key);if(!asset)continue;
    let texture=txRestored.get(ref.key);
    if(!texture){
     const file=await fs.realpath(path.resolve(root,asset.file));
@@ -51,7 +65,6 @@ if(source){
     }primitive.setAttribute('TEXCOORD_0',uv);}
    }
   }
- }
 }
 // Use UASTC for both color and data maps to avoid reducing normal-map quality.
 const ktxResults=[];
@@ -71,6 +84,7 @@ await doc.transform(meshopt({encoder:MeshoptEncoder,level:'high'}));
 await io.write(packed,doc);
 const hasEnv=await fs.stat(path.join(out,'environment.hdr')).then(()=>true,()=>false);
 const report={original_bytes:(await fs.stat(original)).size,packed_bytes:(await fs.stat(packed)).size,meshopt:true,
+  camera_zoom_tracks:zoom?.targets.size??0,
   textures:doc.getRoot().listTextures().length,ktx2:ktxResults,restored_capture_textures:txRestored.size,
   lighting:source?'native glTF light mapping':'Blender COMPAT unitless light mapping (approximate)',
   environment:hasEnv?'baked native environment HDR':'Blender world not included by glTF exporter',
@@ -78,6 +92,7 @@ const report={original_bytes:(await fs.stat(original)).size,packed_bytes:(await 
 await fs.writeFile(path.join(out,'conversion.json'),JSON.stringify(report,null,2));
 const third=path.join(here,'node_modules/three');
 await fs.mkdir(path.join(out,'three'),{recursive:true});
+await fs.copyFile(path.join(here,'camera-zoom.mjs'),path.join(out,'camera-zoom.mjs'));
 await fs.cp(path.join(third,'build'),path.join(out,'three/build'),{recursive:true});
 await fs.cp(path.join(third,'examples/jsm'),path.join(out,'three/addons'),{recursive:true});
 await fs.writeFile(path.join(out,'index.html'),`<!doctype html><html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -86,6 +101,7 @@ await fs.writeFile(path.join(out,'index.html'),`<!doctype html><html><meta chars
 <script type="importmap">{"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/addons/"}}</script>
 <script type="module">
 import * as THREE from 'three';
+import {attachCameraControls,bindCameraZoom} from './camera-zoom.mjs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
@@ -101,9 +117,10 @@ const box=new THREE.Box3().setFromObject(g.scene), center=box.getCenter(new THRE
 let importedCamera=null;g.scene.traverse(o=>{if(o.isCamera&&!importedCamera)importedCamera=o;});
 const cam=importedCamera||new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.001,Math.max(100,d*10));if(!importedCamera){cam.position.copy(center).add(new THREE.Vector3(d,d*.65,d));cam.lookAt(center);}
 if(cam.isPerspectiveCamera){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}
-const controls=new OrbitControls(cam,r.domElement);controls.target.copy(center);if(!importedCamera)controls.update();
-let mixer=null;if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);mixer.clipAction(g.animations[0]).play();}
-let last=performance.now();r.setAnimationLoop(now=>{const dt=Math.min(.1,(now-last)/1000);last=now;mixer?.update(dt);r.render(s,cam);});
+const updateProjection=await bindCameraZoom(THREE,g);
+let mixer=null;if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);mixer.clipAction(g.animations[0]).play();mixer.update(0);updateProjection();}
+attachCameraControls(OrbitControls,cam,r.domElement,center);
+let last=performance.now();r.setAnimationLoop(now=>{const dt=Math.min(.1,(now-last)/1000);last=now;mixer?.update(dt);updateProjection();r.render(s,cam);});
 window.addEventListener('resize',()=>{r.setSize(innerWidth,innerHeight);if(cam.isPerspectiveCamera){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}});
 r.render(s,cam);const pixel=new Uint8Array(4);r.getContext().readPixels(Math.floor(r.domElement.width/2),Math.floor(r.domElement.height/2),1,1,r.getContext().RGBA,r.getContext().UNSIGNED_BYTE,pixel);
 window.__NEOBLENDER_VIEWER_READY={objects:g.scene.children.length,animations:g.animations.length,drawCalls:r.info.render.calls,camera:cam.position.toArray(),direction:cam.getWorldDirection(new THREE.Vector3()).toArray(),bounds:[box.min.toArray(),box.max.toArray()],pixel:Array.from(pixel)};
