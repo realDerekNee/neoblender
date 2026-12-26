@@ -164,6 +164,32 @@ including the last partial span. Adaptive convergence still uses neighbors
 within the requested rectangle. Liquid pilot passes and the optional
 `NB_GLASS_SPLIT` diagnostic retain their row-based history.
 
+## Motion blur in CPU movies
+
+```sh
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --mp4 product.mp4 --mp4-pathtrace -W 640 -H 480 -s 12 \
+  --shutter 0.5 --motion-steps 4
+```
+
+At frame 10 the CPU evaluates the camera and geometry at 10.0625,
+10.1875, 10.3125 and 10.4375. Each pose gets three distinct sample
+indices. The 12 paths per pixel cover half a frame. The default shutter
+is zero. Studio movies use an instantaneous pose.
+
+The CPU uses up to 16 steps, capped by the number of samples. For motion
+that spans many pixels, increase both the step count and the samples.
+One step gives a sharp midpoint pose. A moving exposure uses fixed
+sampling. Even when the sample counts differ by one, each step receives
+the same time weight. The renderer mixes linear radiance and guide
+planes, then denoises, applies bloom and converts to display colour once.
+Haze and the visible sun follow the individual camera poses. A stationary
+exposure retains the ordinary still path and its sampling settings.
+
+In the Rust video API, pass a fractional frame evaluator for object,
+skeletal and camera motion. Without it, only camera position and target
+are interpolated towards the next available frame. Object poses stay fixed.
+
 ## Scenes with many lights
 
 The CPU tracer and WebAssembly viewer cull indirect ray intersections with

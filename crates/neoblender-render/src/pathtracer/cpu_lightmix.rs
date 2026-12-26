@@ -146,7 +146,7 @@ pub(super) fn capture(
     let (raw, albedo, normal) = if let Some(a) = crate::adaptive::Adaptive::for_still(spp, denoise) {
         render_cpu_adaptive(&ctx, &cam, spp, seed, mode, &ideal, a, &mut film)
     } else {
-        render_cpu_impl::<false>(&ctx, &cam, spp, seed, None, mode, &ideal, &mut film)
+        render_cpu_impl::<false>(&ctx, &cam, 0..spp, seed, None, mode, &ideal, &mut film)
     };
     let trace_ms = t.elapsed().as_secs_f64() * 1000.;
     let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);

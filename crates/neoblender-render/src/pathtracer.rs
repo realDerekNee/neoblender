@@ -39,6 +39,7 @@ mod source_settings;
 pub(crate) use source_settings::source;
 mod cpu_emitters;
 mod cpu_lightmix;
+mod cpu_shutter;
 mod glass_flux;
 mod layer_mean;
 mod preview;
@@ -5130,6 +5131,41 @@ fn physics_lens_scale_is_invariant() {
     assert_eq!(lens_in_scene_units(&cam, Units::Millimeters, 1000.), (0., 1.));
 }
 
+fn still_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::haze::CameraRays, f32, f32) {
+    let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
+    let forward = (target - eye).normalized();
+    let up_ref = if forward.dot(up).abs() > 0.999 {
+        if forward.y.abs() < 0.9 {
+            Vec3::Y
+        } else {
+            Vec3::X
+        }
+    } else {
+        up
+    };
+    let right = forward.cross(up_ref).normalized();
+    let cam_up = right.cross(forward).normalized();
+    let fov_y = cam.fov_y_rad(aspect).clamp(0.01, 3.0);
+    let half_h = (fov_y * 0.5).tan() as f32;
+    let half_w = half_h * aspect as f32;
+    let eye_f = [eye.x as f32, eye.y as f32, eye.z as f32];
+    let fwd_f = [forward.x as f32, forward.y as f32, forward.z as f32];
+    let right_f = [right.x as f32, right.y as f32, right.z as f32];
+    let up_f = [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32];
+    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
+
+    // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
+    let post_rays = crate::haze::CameraRays {
+        eye: eye_f,
+        fwd: fwd_f,
+        right: right_f,
+        up: up_f,
+        half_w,
+        half_h,
+    };
+    (post_rays, aperture, focus)
+}
+
 fn prepare_still(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -5172,38 +5208,15 @@ fn prepare_still(
     let _ = tables();
     lap("lights+tables", tp);
 
-    let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
-    let forward = (target - eye).normalized();
-    let up_ref = if forward.dot(up).abs() > 0.999 {
-        if forward.y.abs() < 0.9 {
-            Vec3::Y
-        } else {
-            Vec3::X
-        }
-    } else {
-        up
-    };
-    let right = forward.cross(up_ref).normalized();
-    let cam_up = right.cross(forward).normalized();
-    let fov_y = cam.fov_y_rad(aspect).clamp(0.01, 3.0);
-    let half_h = (fov_y * 0.5).tan() as f32;
-    let half_w = half_h * aspect as f32;
-    let eye_f = [eye.x as f32, eye.y as f32, eye.z as f32];
-    let fwd_f = [forward.x as f32, forward.y as f32, forward.z as f32];
-    let right_f = [right.x as f32, right.y as f32, right.z as f32];
-    let up_f = [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32];
-    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
-
-    // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
-    let post_rays = crate::haze::CameraRays {
-        eye: eye_f,
+    let (post_rays, aperture, focus) = still_camera(scene, frame, aspect);
+    let crate::haze::CameraRays {
         fwd: fwd_f,
         right: right_f,
         up: up_f,
         half_w,
         half_h,
-    };
-
+        ..
+    } = post_rays;
     let ctx = Ctx {
         tris,
         cpu_bvh,
@@ -6331,22 +6344,23 @@ fn render_cpu(
         return render_cpu_adaptive(ctx, &cam, spp, seed, mode, &ideal, a, &mut ());
     }
     if let Some(path) = split {
-        render_cpu_impl::<true>(ctx, &cam, spp, seed, Some(path), mode, &ideal, &mut ())
+        render_cpu_impl::<true>(ctx, &cam, 0..spp, seed, Some(path), mode, &ideal, &mut ())
     } else {
-        render_cpu_impl::<false>(ctx, &cam, spp, seed, None, mode, &ideal, &mut ())
+        render_cpu_impl::<false>(ctx, &cam, 0..spp, seed, None, mode, &ideal, &mut ())
     }
 }
 
 fn render_cpu_impl<const SPLIT: bool>(
     ctx: &Ctx,
     cam: &CpuCam,
-    spp: u32,
+    samples: std::ops::Range<u32>,
     seed: u32,
     split_path: Option<std::ffi::OsString>,
     mode: CpuGuideMode,
     ideal: &[[f32; 4]],
     layers: &mut impl cpu_lightmix::Layers,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    let spp = samples.end - samples.start;
     let win = cam.win;
     let (w, h) = (win.w, win.h);
     let wu = w as usize;
@@ -6400,7 +6414,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                     band.pixel(px);
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
                     for si in start..end {
-                        let (mut s, o, d) = cam.ray(fx, fy, seed, si);
+                        let (mut s, o, d) = cam.ray(fx, fy, seed, samples.start + si);
                         let mut path_split = GlassSplitSample::default();
                         if primary {
                             path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[index] });
@@ -8231,9 +8245,10 @@ impl AnimSequenceRenderer {
             }
             // Without `look(...)`: callers of animation frames apply it per frame (see video.rs).
             let start = Instant::now();
-            let (image, _) = render_pathtrace_traced(
+            let (image, _) = cpu_shutter::render(
                 scene,
                 frame,
+                shutter_subframes,
                 &PathTraceOptions {
                     width: self.width,
                     height: self.height,
@@ -8315,7 +8330,7 @@ impl AnimSequenceRenderer {
         #[cfg(any(target_os = "macos", feature = "cuda"))]
         let aspect = w as f64 / h as f64;
         #[cfg(not(any(target_os = "macos", feature = "cuda")))]
-        let _ = (next_frame_for_cam_blur, shutter_subframes);
+        let _ = next_frame_for_cam_blur;
         // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
         let seed = if self.temporal_enabled {
             42u32.wrapping_add((frame_index as u32 & 3) * 17)
@@ -8557,7 +8572,7 @@ impl AnimSequenceRenderer {
         };
         let start = Instant::now();
         // The video writer applies the look once, including per-frame grain.
-        let (image, profile) = render_pathtrace_traced(scene, frame, &opts);
+        let (image, profile) = cpu_shutter::render(scene, frame, shutter_subframes, &opts);
         self.stats.denoiser = profile.denoiser;
         let ms = start.elapsed().as_secs_f64() * 1e3;
         if profile.device == "cpu" {

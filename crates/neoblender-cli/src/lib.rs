@@ -1690,6 +1690,8 @@ USAGE:
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)
+      --shutter F            Path-traced exposure in frames, 0 to 1 (default 0)
+      --motion-steps N       Up to 16 poses per exposure, sharing the sample budget (default 4)
     --blend <out.blend>    Compile to 100% native .blend via persistent Blender 5.x daemon
     --cycles <out.png>     Render via persistent Blender 5.x Cycles (Metal GPU / OIDN)
     --eevee <out.png>      Render via persistent Blender 5.x EEVEE
