@@ -23,7 +23,7 @@ struct Capture {
     materials: BTreeMap<String, Material>,
     frames: Vec<Frame>,
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Frame {
     objects: BTreeMap<String, SceneObject>,
     lights: Vec<Light>,
@@ -31,14 +31,23 @@ struct Frame {
     environment: Environment,
     render: Render,
 }
-#[derive(Deserialize, PartialEq)]
+#[derive(Clone, Deserialize, PartialEq)]
 struct Render {
     look: String,
     exposure: f32,
 }
 const FORMAT: &str = "neoblender-three-capture-v1";
-pub fn is_capture(value: &serde_json::Value) -> bool {
-    value.get("format").and_then(|v| v.as_str()) == Some(FORMAT)
+// Find the top-level discriminator even if the writer put it after
+// geometry. Serde skips unrecognised fields without allocating a tree
+// for every vertex, UV, material and frame.
+pub fn is_capture(input: &[u8]) -> Result<bool, String> {
+    #[derive(Deserialize)]
+    struct Header {
+        #[serde(default)]
+        format: serde_json::Value,
+    }
+    let header: Header = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    Ok(header.format.as_str() == Some(FORMAT))
 }
 fn home() -> PathBuf {
     if let Some(dir) = std::env::var_os("NEOBLENDER_THREE_HOME") {
@@ -119,9 +128,47 @@ fn camera_matches_world_up(camera: &Camera, world_up: [f64; 3]) -> bool {
     let reconstructed = right.cross(f).normalized();
     reconstructed.dot(Vec3::from_array(camera.up).normalized()) > 1.0 - 1e-8
 }
+impl Frame {
+    fn into_scene(
+        self,
+        i: usize,
+        fps: f64,
+        mut mesh: impl FnMut(&str) -> Option<TriMesh>,
+        mut material: impl FnMut(&str) -> Option<Material>,
+    ) -> Result<Scene, String> {
+        let mut s = Scene {
+            objects: self.objects,
+            lights: self.lights,
+            cameras: self.cameras,
+            environment: self.environment,
+            capture_display: Some(neoblender_ir::CaptureDisplay {
+                look: self.render.look,
+                exposure: self.render.exposure,
+            }),
+            timeline: Timeline {
+                fps,
+                start_frame: i as u32,
+                end_frame: i as u32,
+            },
+            ..Scene::default()
+        };
+        for o in s.objects.values() {
+            if !s.meshes.contains_key(&o.mesh_id) {
+                let m = mesh(&o.mesh_id).ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?;
+                s.meshes.insert(o.mesh_id.clone(), m);
+            }
+            if !s.materials.contains_key(&o.material_id) {
+                let m = material(&o.material_id).ok_or_else(|| format!("unknown material {}", o.material_id))?;
+                s.materials.insert(o.material_id.clone(), m);
+            }
+        }
+        Ok(s)
+    }
+}
+
 impl Capture {
-    fn decode(value: serde_json::Value) -> Result<Self, String> {
-        let mut b: Self = serde_json::from_value(value).map_err(|e| format!("three capture IR: {e}"))?;
+    fn decode(input: &[u8]) -> Result<Self, String> {
+        let mut b: Self = serde_json::from_slice(input).map_err(|e| format!("three capture IR: {e}"))?;
         if b.frames.is_empty() || !b.fps.is_finite() || b.fps <= 0.0 || b.width == 0 || b.height == 0 {
             return Err("invalid capture duration or dimensions".into());
         }
@@ -142,47 +189,22 @@ impl Capture {
         Ok(b)
     }
     fn scene(&self, i: usize) -> Result<Scene, String> {
-        let f = &self.frames[i];
-        let mut s = Scene {
-            objects: f.objects.clone(),
-            lights: f.lights.clone(),
-            cameras: f.cameras.clone(),
-            environment: f.environment.clone(),
-            capture_display: Some(neoblender_ir::CaptureDisplay {
-                look: f.render.look.clone(),
-                exposure: f.render.exposure,
-            }),
-            timeline: Timeline {
-                fps: self.fps,
-                start_frame: i as u32,
-                end_frame: i as u32,
-            },
-            ..Scene::default()
-        };
-        for o in s.objects.values() {
-            if !s.meshes.contains_key(&o.mesh_id) {
-                s.meshes.insert(
-                    o.mesh_id.clone(),
-                    self.meshes
-                        .get(&o.mesh_id)
-                        .ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?
-                        .clone(),
-                );
-            }
-            if !s.materials.contains_key(&o.material_id) {
-                s.materials.insert(
-                    o.material_id.clone(),
-                    self.materials
-                        .get(&o.material_id)
-                        .ok_or_else(|| format!("unknown material {}", o.material_id))?
-                        .clone(),
-                );
-            }
-        }
-        Ok(s)
+        self.frames[i].clone().into_scene(
+            i,
+            self.fps,
+            |id| self.meshes.get(id).cloned(),
+            |id| self.materials.get(id).cloned(),
+        )
+    }
+
+    // The final snapshot owns the capture, including all shared
+    // geometry. Move only referenced entries into the scene.
+    fn into_scene(mut self, i: usize) -> Result<Scene, String> {
+        self.frames
+            .swap_remove(i)
+            .into_scene(i, self.fps, |id| self.meshes.remove(id), |id| self.materials.remove(id))
     }
     fn rigid(&self) -> Result<Option<Scene>, String> {
-        let mut s = self.scene(0)?;
         let first = &self.frames[0];
         for f in &self.frames {
             if f.objects.len() != first.objects.len()
@@ -203,6 +225,7 @@ impl Capture {
                 return Ok(None);
             }
         }
+        let mut s = self.scene(0)?;
         // A normal lookAt orbit has a changing camera-local up vector, but
         // can be represented exactly by one fixed world-up vector. Preserve
         // that animation instead of unnecessarily falling back to snapshots.
@@ -363,15 +386,27 @@ impl Capture {
         Ok(())
     }
 }
-pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), String> {
+pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     if args.last().is_some_and(|s| s == "--seed") || args.iter().filter(|s| *s == "--seed").count() > 1 {
         return Err("--seed expects one unsigned 32-bit number".into());
     }
     if args.last().is_some_and(|s| s == "--glass-samples") {
         return Err("--glass-samples requires a value".into());
     }
-    let raw = value.clone();
-    let b = Capture::decode(value)?;
+    let b = Capture::decode(&input)?;
+    // Only baking a sampled Blender file needs the original capture.
+    let blend = args.windows(2).any(|pair| match pair[0].as_str() {
+        "--out" | "-o" => pair[1].ends_with(".blend"),
+        "--to" => pair[1] == "blend",
+        "--blend" => true,
+        _ => false,
+    });
+    let glb = args.windows(2).any(|pair| match pair[0].as_str() {
+        "--out" | "-o" => pair[1].ends_with(".glb"),
+        "--to" => pair[1] == "glb",
+        _ => false,
+    });
+    let raw = blend.then_some(input);
     let i = frame_index(args, b.frames.len())?;
     let f = &b.frames[i];
     let mut rest = vec![
@@ -384,7 +419,6 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         "--exposure".into(),
         f.render.exposure.to_string(),
     ];
-    let rigid = b.rigid()?;
     // Use the resident animation pipeline for rigid captures. For topology /
     // material changes render each exact sampled scene instead.
     let movie = super::movie_plan(
@@ -395,6 +429,13 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         },
         args,
     )?;
+    // A still needs the requested snapshot only. Building a timeline
+    // here used to copy all the meshes twice just to discard the tracks.
+    let mut rigid = if movie.is_some() || glb || blend {
+        b.rigid()?
+    } else {
+        None
+    };
     // Captures can take two movie paths and also export a selected
     // still. Load a requested grid before the first of these outputs.
     if let Some(table) = super::agx::source(args)? {
@@ -456,7 +497,7 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
     }
     if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
-        if let Some(scene) = &rigid {
+        if let Some(scene) = if glb || blend { rigid.clone() } else { rigid.take() } {
             let mut movie_args = rest.clone();
             movie_args.extend(["--mp4".into(), mp4.into(), "--mp4-pathtrace".into()]);
             if args.iter().any(|arg| arg == "--mp4-range") {
@@ -490,7 +531,7 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
                     movie_args.push(flag.into());
                 }
             }
-            super::cmd_eval_scene(&movie_args, Some(scene.clone()))?;
+            super::cmd_eval_scene(&movie_args, Some(scene))?;
         } else {
             b.movie(args, mp4, &span)?;
         }
@@ -526,25 +567,20 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
     // is retained for MP4 or Blender.
     let out = opt(&rest, &["--out", "-o"]).map(str::to_owned);
     if let Some(p) = out.filter(|p| p.ends_with(".blend")) {
-        write_blend(&raw, rigid.as_ref(), Path::new(&p), b.width, b.height)?;
+        write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
         rest = strip_out(rest, &p);
     }
     if let Some(p) = opt(&rest, &["--blend"]).map(str::to_owned) {
-        write_blend(&raw, rigid.as_ref(), Path::new(&p), b.width, b.height)?;
+        write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
         rest = strip_pair(rest, "--blend", &p);
     }
     if rigid.is_none() && opt(&rest, &["--out", "-o"]).is_some_and(|p| p.ends_with(".glb")) {
         eprintln!("three: dynamic topology/material or camera intrinsics; GLB exports selected frame only (capture contains all frames)");
     }
-    let scene = if let Some(r) = rigid {
-        // Use full timeline for GLB; exact snapshots for stills and Cycles.
-        if opt(&rest, &["--out", "-o"]).is_some_and(|p| p.ends_with(".glb")) {
-            r
-        } else {
-            b.scene(i)?
-        }
-    } else {
-        b.scene(i)?
+    // Preserve all tracks in a rigid GLB, or consume the selected snapshot.
+    let scene = match rigid.filter(|_| glb) {
+        Some(r) => r,
+        None => b.into_scene(i)?,
     };
     super::cmd_eval_scene(&rest, Some(scene))
 }
@@ -563,7 +599,7 @@ fn strip_pair(args: Vec<String>, flag: &str, p: &str) -> Vec<String> {
     }
     out
 }
-fn write_blend(raw: &serde_json::Value, rigid: Option<&Scene>, path: &Path, w: u32, h: u32) -> Result<(), String> {
+fn write_blend(raw: Option<&[u8]>, rigid: Option<&Scene>, path: &Path, w: u32, h: u32) -> Result<(), String> {
     let bridge = neoblender_bridge::BlenderBridge::discover(None)?;
     bridge.ensure_running()?;
     if let Some(scene) = rigid {
@@ -580,7 +616,8 @@ fn write_blend(raw: &serde_json::Value, rigid: Option<&Scene>, path: &Path, w: u
         return Ok(());
     }
     let py = include_str!("../../../interop/three/bake_blend.py");
-    let literal = serde_json::to_string(&raw.to_string()).map_err(|e| e.to_string())?;
+    let raw = std::str::from_utf8(raw.ok_or("missing Three.js capture")?).map_err(|e| e.to_string())?;
+    let literal = serde_json::to_string(raw).map_err(|e| e.to_string())?;
     let code = format!("import json\nNB_CAPTURE = json.loads({literal})\nNB_SIZE = ({w}, {h})\n{py}");
     bridge.exec_bpy(&code, Some(path))?;
     super::artifact(path, "blend", serde_json::json!({"timeline":"sampled"}));
@@ -616,15 +653,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let dst = serde_json::to_string(&dest.to_string_lossy()).map_err(|e| e.to_string())?;
                 b.exec_bpy(&format!("import bpy\nbpy.ops.wm.open_mainfile(filepath={src}, use_scripts=False)\nbpy.ops.export_scene.gltf(filepath={dst}, export_format='GLB', export_cameras=True, export_lights=True, export_animations=True, export_import_convert_lighting_mode='COMPAT')"), None)?;
             } else {
-                let v: serde_json::Value = serde_json::from_slice(&std::fs::read(source).map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-                let scene = if is_capture(&v) {
-                    let b = Capture::decode(v)?;
+                let input = std::fs::read(source).map_err(|e| e.to_string())?;
+                let scene = if is_capture(&input)? {
+                    let b = Capture::decode(&input)?;
                     let i = frame_index(args, b.frames.len())?;
-                    b.rigid()?.unwrap_or(b.scene(i)?)
+                    match b.rigid()? {
+                        Some(scene) => scene,
+                        None => b.into_scene(i)?,
+                    }
                 } else {
-                    serde_json::from_value(v).map_err(|e| e.to_string())?
+                    serde_json::from_slice(&input).map_err(|e| e.to_string())?
                 };
+                drop(input);
                 neoblender_export::export_glb(&scene, &glb)?;
                 // Three.js PMREM needs a non-degenerate, power-of-two
                 // equirectangular map, even for a constant world. Bake strength
@@ -658,5 +698,62 @@ pub fn run(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         _ => Err("usage: neoblender three import|export <source> [--out path]".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discriminator_only_reads_the_top_level_even_after_mesh_data() {
+        assert!(!is_capture(br#"{"nested":{"format":"neoblender-three-capture-v1"}}"#).unwrap());
+        assert!(
+            is_capture(br#"{"meshes":{"m":{"positions":[[0,0,0]]}},"format":"neoblender-three-capture-v1"}"#).unwrap()
+        );
+        assert!(is_capture(br#"{"for\u006dat":"neoblender-three-capture-v1"}"#).unwrap());
+        assert!(!is_capture(br#"{"format":null}"#).unwrap());
+        assert!(is_capture(br#"{"format":"a","format":"b"}"#).is_err());
+        assert!(is_capture(br#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
+        assert!(is_capture(br#"{} []"#).is_err());
+    }
+
+    #[test]
+    fn final_capture_snapshot_moves_shared_geometry_and_discards_unused_entries() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(r#"p=box(1,2,3) | mat("matte_black")"#, true)
+            .unwrap();
+        let s = session.scene;
+        let mut objs = s.objects.clone();
+        let mut second = objs.values().next().unwrap().clone();
+        second.transform.translation = [5., 1., 2.];
+        objs.insert("duplicate".into(), second);
+        let frame = |objects: &BTreeMap<String, SceneObject>| {
+            serde_json::json!({
+                "objects":objects,"cameras":s.cameras,"lights":s.lights,"environment":s.environment,
+                "render":{"look":"agx","exposure":1.25}
+            })
+        };
+        let bytes = serde_json::to_vec(&serde_json::json!({
+            "format":FORMAT,"fps":30,"width":64,"height":48,
+            "meshes":s.meshes,"materials":s.materials,"frames":[frame(&s.objects),frame(&objs)]
+        }))
+        .unwrap();
+        let mut b = Capture::decode(&bytes).unwrap();
+        let id = &objs.values().next().unwrap().mesh_id;
+        let original = b.meshes[id].positions.as_ptr();
+        b.meshes.insert("extra".into(), b.meshes[id].clone());
+        assert!(b.rigid().unwrap().is_none());
+        let expected = b.scene(1).unwrap();
+        let selected = b.into_scene(1).unwrap();
+        assert_eq!(selected.meshes[id].positions.as_ptr(), original);
+        assert_eq!(selected.meshes.len(), 1);
+        assert_eq!(selected.objects.len(), 2);
+        assert_eq!(selected.timeline.start_frame, 1);
+        assert_eq!(
+            serde_json::to_vec(&selected).unwrap(),
+            serde_json::to_vec(&expected).unwrap()
+        );
     }
 }
