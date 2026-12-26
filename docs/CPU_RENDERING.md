@@ -436,17 +436,19 @@ edge coverage. Each worker can write its row bands directly. Projected
 faces reference their source vertices by index and winding. Faces cut
 by the near plane also carry interpolated attributes.
 
-For dense opaque thumbnails with independent cameras, Studio can test
-depth while projecting. It keeps a projected face only when a sample
-accepts it. This path applies to filmstrips with enough parallel views
-and to single-worker renders, including WebAssembly. It requires at
-least 65,536 triangles and three triangles per pixel. Up to four groups
-per view resolve their own visibility, then merge in primitive order.
+For dense opaque previews, Studio can test depth while projecting. It
+keeps a projected face only when a sample accepts it. In a shared view,
+this applies to static chunks. Chunks affected by motion still need
+their full first projection. This path requires at least 65,536 triangles
+and four triangles per pixel. Each group resolves its own visibility,
+then results merge in primitive order. Sheets with many cameras use up
+to four groups per view. A single view can use up to sixteen when the
+buffer budget permits. A single worker, including WebAssembly, uses one.
 The extra hit buffers for all groups and samples together are limited to
 16 MiB per view or half the estimated space for one projected face per
 input triangle, whichever is smaller. This limit excludes geometry and
-shading. Layers using alpha, shared projections and larger viewports
-keep the normal tile pass.
+shading. Layers using alpha and larger viewports keep the
+normal tile pass.
 
 CLI, MCP and Web timeline previews sample nine evenly spaced times including
 the endpoints. In Rust, `render_timeline_filmstrip` takes one cell's width

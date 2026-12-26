@@ -28,14 +28,25 @@ pub(super) fn bins(screen: &Projected, w: usize, h: usize, include: impl Fn(usiz
     bins
 }
 
+pub(super) fn mostly_static(stable: &[bool]) -> bool {
+    stable.iter().filter(|&&v| v).count() * 2 >= stable.len()
+}
+
 /// One sample per pixel per pass. Decline the extra buffer for large
 /// viewports, sparse scenes, or materials requiring ordered alpha blending.
 pub(super) struct StaticLayer {
-    bands: Vec<Vec<GPixel>>,
-    passes: usize,
+    samples: Vec<Vec<GPixel>>,
+    stride: usize,
 }
 
 impl StaticLayer {
+    pub(super) fn from_samples(samples: Vec<Vec<GPixel>>, w: usize) -> Self {
+        Self {
+            samples,
+            stride: w * TILE,
+        }
+    }
+
     pub(super) fn prepare(
         screen: &Projected,
         stable: &[bool],
@@ -44,44 +55,45 @@ impl StaticLayer {
         samples: StudioSamples,
     ) -> Option<Self> {
         const MAX: usize = (16 << 20) / std::mem::size_of::<GPixel>();
-        let rows = h.div_ceil(TILE);
         let points = samples.points();
         let passes = points.len();
-        if w.saturating_mul(h) > MAX / passes || stable.iter().filter(|&&v| v).count() * 2 < stable.len() {
+        if w.saturating_mul(h) > MAX / passes || !mostly_static(stable) {
             return None;
         }
         let bins = bins(screen, w, h, |i| stable[i]);
         let cols = w.div_ceil(TILE);
-        let bands = (0..rows * passes)
-            .into_par_iter()
-            .map(|i| {
-                let ty = i / passes;
-                let y0 = ty * TILE;
-                let th = (h - y0).min(TILE);
-                let mut band = vec![GPixel::default(); w * th];
-                for (tx, bin) in bins[ty * cols..(ty + 1) * cols].iter().enumerate() {
-                    let x0 = tx * TILE;
-                    let mut tile = raster::Tile {
-                        band: &mut band,
-                        x0,
-                        y0,
-                        tw: (w - x0).min(TILE),
-                        th,
-                        wu: w,
-                        sample: points[i % passes],
-                    };
-                    for &id in bin {
-                        tile.draw::<false>(screen.get(id), id, |slot, hit, _| *slot = hit);
+        let samples = points
+            .par_iter()
+            .map(|&sample| {
+                let mut pass = vec![GPixel::default(); w * h];
+                pass.par_chunks_mut(w * TILE).enumerate().for_each(|(ty, band)| {
+                    let y0 = ty * TILE;
+                    let th = (h - y0).min(TILE);
+                    for (tx, bin) in bins[ty * cols..(ty + 1) * cols].iter().enumerate() {
+                        let x0 = tx * TILE;
+                        let mut tile = raster::Tile {
+                            band,
+                            x0,
+                            y0,
+                            tw: (w - x0).min(TILE),
+                            th,
+                            wu: w,
+                            sample,
+                        };
+                        for &id in bin {
+                            tile.draw::<false>(screen.get(id), id, |slot, hit, _| *slot = hit);
+                        }
                     }
-                }
-                band
+                });
+                pass
             })
             .collect();
-        Some(Self { bands, passes })
+        Some(Self::from_samples(samples, w))
     }
 
     pub(super) fn band(&self, pass: usize, ty: usize) -> &[GPixel] {
-        &self.bands[ty * self.passes + pass]
+        let data = &self.samples[pass];
+        &data[ty * self.stride..((ty + 1) * self.stride).min(data.len())]
     }
 }
 #[cfg(test)]
@@ -89,17 +101,20 @@ mod tests {
     use super::super::*;
     use crate::bvh::FrameBatch;
 
-    fn fixture(alpha: bool) -> (Scene, Vec<EvaluatedFrame>) {
+    fn fixture(alpha: bool, dense: bool) -> (Scene, Vec<EvaluatedFrame>) {
         let mut session = neoblender_dsl::SceneSession::new();
         // A and Z coincide at the midpoint but belong to different chunks.
         // The lower primitive ID must win the depth tie, even though its
         // moving chunk is drawn after all static surfaces.
+        let (segs, rings) = if dense { (256, 132) } else { (128, 64) };
         session
             .eval_script(
-                r#"a=box(1,.08,.6)|mat("gold")
-m=sphere(.7,128,64)|move(1.15,.25,0)|mat("wood")
+                &format!(
+                    r#"a=box(1,.08,.6)|mat("gold")
+m=sphere(.7,{segs},{rings})|move(1.15,.25,0)|mat("wood")
 z=box(1,.08,.6)|mat("steel")
-cam("c",pos=(0,-5,.7),target=(0,0,0),lens=46)"#,
+cam("c",pos=(0,-5,.7),target=(0,0,0),lens=46)"#
+                ),
                 true,
             )
             .unwrap();
@@ -126,8 +141,8 @@ cam("c",pos=(0,-5,.7),target=(0,0,0),lens=46)"#,
 
     #[test]
     fn shared_coverage_handles_ties_mirrors_zero_scale_alpha_and_new_cameras() {
-        for alpha in [false, true] {
-            let (scene, frames) = fixture(alpha);
+        for (alpha, dense) in [(false, false), (true, false), (false, true)] {
+            let (scene, frames) = fixture(alpha, dense);
             let batch = FrameBatch::prepare(&scene, frames.iter()).unwrap();
             let opts = StudioOptions {
                 width: 133,

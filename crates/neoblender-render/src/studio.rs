@@ -573,12 +573,33 @@ impl<'a> ProjectionCache<'a> {
     ) -> Self {
         let base = batch.base();
         let stable = batch.static_chunks();
-        let screen = Projected::build(&Triangles::borrowed(base), cam, w, h, None);
-        // Alpha compositing requires a single ordered stream.
-        let layer = if resources.bindings(scene, batch.materials()).alpha {
-            None
+        let tris = Triangles::borrowed(base);
+        let opaque = !resources.bindings(scene, batch.materials()).alpha;
+        let wu = w as usize;
+        let hu = h as usize;
+        let samples = resources.samples;
+        let groups = stream::partitions(
+            tris.len(),
+            wu.saturating_mul(hu),
+            samples,
+            1,
+            rayon::current_num_threads(),
+        );
+        let (screen, layer) = if let Some(n) = groups.filter(|_| opaque && visibility::mostly_static(&stable)) {
+            let hits = stream::Hits::render(&tris, cam, wu, hu, samples, n, Some(&stable));
+            (
+                hits.screen,
+                Some(visibility::StaticLayer::from_samples(hits.samples, wu)),
+            )
         } else {
-            visibility::StaticLayer::prepare(&screen, &stable, w as usize, h as usize, resources.samples)
+            let screen = Projected::build(&tris, cam, w, h, None);
+            // Alpha compositing requires a single ordered stream.
+            let layer = if opaque {
+                visibility::StaticLayer::prepare(&screen, &stable, wu, hu, samples)
+            } else {
+                None
+            };
+            (screen, layer)
         };
         Self {
             base,
@@ -1087,7 +1108,7 @@ fn render_single_view(
             resources.views,
             rayon::current_num_threads(),
         )
-        .map(|n| LazyLock::new(move || stream::Hits::render(tris, cam, wu, hu, resources.samples, n)))
+        .map(|n| LazyLock::new(move || stream::Hits::render(tris, cam, wu, hu, resources.samples, n, None)))
     } else {
         None
     };
