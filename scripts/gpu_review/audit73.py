@@ -1,5 +1,6 @@
 """Single-ticket paired reproductions for the three PR 73 review cases."""
 import argparse
+import hashlib
 import io
 import json
 import math
@@ -31,6 +32,8 @@ SPECS = {"mask": ("black.nb", "black.png.out.png", 96, 64, 16),
          "hidden": ("hidden.nb", "hidden.exr", 33, 25, 4),
          "hdr": ("hdr.nb", "hdr.png", 320, 200, 16)}
 PASSES = ("Depth.Z", "Albedo.R", "Normal.Y")
+HDR_PREFIX = "linear"
+HDR_FLAGS = {"NB_AGX_ANALYTIC": "1", "NB_ADAPTIVE": "off"}
 # Lease workers start at the repository root. Change directory before exec
 # so both the DSL loader and renderer resolve each relative input locally.
 EXEC = "import os,sys; os.chdir(sys.argv[1]); os.execv(sys.argv[2],sys.argv[2:])"
@@ -131,6 +134,22 @@ def cli_report(log):
     return rows[0]
 
 
+def hdr_aov(path):
+    """Read finish_hdr's little-endian color, albedo and normal FLOAT RGB planes."""
+    w, h = SPECS["hdr"][2:4]
+    expected = 8 + w*h*3*3*4
+    check(path.is_file() and not path.is_symlink(), "missing or invalid HDR AOV")
+    check(path.stat().st_size == expected, "incomplete or oversized HDR AOV")
+    raw = path.read_bytes()
+    check(len(raw) == expected and struct.unpack_from("<II", raw) == (w, h), "wrong HDR AOV dimensions")
+    planes = np.frombuffer(raw, dtype="<f4", offset=8).reshape(3, h, w, 3)
+    check(np.isfinite(planes).all(), "nonfinite HDR AOV")
+    rgb = planes[0].mean(axis=(0, 1), dtype=np.float64)
+    return dict(file=path.name, bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(),
+                width=w, height=h, mean_rgb=rgb.tolist(),
+                mean_y=float(rgb @ [.2126, .7152, .0722]))
+
+
 def evidence(scene, log, row, folder, artifacts):
     row["guard"] = verify_device(log)
     row["shader"] = shader_route(log, folder, artifacts)
@@ -151,6 +170,9 @@ def evidence(scene, log, row, folder, artifacts):
         return
     if scene == "hdr":
         check(d["seed"] == 1, "wrong HDR seed")
+        check(d.get("agx_profile") == "analytic", "expected analytic AgX")
+        check("HB_DUMP_AOV:" not in log, "HDR AOV write failed")
+        row["aov"] = hdr_aov(folder / (HDR_PREFIX + ".aov"))
     with Image.open(path) as img:
         check(img.format == "PNG" and img.size == SPECS[scene][2:4], "wrong PNG")
         rgb = np.asarray(img.convert("RGB"))
@@ -175,6 +197,7 @@ def compare_pair(scene, rows, frames):
         result.update(test_black=rows["test"]["max_rgb8"] == 0, control_black=rows["control"]["max_rgb8"] == 0)
     else:
         check(rows["test"]["inputs"] == rows["control"]["inputs"], "different HDR inputs")
+        result["delta_mean_y"] = rows["test"]["aov"]["mean_y"] - rows["control"]["aov"]["mean_y"]
         result["precompiled_vs_runtime"] = (
             rows["test"]["shader"]["base"] in ("embedded_base", "generic_precompiled")
             and rows["control"]["shader"]["base"] == "runtime_source")
@@ -202,6 +225,9 @@ def run(args, report):
             env = dict(clean_env(), **PACED, NB_DEBUG="1", NB_REVIEW_GUARD_MS="100",
                        NB_STILL_METALLIB=row["metallib"], NB_CACHE_DIR=str(folder / "cache"),
                        HOME=str(folder), TMPDIR=str(folder))
+            if args.scene == "hdr":
+                row["hdr_flags"] = dict(HDR_FLAGS, NB_DUMP_AOV=HDR_PREFIX)
+                env.update(HDR_FLAGS, NB_DUMP_AOV=str(folder / HDR_PREFIX))
             cmd = [sys.executable, "-B", "-c", EXEC, folder, worker, *row["argv"]]
             row["log"] = str((ticket.path / (role + ".log")).relative_to(args.out))
             try:
@@ -218,6 +244,10 @@ def run(args, report):
                         pass
                 raise
             write(args.out / "result.json", report)
+    if args.scene == "hdr":
+        for role, row in report["rows"].items():
+            path = args.out / role / row["aov"]["file"]
+            check(not path.is_symlink() and digest(path) == row["aov"]["sha256"], "HDR AOV changed")
     report.update(status="measured", comparison=compare_pair(args.scene, report["rows"], frames))
 
 

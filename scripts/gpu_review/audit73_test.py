@@ -44,7 +44,7 @@ class AuditTests(unittest.TestCase):
         (self.root / "synthetic.hdr").write_bytes(b"#?RADIANCE")
         Image.new("RGB", (1, 1)).save(self.root / "black.png")
 
-    def fake(self, scene, fail=False):
+    def fake(self, scene, fail=False, dump=True):
         out = self.root / scene
         out.mkdir()
         report = dict(rows={})
@@ -60,6 +60,8 @@ class AuditTests(unittest.TestCase):
             self.assertEqual(env["NB_DEBUG"], "1")
             self.assertEqual(env["NB_REVIEW_GUARD_MS"], "100")
             self.assertTrue(all(env[k] == v for k, v in audit.PACED.items()))
+            if scene != "hdr":
+                self.assertTrue({"NB_AGX_ANALYTIC", "NB_ADAPTIVE", "NB_DUMP_AOV"}.isdisjoint(env))
             if fail:
                 (out / f"{role}.log").write_text(json.dumps(dict(
                     schema="neoblender-cli-v1", ok=False, error=dict(message="GPU LightMix unavailable"))))
@@ -82,7 +84,17 @@ class AuditTests(unittest.TestCase):
                 else:
                     self.assertTrue((directory / "synthetic.hdr").exists())
                     self.assertEqual(int(env["NB_STILL_METALLIB"]), int(role == "test"))
+                    self.assertEqual((env["NB_AGX_ANALYTIC"], env["NB_ADAPTIVE"]), ("1", "off"))
+                    self.assertEqual(int(cmd[cmd.index("-s")+1]), 16)
+                    prefix = Path(env["NB_DUMP_AOV"])
+                    self.assertEqual(prefix.parent, out / role)
+                    d["agx_profile"] = "analytic"
                     d["seed"] = int(cmd[cmd.index("--seed")+1])
+                    if dump:
+                        planes = np.full((3, h, w, 3), 99., dtype="<f4")
+                        planes[0, :h//2] = 0.
+                        planes[0, h//2:] = [2., 1., 3.] if role == "test" else [0., 2., 0.]
+                        Path(str(prefix)+".aov").write_bytes(struct.pack("<II", w, h) + planes.tobytes())
                     if role == "test":
                         cache = directory / ".cache/neoblender"
                         cache.mkdir(parents=True)
@@ -122,6 +134,31 @@ class AuditTests(unittest.TestCase):
         result = self.fake("hdr")["comparison"]
         self.assertTrue(result["precompiled_vs_runtime"])
         self.assertEqual((result["changed_pixels"], result["max_abs_rgb8"]), (1, 255))
+        y = .2126 + .7152*.5 + .0722*1.5
+        self.assertAlmostEqual(result["delta_mean_y"], y-.7152)
+        for role, rgb, mean_y in (("test", [1., .5, 1.5], y), ("control", [0., 1., 0.], .7152)):
+            aov = self.report["rows"][role]["aov"]
+            self.assertEqual(aov["mean_rgb"], rgb)
+            self.assertAlmostEqual(aov["mean_y"], mean_y)
+            self.assertEqual(aov["bytes"], 8+320*200*36)
+            self.assertEqual(aov["sha256"], audit.digest(self.root / "hdr" / role / aov["file"]))
+
+    def test_no_dump_cannot_substitute_png_or_run_control(self):
+        with self.assertRaisesRegex(ValueError, "missing or invalid HDR AOV"):
+            self.fake("hdr", dump=False)
+        self.assertEqual(self.seen, ["test"])
+        self.assertNotIn("aov", self.report["rows"]["test"])
+        self.assertNotIn("comparison", self.report)
+
+    def test_invalid_aov(self):
+        path = self.root / "bad.aov"
+        valid = struct.pack("<II", 320, 200) + bytes(320*200*36)
+        for name, raw in (("short", valid[:-1]), ("extra", valid+b"x"),
+                          ("dimensions", struct.pack("<II", 200, 320)+valid[8:]),
+                          ("nan", valid[:8]+struct.pack("<f", float("nan"))+valid[12:])):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                path.write_bytes(raw)
+                audit.hdr_aov(path)
 
     def test_no_retry(self):
         with self.assertRaisesRegex(ValueError, "worker stopped"):
