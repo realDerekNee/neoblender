@@ -434,6 +434,7 @@ anim(target,0..2,to_pos=(.7,1.1,0),ease="linear")
 fn cpu_glass_samples_follow_both_three_movie_paths() {
     let dir = std::env::temp_dir().join(format!("nb-glass-three-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("view.cube"), format!("LUT_3D_SIZE 2\n{}", "1 0 0\n".repeat(8))).unwrap();
     let mut session = neoblender_dsl::SceneSession::new();
     session
         .eval_script(
@@ -472,6 +473,10 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
                     "clip.json",
                     "--mp4",
                     "movie.mp4",
+                    "--agx-lut",
+                    "view.cube",
+                    "--look",
+                    "agx",
                     "--glass-samples",
                     budget,
                     "--quality",
@@ -488,6 +493,7 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             }
             let details = &v["artifacts"][0]["details"];
             assert_eq!(details["requested_glass_spp"], 7, "{v}");
+            assert!(details["agx_profile"].as_str().unwrap().starts_with("cube-2-"));
             assert_eq!(
                 details["requested_spp"],
                 neoblender_render::quality_samples("draft").unwrap()
@@ -1741,6 +1747,123 @@ fn lightmix_capture_batch_and_reopen_without_the_scene() {
     assert!(!d.join("bad.png").exists());
     assert_eq!(saved, read("capture.exr"));
     std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn cpu_agx_argument_preflights_outputs_and_relights_the_original_film() {
+    let dir = std::env::temp_dir().join(format!("nb-grade-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let grade = format!("LUT_3D_SIZE 2\n{}", "0 1 0\n".repeat(8));
+    write("view.cube", &grade);
+    write("bad.cube", "LUT_3D_SIZE 3\n1 0 0\n");
+    write("part.nb", "a = sphere(.4,12,6)\n");
+    write("keep.glb", "original");
+    write("out.png", "original");
+    let cli = |args: &[&str], ok| {
+        run_cli(
+            Command::new(CLI)
+                .current_dir(&dir)
+                .env("NB_DEVICE", "cpu")
+                .env("NB_DISABLE_METAL", "1")
+                .env("NB_OIDN_DEVICE", "cpu")
+                .env("NEOBLENDER_DAEMON", "0")
+                .env("NB_CACHE_DIR", &dir)
+                .env("NB_AGX_ANALYTIC", "1")
+                .env("NB_AGX_LUT", "bad.cube"),
+            &[args, &["--json"]].concat(),
+            ok,
+        )
+    };
+    let doctor = cli(&["doctor", "--agx-lut", "view.cube"], true);
+    let profile = &doctor["environment"]["agx_profile"];
+    assert!(profile.as_str().unwrap().starts_with("cube-2-"));
+    for extra in [
+        &["--agx-lut"][..],
+        &["--agx-lut", "missing.cube"],
+        &["--agx-lut", "bad.cube"],
+        &["--agx-lut", "view.cube", "--agx-lut", "view.cube"],
+        &["--agx-lut", "view.cube", "--look", "standard"],
+    ] {
+        let v = cli(
+            &[&["eval", "part.nb", "--out", "keep.glb", "--pt", "out.png"][..], extra].concat(),
+            false,
+        );
+        assert_eq!(v["error"]["code"], "ARGUMENT", "{v}");
+        assert_eq!(read("keep.glb"), b"original");
+        assert_eq!(read("out.png"), b"original");
+    }
+    let conflict = cli(
+        &["eval", "part.nb", "--agx-lut", "view.cube", "--pt", "./view.cube"],
+        false,
+    );
+    assert_eq!(conflict["error"]["code"], "OUTPUT_CONFLICT");
+    assert_eq!(read("view.cube"), grade.as_bytes());
+    let rendered = cli(
+        &[
+            "eval",
+            "part.nb",
+            "-W",
+            "36",
+            "-H",
+            "24",
+            "-s",
+            "2",
+            "--no-denoise",
+            "--lightmix",
+            "capture.exr",
+            "--pt",
+            "out.png",
+            "--agx-lut",
+            "view.cube",
+        ],
+        true,
+    );
+    let png = rendered["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|art| art["kind"] == "pathtrace")
+        .unwrap();
+    assert_eq!(&png["details"]["agx_profile"], profile);
+    let before = read("capture.exr");
+    let result = cli(
+        &["relight", "capture.exr", "--agx-lut", "view.cube", "--out", "green.png"],
+        true,
+    );
+    assert_eq!(&result["artifacts"][0]["details"]["agx_profile"], profile);
+    assert_eq!(read("out.png"), read("green.png"));
+    assert_eq!(
+        &neoblender_render::decode_reference(&read("out.png")).unwrap().rgba[..3],
+        &[0, 255, 0]
+    );
+    let fit = cli(&["relight", "capture.exr", "--out", "fit.png"], true);
+    assert_eq!(fit["artifacts"][0]["details"]["agx_profile"], "analytic");
+    assert_ne!(read("fit.png"), read("green.png"));
+    write("edits.jsonl", "{\"look\":\"agx\"}\n{\"look\":\"standard\"}\n");
+    for (table, ok) in [("bad.cube", false), ("view.cube", true)] {
+        let v = cli(
+            &[
+                "relight",
+                "capture.exr",
+                "--agx-lut",
+                table,
+                "--batch",
+                "edits.jsonl",
+                "--out",
+                "exports",
+            ],
+            ok,
+        );
+        assert_eq!(dir.join("exports").exists(), ok);
+        if ok {
+            assert_eq!(&v["artifacts"][0]["details"]["agx_profile"], profile);
+            assert!(v["artifacts"][1]["details"]["agx_profile"].is_null());
+        }
+    }
+    assert_eq!(read("capture.exr"), before);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

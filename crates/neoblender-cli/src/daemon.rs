@@ -33,7 +33,9 @@ const FORWARDED: &[&str] = &["eval", "render"];
 /// Hands `args` to a running daemon. `Some(status)` when the daemon ran the command; `None` means run it
 /// in-process (never an error).
 pub(crate) fn forward(args: &[String]) -> Option<i32> {
-    if !FORWARDED.contains(&args.get(1)?.as_str()) {
+    // A command-line table is scoped to this invocation. A resident
+    // renderer cannot change the process-wide CPU and GPU display grids.
+    if !FORWARDED.contains(&args.get(1)?.as_str()) || args.iter().any(|a| a == "--agx-lut") {
         return None;
     }
     #[cfg(unix)]

@@ -12,6 +12,8 @@
 use crate::image::{linear_to_srgb as srgb_oetf, linear_to_srgb_u8};
 #[cfg(not(target_arch = "wasm32"))]
 mod agx_file;
+#[cfg(not(target_arch = "wasm32"))]
+pub use agx_file::init_agx_file;
 mod cube;
 #[cfg(unix)]
 #[doc(hidden)]

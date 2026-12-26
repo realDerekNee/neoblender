@@ -386,6 +386,34 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         },
         args,
     )?;
+    // Captures can take two movie paths and also export a selected
+    // still. Load a requested grid before the first of these outputs.
+    if let Some(table) = super::agx::source(args)? {
+        let traced_still = opt(args, &["--pathtrace", "--pt", "--lights", "--shots"]).is_some();
+        if args.iter().any(|a| a == "--revert") || (!traced_still && movie.is_none()) {
+            return Err("--agx-lut requires a new traced image or movie".into());
+        }
+        let uses_table = |view: &str| ViewTransform::from_str_loose(view).is_some_and(super::agx::applies);
+        let applies = if let Some(look) = opt(args, &["--look", "--view-transform"]) {
+            uses_table(look)
+        } else {
+            (traced_still && uses_table(&f.render.look))
+                || movie.as_ref().is_some_and(|range| {
+                    if rigid.is_some() {
+                        uses_table(&f.render.look)
+                    } else {
+                        range
+                            .frames()
+                            .clone()
+                            .any(|n| uses_table(&b.frames[n as usize].render.look))
+                    }
+                })
+        };
+        if !applies {
+            return Err("--agx-lut requires at least one agx or agx-punchy view".into());
+        }
+        super::agx::load(table)?;
+    }
     if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
         if let Some(scene) = &rigid {
             let mut movie_args = rest.clone();
@@ -427,7 +455,7 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
     while j < args.len() {
         match args[j].as_str() {
             "--glass-samples" if movie_only => j += 2,
-            "--mp4" | "--mp4-range" => j += 2,
+            "--mp4" | "--mp4-range" | "--agx-lut" => j += 2,
             "--mp4-pathtrace" => j += 1,
             "--to" => {
                 let target = args.get(j + 1).ok_or("missing --to target")?;
