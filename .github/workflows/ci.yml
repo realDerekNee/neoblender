@@ -97,10 +97,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-      - name: Install video encoder for integration tests
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Prepare FFmpeg alongside the release test build
+        run: bash .github/scripts/prepare-linux.sh
       - name: Run unit and integration tests (core crates)
-        run: cargo test --release --workspace --exclude neoblender-bridge
+        run: cargo test --locked --release --workspace --exclude neoblender-bridge
       - name: Verify material energy and glass transport in a fresh process
         env:
           NB_PHYSICS_REFERENCE: "1"
