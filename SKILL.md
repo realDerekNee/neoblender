@@ -34,6 +34,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    For a cutout PNG use `--pathtrace out.png --device cpu --transparent`. Remove any visible
    floor. The world still appears in glass and reflections. Keep the same flag on region edits.
    Skip LightMix, volumes, haze and bloom for this shot.
+   In MCP use `nb_render` with `mode: "pathtrace"` and `transparent: true`. HTTP `/render`
+   accepts the same options, including `device`, `quality`, `look` and `exposure`.
    For visible glass on CPU try `-s 12 --glass-samples 24` with `--pathtrace`, `--lightmix` or
    `--mp4-pathtrace`. MCP pathtrace and relight take `samples: 12, glass_samples: 24`. The second
    number is the total for directly visible transmissive surfaces. Keep the base high enough for

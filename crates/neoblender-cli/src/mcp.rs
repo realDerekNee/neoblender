@@ -5,8 +5,8 @@ use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::EditorSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_pathtrace_with_stats, render_studio, render_studio_sampled,
-    render_timeline_filmstrip, PathTraceOptions, StudioOptions, StudioView,
+    prepare_scene_for_blender, render_blueprint_svg, render_studio, render_studio_sampled, render_timeline_filmstrip,
+    FilmBackground, PathTraceOptions, StudioOptions, StudioView,
 };
 
 /// Width / height of MCP's previews and renders when the call gives no size (512 x 512): what lint frames for.
@@ -284,6 +284,7 @@ pub fn tool_schemas() -> Value {
                     "glass_samples": { "type": "integer", "minimum": 1, "description": "Total CPU samples on directly visible glass in pathtrace or relight, at least samples" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
+                    "transparent": { "type": "boolean", "description": "CPU pathtrace RGBA, including region edits" },
                     "region": { "type": "array", "description": "Pathtrace [x,y,w,h] into existing out" }
                 },
                 "required": ["mode"]
@@ -661,56 +662,17 @@ fn dispatch_tool(
             )?;
             let defaults = if mode == "shots" { (480, 270) } else { (512, 512) };
             let (w, h) = crate::requests::size(args, defaults)?;
-            let quality = args.get("quality").and_then(|v| v.as_str());
-            let quality_spp = match quality {
-                Some(q) => Some(
-                    neoblender_render::quality_samples(q)
-                        .ok_or_else(|| format!("quality '{q}': use draft, preview or final"))?,
-                ),
-                None => None,
-            };
-            let samples_arg = crate::requests::number(args, "samples")?.or(quality_spp);
-            let samples = samples_arg.unwrap_or(if matches!(mode, "pathtrace" | "relight") {
-                neoblender_render::PREVIEW_SPP
-            } else if mode == "shots" {
-                neoblender_render::quality_samples("draft").unwrap_or(4)
-            } else {
-                neoblender_render::BLENDER_SPP
-            });
-            // The scene's grade (from shot(...)) unless the call names a view transform or an exposure.
-            let look = args
-                .get("look")
-                .map(|v| v.as_str().ok_or("look must be a view transform name"))
-                .transpose()?;
-            let exposure = args
-                .get("exposure")
-                .map(|v| {
-                    v.as_f64()
-                        .map(|x| x as f32)
-                        .filter(|x| x.is_finite())
-                        .ok_or("exposure must be finite")
-                })
-                .transpose()?;
-            let (view, exposure) = crate::studio_shots::display_settings(&session.scene, look, exposure)?;
+            let (background, opts) = crate::requests::render_options(&session.scene, args, mode, (w, h))?;
+            let PathTraceOptions {
+                samples,
+                glass_samples,
+                seed,
+                denoise,
+                ..
+            } = opts;
+            let frame = crate::requests::frame(args)?.unwrap_or(session.scene.timeline.start_frame as f64);
             crate::studio_shots::prefer_core_for(&session.scene);
             neoblender_render::apply_render_settings(&session.scene);
-            let frame = crate::requests::frame(args)?.unwrap_or(session.scene.timeline.start_frame as f64);
-            let denoise = crate::requests::flag(args, "denoise", true)?;
-            let mut device = args
-                .get("device")
-                .map(|v| {
-                    v.as_str()
-                        .and_then(neoblender_render::RenderDevice::parse)
-                        .ok_or("device must be auto, cpu or gpu")
-                })
-                .transpose()?
-                .unwrap_or_default();
-            let seed = crate::requests::request_seed(args, matches!(mode, "pathtrace" | "relight"), &mut device)?;
-            let requested_glass = crate::requests::number(args, "glass_samples")?;
-            if requested_glass.is_some() && !matches!(mode, "pathtrace" | "relight") {
-                return Err("glass_samples requires pathtrace or relight mode".into());
-            }
-            let glass_samples = crate::requests::glass_budget(requested_glass, samples, "glass_samples", &mut device)?;
             let mut sampling = if glass_samples > 0 {
                 format!("{samples} base spp, {glass_samples} glass spp")
             } else {
@@ -719,18 +681,9 @@ fn dispatch_tool(
             if args.get("seed").is_some() {
                 sampling.push_str(&format!(", seed {seed}"));
             }
-            let opts = PathTraceOptions {
-                width: w,
-                height: h,
-                samples,
-                glass_samples,
-                seed,
-                denoise,
-                view,
-                exposure,
-                device,
-                ..PathTraceOptions::default()
-            };
+            if background == FilmBackground::Transparent {
+                sampling.push_str(", transparent");
+            }
             let out_path = args.get("out").and_then(|v| v.as_str());
 
             match mode {
@@ -846,13 +799,14 @@ fn dispatch_tool(
                             .map(|a| a.iter().map(|x| x.to_string()).collect())
                             .unwrap_or_default();
                         let region = neoblender_render::region::parse_region(&v.join(","), w, h)?;
-                        let rep = neoblender_render::region::render_over(
+                        let rep = neoblender_render::region::render_over_with_background(
                             &session.scene,
                             &ev,
                             &opts,
                             region,
                             Path::new(p),
                             None,
+                            background,
                         )?;
                         let win = rep.window;
                         let mut text = format!(
@@ -865,12 +819,19 @@ fn dispatch_tool(
                         }
                         return Ok(vec![json!({"type":"text","text":text})]);
                     }
-                    let (img, st) = render_pathtrace_with_stats(&session.scene, &ev, &opts);
+                    let (img, st) = background.render(&session.scene, &ev, &opts)?;
                     let png = img.encode_png();
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
-                        neoblender_render::region::remember(&img, &session.scene, &ev, &opts, &st);
+                        neoblender_render::region::remember_with_background(
+                            &img,
+                            &session.scene,
+                            &ev,
+                            &opts,
+                            &st,
+                            background,
+                        );
                         Ok(vec![
                             json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {}, denoise={}, {:.1}ms)", p, w, h, sampling, denoise, ms)}),
                         ])
@@ -1129,6 +1090,56 @@ mod tests {
             reply[1]["data"],
             base64::engine::general_purpose::STANDARD.encode(expected)
         );
+    }
+
+    #[test]
+    fn transparent_pathtrace_round_trips_inline_files_and_regions() {
+        let mut s = EditorSession::new();
+        let model = |x: f64| {
+            json!({"reset":true,"code":format!(r#"part = sphere(.59,16,8) | move({x},0,0) | mat("gold")
+cam("front",pos=(0,-5,0),target=(0,0,0),lens=42)"#)})
+        };
+        call(&mut s, "nb_eval", model(0.)).unwrap();
+        let args = json!({"mode":"pathtrace","width":96,"height":67,"samples":4,"denoise":false,
+            "transparent":true,"seed":0,"look":"standard","exposure":-0.5});
+        let png = |s: &mut EditorSession| {
+            let reply = call(s, "nb_render", args.clone()).unwrap();
+            assert!(reply[0]["text"].as_str().unwrap().contains("transparent"));
+            base64::engine::general_purpose::STANDARD
+                .decode(reply[1]["data"].as_str().unwrap())
+                .unwrap()
+        };
+        let before = png(&mut s);
+        let dir = std::env::temp_dir().join(format!("nb-mcp-film-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("plate.png");
+        let mut save = args.clone();
+        save["out"] = json!(path);
+        call(&mut s, "nb_render", save.clone()).unwrap();
+        assert!(std::fs::read(&path).unwrap() == before);
+        for edit in [
+            json!({"transparent":null}),
+            json!({"transparent":"false"}),
+            json!({"transparent":0}),
+            json!({"mode":"cam"}),
+            json!({"mode":"relight"}),
+            json!({"mode":"svg"}),
+            json!({"device":"gpu"}),
+        ] {
+            let mut bad = save.clone();
+            bad.as_object_mut().unwrap().extend(edit.as_object().unwrap().clone());
+            let err = call(&mut s, "nb_render", bad).unwrap_err();
+            assert!(err.contains("transparent"), "{err}");
+            assert!(std::fs::read(&path).unwrap() == before);
+        }
+        call(&mut s, "nb_eval", model(0.27)).unwrap();
+        save["region"] = json!([14, 6, 70, 55]);
+        call(&mut s, "nb_render", save).unwrap();
+        let updated = std::fs::read(&path).unwrap();
+        assert!(before != updated);
+        assert!(updated == png(&mut s));
+        assert!(neoblender_render::region::prev_path(&path).exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

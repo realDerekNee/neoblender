@@ -32,6 +32,85 @@ pub(crate) fn film_background(
     Ok(FilmBackground::Transparent)
 }
 
+/// Shared by the stateful JSON frontends. Validate before any render,
+/// file write or capture, including a conflicting explicit GPU request.
+pub(crate) fn render_options(
+    scene: &neoblender_ir::Scene,
+    args: &Value,
+    mode: &str,
+    (w, h): (u32, u32),
+) -> Result<(neoblender_render::FilmBackground, neoblender_render::PathTraceOptions), String> {
+    use neoblender_render::PathTraceOptions;
+    let quality = args
+        .get("quality")
+        .map(|v| v.as_str().ok_or("quality must be a string"))
+        .transpose()?;
+    let quality_spp = match quality {
+        Some(q) => Some(
+            neoblender_render::quality_samples(q)
+                .ok_or_else(|| format!("quality '{q}': use draft, preview or final"))?,
+        ),
+        None => None,
+    };
+    let samples_arg = number(args, "samples")?.or(quality_spp);
+    let samples = samples_arg.unwrap_or(if matches!(mode, "pathtrace" | "relight") {
+        neoblender_render::PREVIEW_SPP
+    } else if mode == "shots" {
+        neoblender_render::quality_samples("draft").unwrap_or(4)
+    } else {
+        neoblender_render::BLENDER_SPP
+    });
+    // The scene's grade (from shot(...)) unless the call names a view transform or an exposure.
+    let look = args
+        .get("look")
+        .map(|v| v.as_str().ok_or("look must be a view transform name"))
+        .transpose()?;
+    let exposure = args
+        .get("exposure")
+        .map(|v| {
+            v.as_f64()
+                .map(|x| x as f32)
+                .filter(|x| x.is_finite())
+                .ok_or("exposure must be finite")
+        })
+        .transpose()?;
+    let (view, exposure) = crate::studio_shots::display_settings(scene, look, exposure)?;
+    let denoise = flag(args, "denoise", true)?;
+    let mut device = args
+        .get("device")
+        .map(|v| {
+            v.as_str()
+                .and_then(neoblender_render::RenderDevice::parse)
+                .ok_or("device must be auto, cpu or gpu")
+        })
+        .transpose()?
+        .unwrap_or_default();
+    let transparent = flag(args, "transparent", false)?;
+    if transparent && mode != "pathtrace" {
+        return Err("transparent requires pathtrace mode".into());
+    }
+    let background = film_background(transparent, mode == "pathtrace", &mut device)?;
+    let seed = request_seed(args, matches!(mode, "pathtrace" | "relight"), &mut device)?;
+    let requested_glass = number(args, "glass_samples")?;
+    if requested_glass.is_some() && !matches!(mode, "pathtrace" | "relight") {
+        return Err("glass_samples requires pathtrace or relight mode".into());
+    }
+    let glass_samples = glass_budget(requested_glass, samples, "glass_samples", &mut device)?;
+    let opts = PathTraceOptions {
+        width: w,
+        height: h,
+        samples,
+        glass_samples,
+        seed,
+        denoise,
+        view,
+        exposure,
+        device,
+        ..PathTraceOptions::default()
+    };
+    Ok((background, opts))
+}
+
 pub(crate) fn frame(args: &Value) -> Result<Option<f64>, String> {
     args.get("frame")
         .map(|v| {
