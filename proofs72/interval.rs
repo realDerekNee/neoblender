@@ -136,3 +136,33 @@ fn review72_thirds_of_decimal_shutters() {
     }
     assert!(errors.is_empty(),"exact thirds rejected: {errors:?}");
 }
+
+#[test]
+fn review72_cuts_after_frame_zero() {
+    // Shift a single exposure and its cut by an integer number of frames.
+    // Both the interval count and the side of each key should be invariant.
+    let mut wrong=Vec::new();
+    for (shift,cut) in [(0.,0.14),(1.,1.14),(2.,2.14),(10.,10.14)] {
+        let mut session=neoblender_dsl::SceneSession::new();
+        let text=include_str!("../../../fixtures72/midcut.nb").replace("frames=2","frames=12")
+            .replace("0..0.5",&format!("{shift}..{cut}"));
+        session.eval_script(&text,true).unwrap();
+        let scene=&session.scene;
+        for (duration,want) in [(0.14,1),(0.28,2),(0.42,3)] {
+            let options=VideoOptions{shutter:duration,motion_steps:1,..Default::default()};
+            let plan=GpuShutter::new(scene,16,options);
+            let result=plan.steps_at(shift);
+            println!("shift={shift} shutter={duration} cut={cut} plan={result:?}");
+            if let Ok(count)=result {
+                assert_eq!(count,want);
+                let (ends,starts)=gpu_shutter_poses(shift,plan.duration,count,&|t|neoblender_kernel::evaluate_frame(scene,t));
+                for (i,(a,b)) in starts.iter().zip(ends.iter()).enumerate() {
+                    let lens=Some(if i==0{24.}else{96.});
+                    assert_eq!(a.camera_optics.lens_mm,lens);
+                    assert_eq!(b.camera_optics.lens_mm,lens);
+                }
+            } else {wrong.push((shift,duration,cut));}
+        }
+    }
+    assert!(wrong.is_empty(),"integer timeline translation changed the cut: {wrong:?}");
+}
