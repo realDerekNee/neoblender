@@ -1,0 +1,51 @@
+{
+  "declared_utc": "2026-12-21T18:20:28+00:00",
+  "source": "reports/lagging-speed/r4/probe/{components,review_aov}.py at ef547c17. Added on handoff, after exploratory renders and before paired runs.",
+  "scale": 3,
+  "convention": "Multiply all half-open bounds by three. Use the same gates and reference as glass-windows.json, including the two strips of the ridge. No refitting.",
+  "windows": [
+    [
+      "Inside blocks",
+      927,
+      588,
+      90,
+      105
+    ],
+    [
+      "Reflection corner",
+      1065,
+      786,
+      51,
+      69
+    ],
+    [
+      "Right strip",
+      1065,
+      456,
+      99,
+      258
+    ],
+    [
+      "Inner filaments",
+      1077,
+      462,
+      27,
+      120
+    ],
+    [
+      "Upper highlight",
+      1134,
+      456,
+      12,
+      111
+    ],
+    [
+      "Lower highlight",
+      1140,
+      570,
+      12,
+      141
+    ]
+  ],
+  "extra": "Inside radiance, 6 columns x 7 rows of 15x15 means. Report standard deviation relative to reference, RMSE and correlation. Highlight readout uses each row maximum, normalized by the same row maximum in the reference, in the two prescribed strips. Record all rows below half reference and the median ratio."
+}

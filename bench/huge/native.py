@@ -159,6 +159,7 @@ def run(args, key, lease=None, *, film_fd=None):
             raise ValueError("shared film only exists during the paired invocation")
         if film_fd is not None:
             job["film_fd"] = film_fd
+            job["film_bytes"] = 64 if result.get("camera_passes") else 48
         job.update(
             compositor=getattr(args, "compositor", "project"),
             auto_threads=getattr(args, "auto_threads", False),

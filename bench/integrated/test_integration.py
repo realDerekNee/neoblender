@@ -25,14 +25,63 @@ class Integration(unittest.TestCase):
         emission = metal.index("st.tp * cl.emission * w", end)
         self.assertLess(emission, metal.index("if (rr && !survive_surface", emission))
 
+    def test_packed_opaque_lobes_require_the_material_proof(self):
+        # The packed library is also used for transmission. Neither an
+        # ordinary generic shader nor its transmission sibling can use
+        # the opaque assumptions merely because a slot count is small.
+        self.assertIn("constant bool WF_PLAIN_OPAQUE = WF_LOBE_LIMIT != 0u && !FC_HAS_TRANSMISSION;", metal)
+        proof = host.split("fn opaque_lobe_limit(", 1)[1].split("#[test]", 1)[0]
+        for reject in ("flags & !1 != 0", "proc_id > 6", "transmission != 0.", "return 0;"):
+            self.assertIn(reject, proof)
+        gate = host.split("let lobe_limit = if can_specialize", 1)[1].split("let mut shade", 1)[0]
+        self.assertIn("else if can_specialize && !has_transmission", gate)
+        self.assertIn('var("STILL_OPAQUE_LOBES").as_deref() == Ok("1")', gate)
+        self.assertEqual(gate.count("opaque_lobe_limit("), 1)
+        for kind in ("K_FIBER", "K_TRANSLUCENT", "K_SHEEN", "K_CONE"):
+            self.assertRegex(metal, rf"!WF_PLAIN_OPAQUE && l\.kind\s*==\s*{kind}\b")
+
+    def test_packed_diffuse_eval_preserves_visibility_and_pdf(self):
+        # Slot zero holds the sole lobe in the packed layout. A caller
+        # requesting the diffuse posterior must reach the full loop.
+        self.assertIn("self.directional && !self.fixed_lobes && !self.inline_rays", host)
+        body = metal.split("inline float4 eval_closure(", 1)[1]
+        self.assertIn('var("STILL_SIMPLE_DIFFUSE")', host)
+        self.assertEqual(host.count("#define NB_STILL_SIMPLE_DIFFUSE 1"), 1)
+        fast = body.split("#ifdef NB_STILL_SIMPLE_DIFFUSE", 1)[1].split("#endif", 1)[0]
+        checks = (
+            "if (WF_PLAIN_OPAQUE && !diffuse_share)",
+            "if (geo_trans) return float4(0);",
+            "if (c.n == 1u && c.lobes[0].kind == K_DIFFUSE)",
+            "if (hidden & RV_DIFFUSE) return float4(0);",
+            "eval_lobe(l, wi, wo, false, true)",
+            "(l.sw * r.w) / c.sw_sum",
+        )
+        offsets = [fast.index(s) for s in checks]
+        self.assertEqual(offsets, sorted(offsets))
+
     def test_curve_and_fog_features_have_independent_storage(self):
         self.assertNotIn("m.flags |= 1 << 27", host)
         self.assertNotIn("m.flags & (1u << 27)", metal)
         self.assertIn("strand_colors_start = objinv.len() as u32 + 1", host)
         self.assertIn("P.strand_colors_start - 1u", metal)
-        self.assertIn("FC_FOG_MODE [[function_constant(18)]]", metal)
+        self.assertIn("FC_FOG_VARIANT [[function_constant(18)]]", metal)
+        self.assertIn("FC_FOG_MODE = FC_RIG_FOG ? 1u : FC_FOG_VARIANT", metal)
+        self.assertIn("let fog_mode = variant & 3;", host)
+        self.assertIn("if variant == RIG_FOG", host)
+        self.assertIn("self.wf_rig[bank].get_or_init", host)
         self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
-        self.assertIn("WF_VARIANTS * 4", host)
+        # Now two fog bits are part of each shade group. Verify the address layout,
+        # not the former spelling of the outer allocation multiplier.
+        self.assertIn("WF_VARIANTS: usize = WF_GROUPS << 10;", host)
+        self.assertIn("((source_query as usize) << 5)", host)
+        self.assertIn("((shade.cache_group() << 2) | fog_mode as usize) << 2", host)
+        self.assertIn("((mesh_volume as usize) << 1) | transport as usize) << 6", host)
+        self.assertIn("wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 }))", host)
+        self.assertRegex(host, r"self\.wf_packed\s*\.get_or_init\(\|\| \(0\.\.\(3 << 10\)\)")
+        for group in (0, 1, 3):
+            slots = {((((group << 2) | fog) << 2 | transport) << 6) | scene
+                     for fog in range(4) for transport in range(4) for scene in range(64)}
+            self.assertEqual(slots, set(range(group << 10, (group + 1) << 10)))
 
     def test_material_features_preserve_all_ray_visibility_masks(self):
         for name, bit in (("MATERIAL_TINTED_GLOSS", 29), ("MATERIAL_NOISE_BUMP", 30),

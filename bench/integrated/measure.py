@@ -6,6 +6,7 @@ import statistics as stats
 import sys
 
 from locked import REPORT, ROOT
+from release_policy import require_fresh_guides
 from stills import SCENES, digest, reference
 
 
@@ -25,6 +26,7 @@ def load(file):
 def result(p, ref):
     from scene_profile import flag, from_file
     record = load(p)
+    require_fresh_guides(record["flags"])
     if record["head"] != (folder / "revision.txt").read_text().strip():
         raise ValueError("mixed revision")
     if record["flags"] and (record["flags"].get("NB_PHYSICS_REFERENCE") != 0

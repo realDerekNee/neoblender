@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
-from release_policy import input_passes
+from release_policy import PASS_INDEX, input_passes, layer_samples, verify_depth_source
 
 start = time.perf_counter()
 job = json.loads(sys.argv[-1])
@@ -70,22 +70,42 @@ if any(n.type == "OUTPUT_FILE" for n in tree.nodes):
     raise ValueError("unexpected output path")
 # Only the source sockets are replaced. The original nodes, groups, masks,
 # socket defaults, OCIO view and output settings stay inside this .blend.
+# Read pass availability with the same transport as the measured control.
+# In particular Blender registers Noisy Image only when both the scene and
+# layer use denoising. A saved link can still exist on an unavailable output.
+if "use_denoising" in job:
+    sc.cycles.use_denoising = job["use_denoising"]
+    for layer in sc.view_layers:
+        if job.get("uniform") and layer.use:
+            layer.cycles.use_denoising = job["use_denoising"]
+        layer.update_render_passes()
 expected_passes = input_passes(tree)
+unavailable = []
 images = {}
 for link in list(tree.links):
     if link.from_node.type != "R_LAYERS":
         continue
     name = link.from_socket.name
-    index = {"Image": 0, "Emission": 1, "Ambient Occlusion": 2}[name]
-    if index not in images:
+    index = PASS_INDEX[name]
+    if link.from_node.scene and link.from_node.scene != sc:
+        raise ValueError("cross-scene Render Layers require separate scene captures")
+    layer = link.from_node.layer
+    if name == "Noisy Image" and not (sc.cycles.use_denoising and sc.view_layers[layer].cycles.use_denoising):
+        # Leave the original unavailable socket and its consumer untouched.
+        # Blender resolves the inactive link according to the node defaults.
+        unavailable.append((layer, name))
+        continue
+    group = images.setdefault(layer, {})
+    if index not in group:
         node = tree.nodes.new("CompositorNodeImage")
         node.image = bpy.data.images.new(
             "NB " + name, width=w, height=h, alpha=True, float_buffer=True
         )
         node.image.alpha_mode = "PREMUL"
-        images[index] = node
-    tree.links.new(images[index].outputs["Image"], link.to_socket)
-if set(images) != expected_passes:
+        group[index] = node
+    tree.links.new(group[index].outputs["Image"], link.to_socket)
+supplied = {i for group in images.values() for i in group}
+if not images or supplied | {PASS_INDEX[name] for _, name in unavailable} != expected_passes:
     raise ValueError("missing original pass")
 
 # The in-memory image nodes now supply every pass. Even when disconnected,
@@ -116,6 +136,33 @@ constant = {}
 if requested == "project" and os.getenv("NB_STATIC_MASK", "1") == "1":
     constant = prepare(bpy, sc, tree, out)
 
+from live_film import LiveFilm
+if job.get("live") and (single is not None or "film_fd" in job):
+    raise ValueError("live post requires a regular, resident frame clock")
+sources = job.get("layer_sources")
+if len(images) > 1 and (not sources or "film_fd" in job or single is not None):
+    raise ValueError("each view layer needs an independent film")
+if not sources:
+    sources = {layer: job.get("source") for layer in images}
+if not images.keys() <= sources.keys():
+    raise ValueError("missing view layer source")
+live = {}
+layer_mode = getattr(sc.cycles, "use_layer_samples", "USE")
+budgets = {
+    name: layer_samples(layer_mode, job["spp"], sc.view_layers[name].samples)
+    if job.get("live") else job["spp"] for name in images
+}
+if job.get("live"):
+    import atexit
+    for layer in images:
+        folder = Path(sources[layer])
+        spec = json.loads((folder / "native.json").read_text())
+        if spec.get("view_layer", layer) != layer:
+            raise ValueError("incorrect view layer capture")
+        if job.get("uniform"):
+            verify_depth_source(images[layer], spec, sc.view_layers[layer])
+        live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer], requested_passes=set(images[layer])), spec)
+        atexit.register(live[layer].close)
 rows = []
 for i in range(job["count"]):
     t = time.perf_counter()
@@ -131,18 +178,24 @@ for i in range(job["count"]):
                 raise TimeoutError("no film")
             time.sleep(0.002)
         t = time.perf_counter()
-    handle = (
-        shared_film.reader(job["film_fd"], w, h, job["count"], i)
-        if "film_fd" in job
-        else open_film(Path(job["source"]) / f"{i}.film", w, h)
-    )
-    with handle as source:
-        loaded = time.perf_counter()
-        planes = unpack(source, w, h, job["spp"], images)
+    handles = {layer: worker.frame(i) for layer, worker in live.items()}
+    loaded = time.perf_counter()
+    planes = {}
+    for layer, group in images.items():
+        handle = (
+            shared_film.reader(job["film_fd"], w, h, job["count"], i, job.get("film_bytes", 48))
+            if "film_fd" in job
+            else handles[layer] if live else open_film(Path(sources[layer]) / f"{i}.film", w, h)
+        )
+        with handle as source:
+            planes[layer] = unpack(source, w, h, budgets[layer], group)
+        if live:
+            live[layer].combined(planes[layer])
     normalized = time.perf_counter()
-    for j, node in images.items():
-        node.image.pixels.foreach_set(planes[j].ravel())
-        node.image.update()
+    for layer, group in images.items():
+        for j, node in group.items():
+            node.image.pixels.foreach_set(planes[layer][j].ravel())
+            node.image.update()
     del planes
     tree.update_tag()
     sc.update_tag()
@@ -188,11 +241,18 @@ for i in range(job["count"]):
             "sha": hashlib.sha256(rgb).hexdigest(),
         }
     )
+traces = {layer: worker.finish() for layer, worker in live.items()}
 print(
     "RESULT",
     json.dumps(
         {
             "rows": rows,
+            "version": bpy.app.build_hash.decode(),
+            "camera": sc.camera.name,
+            "frame": sc.frame_current,
+            "exposure": sc.view_settings.exposure,
+            "gamma": sc.view_settings.gamma,
+            **({"trace": next(iter(traces.values())), "layer_traces": traces} if live else {}),
             "constant": constant,
             **({"first_ms": (done - single) * 1000} if single is not None else {}),
             **(
@@ -205,7 +265,11 @@ print(
             "cpu_threads": [r.threads_mode, r.threads],
             "requested": requested,
             "prep_ms": prep_ms,
-            "passes": sorted(images),
+            "passes": sorted(supplied),
+            "unavailable": unavailable,
+            "layer_samples": budgets,
+            "layer_mode": layer_mode,
+            "layer_passes": {k: sorted(group) for k, group in images.items()},
             "view": sc.view_settings.view_transform,
             "look": sc.view_settings.look,
         }

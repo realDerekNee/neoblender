@@ -6,6 +6,7 @@ import time
 import traceback
 from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 
 import bpy
 import numpy as np
@@ -34,6 +35,17 @@ if (
     or bpy.app.autoexec_fail
 ):
     raise RuntimeError("project load failed")
+layer_name = req.get("view_layer", "")
+if layer_name:
+    layer = bpy.context.scene.view_layers[layer_name]
+    if not layer.use:
+        raise ValueError("inactive view layer")
+    bpy.context.window.view_layer = layer
+    if getattr(layer, "world_override", None):
+        bpy.context.scene.world = layer.world_override
+else:
+    layer = bpy.context.view_layer
+material_override = layer.material_override
 opened = time.perf_counter()
 alpha = bpy.context.scene.render.film_transparent
 # The export-only configuration sets its own view. Preserve the actual
@@ -49,6 +61,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
 from atlas_surface import Surface
+from light_range import emission_profile, lamp_flags, light_strength
+from mesh_displacement import displace_mesh, needs_displacement
+from generated_coords import bind_generated, from_rest, request_rest_positions, texture_bounds
 from export_cache import (
     AtlasWriter,
     link_snapshot,
@@ -59,7 +74,7 @@ from export_cache import (
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "first_frame"))
 from bulk_mesh import Batch
-from render_tangent import mikk_on_render_triangles, submit
+from render_tangent import mikk_on_render_triangles, spherical_tangents, submit
 from strand_cache import StrandWriter, checked_paths, checked_roots, copy_paths
 
 base = Path(req["base"]) if req.get("base") else None
@@ -87,14 +102,40 @@ def data(items, field, n=1, dtype=np.float32):
     return a.reshape(-1, n)
 
 
-def target(mat):
-    out = next(
+def material_output(mat):
+    return next(
         n
         for n in mat.node_tree.nodes
         if n.type == "OUTPUT_MATERIAL"
         and n.is_active_output
         and n.target in ("CYCLES", "ALL")
     )
+
+
+def output_view(mat, output, part):
+    # Both evaluators reference the original node links and values. This
+    # read-only view presents one output domain to the single-domain compiler.
+    class Inputs:
+        def __getitem__(self, key):
+            if isinstance(key, slice):
+                return [self[0], self[1]][key]
+            if key == 1 - part or (part == 1 and key == "Displacement"):
+                return SimpleNamespace(is_linked=False)
+            return output.inputs[key]
+
+    class Material:
+        node_tree = SimpleNamespace(nodes=[SimpleNamespace(
+            type=output.type, target=output.target, is_active_output=True, inputs=Inputs(),
+        )])
+
+        def __getattr__(self, key):
+            return getattr(mat, key)
+
+    return Material()
+
+
+def target(mat):
+    out = material_output(mat)
     return source(out.inputs[0]) or source(out.inputs[1])
 
 
@@ -103,6 +144,7 @@ programs = {}
 materials = []
 assets = []
 lamps = []
+lamp_ranges = []
 warnings = []
 channel_bindings = []
 stats = {
@@ -201,10 +243,15 @@ def update_snapshot(dg, cam):
     if edits.get("lights"):
         if [a[0] for a in controls["lights"]] != [a[0] for a in previous["lights"]]:
             raise ValueError("lamp order changed")
+        if active_ranges() != snapshot.get("lamp_ranges", []):
+            raise ValueError("changed distance profile requires full capture")
     else:
         lamps.extend(snapshot["lamps"])
     for change in edits.get("materials", []):
-        program(bpy.data.materials[change["name"]].evaluated_get(dg))
+        mat = bpy.data.materials[change["name"]].evaluated_get(dg)
+        if needs_displacement(mat):
+            raise ValueError("displacement edit requires full capture")
+        program(mat)
     if atlas.written or atlas.hits:
         raise ValueError("changed texture set, capture again")
     delta = patch_scene(snapshot, cam, lamps, programs)
@@ -241,7 +288,18 @@ def program(mat):
             controls["images"],
             previous["images"] if incremental else None,
         )
-        s = c.compile(target(mat), mat)
+        output = material_output(mat)
+        volume = source(output.inputs[1])
+        if volume and output.inputs[0].is_linked and not volume.type.startswith("BSDF_"):
+            s = c.compile(target(mat), output_view(mat, output, 0))
+            v = Surface(out, images, atlas, controls["images"], previous["images"] if incremental else None)
+            medium = v.compile(volume, output_view(mat, output, 1))
+            if v.channels or medium["node_graph"].get("attribute"):
+                raise ValueError("volume interior cannot interpolate surface attributes")
+            medium.update(channels=[], name=key + " (volume)")
+            s["boundary"] = medium
+        else:
+            s = c.compile(target(mat), mat)
         controls["materials"][key] = [
             [n.name, j, v.name, v.default_value]
             for n in mat.node_tree.nodes
@@ -266,6 +324,7 @@ def program(mat):
 
 def bind(mat, lo, hi, o):
     m = program(mat).copy()
+    m["emission_sampling"] = getattr(getattr(mat, "cycles", None), "emission_sampling", "AUTO")
     scale = np.divide(1.0, hi - lo, out=np.zeros(3), where=hi != lo)
     axes = np.eye(4)[:3].tolist()
     m["node_instance"] = [
@@ -277,6 +336,10 @@ def bind(mat, lo, hi, o):
         [mat.pass_index, 0.0, 0.0, 0.0],
         *axes,
     ]
+    if "boundary" in m:
+        volume = m.pop("boundary")
+        m["medium_index"] = len(materials)
+        materials.append(dict(volume, node_instance=m["node_instance"]))
     materials.append(m)
     return m
 
@@ -376,20 +439,27 @@ def mesh_object(o, mesh):
     # Axis reductions on a strided view avoid the general 3-way ufunc loop.
     lo = np.array([row.min() for row in p.T])
     hi = np.array([row.max() for row in p.T])
+    lo, hi = texture_bounds(mesh, lo, hi)
+    groups = [(material_override or o.material_slots[slot].material, loops) for slot, loops in slots]
+    original_points = p
+    p, moved = displace_mesh(p, cn, groups, lambda: data(mesh.vertices, "normal", 3))
+    if moved:
+        stats["displaced_vertices"] = stats.get("displaced_vertices", 0) + moved
+        if batch:
+            # The original record may also be used with a different material override.
+            record = (p, *record[1:])
     ids = []
-    for slot, loops in slots:
-        mat = o.material_slots[slot].material
+    sphere_tangents = None
+    for group_index, (mat, loops) in enumerate(groups):
         m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
-        if (
-            graph.get("original_coordinates")
-            or mat.displacement_method != "BUMP"
-            and any(
-                n.type == "OUTPUT_MATERIAL" and n.inputs["Displacement"].is_linked
-                for n in mat.node_tree.nodes
-            )
-        ):
-            raise ValueError("unevaluated true displacement " + mat.name)
+        rest = from_rest(getattr(o, "original", None), mesh, graph)
+        if moved and rest is None and "Generated" in graph["needs"]:
+            rest = np.divide(original_points - lo, hi - lo,
+                             out=np.full_like(original_points, 0.5), where=hi != lo)
+        if rest is not None:
+            bind_generated(m)
+            stats["generated_rest"] = stats.get("generated_rest", 0) + 1
         idx = loops.ravel()
         n = len(idx)
         uv = (
@@ -416,6 +486,14 @@ def mesh_object(o, mesh):
             values[:, :3] = v[cn[idx], None]
         elif attr:
             values = channel(mesh, "attr", attr, cn, idx)
+        elif "MikkTSpace" in graph["needs"] and not graph["uv_name"] and not uv:
+            # The default tangent still exists on a mesh without a UV map.
+            # Cycles uses spherical coordinates solely for MikkTSpace. Keep
+            # texture coordinates unchanged and share the frame across slots.
+            if sphere_tangents is None:
+                sphere_tangents = spherical_tangents(p, cn, normals, groups)
+            values = sphere_tangents[group_index]
+            m["node_instance"][10][3] = 1.0
         elif "MikkTSpace" in graph["needs"] and uv:
             index = len(materials) - 1
             m["node_attr"] = index
@@ -436,7 +514,7 @@ def mesh_object(o, mesh):
                 out / f"attr{len(materials) - 1}.rgba"
             )
         for kind, name in m["channels"]:
-            v = channel(mesh, kind, name, cn, idx)
+            v = rest[cn[idx]] if kind == "generated" else channel(mesh, kind, name, cn, idx)
             rgba = np.zeros((n, 4), np.float32)
             rgba[:, 3] = 1
             rgba[:, : v.shape[1]] = v
@@ -482,7 +560,7 @@ def path_source(o, ps):
     n = n or parents
     if not n:
         return
-    return md, parents, first, n, o.material_slots[s.material - 1].material
+    return md, parents, first, n, material_override or o.material_slots[s.material - 1].material
 
 
 @timed
@@ -619,8 +697,11 @@ def place(ids, matrix, o, rnd):
     # block of transforms in column-major order in flush().
     cols = np.array(matrix, dtype=np.float32, copy=True)[:3]
     mask = visibility(o)
+    # Material partitions of one evaluated object share the local-query
+    # identity. A repeated placement of the same geometry gets a new one.
+    placement = stats["placements"] + len(records) + 1
     for i in ids:
-        records.append((cols, (i, mask, rnd, 0)))
+        records.append((cols, (i, mask, rnd, placement)))
         if not assets[i]["stride"]:
             stats["expanded"] += assets[i]["count"]
     if len(records) > 16384:
@@ -638,14 +719,22 @@ def flush():
         records.clear()
 
 
+def active_ranges():
+    return lamp_ranges if any(row[1] for row in lamp_ranges) else []
+
+
 def lamp(o, m):
     light = o.data
-    em = active(light.node_tree, "OUTPUT_LIGHT")
+    try:
+        em, profile = emission_profile(active(light.node_tree, "OUTPUT_LIGHT"))
+    except ValueError as error:
+        raise ValueError(f"linked light {o.name} ({error})") from error
+    if profile[1] and light.type not in ("AREA", "POINT"):
+        raise ValueError("unsupported distance light shape")
     rgb = np.array(light.color) * light.energy * 2**light.exposure
     if em:
-        if em.type != "EMISSION" or em.inputs[1].is_linked:
-            raise ValueError("linked light " + o.name)
-        rgb *= np.array(color(em.inputs[0])) * em.inputs[1].default_value
+        strength, profile = light_strength(em.inputs[1], profile, light.type == "SUN")
+        rgb *= np.array(color(em.inputs[0])) * strength
     k = ["AREA", "POINT", "SUN", "SPOT"].index(light.type)
     axis = m.col[0].xyz
     other = m.col[1].xyz
@@ -660,13 +749,14 @@ def lamp(o, m):
         k = 4
     if max(rgb) > 0:
         controls["lights"].append([light.name_full, light.energy])
+        lamp_ranges.append(profile)
         lamps.append(
             [
                 [*m.translation, k],
                 [*axis.normalized(), x],
                 [*other.normalized(), y],
                 [*-m.col[2].xyz.normalized(), float(light.use_shadow)],
-                [*rgb.tolist(), visibility(o)],
+                [*rgb.tolist(), lamp_flags(visibility(o), light.cycles)],
                 [
                     light.diffuse_factor,
                     light.specular_factor,
@@ -675,6 +765,11 @@ def lamp(o, m):
                 ],
             ]
         )
+
+
+environment = None
+camera_passes = None
+depth_pass = False
 
 
 def camera(o):
@@ -693,10 +788,15 @@ def camera(o):
     aperture = (
         0.0005 * c.lens / max(0.00001, dof.aperture_fstop) if dof.use_dof else 0.0
     )
-    bg = active(sc.world.node_tree, "OUTPUT_WORLD")
-    if bg.type != "BACKGROUND" or bg.inputs[1].is_linked:
-        raise ValueError("linked environment")
-    sky = np.asarray(color(bg.inputs[0])) * bg.inputs[1].default_value
+    bg = active(sc.world.node_tree, "OUTPUT_WORLD") if sc.world and sc.world.node_tree else None
+    if environment:
+        sky = [0., 0., 0.]
+    elif not bg:
+        sky = list(sc.world.color) if sc.world else [0., 0., 0.]
+    elif bg.type == "BACKGROUND" and not bg.inputs[1].is_linked:
+        sky = np.asarray(color(bg.inputs[0])) * bg.inputs[1].default_value
+    else:
+        raise ValueError("linked environment requires directional capture")
     cy = sc.cycles
     return [
         [*m.translation, c.clip_start],
@@ -759,7 +859,7 @@ def publish_programs(dg, cam):
         face = mesh.attributes.get("material_index")
         slots = np.unique(data(face.data, "value", 1, np.int32)) if face else [0]
         for slot in slots:
-            program(o.material_slots[int(slot)].material)
+            program(material_override or o.material_slots[int(slot)].material)
     hint = {
         "inputs": {
             "depth": cam[6][0],
@@ -783,6 +883,8 @@ class Export(bpy.types.RenderEngine):
         global complete
         try:
             assert dg.mode == "RENDER"
+            if layer_name and dg.view_layer.name != layer_name:
+                raise ValueError(f"requested {layer_name}, got {dg.view_layer.name}")
             parts["depsgraph"] = time.perf_counter() - opened
             cam = camera(dg.scene_eval.camera)
             if incremental:
@@ -843,9 +945,15 @@ class Export(bpy.types.RenderEngine):
                     "assets": assets,
                     "materials": materials,
                     "lamps": lamps,
+                    "lamp_ranges": active_ranges(),
                     "light_tree": bool(sc.cycles.use_light_tree),
                     "stats": stats,
                     "camera": cam,
+                    "pixel_filter": sc.cycles.pixel_filter_type,
+                    "environment": environment,
+                    "camera_passes": camera_passes,
+                    "depth_alpha_threshold": dg.view_layer.pass_alpha_threshold if depth_pass else None,
+                    "view_layer": dg.view_layer.name,
                     "notes": warnings,
                     "channel_bindings": channel_bindings,
                     "frame": sc.frame_current,
@@ -853,6 +961,8 @@ class Export(bpy.types.RenderEngine):
                     "height": sc.render.resolution_y,
                     "atlas_bytes": sum(size * 16 for _, size in images.values()),
                 }
+                if environment and sc.world.cycles.sampling_method == "NONE":
+                    scene["environment_bsdf_only"] = True
                 (out / "controls.json").write_text(
                     json.dumps(controls, allow_nan=False)
                 )
@@ -894,6 +1004,7 @@ published_atlas = published_at = layout_at = geometry_at = manifest_at = None
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
+request_rest_positions(bpy.data.objects)
 bpy.utils.register_class(Export)
 sc.render.engine = Export.bl_idname
 set_controls()
@@ -941,7 +1052,7 @@ elif req.get("precompile") and req.get("staged") and not incremental:
         before_evaluation = True
         (out / "graph").touch(exist_ok=False)
 if not restored and incremental:
-    bpy.ops.render.render()
+    bpy.ops.render.render(layer=layer_name)
 elif not restored:
     with (
         (out / "corners.bin").open("x+b") as geom,
@@ -952,7 +1063,7 @@ elif not restored:
         (out / "instances.bin").open("xb") as transforms,
         StrandWriter(roots, points, intercept, stats) as strands,
     ):
-        bpy.ops.render.render()
+        bpy.ops.render.render(layer=layer_name)
 if (
     not complete
     or not (out / ("delta.json" if incremental else "native.json")).is_file()

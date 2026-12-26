@@ -7,10 +7,11 @@ json args: {"out": dir, "stem": name, "w": W, "h": H, "device": "OPTIX", "denois
             "runs": R, "every": K}
 
 Cycles runs in one persistent process with persistent data on (BVH and kernels kept between renders), so the warm
-numbers are Cycles' best case for repeated renders. Each render is timed around
+numbers are Cycles' best case for repeated renders. Audited stills with direct_wall=true time one complete
+render call, verify Blender started and finished that draw, then save the timed result outside the clock.
+Legacy measurements time
 bpy.ops.render.render(write_still=True) (scene sync, BVH, path tracing, denoising, view transform, file write) minus
-the time of writing the same uncompressed PNG again. In background mode render() without write_still does not
-re-render after the first call, so it must not be used for timing. Prints one JSON line per result.
+the time of writing the same uncompressed PNG again. Prints one JSON line per result.
 """
 
 import os
@@ -62,7 +63,17 @@ if audit:
     from product_controls import configure, receipt
     transport = configure(scene, prefs)
 
+direct_wall = args.get("direct_wall", False)
+if direct_wall:
+    if not (audit and args["mode"] == "still" and args.get("capture_linear")):
+        raise ValueError("direct_wall requires an audited still with linear capture")
+    from direct_wall import timed_still
+    info["timer"] = "render_call"
+
+
 def render(path=None):
+    if direct_wall:
+        return timed_still(bpy, scene, path)
     path = path or os.path.join(args["out"], "_cycles_bench_discard.png")
     scene.render.filepath = path
     t = time.perf_counter()

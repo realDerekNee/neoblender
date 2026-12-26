@@ -1,0 +1,88 @@
+{
+  "declared": "2026-12-21T23:04:15.541201+08:00",
+  "base": "d465a6fa52d802094d5d675d25e2bb3f5fe558b6e3a679ae0fa765744a348ac6",
+  "selection": "Max signed RGB neighbour gradient dot product across the two held-out 256-sample reference PNGs, 8-pixel grid, ties in raster order. Exclude any intersection with existing crops.",
+  "scenes": {
+    "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b": {
+      "box": [
+        "额外高频区",
+        536,
+        584
+      ],
+      "gradient_dot": 55533542,
+      "ref_9941_png": "35ecbb3304511b06fdc0a3465732da313d43d96db5e60ada0dac7544c4fb13c7"
+    },
+    "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a": {
+      "box": [
+        "额外高频区",
+        1448,
+        360
+      ],
+      "gradient_dot": 222269561,
+      "ref_9941_png": "4f405df30d1ec3a0e3fdac3ea2f1616ae0a5c8be38a95c1f88586aaf8d8e8f57"
+    },
+    "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc": {
+      "box": [
+        "额外高频区",
+        760,
+        784
+      ],
+      "gradient_dot": 65914664,
+      "ref_9941_png": "318fdd8cf2c508cb20cce280a222668067a3877d574d229b1e404f2bfce80dd4"
+    },
+    "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6": {
+      "box": [
+        "额外高频区",
+        2104,
+        264
+      ],
+      "gradient_dot": 251548492,
+      "ref_9941_png": "9b8861d95092225db30d9c4df8dbf4043242373959742f3c5078dcb824324bfe"
+    },
+    "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c": {
+      "box": [
+        "额外高频区",
+        656,
+        560
+      ],
+      "gradient_dot": 114153737,
+      "ref_9941_png": "6aabc0fbd97f10cca86a9cd98739b773f00b4b952ab16bdd0fcb13e09417ccaa"
+    },
+    "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc": {
+      "box": [
+        "额外高频区",
+        912,
+        344
+      ],
+      "gradient_dot": 45702724,
+      "ref_9941_png": "04b35a911a712d39ad43c57b075e762c72b234616cec0e8d1f895cc9bbe94f4c"
+    },
+    "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d": {
+      "box": [
+        "额外高频区",
+        1040,
+        128
+      ],
+      "gradient_dot": 18521830,
+      "ref_9941_png": "4442b7d49efecb96a13f6eac9f91ce18bc11475f089e521d778271675da5896b"
+    },
+    "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4": {
+      "box": [
+        "额外高频区",
+        1528,
+        392
+      ],
+      "gradient_dot": 151049273,
+      "ref_9941_png": "26df44974a14b307771c92df1137fb9725e9ecf7d9051ed8c8791ef578000a45"
+    },
+    "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d": {
+      "box": [
+        "额外高频区",
+        696,
+        96
+      ],
+      "gradient_dot": 34690764,
+      "ref_9941_png": "13132146f4014a888666b39da2d2cc556b361baf8d504ec5e905a95e0e488613"
+    }
+  }
+}
