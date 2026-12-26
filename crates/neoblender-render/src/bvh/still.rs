@@ -397,21 +397,25 @@ impl Cache {
             }
             None => {}
         }
-        let save = raw.len() <= max_direct(self.cap) || Predicted::promising(&raw, self.cap);
-        let mut order = save.then(|| Vec::with_capacity(raw.len()));
+        let estimate = if raw.len() <= max_direct(self.cap) {
+            Some(0)
+        } else {
+            Predicted::estimate(&raw, self.cap)
+        };
+        let mut order = estimate.map(|_| Vec::with_capacity(raw.len()));
         let tree = if core {
             Bvh::build_impl::<true>(raw, order.as_mut())
         } else {
             Bvh::build_impl::<false>(raw, order.as_mut())
         };
-        let Some(order) = order else {
+        let (Some(order), Some(estimate)) = (order, estimate) else {
             return (tree.into(), false);
         };
         // Actual splits may cross the direct limit even below max_direct.
         // Always prefer traversal-ready positions when they fit.
         let minimum = geometry_bytes(tree.tris.len(), order.capacity()) + tree.nodes.len() * size_of::<PackedNode>();
         if minimum > self.cap {
-            if let Some(plan) = Predicted::capture(&tree, order, core, self.cap) {
+            if let Some(plan) = Predicted::try_capture(&tree, order, core, self.cap, estimate) {
                 if let Ok(mut entry) = self.last.lock() {
                     *entry = Some(Snapshot::Predicted(Arc::new(plan)));
                 }
@@ -640,6 +644,41 @@ mod tests {
     }
 
     #[test]
+    fn indexed_literals_preserve_every_bit_and_respect_both_limits() {
+        // Enough triangles to overflow a dictionary of distinct f32 values.
+        let mut raw = vec![PackedTri::default(); (1 << 16) + 1];
+        for (i, tri) in raw.iter_mut().enumerate() {
+            tri.v0[0] = (1 + i % 11) as f32;
+            tri.e1[1] = 1.;
+            tri.e2[2] = 1.;
+        }
+        let mut order = Vec::new();
+        let tree = Bvh::build_impl::<false>(raw.clone(), Some(&mut order));
+        let estimate = raw.len() * 9;
+        let plan = |cap| Predicted::capture(&tree, order.clone(), false, cap, estimate);
+        let indexed = plan(2 << 20).unwrap();
+        assert!(plan(indexed.bytes() - 1).is_none());
+        assert!(plan(indexed.bytes()).unwrap().matches(&raw, false));
+        assert!(!indexed.matches(&raw, true));
+        assert_same_tree(&indexed.restore(raw.clone()), &tree);
+        let last = raw.last_mut().unwrap();
+        last.v0[0] = f32::from_bits(last.v0[0].to_bits() + 1);
+        assert!(!indexed.matches(&raw, false));
+
+        // A full dictionary must not wrap the next index to zero.
+        for (i, tri) in raw.iter_mut().enumerate() {
+            tri.v0[0] = (1 + i) as f32;
+        }
+        let mut order = Vec::new();
+        let tree = Bvh::build_impl::<false>(raw.clone(), Some(&mut order));
+        assert!(Predicted::try_capture(&tree, order.clone(), false, 1 << 20, estimate).is_none());
+        let widened = Predicted::capture(&tree, order, false, 2 << 20, estimate).unwrap();
+        assert!(widened.bytes() <= 2 << 20);
+        assert!(widened.matches(&raw, false));
+        assert_same_tree(&widened.restore(raw), &tree);
+    }
+
+    #[test]
     fn predicted_records_skip_incompressible_faces_and_share_one_slot() {
         let cache = Cache::new(32 << 10);
         let mut raw = mesh();
@@ -655,7 +694,7 @@ mod tests {
                 i += 1;
             }
         }
-        assert!(!Predicted::promising(&raw, CAP));
+        assert!(Predicted::estimate(&raw, CAP).is_none());
         verify(&cache, &raw, false, Some(false));
         verify(&cache, &raw, false, Some(false));
         assert!(cache.last.lock().unwrap().is_none());
@@ -713,8 +752,8 @@ mod tests {
         }
         for core in [false, true] {
             let sphere = neoblender_kernel::make_sphere(0.45, 48, 24);
-            let mut spheres = Vec::with_capacity(1_068_672);
-            for i in 0..484 {
+            let mut spheres = Vec::with_capacity(1_609_632);
+            for i in 0..729 {
                 for tri in &sphere.indices {
                     spheres.push(face(tri.map(|index| {
                         let [x, y, z] = sphere.positions[index as usize];
@@ -722,7 +761,7 @@ mod tests {
                     })));
                 }
             }
-            assert_eq!(spheres.len(), 1_068_672);
+            assert_eq!(spheres.len(), 1_609_632);
             compare(spheres, core);
 
             let p = |x: u32, y: u32| {

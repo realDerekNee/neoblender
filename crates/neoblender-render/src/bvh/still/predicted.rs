@@ -4,6 +4,7 @@
 
 use super::{Bvh, PackedNode, PackedTri};
 use crate::bvh::reorder_in_place;
+use std::collections::HashMap;
 
 type Tags = [u8; 3];
 
@@ -53,11 +54,15 @@ pub(super) struct Predicted {
     order: Box<[u32]>,
     nodes: Box<[PackedNode]>,
     tags: Box<[Tags]>,
+    // A direct stream for most scenes. For large repeated meshes with
+    // many more literals than distinct f32 values, store indices into the
+    // exact bits instead. No lookup table survives capture.
     words: Box<[u32]>,
+    indices: Box<[u16]>,
 }
 
 impl Predicted {
-    pub(super) fn promising(raw: &[PackedTri], cap: usize) -> bool {
+    pub(super) fn estimate(raw: &[PackedTri], cap: usize) -> Option<usize> {
         // Reject nearly incompressible input cheaply. A sample can only
         // skip a capture, never authorize a hit. Even the smallest topology
         // and permutation need 6 bytes/face on top of the three tags.
@@ -77,18 +82,38 @@ impl Predicted {
                 true
             },
         );
-        words <= 8 * faces && (9 * faces + 4 * words) * raw.len() as u64 <= cap as u64 * faces
+        let n = raw.len() as u64;
+        // Even indexed literals need two bytes each. Do not try to
+        // allocate a permutation for an unlikely fit.
+        if faces == 0 || words > 8 * faces || (9 * faces + 2 * words) * n > cap as u64 * faces {
+            return None;
+        }
+        Some((words * n).div_ceil(faces) as usize)
     }
 
-    pub(super) fn capture(tree: &Bvh, order: Vec<u32>, core: bool, cap: usize) -> Option<Self> {
+    fn fixed_bytes(faces: usize, nodes: usize) -> usize {
+        size_of::<Self>() + faces * (size_of::<u32>() + size_of::<Tags>()) + nodes * size_of::<PackedNode>()
+    }
+
+    pub(super) fn try_capture(tree: &Bvh, order: Vec<u32>, core: bool, cap: usize, estimate: usize) -> Option<Self> {
+        // The actual split count can leave too little space even for u16
+        // literals. Allow a 5% margin for sample boundaries and variation.
+        let available = cap.checked_sub(Self::fixed_bytes(order.len(), tree.nodes.len()))?;
+        if estimate * size_of::<u16>() > available + available / 20 {
+            return None;
+        }
+        Self::capture(tree, order, core, cap, estimate)
+    }
+
+    pub(super) fn capture(tree: &Bvh, order: Vec<u32>, core: bool, cap: usize, estimate: usize) -> Option<Self> {
         if tree.nodes.len() > PackedNode::INDEX_MASK as usize + 1 {
             return None;
         }
         // Charge exact boxed lengths. CAP already reserves the Arc counters.
-        let fixed = size_of::<Self>()
-            + order.len() * (size_of::<u32>() + size_of::<Tags>())
-            + tree.nodes.len() * size_of::<PackedNode>();
-        let limit = cap.checked_sub(fixed)? / size_of::<u32>();
+        let mut remaining = cap.checked_sub(Self::fixed_bytes(order.len(), tree.nodes.len()))?;
+        // Don't pay for a dictionary when the literals already fit.
+        // Small scenes use the direct representation even in scaled tests.
+        let mut indexed = order.len() > u16::MAX as usize && estimate > remaining / size_of::<u32>();
 
         // Delay allocation until the builder's primitive arena has gone
         // away. Recover original input order with one temporary u32/face.
@@ -97,7 +122,21 @@ impl Predicted {
             inverse[src as usize] = i as u32;
         }
         let mut tags = Vec::with_capacity(order.len());
-        let mut words = Vec::with_capacity(limit.min(order.len() * 9));
+        let limit = remaining / size_of::<u32>();
+        let mut words = Vec::with_capacity(if indexed {
+            limit.min(1 << 16)
+        } else {
+            limit.min(order.len() * 9)
+        });
+        let mut dictionary = HashMap::new();
+        // Most repeated literal values can skip the hash table. A slot
+        // only predicts the index. Always check its exact bits first.
+        let mut recent = if indexed { vec![0u16; 1 << 16] } else { Vec::new() };
+        let mut indices = Vec::with_capacity(if indexed {
+            (remaining / size_of::<u16>()).min(order.len() * 9)
+        } else {
+            0
+        });
         let ok = encode(
             inverse.iter().map(|&i| &tree.tris[i as usize]),
             |code| {
@@ -106,9 +145,43 @@ impl Predicted {
             },
             |bits| {
                 // The first occurrence of any nonfinite value must be literal.
-                if words.len() == limit || !f32::from_bits(bits).is_finite() {
+                if indexed {
+                    let Some(left) = remaining.checked_sub(size_of::<u16>()) else {
+                        return false;
+                    };
+                    remaining = left;
+                    let slot = (bits.wrapping_mul(0x9e37_79b1) >> 16) as usize;
+                    let predicted = recent[slot];
+                    if words.get(predicted as usize) == Some(&bits) {
+                        indices.push(predicted);
+                        return true;
+                    }
+                    if let Some(&i) = dictionary.get(&bits) {
+                        recent[slot] = i;
+                        indices.push(i);
+                        return true;
+                    }
+                    if let Ok(i) = u16::try_from(words.len()) {
+                        recent[slot] = i;
+                        dictionary.insert(bits, i);
+                        indices.push(i);
+                    } else {
+                        // A dense sample can overestimate the number of
+                        // literals. Widen the prefix once if it still fits.
+                        if indices.len() >= limit {
+                            return false;
+                        }
+                        indexed = false;
+                        let mut direct = Vec::with_capacity(limit.min(order.len() * 9));
+                        direct.extend(std::mem::take(&mut indices).into_iter().map(|i| words[i as usize]));
+                        remaining = (limit - direct.len()) * size_of::<u32>();
+                        words = direct;
+                    }
+                }
+                if remaining < size_of::<u32>() || !f32::from_bits(bits).is_finite() {
                     return false;
                 }
+                remaining -= size_of::<u32>();
                 words.push(bits);
                 true
             },
@@ -117,11 +190,14 @@ impl Predicted {
             return None;
         }
         drop(inverse);
+        drop(dictionary);
+        drop(recent);
         Some(Self {
             core,
             order: order.into_boxed_slice(),
             tags: tags.into_boxed_slice(),
             words: words.into_boxed_slice(),
+            indices: indices.into_boxed_slice(),
             nodes: PackedNode::collect(&tree.nodes)?,
         })
     }
@@ -133,19 +209,27 @@ impl Predicted {
             + size_of_val(self.nodes.as_ref())
             + size_of_val(self.tags.as_ref())
             + size_of_val(self.words.as_ref())
+            + size_of_val(self.indices.as_ref())
     }
 
     pub(super) fn matches(&self, raw: &[PackedTri], core: bool) -> bool {
+        if self.core != core || self.order.len() != raw.len() {
+            return false;
+        }
+        if self.indices.is_empty() {
+            self.compare(raw, self.words.iter().copied())
+        } else {
+            self.compare(raw, self.indices.iter().map(|&i| self.words[i as usize]))
+        }
+    }
+
+    fn compare(&self, raw: &[PackedTri], mut words: impl ExactSizeIterator<Item = u32>) -> bool {
         let mut tags = self.tags.iter();
-        let mut words = self.words.iter();
-        self.core == core
-            && self.order.len() == raw.len()
-            && encode(
-                raw.iter(),
-                |code| tags.next() == Some(&code),
-                |bits| words.next() == Some(&bits),
-            )
-            && tags.len() == 0
+        encode(
+            raw.iter(),
+            |code| tags.next() == Some(&code),
+            |bits| words.next() == Some(bits),
+        ) && tags.len() == 0
             && words.len() == 0
     }
 
