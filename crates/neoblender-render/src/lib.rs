@@ -1219,6 +1219,93 @@ mod tests {
         }
     }
 
+    /// A cutout in the only light must leave the receiver dark. Put the
+    /// lamp outside the camera frustum so direct hits cannot fake a pass.
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
+    #[test]
+    fn gpu_mesh_light_uses_coverage_at_the_sampled_uv() {
+        use neoblender_ir::{ImageMap, MaterialMaps};
+        if gpu_device_name().is_none() {
+            return;
+        }
+        let mut scene = Scene::new();
+        scene.environment.preset = EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        scene.cameras.push(Camera {
+            position: [0., -4., 0.],
+            target: [0.; 3],
+            lens_mm: 45.,
+            ..Default::default()
+        });
+        for (id, mesh, translation, material) in [
+            ("wall", make_box_mesh(10., 0.1, 10.), [0.; 3], "matte_white"),
+            ("lamp", make_box_mesh(1., 0.02, 1.), [2., -1., 0.], "emissive_cyan"),
+        ] {
+            scene.meshes.insert(id.into(), mesh);
+            scene.materials.insert(id.into(), Material::preset(material));
+            scene.objects.insert(
+                id.into(),
+                SceneObject {
+                    id: id.into(),
+                    mesh_id: id.into(),
+                    material_id: id.into(),
+                    transform: Transform {
+                        translation,
+                        ..Transform::IDENTITY
+                    },
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        // Alpha maps use green. Select either texel through the UV transform,
+        // keeping the same texture, material emission, triangle area and seed.
+        scene
+            .images
+            .insert("mask", 2, 1, vec![255, 0, 255, 255, 0, 255, 0, 255])
+            .unwrap();
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 64,
+            height: 48,
+            samples: 8,
+            seed: 3,
+            view: ViewTransform::Standard,
+            denoise: false,
+            device: RenderDevice::Gpu,
+            ..Default::default()
+        };
+        for (u, threshold, blend) in [(0.25, 0.5, false), (0.25, 0., true), (0.75, 0.5, false)] {
+            scene.materials.get_mut("lamp").unwrap().maps = Some(MaterialMaps {
+                alpha: Some(ImageMap {
+                    path: "mask".into(),
+                    transform: [0., 0., 0., 0., 0., 0., u, 0.5, 1.],
+                    wrap_s: 1001,
+                    wrap_t: 1001,
+                    flip_y: false,
+                    srgb: false,
+                    channel: 0,
+                    uv_set: 0,
+                    nearest: true,
+                }),
+                alpha_test: threshold,
+                transparent: blend,
+                ..Default::default()
+            });
+            let (image, stats) = render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap();
+            assert!(matches!(stats.device, "metal" | "optix"));
+            let lit = image.rgba.chunks_exact(4).filter(|px| px[..3] != [0; 3]).count();
+            if u < 0.5 {
+                assert_eq!(lit, 0, "masked lamp lit {lit} pixels, blend={blend}");
+            } else {
+                assert!(lit > 0, "unmasked lamp must illuminate the wall");
+            }
+        }
+    }
+
     /// Source image-map sampling (shared PNG, separate color/data roles, UV
     /// transform, wrap, cutout, alpha, fog and background) must actually use
     /// the GPU (Metal or NVIDIA), not silently fall back to CPU. No bundled third-party asset.

@@ -292,12 +292,15 @@ inline float4 sample_map(thread const Ctx &c,uint id,uint tri,float u,float v) {
     TexTriG t=c.uvs[tri];float4 uv=(1.f-u-v)*t.a+u*t.b+v*t.c;
     return sample_image(c,id,map_uv(uv,c.images[id].info.w));
 }
+inline bool has_mapped_alpha(thread const TexMatG &tm) {
+    return (tm.ids1.w & 2u) != 0u || tm.factors.w > 0.f;
+}
 inline float texture_alpha(thread const Ctx &c,uint tri,float u,float v) {
     uint mid=c.tris[tri].mat;
     float tr=c.mats[mid].p2.y;
     if(FC_HAS_TEXTURE){
         TexMatG tm=c.texmats[mid];
-        if((tm.ids1.w&2u)||tm.factors.w>0.f){
+        if(has_mapped_alpha(tm)){
             float a=clamp((1.f-tr)*sample_map(c,tm.ids0.x,tri,u,v).w*sample_map(c,tm.ids1.x,tri,u,v).y,0.f,1.f);
             if(tm.factors.w>0.f&&a<tm.factors.w)return 1.f;
             return (tm.ids1.w&2u)?1.f-a:0.f;
@@ -2579,8 +2582,11 @@ inline float3 rect_radiance(LightG l, float distance) {
 }
 // Off-axis film shift changes the ray slope, not the thin-lens focal plane.
 // Blender's near clip applies only to primary rays, after sampling the lens.
+inline float primary_clip_distance(constant Params &P, float3 d) {
+    return P.eye.w > 0.f ? P.eye.w / max(dot(P.fwd.xyz,d), 1.e-6f) : 0.f;
+}
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
-    return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
+    return P.eye.w>0.f ? o + d*primary_clip_distance(P,d) : o;
 }
 struct LightSample { float reference_ratio; float3 dir; float dist; float3 le; float pdf; bool mis; bool unshadowed; uint group; uint emitter; uint hidden; };
 
@@ -2991,6 +2997,9 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         if (FC_HAS_TEXTURE) {
             TexMatG tm=c.texmats[c.tris[ml.tri].mat];
             out.le *= sample_map(c,tm.ids0.w,ml.tri,a,b).xyz;
+            // Constant coverage is baked into ml.le. Only mapped emitters
+            // need the local opaque fraction at this draw. Keep the MIS PDF.
+            if (has_mapped_alpha(tm)) out.le *= 1.f - texture_alpha(c,ml.tri,a,b);
         }
         out.hidden = mat_hidden(c.mats[c.tris[ml.tri].mat]);
         return true;
@@ -3369,7 +3378,7 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
 }
 
 // Pure hardware closest-hit for rays with no skip_tri (no intersection_query).
-inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o, float3 d) {
+inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, float tmin = 0.f) {
     HitG out;
     out.hit = false;
     float tmax = INFINITY;
@@ -3377,7 +3386,7 @@ inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o
     it.assume_geometry_type(geometry_type::triangle);
     it.force_opacity(forced_opacity::opaque);
     if (c.P->n_opaque > 0u) {
-        auto h = it.intersect(ray(o, d, 0.0f, tmax), A.opaque);
+        auto h = it.intersect(ray(o, d, tmin, tmax), A.opaque);
         if (h.type == intersection_type::triangle) {
             out.hit = true; out.t = h.distance; tmax = h.distance;
             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
@@ -3385,7 +3394,7 @@ inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o
         }
     }
     if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
-        auto h = it.intersect(ray(o, d, 0.0f, tmax), A.transp);
+        auto h = it.intersect(ray(o, d, tmin, tmax), A.transp);
         if (h.type == intersection_type::triangle && h.distance < tmax) {
             out.hit = true; out.t = h.distance;
             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
@@ -3393,6 +3402,23 @@ inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o
         }
     }
     return out;
+}
+
+// Pinhole guide classification and history use the same camera visibility.
+// Keep the original ray origin so t remains a full distance across null hits.
+inline HitG camera_guide_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d) {
+    HitG h = closest_hit_hw(A, c, o, d);
+    if (FC_HAS_TRANSPARENT) {
+        uint left = min(c.P->transport.transparent, BOUNCE_LIMIT);
+        while (h.hit) {
+            device const MatG &m = c.mats[c.tris[h.tri].mat];
+            if (!(mat_hidden(m) & RV_CAMERA) && m.p2.y < 1.f) break;
+            if (left == 0u) return HitG{};
+            --left;
+            h = closest_hit_hw(A, c, o, d, nextafter(h.t, INFINITY));
+        }
+    }
+    return h;
 }
 
 inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri, thread uint &left) {
@@ -3893,7 +3919,7 @@ struct GuideBranch {
     packed_half3 d;
     ushort step;
     packed_half3 tp;
-    ushort _pad;
+    ushort rtype;
 };
 
 inline void specular_guide(thread const Accels &A, thread const Ctx &c,
@@ -3905,7 +3931,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
     int sp = 0;
 
     float3 o = o0, d = d0, tp = float3(1.0f);
-    uint skip = 0xffffffffu, step = 0u;
+    uint skip = 0xffffffffu, step = 0u, rtype = RV_CAMERA;
     HitG h = h0;
     bool have_hit = true;
     uint budget = 0u;
@@ -3954,18 +3980,22 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                 ? (c.triv[h.tri].v0.xyz + h.u * c.triv[h.tri].e1.xyz + h.v * c.triv[h.tri].e2.xyz)
                 : surface_point(c, o, d, h.t, h.tri, h.u, h.v);
             bool paired = (tri.gn.w > 1.5f) && is_paired_hit(c, skip, h.tri, h.t, o);
-            float a_pass = FC_HAS_TRANSPARENT ? clamp(m.p2.y, 0.0f, 1.0f) : 0.0f;
+            // Null intersections keep the incoming ray class, including when
+            // a Fresnel branch has been saved on the guide stack.
+            bool hidden = FC_HAS_TRANSPARENT && (mat_hidden(m) & rtype) != 0u;
+            float a_pass = hidden ? 1.f : (FC_HAS_TRANSPARENT ? clamp(m.p2.y, 0.0f, 1.0f) : 0.0f);
             float a_surf = 1.0f - a_pass;
             if (a_pass > 1e-4f) {
                 float3 pass_tp = tp * a_pass;
                 uint pass_skip = (tri.gn.w > 1.5f) ? (h.tri | EXACT_SURFACE_BIT | SOURCE_ALPHA_BIT) : h.tri;
                 if (a_surf <= 1e-4f) {
-                    o = p; skip = pass_skip; step += 1u; have_hit = false;
+                    o = p; skip = pass_skip; step += uint(!hidden); have_hit = false;
                     continue;
                 }
                 if (maxc(pass_tp) >= 0.02f && sp < 6) {
                     stack[sp].o = p; stack[sp].d = half3(d); stack[sp].tp = half3(pass_tp);
                     stack[sp].skip = pass_skip; stack[sp].step = ushort(step + 1u);
+                    stack[sp].rtype = ushort(rtype);
                     sp += 1;
                 }
                 tp *= a_surf;
@@ -4032,11 +4062,13 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                                 stack[sp].tp = half3(r_tp);
                                 stack[sp].skip = use_exact ? exact_skip : 0xffffffffu;
                                 stack[sp].step = ushort(step + 1u);
+                                stack[sp].rtype = ushort(RV_GLOSSY);
                                 sp += 1;
                             }
                             if (maxc(t_tp) >= 0.015f) {
                                 o = use_exact ? p : offset_ray(p, dot(ng, refr) >= 0.0f ? ng : -ng);
                                 d = refr;
+                                rtype = RV_TRANSMISSION;
                                 tp = t_tp;
                                 skip = use_exact ? exact_skip : 0xffffffffu;
                                 step += 1u;
@@ -4048,6 +4080,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                             if (maxc(next_tp) >= 0.015f) {
                                 o = use_exact ? p : offset_ray(p, dot(ng, refl) >= 0.0f ? ng : -ng);
                                 d = refl;
+                                rtype = RV_GLOSSY;
                                 tp = next_tp;
                                 skip = use_exact ? exact_skip : 0xffffffffu;
                                 step += 1u;
@@ -4060,6 +4093,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                         if (maxc(next_tp) >= 0.015f) {
                             o = use_exact ? p : offset_ray(p, dot(ng, refl) >= 0.0f ? ng : -ng);
                             d = refl;
+                            rtype = RV_GLOSSY;
                             tp = next_tp;
                             skip = use_exact ? exact_skip : 0xffffffffu;
                             step += 1u;
@@ -4076,6 +4110,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
             sp -= 1;
             o = float3(stack[sp].o); d = float3(stack[sp].d); tp = float3(stack[sp].tp);
             skip = stack[sp].skip; step = uint(stack[sp].step);
+            rtype = uint(stack[sp].rtype);
             have_hit = false;
         }
     }
@@ -5351,7 +5386,6 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         PATH_ROW(4,float4(p,float(h.tri+1u)));
         PATH_ROW(5,float4(tri.gn.xyz,float(tri.mat+1u)));
         bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
-        if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
         st.footprint += h.t*st.ray_spread;
         float3 wi = -d;
@@ -5446,6 +5480,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 }
             }
         }
+
+        // Only a visible camera event owns the depth AOV. Include the near
+        // clip and every straight-through segment; a miss keeps the sentinel.
+        if (st.camera_ray) st.prim_depth = min(primary_clip_distance(P, d) + st.path_len, 65000.0f);
 
         // Null hits above must consume alpha first. On a prepared, dark secondary
         // surface with closed guides there is nothing left to accumulate on
@@ -5571,6 +5609,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     st.n_transp++;
                 }
                 st.o = offset_ray(p, dot(ng, st.d) >= 0.f ? ng : -ng);
+                // A straight-through thin pane advances the new origin slightly.
+                if (st.camera_ray) st.path_len += dot(st.o - p, d);
                 st.skip_tri = departure_id(P, h.tri);
                 return !NB_REF || st.bounce < P.max_bounce;
             }
@@ -5973,7 +6013,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / H) * P.half_h + P.up.w;
     float3 o = P.eye.xyz;
     float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-    HitG center = closest_hit_hw(A, c, clip_primary(P,o,d), d);
+    HitG center = camera_guide_hit(A, c, clip_primary(P,o,d), d);
     if (!center.hit || !wants_ideal_guide(mats[tris[center.tri].mat])) return;
     float3 sa = float3(0), sn = float3(0);
     // High-alpha blended interfaces are mostly straight-through. Keep the
@@ -6046,7 +6086,7 @@ kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
         float sx = (2.0f * (float(fp.x) + 0.5f) / film_size(P).x - 1.0f) * P.half_w + P.right.w;
         float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / film_size(P).y) * P.half_h + P.up.w;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-        HitG hit = closest_hit_hw(A, c, clip_primary(P,P.eye.xyz,d), d);
+        HitG hit = camera_guide_hit(A, c, clip_primary(P,P.eye.xyz,d), d);
         if (hit.hit && wants_ideal_guide(mats[tris[hit.tri].mat])) {
             active = true;
             if (P.guide_mode == 0u && mats[tris[hit.tri].mat].p2.y >= 0.5f) idx |= 0x80000000u;
@@ -6252,7 +6292,7 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
         float sx = (2.f * (float(px) + 0.5f) / float(P.width) - 1.f) * P.half_w + P.right.w;
         float sy = (1.f - 2.f * (float(py) + 0.5f) / float(P.height)) * P.half_h + P.up.w;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-        HitG h = closest_hit_hw(A, c, P.eye.xyz, d);
+        HitG h = camera_guide_hit(A, c, P.eye.xyz, d);
         if (h.hit) {
             device const MatG &gm = mats[tris[h.tri].mat];
             glass_px = (gm.p1.z > 0.001f || gm.p2.y > 0.001f);
@@ -9238,17 +9278,6 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             // reflected interface, not every pixel on the floor.
             if ((P.guide_mode & 0x400u) && !camera_ray && n_diff == 0u && m.p1.z > WEIGHT_CUTOFF)
                 outs[pid].L.w = 2.0f;
-            if (camera_ray) {
-                outs[pid].nrm.w = half(min(wh.x, 65000.0f));
-                // Both modes keep L.w positive for valid samples. They
-                // are mutually exclusive. Count primary glass for focus,
-                // or matte primary receivers in the diffuse experiment.
-                if ((P.guide_mode & 0x8000u) && m.p1.z > WEIGHT_CUTOFF)
-                    outs[pid].L.w = 2.0f;
-                if ((P.guide_mode & 0x2000u) && m.base.w >= 0.3f && m.p1.z <= WEIGHT_CUTOFF &&
-                    m.p1.x <= WEIGHT_CUTOFF && m.p1.w <= WEIGHT_CUTOFF && maxc(m.emis.xyz) == 0.0f)
-                    outs[pid].L.w = 2.0f;
-            }
             float3 wi = -d;
             float3 gn = tri.gn.xyz;
             bool backfacing = dot(gn, wi) < 0.0f;
@@ -9279,6 +9308,17 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
             }
 
+            if (camera_ray) {
+                outs[pid].nrm.w = half(min(primary_clip_distance(P, d) + mis_distance + wh.x, 65000.0f));
+                // Both modes keep L.w positive for valid samples. They
+                // are mutually exclusive. Count primary glass for focus,
+                // or matte primary receivers in the diffuse experiment.
+                if ((P.guide_mode & 0x8000u) && m.p1.z > WEIGHT_CUTOFF)
+                    outs[pid].L.w = 2.0f;
+                if ((P.guide_mode & 0x2000u) && m.base.w >= 0.3f && m.p1.z <= WEIGHT_CUTOFF &&
+                    m.p1.x <= WEIGHT_CUTOFF && m.p1.w <= WEIGHT_CUTOFF && maxc(m.emis.xyz) == 0.0f)
+                    outs[pid].L.w = 2.0f;
+            }
             float3 base = m.base.xyz;
             float rough = m.base.w;
 #ifdef NB_PACKED_LOBES

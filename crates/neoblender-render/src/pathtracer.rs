@@ -3202,6 +3202,16 @@ impl<'a> CpuTrace<'a> {
 }
 
 impl Ctx<'_> {
+    // The NVIDIA material and analytic light records currently have no ray
+    // masks. Mesh emitters carry the same masks as their source materials.
+    #[cfg(any(feature = "cuda", test))]
+    pub(crate) fn validate_cuda_visibility(&self) -> Result<(), String> {
+        if self.mats.iter().any(|m| m.m.ray_hidden != 0) || self.lights.analytic.iter().any(|l| l.hidden != 0) {
+            return Err("CUDA does not support ray_visibility masks. Use CPU or Metal.".into());
+        }
+        Ok(())
+    }
+
     fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
         self.contacts.get_or_init(|| {
             // Contacts must use the BVH's final triangle order. With no
@@ -4021,6 +4031,33 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
 #[cfg(test)]
 mod guide_tests {
     use super::*;
+
+    #[test]
+    fn cuda_rejects_camera_and_light_masks_before_upload() {
+        let validate = |visibility: &str| {
+            let mut session = neoblender_dsl::SceneSession::new();
+            let source = format!(
+                r#"cover=box(1,1,1)
+light_area("key",pos=(0,-3,3),target=(0,0,0),size=(1,1),energy=50)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+{visibility}
+"#
+            );
+            session.eval_script(&source, true).unwrap();
+            let scene = &session.scene;
+            let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+            let (ctx, ..) = prepare_still(scene, &frame, &PathTraceOptions::default(), false, false, |_, _| {});
+            ctx.validate_cuda_visibility()
+        };
+        validate("").unwrap();
+        for mask in [
+            r#"ray_visibility("cover",camera=false)"#,
+            r#"ray_visibility("cover",shadow=false)"#,
+            r#"ray_visibility("key",glossy=false)"#,
+        ] {
+            assert!(validate(mask).unwrap_err().contains("ray_visibility"));
+        }
+    }
 
     #[test]
     fn isolated_surfaces_need_no_cpu_partner_lists() {
