@@ -339,13 +339,22 @@ enum Denoiser {
 // Called only if neither a device filter nor OIDN returned an image.
 // Keep explicit choices and the existing high-sample fallback intact.
 fn guided_fallback(choice: Denoiser, device: &str, spp: u32, explicit: bool) -> bool {
+    // Web's denoise=true resolves the same A-Trous film for progressive
+    // and one-shot calls. Guided remains opt-in for that API.
     choice == Denoiser::Guided
-        || (!explicit && choice == Denoiser::Oidn && device == "cpu" && spp <= crate::denoiser::PREVIEW_GUIDED_MAX_SPP)
+        || (!cfg!(target_arch = "wasm32")
+            && !explicit
+            && choice == Denoiser::Oidn
+            && device == "cpu"
+            && spp <= crate::denoiser::PREVIEW_GUIDED_MAX_SPP)
 }
 
 #[test]
 fn preview_fallback_respects_device_sample_budget_and_filter_override() {
-    assert!(guided_fallback(Denoiser::Oidn, "cpu", 16, false));
+    assert_eq!(
+        guided_fallback(Denoiser::Oidn, "cpu", 16, false),
+        !cfg!(target_arch = "wasm32")
+    );
     assert!(!guided_fallback(Denoiser::Oidn, "cpu", 17, false));
     assert!(!guided_fallback(Denoiser::Oidn, "metal", 8, false));
     assert!(!guided_fallback(Denoiser::Oidn, "cpu", 8, true));

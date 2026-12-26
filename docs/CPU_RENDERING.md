@@ -156,10 +156,11 @@ in the illumination after separating the base color. This keeps more detail
 in smooth gradients and raises the tolerance in noisy indirect lighting.
 Albedo and normals limit mixing across surfaces. This can soften fine detail and isolated
 highlights. Use `NB_DENOISER=atrous` for the original four-pass filter.
-Both choices bypass OIDN. With no explicit denoiser, CPU stills use
+Both choices bypass OIDN. With no explicit denoiser, native CPU stills use
 OIDN when available. If OIDN produces no image, low-sample CPU stills
 (up to 16 spp) fall back to guided. Above that limit the existing
-A-Trous fallback remains in place. For a paired
+A-Trous fallback remains in place. Web previews and Web one-shot renders
+keep their existing A-Trous default. For a paired
 comparison, set `NB_ADAPTIVE=0` and keep the same scene, seed and sample
 count. A decimal zero such as `NB_ADAPTIVE=0.0` also disables adaptation.
 Use `NB_ADAPTIVE=auto` for an automatically chosen threshold. The guided
