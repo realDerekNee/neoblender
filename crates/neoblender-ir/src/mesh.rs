@@ -35,6 +35,11 @@ pub struct TriMesh {
     /// the normals (`compute_normals`, `weld`) clears it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub source_normals: bool,
+    /// Imported procedural textures are evaluated in their author's object
+    /// coordinates. One local-to-texture matrix per part during assembly,
+    /// at most one after splitting. Ordinary meshes need no allocation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texture_spaces: Vec<Option<Mat4>>,
 }
 
 fn is_false(b: &bool) -> bool {
@@ -83,6 +88,7 @@ impl TriMesh {
             skin_weights: Vec::new(),
             smooth_angle_deg: 35.0,
             source_normals: false,
+            texture_spaces: Vec::new(),
         };
         m.compute_normals(35.0);
         m.compute_box_uvs();
@@ -133,7 +139,26 @@ impl TriMesh {
         bounds
     }
 
+    /// A single drawable's local-to-procedural mapping, if imported.
+    pub fn texture_space(&self) -> Option<&Mat4> {
+        match self.texture_spaces.as_slice() {
+            [Some(m)] => Some(m),
+            _ => None,
+        }
+    }
+
     pub fn transform(&mut self, m: &Mat4) {
+        if !self.texture_spaces.is_empty() {
+            // Positions are baked during load, pivot changes and placement.
+            // Undo those changes only when looking up the procedural shader.
+            if let Some(inv) = m.inverse() {
+                for space in self.texture_spaces.iter_mut().flatten() {
+                    *space = space.mul(&inv);
+                }
+            } else {
+                self.texture_spaces.clear();
+            }
+        }
         // Affine transforms have a constant homogeneous component. Keep
         // the same dot products, without a per-vertex divide and branch.
         let c = &m.cols;
@@ -172,7 +197,14 @@ impl TriMesh {
     pub fn split_by_part(&self, tri_part: &[u32], count: usize) -> Vec<Self> {
         let nv = self.positions.len();
         let mut out: Vec<Self> = (0..count)
-            .map(|_| Self {
+            .map(|part| Self {
+                texture_spaces: self
+                    .texture_spaces
+                    .get(if self.texture_spaces.len() == 1 { 0 } else { part })
+                    .copied()
+                    .flatten()
+                    .map(|frame| vec![Some(frame)])
+                    .unwrap_or_default(),
                 smooth_angle_deg: self.smooth_angle_deg,
                 source_normals: self.source_normals,
                 ..Self::default()
@@ -220,6 +252,11 @@ impl TriMesh {
     pub fn merge(&mut self, other: &Self) {
         let base = self.positions.len() as u32;
         self.source_normals = (self.source_normals || base == 0) && other.source_normals;
+        if base == 0 {
+            self.texture_spaces.clone_from(&other.texture_spaces);
+        } else if self.texture_spaces != other.texture_spaces {
+            self.texture_spaces.clear();
+        }
         self.positions.extend_from_slice(&other.positions);
         if self.normals.len() == base as usize && other.normals.len() == other.positions.len() {
             self.normals.extend_from_slice(&other.normals);
@@ -527,6 +564,7 @@ impl TriMesh {
                 Vec::new()
             },
             smooth_angle_deg: self.smooth_angle_deg,
+            texture_spaces: self.texture_spaces.clone(),
             source_normals: false,
         };
         (mesh, src)

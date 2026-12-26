@@ -2962,15 +2962,28 @@ fn xform_dir(m: &[[f32; 4]; 3], v: [f32; 3]) -> [f32; 3] {
 /// Blender's auto texture space per object (`BKE_mesh_texspace_calc`): generated coordinates are
 /// (co - centre) / (2 * size) + 0.5 with size = half the mesh bounds, zero sizes set to 1.
 pub(crate) fn object_texspaces(scene: &Scene, obj_ids: &[String]) -> Vec<[f32; 6]> {
+    // Only the unlinked Principled tangent reads these bounds.
+    if !scene.materials.values().any(|m| m.anisotropic > 0.0) {
+        return Vec::new();
+    }
+    let mut bounds = std::collections::HashMap::new();
     obj_ids
         .iter()
         .map(|id| {
-            let Some(b) = scene
-                .objects
-                .get(id)
-                .and_then(|o| scene.meshes.get(&o.mesh_id))
-                .map(|m| m.aabb())
-            else {
+            let Some(b) = scene.objects.get(id).and_then(|o| {
+                // Compute the radial tangent origin in the same frame as the
+                // point transformed by texture_inverse, once per shared mesh.
+                let key = o.mesh_id.as_str();
+                if let Some(b) = bounds.get(key) {
+                    return Some(*b);
+                }
+                let mesh = scene.meshes.get(key)?;
+                let b = mesh
+                    .texture_space()
+                    .map_or_else(|| mesh.aabb(), |f| mesh.transformed_aabb(f));
+                bounds.insert(key, b);
+                Some(b)
+            }) else {
                 return [0.0, 0.0, 0.0, 0.5, 0.5, 0.5];
             };
             let (lo, hi) = (b.min.to_array(), b.max.to_array());
@@ -3073,6 +3086,7 @@ fn noise_graph_shading(
 }
 
 fn object_inverses(scene: &Scene, frame: &EvaluatedFrame, obj_ids: &[String]) -> Vec<[[f32; 4]; 3]> {
+    let mapped = scene.meshes.values().any(|m| m.texture_space().is_some());
     obj_ids
         .iter()
         .map(|id| {
@@ -3082,14 +3096,16 @@ fn object_inverses(scene: &Scene, frame: &EvaluatedFrame, obj_ids: &[String]) ->
                 .copied()
                 .or_else(|| scene.objects.get(id).map(|o| o.transform.to_mat4()))
                 .unwrap_or(neoblender_ir::Mat4::IDENTITY);
-            let inv = world.inverse().unwrap_or(neoblender_ir::Mat4::IDENTITY);
-            let mut m = [[0.0f32; 4]; 3];
-            for (r, row) in m.iter_mut().enumerate() {
-                for (c, v) in row.iter_mut().enumerate() {
-                    *v = inv.cols[c][r] as f32;
-                }
-            }
-            m
+            let space = if mapped {
+                scene
+                    .objects
+                    .get(id)
+                    .and_then(|obj| scene.meshes.get(&obj.mesh_id))
+                    .and_then(|mesh| mesh.texture_space())
+            } else {
+                None
+            };
+            crate::bvh::texture_inverse(&world, space)
         })
         .collect()
 }

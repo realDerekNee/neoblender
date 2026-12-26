@@ -86,6 +86,8 @@ pub(crate) struct MatDesc {
     pub roughness: Option<f64>,
     /// `None`: not compared (OBJ has no transmission).
     pub transmission: Option<f64>,
+    pub anisotropy: Option<f64>,
+    pub procedural: Option<Box<(neoblender_ir::ProceduralTex, Option<f32>)>>,
     /// Texture slots holding an image (glTF names).
     pub textures: Vec<&'static str>,
     pub packed_issues: Vec<&'static str>,
@@ -463,9 +465,16 @@ fn scene_material(scene: &Scene, obj: &SceneObject, format: Format) -> Option<Ma
         metallic: clamp01(m.metallic),
         roughness: (!(glb && graph_roughness)).then(|| clamp01(m.roughness)),
         transmission: glb.then(|| clamp01(m.transmission)),
+        anisotropy: glb.then(|| clamp01(m.anisotropic)),
+        procedural: procedural_recipe(m, glb),
         textures,
         packed_issues: Vec::new(),
     })
+}
+
+fn procedural_recipe(m: &Material, glb: bool) -> Option<Box<(neoblender_ir::ProceduralTex, Option<f32>)>> {
+    (glb && !matches!(m.procedural, neoblender_ir::ProceduralTex::None))
+        .then(|| Box::new((m.procedural.clone(), m.bump_strength)))
 }
 
 /// An imported material, described like [`scene_material`].
@@ -491,6 +500,8 @@ fn file_material(m: &Material, format: Format) -> MatDesc {
         metallic: m.metallic as f64,
         roughness: Some(m.roughness as f64),
         transmission: glb.then_some(m.transmission as f64),
+        anisotropy: glb.then_some(m.anisotropic as f64),
+        procedural: procedural_recipe(m, glb),
         textures,
         packed_issues: Vec::new(),
     }
@@ -949,6 +960,10 @@ fn material_diffs(e: &MatDesc, a: &MatDesc) -> Vec<String> {
     num("metallic", Some(e.metallic), Some(a.metallic));
     num("roughness", e.roughness, a.roughness);
     num("transmission", e.transmission, a.transmission);
+    num("anisotropy", e.anisotropy, a.anisotropy);
+    if e.procedural != a.procedural {
+        d.push("procedural texture or bump settings differ".into());
+    }
     d
 }
 
@@ -1244,6 +1259,8 @@ mod tests {
             metallic: 0.0,
             roughness: Some(0.4),
             transmission: Some(0.0),
+            anisotropy: Some(0.0),
+            procedural: None,
             textures: vec!["baseColorTexture"],
             packed_issues: Vec::new(),
         }
@@ -1778,6 +1795,48 @@ mod tests {
         out.extend_from_slice(&j);
         out.extend_from_slice(rest);
         out
+    }
+
+    #[test]
+    fn procedural_readback_catches_lost_settings_and_tolerates_unknown_recipes() {
+        use neoblender_export::gltf_import::import_gltf_asset_bytes;
+        let scene = eval(r#"a=cube(1)|mat("chrome", tex="wood", bump=.3, scale=4, anisotropy=.6)"#);
+        let file = temp("procedural.glb");
+        let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let check = |b: &[u8]| {
+            std::fs::write(&file, b).unwrap();
+            read_back_from(&scene, &scene, &file, None).unwrap()
+        };
+        assert!(check(&bytes).clean);
+        for (key, value) in [
+            ("version", serde_json::json!(999)),
+            ("meters_per_unit", serde_json::json!(0.0)),
+            ("bump_strength", serde_json::json!(2.0)),
+            ("procedural", serde_json::json!({"type":"unknown"})),
+        ] {
+            let invalid = tamper(&bytes, |doc| doc["materials"][0]["extras"]["neoblender"][key] = value);
+            let asset = import_gltf_asset_bytes(&invalid, None).unwrap();
+            assert!(asset.warnings.iter().any(|w| w.contains("procedural recipe")));
+            assert!(matches!(
+                asset.materials[0].procedural,
+                neoblender_ir::ProceduralTex::None
+            ));
+            assert_eq!(asset.materials[0].metallic, 1.0);
+            assert!(check(&invalid).findings.iter().any(|x| x.text.contains("procedural")));
+        }
+        let changed = tamper(&bytes, |doc| {
+            let m = &mut doc["materials"][0];
+            m.as_object_mut().unwrap().remove("extras");
+            m["extensions"]["KHR_materials_anisotropy"] =
+                serde_json::json!({"anisotropyStrength":0.3,"anisotropyRotation":0.7});
+        });
+        let asset = import_gltf_asset_bytes(&changed, None).unwrap();
+        assert_eq!(asset.materials[0].anisotropic, 0.3);
+        assert!(asset.warnings.iter().any(|w| w.contains("anisotropyRotation")));
+        let rb = check(&changed);
+        for key in ["anisotropy", "procedural"] {
+            assert!(rb.findings.iter().any(|f| f.text.contains(key)), "{rb:?}");
+        }
     }
 
     #[test]

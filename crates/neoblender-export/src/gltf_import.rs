@@ -14,7 +14,7 @@
 //! Downloaded assets are untrusted: every offset and count is bounds-checked, element counts are capped, and
 //! URIs must be `data:` or relative paths that stay inside the asset's folder.
 
-use crate::glb::{mat4_det3, node_local_mat4, y_to_z};
+use crate::glb::{mat4_det3, node_local_mat4, procedural, y_to_z};
 use neoblender_ir::{ImageMap, Mat4, Material, MaterialMaps, TriMesh, Vec3};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -41,6 +41,7 @@ const SUPPORTED_EXTENSIONS: &[&str] = &[
     "KHR_materials_clearcoat",
     "KHR_materials_volume",
     "KHR_materials_specular",
+    "KHR_materials_anisotropy",
     "KHR_materials_unlit",
     // Metadata only.
     "KHR_xmp_json_ld",
@@ -96,12 +97,19 @@ impl ImportedAsset {
 
     /// Merge in stable, first-seen material order. Return the new part ID
     /// for each triangle and the material slot (or default) of each part.
-    /// The original node ranges still refer to the ungrouped parts.
+    /// Procedural parts with local mappings remain distinct, even when
+    /// referring to the same material. The original node ranges still
+    /// refer to the ungrouped parts.
     pub fn merged_by_material(&self) -> (TriMesh, Vec<u32>, Vec<Option<usize>>) {
         let mut slots = Vec::new();
         let mut group_of = HashMap::new();
         let mut groups: Vec<Vec<&ImportedPart>> = Vec::new();
         for p in &self.parts {
+            if p.mesh.texture_space().is_some() {
+                slots.push(p.material);
+                groups.push(vec![p]);
+                continue;
+            }
             let id = *group_of.entry(p.material).or_insert_with(|| {
                 slots.push(p.material);
                 groups.push(Vec::new());
@@ -134,8 +142,12 @@ impl ImportedAsset {
             ..TriMesh::default()
         };
         let mut tri_part = Vec::with_capacity(nt);
+        let mapped = self.parts.iter().any(|p| p.mesh.texture_space().is_some());
         for (i, p) in parts {
             let m = &p.mesh;
+            if mapped && i >= out.texture_spaces.len() {
+                out.texture_spaces.resize(i + 1, m.texture_space().copied());
+            }
             let base = out.positions.len() as u32;
             let n = m.positions.len();
             out.positions.extend_from_slice(&m.positions);
@@ -386,6 +398,7 @@ struct Prim {
     mesh_idx: usize,
     node_idx: usize,
     material: Option<usize>,
+    texture_space: Option<Box<Mat4>>,
     positions: Vec<[f64; 3]>,
     normals: Option<Vec<[f64; 3]>>,
     uv0: Option<Vec<[f64; 2]>>,
@@ -982,6 +995,7 @@ impl<'a> Doc<'a> {
             return Ok(Vec::new());
         }
         let skins = arr(&self.json, "skins");
+        let materials = arr(&self.json, "materials");
         let mut xyz = Accessors::default();
         let mut uv = Accessors::default();
         let mut indices = Accessors::default();
@@ -1200,7 +1214,13 @@ impl<'a> Doc<'a> {
                 if tris.is_empty() {
                     continue;
                 }
+                let texture_space = idx(prim, "material")
+                    .and_then(|i| materials.get(i))
+                    .and_then(|material| {
+                        procedural::texture_space(material, mesh, world_normal.map(|m| m.transpose()))
+                    });
                 out.push(Prim {
+                    texture_space,
                     mesh_idx: mi,
                     node_idx: ni,
                     material: idx(prim, "material"),
@@ -1398,7 +1418,7 @@ impl<'a> Doc<'a> {
         }
         let mut asset = ImportedAsset::default();
         let mut mat_map: HashMap<usize, usize> = HashMap::new();
-        let mut part_of: HashMap<(usize, Option<usize>), usize> = HashMap::new();
+        let mut part_of = HashMap::<(usize, Option<usize>, Option<usize>), usize>::new();
         let mut part_names = HashMap::new();
         // Further instances of a part's (mesh, material), merged once at the end.
         let mut more: HashMap<usize, Vec<ImportedPart>> = HashMap::new();
@@ -1423,9 +1443,28 @@ impl<'a> Doc<'a> {
                 }
                 None => None,
             };
-            let mesh = prim_mesh(p.positions, p.normals, p.uv0, p.uv1, p.tris);
+            let mut mesh = prim_mesh(p.positions, p.normals, p.uv0, p.uv1, p.tris);
+            // Distinct node transforms imply distinct procedural coordinates.
+            // Ordinary repeated instances can still share one imported part.
+            let mut frame_id = None;
+            if let Some(m) = mat.map(|i| &asset.materials[i]) {
+                if !matches!(m.procedural, neoblender_ir::ProceduralTex::None)
+                    || (m.anisotropic > 0.0 && p.texture_space.is_some())
+                {
+                    if let Some(space) = p.texture_space {
+                        mesh.texture_spaces.push(Some(*space));
+                        frame_id = Some(p.node_idx);
+                    } else {
+                        self.warnings.push(format!(
+                            "material '{}': invalid procedural coordinates, using mesh coordinates",
+                            m.name
+                        ));
+                    }
+                }
+            }
+            let key = (p.mesh_idx, p.material, frame_id);
             let n_tris = mesh.indices.len();
-            let part = match part_of.get(&(p.mesh_idx, p.material)) {
+            let part = match part_of.get(&key) {
                 Some(&i) => {
                     more.entry(i).or_default().push(ImportedPart {
                         name: String::new(),
@@ -1454,7 +1493,7 @@ impl<'a> Doc<'a> {
                         (true, None) => format!("{base}_default"),
                         _ => base,
                     };
-                    part_of.insert((p.mesh_idx, p.material), asset.parts.len());
+                    part_of.insert(key, asset.parts.len());
                     asset.parts.push(ImportedPart {
                         name: unique(name, &mut part_names),
                         mesh,
@@ -1627,6 +1666,18 @@ impl<'a> Doc<'a> {
                     unmapped.push(t.into());
                 }
             }
+        }
+        if let Some(e) = ext(m, "KHR_materials_anisotropy") {
+            mat.anisotropic = num(e, "anisotropyStrength", 0.).clamp(0., 1.) as f32;
+            if e.get("anisotropyTexture").is_some() {
+                unmapped.push("anisotropyTexture".into());
+            }
+            if num(e, "anisotropyRotation", 0.).abs() > 1e-6 {
+                unmapped.push("anisotropyRotation".into());
+            }
+        }
+        if procedural::restore(m, &mut mat).is_err() {
+            unmapped.push("invalid or unsupported NeoBlender procedural recipe".into());
         }
         if let Some(e) = ext(m, "KHR_materials_specular") {
             let f = num(e, "specularFactor", 1.0).clamp(0.0, 1.0);

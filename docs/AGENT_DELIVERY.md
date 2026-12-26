@@ -144,6 +144,25 @@ Each of the three caches holds at most 8 MiB of element data and tracks up to 40
 accessors. Node transforms, morph weights and skinning apply to separate instances.
 The caches expire at the end of the import, so reloading an edited file reads new data.
 
+### Preserve procedural materials
+
+Native GLB writers (CLI, MCP and WASM) store the six DSL texture recipes, bump
+strength and original unit scale in versioned material `extras.neoblender`.
+On native `load()`, the importer restores these coordinates after changing
+axes, units and pivot. A later export can also include a mesh-local matrix.
+Mapped instances keep separate parts even above 64 objects so every instance
+samples its own coordinates. This can increase draw calls on large assemblies.
+Ordinary meshes still group by material. Rust callers constructing `TriMesh`
+literals can use `..Default::default()` for an empty `texture_spaces` field.
+Old JSON without the field remains valid.
+
+Other viewers see the PBR factors. Editing software may strip extras.
+`anisotropy=0..1` uses `KHR_materials_anisotropy`. Native import reads its
+strength and warns about a texture or nonzero rotation. A malformed or unknown
+recipe also gives a warning and leaves the standard material usable.
+Native GLB read-back compares recipe parameters and anisotropy strength.
+This does not reproduce arbitrary bpy node graphs.
+
 ### Check packed textures
 
 A GLB shares one image between base color and opacity, and another between roughness
