@@ -427,7 +427,7 @@ neoblender daemon stop         # --all also stops daemons left by other builds
 neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product.glb \
   --render out/quad.png --view quad --draw out/product.svg --pathtrace out/product.png -W 800 -H 600 -s 16
 
-# Path-traced MP4 with motion blur
+# 路径追踪视频，快门持续半帧。CPU 每像素的 16 次采样分给 4 个姿态，每个姿态 4 次。
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
   --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
 

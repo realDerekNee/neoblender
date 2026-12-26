@@ -165,9 +165,44 @@ pub fn render_video_mp4(
     render_video_mp4_with_options(scene, frames, None, width, height, mode, opts, out_path).map(|_| ())
 }
 
+// Each time slice has the same duration. Sample its midpoint, even at
+// one path per pixel, and never request more poses than we can trace.
+fn cpu_poses(
+    frame: &EvaluatedFrame,
+    next: Option<&EvaluatedFrame>,
+    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+    shutter: f64,
+    steps: usize,
+    samples: u32,
+) -> Vec<EvaluatedFrame> {
+    let count = steps.min(samples.max(1) as usize);
+    let offsets = (0..count).map(|i| shutter * (i as f64 + 0.5) / count as f64);
+    if let Some(evaluate) = eval_at {
+        return offsets.map(|t| evaluate(frame.frame + t)).collect();
+    }
+    // Without an evaluator we only know the end camera. Keep geometry
+    // fixed and interpolate the camera over the requested part of a frame.
+    let Some(to) = next.filter(|f| f.frame > frame.frame) else {
+        return Vec::new();
+    };
+    offsets
+        .map(|t| {
+            let mut pose = frame.clone();
+            let fraction = (t / (to.frame - frame.frame)).min(1.);
+            pose.frame += t;
+            for k in 0..3 {
+                pose.camera_pos[k] += (to.camera_pos[k] - frame.camera_pos[k]) * fraction;
+                pose.camera_target[k] += (to.camera_target[k] - frame.camera_target[k]) * fraction;
+            }
+            pose
+        })
+        .collect()
+}
+
 /// Render an animation sequence with explicit motion-blur shutter and temporal-stability controls.
-/// When `eval_at` is provided and `opts.shutter > 0.0`, fractional sub-frames are evaluated for true
-/// multi-step object + camera motion blur using incremental per-frame BVH refits.
+/// With `eval_at` and a positive shutter, sample fractional object and camera poses.
+/// CPU exposures share the per-pixel sample budget across equally spaced midpoints.
+/// Without an evaluator, CPU geometry stays fixed and only the camera interpolates.
 #[allow(clippy::too_many_arguments)]
 pub fn render_video_mp4_with_options(
     scene: &Scene,
@@ -442,6 +477,8 @@ pub fn render_video_mp4_with_sampling(
             )
             .with_display(view, exposure)
             .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
+            // Auto also uses the CPU fallback if no incremental GPU session was created.
+            let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
@@ -554,7 +591,9 @@ pub fn render_video_mp4_with_sampling(
                         continue;
                     }
                     let next_fr = frames.get(i + 1);
-                    let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if shutter > 1e-4 {
+                    let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if cpu_shutter {
+                        (None, cpu_poses(fr, next_fr, eval_at, shutter, m_steps, samples))
+                    } else if shutter > 1e-4 {
                         if let Some(ev_fn) = eval_at {
                             let subs: Vec<EvaluatedFrame> = (0..m_steps)
                                 .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
@@ -669,6 +708,27 @@ mod tests {
             assert!(mode.reuse(Some("1")));
             assert!(!mode.reuse(Some("invalid")));
         }
+    }
+
+    #[test]
+    fn cpu_shutter_spans_the_requested_fraction_at_low_sample_counts() {
+        let frame = EvaluatedFrame {
+            frame: 2.,
+            ..Default::default()
+        };
+        let through = |frame| EvaluatedFrame {
+            frame,
+            ..Default::default()
+        };
+        let samples = cpu_poses(&frame, None, Some(&through), 0.5, 16, 2);
+        assert_eq!(samples.iter().map(|f| f.frame).collect::<Vec<_>>(), [2.125, 2.375]);
+        let mut end = through(3.);
+        end.camera_pos[0] = 4.;
+        end.camera_target[1] = 2.;
+        let samples = cpu_poses(&frame, Some(&end), None, 0.5, 2, 4);
+        assert_eq!(samples[0].camera_pos[0], 0.5);
+        assert_eq!(samples[1].camera_target[1], 0.75);
+        assert!(cpu_poses(&frame, None, None, 1., 1, 1).is_empty());
     }
 
     #[test]

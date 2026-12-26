@@ -436,6 +436,7 @@ neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product
   --render out/quad.png --view quad --draw out/product.svg --pathtrace out/product.png -W 800 -H 600 -s 16
 
 # Path-traced MP4 with motion blur
+# On CPU, 16 samples split across four poses give four paths per pose.
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
   --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
 

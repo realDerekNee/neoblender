@@ -96,9 +96,9 @@ avoid full scene rebuilds per frame:
   re-transforms only objects whose world matrix (or skin pose) changed between frames.
 - `GpuAnimSession` builds Metal acceleration structures with `MTLAccelerationStructureUsage::Refit` once,
   patches only dirty triangle ranges into shared GPU buffers, and executes in-place hardware refits (<0.3 ms/frame).
-- **Shutter Motion Blur**: Continuous camera interpolation across `[t, t + shutter]` combined with stratified
-  multi-substep incremental refit accumulation (`--shutter`, `--motion-steps`) renders smooth camera and object
-  motion blur into a single denoised HDR buffer.
+- **Shutter motion blur** uses `--shutter` and `--motion-steps`. GPU sessions interpolate the camera and
+  refit the scene at object substeps. The [CPU path](CPU_RENDERING.md#motion-blur-in-cpu-movies) evaluates
+  midpoint poses, reuses geometry on camera-only moves and combines linear radiance before denoising.
 - **Temporal Stability (`temporal.rs`)**: Screen-space world reprojection (using primary-hit depth in `acc_n.w`)
   with depth/normal/albedo disocclusion rejection and 3×3 neighborhood variance clamping suppresses frame-to-frame
   denoiser shimmer without ghosting.
