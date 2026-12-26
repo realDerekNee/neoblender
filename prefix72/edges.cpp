@@ -42,7 +42,7 @@ int main(){
                                     }
                                     int actual=draw(to_unit((uint(i)<<8)|107),lamps,cdf,3,float(world));
                                     if(actual!=expected){
-                                        if(wrong<8)printf("weights %u %u %u world %u mesh %u slot %lld expected %d got %d\n",weights[0],weights[1],weights[2],world,mesh,(long long)i,expected,actual);
+                                        if(wrong<80)printf("weights %u %u %u world %u mesh %u slot %lld expected %d got %d\n",weights[0],weights[1],weights[2],world,mesh,(long long)i,expected,actual);
                                         ++wrong;
                                     }
                                     ++checked;

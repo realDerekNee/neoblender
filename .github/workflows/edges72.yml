@@ -1,0 +1,31 @@
+name: PR 72 additional fractional lamp boundaries
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['prefix72/**', 'lamps72/**', '.github/workflows/edges72.yml']
+permissions:
+  contents: read
+jobs:
+  lights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Extract lamp bounds and the world selector
+        run: |
+          python3 lamps72/check.py
+          # Keep the same fused operation in both modes, without adding
+          # extra fast flags from an inlined libstdc++ wrapper.
+          sed -i 's/using std::fma;/#define fma __builtin_fmaf/' lamps72/actual.cpp
+          cat lamps72/actual.cpp
+      - name: Check sums and boundaries including fractional mesh budgets
+        run: |
+          result=0
+          for opt in -fno-fast-math -ffast-math; do
+            echo "Checking $opt"
+            clang++ -std=c++20 -O2 "$opt" prefix72/edges.cpp -o /tmp/check-edge
+            /tmp/check-edge || result=1
+          done
+          exit "$result"

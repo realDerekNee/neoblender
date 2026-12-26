@@ -16,6 +16,9 @@ jobs:
       - name: Extract lamp bounds and the world selector
         run: |
           python3 lamps72/check.py
+          # Keep the same fused operation in both modes, without adding
+          # extra fast flags from an inlined libstdc++ wrapper.
+          sed -i 's/using std::fma;/#define fma __builtin_fmaf/' lamps72/actual.cpp
           cat lamps72/actual.cpp
       - name: Check exact integral selection on both host math paths
         run: |
