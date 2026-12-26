@@ -108,6 +108,8 @@ export interface LightMixOptions {
   height?: number;
   frame?: number;
   samples?: number;
+  /** Total samples on directly visible glass. Must be at least samples. */
+  glassSamples?: number;
   maxBounces?: number;
   seed?: number;
   denoise?: boolean;
@@ -124,7 +126,8 @@ export interface LightMixDisplayOptions extends DisplayOptions {
 export function openLightMix(bytes: Uint8Array): LightMix;
 
 export interface LightMix {
-  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame'>>>;
+  /** glassSamples is present only when the capture used a larger total on glass. */
+  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples'>> & Pick<PathtraceOptions, 'glassSamples'>>;
   /** Original layered capture and display settings, without preview edits. */
   exr(options?: { compression?: 'none' | 'zip' }): Uint8Array;
   /** Includes world and emissive, plus up to eight groups of active lights. */
@@ -140,10 +143,23 @@ export interface PathtraceOptions {
   width?: number;
   height?: number;
   samples?: number;
+  /** Total samples on directly visible glass. Must be at least samples. */
+  glassSamples?: number;
   frame?: number;
   denoise?: boolean;
   look?: DisplayLook;
   exposure?: number;
+}
+
+export interface PathtraceResult {
+  png: Uint8Array;
+  stats: {
+    total_ms: number;
+    denoiser: string;
+    /** Both counts are present only when the glass budget exceeds the base. */
+    requested_spp?: number;
+    requested_glass_spp?: number;
+  };
 }
 
 export type InitInput = string | URL | Request | Response | BufferSource | WebAssembly.Module;
@@ -209,7 +225,7 @@ export class Scene {
   renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number; samples?: StudioSamples }): Uint8Array;
   renderFilmstrip(opts?: { width?: number; height?: number; samples?: StudioSamples }): Uint8Array;
   blueprintSvg(opts?: { frame?: number }): string;
-  renderPathtrace(opts?: PathtraceOptions): { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
+  renderPathtrace(opts?: PathtraceOptions): PathtraceResult;
   /** A snapshot of one frame, independent of the lifetime of the scene. */
   createPreview(options?: PreviewOptions): Preview;
   /** Frozen light groups and display effects. Explicitly free after the last edit. */
@@ -252,7 +268,7 @@ export interface EvaluateResult extends ExpectInfo {
   render?: Uint8Array;
   filmstrip?: Uint8Array;
   svg?: string;
-  pathtrace?: { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
+  pathtrace?: PathtraceResult;
 }
 
 /** One-shot evaluate; throws NeoBlenderError with the CLI's error text on script errors. */

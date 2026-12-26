@@ -193,6 +193,35 @@ at most 16,777,216 pixels per image or combined GLB map. Older snapshots
 can hold additional memory. Both builds support image bindings and GLB export.
 Rendering examples require the `pathtrace` feature.
 
+## More samples on visible glass
+
+```js
+// The current scene contains a glass vessel against an opaque background.
+const opts = { width: 320, height: 240, samples: 12, glassSamples: 24 };
+const { png, stats } = scene.renderPathtrace(opts);
+const mix = scene.captureLightMix(opts);
+try {
+  const exr = mix.exr({ compression: 'zip' });
+  console.log(stats.requested_spp, stats.requested_glass_spp, mix.settings.glassSamples);
+} finally {
+  mix.free();
+}
+```
+
+In the Node CLI, use `--pathtrace out.png -s 12 --glass-samples 24`.
+For a one-shot call, pass `evaluate(src, { pathtrace: { samples: 12, glassSamples: 24 } })`.
+Check `features().includes('glass-samples')` in the full build. The count
+is a positive integer and must be at least `samples` (default 12).
+An equal value keeps the original rendering and metadata. When enabled,
+`openLightMix` restores both counts from raw or compressed EXR files.
+
+The pixel-center camera ray selects surfaces with transmission above
+0.0001. Ordinary pixels get the base budget and visible glass receives
+the higher **total**. A center ray can miss a thin rim, glass reflected in
+a mirror or a blurred silhouette. Keep enough base samples for fine detail
+outside the glass. The progressive preview has an open-ended uniform
+sample sequence and rejects `glassSamples`.
+
 ## Change lighting after capture
 
 ```js
@@ -399,7 +428,12 @@ The native and WASM builds run the same code, but the C math library differs: ma
 `cos`, `powf`, ... and the pure-Rust `libm` used on wasm32 disagree in the last bit for some inputs. That
 moves a few `.glb` floats by one ulp and a few preview pixels by one level. `hb` built with
 `cargo build --release -p neoblender-cli --features portable-math` uses the same `libm` and is byte-identical
-to this package. `npm test` checks that against `../target/release/neoblender` (or `--hb <path>`).
+to this package on the example exports and Studio previews in `npm test`.
+Use `../target/release/neoblender` or pass `--hb <path>`. Path tracing also
+depends on the selected denoiser and view transform. For comparisons with
+the browser, use CPU tracing with `NB_DENOISER=atrous NB_AGX_ANALYTIC=1`
+or turn off denoising on both sides and choose `standard`. Some path-traced
+pixels can still differ due to native vector math and floating-point rounding.
 
 ## Building from source
 

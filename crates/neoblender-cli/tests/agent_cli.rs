@@ -319,6 +319,20 @@ anim(target,0..2,to_pos=(.7,1.1,0),ease="linear")
     );
     assert_eq!(mix["artifacts"][0]["details"]["requested_glass_spp"], 7);
     assert_eq!(std::fs::read(dir.join("mix.png")).unwrap(), first);
+    let mut read = Command::new(CLI);
+    read.current_dir(&dir)
+        .env("NEOBLENDER_DAEMON", "0")
+        .env("NB_CACHE_DIR", &dir)
+        .env("NB_DISABLE_METAL", "1")
+        .env("NB_OIDN_DEVICE", "cpu");
+    let info = run_cli(
+        &mut read,
+        &["relight", "studio.exr", "--out", "reload.png", "--json"],
+        true,
+    );
+    assert_eq!(info["capture"]["samples"], 2);
+    assert_eq!(info["capture"]["glass_samples"], 7);
+    assert_eq!(std::fs::read(dir.join("reload.png")).unwrap(), first);
     let movie = run(
         &[
             "--mp4",

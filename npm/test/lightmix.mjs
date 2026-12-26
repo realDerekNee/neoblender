@@ -6,6 +6,9 @@ import { features, init, openLightMix, Scene } from '../index.js';
 await init();
 const scene = new Scene();
 if (!features().includes('pathtrace')) {
+  assert.equal(features().includes('glass-samples'), false);
+  assert.throws(() => scene.renderPathtrace({ samples: 1, glassSamples: 2 }), /path tracer/);
+  assert.throws(() => scene.captureLightMix({ samples: 1, glassSamples: 2 }), /does not include path tracing/);
   assert.throws(() => scene.captureLightMix(), /does not include path tracing/);
   assert.throws(() => openLightMix(new Uint8Array()), /does not include path tracing/);
   scene.free();
@@ -16,6 +19,41 @@ const source = new URL('../../examples/02_studio_product_turntable.nb', import.m
 const script = readFileSync(source, 'utf8') + '\nlook("cinema")';
 const size = { width: 41, height: 23, frame: 17.25, samples: 4 };
 scene.eval(script);
+assert.ok(features().includes('glass-samples'));
+for (const glassSamples of [null, false, '7', NaN, 0, 3, 4.1, Infinity, 2 ** 32]) {
+  assert.throws(() => scene.renderPathtrace({ ...size, glassSamples }), RangeError);
+  assert.throws(() => scene.captureLightMix({ ...size, glassSamples }), RangeError);
+}
+assert.throws(() => scene.createPreview({ ...size, glassSamples: 8 }), /glassSamples/);
+for (const denoise of [false, true]) {
+  const base = { ...size, denoise };
+  const opts = { ...base, glassSamples: 9 };
+  const ordinary = scene.renderPathtrace(base);
+  const same = scene.renderPathtrace({ ...base, glassSamples: size.samples });
+  assert.deepEqual(ordinary.png, same.png);
+  assert.ok(!('requested_glass_spp' in same.stats));
+  const focused = scene.renderPathtrace(opts);
+  assert.equal(focused.stats.requested_spp, size.samples);
+  assert.equal(focused.stats.requested_glass_spp, opts.glassSamples);
+  assert.notDeepEqual(focused.png, ordinary.png);
+  assert.notDeepEqual(focused.png, scene.renderPathtrace({ ...base, samples: 9 }).png);
+  const mix = scene.captureLightMix(opts);
+  const uniform = scene.captureLightMix({ ...base, glassSamples: size.samples });
+  try {
+    assert.ok(!('glassSamples' in uniform.settings));
+    assert.equal(mix.settings.glassSamples, opts.glassSamples);
+    assert.deepEqual(mix.png(), focused.png);
+    for (const compression of ['none', 'zip']) {
+      const reopened = openLightMix(mix.exr({ compression }));
+      try {
+        assert.deepEqual(reopened.settings, mix.settings);
+        assert.deepEqual(reopened.png(), focused.png);
+        assert.deepEqual(reopened.layer('key'), mix.layer('key'));
+        assert.deepEqual(reopened.png({ gains: { key: 2 } }), mix.png({ gains: { key: 2 } }));
+      } finally { reopened.free(); }
+    }
+  } finally { mix.free(); uniform.free(); }
+}
 for (const bad of [{ width: 0 }, { height: -1 }, { samples: 2 ** 32 }, { frame: NaN },
   { width: 9000, height: 9000 }, { maxBounces: 1.5 }, { denoise: 'yes' }, { seed: null },
   { aliases: { none: 'foo' } }, { aliases: { key: 'world' } }, { aliases: { key: undefined } }, { aliases: [] }]) {
@@ -102,4 +140,4 @@ scene.free();
 assert.deepEqual(snapshot.png(opts), before);
 assert.throws(() => scene.captureLightMix(), /freed/);
 snapshot.free();
-console.log('LightMix groups, gain validation, capture lifetime and 4 direct PNG comparisons passed');
+console.log('LightMix groups, gain validation, capture lifetime, glass budgets and direct PNG comparisons passed');

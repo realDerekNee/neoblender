@@ -27,7 +27,8 @@ USAGE:
       features().includes('pathtrace')
         ? `
     --pathtrace <out.png>  CPU path tracer (single-threaded here; A-Trous denoiser, analytic AgX)
-    --samples N --no-denoise --look agx|standard --exposure EV`
+    --samples N --glass-samples N (total on visible glass, at least --samples)
+    --no-denoise --look agx|standard --exposure EV`
         : ''
     }
     --width N --height N --frame F --lint --require-expect --json
@@ -126,7 +127,7 @@ function cmdEval(args) {
   let scriptPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
-  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials;
+  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples;
   let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
@@ -149,6 +150,7 @@ function cmdEval(args) {
       bakeMaterials = num(args[++i], a);
       if (bakeMaterials < 64 || bakeMaterials > 2048) throw new RangeError('--bake-materials must be from 64 to 2048');
     }
+    else if (a === '--glass-samples') glassSamples = num(args[++i], a);
     else if (a === '--studio-samples') {
       studioSamples = num(args[++i], a);
       if (![1, 4, 16].includes(studioSamples)) throw new RangeError('--studio-samples must be 1, 4 or 16');
@@ -180,6 +182,13 @@ function cmdEval(args) {
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
   }
   // Validate every requested output before the first export.
+  if (glassSamples !== undefined) {
+    if (!ptOut) throw new RangeError('--glass-samples requires --pathtrace');
+    if (glassSamples < samples) throw new RangeError('--glass-samples must be at least --samples');
+    if (glassSamples > samples && !features().includes('glass-samples')) {
+      throw new NeoBlenderError('--glass-samples: this build does not include glass sampling', 'eval');
+    }
+  }
   if (bakeMaterials !== undefined && !outs.length) throw new RangeError('--bake-materials requires --out <file.glb>');
   if (studioSamples !== undefined && !studioOut && !filmstripOut) {
     throw new RangeError('--studio-samples requires --render or --filmstrip');
@@ -241,10 +250,10 @@ function cmdEval(args) {
     }
   }
   if (ptOut) {
-    const { png, stats } = scene.renderPathtrace({ width, height, samples, frame, denoise: !noDenoise, look, exposure });
+    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, frame, denoise: !noDenoise, look, exposure });
     writeOut(ptOut, png);
     if (!json) {
-      console.log(`PATHTRACE ${ptOut}: ${width}x${height} ${samples}spp in ${stats.total_ms.toFixed(1)}ms (single-threaded, denoise via ${stats.denoiser})`);
+      console.log(`PATHTRACE ${ptOut}: ${width}x${height} ${samples}spp${glassSamples > samples ? ` (${glassSamples} on glass)` : ''} in ${stats.total_ms.toFixed(1)}ms (single-threaded, denoise via ${stats.denoiser})`);
     }
   }
   if (svgOut) {
@@ -254,7 +263,9 @@ function cmdEval(args) {
   }
 
   if (json) {
-    console.log(JSON.stringify({ ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, frame, summary: r.summary, expect: r.expect, lint }));
+    const report = { ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, frame, summary: r.summary, expect: r.expect, lint };
+    if (glassSamples > samples) report.pathtrace = { requested_spp: samples, requested_glass_spp: glassSamples };
+    console.log(JSON.stringify(report));
   } else {
     process.stdout.write(r.text);
     console.log(`DONE: eval=${evalMs.toFixed(2)}ms total=${(performance.now() - t0).toFixed(2)}ms`);
