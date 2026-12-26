@@ -210,6 +210,11 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "transparent": background.is_transparent().then_some(true),
         "contact_shadow": background.contact_shadow().map(|s| s.parameters()),
         "max_bounces": opts.max_bounces.max(1),
+        // Explicit scene settings affect transport across the entire
+        // frame. Imported Cycles values take precedence over DSL pins.
+        "cycles": scene.cycles,
+        "render_settings": (scene.cycles.is_none() && !scene.render_settings.is_default())
+            .then_some(scene.render_settings),
         "denoise": denoise,
         "view": format!("{:?}", opts.view),
         "agx_profile": crate::tonemap::agx_profile(opts.view),
@@ -315,6 +320,11 @@ fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
         (Some(Value::Array(x)), Some(Value::Array(y))) => {
             x.len() == y.len() && x.iter().zip(y).all(|(a, b)| same_value(Some(a), Some(b)))
         }
+        (Some(Value::Object(x)), Some(Value::Object(y))) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(k, v)| y.get(k).is_some_and(|b| same_value(Some(v), Some(b))))
+        }
         (a, b) => a == b,
     }
 }
@@ -330,6 +340,8 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("transparent", "film background (--transparent)"),
         ("contact_shadow", "contact shadow (--contact-shadow)"),
         ("max_bounces", "bounce limit"),
+        ("cycles", "Cycles integrator settings"),
+        ("render_settings", "render_settings(...)"),
         ("denoise", "denoising (--no-denoise)"),
         ("view", "view transform (--look)"),
         ("agx_profile", "AgX display table (NB_AGX_LUT)"),
@@ -817,6 +829,35 @@ mod tests {
         let pinhole = record(&scene);
         scene.units = neoblender_ir::Units::Millimeters;
         assert!(setting_mismatches(&pinhole, &record(&scene)).is_empty());
+    }
+
+    #[test]
+    fn region_matches_scene_transport_without_freezing_local_materials() {
+        let opts = PathTraceOptions {
+            view: crate::tonemap::ViewTransform::Standard,
+            ..Default::default()
+        };
+        let frame = EvaluatedFrame::default();
+        let record = |scene: &Scene| settings(scene, &frame, &opts, FilmBackground::Scene);
+        let mut scene = Scene::new();
+        let mut legacy = record(&scene);
+        legacy.as_object_mut().unwrap().remove("render_settings");
+        legacy.as_object_mut().unwrap().remove("cycles");
+        assert!(setting_mismatches(&legacy, &record(&scene)).is_empty());
+
+        scene.render_settings.clamp_indirect = Some(0.1);
+        let full = serde_json::from_str(&record(&scene).to_string()).unwrap();
+        scene.materials.get_mut("studio_clay").unwrap().roughness = 0.9;
+        assert!(setting_mismatches(&full, &record(&scene)).is_empty());
+        scene.render_settings.clamp_indirect = Some(10.);
+        assert_eq!(setting_mismatches(&full, &record(&scene)).len(), 1);
+
+        scene.cycles = Some(Default::default());
+        let full = record(&scene);
+        scene.render_settings.filter_glossy = Some(0.);
+        assert!(setting_mismatches(&full, &record(&scene)).is_empty());
+        scene.cycles.as_mut().unwrap().max_bounces = 1;
+        assert_eq!(setting_mismatches(&full, &record(&scene)).len(), 1);
     }
 
     #[test]
