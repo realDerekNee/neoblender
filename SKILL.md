@@ -116,11 +116,17 @@ shot("hero_light", subject="all", angle=(24,16), fill=0.84)
 
 1. **Walk in.** Draw one continuous route from the foreground to a landing
    at the threshold. Leave room to walk under beams and turn past furniture.
+   Mark the floor height at each destination. Can a visitor actually step
+   onto it, reach the seat or turn at the bottom of the stairs? Keep an
+   object described as 'at the back' there even when a nearer spot scores
+   better. Use `expect("pos", ...)` for depth and support height.
    Decide what the visitor sees through the opening. Build that destination,
    the doorway and the supports first. Leave a real gap between the jambs.
 2. **Frame the view through the door.** Start near eye level. Trace the line
    from the lens to the destination through the opening. Slide sideways until
-   the posts separate from the interior details. For a high view, check that
+   the posts separate from the interior details. Show where the feature
+   meets its support. Check the opening behind it for competing lines
+   and make sure the contact reads at thumbnail size. For a high view, check that
    the canopy clears the destination. For a plan, cut away the roof, keep
    wall thickness and door reveals, and clear a route between rooms.
 3. **Build out from the route.** Carry details around the visible corners.
@@ -142,6 +148,9 @@ lintel = box(6.4,0.7,0.3) | move(0,0.35,2.87) | mat("walnut") | tag("must_see")
 cap = box(6.8,1.42,0.12) | bevel(0.012) | move(0,0.35,3.08) | mat("matte_plastic",color=#36464a)
 plinth = box(1,1,0.6) | bevel(0.015) | move(-0.6,3.7,0.37) | mat("concrete")
 urn = revolve([(0.25,0),(0.52,0.6),(0.46,0.95),(0.23,1.22),(0.3,1.27),(0.26,1.27),(0.19,1.21),(0.2,1.05)]) | on(plinth) | mat("glossy_ceramic",color=#138582) | tag("must_see")
+expect("pos", plinth, y=3.7, z=0.07, anchor="bottom", tol=0.005)
+expect("pos", lintel, z=2.72, anchor="bottom", tol=0.005)
+expect("touch", urn, plinth, tol=0.002)
 cam("gate",pos=(2.4,-9.8,2.05),target=(0.15,0.75,1.4),lens=46)
 light_sun("sun",dir=(-0.54,0.84,-1.1),energy=3.2)
 env("sky",turbidity=2.4,strength=3.5)
@@ -222,6 +231,13 @@ place an asymmetric detail on the moving part so its rotation reads.
 Design the halfway pose too. Check the fixed contact, the moving tip and
 each clearance there. Close any accidental gap at the stop. For staged
 motion key separate time intervals with a visible hold between actions.
+
+Check the sequence side by side. Match each moving detail to the same
+attachment in every pose, including its order along the parent. Preserve
+a shared axis through the entire turn. Keep adjacent pieces together as
+they unfold. A joint can be easy to spot yet disconnected. Check contact
+with `expect("touch", a, b, frame=12, tol=0.002)` where appropriate.
+Tag and inspect the junction itself if its silhouette matters.
 Keep the camera fixed on the entire travel envelope. For a 36 mm sensor,
 distance ≈ lens_mm × max(projected width, projected height × aspect) /
 (36 × desired fill), plus depth clearance. Check the start, maximum excursion

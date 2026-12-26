@@ -30,3 +30,8 @@ light_area("vault",pos=(0,1.55,3.27),target=(0,2.32,.25),size=(4.3,2.3),energy=2
 light_sun("sun",dir=(-.67,.65,-1.1),energy=4.0)
 env("sky",turbidity=2.4,strength=3.0)
 cam("court",pos=(0,-10,2.03),target=(0,1.25,1.72),lens=40)
+
+# Preserve the layout and support heights even when changing sight lines.
+expect("pos", plinth_a, y=2.85, z=.07, anchor="bottom", tol=.005)
+expect("pos", header, z=3.12, anchor="bottom", tol=.005)
+expect("touch", teal, plinth_a, tol=.002)
