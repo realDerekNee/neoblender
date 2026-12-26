@@ -12,7 +12,7 @@ jobs:
     env:
       RAYON_NUM_THREADS: '2'
       NB_DISABLE_METAL: '1'
-      NB_STILL_EXACT_GUIDES: x271x27
+      NB_STILL_EXACT_GUIDES: '1'
       OIDN_NUM_THREADS: '2'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
