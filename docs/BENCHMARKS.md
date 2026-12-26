@@ -86,6 +86,12 @@ Metal NN UNet denoiser (`800×600` GPU kernel time): **7.58 ms** (`NSG=1`) -> **
 
 ### Check a CPU studio movie
 
+Use `--mp4-range 40:51` with `--mp4` to render those 12 scene frames,
+including both endpoints. CPU seeds and film grain use the same indices
+as the full timeline. To check pixels, use `NB_VIDEO_RGB=1` on both CPU
+path-traced renders and compare their decoded RGB. Independent lossy
+encodes can change pixels. Hardware sessions start a new history.
+
 Use `NB_MP4_FRAME_RANGE=40:51 neoblender eval scene.nb --mp4 cut.mp4 --device cpu --json`
 to deliver 12 frames. Both endpoints are inclusive offsets from the timeline
 start. The range keeps absolute key times and starts a new encoder and sampling

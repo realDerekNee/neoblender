@@ -438,7 +438,7 @@ fn dispatch_tool(
                             "mp4" | "gif" => {
                                 let stats = neoblender_render::video::render_studio_timeline(
                                     &session.scene,
-                                    crate::movie_window(&session.scene, None)?,
+                                    crate::movie_window(&session.scene.timeline, None)?,
                                     640,
                                     360,
                                     p,
@@ -732,7 +732,7 @@ fn dispatch_tool(
                     let p = Path::new(out_path.unwrap_or("neoblender_anim.mp4"));
                     let stats = neoblender_render::video::render_studio_timeline(
                         &session.scene,
-                        crate::movie_window(&session.scene, None)?,
+                        crate::movie_window(&session.scene.timeline, None)?,
                         w,
                         h,
                         p,
