@@ -1298,12 +1298,30 @@ impl BooleanStack {
     }
 }
 
+// A scene can enter via render, measurement or export. Reject invalid
+// references once at the IR boundary, before even the topology summary.
+fn scene_meshes<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeMap<String, TriMesh>, D::Error> {
+    let meshes = BTreeMap::<String, TriMesh>::deserialize(input)?;
+    for (id, mesh) in &meshes {
+        let count = mesh.positions.len();
+        for (face, triangle) in mesh.indices.iter().enumerate() {
+            if let Some(index) = triangle.iter().find(|&&index| index as usize >= count) {
+                return Err(serde::de::Error::custom(format!(
+                    "invalid mesh '{id}': triangle {face} references vertex index {index} with only {count} vertices (indices start at 0)"
+                )));
+            }
+        }
+    }
+    Ok(meshes)
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scene {
     /// Evaluated settings for a Cycles-authored scene.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cycles: Option<CyclesSettings>,
     pub units: Units,
+    #[serde(deserialize_with = "scene_meshes")]
     pub meshes: BTreeMap<String, TriMesh>,
     pub materials: BTreeMap<String, Material>,
     /// Images provided by this host. Serialized scenes carry the names in their material maps.

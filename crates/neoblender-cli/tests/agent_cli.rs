@@ -42,6 +42,29 @@ fn doctor_respects_process_metal_opt_out_even_during_warmup() {
 }
 
 #[test]
+fn invalid_scene_indices_fail_before_summary_or_output() {
+    let path = std::env::temp_dir().join(format!("nb-bad-indices-{}.json", std::process::id()));
+    let mut scene = serde_json::to_value(neoblender_ir::Scene::new()).unwrap();
+    scene["objects"]["box"] = serde_json::json!({
+        "id":"box", "mesh_id":"panel", "material_id":"studio_clay",
+        "transform":neoblender_ir::Transform::IDENTITY
+    });
+    for triangles in [vec![[0, 1, 3], [0, 1, 2]], vec![[0, 1, 3]]] {
+        scene["meshes"]["panel"] = serde_json::json!({
+            "positions":[[0,0,0],[1,0,0],[0,1,0]], "indices":triangles, "normals":[], "uvs":[]
+        });
+        std::fs::write(&path, serde_json::to_vec(&scene).unwrap()).unwrap();
+        for command in ["render", "check"] {
+            let result = run(&[command, path.to_str().unwrap(), "--json"], false);
+            let error = result["error"]["message"].as_str().unwrap();
+            assert!(error.contains("panel") && error.contains("vertex index 3"), "{error}");
+            assert!(result["artifacts"].as_array().unwrap().is_empty());
+        }
+    }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn invalid_arguments_are_actionable_and_machine_readable() {
     let issue = run(
         &[
