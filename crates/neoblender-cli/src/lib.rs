@@ -1216,7 +1216,14 @@ fn eval_with_sheet(
     // When the outputs (and so any still) started: a still's frame says how long it took.
     let t_outputs = live::now_ms();
 
-    if do_lint {
+    // A must-see label is an explicit request for feedback, even without --lint.
+    if do_lint
+        || session
+            .scene
+            .objects
+            .values()
+            .any(|o| o.tags.iter().any(|t| t == "must_see" || t.starts_with("must_see:")))
+    {
         // Framing for the picture this command renders (-W / -H, default 800 x 600).
         let lint = session.lint_at(current(), true, width as f64 / height.max(1) as f64);
         let ltxt = lint.feedback_text();

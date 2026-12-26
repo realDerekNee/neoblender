@@ -58,6 +58,9 @@ pub struct LintReport {
     pub parts: Vec<PartLint>,
     pub contacts: Vec<ContactPair>,
     pub framing: Option<CameraFramingReport>,
+    /// Nonblocking delivery checks at the requested still frame.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition: Option<CompositionReport>,
     pub temporal_issues: Vec<TemporalIssue>,
     pub warnings: Vec<String>,
 }
@@ -113,6 +116,12 @@ impl LintReport {
                     text.push_str(tip);
                 }
             }
+        }
+        if let Some(review) = &self.composition {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&review.feedback());
         }
         text
     }
@@ -172,6 +181,101 @@ impl LintReport {
         for w in &self.warnings {
             lines.push(format!("WARN: {}", w));
         }
+        lines.join("\n")
+    }
+}
+
+/// Non-photometric, single-frame estimates. Fractions refer to the subject's
+/// own in-frame silhouette. Clipping outside the image is a separate flag.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CompositionReport {
+    pub sample_size: [usize; 2],
+    pub subjects: Vec<SubjectVisibility>,
+    pub edges: Vec<ExposedEdge>,
+    pub missing_material: Vec<String>,
+    /// Implicit clay and deliberately assigned studio_clay share one material.
+    pub default_clay: Vec<String>,
+    pub camera: Option<CameraSuggestion>,
+    pub notes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubjectVisibility {
+    pub label: String,
+    pub visible_fraction: f64,
+    pub visible_pixels: usize,
+    pub projected_pixels: usize,
+    pub clipped: bool,
+    pub behind_camera: bool,
+    pub blockers: Vec<Occluder>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Occluder {
+    pub id: String,
+    pub pixels: usize,
+    pub fraction: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExposedEdge {
+    pub id: String,
+    /// One sample on the border against empty space, from the top left.
+    pub at: [f64; 2],
+    pub pixels: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraSuggestion {
+    pub command: String,
+    pub predicted: Vec<SubjectVisibility>,
+}
+
+impl CompositionReport {
+    pub fn feedback(&self) -> String {
+        let mut lines = Vec::new();
+        for s in &self.subjects {
+            let mut line = format!(
+                "MUST_SEE[{}] {:.1}% ({}/{} in-frame mask pixels)",
+                s.label,
+                100. * s.visible_fraction,
+                s.visible_pixels,
+                s.projected_pixels
+            );
+            if s.clipped {
+                line.push_str(" CLIPPED");
+            }
+            if s.behind_camera {
+                line.push_str(" BEHIND_CAMERA");
+            }
+            if s.projected_pixels == 0 {
+                line.push_str(" no footprint (off screen, hidden or too small)");
+            }
+            for b in &s.blockers {
+                line.push_str(&format!(" blocked by {} {:.1}%", b.id, 100. * b.fraction));
+            }
+            lines.push(line);
+        }
+        if let Some(c) = &self.camera {
+            lines.push(format!("TRY VIEW (still) {}", c.command));
+        }
+        for e in &self.edges {
+            lines.push(format!("SET_EDGE[{}] meets empty space at ({:.0}%, {:.0}%) from top left. Extend it or tag(\"edge_ok\") if intended.",e.id,100.*e.at[0],100.*e.at[1]));
+        }
+        for (kind, ids, tip) in [
+            ("MISSING_MATERIAL", &self.missing_material, "assign mat(...)"),
+            (
+                "DEFAULT_CLAY",
+                &self.default_clay,
+                "check for omitted mat(...) or tag(\"clay_ok\") if intentional",
+            ),
+        ] {
+            if !ids.is_empty() {
+                let batch = &ids[..ids.len().min(12)];
+                lines.push(format!("{kind} ({}) [{}] {tip}", ids.len(), batch.join(", ")));
+            }
+        }
+        lines.extend(self.notes.iter().cloned());
         lines.join("\n")
     }
 }

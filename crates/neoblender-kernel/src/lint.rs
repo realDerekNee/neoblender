@@ -1,3 +1,5 @@
+mod visibility;
+
 use crate::bvh::MeshBvh;
 use crate::kinematics::{evaluate_frame, evaluate_frame_measured};
 use crate::measure::{triangle_closest_points, TriBounds};
@@ -215,6 +217,8 @@ pub fn analyze_frame_lint_measured(
     if !report.parts.is_empty() {
         report.framing = Some(analyze_camera_framing(scene, f0, aspect));
     }
+
+    report.composition = visibility::inspect(scene, f0, aspect);
 
     // 4. Temporal Animation Lint (scan sampled frames for mid-motion clipping, ground penetration, or leaving frame)
     if check_temporal && scene.timeline.is_animated() {
