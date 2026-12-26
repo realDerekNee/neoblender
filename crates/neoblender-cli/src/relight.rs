@@ -15,11 +15,46 @@ fn elapsed(start: Instant) -> f64 {
     start.elapsed().as_secs_f64() * 1000.
 }
 
+#[derive(Default, Clone, Copy)]
+pub(crate) enum Compression {
+    #[default]
+    None,
+    Zip,
+}
+
+impl Compression {
+    pub(crate) fn parse(value: &str) -> Result<Self, String> {
+        match value {
+            "none" => Ok(Self::None),
+            "zip" => Ok(Self::Zip),
+            _ => Err("--exr-compression expects zip or none".to_string()),
+        }
+    }
+
+    fn write(self, hdr: &HdrFrame, path: &Path, file: File, details: &mut Value) -> Result<(), String> {
+        let start = Instant::now();
+        let output = BufWriter::new(&file);
+        match self {
+            Self::None => hdr.write_exr(output),
+            Self::Zip => hdr.write_exr_zip(output),
+        }
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+        details["compression"] = json!(match self {
+            Self::Zip => "zip",
+            Self::None => "none",
+        });
+        details["bytes"] = json!(file.metadata().map_err(|e| format!("{}: {e}", path.display()))?.len());
+        details["write_ms"] = json!(elapsed(start));
+        Ok(())
+    }
+}
+
 pub(crate) fn capture(
     scene: &neoblender_ir::Scene,
     frame: f64,
     opts: &PathTraceOptions,
     aliases: &BTreeMap<String, String>,
+    compression: Compression,
     file: &Path,
     png: Option<&Path>,
 ) -> Result<(), String> {
@@ -30,11 +65,8 @@ pub(crate) fn capture(
     let mut details = json!({"width":hdr.width,"height":hdr.height,"requested_spp":opts.samples,
         "device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,
         "groups":hdr.groups.keys().collect::<Vec<_>>(),"look":opts.view.name(),"exposure":opts.exposure});
-    let write = Instant::now();
     let f = File::create(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    hdr.write_exr(BufWriter::new(f))
-        .map_err(|e| format!("{}: {e}", file.display()))?;
-    details["write_ms"] = json!(elapsed(write));
+    compression.write(&hdr, file, f, &mut details)?;
     details["ms"] = json!(elapsed(start));
     artifact(file, "lightmix", details.clone());
     if !json_mode() {
@@ -114,6 +146,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let input = args.first().ok_or("relight needs a NeoBlender LightMix .exr file")?;
     let (mut out, mut batch) = (None, None);
     let mut single = json!({});
+    let mut repack = None;
     let mut i = 1;
     while i < args.len() {
         let flag = &args[i];
@@ -124,6 +157,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--out" | "-o" => out = Some(Path::new(value)),
             "--batch" => batch = Some(value),
+            "--exr-compression" => repack = Some(Compression::parse(value)?),
             "--gains" => single["gains"] = serde_json::from_str(value).map_err(|_| "--gains expects a JSON object")?,
             "--look" | "--view-transform" => single["look"] = json!(value),
             "--exposure" => single["exposure"] = json!(crate::parse_value::<f32>(flag, value)?),
@@ -135,7 +169,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if batch.is_some() && single != json!({}) {
         return Err("put all gains, look and exposure values in the --batch file".into());
     }
-    if batch.is_none() && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
+    if repack.is_some() {
+        if batch.is_some() || single != json!({}) || !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("exr")) {
+            return Err("relight --exr-compression needs a new .exr file without edits or --batch".into());
+        }
+    } else if batch.is_none() && !out.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")) {
         return Err("relight --out expects a .png file or, with --batch, a directory".into());
     }
     let t = Instant::now();
@@ -147,6 +185,18 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         json!({"path":input,"load_ms":load_ms,"width":hdr.width,"height":hdr.height,"samples":hdr.options().samples,
         "groups":hdr.groups.keys().collect::<Vec<_>>() }),
     );
+    if let Some(compression) = repack {
+        // A repack never overwrites its source, even through a link or alias.
+        let file = File::create_new(out).map_err(|e| format!("{}: {e}", out.display()))?;
+        let mut details = json!({"width":hdr.width,"height":hdr.height,"trace_ms":0,"repacked":true});
+        compression.write(&hdr, out, file, &mut details)?;
+        details["ms"] = json!(elapsed(t));
+        artifact(out, "lightmix", details);
+        if !json_mode() {
+            println!("LIGHTMIX {}: repacked {} groups", out.display(), hdr.groups.len());
+        }
+        return Ok(());
+    }
     // Resolve all field names and gain triples before creating any output.
     let jobs = if let Some(path) = batch {
         let mut jobs = Vec::new();

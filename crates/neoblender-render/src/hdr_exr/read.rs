@@ -1,7 +1,8 @@
 //! Reader for our own full-float LightMix files. This deliberately accepts
-//! only the single-part, uncompressed, zero-origin layout written above.
-use super::{HdrFrame, Settings, MAX_HEADER};
+//! only single-part, zero-origin FLOAT scanlines (raw, ZIPS and ZIP).
+use super::{zip, HdrFrame, Settings, MAX_HEADER};
 use crate::{PathTraceOptions, PathTraceStats, RenderDevice, ViewTransform};
+use rayon::prelude::*;
 use std::{
     collections::BTreeMap,
     io::{self, ErrorKind, Read, Seek, SeekFrom},
@@ -41,6 +42,33 @@ fn allocate<T: Default + Clone>(n: usize) -> io::Result<Vec<T>> {
     Ok(data)
 }
 
+struct Block {
+    data: Vec<u8>,
+    scratch: Vec<u8>,
+    stored: usize,
+    raw: usize,
+}
+
+impl Block {
+    fn read(&mut self, input: &mut impl Read, y: usize, stored: usize, raw: usize) -> io::Result<()> {
+        input.read_exact(&mut self.data[..stored + 8])?;
+        let mut bytes = &self.data[..8];
+        if word(&mut bytes)? != y as u32 || word(&mut bytes)? != stored as u32 {
+            return Err(invalid("unexpected scanline or byte count"));
+        }
+        self.stored = stored;
+        self.raw = raw;
+        Ok(())
+    }
+
+    fn unpack(&mut self) -> io::Result<()> {
+        if self.stored < self.raw {
+            zip::decode(&mut self.data[8..8 + self.raw], self.stored, &mut self.scratch)?;
+        }
+        Ok(())
+    }
+}
+
 impl HdrFrame {
     /// Reopen a NeoBlender LightMix EXR with the original beauty and groups.
     /// The 2 GiB file limit is adjustable with [Self::read_exr_with_limit].
@@ -50,7 +78,8 @@ impl HdrFrame {
         Self::read_exr_with_limit(input, 2 << 30)
     }
 
-    /// Like [Self::read_exr], with an explicit upper bound on input bytes.
+    /// Like [Self::read_exr], with a bound on both input and the equivalent
+    /// uncompressed file, including its scanline headers and offset table.
     pub fn read_exr_with_limit(mut input: impl Read + Seek, limit: u64) -> io::Result<Self> {
         let len = input.seek(SeekFrom::End(0))?;
         if len > limit || len > isize::MAX as u64 {
@@ -83,8 +112,15 @@ impl HdrFrame {
                 .map(|(_, value)| *value)
                 .ok_or_else(|| invalid(&format!("missing or invalid {name}")))
         };
-        if get("compression", "compression")? != [0] || get("lineOrder", "lineOrder")? != [0] {
-            return Err(invalid("expected uncompressed increasing scanlines"));
+        let compression = get("compression", "compression")?;
+        let lines = match compression {
+            [0] | [2] => 1,
+            [3] => zip::LINES,
+            _ => return Err(invalid("expected raw, ZIPS or ZIP scanlines")),
+        };
+        let compressed = compression != [0];
+        if get("lineOrder", "lineOrder")? != [0] {
+            return Err(invalid("expected increasing scanlines"));
         }
         let mut window = get("dataWindow", "box2i")?;
         if window.len() != 16 || window != get("displayWindow", "box2i")? || take(&mut window, 8)? != [0; 8] {
@@ -105,12 +141,23 @@ impl HdrFrame {
         // reserving ANY storage proportional to image dimensions.
         let channels = 13 + 3 * groups.len();
         let row_size = u64::from(width) * 4 * channels as u64;
-        if row_size > i32::MAX as u64
-            || header_len + (row_size + 16) * u64::from(height) != len
+        let (w, h) = (width as usize, height as usize);
+        let blocks = h.div_ceil(lines);
+        let start = header_len + blocks as u64 * 8;
+        if row_size * lines.min(h) as u64 > i32::MAX as u64
             || u64::from(width) * u64::from(height) > u64::from(u32::MAX) / 4
+            || start + 9 * blocks as u64 > len
         {
             return Err(invalid("inconsistent frame size"));
         }
+        let expanded = header_len + (row_size + 16) * u64::from(height);
+        if expanded > limit || expanded > isize::MAX as u64 {
+            return Err(invalid("expanded frame exceeds the byte limit"));
+        }
+        if (!compressed && expanded != len) || len > expanded {
+            return Err(invalid("inconsistent frame size"));
+        }
+        let row_size = row_size as usize;
 
         let mut opts = PathTraceOptions {
             width,
@@ -190,41 +237,95 @@ impl HdrFrame {
         }
 
         input.seek(SeekFrom::Start(header_len))?;
-        let start = header_len + u64::from(height) * 8;
+        // Require a dense table in file order, including the short final block.
+        // The distance to the next offset also bounds every compressed read.
         let mut offset = [0; 8];
-        for y in 0..height {
-            input.read_exact(&mut offset)?;
-            if u64::from_le_bytes(offset) != start + u64::from(y) * (row_size + 8) {
+        input.read_exact(&mut offset)?;
+        if u64::from_le_bytes(offset) != start {
+            return Err(invalid("unexpected first scanline offset"));
+        }
+        let mut prev = start;
+        let mut counts = if compressed {
+            allocate::<u32>(blocks)?
+        } else {
+            Vec::new()
+        };
+        for i in 0..blocks {
+            let next = if i + 1 == blocks {
+                len
+            } else {
+                input.read_exact(&mut offset)?;
+                u64::from_le_bytes(offset)
+            };
+            let raw = row_size * (h - i * lines).min(lines);
+            if next <= prev + 8 || next > len || next - prev - 8 > raw as u64 {
                 return Err(invalid("unexpected scanline offset"));
             }
+            if compressed {
+                counts[i] = (next - prev - 8) as u32;
+            } else if next - prev - 8 != raw as u64 {
+                return Err(invalid("unexpected scanline offset"));
+            }
+            prev = next;
         }
-        let (w, h) = (width as usize, height as usize);
         let mut layers: Vec<Vec<[f32; 3]>> = (0..depth_idx).map(|_| allocate(w * h)).collect::<io::Result<_>>()?;
         let mut depth = allocate(w * h)?;
-        let mut row: Vec<u8> = allocate(row_size as usize + 8)?;
-        for y in 0..h {
-            input.read_exact(&mut row)?;
-            let mut bytes = &row[..];
-            if word(&mut bytes)? != y as u32 || word(&mut bytes)? != row_size as u32 {
-                return Err(invalid("unexpected scanline or byte count"));
+        let max_bytes = row_size * h.min(lines);
+        let batch = if compressed {
+            zip::batch_size(max_bytes, blocks)
+        } else {
+            1
+        };
+        let mut buffers = (0..batch)
+            .map(|_| {
+                allocate(max_bytes + 8).map(|data| Block {
+                    data,
+                    scratch: Vec::new(),
+                    stored: 0,
+                    raw: 0,
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        for first in (0..blocks).step_by(batch) {
+            let work = &mut buffers[..(blocks - first).min(batch)];
+            for (k, block) in work.iter_mut().enumerate() {
+                let i = first + k;
+                let y0 = i * lines;
+                let raw = row_size * (h - y0).min(lines);
+                let stored = if compressed { counts[i] as usize } else { raw };
+                block.read(&mut input, y0, stored, raw)?;
             }
-            let range = (y * w)..((y + 1) * w);
-            for &(index, k) in &targets {
-                let values = take(&mut bytes, w * 4)?.chunks_exact(4).map(|v| {
-                    let x = f32::from_le_bytes(v.try_into().unwrap());
-                    if x.is_finite() {
-                        Ok(x)
-                    } else {
-                        Err(invalid("non-finite channel value"))
-                    }
-                });
-                if index == depth_idx {
-                    for (p, x) in depth[range.clone()].iter_mut().zip(values) {
-                        *p = x?;
-                    }
+            if compressed {
+                if work.len() == 1 {
+                    work[0].unpack()?;
                 } else {
-                    for (p, x) in layers[index][range.clone()].iter_mut().zip(values) {
-                        p[k] = x?;
+                    work.par_iter_mut().try_for_each(Block::unpack)?;
+                }
+            }
+            for (k, block) in work.iter().enumerate() {
+                let y0 = (first + k) * lines;
+                let last = (y0 + lines).min(h);
+                let mut bytes = &block.data[8..8 + block.raw];
+                for y in y0..last {
+                    let range = (y * w)..((y + 1) * w);
+                    for &(index, k) in &targets {
+                        let values = take(&mut bytes, w * 4)?.chunks_exact(4).map(|v| {
+                            let x = f32::from_le_bytes(v.try_into().unwrap());
+                            if x.is_finite() {
+                                Ok(x)
+                            } else {
+                                Err(invalid("non-finite channel value"))
+                            }
+                        });
+                        if index == depth_idx {
+                            for (p, x) in depth[range.clone()].iter_mut().zip(values) {
+                                *p = x?;
+                            }
+                        } else {
+                            for (p, x) in layers[index][range.clone()].iter_mut().zip(values) {
+                                p[k] = x?;
+                            }
+                        }
                     }
                 }
             }

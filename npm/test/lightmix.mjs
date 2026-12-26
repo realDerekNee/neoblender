@@ -58,6 +58,20 @@ for (const denoise of [false, true]) {
     assert.equal(new DataView(saved.buffer, saved.byteOffset).getUint32(0, true), 20000630);
     assert.throws(() => openLightMix(saved.subarray(0, saved.length - 8)), /EXR/);
     assert.throws(() => openLightMix(saved.buffer), TypeError);
+    assert.deepEqual(mix.exr({ compression: 'none' }), saved);
+    for (const compression of [true, null, 0, 'lossy', 'ZIP']) {
+      assert.throws(() => mix.exr({ compression }), /compression/);
+    }
+    assert.throws(() => mix.exr('zip'), TypeError);
+    const packed = mix.exr({ compression: 'zip' });
+    assert.ok(packed.length < saved.length);
+    assert.throws(() => openLightMix(packed.subarray(0, packed.length - 1)), /EXR/);
+    const compressed = openLightMix(packed);
+    try {
+      assert.deepEqual(compressed.exr(), saved);
+      assert.deepEqual(compressed.exr({ compression: 'zip' }), packed);
+      assert.deepEqual(compressed.rgba({ gains }), edit);
+    } finally { compressed.free(); }
     const loaded = openLightMix(saved);
     try {
       assert.equal(loaded.settings.width, size.width);

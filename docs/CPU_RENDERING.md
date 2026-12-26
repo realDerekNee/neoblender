@@ -219,14 +219,28 @@ group names first and writes `edit_0.png`, `edit_1.png`, … in order. The
 capture need only be loaded once. Each line is independent. Omit gains to
 display the saved beauty. The original scene and textures can be offline.
 
-The file stores full-resolution FLOAT channels in an uncompressed, single-part
-OpenEXR 2 image. RGB is the original beauty, with Raw, Albedo, Normal, Depth and
+Add `--exr-compression zip` to `eval --lightmix` for smaller files. ZIP
+stores up to 16 scanlines per block and preserves full FLOAT precision.
+The default `none` saves uncompressed captures for faster local writes
+and compatibility with older readers. To repack without rendering, give
+a new path and omit all edits and batch options.
+
+```sh
+neoblender relight shot.exr --out archive.exr --exr-compression zip
+neoblender relight archive.exr --out unpacked.exr --exr-compression none
+```
+
+Rust callers can stream `HdrFrame::write_exr` or call `HdrFrame::write_exr_zip`
+with an empty, seekable destination. The file uses single-part OpenEXR 2.
+RGB is the original beauty, with Raw, Albedo, Normal, Depth and
 Group00 through Group09 as applicable. The neoblenderLightGroups attribute maps
 each numeric layer to its name. The neoblenderCapture attribute preserves the
 sampling and display settings, including bloom and lens effects. Allow roughly
-`width × height × (52 + 12 × groups)` bytes plus scanline headers. Only this
-layout can be reopened. The default native reader accepts up to 2 GiB, the
-web reader up to 512 MiB. Older NeoBlender files without settings use defaults.
+`width × height × (52 + 12 × groups)` bytes plus headers for an expanded file.
+The reader accepts this layout with raw, ZIPS or ZIP scanlines. It requires
+the light-group map, full-resolution FLOAT channels, zero origin and increasing
+scanline order. Both input and expanded file must fit the 2 GiB native limit
+or 512 MiB web limit. Older NeoBlender files without settings use defaults.
 Rebalancing uses the local CPU denoiser, so a change in denoiser or display
 LUT between machines can affect appearance. The unfiltered layers stay intact.
 

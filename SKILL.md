@@ -32,6 +32,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    The same session can change gains, `look` and `exposure` on a captured frame. Up to eight active
    groups plus world and emissive fit. Combine lights with `aliases` (light ID to group name).
    Save one capture with `--lightmix shot.exr` alongside the optional `--pathtrace original.png`.
+   Add `--exr-compression zip` for lossless storage, or keep the raw default for older readers.
+   Repack a saved frame via `neoblender relight shot.exr --out new.exr --exr-compression zip`.
    Reopen it without the scene via `neoblender relight shot.exr --out lit.png --gains '{"world":0.5}'`.
    Apply your final choices to the lights in the script. CLI `--lights sheet.png` shows these balances:
    `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to

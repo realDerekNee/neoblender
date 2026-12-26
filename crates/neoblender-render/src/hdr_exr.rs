@@ -1,4 +1,4 @@
-//! Single-part uncompressed OpenEXR 2 scanlines. All samples are FLOAT, so
+//! Single-part raw or ZIP-compressed OpenEXR 2 scanlines. All samples are FLOAT, so
 //! negative normals, HDR values and distances survive losslessly. Specification:
 //! <https://openexr.com/en/latest/OpenEXRFileLayout.html>
 use crate::HdrFrame;
@@ -8,6 +8,7 @@ use std::{
 };
 
 mod read;
+mod zip;
 
 const MAX_HEADER: usize = 1024 * 1024;
 
@@ -66,12 +67,59 @@ fn attr(dst: &mut Vec<u8>, name: &str, kind: &str, value: &[u8]) -> io::Result<(
     Ok(())
 }
 
+struct Layout<'a> {
+    width: usize,
+    height: usize,
+    row_size: usize,
+    header: Vec<u8>,
+    channels: Vec<Channel<'a>>,
+}
+
+impl Layout<'_> {
+    fn append_row(&self, y: usize, row: &mut Vec<u8>) {
+        let w = self.width;
+        let begin = y * w;
+        for channel in &self.channels {
+            match channel {
+                Channel::Rgb(buf, k) => row.extend(buf[begin..begin + w].iter().flat_map(|p| p[*k].to_le_bytes())),
+                Channel::Scalar(buf) => row.extend(buf[begin..begin + w].iter().flat_map(|v| v.to_le_bytes())),
+            }
+        }
+    }
+}
+
 impl HdrFrame {
     /// Stream a complete, standalone multilayer OpenEXR file in scene-linear
     /// Rec.709. Main RGB is the beauty pass. Raw and GroupNN are before denoising.
     /// The JSON string attribute neoblenderLightGroups maps layer names to
     /// original UTF-8 group ids, including world and emissive.
-    pub fn write_exr<'a>(&'a self, mut output: impl Write) -> io::Result<()> {
+    pub fn write_exr(&self, mut output: impl Write) -> io::Result<()> {
+        let layout = self.exr_layout(false)?;
+        let first = layout.header.len() as u64 + layout.height as u64 * 8;
+        output.write_all(&layout.header)?;
+        for y in 0..layout.height {
+            let offset = first + y as u64 * (layout.row_size as u64 + 8);
+            output.write_all(&offset.to_le_bytes())?;
+        }
+        let mut row = Vec::with_capacity(layout.row_size + 8);
+        for y in 0..layout.height {
+            row.clear();
+            row.extend_from_slice(&(y as u32).to_le_bytes());
+            row.extend_from_slice(&(layout.row_size as u32).to_le_bytes());
+            layout.append_row(y, &mut row);
+            output.write_all(&row)?;
+        }
+        output.flush()
+    }
+
+    /// Write the same channels, samples and metadata as [Self::write_exr]
+    /// using lossless OpenEXR ZIP (up to 16 rows per block). The destination
+    /// must be empty and seekable so the block offset table can be filled in.
+    pub fn write_exr_zip(&self, output: impl Write + io::Seek) -> io::Result<()> {
+        zip::write(&self.exr_layout(true)?, output)
+    }
+
+    fn exr_layout<'a>(&'a self, zip: bool) -> io::Result<Layout<'a>> {
         let (w, h) = (self.width, self.height);
         if w == 0 || h == 0 || w > i32::MAX as u32 || h > i32::MAX as u32 || self.groups.len() > 10 {
             return Err(invalid("invalid EXR size or group count"));
@@ -120,7 +168,7 @@ impl HdrFrame {
         }
         names.push(0);
         attr(&mut header, "channels", "chlist", &names)?;
-        attr(&mut header, "compression", "compression", &[0])?;
+        attr(&mut header, "compression", "compression", &[if zip { 3 } else { 0 }])?;
         let window: Vec<_> = [0, 0, w - 1, h - 1].into_iter().flat_map(u32::to_le_bytes).collect();
         for key in ["dataWindow", "displayWindow"] {
             attr(&mut header, key, "box2i", &window)?;
@@ -150,31 +198,13 @@ impl HdrFrame {
         if header.len() > MAX_HEADER {
             return Err(invalid("EXR header exceeds 1 MiB"));
         }
-        let first = header.len() as u64 + u64::from(h) * 8;
-        output.write_all(&header)?;
-        for y in 0..h {
-            let offset = first + u64::from(y) * (row_size as u64 + 8);
-            output.write_all(&offset.to_le_bytes())?;
-        }
-        let mut row = Vec::with_capacity(row_size as usize + 8);
-        for y in 0..h {
-            row.clear();
-            row.extend_from_slice(&y.to_le_bytes());
-            row.extend_from_slice(&row_size.to_le_bytes());
-            let begin = y as usize * w as usize;
-            for channel in channels.values() {
-                match channel {
-                    Channel::Rgb(buf, k) => {
-                        row.extend(buf[begin..begin + w as usize].iter().flat_map(|p| p[*k].to_le_bytes()))
-                    }
-                    Channel::Scalar(buf) => {
-                        row.extend(buf[begin..begin + w as usize].iter().flat_map(|v| v.to_le_bytes()))
-                    }
-                }
-            }
-            output.write_all(&row)?;
-        }
-        output.flush()
+        Ok(Layout {
+            width: w as usize,
+            height: h as usize,
+            row_size: row_size as usize,
+            header,
+            channels: channels.into_values().collect(),
+        })
     }
 }
 
@@ -183,6 +213,10 @@ mod tests {
     use super::*;
 
     fn fixture() -> HdrFrame {
+        fixture_size(21, 13)
+    }
+
+    fn fixture_size(width: u32, height: u32) -> HdrFrame {
         let mut session = neoblender_dsl::SceneSession::new();
         session
             .eval_script(include_str!("../../../bench/core/dial.nb"), true)
@@ -195,8 +229,8 @@ mod tests {
             radius: 0.9,
         });
         let opts = crate::PathTraceOptions {
-            width: 21,
-            height: 13,
+            width,
+            height,
             samples: 3,
             denoise: false,
             seed: u64::MAX - 1,
@@ -241,6 +275,102 @@ mod tests {
         assert_eq!(legacy.groups, a.frame().groups);
         assert_eq!(legacy.opts.width, 21);
         assert!(legacy.bloom.is_none() && legacy.look.is_none());
+    }
+
+    #[test]
+    fn zip_roundtrip_preserves_floats_settings_and_every_partial_block() {
+        use std::io::Cursor;
+        let pools = [1, 4].map(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap());
+        for h in [1, 15, 16, 17, 33, 65] {
+            let mut frame = fixture_size(21, h);
+            frame.beauty[0] = [0., -0., f32::from_bits(1)];
+            frame.normal.last_mut().unwrap()[1] = -1.;
+            frame.groups.values_mut().next().unwrap()[0][2] = 4096.125;
+            let mut raw = Vec::new();
+            frame.write_exr(&mut raw).unwrap();
+            let [single, parallel] = pools.each_ref().map(|pool| {
+                pool.install(|| {
+                    let mut output = Cursor::new(Vec::new());
+                    frame.write_exr_zip(&mut output).unwrap();
+                    assert_eq!(output.position(), output.get_ref().len() as u64);
+                    let bytes = output.into_inner();
+                    let decoded = HdrFrame::read_exr_with_limit(Cursor::new(&bytes), raw.len() as u64).unwrap();
+                    let mut again = Vec::new();
+                    decoded.write_exr(&mut again).unwrap();
+                    assert_eq!(raw, again);
+                    bytes
+                })
+            });
+            assert_eq!(single, parallel);
+            assert!(single.len() < raw.len());
+            assert!(HdrFrame::read_exr_with_limit(Cursor::new(&single), raw.len() as u64 - 1).is_err());
+        }
+    }
+
+    #[test]
+    fn zip_rejects_bad_offsets_short_blocks_extra_bytes_and_wrong_stream_lengths() {
+        let frame = fixture_size(13, 17);
+        let table = frame.exr_layout(true).unwrap().header.len();
+        let mut buf = io::Cursor::new(Vec::new());
+        frame.write_exr_zip(&mut buf).unwrap();
+        let packed = buf.into_inner();
+        let first = table + 16;
+        let last = u64::from_le_bytes(packed[table + 8..first].try_into().unwrap()) as usize;
+        let corrupt = |b: &[u8]| assert!(HdrFrame::read_exr(io::Cursor::new(b)).is_err());
+        corrupt(&packed[..last]);
+        corrupt(&packed[..packed.len() - 1]);
+        for at in [
+            table,
+            table + 8,
+            first,
+            first + 4,
+            first + 8,
+            last - 1,
+            last,
+            last + 4,
+            last + 8,
+        ] {
+            let mut b = packed.clone();
+            b[at] ^= 1;
+            corrupt(&b);
+        }
+        let mut b = packed.clone();
+        b.push(0);
+        let len = (b.len() - last - 8) as u32;
+        b[last + 4..last + 8].copy_from_slice(&len.to_le_bytes());
+        corrupt(&b);
+        // Valid zlib streams expanding to fewer or more bytes than the
+        // last scanline must not be accepted, even with a correct checksum.
+        let size = frame.exr_layout(true).unwrap().row_size;
+        for n in [size - 2, size + 2] {
+            use flate2::{write::ZlibEncoder, Compression};
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::fast());
+            enc.write_all(&vec![0; n]).unwrap();
+            let compressed = enc.finish().unwrap();
+            let mut b = packed[..last + 4].to_vec();
+            b.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+            b.extend_from_slice(&compressed);
+            corrupt(&b);
+        }
+    }
+
+    #[test]
+    fn zips_accepts_verbatim_rows_and_zip_requires_a_destination_at_zero() {
+        let frame = fixture_size(5, 3);
+        let mut raw = Vec::new();
+        frame.write_exr(&mut raw).unwrap();
+        let mut single = raw.clone();
+        let label = b"compression\0compression\0";
+        let i = single.windows(label.len()).position(|s| s == label).unwrap() + label.len() + 4;
+        single[i] = 2;
+        let restored = HdrFrame::read_exr(io::Cursor::new(&single)).unwrap();
+        let mut result = Vec::new();
+        restored.write_exr(&mut result).unwrap();
+        assert_eq!(result, raw);
+        let mut file = io::Cursor::new(raw.clone());
+        file.set_position(1);
+        assert!(frame.write_exr_zip(&mut file).is_err());
+        assert_eq!(file.into_inner(), raw);
     }
 
     #[test]
