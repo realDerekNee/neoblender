@@ -671,8 +671,9 @@ threshold = user value × 5); the automatic minimum is
 `max(4, ceil(16 / threshold^0.3))`, and checks occur on aligned 16-sample
 boundaries. The first check at the default threshold is after 80 spp.
 Exact raw/fixed-spp reference renders remain fixed by default.
-`NB_ADAPTIVE=off` disables, `NB_ADAPTIVE=auto` selects the automatic
-threshold, numeric values set the user threshold, and
+`NB_ADAPTIVE=off` or a numeric zero (including `0.0`) disables it.
+`NB_ADAPTIVE=auto` selects the automatic threshold. Positive values set
+the user threshold and
 `NB_ADAPTIVE_MIN` overrides the minimum. Low sample counts below the first
 check are fixed sample count (including 12/32 spp).
 

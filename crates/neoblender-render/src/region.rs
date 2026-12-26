@@ -131,23 +131,18 @@ pub fn margin_for(denoiser: &str, adaptive_checks: u32) -> u32 {
 /// Convergence checks adaptive sampling makes in a still of `spp` samples (each lets the neighbour rule reach one
 /// pixel further).
 pub(crate) fn adaptive_checks(spp: u32, denoise: bool) -> u32 {
-    let Some(a) = crate::adaptive::Adaptive::for_still(spp, denoise) else {
-        return 0;
-    };
-    let (mut done, mut n) = (0, 0);
-    while done < spp {
-        done = a.next_stop(done, spp);
-        n += (done < spp && a.is_check(done)) as u32;
-    }
-    n
+    crate::adaptive::Adaptive::for_still(spp, denoise).map_or(0, |a| a.checks_before(spp))
 }
 
 /// The traced window: `region` grown by `margin`, edges inside the frame snapped outward to the 16-pixel grid.
 pub fn window_for(region: PixelRect, margin: u32, width: u32, height: u32) -> PixelRect {
     let lo = |v: u32| (v.saturating_sub(margin) / ALIGN) * ALIGN;
     let hi = |v: u32, max: u32| v.saturating_add(margin).div_ceil(ALIGN).saturating_mul(ALIGN).min(max);
-    let (x0, y0) = (lo(region.x), lo(region.y));
-    let (x1, y1) = (hi(region.x + region.w, width), hi(region.y + region.h, height));
+    let (x0, y0) = (lo(region.x).min(width), lo(region.y).min(height));
+    let (x1, y1) = (
+        hi(region.x.saturating_add(region.w), width),
+        hi(region.y.saturating_add(region.h), height),
+    );
     PixelRect {
         x: x0,
         y: y0,
@@ -247,7 +242,14 @@ fn save_record(hash: u64, rec: &Value) {
     if let Ok(rd) = std::fs::read_dir(&dir) {
         let mut files: Vec<_> = rd
             .flatten()
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .filter_map(|e| {
+                let path = e.path();
+                let name = path.file_name()?.to_str()?.strip_suffix(".json")?;
+                if name.len() != 16 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return None;
+                }
+                Some((e.metadata().ok()?.modified().ok()?, path))
+            })
             .collect();
         if files.len() > MAX_RECORDS {
             files.sort();
@@ -298,6 +300,9 @@ fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
         return true;
     }
     match (a, b) {
+        // Integer settings survive JSON round trips exactly. Relative
+        // tolerance could accept several different seeds near u32::MAX.
+        (Some(Value::Number(x)), Some(Value::Number(y))) if !x.is_f64() && !y.is_f64() => x == y,
         (Some(Value::Number(x)), Some(Value::Number(y))) => {
             let (x, y) = (x.as_f64().unwrap_or(f64::NAN), y.as_f64().unwrap_or(f64::NAN));
             x == y || (x - y).abs() <= 1e-9 * x.abs().max(y.abs()).max(1.0)
@@ -353,22 +358,8 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
     out
 }
 
-/// Write `bytes` to `path` through a temporary file in the same directory, renamed over it at the end.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let tmp = tmp_path(path);
-    std::fs::write(&tmp, bytes)
-        .and_then(|_| std::fs::rename(&tmp, path))
-        .map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("write {}: {e}", path.display())
-        })
-}
-
-fn tmp_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".tmp-{}", std::process::id()));
-    path.with_file_name(name)
-}
+mod files;
+pub use files::write_atomic;
 
 /// Where a region render keeps the pixels it replaced: `<out>.region-prev.png`.
 pub fn prev_path(out: &Path) -> PathBuf {
@@ -379,7 +370,11 @@ pub fn prev_path(out: &Path) -> PathBuf {
 
 fn read_image(path: &Path) -> Result<ImageBuffer, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let img = crate::textures::decode_image(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    decode_image(&bytes, path)
+}
+
+fn decode_image(bytes: &[u8], path: &Path) -> Result<ImageBuffer, String> {
+    let img = crate::textures::decode_image(bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(ImageBuffer {
         width: img.width,
         height: img.height,
@@ -410,17 +405,22 @@ fn png_with_text(img: &ImageBuffer, key: &str, text: &str) -> Vec<u8> {
 
 /// The `tEXt` value of `key` in PNG bytes.
 fn png_text(bytes: &[u8], key: &str) -> Option<String> {
-    let mut p = 8;
-    while p + 12 <= bytes.len() {
-        let len = u32::from_be_bytes(bytes[p..p + 4].try_into().ok()?) as usize;
-        let data = bytes.get(p + 8..p + 8 + len)?;
-        if &bytes[p + 4..p + 8] == b"tEXt" {
-            let nul = data.iter().position(|&b| b == 0)?;
-            if &data[..nul] == key.as_bytes() {
-                return Some(String::from_utf8_lossy(&data[nul + 1..]).into_owned());
+    let mut rest = bytes.strip_prefix(b"\x89PNG\r\n\x1a\n")?;
+    while rest.len() >= 12 {
+        let len = u32::from_be_bytes(rest[..4].try_into().ok()?) as usize;
+        let end = 8usize.checked_add(len)?;
+        let chunk = rest.get(4..end)?;
+        rest = rest.get(end..)?;
+        let crc = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?);
+        rest = &rest[4..];
+        if let Some(text) = chunk.strip_prefix(b"tEXt") {
+            if let Some(value) = text.strip_prefix(key.as_bytes()).and_then(|v| v.strip_prefix(&[0])) {
+                if crc32fast::hash(chunk) != crc {
+                    return None;
+                }
+                return std::str::from_utf8(value).ok().map(str::to_owned);
             }
         }
-        p += 12 + len;
     }
     None
 }
@@ -518,7 +518,8 @@ pub fn render_over_with_background(
         None => "none".into(),
     };
     let border = background.border(scene, denoise);
-    let margin = margin_for(&denoiser, adaptive_checks(opts.samples.max(1), denoise)).saturating_add(border);
+    let checks = adaptive_checks(opts.samples.max(1), denoise);
+    let margin = margin_for(&denoiser, checks).saturating_add(border);
     let window = window_for(region, margin, w, h);
     let ropts = PathTraceOptions {
         window: Some(window),
@@ -555,7 +556,6 @@ pub fn render_over_with_background(
             warnings.push(format!("{msg}: a faint seam is possible"));
         }
     }
-    let checks = adaptive_checks(opts.samples.max(1), denoise);
     if margin < margin_for(stats.denoiser, checks).saturating_add(border) {
         // Only without a record: the denoiser was guessed and turned out to see further.
         warnings.push(format!(
@@ -584,16 +584,7 @@ pub fn render_over_with_background(
         "{} {} {} {} {composite_hash:016x}",
         region.x, region.y, region.w, region.h
     );
-    let (prev_tmp, out_tmp) = (tmp_path(&prev), tmp_path(out));
-    let written = std::fs::write(&prev_tmp, png_with_text(&old, PREV_KEY, &prev_text))
-        .and_then(|_| std::fs::write(&out_tmp, base.encode_png()))
-        .and_then(|_| std::fs::rename(&prev_tmp, &prev))
-        .and_then(|_| std::fs::rename(&out_tmp, out));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&prev_tmp);
-        let _ = std::fs::remove_file(&out_tmp);
-        return Err(format!("write {}: {e}", out.display()));
-    }
+    files::write_pair(out, png_with_text(&old, PREV_KEY, &prev_text), || base.encode_png())?;
     // The composite is a render with the same settings and frame-wide denoiser scale as the last one.
     let rec = record.unwrap_or_else(|| {
         let mut r = now.clone();
@@ -644,10 +635,11 @@ pub fn revert(out: &Path) -> Result<PixelRect, String> {
             out.display()
         ));
     }
-    let old = read_image(&prev)?;
+    let old = decode_image(&bytes, &prev)?;
+    drop(bytes);
     if (old.width, old.height) != (region.w, region.h)
-        || region.x + region.w > cur.width
-        || region.y + region.h > cur.height
+        || region.w > cur.width.saturating_sub(region.x)
+        || region.h > cur.height.saturating_sub(region.y)
     {
         return Err(format!("{} does not fit {}", prev.display(), out.display()));
     }
@@ -655,16 +647,7 @@ pub fn revert(out: &Path) -> Result<PixelRect, String> {
     composite(&mut cur, &old, region);
     let new_hash = pixel_hash(&cur);
     let text = format!("{} {} {} {} {new_hash:016x}", region.x, region.y, region.w, region.h);
-    let (prev_tmp, out_tmp) = (tmp_path(&prev), tmp_path(out));
-    let written = std::fs::write(&prev_tmp, png_with_text(&taken, PREV_KEY, &text))
-        .and_then(|_| std::fs::write(&out_tmp, cur.encode_png()))
-        .and_then(|_| std::fs::rename(&prev_tmp, &prev))
-        .and_then(|_| std::fs::rename(&out_tmp, out));
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&prev_tmp);
-        let _ = std::fs::remove_file(&out_tmp);
-        return Err(format!("write {}: {e}", out.display()));
-    }
+    files::write_pair(out, png_with_text(&taken, PREV_KEY, &text), || cur.encode_png())?;
     // Region renders can continue from the reverted image: it carries the record of the image it was.
     if let Some(rec) = load_record(hash) {
         save_record(new_hash, &rec);
@@ -776,6 +759,106 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn integer_settings_do_not_inherit_camera_tolerance() {
+        for key in ["seed", "samples", "glass_samples"] {
+            for v in [1_000_000_000, u64::from(u32::MAX), u64::MAX] {
+                let last = json!({(key):v});
+                let now = json!({(key):v-1});
+                assert_eq!(setting_mismatches(&last, &now).len(), 1);
+            }
+        }
+        let old = json!({"camera":[1.0, 1.2345678912345], "seed":u64::MAX});
+        let new = json!({"camera":[1.0, 1.2345678912346], "seed":u64::MAX});
+        assert!(setting_mismatches(&old, &new).is_empty());
+    }
+
+    #[test]
+    fn oversized_window_and_broken_undo_records_never_wrap() {
+        let rect = PixelRect {
+            x: u32::MAX - 7,
+            y: 7,
+            w: 20,
+            h: u32::MAX,
+        };
+        assert_eq!(
+            window_for(rect, u32::MAX, 32, 48),
+            PixelRect {
+                x: 0,
+                y: 0,
+                w: 32,
+                h: 48
+            }
+        );
+        assert_eq!(window_for(rect, 0, 32, 48).w, 0);
+
+        let dir = std::env::temp_dir().join(format!("nb-undo-data-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("image.png");
+        let prev = prev_path(&out);
+        let current = img(11, 13, 2);
+        let original = current.encode_png();
+        write_atomic(&out, &original).unwrap();
+        let text = format!("4294967295 0 2 2 {:016x}", pixel_hash(&current));
+        let mut undo = png_with_text(&img(2, 2, 4), PREV_KEY, &text);
+        write_atomic(&prev, &undo).unwrap();
+        assert!(revert(&out).unwrap_err().contains("does not fit"));
+        let source = undo.windows(text.len()).position(|s| s == text.as_bytes()).unwrap();
+        undo[source] = b'0';
+        write_atomic(&prev, &undo).unwrap();
+        assert!(revert(&out).unwrap_err().contains("no region information"));
+        undo[8..12].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(png_text(&undo, PREV_KEY).is_none());
+        assert_eq!(std::fs::read(&out).unwrap(), original);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_last_rename_preserves_previous_undo_and_never_leaves_new_one() {
+        let dir = std::env::temp_dir().join(format!("nb-undo-staging-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("image.png");
+        let prev = prev_path(&out);
+        // Staging succeeds, but a directory cannot be replaced by an image.
+        std::fs::create_dir(&out).unwrap();
+        let save = || files::write_pair(&out, b"replacement".to_vec(), || b"new".to_vec());
+        assert!(save().is_err());
+        assert!(!prev.exists());
+        std::fs::write(&prev, b"original").unwrap();
+        assert!(save().is_err());
+        assert_eq!(std::fs::read(&prev).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir(&out).unwrap();
+        save().unwrap();
+        assert_eq!(std::fs::read(&prev).unwrap(), b"replacement");
+        assert_eq!(std::fs::read(&out).unwrap(), b"new");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_writers_publish_complete_pairs() {
+        let dir = std::env::temp_dir().join(format!("nb-undo-concurrent-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("image.png");
+        let prev = prev_path(&out);
+        std::thread::scope(|s| {
+            for i in 0..8u8 {
+                let out = &out;
+                s.spawn(move || {
+                    for k in 0..4 {
+                        let id = i * 4 + k;
+                        files::write_pair(out, vec![id; 32], || vec![id; 2048]).unwrap();
+                    }
+                });
+            }
+        });
+        let value = std::fs::read(&prev).unwrap();
+        assert_eq!(value, vec![value[0]; 32]);
+        assert_eq!(std::fs::read(&out).unwrap(), vec![value[0]; 2048]);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

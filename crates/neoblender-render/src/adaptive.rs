@@ -71,13 +71,30 @@ impl Adaptive {
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .unwrap_or(0);
-        match neoblender_ir::envvar::var("ADAPTIVE").ok().as_deref().map(str::trim) {
-            Some("0") | Some("off") | Some("false") => None,
-            Some("auto") => Self::new(spp, 0.0, min),
-            Some(v) => Self::new(spp, v.parse::<f32>().unwrap_or(DEFAULT_THRESHOLD), min),
-            None if denoise => Self::new(spp, DEFAULT_THRESHOLD, min),
-            None => None,
-        }
+        let threshold = neoblender_ir::envvar::var("ADAPTIVE").ok();
+        Self::configured(spp, denoise, min, threshold.as_deref())
+    }
+
+    fn configured(spp: u32, denoise: bool, min: u32, threshold: Option<&str>) -> Option<Self> {
+        let value = match threshold.map(str::trim) {
+            Some("off" | "false") => return None,
+            Some("auto") => 0.0,
+            Some(v) => match v.parse::<f32>() {
+                // A numeric zero always disables adaptation, including
+                // decimal strings emitted by benchmark and host programs.
+                Ok(0.0) => return None,
+                Ok(x) => x,
+                Err(_) => DEFAULT_THRESHOLD,
+            },
+            None if denoise => DEFAULT_THRESHOLD,
+            None => return None,
+        };
+        Self::new(spp, value, min)
+    }
+
+    /// Only stops strictly before the last sample can affect neighbours.
+    pub(crate) fn checks_before(&self, spp: u32) -> u32 {
+        spp.saturating_sub(self.first_check()).div_ceil(self.step)
     }
 
     /// Number of samples taken when the first convergence check runs (Cycles: after the 0-based sample index
@@ -158,6 +175,40 @@ pub(crate) fn dilate(w: usize, h: usize, own: &[bool]) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_zero_and_automatic_sampling_are_distinct() {
+        for denoise in [false, true] {
+            for threshold in ["off", "false", "0", "0.0", " -0.00 ", "0e-2"] {
+                assert_eq!(Adaptive::configured(512, denoise, 0, Some(threshold)), None);
+            }
+            assert_eq!(
+                Adaptive::configured(512, denoise, 0, Some("auto")),
+                Adaptive::new(512, 0., 0)
+            );
+            assert_eq!(
+                Adaptive::configured(512, denoise, 9, Some(".01")),
+                Adaptive::new(512, 0.01, 9)
+            );
+        }
+    }
+
+    #[test]
+    fn region_margin_counts_exactly_the_intermediate_stops() {
+        for minimum in [4, 15, 16, 31, 63, 64, 80, 256] {
+            let a = Adaptive::new(4096, 0.01, minimum).unwrap();
+            for spp in 1..=1025 {
+                let mut n = 0;
+                let mut done = 0;
+                while done < spp {
+                    done = a.next_stop(done, spp);
+                    n += u32::from(done < spp && a.is_check(done));
+                }
+                assert_eq!(a.checks_before(spp), n);
+            }
+            assert_eq!(a.checks_before(u32::MAX), (u32::MAX - a.first_check()) / STEP + 1);
+        }
+    }
 
     #[test]
     fn checkpoints_never_wrap_near_the_limit() {
