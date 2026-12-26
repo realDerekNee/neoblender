@@ -3,8 +3,11 @@
 use super::{MTLAccelerationStructureInstanceDescriptor as Descriptor, Result, Shape};
 use std::{collections::BTreeMap, ops::Range};
 
-pub(super) const TRIANGLES: u32 = 1 << 16;
-pub(super) const SEGMENTS: u32 = TRIANGLES / 2;
+// A 56,644-triangle grass batch took 278 ms under contention despite
+// using only 2.2 MiB of scratch. Bound meshes separately from hair so
+// shrinking the former does not reject previously admissible strands.
+pub(super) const TRIANGLES: u32 = 1 << 13;
+pub(super) const SEGMENTS: u32 = 1 << 15;
 const SCRATCH: usize = 16 << 20;
 const BUILDS: usize = 8;
 pub(super) const UPLOAD: usize = 32 << 20;
@@ -68,7 +71,9 @@ impl Batch {
         }
         let split = self.builds == BUILDS
             || self.scratch + scratch > SCRATCH
-            || self.triangles + tri + 2 * (self.segments + seg) > TRIANGLES;
+            || u64::from(self.triangles + tri) * u64::from(SEGMENTS)
+                + u64::from(self.segments + seg) * u64::from(TRIANGLES)
+                > u64::from(TRIANGLES) * u64::from(SEGMENTS);
         if split {
             *self = Self::default();
         }
@@ -224,6 +229,21 @@ mod tests {
         assert!(batch.push(shape(1, 0), 1).unwrap());
         assert!(batch.push(shape(1, 0), SCRATCH + 1).is_err());
         assert!(batch.push(shape(SEGMENTS / 1024 + 1, 1027), 1).is_err());
+    }
+
+    #[test]
+    fn grass_patch_batch_is_partitioned_before_encoding() {
+        let counts = [20_160, 12_936, 23_548];
+        let plan = Meshes::new(&counts.map(|n| shape(n, 0))).unwrap();
+        let mut batch = Batch::default();
+        let mut total = 0;
+        for &part in &plan.shapes {
+            batch.push(part, 1).unwrap();
+            assert!(batch.triangles <= 8192);
+            total += part.count;
+        }
+        assert_eq!(total, 56_644);
+        assert_eq!(SEGMENTS, 32768);
     }
 
     #[test]
