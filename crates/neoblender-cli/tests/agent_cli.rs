@@ -2229,6 +2229,13 @@ fn region_render_lays_into_the_last_render_and_reverts() {
         "--json",
     ];
     let with = |extra: &[&'static str]| [&base[..], extra].concat();
+    run(&with(&["--seed", "4294967295"]), true);
+    let seeded = std::fs::read(&out).unwrap();
+    let conflict = run(&with(&["--seed", "4294967294", "--region", "10,10,40,30"]), false);
+    assert!(conflict["error"]["message"].as_str().unwrap().contains("seed"));
+    assert_eq!(std::fs::read(&out).unwrap(), seeded);
+    assert!(!neoblender_render::region::prev_path(&out).exists());
+
     run(&base, true);
     let full = std::fs::read(&out).unwrap();
 

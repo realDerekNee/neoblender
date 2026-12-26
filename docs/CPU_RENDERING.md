@@ -156,7 +156,9 @@ Albedo and normals limit mixing across surfaces. This can soften fine detail and
 highlights. Use `NB_DENOISER=atrous` for the original four-pass filter.
 Both choices bypass OIDN. Automatic selection is unchanged. For a paired
 comparison, set `NB_ADAPTIVE=0` and keep the same scene, seed and sample
-count. The guided filter uses one sample count for the whole frame.
+count. A decimal zero such as `NB_ADAPTIVE=0.0` also disables adaptation.
+Use `NB_ADAPTIVE=auto` for an automatically chosen threshold. The guided
+filter uses one sample count for the whole frame.
 
 For short, wide windows the CPU distributes spans of pixels across the
 worker pool. Film coordinates determine camera rays and sample sequences,
@@ -214,6 +216,19 @@ For AgX and AgX Punchy stills, `--region` compares the decoded display
 table with the last render's record before touching the image. A copy of
 the same data is accepted. Switching tables or switching to the analytic
 fit requires a full render. Older records without a profile produce a warning.
+
+## Region edits and undo
+
+Keep the same sample count, seed, film background and view when using
+`--region`. A cached render record checks integer settings exactly,
+including the largest 32-bit seeds. If the original record is missing,
+the renderer checks dimensions and warns about possible seams.
+
+`--revert` swaps the last patch with the pixels in
+`<image>.region-prev.png`. Keep the two files together. A second revert
+reapplies the patch. A failed image rename restores the prior undo file.
+Use a single writer for each output across processes. The two renames
+are separate operations and a power failure may interrupt them.
 
 ## Transparent PNG stills
 
