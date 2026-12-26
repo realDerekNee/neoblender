@@ -241,9 +241,9 @@ function cmdEval(args) {
     throw new RangeError('--studio-samples requires --render or --filmstrip');
   }
   const studioBytes = (studioSamples ?? 1) === 1 ? 53 : 65;
-  const pixelBytes = Math.max(ptOut ? (noDenoise ? 24 : 60) + (transparent ? 5 : 0) : 0, studioOut ? studioBytes : 0);
+  if (ptOut) Scene._checkPathtraceSize(width, height, !noDenoise, transparent);
   const cells = Math.max(200, Math.floor(width / 3)) * Math.max(150, Math.floor(height / 3));
-  if (width * height * pixelBytes > 0xFFFFFFFF || (filmstripOut && cells * (9 * 8 + studioBytes) > 0xFFFFFFFF)) {
+  if ((studioOut && width * height * studioBytes > 0xFFFFFFFF) || (filmstripOut && cells * (9 * 8 + studioBytes) > 0xFFFFFFFF)) {
     throw new RangeError('image dimensions exceed WASM32 memory');
   }
   for (const o of outs) {

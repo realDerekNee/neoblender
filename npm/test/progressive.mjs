@@ -45,6 +45,10 @@ function checkResolve(sums) {
   assert.deepEqual(resolveSums(sums, size), image);
 }
 const rgb = new Float32Array([2, 0, 0, 1, 1, 1, 0, 0, 1, 0, 1, 2, 0, 1, 1, 0, 0, 1]);
+// Reject impossible packed uploads before requesting a matching input.
+for (const opts of [{ height: 8192 }, { height: 7000, denoise: true }]) {
+  assert.throws(() => resolveSums(rgb, { width: 8192, samples: 1, ...opts }), /WASM32/);
+}
 assert.deepEqual([...resolveSums(rgb, { width: 2, height: 1, samples: 2, look: 'standard' })],
   [255, 0, 0, 255, 0, 188, 255, 255]);
 

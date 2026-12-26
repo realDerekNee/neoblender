@@ -149,6 +149,9 @@ try {
     ['--transparent'], ['--transparent', '--render', join(dir, 'bad.png')],
     ['--contact-shadow'], ['--contact-shadow', '0,.3,.8', '--pt', join(dir, 'bad.png')],
     ['--transparent', '--pt', join(dir, 'bad.png'), '-W', '8192', '-H', '8192'],
+    // Coverage caps the pixel count even without denoising. The size
+    // must fail before the GLB from this same command is written.
+    ['--transparent', '--no-denoise', '--pt', join(dir, 'bad.png'), '-W', '8192', '-H', '8192'],
     ...['0,0,1', '0,,1', '.5,1', '0,.1,1,1', 'NaN,1,0', '0,.5,1.00000001', '1e60,1,0',
         '0,1e-90,0', '0,.5,-1e-90', '0,0x1,1', '0,.5,'].map(v => [
       '--transparent', '--pt', join(dir, 'bad.png'), '--contact-shadow', v]),

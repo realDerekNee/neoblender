@@ -152,14 +152,14 @@ class Tracer {
   }
   addImage(path, width, height, rgba) {
     const t = this._live();
-    rasterSize(width, height, 4);
+    rasterSize(width, height, 4, 4);
     if (rgba?.length !== width * height * 4) throw new RangeError('expected four RGBA bytes per pixel');
     const pixels = unsignedData(rgba, Uint8Array, 'RGBA');
     call(() => t.addImage(path, width, height, pixels));
   }
   addHdr(path, width, height, rgb) {
     const t = this._live();
-    rasterSize(width, height, 12);
+    rasterSize(width, height, 12, 12);
     if (rgb?.length !== width * height * 3) throw new RangeError('expected three RGB floats per pixel');
     call(() => t.addHdr(path, width, height, rgb));
   }
@@ -229,10 +229,15 @@ function frameNumber(frame) {
 // Reject wrapped JS inputs and films that cannot fit in WASM32 before
 // starting work. Scene assets, post effects and allocator overhead can
 // impose tighter limits than these minima.
-function rasterSize(width, height, bytesPerPixel) {
+function rasterSize(width, height, bytesPerPixel, packedBytes = 0) {
   uint(width, 'width', 1);
   uint(height, 'height', 1);
-  if (width * height * bytesPerPixel > 0xFFFFFFFF) throw new RangeError('image dimensions exceed WASM32 memory');
+  // Total linear memory uses u32 offsets, but a single Rust allocation
+  // (including wasm-bindgen's input copy) is limited to isize::MAX.
+  const pixels = width * height;
+  if (pixels * bytesPerPixel > 0xFFFFFFFF || pixels * packedBytes > 0x7FFFFFFF) {
+    throw new RangeError('image dimensions exceed WASM32 memory');
+  }
 }
 
 // Visibility, HDR, depth, normals, object, emitter mask, output and
@@ -255,8 +260,9 @@ export function resolveSums(sums, { width, height, samples, denoise = false, loo
   if (typeof wasm.resolveSums !== 'function') {
     throw new NeoBlenderError('This build does not include path tracing.', 'eval');
   }
-  uint(width, 'width', 1);
-  uint(height, 'height', 1);
+  // The packed upload (36 B), RGBA result (4 B) and deinterleaved
+  // guides (36 B if filtering) coexist until resolve_filtered drops sums.
+  rasterSize(width, height, denoise ? 76 : 40, 36);
   uint(samples, 'samples', 1);
   if (!(sums instanceof Float32Array)) throw new TypeError('sums must be a Float32Array');
   if (sums.length !== width * height * 9) throw new RangeError('expected nine sums per pixel');
@@ -402,6 +408,13 @@ class Preview {
 
 /** One modeling session. `eval()` replaces the scene by default (like `neoblender eval`); `{reset:false}` edits it. */
 export class Scene {
+  // Node also needs this check before it writes the first output. The
+  // Rust coverage and preview paths cap pixels at isize::MAX / 36 even
+  // when denoising is off. Budget one extra byte for the filter mask.
+  static _checkPathtraceSize(width, height, denoise, transparent) {
+    rasterSize(width, height, (denoise ? 61 : 24) + (transparent ? 5 : 0), transparent ? 36 : 0);
+  }
+
   constructor() {
     requireInit();
     this._s = new wasm.Session();
@@ -521,7 +534,7 @@ export class Scene {
     }
     const plane = contactPlane(contactShadow, transparent, this._s.renderPathtraceContact);
     // Coverage counts and the projected tile grid live until the film is finished.
-    rasterSize(width, height, (denoise ? 60 : 24) + (transparent ? 5 : 0));
+    Scene._checkPathtraceSize(width, height, denoise, transparent);
     frameNumber(frame);
     const focus = focusedGlass(samples, glassSamples, this._s.renderPathtraceGlass);
     if (seed !== undefined) {
@@ -583,7 +596,8 @@ export class Scene {
     if (typeof this._s.createPreview !== 'function') {
       throw new NeoBlenderError('This build does not include path tracing.', 'eval');
     }
-    rasterSize(width, height, denoise ? 96 : 24);
+    // Film and averaged guide planes, two filter buffers and a byte mask.
+    rasterSize(width, height, denoise ? 97 : 24, 36);
     uint(maxBounces, 'maxBounces');
     uint(seed, 'seed');
     frameNumber(frame);
