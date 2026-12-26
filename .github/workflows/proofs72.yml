@@ -1,0 +1,26 @@
+name: PR 72 isolated regression witnesses
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['proofs72/**', '.github/workflows/proofs72.yml']
+permissions:
+  contents: read
+jobs:
+  optics:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NB_STILL_GUIDED_CHROMA: '1'
+      NB_DISABLE_METAL: '1'
+      RAYON_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Attach host-side tests for exposure endpoints and post-OIDN windows
+        run: python3 proofs72/attach.py
+      - name: Compare shutter and chroma controls on the reviewed product revision
+        run: cargo test --locked -p neoblender-render --lib review72_ -- --nocapture
