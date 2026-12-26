@@ -2,6 +2,7 @@ use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, MeshPose, Scen
 use std::collections::HashMap;
 
 mod frame_batch;
+pub(crate) mod motion;
 pub(crate) use frame_batch::{FrameBatch, Triangles};
 mod still;
 pub(crate) use still::CpuBvh;
@@ -114,6 +115,19 @@ struct BuildPrim {
     bmin: [f32; 3],
     bmax: [f32; 3],
     centroid: [f32; 3],
+}
+
+impl BuildPrim {
+    #[inline]
+    fn new((i, t): (usize, &PackedTri)) -> Self {
+        let (bmin, bmax) = t.aabb();
+        Self {
+            tri_idx: i as u32,
+            bmin,
+            bmax,
+            centroid: t.centroid(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -257,15 +271,7 @@ impl Bvh {
             return Self::empty();
         }
         let n = raw_tris.len();
-        let init = |(i, t): (usize, &PackedTri)| {
-            let (bmin, bmax) = t.aabb();
-            BuildPrim {
-                tri_idx: i as u32,
-                bmin,
-                bmax,
-                centroid: t.centroid(),
-            }
-        };
+        let init = BuildPrim::new;
         let mut prims: Vec<BuildPrim> = if n >= 32768 && threshold < n {
             use rayon::prelude::*;
             raw_tris.par_iter().enumerate().with_min_len(4096).map(init).collect()
@@ -273,19 +279,9 @@ impl Bvh {
             raw_tris.iter().enumerate().map(init).collect()
         };
 
-        // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
-        // See THIRD_PARTY_NOTICES.md. A binary tree with n primitives has at
-        // most 2n - 1 nodes. Share one arena across every parallel subtree.
-        let dummy = BvhNode {
-            aabb_min: [0.0; 3],
-            left_or_first: 0,
-            aabb_max: [0.0; 3],
-            tri_count: 0,
-        };
-        let mut nodes = vec![dummy; n * 2 - 1];
-        let (root, rest) = nodes.split_first_mut().unwrap();
-        let len = 1 + Self::subdivide::<CORE>(root, 0, &mut prims, rest, 1, 0, threshold);
-        nodes.truncate(len);
+        let mut nodes = Vec::new();
+        Self::partition::<CORE>(&mut prims, &mut nodes, threshold, None);
+        let len = nodes.len();
         // Discard empty arena space before gathering the packed triangle array.
         if !cfg!(target_arch = "wasm32") && nodes.capacity() - len >= 4096 {
             nodes.shrink_to_fit();
@@ -318,6 +314,28 @@ impl Bvh {
         Self { nodes, tris: ordered }
     }
 
+    fn partition<const CORE: bool>(
+        prims: &mut [BuildPrim],
+        nodes: &mut Vec<BvhNode>,
+        threshold: usize,
+        plan: Option<&mut motion::Branch>,
+    ) {
+        let n = prims.len();
+        // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
+        // See THIRD_PARTY_NOTICES.md. A binary tree with n primitives has at
+        // most 2n - 1 nodes. Share one arena across every parallel subtree.
+        let dummy = BvhNode {
+            aabb_min: [0.0; 3],
+            left_or_first: 0,
+            aabb_max: [0.0; 3],
+            tri_count: 0,
+        };
+        nodes.resize(n * 2 - 1, dummy);
+        let (root, rest) = nodes.split_first_mut().unwrap();
+        let len = 1 + Self::subdivide::<CORE>(root, 0, prims, rest, 1, 0, threshold, plan);
+        nodes.truncate(len);
+    }
+
     fn subdivide<const CORE: bool>(
         node: &mut BvhNode,
         start: usize,
@@ -326,8 +344,18 @@ impl Bvh {
         base: usize,
         depth: usize,
         threshold: usize,
+        plan: Option<&mut motion::Branch>,
     ) -> usize {
         let count = prims.len();
+        let (lp, rp) = if let Some(plan) = plan {
+            if motion::Branch::fits(count) {
+                return plan.block::<CORE>(node, start, prims, nodes, base, depth, threshold);
+            }
+            let (a, b) = plan.split();
+            (Some(a), Some(b))
+        } else {
+            (None, None)
+        };
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
         let mut cmin = [f32::INFINITY; 3];
@@ -468,8 +496,8 @@ impl Bvh {
             let reserve = 2 * (left_count - 1);
             let (lo, hi) = tail.split_at_mut(reserve);
             let (a, b) = rayon::join(
-                || Self::subdivide::<CORE>(l, start, left, lo, first, depth + 1, threshold),
-                || Self::subdivide::<CORE>(r, mid, right, hi, first + reserve, depth + 1, threshold),
+                || Self::subdivide::<CORE>(l, start, left, lo, first, depth + 1, threshold, lp),
+                || Self::subdivide::<CORE>(r, mid, right, hi, first + reserve, depth + 1, threshold, rp),
             );
             if reserve > a {
                 let delta = (reserve - a) as u32;
@@ -482,8 +510,8 @@ impl Bvh {
             }
             (a, b)
         } else {
-            let a = Self::subdivide::<CORE>(l, start, left, tail, first, depth + 1, threshold);
-            let b = Self::subdivide::<CORE>(r, mid, right, &mut tail[a..], first + a, depth + 1, threshold);
+            let a = Self::subdivide::<CORE>(l, start, left, tail, first, depth + 1, threshold, lp);
+            let b = Self::subdivide::<CORE>(r, mid, right, &mut tail[a..], first + a, depth + 1, threshold, rp);
             (a, b)
         };
         2 + a + b

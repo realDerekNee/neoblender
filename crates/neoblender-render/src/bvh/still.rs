@@ -70,6 +70,10 @@ impl From<Bvh> for CpuBvh {
 }
 
 impl CpuBvh {
+    pub(super) fn into_tree(self) -> Bvh {
+        self.tree
+    }
+
     pub(crate) fn tree(&self) -> &Bvh {
         &self.tree
     }
