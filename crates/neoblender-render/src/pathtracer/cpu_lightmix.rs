@@ -23,9 +23,17 @@ pub(super) trait Record {
         false
     }
     fn covered(&mut self) {}
+    fn coverage_only(&self) -> bool {
+        false
+    }
     /// Number of samples contributing to straight color and guide means.
     fn color_samples(&mut self, _index: usize, paths: u32) -> u32 {
         paths
+    }
+    /// Finish adaptive pixels. Only transparent film can use unshaded
+    /// camera samples beyond the point where RGB converged.
+    fn adaptive_samples(&mut self, index: usize, paths: u32, _target: u32, _extra_hits: impl FnOnce() -> u32) -> u32 {
+        self.color_samples(index, paths)
     }
     fn normalize(&mut self, _index: usize, _inv: f32) {}
 }

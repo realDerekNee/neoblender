@@ -4359,7 +4359,10 @@ fn trace_recorded<const SPLIT: bool>(
         // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
         let medium = ctx.fog_box.as_ref();
-        let has_vol = has_extinction(sigma_t) || medium.is_some_and(|b| b.liquid.is_some());
+        // Clear film rejects volume scenes up front. Keep the medium
+        // estimator out of both shaded and visibility-only film paths.
+        let has_vol =
+            !band.clear_background() && (has_extinction(sigma_t) || medium.is_some_and(|b| b.liquid.is_some()));
 
         // The volume direct estimator already includes directly visible emitters.
         if !camera_ray && mis_pdf >= 0. {
@@ -4652,6 +4655,9 @@ fn trace_recorded<const SPLIT: bool>(
         }
 
         covered = true;
+        if band.coverage_only() {
+            break;
+        }
         if camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
             raster_depth = Some(path_len * ctx.camera_basis.map_or(1., |b| dot(d, b.0)));
         }
@@ -6401,7 +6407,9 @@ fn render_cpu_adaptive(
             for x in 0..rc.len() {
                 let index = chunk * span + x;
                 let p = &px[index];
-                let n = band.color_samples(x, p.count.max(1)) as f32;
+                let n = band.adaptive_samples(x, p.count.max(1), spp, || {
+                    cpu_film::extra_hits(ctx, cam, index, seed, p.count..spp)
+                }) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
                 band.normalize(x, 1.0 / n);
                 if let Some((ra, rn)) = guides.as_mut() {

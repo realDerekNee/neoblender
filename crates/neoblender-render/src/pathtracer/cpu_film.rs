@@ -83,10 +83,63 @@ impl Record for Band<'_> {
 
     fn color_samples(&mut self, index: usize, paths: u32) -> u32 {
         let hits = self.counts[index];
-        debug_assert!(hits <= paths && paths > 0);
-        self.counts[index] = ((u64::from(hits) * 255 + u64::from(paths / 2)) / u64::from(paths)) as u32;
+        self.counts[index] = coverage_byte(hits, paths);
         hits.max(1)
     }
+
+    fn adaptive_samples(&mut self, index: usize, paths: u32, target: u32, extra_hits: impl FnOnce() -> u32) -> u32 {
+        let hits = self.counts[index];
+        if paths < target && hits != 0 && hits < paths {
+            // Even a black silhouette on black has coverage noise. Finish
+            // its Sobol prefix, keeping the radiance and guide divisor
+            // tied to shaded hits only.
+            self.counts[index] = coverage_byte(hits + extra_hits(), target);
+            hits
+        } else {
+            self.color_samples(index, paths)
+        }
+    }
+}
+
+fn coverage_byte(hits: u32, paths: u32) -> u32 {
+    debug_assert!(hits <= paths && paths > 0);
+    ((u64::from(hits) * 255 + u64::from(paths / 2)) / u64::from(paths)) as u32
+}
+
+struct Visibility(bool);
+
+impl Record for Visibility {
+    fn clear_background(&self) -> bool {
+        true
+    }
+    fn covered(&mut self) {
+        self.0 = true;
+    }
+    fn coverage_only(&self) -> bool {
+        true
+    }
+}
+
+// Share camera visibility, stochastic alpha, transparent bounce limits
+// and contact handling with shaded rays. Stop at the first real surface.
+pub(super) fn extra_hits(ctx: &Ctx, cam: &CpuCam, index: usize, seed: u32, samples: std::ops::Range<u32>) -> u32 {
+    let (fx, fy) = cam.frame_xy(index);
+    let mut hits = 0;
+    for si in samples {
+        let (mut s, o, d) = cam.ray(fx, fy, seed, si);
+        let mut visible = Visibility(false);
+        trace_recorded::<false>(
+            ctx,
+            o,
+            d,
+            &mut s,
+            &mut GlassSplitSample::default(),
+            CpuGuideMode::Off,
+            &mut visible,
+        );
+        hits += u32::from(visible.0);
+    }
+    hits
 }
 
 // Empty samples would pull the foreground toward black during denoising.
@@ -490,6 +543,81 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
         assert!(many.empty(0));
         assert!(!many.empty(426 * 1280 + 640));
         assert!((0..1280 * 853).all(|i| one.empty(i) == many.empty(i)));
+    }
+
+    #[test]
+    fn adaptive_matte_finishes_mixed_pixels_without_changing_shaded_means() {
+        // Force all shaded paths to stop at 16. Partial film coverage
+        // must still equal a uniform 43, including with stochastic cutout,
+        // lens sampling, a non-zero window origin and guide accumulation.
+        for (mat, opacity, aperture) in [
+            ("matte_black", 1., 0.),
+            ("matte_white", 0.25, 0.13),
+            ("clear_glass", 0.6, 0.),
+        ] {
+            let mut s = scene(mat);
+            let id = s.objects.values().next().unwrap().material_id.clone();
+            s.materials.get_mut(&id).unwrap().alpha = opacity;
+            let frame = evaluate_frame(&s, 0.);
+            let options = opts();
+            let (ctx, rays, _, focus) = prepare_still(&s, &frame, &options, true, true, |_, _| {});
+            prepare_cpu_tables(&ctx);
+            let win = Window::new(
+                56,
+                39,
+                Some(PixelRect {
+                    x: 3,
+                    y: 6,
+                    w: 45,
+                    h: 27,
+                }),
+            );
+            let cam = CpuCam::from_rays(win, &rays, aperture, focus);
+            let render = |target, adaptive| {
+                let mut film = Coverage {
+                    counts: vec![0; 45 * 27],
+                    tiles: None,
+                };
+                let samples = CpuSamples::still(&ctx, target, 0);
+                let mode = CpuGuideMode::for_render(&ctx, true);
+                let planes = if adaptive {
+                    let a = crate::adaptive::Adaptive::new(target, 1e6, 4).unwrap();
+                    assert_eq!(a.first_check(), 16);
+                    render_cpu_adaptive(&ctx, &cam, samples, 42, mode, &[], a, &mut film)
+                } else {
+                    render_cpu_impl::<false>(&ctx, &cam, samples, 42, None, mode, &[], &mut film)
+                };
+                (planes, film.counts)
+            };
+            let (shaded, low) = render(16, false);
+            let (_, high) = render(43, false);
+            let (refined, actual) = render(43, true);
+            assert!(shaded == refined, "colour or guides changed for {mat}");
+            let mut changed = 0;
+            for i in 0..low.len() {
+                let mixed = low[i] > 0 && low[i] < 255;
+                assert_eq!(actual[i], if mixed { high[i] } else { low[i] }, "{mat} pixel {i}");
+                changed += usize::from(actual[i] != low[i]);
+            }
+            assert!(changed > 10, "{mat} refined only {changed} pixels");
+        }
+    }
+
+    #[test]
+    fn adaptive_matte_skips_endpoints_and_completed_glass_paths() {
+        let mut counts = [0, 16, 28, 35, 2, u32::MAX - 2];
+        let mut band = Band {
+            counts: &mut counts,
+            tiles: None,
+            start: 0,
+            index: 0,
+        };
+        for (i, n, weight) in [(0, 16, 1), (1, 16, 16), (2, 32, 28), (3, 64, 35)] {
+            assert_eq!(band.adaptive_samples(i, n, 32, || panic!("extra ray")), weight);
+        }
+        assert_eq!(band.adaptive_samples(4, 16, 32, || 10), 2);
+        assert_eq!(band.adaptive_samples(5, u32::MAX - 1, u32::MAX, || 1), u32::MAX - 2);
+        assert_eq!(counts, [0, 255, 223, 139, 96, 255]);
     }
 
     #[test]
