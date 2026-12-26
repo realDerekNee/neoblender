@@ -5328,7 +5328,12 @@ fn try_trace(
     }
     let mut fresh;
     let (ctx, post_rays, aperture, focus) = if let Some(movie) = cpu_movie {
-        movie.prepare(scene, frame, opts, device == RenderDevice::Cpu)
+        movie.prepare(
+            scene,
+            std::borrow::Cow::Borrowed(frame),
+            opts,
+            device == RenderDevice::Cpu,
+        )
     } else {
         let (built, rays, aperture, focus) = prepare_still(
             scene,
@@ -8353,18 +8358,14 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         frame_index: usize,
     ) -> PendingAnimFrame {
-        let w = self.width;
-        let h = self.height;
+        #[cfg(any(target_os = "macos", feature = "cuda"))]
+        let (w, h) = (self.width, self.height);
         #[cfg(any(target_os = "macos", feature = "cuda"))]
         let aspect = w as f64 / h as f64;
         #[cfg(not(any(target_os = "macos", feature = "cuda")))]
         let _ = next_frame_for_cam_blur;
-        // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
-        let seed = if self.temporal_enabled {
-            42u32.wrapping_add((frame_index as u32 & 3) * 17)
-        } else {
-            42u32.wrapping_add(frame_index as u32 * 1009)
-        };
+        #[cfg(any(target_os = "macos", feature = "cuda"))]
+        let seed = self.frame_seed(frame_index);
 
         #[cfg(target_os = "macos")]
         let defer = self.secondary.is_some() && shutter_subframes.is_empty() && next_frame_for_cam_blur.is_none();
@@ -8583,12 +8584,37 @@ impl AnimSequenceRenderer {
             return pending;
         }
 
+        self.trace_exposure(
+            scene,
+            frame,
+            shutter_subframes.iter().map(std::borrow::Cow::Borrowed),
+            frame_index,
+        )
+    }
+
+    fn frame_seed(&self, frame_index: usize) -> u32 {
+        // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
+        if self.temporal_enabled {
+            42u32.wrapping_add((frame_index as u32 & 3) * 17)
+        } else {
+            42u32.wrapping_add((frame_index as u32).wrapping_mul(1009))
+        }
+    }
+
+    pub(crate) fn trace_exposure<'f>(
+        &mut self,
+        scene: &Scene,
+        frame: &'f EvaluatedFrame,
+        poses: impl ExactSizeIterator<Item = std::borrow::Cow<'f, EvaluatedFrame>>,
+        frame_index: usize,
+    ) -> PendingAnimFrame {
+        let seed = self.frame_seed(frame_index);
         // The single-frame renderer can still use a GPU when the incremental
         // session is unavailable (for example a scene with bloom).
         self.stats.frames_rendered += 1;
         let opts = PathTraceOptions {
-            width: w,
-            height: h,
+            width: self.width,
+            height: self.height,
             samples: self.samples,
             max_bounces: 12,
             denoise: self.denoise,
@@ -8600,8 +8626,7 @@ impl AnimSequenceRenderer {
         };
         let start = Instant::now();
         // The video writer applies the look once, including per-frame grain.
-        let (image, profile) =
-            cpu_shutter::render(scene, frame, shutter_subframes, &opts, self.cpu_movie.as_deref_mut());
+        let (image, profile) = cpu_shutter::render_poses(scene, frame, poses, &opts, self.cpu_movie.as_deref_mut());
         self.stats.denoiser = profile.denoiser;
         let ms = start.elapsed().as_secs_f64() * 1e3;
         if profile.device == "cpu" {

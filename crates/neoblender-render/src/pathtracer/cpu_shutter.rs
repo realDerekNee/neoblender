@@ -1,6 +1,7 @@
 //! Expose a moving frame in scene-linear space. One sample budget spans
 //! all poses. Filter and display the resulting film exactly once.
 use super::*;
+use std::borrow::Cow;
 
 fn interval(step: u32, steps: u32, spp: u32) -> std::ops::Range<u32> {
     let boundary = |k: u32| (k as u64 * spp as u64 / steps as u64) as u32;
@@ -94,11 +95,12 @@ impl Prepared {
     pub(super) fn prepare(
         &mut self,
         scene: &Scene,
-        pose: &EvaluatedFrame,
+        next: Cow<'_, EvaluatedFrame>,
         opts: &PathTraceOptions,
         sample_maps: bool,
     ) -> (&mut Ctx<'static>, crate::haze::CameraRays, f32, f32) {
         let (w, h) = (opts.width.max(1), opts.height.max(1));
+        let pose = next.as_ref();
         let (rays, aperture, focus) = if self
             .last
             .as_ref()
@@ -113,7 +115,7 @@ impl Prepared {
             });
             let (ctx, rays, aperture, focus) =
                 prepare_still_with_motion(scene, pose, opts, true, sample_maps, |_, _| {}, geometry);
-            self.last = Some((pose.clone(), sample_maps, ctx));
+            self.last = Some((next.into_owned(), sample_maps, ctx));
             #[cfg(test)]
             {
                 self.builds += 1;
@@ -145,14 +147,38 @@ pub(super) fn render(
     opts: &PathTraceOptions,
     cache: Option<&mut Prepared>,
 ) -> (ImageBuffer, PathTraceStats) {
-    if poses.is_empty() || poses.iter().all(|f| crate::video::same_radiance_state(scene, frame, f)) {
+    render_poses(scene, frame, poses.iter().map(Cow::Borrowed), opts, cache)
+}
+
+// Stream at most one new pose at a time. Preserve the ordinary still renderer
+// for fully stationary exposures, including its adaptive sampling behavior.
+// Until the first differing sample, the original frame represents every pose.
+pub(super) fn render_poses<'f>(
+    scene: &Scene,
+    frame: &'f EvaluatedFrame,
+    poses: impl ExactSizeIterator<Item = Cow<'f, EvaluatedFrame>>,
+    opts: &PathTraceOptions,
+    cache: Option<&mut Prepared>,
+) -> (ImageBuffer, PathTraceStats) {
+    let count = poses.len();
+    let mut poses = poses.enumerate();
+    let Some((prefix, first)) = poses.find(|(_, p)| !crate::video::same_radiance_state(scene, frame, p)) else {
         return try_trace(scene, frame, opts, false, None, cache).expect("CPU fallback always enabled");
-    }
+    };
     let spp = opts.samples.max(1);
-    let steps = poses.len().min(spp as usize) as u32;
+    let steps = count.min(spp as usize) as u32;
+    let mut rest = std::iter::once((prefix, first)).chain(poses);
+    let mut take = |index| {
+        if index < prefix {
+            Cow::Borrowed(frame)
+        } else {
+            rest.find(|(j, _)| *j == index)
+                .expect("ascending in-range exposure indices")
+                .1
+        }
+    };
     if steps == 1 {
-        return try_trace(scene, &poses[poses.len() / 2], opts, false, None, cache)
-            .expect("CPU fallback always enabled");
+        return try_trace(scene, &take(count / 2), opts, false, None, cache).expect("CPU fallback always enabled");
     }
     let t0 = Instant::now();
     let (w, h) = (opts.width.max(1), opts.height.max(1));
@@ -169,8 +195,8 @@ pub(super) fn render(
     for i in 0..steps {
         // Public callers may supply more poses than samples. Cover the
         // entire exposure instead of silently dropping the final poses.
-        let index = ((2 * i as u64 + 1) * poses.len() as u64 / (2 * steps as u64)) as usize;
-        let pose = &poses[index];
+        let index = ((2 * i as u64 + 1) * count as u64 / (2 * steps as u64)) as usize;
+        let pose = take(index);
         let (ctx, rays, aperture, focus) = prepared.prepare(scene, pose, opts, true);
         prepare_cpu_tables(ctx);
         transmissive |= ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
@@ -319,7 +345,7 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
     #[test]
     fn disjoint_ordinals_spend_the_whole_budget() {
         for samples in 1..=65 {
-            for steps in 1..=16.min(samples) {
+            for steps in 1..=64.min(samples) {
                 let mut cursor = 0;
                 for i in 0..steps {
                     let range = interval(i, steps, samples);
@@ -331,7 +357,47 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
                 assert_eq!(cursor, samples);
             }
         }
-        assert_eq!(interval(15, 16, u32::MAX).end, u32::MAX);
+        assert_eq!(interval(63, 64, u32::MAX).end, u32::MAX);
+    }
+
+    #[test]
+    fn streamed_exposure_keeps_static_prefix_and_borrowed_pose_selection() {
+        let scene = scene();
+        let start = evaluate_frame(&scene, 0.);
+        let far = evaluate_frame(&scene, 4.);
+        let center = (17 * 65 + 32) * 4 + 2;
+        // Includes the first moving sample after a hold, the last sample
+        // only, and a fully stationary exposure.
+        for lead in [0, 1, 17, 32, 63, 64] {
+            let opts = options(64);
+            let poses = (0..64).map(|i| if i < lead { &start } else { &far });
+            let mut cache = Prepared::default();
+            let (image, stats) = render_poses(
+                &scene,
+                &start,
+                poses.map(|p| Cow::Owned(p.clone())),
+                &opts,
+                Some(&mut cache),
+            );
+            let expected = to_image(&opts, 1, 1, &[[lead as f32 / 64.; 3]]).rgba[2];
+            assert_eq!(image.rgba[center], expected, "prefix {lead}");
+            assert_eq!(cache.builds, if lead == 0 || lead == 64 { 1 } else { 2 });
+            assert_eq!(stats.device, "cpu");
+        }
+        // Two paths across six poses use indices 1 and 4, even when
+        // the first change happens at an unselected index.
+        let opts = options(2);
+        let frames = [
+            start.clone(),
+            start.clone(),
+            far.clone(),
+            start.clone(),
+            far.clone(),
+            start.clone(),
+        ];
+        let image = render(&scene, &start, &frames, &opts, None).0;
+        let reference = render(&scene, &start, &[start.clone(), far], &opts, None).0;
+        assert_eq!(image.rgba, reference.rgba);
     }
 
     #[test]

@@ -177,7 +177,10 @@ At frame 10 the CPU evaluates the camera and geometry at 10.0625,
 indices. The 12 paths per pixel cover half a frame. The default shutter
 is zero. Studio movies use an instantaneous pose.
 
-The CPU uses up to 16 steps, capped by the number of samples. For motion
+The CPU defaults to 4 steps and supports up to 64, capped by the number
+of samples. GPU sessions retain the 16-step limit. The CPU evaluates
+one pose at a time. More steps reduce visible bands on fast edges at
+the cost of more pose evaluations and scene preparation. For motion
 that spans many pixels, increase both the step count and the samples.
 One step gives a sharp midpoint pose. A moving exposure uses fixed
 sampling. Even when the sample counts differ by one, each step receives
