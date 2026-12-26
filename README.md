@@ -448,6 +448,21 @@ neoblender eval examples/02_studio_product_turntable.nb --device cpu \
 neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
 ```
 
+### Motion study · Zephyr
+
+[![Four orange blades turning behind a fixed brass grille](docs/images/zephyr.webp)](examples/07_zephyr.nb)
+
+[Zephyr](examples/07_zephyr.nb) uses a rotating parent for the blades and an independent camera orbit. The shutter stays open for 0.8 frames. The MP4 plays frames 0 through 59. The GLB keeps the closing key at 60 for a seamless 2.5 second loop.
+
+```bash
+mkdir -p out
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/07_zephyr.nb --device cpu \
+  --out out/zephyr.glb --mp4 out/zephyr.mp4 --mp4-range 0:59 --mp4-pathtrace \
+  --shutter 0.8 --motion-steps 16 -s 32 -W 640 -H 384 --look agx-punchy --json
+```
+
+The command above renders a preview. The animation shown here uses 128 samples per pixel, 64 shutter steps and a 1280 × 768 source, scaled down for the page. See [CPU motion blur](docs/CPU_RENDERING.md#motion-blur-in-cpu-movies).
+
 ## Architecture
 
 ```mermaid
