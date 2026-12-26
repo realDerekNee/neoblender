@@ -624,8 +624,7 @@ fn intersect(bvh: &Bvh4, o: [f32; 3], d: [f32; 3], t_max: f32, skip: u32) -> Opt
 /// (Cycles: glass/transmission blocks shadow rays). Returns 0 on any fully opaque hit.
 fn shadow(
     bvh: &Bvh4,
-    tris: &[PackedTri],
-    mats: &[MatInfo],
+    materials: Option<(&[PackedTri], &[MatInfo])>,
     o: [f32; 3],
     d: [f32; 3],
     t_max: f32,
@@ -634,6 +633,9 @@ fn shadow(
     transparent_bounces: u32,
     max_transparent: u32,
 ) -> f32 {
+    let Some((tris, mats)) = materials else {
+        return bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, 0, |_, _| 0.);
+    };
     bvh.transmittance(
         o,
         d,
@@ -735,6 +737,7 @@ pub(crate) struct MeshLight {
 
 pub(crate) struct LightSet {
     flat_lights: bool,
+    opaque_shadows: bool,
     cpu_emitters: cpu_emitters::Index,
     // Normal and plane distance of one mirror, a proposal only. Visibility,
     // actual materials, finite extent and multiple hits stay in the tracer.
@@ -1246,6 +1249,7 @@ fn build_light_table(
     }
     LightSet {
         flat_lights,
+        opaque_shadows: mats.iter().all(MatInfo::opaque_shadow),
         cpu_emitters: cpu_emitters::Index::build(&analytic),
         mirror_plane,
         analytic,
@@ -1811,6 +1815,13 @@ impl MatInfo {
             maps: m.maps.as_ref().map(|s| textures.maps(s)),
             m,
         }
+    }
+
+    // Transmission still blocks a shadow ray. Alpha and visibility can change that.
+    fn opaque_shadow(&self) -> bool {
+        self.transparency == 0.
+            && self.m.ray_hidden & neoblender_ir::RayVisibility::SHADOW == 0
+            && !self.maps.as_ref().is_some_and(|m| m.has_alpha())
     }
 
     fn alpha_pass(&self, tri: &PackedTri, uv: Option<[f32; 2]>) -> f32 {
@@ -2939,6 +2950,11 @@ impl Ctx<'_> {
     fn cpu_tris(&self) -> &[PackedTri] {
         self.cpu_bvh.get().map_or(&self.tris, |b| &b.tree().tris)
     }
+
+    #[inline]
+    fn shadow_materials(&self) -> Option<(&[PackedTri], &[MatInfo])> {
+        (!self.lights.opaque_shadows).then(|| (self.cpu_tris(), self.mats.as_slice()))
+    }
 }
 
 #[inline]
@@ -3848,8 +3864,46 @@ mod guide_tests {
             assert!((sample.pdf - 2. * sample.dist.powi(2) / sample.dir[2]).abs() < 1e-5);
         }
         assert!(build_lights(&scene, &[tri], 2., &mats, &env).mesh.is_empty());
+        assert!(lights.opaque_shadows);
         mats[0].maps.as_mut().unwrap().alpha_test = 0.5;
-        assert!(build_light_table(&scene, &[tri], 2., &mats, &env, true).mesh.is_empty());
+        let masked = build_light_table(&scene, &[tri], 2., &mats, &env, true);
+        assert!(masked.mesh.is_empty());
+        assert!(!masked.opaque_shadows);
+    }
+
+    #[test]
+    fn opaque_shadow_shortcut_preserves_endpoints_and_skips() {
+        let tri = |z| PackedTri {
+            v0: [-1., -1., z],
+            e1: [2., 0., 0.],
+            e2: [1., 2., 0.],
+            ..Default::default()
+        };
+        let bvh = Bvh::build(vec![tri(0.), tri(1.)]);
+        let wide = Bvh4::from_bvh(&bvh);
+        let glass = Material {
+            alpha: 1.,
+            ..Material::preset("glass")
+        };
+        let mut mats = [MatInfo::load(glass, &mut TextureLoader::default())];
+        let scene = Scene::new();
+        let env = cached_env_map(&scene.environment);
+        let opaque = |m: &[MatInfo]| build_lights(&scene, &bvh.tris, 2., m, &env).opaque_shadows;
+        assert!(opaque(&mats));
+        let dir = [-0., 0., 1.];
+        for start in [0., -1e-6, -1e-5, -1.] {
+            for limit in [0.5, 1., 2.] {
+                for (skip, skip2) in [(u32::MAX, u32::MAX), (1, 0), (0, 1), (u32::MAX, 1), (1, u32::MAX)] {
+                    let vis = |materials| shadow(&wide, materials, [0., 0., start], dir, limit, skip, skip2, 0, 0);
+                    assert_eq!(vis(None), vis(Some((&bvh.tris, &mats))));
+                }
+            }
+        }
+        mats[0].m.ray_hidden = neoblender_ir::RayVisibility::SHADOW;
+        assert!(!opaque(&mats));
+        mats[0].m.ray_hidden = 0;
+        mats[0].transparency = 0.001;
+        assert!(!opaque(&mats));
     }
 
     #[test]
@@ -3882,8 +3936,7 @@ mod guide_tests {
         let visibility = |prior, distance| {
             shadow(
                 &bvh4,
-                &bvh.tris,
-                &mats,
+                Some((&bvh.tris, &mats)),
                 [0.; 3],
                 [0., 0., 1.],
                 distance,
@@ -4368,8 +4421,7 @@ fn trace_recorded<const SPLIT: bool>(
                                 let tmax = ls.dist * (1.0 - 1e-4);
                                 let vis = shadow(
                                     ctx.bvh4(),
-                                    ctx.cpu_tris(),
-                                    &ctx.mats,
+                                    ctx.shadow_materials(),
                                     pv,
                                     ls.dir,
                                     tmax,
@@ -4778,8 +4830,7 @@ fn trace_recorded<const SPLIT: bool>(
                     if maxc(tr_med) > 1e-6 {
                         let vis = shadow(
                             ctx.bvh4(),
-                            ctx.cpu_tris(),
-                            &ctx.mats,
+                            ctx.shadow_materials(),
                             p,
                             ls.dir,
                             tmax,

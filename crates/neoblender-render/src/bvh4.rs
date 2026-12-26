@@ -1,17 +1,17 @@
 //! 4-wide BVH for the path tracer, collapsed from the binary SAH [`Bvh`].
 //!
-//! Each node stores its four child boxes as SoA lanes so one slab test covers all four (LLVM lowers the
-//! 4-lane loops to NEON / SSE). Triangle hit tests read a compact 36-byte vertex/edge array instead of the
+//! One slab test covers four child boxes, using NEON on Arm64 and an ordered scalar test elsewhere.
+//! Triangle hit tests read a compact 36-byte vertex/edge array instead of the
 //! ~116-byte shading record; triangle indices stay identical to `Bvh::tris`, so hits index the same data.
 //! Hit results are bit-identical to the binary traversal: same box and triangle arithmetic, and the
 //! closest hit does not depend on traversal order.
 
-use crate::bvh::{Bvh, PackedTri};
+use crate::bvh::{ray_faces, Bvh, PackedTri};
 use std::mem::MaybeUninit;
 use std::sync::Arc;
 
 const EMPTY: u32 = u32::MAX;
-// At most three pending siblings per level. Core builds cap binary depth at 60.
+// At most three pending siblings per level. Both builders cap depth below 64.
 const STACK: usize = 192;
 
 #[repr(C, align(64))]
@@ -67,6 +67,8 @@ impl TriV {
 pub(crate) struct Bvh4 {
     nodes: Vec<Node4>,
     tv: Arc<Vec<TriV>>,
+    // Tests compare the portable reference and optimized walk on the same tree.
+    #[cfg(test)]
     fast: bool,
 }
 
@@ -91,10 +93,10 @@ impl Bvh4 {
     }
 
     pub(crate) fn from_bvh(b: &Bvh) -> Self {
-        Self::with_vertices(b, crate::renderer_core_enabled(), TriV::collect(&b.tris))
+        Self::with_vertices(b, TriV::collect(&b.tris))
     }
 
-    pub(crate) fn with_vertices(b: &Bvh, fast: bool, tv: Arc<Vec<TriV>>) -> Self {
+    pub(crate) fn with_vertices(b: &Bvh, tv: Arc<Vec<TriV>>) -> Self {
         debug_assert_eq!(tv.len(), b.tris.len());
         let mut nodes = Vec::with_capacity(b.nodes.len() / 2 + 1);
         if !b.nodes.is_empty() {
@@ -107,7 +109,12 @@ impl Bvh4 {
                 Self::collapse(b, 0, &mut nodes);
             }
         }
-        Self { nodes, tv, fast }
+        Self {
+            nodes,
+            tv,
+            #[cfg(test)]
+            fast: true,
+        }
     }
 
     fn set_slot(n: &mut Node4, slot: usize, bn: &crate::bvh::BvhNode, child: u32, count: u32) {
@@ -171,11 +178,7 @@ impl Bvh4 {
                 let inv = vdupq_n_f32(idir[a]);
                 // The sign is constant for the whole ray. Point directly at
                 // the entering/exiting faces instead of sorting products.
-                let (near, far) = if idir[a].is_sign_negative() {
-                    (&n.bmax[a], &n.bmin[a])
-                } else {
-                    (&n.bmin[a], &n.bmax[a])
-                };
+                let (near, far) = ray_faces(&n.bmin[a], &n.bmax[a], idir[a]);
                 let l = vmulq_f32(vsubq_f32(vld1q_f32(near.as_ptr()), org), inv);
                 let h = vmulq_f32(vsubq_f32(vld1q_f32(far.as_ptr()), org), inv);
                 entry = vmaxnmq_f32(entry, l);
@@ -193,28 +196,30 @@ impl Bvh4 {
     /// Slab test of the four child boxes: entry distances and a hit mask.
     #[inline(always)]
     fn test4(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
-        let mut t0 = [0.0f32; 4];
-        let mut t1 = [t_max; 4];
-        for a in 0..3 {
-            for i in 0..4 {
-                let ta = (n.bmin[a][i] - o[a]) * idir[a];
-                let tb = (n.bmax[a][i] - o[a]) * idir[a];
-                t0[i] = t0[i].max(ta.min(tb));
-                t1[i] = t1[i].min(ta.max(tb));
-            }
-        }
+        let (nx, fx) = ray_faces(&n.bmin[0], &n.bmax[0], idir[0]);
+        let (ny, fy) = ray_faces(&n.bmin[1], &n.bmax[1], idir[1]);
+        let (nz, fz) = ray_faces(&n.bmin[2], &n.bmax[2], idir[2]);
         let mut mask = 0u32;
-        for i in 0..4 {
-            // empty slots hold inverted infinite boxes, which slab-test as hits: mask them out
-            mask |= ((t1[i] >= t0[i]) as u32 & (n.child[i] != EMPTY) as u32) << i;
-        }
-        (t0, mask)
+        let mut lane = |i: usize| {
+            let near = 0.0f32
+                .max((nx[i] - o[0]) * idir[0])
+                .max((ny[i] - o[1]) * idir[1])
+                .max((nz[i] - o[2]) * idir[2]);
+            let far = t_max
+                .min((fx[i] - o[0]) * idir[0])
+                .min((fy[i] - o[1]) * idir[1])
+                .min((fz[i] - o[2]) * idir[2]);
+            mask |= ((far >= near) as u32 & (n.child[i] != EMPTY) as u32) << i;
+            near
+        };
+        let dist = [lane(0), lane(1), lane(2), lane(3)];
+        (dist, mask)
     }
 
     #[inline(always)]
-    fn slab<const CORE: bool>(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
+    fn slab<const FAST: bool>(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
         #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
-        if CORE {
+        if FAST {
             return Self::neon_slab(n, o, idir, t_max);
         }
         Self::test4(n, o, idir, t_max)
@@ -265,15 +270,15 @@ impl Bvh4 {
         t_max: f32,
         skip: u32,
     ) -> Option<(f32, f32, f32, u32)> {
-        if self.fast {
-            self.intersect_impl::<true>(o, d, idir, t_max, skip)
-        } else {
-            self.intersect_impl::<false>(o, d, idir, t_max, skip)
+        #[cfg(test)]
+        if !self.fast {
+            return self.intersect_impl::<false>(o, d, idir, t_max, skip);
         }
+        self.intersect_impl::<true>(o, d, idir, t_max, skip)
     }
 
     #[inline]
-    fn intersect_impl<const CORE: bool>(
+    fn intersect_impl<const FAST: bool>(
         &self,
         o: [f32; 3],
         d: [f32; 3],
@@ -290,7 +295,7 @@ impl Bvh4 {
         let mut best: Option<(f32, f32, f32, u32)> = None;
         loop {
             let n = &self.nodes[cur as usize];
-            let (tn, mut mask) = Self::slab::<CORE>(n, o, idir, t_max);
+            let (tn, mut mask) = Self::slab::<FAST>(n, o, idir, t_max);
             // leaves first (they shrink t_max), inner children collected for ordered descent
             let mut inner: [(u32, f32); 4] = [(0, 0.0); 4];
             let mut ni = 0usize;
@@ -315,13 +320,13 @@ impl Bvh4 {
                 }
             }
             // descend into the nearest inner child, push the rest far-to-near
-            if CORE && ni == 1 {
+            if FAST && ni == 1 {
                 if inner[0].1 <= t_max {
                     cur = inner[0].0;
                     continue;
                 }
-            } else if CORE && ni == 2 {
-                // Rattle lone.rt push, specialized to a pair of siblings.
+            } else if FAST && ni == 2 {
+                // A pair needs just one comparison and at most one push.
                 // Keep the first identifier on ties to preserve hit order.
                 let near = (inner[1].1 < inner[0].1) as usize;
                 let far = inner[near ^ 1];
@@ -384,15 +389,15 @@ impl Bvh4 {
         max_crossings: u32,
         pass: impl Fn(u32, Option<[f32; 2]>) -> f32,
     ) -> f32 {
-        if self.fast {
-            self.transmittance_impl::<true>(o, d, idir, t_max, skip, skip2, max_crossings, pass)
-        } else {
-            self.transmittance_impl::<false>(o, d, idir, t_max, skip, skip2, max_crossings, pass)
+        #[cfg(test)]
+        if !self.fast {
+            return self.transmittance_impl::<false>(o, d, idir, t_max, skip, skip2, max_crossings, pass);
         }
+        self.transmittance_impl::<true>(o, d, idir, t_max, skip, skip2, max_crossings, pass)
     }
 
     #[inline]
-    fn transmittance_impl<const CORE: bool>(
+    fn transmittance_impl<const FAST: bool>(
         &self,
         o: [f32; 3],
         d: [f32; 3],
@@ -413,7 +418,7 @@ impl Bvh4 {
         let mut crossings = 0u32;
         loop {
             let n = &self.nodes[cur as usize];
-            let (_, mut mask) = Self::slab::<CORE>(n, o, idir, t_max);
+            let (_, mut mask) = Self::slab::<FAST>(n, o, idir, t_max);
             let mut next = EMPTY;
             while mask != 0 {
                 let i = mask.trailing_zeros() as usize;
@@ -425,15 +430,15 @@ impl Bvh4 {
                         if idx == skip || idx == skip2 {
                             continue;
                         }
-                        // On the core path only near-origin hits need a
+                        // On the optimized path only near-origin hits need a
                         // material lookup to distinguish a transparent
                         // crossing from opaque self-shadowing.
-                        let may_pass = CORE || pass(idx, None) > 0.;
+                        let may_pass = FAST || pass(idx, None) > 0.;
                         // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
                         // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
                         let tmin = if may_pass { -1e-6 } else { 1e-5 };
                         if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
-                            if CORE && t < 1e-5 && pass(idx, None) <= 0. {
+                            if FAST && t < 1e-5 && pass(idx, None) <= 0. {
                                 continue;
                             }
                             let p = pass(idx, Some([u, v]));
@@ -721,6 +726,119 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn skewed_centroids_keep_a_bounded_stack() {
+        // Each 16x jump separates the last point into its own bin.
+        let tris: Vec<_> = (-119..122)
+            .step_by(4)
+            .map(|e| PackedTri {
+                v0: [2f32.powi(e), 0., 0.],
+                e1: [0., 1., 0.],
+                e2: [0., 0., 1.],
+                ..Default::default()
+            })
+            .collect();
+        let count = tris.len();
+        let tree = Bvh::build(tris);
+        fn depth(tree: &Bvh, i: usize) -> usize {
+            let n = tree.nodes[i];
+            if n.tri_count > 0 {
+                return 0;
+            }
+            let left = n.left_or_first as usize;
+            1 + depth(tree, left).max(depth(tree, left + 1))
+        }
+        assert!(depth(&tree, 0) <= 32 + count.ilog2() as usize);
+        assert_eq!(tree.tris.len(), count);
+    }
+
+    #[test]
+    fn parallel_rays_on_unpadded_faces_keep_both_signed_zeros() {
+        let mat = [neoblender_ir::Material::default()];
+        for axis in 0..3 {
+            let orient = |mut v: [f32; 3]| {
+                v.rotate_right(axis);
+                v
+            };
+            let tri = PackedTri {
+                e1: orient([1., 0., 0.]),
+                e2: orient([0., 1., 0.]),
+                ..Default::default()
+            };
+            // Build an exact box even under NB_RENDER_CORE=1. The reference
+            // triangle test includes points on the edges and vertices.
+            let (lo, hi) = tri.aabb();
+            let tree = Bvh {
+                nodes: vec![crate::bvh::BvhNode {
+                    aabb_min: lo,
+                    aabb_max: hi,
+                    left_or_first: 0,
+                    tri_count: 1,
+                }],
+                tris: vec![tri],
+            };
+            let wide = Bvh4::from_bvh(&tree);
+            for [x, y] in [[0., 0.], [0.5, 0.], [0., 1.], [1., 0.], [-0.125, 0.], [1.125, 0.]] {
+                let o = orient([x, y, 1.]);
+                for sx in [-0., 0.] {
+                    for sy in [-0., 0.] {
+                        let d = orient([sx, sy, -1.]);
+                        let inv = crate::bvh::ray_inverse(d);
+                        for end in [0.5, 1., f32::INFINITY] {
+                            let hit = intersect_tri(&tri, o, d, 1e-7, end);
+                            let expected = hit.map(|(t, u, v)| (t, u, v, 0));
+                            let blocked = hit.is_some();
+                            assert_eq!(
+                                tree.intersect(o, d, 1e-7, end).map(|h| (h.t, h.u, h.v, h.tri_idx)),
+                                expected
+                            );
+                            assert_eq!(tree.occluded(o, d, 1e-7, end), blocked);
+                            assert_eq!(
+                                tree.transmittance(o, d, 1e-7, end, &mat),
+                                if blocked { [0.; 3] } else { [1.; 3] }
+                            );
+                            assert_eq!(wide.intersect(o, d, inv, end, u32::MAX), expected);
+                            assert_eq!(wide.intersect_impl::<false>(o, d, inv, end, u32::MAX), expected);
+                            let shadow = wide.transmittance(o, d, inv, end, u32::MAX, u32::MAX, 8, |_, _| 0.5);
+                            assert_eq!(shadow, if blocked { 0.5 } else { 1. });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_material_is_queried_only_for_hits() {
+        let t = PackedTri {
+            e1: [1., 0., 0.],
+            e2: [0., 1., 0.],
+            ..Default::default()
+        };
+        let tree = Bvh4::from_bvh(&Bvh::build(vec![t]));
+        let d = [0., 0., -1.];
+        let inv = crate::bvh::ray_inverse(d);
+        // Inside the leaf's bounding box, outside its triangle.
+        assert_eq!(
+            tree.transmittance(
+                [0.75, 0.75, 1.],
+                d,
+                inv,
+                2.,
+                u32::MAX,
+                u32::MAX,
+                1,
+                |_, _| unreachable!()
+            ),
+            1.
+        );
+        let pass = tree.transmittance([0.25, 0.25, 1.], d, inv, 2., u32::MAX, u32::MAX, 1, |_, uv| {
+            assert_eq!(uv, Some([0.25, 0.25]));
+            0.25
+        });
+        assert_eq!(pass, 0.25);
     }
 
     #[test]

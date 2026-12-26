@@ -167,12 +167,30 @@ fn half_area(bmin: [f32; 3], bmax: [f32; 3]) -> f32 {
 
 const SAH_BINS: usize = 12;
 
-// A 1e12 sentinel for parallel directions can truncate a long ray inside
-// a narrow slab. Saturate only reciprocals that would be infinite. This
-// preserves the sign of -0 and avoids zero times infinity at slab endpoints.
+// Keep signed infinity for exactly parallel directions. After ordering the
+// faces, an origin on the matching plane produces 0 * infinity. The
+// minNum/maxNum updates ignore that NaN and leave that endpoint open.
+// Applying min/max to the products *before* clipping would lose the
+// opposite endpoint. Keep finite, nonzero directions finite on overflow.
 #[inline]
 pub(crate) fn ray_inverse(d: [f32; 3]) -> [f32; 3] {
-    d.map(|x| x.recip().clamp(-f32::MAX, f32::MAX))
+    d.map(|x| {
+        let inv = x.recip();
+        if x == 0. {
+            inv
+        } else {
+            inv.clamp(-f32::MAX, f32::MAX)
+        }
+    })
+}
+
+#[inline(always)]
+pub(crate) fn ray_faces<T>(lo: T, hi: T, inv: f32) -> (T, T) {
+    if inv.is_sign_negative() {
+        (hi, lo)
+    } else {
+        (lo, hi)
+    }
 }
 
 // The partition only swaps primitives, so the source IDs form a permutation.
@@ -325,9 +343,8 @@ impl Bvh {
         node.aabb_min = bmin;
         node.aabb_max = bmax;
         if CORE {
-            // A signed-zero component on a slab face would otherwise give
-            // t_far = 0 for rays entering the other axes at positive t.
-            // Pad the traversal bounds only, keeping SAH and leaf order stable.
+            // Keep the optional builder's conservative rounding margin.
+            // Use unpadded bounds for SAH and leaf order.
             for a in 0..3 {
                 let e = 4. * f32::EPSILON * bmin[a].abs().max(bmax[a].abs()).max(0.001);
                 node.aabb_min[a] -= e;
@@ -410,9 +427,11 @@ impl Bvh {
             return 0;
         }
 
-        // After 28 arbitrary cuts force balanced halves. u32 triangle counts
-        // need at most 32 more levels, below the binary stack's 64 slots.
-        let mid = if best_cost.is_finite() && (!CORE || depth < 28) {
+        // Both traversals have fixed stacks. Preserve the optional builder's
+        // cutoff. In the default builder, after 32 arbitrary cuts, halving a
+        // u32 count down to two needs at most 31 further levels.
+        let limit = if CORE { 28 } else { 32 };
+        let mid = if best_cost.is_finite() && depth < limit {
             let slice = &mut *prims;
             let mut i = 0usize;
             let mut j = count;
@@ -704,20 +723,13 @@ pub(crate) fn intersect_aabb_dist(
     t_min: f32,
     t_max: f32,
 ) -> Option<f32> {
-    let tx1 = (node.aabb_min[0] - origin[0]) * inv_dir[0];
-    let tx2 = (node.aabb_max[0] - origin[0]) * inv_dir[0];
-    let mut t0 = tx1.min(tx2).max(t_min);
-    let mut t1 = tx1.max(tx2).min(t_max);
-
-    let ty1 = (node.aabb_min[1] - origin[1]) * inv_dir[1];
-    let ty2 = (node.aabb_max[1] - origin[1]) * inv_dir[1];
-    t0 = t0.max(ty1.min(ty2));
-    t1 = t1.min(ty1.max(ty2));
-
-    let tz1 = (node.aabb_min[2] - origin[2]) * inv_dir[2];
-    let tz2 = (node.aabb_max[2] - origin[2]) * inv_dir[2];
-    t0 = t0.max(tz1.min(tz2));
-    t1 = t1.min(tz1.max(tz2));
+    let mut t0 = t_min;
+    let mut t1 = t_max;
+    for a in 0..3 {
+        let (near, far) = ray_faces(node.aabb_min[a], node.aabb_max[a], inv_dir[a]);
+        t0 = t0.max((near - origin[a]) * inv_dir[a]);
+        t1 = t1.min((far - origin[a]) * inv_dir[a]);
+    }
 
     if t1 >= t0 {
         Some(t0)

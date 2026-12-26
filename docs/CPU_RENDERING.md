@@ -265,6 +265,17 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   triangles and above the default builder permutes triangle records in place.
   The opt-in `NB_RENDER_CORE=1` path retains a separate output array and uses
   a parallel gather on large meshes.
+- Both CPU builders cap tree depth below the fixed traversal stack limit.
+  The default builder switches to balanced halves after 32 levels. The
+  four-way traversal tests the entering and exiting faces in ray order
+  on all CPU paths, including WebAssembly. A parallel ray on the boundary
+  of a box keeps its other distance constraints, for either sign of zero.
+  Arm64 uses NEON for four boxes together. Shadow rays consult the material
+  only on hits, retaining the near-origin distinction between transparent
+  and opaque surfaces. When no material has alpha transparency, an alpha
+  map or disabled shadow visibility, the CPU can stop at the first blocker
+  without fetching its material. Glass transmission alone still blocks a
+  shadow ray. None of this requires enabling `NB_RENDER_CORE`.
 - Native CPU stills can retain one binary BVH layout. Before reuse, every
   position and edge component must match bit for bit in input order,
   together with the builder mode. Reordering always reads the new normals,

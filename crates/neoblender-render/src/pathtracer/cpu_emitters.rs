@@ -7,7 +7,7 @@
 //! no per-ray allocation, candidate limit or fallback sort.
 
 use super::{dot, sub, AnalyticLight, LightShape, MAX_LOCAL_LIGHTS, PANEL_BLOCK};
-use crate::bvh::ray_inverse;
+use crate::bvh::{ray_faces, ray_inverse};
 
 pub(super) struct Index {
     direct: u64,
@@ -218,10 +218,9 @@ impl Ray {
         let mut near = 0.0_f32;
         let mut far = self.limit;
         for i in 0..3 {
-            let lo = (node.lo[i] - self.pad - self.o[i]) * self.inv[i];
-            let hi = (node.hi[i] + self.pad - self.o[i]) * self.inv[i];
-            near = near.max(lo.min(hi));
-            far = far.min(lo.max(hi));
+            let (front, back) = ray_faces(node.lo[i] - self.pad, node.hi[i] + self.pad, self.inv[i]);
+            near = near.max((front - self.o[i]) * self.inv[i]);
+            far = far.min((back - self.o[i]) * self.inv[i]);
         }
         near <= far
     }
@@ -259,6 +258,21 @@ mod tests {
                 rect_intersect(o, d, c, u, v, lu, lv, n).is_some_and(|t| t < limit)
             }
             _ => round_light_hit(l, o, d, source, limit).is_some(),
+        }
+    }
+
+    #[test]
+    fn parallel_rays_on_a_light_bound_keep_the_candidate() {
+        let node = Node {
+            lo: [0., 0., 1.],
+            hi: [1., 1., 2.],
+            after: 1,
+            mask: 1,
+        };
+        for dx in [0., -0.] {
+            let ray = |limit| Ray::new([0.; 3], [dx, -dx, 1.], limit);
+            assert!(ray(1.).overlaps(&node));
+            assert!(!ray(0.5).overlaps(&node));
         }
     }
 
