@@ -31,6 +31,8 @@ use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::{Arc, OnceLock};
 
+mod guided_chroma;
+mod nested_faces;
 pub(crate) mod transport;
 use transport::Transport;
 pub(crate) mod coat;
@@ -147,7 +149,8 @@ pub struct PathTraceOptions {
     pub height: u32,
     pub samples: u32,
     /// Optional total sample count on directly visible transmissive surfaces.
-    /// Values above `samples` select CPU tracing. Zero uses the normal budget.
+    /// Values above `samples` select CPU tracing in auto mode and are
+    /// rejected by GPU-only APIs. Zero uses the normal budget.
     pub glass_samples: u32,
     /// Total bounce limit (Cycles "Total", default 12).
     pub max_bounces: u32,
@@ -272,13 +275,38 @@ pub fn quality_samples(name: &str) -> Option<u32> {
 pub const FINAL_SPP: u32 = 128;
 
 impl PathTraceOptions {
-    pub(crate) fn trace_device(&self) -> RenderDevice {
-        if self.glass_samples > self.samples.max(1) {
-            RenderDevice::Cpu
+    pub(crate) fn trace_device(&self) -> Result<RenderDevice, String> {
+        if self.glass_samples > self.samples.max(1) && self.device != RenderDevice::Gpu {
+            Ok(RenderDevice::Cpu)
         } else {
-            self.device.resolve()
+            self.gpu_compatible_device()
         }
     }
+
+    // Prepared stills and the strict tracing API must check Auto as well.
+    fn gpu_compatible_device(&self) -> Result<RenderDevice, String> {
+        if self.glass_samples > self.samples.max(1) {
+            return Err("GPU tracing does not support extra glass samples. Use CPU or auto.".into());
+        }
+        Ok(self.device.resolve())
+    }
+}
+
+#[test]
+fn extra_glass_samples_require_cpu_before_any_gpu_work() {
+    let mut opts = PathTraceOptions {
+        samples: 4,
+        glass_samples: 5,
+        device: RenderDevice::Gpu,
+        ..Default::default()
+    };
+    assert!(opts.trace_device().unwrap_err().contains("glass"));
+    opts.device = RenderDevice::Auto;
+    assert_eq!(opts.trace_device(), Ok(RenderDevice::Cpu));
+    assert!(opts.gpu_compatible_device().unwrap_err().contains("glass"));
+    opts.device = RenderDevice::Gpu;
+    opts.glass_samples = 4;
+    assert_eq!(opts.trace_device(), Ok(RenderDevice::Gpu));
 }
 
 impl Default for PathTraceOptions {
@@ -980,6 +1008,138 @@ fn scene_radius_from_tris(tris: &[PackedTri]) -> f32 {
 
 fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo], env: &EnvMap) -> LightSet {
     build_light_table(scene, tris, radius, mats, env, false)
+}
+
+// Index the materials, not the first frame's mesh table. A zero-area
+// emitter can enter the distribution when its object scales up.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+pub(crate) struct AnimEmitters(Vec<bool>);
+
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+impl AnimEmitters {
+    pub(crate) fn new(mats: &[MatInfo], visible_only: bool) -> Self {
+        if visible_only || mats.iter().all(|m| is_zero(m.emission)) {
+            return Self(Vec::new());
+        }
+        // Same eligibility as build_lights without emission-map sampling.
+        let mask: Vec<_> = mats
+            .iter()
+            .map(|m| {
+                !is_zero(m.emission)
+                    && !m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission)
+                    && (m.transparency < 1. || m.maps.as_ref().is_some_and(LoadedMaps::has_alpha))
+            })
+            .collect();
+        Self(if mask.contains(&true) { mask } else { Vec::new() })
+    }
+
+    pub(crate) fn moved(&self, tris: &[PackedTri], dirty: &[std::ops::Range<usize>]) -> bool {
+        !self.0.is_empty()
+            && dirty
+                .iter()
+                .any(|range| tris[range.clone()].iter().any(|tri| self.0[tri.mat_idx as usize]))
+    }
+}
+
+// Keep the same material and environment snapshot as the resident GPU.
+// Texture pixels and the environment are reference counted.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) struct AnimLightInputs {
+    emitters: AnimEmitters,
+    mats: Vec<MatInfo>,
+    env: Arc<EnvMap>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl AnimLightInputs {
+    pub(crate) fn new(mats: &[MatInfo], env: &Arc<EnvMap>, visible_only: bool) -> Option<Self> {
+        let emitters = AnimEmitters::new(mats, visible_only);
+        (!emitters.0.is_empty()).then(|| Self {
+            emitters,
+            mats: mats.to_vec(),
+            env: Arc::clone(env),
+        })
+    }
+
+    pub(crate) fn refresh(
+        &self,
+        scene: &Scene,
+        tris: &[PackedTri],
+        dirty: &[std::ops::Range<usize>],
+    ) -> Option<LightSet> {
+        self.emitters
+            .moved(tris, dirty)
+            .then(|| build_lights(scene, tris, scene_radius_from_tris(tris), &self.mats, &self.env))
+    }
+}
+
+#[test]
+fn animated_emitter_refresh_matches_a_fresh_pose_including_zero_area() {
+    let mut scene = Scene::new();
+    scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+    scene.lights.push(neoblender_ir::Light {
+        id: "sun".into(),
+        energy: 1.,
+        color: [1.; 3],
+        kind: LightKind::Sun {
+            direction: [0., 0., -1.],
+            angle_deg: 0.,
+        },
+    });
+    let env = cached_env_map(&scene.environment);
+    let lamp = Material {
+        emission: [1.; 3],
+        emission_strength: 1.,
+        ..Default::default()
+    };
+    let mut textures = TextureLoader::default();
+    let mats = [
+        MatInfo::load(Material::default(), &mut textures),
+        MatInfo::load(lamp, &mut textures),
+    ];
+    assert!(AnimLightInputs::new(&mats[..1], &env, false).is_none());
+    assert!(AnimLightInputs::new(&mats, &env, true).is_none());
+    let inputs = AnimLightInputs::new(&mats, &env, false).unwrap();
+    let lamp = PackedTri {
+        mat_idx: 1,
+        e1: [1., 0., 0.],
+        e2: [0., 1., 0.],
+        ..Default::default()
+    };
+    let mut tris = [PackedTri::default(), lamp, lamp];
+    let dirty = [0..1, 2..3];
+    assert!(inputs.refresh(&scene, &tris, &[]).is_none());
+    assert!(inputs.refresh(&scene, &tris, std::slice::from_ref(&(0..1))).is_none());
+    let original = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert_eq!(original.mesh[1].pm, 0.5);
+    // Scale the second lamp 4x along both tangents and move it.
+    tris[2].v0 = [2., 0., 0.];
+    tris[2].e1[0] = 4.;
+    tris[2].e2[1] = 4.;
+    let scaled = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    let fresh = build_lights(&scene, &tris, scene_radius_from_tris(&tris), &mats, &env);
+    assert_eq!(scaled.sel_cdf, fresh.sel_cdf);
+    assert_eq!(scaled.sel_pdf, fresh.sel_pdf);
+    assert_eq!(scaled.tri_to_mesh, [u32::MAX, 0, 1]);
+    assert_eq!(scaled.mesh[1].area, 8.);
+    assert!((scaled.mesh[1].pm - 16. / 17.).abs() < 1e-6);
+    assert_eq!(scaled.mesh_alias[0].alias, 1);
+    assert!((scaled.mesh_alias[0].prob - 2. / 17.).abs() < 1e-6);
+    assert!((scaled.mesh_power / original.mesh_power - 8.5).abs() < 1e-5);
+    assert_eq!(scaled.mesh_center, [3., 2., 0.]);
+    assert!((scaled.mesh_radius - 13f32.sqrt()).abs() < 1e-6);
+    // Losing and regaining all mesh emitters changes the selection count.
+    tris[1].e1 = [0.; 3];
+    tris[2].e1 = [0.; 3];
+    let empty = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert!(empty.mesh_entry.is_none() && empty.mesh_alias.is_empty());
+    assert_eq!(empty.tri_to_mesh, [u32::MAX; 3]);
+    assert_eq!(empty.sel_pdf, [1.]);
+    tris[2] = lamp;
+    let restored = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert_eq!(restored.mesh_entry, Some(1));
+    assert_eq!(restored.tri_to_mesh, [u32::MAX, u32::MAX, 0]);
+    assert_eq!(restored.mesh[0].pm, 1.);
 }
 
 // For power selection only. Both MIS estimators use the actual texture at
@@ -1817,6 +1977,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
 // Materials / Principled closure
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub(crate) struct MatInfo {
     pub(crate) m: Material,
     pub(crate) emission: [f32; 3],
@@ -3041,7 +3202,55 @@ impl<'a> CpuTrace<'a> {
     }
 }
 
+const CUDA_VISIBILITY_ERROR: &str = "CUDA does not support ray_visibility masks. Use CPU or Metal.";
+
+/// Check the explicit GPU path before exporting a companion asset, evaluating
+/// the timeline or opening an encoder. Auto can still fall back to the CPU.
+pub fn validate_gpu_visibility(scene: &Scene, device: RenderDevice) -> Result<(), String> {
+    check_gpu_visibility(scene, device, || {
+        // Follow gpu_device_name's Metal-first selection on dual-backend builds.
+        #[cfg(all(feature = "cuda", target_os = "macos"))]
+        if crate::metal_pt::device_name().is_some() {
+            return false;
+        }
+        #[cfg(feature = "cuda")]
+        {
+            crate::cuda_pt::device_name().is_some()
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            false
+        }
+    })
+}
+
+fn check_gpu_visibility(
+    scene: &Scene,
+    device: RenderDevice,
+    cuda_selected: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    // Native scene documents may already carry per-material masks. DSL
+    // object and analytic light masks live in the visibility table instead.
+    if device == RenderDevice::Gpu
+        && (scene.ray_visibility.values().any(|v| !v.is_all()) || scene.materials.values().any(|m| m.ray_hidden != 0))
+        && cuda_selected()
+    {
+        return Err(CUDA_VISIBILITY_ERROR.into());
+    }
+    Ok(())
+}
+
 impl Ctx<'_> {
+    // The NVIDIA material and analytic light records currently have no ray
+    // masks. Mesh emitters carry the same masks as their source materials.
+    #[cfg(any(feature = "cuda", test))]
+    pub(crate) fn validate_cuda_visibility(&self) -> Result<(), String> {
+        if self.mats.iter().any(|m| m.m.ray_hidden != 0) || self.lights.analytic.iter().any(|l| l.hidden != 0) {
+            return Err(CUDA_VISIBILITY_ERROR.into());
+        }
+        Ok(())
+    }
+
     fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
         self.contacts.get_or_init(|| {
             // Contacts must use the BVH's final triangle order. With no
@@ -3861,6 +4070,49 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
 #[cfg(test)]
 mod guide_tests {
     use super::*;
+
+    #[test]
+    fn cuda_rejects_camera_and_light_masks_before_upload() {
+        let validate = |visibility: &str| {
+            let mut session = neoblender_dsl::SceneSession::new();
+            let source = format!(
+                r#"cover=box(1,1,1)
+light_area("key",pos=(0,-3,3),target=(0,0,0),size=(1,1),energy=50)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+{visibility}
+"#
+            );
+            session.eval_script(&source, true).unwrap();
+            let scene = &session.scene;
+            let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+            let (ctx, ..) = prepare_still(scene, &frame, &PathTraceOptions::default(), false, false, |_, _| {});
+            let upload = ctx.validate_cuda_visibility();
+            assert_eq!(check_gpu_visibility(scene, RenderDevice::Gpu, || true), upload);
+            check_gpu_visibility(scene, RenderDevice::Gpu, || false).unwrap();
+            for device in [RenderDevice::Auto, RenderDevice::Cpu] {
+                check_gpu_visibility(scene, device, || panic!("unexpected GPU probe")).unwrap();
+            }
+            upload
+        };
+        validate("").unwrap();
+        validate(r#"ray_visibility("cover",camera=true)"#).unwrap();
+        for mask in [
+            r#"ray_visibility("cover",camera=false)"#,
+            r#"ray_visibility("cover",shadow=false)"#,
+            r#"ray_visibility("key",glossy=false)"#,
+        ] {
+            assert!(validate(mask).unwrap_err().contains("ray_visibility"));
+        }
+
+        let mut scene = Scene::default();
+        scene.ray_visibility.insert("cover".into(), Default::default());
+        check_gpu_visibility(&scene, RenderDevice::Gpu, || panic!("all rays visible")).unwrap();
+        scene.materials.entry("cover".into()).or_default().ray_hidden = neoblender_ir::RayVisibility::SHADOW;
+        assert_eq!(
+            check_gpu_visibility(&scene, RenderDevice::Gpu, || true).unwrap_err(),
+            CUDA_VISIBILITY_ERROR
+        );
+    }
 
     #[test]
     fn isolated_surfaces_need_no_cpu_partner_lists() {
@@ -5386,7 +5638,15 @@ fn prepare_still_with_motion(
         (Vec::new(), lock, materials, obj_ids, radius)
     } else {
         // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
-        let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let (mut tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        // Prepared imports can have auxiliary arrays indexed by original
+        // face number. Keep that contract, even when this option is set.
+        if !sample_emission_maps && neoblender_ir::envvar::var("STILL_NESTED_FACES").as_deref() == Ok("1") {
+            let count = nested_faces::partition(&mut tris, &materials);
+            if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!("nb: partitioned {count} nested opaque faces");
+            }
+        }
         let radius = scene_radius_from_tris(&tris);
         (tris, OnceLock::new(), materials, obj_ids, radius)
     };
@@ -5511,9 +5771,21 @@ fn try_trace(
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let device = opts.trace_device();
+    // The infallible API promises CPU fallback. Honor the requested
+    // samples there and make any change of explicit device visible.
+    let device = if require_gpu {
+        opts.gpu_compatible_device()?
+    } else {
+        opts.trace_device().unwrap_or_else(|error| {
+            eprintln!("nb: {error} Falling back to CPU.");
+            RenderDevice::Cpu
+        })
+    };
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
+    }
+    if require_gpu {
+        validate_gpu_visibility(scene, RenderDevice::Gpu)?;
     }
     let mut fresh;
     let (ctx, post_rays, aperture, focus) = if let Some(movie) = cpu_movie {
@@ -5556,7 +5828,7 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut volume_focus = None;
+    let mut passes = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
@@ -5611,7 +5883,11 @@ fn try_trace(
                     ms: g.denoise_ms,
                     scale: g.denoise_scale,
                 });
-                volume_focus = g.volume_focus;
+                passes = Some(StillPasses {
+                    volume_focus: g.volume_focus,
+                    variance: g.variance,
+                    direct_beam: g.beam,
+                });
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -5779,7 +6055,7 @@ fn try_trace(
         used_device,
         transmissive,
         scene.environment.fog_box.as_ref(),
-        volume_focus,
+        passes,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
         Some(FilmState {
@@ -7507,6 +7783,7 @@ fn finish_hdr(
                 policy,
                 choice == Denoiser::OidnQuality,
                 opts.denoise_scale,
+                (output == Output::Still).then_some(opts.seed),
             ) {
                 denoiser = if on.starts_with("oidn-packed-") || on == "oidn-full-joint-metal" {
                     on
@@ -7576,6 +7853,19 @@ fn finish_hdr(
                     v
                 };
                 let mut v = v;
+                if output == Output::Still
+                    && !transmissive
+                    && choice == Denoiser::OidnQuality
+                    && win.w == win.film_w
+                    && win.h == win.film_h
+                    && neoblender_ir::envvar::var("STILL_GUIDED_CHROMA").as_deref() == Ok("1")
+                {
+                    let start = Instant::now();
+                    guided_chroma::apply(wu, &color, &albedo, &mut v);
+                    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                        eprintln!("nb: guided chroma {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+                    }
+                }
                 if output == Output::Still
                     && transmissive
                     && choice == Denoiser::OidnQuality
@@ -7676,6 +7966,14 @@ fn finish_hdr(
     )
 }
 
+/// Auxiliary scene-linear passes that only Metal stills can supply.
+#[derive(Default)]
+struct StillPasses {
+    volume_focus: Option<(u32, Vec<u16>)>,
+    variance: Option<Vec<f32>>,
+    direct_beam: Option<Vec<[f32; 3]>>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_render(
     opts: &PathTraceOptions,
@@ -7689,17 +7987,22 @@ fn finish_render(
     device: &'static str,
     transmissive: bool,
     fog: Option<&neoblender_ir::FogBox>,
-    volume_focus: Option<(u32, Vec<u16>)>,
+    passes: Option<StillPasses>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
     state: Option<FilmState<'_>>,
 ) -> (ImageBuffer, PathTraceStats) {
-    // Only the volume refinement below needs an independent noisy film.
+    let StillPasses {
+        volume_focus,
+        variance,
+        direct_beam,
+    } = passes.unwrap_or_default();
+    // Both glass detail and volume refinement need the original noisy film.
     // Hand ownership to finish_hdr in the common case so the raw path can
     // postprocess the traced radiance in place.
     let refine = fog.filter(|_| spp >= 64 && crate::renderer_core_enabled());
     let mut noisy = color;
-    let input = if refine.is_some() {
+    let input = if refine.is_some() || variance.is_some() {
         std::borrow::Cow::Borrowed(noisy.as_slice())
     } else {
         std::borrow::Cow::Owned(std::mem::take(&mut noisy))
@@ -7729,6 +8032,29 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
+    #[cfg(target_os = "macos")]
+    if let Some(variance) = variance.filter(|_| stats.denoiser == "oidn-quality-metal") {
+        let start = Instant::now();
+        let detail = neoblender_ir::envvar::var("STILL_GLASS_DETAIL");
+        let (line, chroma) = match detail.as_deref() {
+            Ok("tangent") => (true, false),
+            Ok("contrast") => (false, true),
+            Ok("full") => (true, true),
+            _ => (false, false),
+        };
+        if line || chroma || matches!(detail.as_deref(), Ok("edge" | "rgb")) {
+            crate::metal_still::edge_detail(w as usize, &noisy, &variance, &mut final_hdr);
+            if line || chroma || detail.as_deref() == Ok("rgb") {
+                crate::metal_still::reduce_ringing(w as usize, &noisy, &variance, &mut final_hdr);
+            }
+            if line || chroma {
+                crate::metal_still::glass_residuals(w as usize, &noisy, &variance, &mut final_hdr, line, chroma);
+            }
+        } else {
+            crate::metal_still::glass_detail(w as usize, &noisy, &variance, &mut final_hdr);
+        }
+        stats.denoise_ms += start.elapsed().as_secs_f64() * 1e3;
+    }
     if let Some(medium) = refine.filter(|_| stats.denoiser.starts_with("oidn-quality")) {
         let start = Instant::now();
         let (base, counts) = volume_focus.unwrap_or((spp, Vec::new()));
@@ -7743,6 +8069,16 @@ fn finish_render(
         }
         volume::refine(&mut final_hdr, &noisy, medium, base, w as usize, &counts);
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
+    }
+    // Keep resolved highlights out of the residual denoiser. Recombine
+    // in scene linear, before camera effects, exposure and bloom.
+    if let Some(beam) = direct_beam {
+        debug_assert_eq!(beam.len(), final_hdr.len());
+        for (c, src) in final_hdr.iter_mut().zip(beam) {
+            for k in 0..3 {
+                c[k] += src[k];
+            }
+        }
     }
     if let Some(post) = post {
         post.apply(&mut final_hdr);
@@ -7910,7 +8246,7 @@ pub(crate) fn capture_hdr(
     opts: &PathTraceOptions,
     plan: crate::lightmix::GroupPlan,
 ) -> Result<crate::HdrFrame, String> {
-    let device = opts.trace_device();
+    let device = opts.trace_device()?;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu && !crate::metal_pt::disabled() {
         return capture_metal(scene, frame, opts, plan);
@@ -8103,39 +8439,52 @@ impl AnimRenderStats {
     }
 }
 
-#[cfg(any(target_os = "macos", feature = "cuda"))]
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
 pub(crate) fn resolve_gpu_camera(
     scene: &Scene,
     frame: &EvaluatedFrame,
     aspect: f64,
 ) -> (crate::temporal::CameraFrame, f32, f32) {
-    let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
-    let forward = (target - eye).normalized();
-    let up_ref = if forward.dot(up).abs() > 0.999 {
-        if forward.y.abs() < 0.9 {
-            Vec3::Y
-        } else {
-            Vec3::X
-        }
-    } else {
-        up
-    };
-    let right = forward.cross(up_ref).normalized();
-    let cam_up = right.cross(forward).normalized();
-    let fov_y = cam.fov_y_rad(aspect).clamp(0.01, 3.0);
-    let half_h = (fov_y * 0.5).tan() as f32;
-    let half_w = half_h * aspect as f32;
+    let (rays, aperture, focus) = still_camera(scene, frame, aspect);
     let cf = crate::temporal::CameraFrame {
-        eye: [eye.x as f32, eye.y as f32, eye.z as f32],
-        fwd: [forward.x as f32, forward.y as f32, forward.z as f32],
-        right: [right.x as f32, right.y as f32, right.z as f32],
-        up: [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32],
-        half_w,
-        half_h,
+        eye: rays.eye,
+        fwd: rays.fwd,
+        right: rays.right,
+        up: rays.up,
+        half_w: rays.half_w,
+        half_h: rays.half_h,
     };
-    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
     (cf, aperture, focus)
 }
+
+#[test]
+fn gpu_camera_uses_the_evaluated_lens_focus_and_aperture() {
+    let scene = Scene {
+        units: neoblender_ir::Units::Meters,
+        ..Default::default()
+    };
+    let mut frame = EvaluatedFrame {
+        camera_pos: [0., -5., 0.],
+        ..Default::default()
+    };
+    for (lens, fstop, focus) in [(36., 2., 1.5), (72., 8., 4.)] {
+        frame.camera_optics = neoblender_ir::CameraOptics {
+            lens_mm: Some(lens),
+            fstop: Some(fstop),
+            focus_distance: Some(focus),
+        };
+        let (cam, radius, distance) = resolve_gpu_camera(&scene, &frame, 2.);
+        assert!((cam.half_w - (18. / lens) as f32).abs() < 1e-6);
+        assert_eq!(cam.half_h, cam.half_w * 0.5);
+        assert!((radius - (0.0005 * lens / fstop) as f32).abs() < 1e-6);
+        assert_eq!(distance, focus as f32);
+    }
+}
+
+// The ordered writer may be several frames behind the tracer. Carry the
+// actual thin-lens state with each result, including cached static frames.
+#[cfg(any(target_os = "macos", feature = "cuda"))]
+type PostCamera = (crate::temporal::CameraFrame, [f32; 2]);
 
 /// Frame-owned output or in-flight GPU leases. The ordered writer waits for
 /// completion before reading and never shares a writable accumulator.
@@ -8143,7 +8492,7 @@ pub(crate) enum PendingAnimFrame {
     Ready(ImageBuffer),
     CpuHold(std::sync::Arc<ImageBuffer>),
     #[cfg(target_os = "macos")]
-    Gpu(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame),
+    Gpu(crate::metal_pt::PendingGpuFrame, PostCamera),
     #[cfg(target_os = "macos")]
     GpuRgba(Box<crate::metal_pt::DeferredRgbaFrame>),
     #[cfg(target_os = "macos")]
@@ -8152,10 +8501,10 @@ pub(crate) enum PendingAnimFrame {
         phase: usize,
         // First use owns a GPU result. A subsequent equal state/seed uses
         // the cached radiance/AOV, not the prior display-converted image.
-        source: Option<(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame)>,
+        source: Option<(crate::metal_pt::PendingGpuFrame, PostCamera)>,
     },
     #[cfg(feature = "cuda")]
-    Cuda(crate::cuda_pt::AnimFrameGpu, crate::temporal::CameraFrame),
+    Cuda(crate::cuda_pt::AnimFrameGpu, PostCamera),
 }
 
 /// Serial, ordered history and display conversion, independent of the incremental tracer.
@@ -8170,11 +8519,13 @@ pub(crate) struct AnimPostprocess {
     #[cfg(target_os = "macos")]
     static_epoch: Option<usize>,
     #[cfg(target_os = "macos")]
-    static_cache: [Option<(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame)>; 4],
+    static_cache: [Option<(crate::metal_pt::AnimFrameGpu, PostCamera)>; 4],
     #[cfg(any(target_os = "macos", feature = "cuda"))]
     width: u32,
     #[cfg(any(target_os = "macos", feature = "cuda"))]
     height: u32,
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
+    lens: crate::temporal::LensHistory,
     pub(crate) temporal_ms: f64,
     pub(crate) tone_ms: f64,
 }
@@ -8184,6 +8535,8 @@ impl AnimPostprocess {
         Self {
             #[cfg(any(target_os = "macos", feature = "cuda"))]
             display: (ViewTransform::AgX, 0.),
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
+            lens: Default::default(),
             #[cfg(any(target_os = "macos", feature = "cuda"))]
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
@@ -8211,12 +8564,21 @@ impl AnimPostprocess {
         }
     }
 
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn finish(&mut self, pending: PendingAnimFrame) -> Result<ImageBuffer, String> {
+        self.finish_for_video(pending, false)
+    }
+
+    pub(crate) fn finish_for_video(
+        &mut self,
+        pending: PendingAnimFrame,
+        _require_gpu: bool,
+    ) -> Result<ImageBuffer, String> {
         match pending {
             PendingAnimFrame::Ready(img) => Ok(img),
             PendingAnimFrame::CpuHold(shared) => Ok(std::sync::Arc::unwrap_or_clone(shared)),
             #[cfg(target_os = "macos")]
-            PendingAnimFrame::Gpu(frame, cam) => Ok(self.finish_gpu(frame.finish()?, cam)),
+            PendingAnimFrame::Gpu(frame, cam) => self.finish_gpu(frame.finish()?, cam, _require_gpu),
             #[cfg(target_os = "macos")]
             PendingAnimFrame::GpuRgba(mut frame) => frame.finish_image(),
             #[cfg(target_os = "macos")]
@@ -8235,10 +8597,10 @@ impl AnimPostprocess {
                         .ok_or("missing static radiance frame")?
                         .clone()
                 };
-                Ok(self.finish_gpu(frame, cam))
+                self.finish_gpu(frame, cam, _require_gpu)
             }
             #[cfg(feature = "cuda")]
-            PendingAnimFrame::Cuda(frame_out, cam_main) => Ok(self.finish_cuda(frame_out, cam_main)),
+            PendingAnimFrame::Cuda(frame_out, camera) => Ok(self.finish_cuda(frame_out, camera)),
         }
     }
 
@@ -8246,15 +8608,18 @@ impl AnimPostprocess {
     fn finish_gpu(
         &mut self,
         frame_out: crate::metal_pt::AnimFrameGpu,
-        cam_main: crate::temporal::CameraFrame,
-    ) -> ImageBuffer {
+        (cam_main, lens): PostCamera,
+        require_gpu: bool,
+    ) -> Result<ImageBuffer, String> {
         if let Some(post) = &mut self.metal_post {
             let start = Instant::now();
+            post.prepare_lens(lens);
             match post.render(&frame_out, cam_main) {
                 Ok(image) => {
                     self.tone_ms += start.elapsed().as_secs_f64() * 1e3;
-                    return image;
+                    return Ok(image);
                 }
+                Err(e) if require_gpu => return Err(format!("Metal video postprocess failed: {e}")),
                 Err(e) => {
                     eprintln!("hb: GPU postprocess fallback: {e}");
                     self.metal_post = None;
@@ -8262,6 +8627,9 @@ impl AnimPostprocess {
             }
         }
         let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+            if self.lens.changed(lens) {
+                tf.reset_history();
+            }
             let ttf = Instant::now();
             let filtered = tf.filter_frame(
                 &cam_main,
@@ -8278,16 +8646,12 @@ impl AnimPostprocess {
         let tone_start = Instant::now();
         let img = crate::tonemap::display_image(self.width, self.height, final_hdr, self.display.0, self.display.1);
         self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
-        img
+        Ok(img)
     }
 
     /// Temporal filtering (optional) and the AgX display transform of an NVIDIA frame (same as `finish_gpu`).
     #[cfg(feature = "cuda")]
-    fn finish_cuda(
-        &mut self,
-        frame_out: crate::cuda_pt::AnimFrameGpu,
-        cam_main: crate::temporal::CameraFrame,
-    ) -> ImageBuffer {
+    fn finish_cuda(&mut self, frame_out: crate::cuda_pt::AnimFrameGpu, (cam_main, lens): PostCamera) -> ImageBuffer {
         if let Some(rgba) = frame_out.rgba {
             // Temporal filter and display transform already ran on the GPU.
             return ImageBuffer {
@@ -8297,6 +8661,9 @@ impl AnimPostprocess {
             };
         }
         let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+            if self.lens.changed(lens) {
+                tf.reset_history();
+            }
             let ttf = Instant::now();
             let filtered = tf.filter_frame(
                 &cam_main,
@@ -8339,9 +8706,13 @@ pub struct AnimSequenceRenderer {
     /// NVIDIA session (`--features cuda`), used when there is no Metal session.
     #[cfg(feature = "cuda")]
     cuda: Option<crate::cuda_pt::GpuAnimSession>,
+    pub(crate) gpu_session_error: Option<String>,
     device: RenderDevice,
     temporal_enabled: bool,
     pub(crate) locked_seed: Option<u32>,
+    // Evaluated left limits at interior shutter cuts. Public callers
+    // providing just discrete poses retain adjacent-camera interpolation.
+    pub(crate) shutter_camera_ends: Vec<EvaluatedFrame>,
     cpu_history: Option<Box<cpu_temporal::History>>,
     display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
@@ -8352,6 +8723,83 @@ pub struct AnimSequenceRenderer {
     pub(crate) glass_samples: u32,
     denoise: bool,
     pub stats: AnimRenderStats,
+}
+
+/// The GPU normalizes all film planes by total spp. An extra sample in a
+/// time interval must reduce its variance without increasing its exposure.
+/// Compute this once per shutter, before a backend splits each interval into
+/// smaller dispatches. Zero leaves ordinary (including frozen) sums intact.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+fn shutter_path_weight(
+    scene: &Scene,
+    poses: &[EvaluatedFrame],
+    end: Option<&EvaluatedFrame>,
+    camera_ends: &[EvaluatedFrame],
+    spp: u32,
+) -> impl Fn(u32) -> f32 {
+    let steps = poses.len().min(spp as usize);
+    let moving = || {
+        let first = &poses[0];
+        // Right endpoints carry only camera data. Compare geometry at the
+        // actual object poses and optics at both ends of every interval.
+        poses[1..]
+            .iter()
+            .any(|p| !crate::video::same_radiance_state(scene, first, p))
+            || camera_ends.iter().chain(end).any(|p| {
+                p.camera_pos != first.camera_pos
+                    || p.camera_target != first.camera_target
+                    || p.camera_optics != first.camera_optics
+                    || scene
+                        .cameras
+                        .first()
+                        .is_some_and(|c| !c.up_keys.is_empty() && c.up_at(p.frame) != c.up_at(first.frame))
+            })
+    };
+    let interval_spp = if steps > 1 && !spp.is_multiple_of(steps as u32) && moving() {
+        f64::from(spp) / steps as f64
+    } else {
+        0.
+    };
+    move |count| (interval_spp / f64::from(count)) as f32
+}
+
+#[test]
+fn uneven_gpu_shutter_weights_each_interval_equally_before_batching() {
+    let scene = Scene::default();
+    let start = EvaluatedFrame::default();
+    let mut end = start.clone();
+    end.object_world.insert("box".into(), neoblender_ir::Mat4::IDENTITY);
+    let mut poses = vec![start.clone(), end.clone()];
+    let weight = shutter_path_weight(&scene, &poses, None, &[], 3);
+    // Two disjoint silhouettes. Equal time gives half the linear intensity
+    // on each, even if the first interval is sent as two separate commands.
+    assert_eq!(weight(2), 0.75);
+    assert_eq!(weight(1), 1.5);
+    assert_eq!([(weight(2) + weight(2)) / 3., weight(1) / 3.], [0.5; 2]);
+    poses[1] = start.clone();
+    assert_eq!(shutter_path_weight(&scene, &poses, Some(&end), &[], 3)(2), 0.);
+    end.camera_pos[0] += 1.;
+    assert_eq!(shutter_path_weight(&scene, &poses, Some(&end), &[], 3)(2), 0.75);
+    assert_eq!(
+        shutter_path_weight(&scene, &poses, None, &[end, start.clone()], 3)(2),
+        0.75
+    );
+    poses[1].camera_optics.lens_mm = Some(75.);
+    for steps in 2..=16u32 {
+        poses.resize(steps as usize, start.clone());
+        for spp in steps..=128 {
+            let weight = shutter_path_weight(&scene, &poses, None, &[], spp);
+            for i in 0..steps {
+                let count = spp / steps + u32::from(i < spp % steps);
+                if spp.is_multiple_of(steps) {
+                    assert_eq!(weight(count), 0.);
+                } else {
+                    let exposure = count as f32 * weight(count) / spp as f32;
+                    assert!((exposure - 1. / steps as f32).abs() < 1e-6);
+                }
+            }
+        }
+    }
 }
 
 /// Contiguous samples may share an update only when the whole exposure is
@@ -8399,6 +8847,33 @@ mod uniform_shutter_tests {
     }
 }
 
+// A caller-supplied exposure can consist of just one evaluated pose.
+// Match cpu_shutter::render_poses when the sample budget covers one pose.
+fn single_exposure_pose<'a>(
+    frame: &'a EvaluatedFrame,
+    poses: &'a [EvaluatedFrame],
+    samples: u32,
+) -> &'a EvaluatedFrame {
+    if !poses.is_empty() && (poses.len() == 1 || samples <= 1) {
+        &poses[poses.len() / 2]
+    } else {
+        frame
+    }
+}
+
+#[test]
+fn single_exposure_uses_the_supplied_pose_on_both_backends() {
+    let frame = EvaluatedFrame::default();
+    let poses = [0.25, 0.5, 0.75].map(|frame| EvaluatedFrame {
+        frame,
+        ..Default::default()
+    });
+    assert_eq!(single_exposure_pose(&frame, &poses[..1], 16).frame, 0.25);
+    assert_eq!(single_exposure_pose(&frame, &poses, 1).frame, 0.5);
+    assert!(std::ptr::eq(single_exposure_pose(&frame, &poses, 3), &frame));
+    assert!(std::ptr::eq(single_exposure_pose(&frame, &[], 1), &frame));
+}
+
 impl AnimSequenceRenderer {
     pub fn new(
         scene: &Scene,
@@ -8436,6 +8911,8 @@ impl AnimSequenceRenderer {
         _allow_zero_copy: bool,
         device: RenderDevice,
     ) -> Self {
+        #[cfg(feature = "cuda")]
+        let require_gpu = device == RenderDevice::Gpu;
         let device = device.resolve();
         let w = width.max(1);
         let h = height.max(1);
@@ -8456,6 +8933,8 @@ impl AnimSequenceRenderer {
             (inc, count)
         };
         let denoise = denoise && !denoise_disabled_by_env() && w >= 4 && h >= 4;
+        #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_mut))]
+        let mut gpu_session_error = None;
         // The resident fast network is the normal animation filter. A requested
         // OIDN or wavelet pass needs linear colour and guides, even without TAA.
         #[cfg(target_os = "macos")]
@@ -8528,7 +9007,13 @@ impl AnimSequenceRenderer {
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
                 _p: std::marker::PhantomData,
             };
-            let gpu = crate::metal_pt::GpuAnimSession::new(&ctx, inc.had_opaque_ties).ok();
+            let gpu = match crate::metal_pt::GpuAnimSession::new(&ctx, inc.had_opaque_ties) {
+                Ok(gpu) => Some(gpu),
+                Err(e) => {
+                    gpu_session_error = Some(format!("Metal animation session unavailable: {e}"));
+                    None
+                }
+            };
             // Bound memory of two geometry/AS slots and the leased per-frame
             // NN activations. Large scenes and shutter substeps retain the
             // synchronous path. This can be disabled for exact A/B tests.
@@ -8569,7 +9054,11 @@ impl AnimSequenceRenderer {
             match crate::cuda_pt::GpuAnimSession::new(&ctx) {
                 Ok(s) => Some(s),
                 Err(e) => {
-                    eprintln!("hb: NVIDIA animation session unavailable ({e}); using CPU");
+                    if require_gpu {
+                        gpu_session_error = Some(format!("NVIDIA animation session unavailable: {e}"));
+                    } else {
+                        eprintln!("hb: NVIDIA animation session unavailable ({e}); using CPU");
+                    }
                     None
                 }
             }
@@ -8615,9 +9104,11 @@ impl AnimSequenceRenderer {
             alternate_slots: true,
             #[cfg(feature = "cuda")]
             cuda,
+            gpu_session_error,
             device,
             temporal_enabled: temporal_stability,
             locked_seed: None,
+            shutter_camera_ends: Vec::new(),
             cpu_history: None,
             display: (ViewTransform::AgX, 0.),
             postprocess,
@@ -8682,6 +9173,8 @@ impl AnimSequenceRenderer {
 
     /// Render one frame of the sequence. Pass `shutter_subframes` (1..N frames spanning `[t, t + shutter]`)
     /// to enable true camera + object motion blur; pass `&[]` for crisp shutter=0 rendering.
+    /// For one CPU sample pose, supply the evaluated midpoint yourself.
+    /// Only GPU camera interpolation uses `next_frame_for_cam_blur` as an endpoint.
     pub fn render_frame(
         &mut self,
         scene: &Scene,
@@ -8690,13 +9183,9 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         frame_index: usize,
     ) -> ImageBuffer {
+        let frame = single_exposure_pose(frame, shutter_subframes, self.samples);
         let pending = self.trace_frame(scene, frame, next_frame_for_cam_blur, shutter_subframes, frame_index);
-        let postprocess = self.postprocess.as_mut().expect("postprocess not detached");
-        let img = postprocess.finish(pending);
-        self.stats.temporal_ms = postprocess.temporal_ms;
-        self.stats.tone_ms = postprocess.tone_ms;
-        self.sync_gpu_stats();
-        img.unwrap_or_else(|error| {
+        self.finish_sync(pending, false).unwrap_or_else(|error| {
             eprintln!("nb: animation frame {frame_index} failed ({error}), invalidating temporal history");
             #[cfg(target_os = "macos")]
             {
@@ -8725,6 +9214,41 @@ impl AnimSequenceRenderer {
             self.stats.cpu_frames += 1;
             image
         })
+    }
+
+    /// An explicit GPU movie must propagate both submission and completion
+    /// errors, including when NB_ANIM_PIPELINE=0 keeps the writer synchronous.
+    pub(crate) fn try_gpu_frame(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        frame_index: usize,
+        pipeline: bool,
+    ) -> Result<PendingAnimFrame, String> {
+        let pending = self.try_trace_frame(
+            scene,
+            frame,
+            next_frame_for_cam_blur,
+            shutter_subframes,
+            frame_index,
+            true,
+        )?;
+        if pipeline {
+            Ok(pending)
+        } else {
+            self.finish_sync(pending, true).map(PendingAnimFrame::Ready)
+        }
+    }
+
+    fn finish_sync(&mut self, pending: PendingAnimFrame, require_gpu: bool) -> Result<ImageBuffer, String> {
+        let postprocess = self.postprocess.as_mut().expect("postprocess not detached");
+        let img = postprocess.finish_for_video(pending, require_gpu);
+        self.stats.temporal_ms = postprocess.temporal_ms;
+        self.stats.tone_ms = postprocess.tone_ms;
+        self.sync_gpu_stats();
+        img
     }
 
     pub(crate) fn sync_gpu_stats(&mut self) {
@@ -8786,6 +9310,26 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         frame_index: usize,
     ) -> PendingAnimFrame {
+        self.try_trace_frame(
+            scene,
+            frame,
+            next_frame_for_cam_blur,
+            shutter_subframes,
+            frame_index,
+            false,
+        )
+        .expect("animation fallback enabled")
+    }
+
+    fn try_trace_frame(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        frame_index: usize,
+        require_gpu: bool,
+    ) -> Result<PendingAnimFrame, String> {
         #[cfg(any(target_os = "macos", feature = "cuda"))]
         let (w, h) = (self.width, self.height);
         #[cfg(any(target_os = "macos", feature = "cuda"))]
@@ -8857,6 +9401,13 @@ impl AnimSequenceRenderer {
                 if width > 1 {
                     eprintln!("ordered_packet {packet} mask {}", gpu.packet_program().unwrap_or(0));
                 }
+                let weight = shutter_path_weight(
+                    scene,
+                    shutter_subframes,
+                    next_frame_for_cam_blur,
+                    &self.shutter_camera_ends,
+                    self.samples,
+                );
                 let shutter = crate::metal_pt::trace_shutter(
                     self.samples,
                     shutter_subframes.len(),
@@ -8872,11 +9423,15 @@ impl AnimSequenceRenderer {
                             s_cnt
                         };
                         let sf0 = &shutter_subframes[sub_i];
-                        let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                        let sf1 = self
+                            .shutter_camera_ends
+                            .get(sub_i)
+                            .or_else(|| shutter_subframes.get(sub_i + 1))
+                            .or(next_frame_for_cam_blur);
 
                         let tu = Instant::now();
-                        let upd = inc.update_frame(scene, sf0);
-                        gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                        let upd = inc.update_for_refit(scene, sf0)?;
+                        gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                         self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                         self.stats.total_moved_tris += upd.moved_tris;
 
@@ -8895,6 +9450,7 @@ impl AnimSequenceRenderer {
                             s_cursor,
                             s_cnt,
                             self.samples,
+                            weight(s_cnt),
                             seed,
                             self.denoise,
                             self.separate_filter,
@@ -8911,17 +9467,27 @@ impl AnimSequenceRenderer {
                 );
                 match shutter {
                     Ok(out) => result_gpu = Some(out),
+                    Err(e) if require_gpu => return Err(format!("Metal shutter failed: {e}")),
                     Err(e) => eprintln!("nb: Metal shutter failed ({e}), switching to individual frames"),
                 }
             } else {
                 let tu = Instant::now();
-                let upd = inc.update_frame(scene, frame);
-                if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
-                    // CPU transforms have already advanced. Never reuse a partially updated AS.
-                    eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
-                    self.metal_failed = true;
-                    break 'incremental;
-                }
+                let upload = inc.update_for_refit(scene, frame).and_then(|upd| {
+                    gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                    Ok(upd)
+                });
+                let upd = match upload {
+                    Ok(upd) => upd,
+                    Err(e) => {
+                        // CPU transforms have already advanced. Never reuse a partially updated AS.
+                        self.metal_failed = true;
+                        if require_gpu {
+                            return Err(format!("Metal geometry update failed: {e}"));
+                        }
+                        eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
+                        break 'incremental;
+                    }
+                };
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
                 if rotate {
@@ -8937,9 +9503,10 @@ impl AnimSequenceRenderer {
                 // Accumulator leases are unique even with two geometry slots. Post
                 // buffers ping-pong in presentation order on the same command queue.
                 let zc = if pt_c1.is_none() {
-                    self.zero_copy_post
-                        .as_mut()
-                        .map(|p| (p, cam_main, self.temporal_enabled, frame_index))
+                    self.zero_copy_post.as_mut().map(|p| {
+                        p.prepare_lens([ap_main, foc_main]);
+                        (p, cam_main, self.temporal_enabled, frame_index)
+                    })
                 } else {
                     None
                 };
@@ -8950,6 +9517,7 @@ impl AnimSequenceRenderer {
                     0,
                     self.samples,
                     self.samples,
+                    0.,
                     seed,
                     self.denoise,
                     self.separate_filter,
@@ -8961,6 +9529,7 @@ impl AnimSequenceRenderer {
                     zc,
                 ) {
                     Ok(out) => result_gpu = out,
+                    Err(error) if require_gpu => return Err(format!("Metal animation trace failed: {error}")),
                     Err(error) => eprintln!("nb: Metal animation trace failed ({error})"),
                 }
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
@@ -8996,28 +9565,35 @@ impl AnimSequenceRenderer {
             }
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
-                return match frame_out {
+                return Ok(match frame_out {
                     crate::metal_pt::PendingGpuFrame::Rgba(rgba) => PendingAnimFrame::GpuRgba(rgba),
-                    other => PendingAnimFrame::Gpu(other, cam_main),
-                };
+                    other => PendingAnimFrame::Gpu(other, (cam_main, [ap_main, foc_main])),
+                });
             }
             // A failed submission may already have advanced the sample or display history.
             self.metal_failed = true;
         }
 
         #[cfg(feature = "cuda")]
-        if let Some(pending) =
+        if let Some(result) =
             self.trace_frame_cuda(scene, frame, next_frame_for_cam_blur, shutter_subframes, seed, aspect)
         {
-            return pending;
+            match result {
+                Ok(frame) => return Ok(frame),
+                Err(e) if require_gpu => return Err(format!("NVIDIA frame failed: {e}")),
+                Err(e) => eprintln!("hb: NVIDIA frame failed ({e}); using CPU"),
+            }
         }
 
-        self.trace_exposure(
+        if require_gpu {
+            return Err("GPU animation session lost or did not return a frame".into());
+        }
+        Ok(self.trace_exposure(
             scene,
             frame,
             shutter_subframes.iter().map(std::borrow::Cow::Borrowed),
             frame_index,
-        )
+        ))
     }
 
     pub(crate) fn frame_seed(&self, frame_index: usize) -> u32 {
@@ -9059,6 +9635,14 @@ impl AnimSequenceRenderer {
         self.stats.temporal_min_history_pixels = history.min_changed.unwrap_or(0);
         self.stats.render_cpu_ms += start.elapsed().as_secs_f64() * 1e3;
         result
+    }
+
+    // A synchronous post failure may have counted a traced frame which was
+    // never delivered. Do not re-enter the failed backend via a single still.
+    pub(crate) fn switch_shutter_to_cpu(&mut self, delivered: usize) {
+        self.stats.frames_rendered = delivered;
+        self.device = RenderDevice::Cpu;
+        self.shutter_camera_ends.clear();
     }
 
     pub(crate) fn trace_exposure<'f>(
@@ -9106,8 +9690,8 @@ impl AnimSequenceRenderer {
         }
         PendingAnimFrame::Ready(image)
     }
-    /// NVIDIA path of [`Self::trace_frame`] (same sub-step scheme as the Metal session). `None` when there is no
-    /// NVIDIA session or it failed (the caller falls back to the CPU).
+    /// NVIDIA path of [`Self::trace_frame`]. A missing session or frame returns
+    /// `None`. Keep device errors so the caller can enforce explicit GPU requests.
     #[cfg(feature = "cuda")]
     fn trace_frame_cuda(
         &mut self,
@@ -9117,7 +9701,7 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         seed: u32,
         aspect: f64,
-    ) -> Option<PendingAnimFrame> {
+    ) -> Option<Result<PendingAnimFrame, String>> {
         let w = self.width;
         let h = self.height;
         let gpu = self.cuda.as_mut()?;
@@ -9134,25 +9718,38 @@ impl AnimSequenceRenderer {
         };
         let need_aovs = self.temporal_enabled;
         let mut result_gpu = None;
-        let mut failed = false;
+        let mut failure = None;
         if shutter_subframes.len() >= 2 && self.samples >= 2 {
             let m = shutter_subframes.len().min(self.samples as usize);
+            let weight = shutter_path_weight(
+                scene,
+                shutter_subframes,
+                next_frame_for_cam_blur,
+                &self.shutter_camera_ends,
+                self.samples,
+            );
             let base_spp = self.samples / m as u32;
             let rem = self.samples % m as u32;
             let mut s_cursor = 0u32;
             for sub_i in 0..m {
                 let s_cnt = base_spp + u32::from((sub_i as u32) < rem);
                 let sf0 = &shutter_subframes[sub_i];
-                let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                let sf1 = self
+                    .shutter_camera_ends
+                    .get(sub_i)
+                    .or_else(|| shutter_subframes.get(sub_i + 1))
+                    .or(next_frame_for_cam_blur);
                 let tu = Instant::now();
-                let upd = self.inc.update_frame(scene, sf0);
-                if gpu
-                    .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
-                    .is_err()
-                {
-                    failed = true;
-                    break;
-                }
+                let upd = match self.inc.update_for_refit(scene, sf0).and_then(|upd| {
+                    gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)?;
+                    Ok(upd)
+                }) {
+                    Ok(upd) => upd,
+                    Err(e) => {
+                        failure = Some(e);
+                        break;
+                    }
+                };
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
                 let (c0, ap0, foc0) = resolve_gpu_camera(scene, sf0, aspect);
@@ -9171,6 +9768,7 @@ impl AnimSequenceRenderer {
                     s_cursor,
                     s_cnt,
                     self.samples,
+                    weight(s_cnt),
                     seed,
                     self.denoise,
                     is_last,
@@ -9181,8 +9779,7 @@ impl AnimSequenceRenderer {
                     Ok(Some(out)) => result_gpu = Some(out),
                     Ok(None) => {}
                     Err(e) => {
-                        eprintln!("hb: NVIDIA frame failed ({e}); using CPU");
-                        failed = true;
+                        failure = Some(e);
                         break;
                     }
                 }
@@ -9191,13 +9788,17 @@ impl AnimSequenceRenderer {
             }
         } else {
             let tu = Instant::now();
-            let upd = self.inc.update_frame(scene, frame);
-            failed = gpu
-                .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
-                .is_err();
+            failure = self
+                .inc
+                .update_for_refit(scene, frame)
+                .and_then(|upd| {
+                    gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)?;
+                    self.stats.total_moved_tris += upd.moved_tris;
+                    Ok(())
+                })
+                .err();
             self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
-            self.stats.total_moved_tris += upd.moved_tris;
-            if !failed {
+            if failure.is_none() {
                 let pt_c0 = to_pt_cam(&cam_main, ap_main, foc_main);
                 let pt_c1 = next_frame_for_cam_blur.map(|f1| {
                     let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
@@ -9212,6 +9813,7 @@ impl AnimSequenceRenderer {
                     0,
                     self.samples,
                     self.samples,
+                    0.,
                     seed,
                     self.denoise,
                     true,
@@ -9220,10 +9822,7 @@ impl AnimSequenceRenderer {
                     &cam_main,
                 ) {
                     Ok(out) => result_gpu = out,
-                    Err(e) => {
-                        eprintln!("hb: NVIDIA frame failed ({e}); using CPU");
-                        failed = true;
-                    }
+                    Err(e) => failure = Some(e),
                 }
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
             }
@@ -9235,14 +9834,14 @@ impl AnimSequenceRenderer {
         self.stats.readback_cpu_ms = gpu.profile.readback_cpu_ms;
         self.stats.builds = gpu.profile.builds;
         self.stats.refits = gpu.profile.refits;
-        if failed {
+        if let Some(error) = failure {
             // Do not keep a half-updated session around; later frames go to the CPU.
             self.cuda = None;
-            return None;
+            return Some(Err(error));
         }
         let frame_out = result_gpu?;
         self.stats.frames_rendered += 1;
-        Some(PendingAnimFrame::Cuda(frame_out, cam_main))
+        Some(Ok(PendingAnimFrame::Cuda(frame_out, (cam_main, [ap_main, foc_main]))))
     }
 }
 
@@ -9641,4 +10240,35 @@ fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
         assert!(label == Label::Mirror && mass > 0.);
         assert_eq!(wo, n);
     }
+}
+
+/// Benchmark-only reciprocity probe. Remove the projected cosine from the response.
+#[cfg(feature = "bench-linear")]
+#[doc(hidden)]
+pub fn physics_brdf(m: Material, a: f32, b: f32) -> [f32; 3] {
+    let mi = MatInfo {
+        m,
+        emission: [0.; 3],
+        transparency: 0.,
+        bump: None,
+        has_proc: false,
+        maps: None,
+    };
+    let n = [0., 0., 1.];
+    let wi = [a.sin(), 0., a.cos()];
+    let wo = [b.sin(), 0., b.cos()];
+    let c = build_closure(
+        &mi,
+        mi.m.base_color,
+        mi.m.roughness,
+        mi.m.metallic,
+        [0.; 3],
+        n,
+        n,
+        wi,
+        false,
+        0.,
+        None,
+    );
+    eval_closure(&c, wi, wo).0.map(|x| x / wo[2])
 }

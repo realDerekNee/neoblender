@@ -152,7 +152,7 @@ pub struct CameraSequence {
 
 impl CameraSequence {
     pub fn new(scene: Scene, opts: PathTraceOptions) -> Self {
-        let reuse = (opts.trace_device() == RenderDevice::Cpu || !gpu_backend_available())
+        let reuse = (opts.trace_device() == Ok(RenderDevice::Cpu) || !gpu_backend_available())
             && neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() != Ok("0")
             && crate::video::stable_movie_inputs(&scene);
         Self {
@@ -180,6 +180,25 @@ impl CameraSequence {
             prepared.lights_dirty = true;
         }
         self.scene.lights = lights;
+    }
+
+    /// Use the same camera sequence and CPU cache as [Self::render], but
+    /// propagate device failure when the caller explicitly requires a GPU.
+    pub fn try_render(
+        &mut self,
+        frame: f64,
+        cameras: Vec<neoblender_ir::Camera>,
+        view: ViewTransform,
+        exposure: f32,
+    ) -> Result<(ImageBuffer, PathTraceStats), String> {
+        if self.opts.device != RenderDevice::Gpu {
+            return Ok(self.render(frame, cameras, view, exposure));
+        }
+        self.scene.cameras = cameras;
+        self.opts.view = view;
+        self.opts.exposure = exposure;
+        let pose = neoblender_kernel::evaluate_frame(&self.scene, frame);
+        render_pathtrace_gpu_only(&self.scene, &pose, &self.opts)
     }
 
     /// Replace the cameras, evaluate this frame and return the same result as

@@ -68,6 +68,18 @@ jobs:
           node npm/test/preview.mjs
           node npm/test/lightmix.mjs
           npm/test/pack_smoke.sh
+      - name: Check out the exact PR base for pixel comparisons
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[pixel-check]')
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .integrate/base
+          persist-credentials: false
+      - name: Compare default web pixels with the PR base
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[pixel-check]')
+        run: |
+          NO_WASM_OPT=1 .integrate/base/npm/scripts/build-wasm.sh
+          node bench/default_pixels.mjs web .integrate/base
 
   test-macos:
     name: Metal renderer tests (macOS Apple Silicon)
@@ -85,6 +97,13 @@ jobs:
           # Successful tests can still skip their device assertions on a VM.
           cargo test --release -p neoblender-render tests::gpu_matches_cpu -- --show-output
           cargo test --release -p neoblender-render metal_nn::tests -- --show-output
+          cargo test --release -p neoblender-render metal_budget::tests
+          cargo test --release -p neoblender-render camera_sampling::
+          cargo test --release -p neoblender-render metal_pt::offline::tests
+          cargo test --release -p neoblender-render metal_pt::shutter_tests
+          cargo test --release -p neoblender-render metal_post::shot::tests::shot_budget_includes_the_scaled_camera_atlas
+          cargo test --release -p neoblender-render --lib --features huge-scenes huge::instanced::range_test::lamp_bounce_probe_compiles -- --show-output
+          cargo check -p neoblender-render --features huge-scenes,bench-oidn-commands --examples
 
   test-linux:
     name: Core tests & CLI (Linux x86_64)
@@ -97,6 +116,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+      - name: Verify HDR alias sampling in the device sources
+        run: python3 .github/scripts/check-env-alias.py
       - name: Prepare FFmpeg alongside the release test build
         run: bash .github/scripts/prepare-linux.sh
       - name: Run unit and integration tests (core crates)
@@ -109,6 +130,18 @@ jobs:
           NB_CYCLES_BSDF=1 cargo test --release --workspace --exclude neoblender-bridge -- --ignored --test-threads=1 pathtracer::cycles_directional_bsdf
       - name: Build release CLI binary
         run: cargo build --release -p neoblender-cli --bin neoblender
+      - name: Check out the exact PR base for pixel comparisons
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[pixel-check]')
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .integrate/base
+          persist-credentials: false
+      - name: Compare default cpu pixels with the PR base
+        if: github.event_name == 'pull_request' && contains(github.event.pull_request.title, '[pixel-check]')
+        run: |
+          (cd .integrate/base && cargo build --locked --release -p neoblender-cli --bin neoblender)
+          node bench/default_pixels.mjs cpu .integrate/base
       - name: Verify incremental placement, protected outputs and GLB animation
         run: python3 bench/agent_delivery.py --runs 1 --out /tmp/nb-delivery
       - name: Smoke test native bpy entry

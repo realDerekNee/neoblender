@@ -64,6 +64,7 @@ pub(crate) fn denoise_scaled(
     _policy: crate::pathtracer::OidnDevice,
     _quality: bool,
     _input_scale: Option<f32>,
+    _still_seed: Option<u64>,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
     None
 }

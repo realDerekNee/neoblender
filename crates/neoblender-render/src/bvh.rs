@@ -863,6 +863,27 @@ pub(crate) fn render_pose_tris(
     flatten_with_maps(scene, frame, parallel_objects, active.as_ref())
 }
 
+// Static and resident geometry must agree on the mask carried by each
+// triangle. Preserve the base palette and share copies by material and mask.
+fn material_for_visibility(
+    scene: &Scene,
+    id: &str,
+    base: u32,
+    materials: &mut Vec<Material>,
+    hidden_map: &mut HashMap<(u32, u32), u32>,
+) -> u32 {
+    let hidden = !scene.visibility(id).bits() & neoblender_ir::RayVisibility::ALL;
+    if hidden == 0 {
+        return base;
+    }
+    *hidden_map.entry((base, hidden)).or_insert_with(|| {
+        let mut m = materials[base as usize].clone();
+        m.ray_hidden = hidden;
+        materials.push(m);
+        materials.len() as u32 - 1
+    })
+}
+
 fn flatten_with_maps(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -881,21 +902,10 @@ fn flatten_with_maps(
         materials.push(material);
         mat_map.insert(name.as_str(), idx);
     }
-    // Objects with restricted ray visibility get their own copy of the material carrying the hidden ray types
-    // (`Material::ray_hidden`), so the renderers can tell, per triangle, which rays pass through it.
-    let mut hidden_map: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut hidden_map = HashMap::new();
     let mut material_of = |id: &str, material_id: &str, materials: &mut Vec<Material>| -> u32 {
         let base = mat_map.get(material_id).copied().unwrap_or(0);
-        let hidden = !scene.visibility(id).bits() & neoblender_ir::RayVisibility::ALL;
-        if hidden == 0 {
-            return base;
-        }
-        *hidden_map.entry((base, hidden)).or_insert_with(|| {
-            let mut m = materials[base as usize].clone();
-            m.ray_hidden = hidden;
-            materials.push(m);
-            materials.len() as u32 - 1
-        })
+        material_for_visibility(scene, id, base, materials, &mut hidden_map)
     };
 
     let mut total_tris = 0usize;
@@ -1055,6 +1065,7 @@ pub struct IncrementalSceneTris {
     pub obj_ids: Vec<String>,
     pub obj_inv: Vec<[[f32; 4]; 3]>,
     slots: Vec<ObjSlot>,
+    resolve_ties: bool,
     #[cfg(any(target_os = "macos", test))]
     pub(crate) had_opaque_ties: bool,
 }
@@ -1564,6 +1575,7 @@ fn smooth_corners(world_pos: &[[f32; 3]], tri_vs: &[[u32; 3]], tris: &mut [Packe
 fn unique_opaque_faces(mut faces: Vec<PackedTri>, mat: &Material) -> Vec<PackedTri> {
     if faces.len() < 2
         || mat.alpha < 1.
+        || mat.ray_hidden != 0
         || mat.transmission > 0.
         || mat.graph.is_some()
         || (mat.emission_strength > 0. && mat.emission.iter().any(|c| *c > 0.))
@@ -1606,6 +1618,7 @@ impl IncrementalSceneTris {
     fn build(scene: &Scene, frame: &EvaluatedFrame, resolve_ties: bool) -> Self {
         let mut materials: Vec<Material> = Vec::new();
         let mut mat_map: HashMap<&str, u32> = HashMap::new();
+        let mut hidden_map = HashMap::new();
         if scene.materials.is_empty() {
             materials.push(Material::default());
             mat_map.insert("studio_clay", 0);
@@ -1633,7 +1646,8 @@ impl IncrementalSceneTris {
             };
             let obj_idx = obj_ids.len() as u32;
             obj_ids.push(id.clone());
-            let mat_idx = mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0);
+            let base = mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0);
+            let mat_idx = material_for_visibility(scene, id, base, &mut materials, &mut hidden_map);
             let world = frame
                 .object_world
                 .get(id)
@@ -1686,6 +1700,7 @@ impl IncrementalSceneTris {
             obj_ids,
             obj_inv,
             slots,
+            resolve_ties,
             #[cfg(any(target_os = "macos", test))]
             had_opaque_ties,
         }
@@ -1728,6 +1743,27 @@ impl IncrementalSceneTris {
 
     /// Incrementally update only objects whose world matrix changed (or are skinned) for `frame`.
     pub fn update_frame(&mut self, scene: &Scene, frame: &EvaluatedFrame) -> IncrementalUpdate {
+        self.update_for_refit(scene, frame).unwrap_or_else(|_| {
+            // Degenerate skinned faces can appear and disappear. Rebuild all
+            // object offsets, including the ones after the resized object.
+            *self = Self::build(scene, frame, self.resolve_ties);
+            IncrementalUpdate {
+                dirty_ranges: self.slots.iter().map(|slot| slot.tri_range.clone()).collect(),
+                moved_objects: self.slots.len(),
+                moved_tris: self.tris.len(),
+                total_tris: self.tris.len(),
+            }
+        })
+    }
+
+    /// Fixed-size GPU buffers cannot accept a resized object even if the
+    /// scene's total face count is unchanged. Discard the session on error
+    /// before uploading any ranges or refitting the acceleration structure.
+    pub(crate) fn update_for_refit(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+    ) -> Result<IncrementalUpdate, String> {
         let mut dirty_ranges = Vec::new();
         let mut moved_objects = 0usize;
         let mut moved_tris = 0usize;
@@ -1752,9 +1788,13 @@ impl IncrementalSceneTris {
             let defer_rigid = !slot.is_skinned && total_tris >= 2 * RIGID_TRIS_PER_JOB && !slot.tri_range.is_empty();
             if slot.is_skinned {
                 let updated = flatten_single_object(scene, frame, &slot.id, slot.mat_idx, slot.obj_idx, None);
-                if updated.len() == slot.tri_range.len() {
-                    self.tris[slot.tri_range.clone()].copy_from_slice(&updated);
+                if updated.len() != slot.tri_range.len() {
+                    return Err(format!(
+                        "skinned object '{}' changed triangle count from {} to {} at frame {}, GPU animation requires fixed topology",
+                        slot.id, slot.tri_range.len(), updated.len(), frame.frame
+                    ));
                 }
+                self.tris[slot.tri_range.clone()].copy_from_slice(&updated);
             } else if !defer_rigid {
                 transform_local_tris_into(&slot.local_tris, &new_world, &mut self.tris[slot.tri_range.clone()]);
             }
@@ -1771,12 +1811,12 @@ impl IncrementalSceneTris {
         }
         transform_dirty_rigid(&rigid_slots, &mut self.tris, rigid_len);
 
-        IncrementalUpdate {
+        Ok(IncrementalUpdate {
             dirty_ranges,
             moved_objects,
             moved_tris,
             total_tris,
-        }
+        })
     }
 }
 
@@ -1983,6 +2023,71 @@ mod source_normal_tests {
     }
 
     #[test]
+    fn skinned_emitter_topology_changes_require_rebuild() {
+        use neoblender_ir::{Bone, Rig, RigAttachment};
+        let mut mesh = TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]);
+        mesh.skin_joints = vec![[0; 4]; 3];
+        mesh.skin_weights = vec![[1., 0., 0., 0.]; 3];
+        let mut scene = scene_with(mesh, 0.);
+        let lamp = Material {
+            emission: [1.; 3],
+            emission_strength: 10.,
+            ..Material::default()
+        };
+        scene.materials.insert("studio_clay".into(), lamp);
+        scene.objects.get_mut("o").unwrap().rig_attach = Some(RigAttachment {
+            rig_id: "arm".into(),
+            bone_name: None,
+        });
+        let bone = Bone {
+            name: "joint".into(),
+            parent: None,
+            head: [0.; 3],
+            tail: [0., 0., 1.],
+            roll_deg: 0.,
+        };
+        scene.rigs.insert(
+            "arm".into(),
+            Rig {
+                id: "arm".into(),
+                origin: Transform::IDENTITY,
+                bones: vec![bone],
+            },
+        );
+        let mut a = EvaluatedFrame::default();
+        a.bone_world
+            .insert(("arm".into(), "joint".into()), (Mat4::IDENTITY, [0.; 3], [0., 0., 1.]));
+        a.object_world.insert("o".into(), Mat4::IDENTITY);
+        let mut b = a.clone();
+        b.frame = 1.;
+        b.object_world
+            .insert("o".into(), Mat4::from_scale(Vec3::new(0., 1., 1.)));
+        let area = |v: &IncrementalSceneTris| {
+            v.tris
+                .iter()
+                .map(|p| 0.5 * (p.e1[0] * p.e2[1] - p.e1[1] * p.e2[0]).abs())
+                .sum::<f32>()
+        };
+        let mut from_a = IncrementalSceneTris::for_metal(&scene, &a);
+        let mut from_b = IncrementalSceneTris::for_metal(&scene, &b);
+        let fresh = [area(&from_b), area(&from_a)];
+        assert_eq!(fresh, [0., 0.5]);
+        for (origin, target, counts) in [(&a, &b, "1 to 0"), (&b, &a, "0 to 1")] {
+            let mut resident = IncrementalSceneTris::for_metal(&scene, origin);
+            assert!(resident.update_for_refit(&scene, origin).is_ok());
+            let err = resident.update_for_refit(&scene, target).unwrap_err();
+            assert!(err.contains(counts) && err.contains("fixed topology"));
+        }
+        from_a.update_frame(&scene, &b);
+        from_b.update_frame(&scene, &a);
+        let inc = [area(&from_a), area(&from_b)];
+        assert_eq!(
+            inc, fresh,
+            "incremental geometry passed to light refresh must follow the animated mesh"
+        );
+    }
+
+    #[test]
     fn metal_resolves_exact_opaque_ties_before_rigid_updates() {
         let mesh = TriMesh::new(
             vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 1., 0.00001]],
@@ -2007,6 +2112,10 @@ mod source_normal_tests {
         assert_eq!(gpu.update_frame(&scene, &frame).dirty_ranges, vec![2..4]);
         assert_eq!(gpu.tris[2].v0, [1., 2., 3.]);
         for mat in [
+            Material {
+                ray_hidden: neoblender_ir::RayVisibility::CAMERA,
+                ..Default::default()
+            },
             Material {
                 alpha: 0.5,
                 ..Default::default()
@@ -2240,6 +2349,62 @@ mod source_normal_tests {
 #[cfg(test)]
 mod core_flatten_tests {
     use super::*;
+
+    #[test]
+    fn incremental_visibility_matches_stills_for_shared_materials_and_refits() {
+        use neoblender_ir::RayVisibility as Rays;
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script("cover=box(1,1,1)\nother=box(1,1,1) | move(2,0,0)", true)
+            .unwrap();
+        let scene = &mut session.scene;
+        assert_eq!(scene.objects["cover"].material_id, scene.objects["other"].material_id);
+        let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+        let mut moved = frame.clone();
+        moved
+            .object_world
+            .insert("cover".into(), Mat4::from_translation(Vec3::new(0., 2., 0.)));
+        for (cover, other, copies) in [
+            (0, 0, 0),
+            (Rays::CAMERA, 0, 1),
+            (Rays::SHADOW, 0, 1),
+            (Rays::CAMERA, Rays::CAMERA, 1),
+            (Rays::CAMERA, Rays::GLOSSY | Rays::TRANSMISSION, 2),
+        ] {
+            for (id, mask) in [("cover", cover), ("other", other)] {
+                scene
+                    .ray_visibility
+                    .insert(id.into(), Rays::from_bits(Rays::ALL & !mask));
+            }
+            let (still, palette, ids) = flatten_scene_tris(scene, &frame);
+            assert_eq!(still.len(), 24);
+            let verify = |inc: &IncrementalSceneTris| {
+                assert_eq!(inc.materials.len(), scene.materials.len().max(1) + copies);
+                assert_eq!(inc.obj_ids, ids);
+                assert_eq!(inc.tris.len(), still.len());
+                for (a, b) in still.iter().zip(&inc.tris) {
+                    assert_eq!(a.obj_idx, b.obj_idx);
+                    let material = &inc.materials[b.mat_idx as usize];
+                    assert_eq!(material, &palette[a.mat_idx as usize]);
+                    let expected = if ids[a.obj_idx as usize] == "cover" {
+                        cover
+                    } else {
+                        other
+                    };
+                    assert_eq!(material.ray_hidden, expected);
+                }
+            };
+            for mut inc in [
+                IncrementalSceneTris::new(scene, &frame),
+                IncrementalSceneTris::for_metal(scene, &frame),
+            ] {
+                verify(&inc);
+                assert_eq!(inc.update_for_refit(scene, &moved).unwrap().moved_tris, 12);
+                verify(&inc);
+            }
+        }
+        assert!(scene.materials.values().all(|m| m.ray_hidden == 0));
+    }
 
     #[test]
     fn small_mesh_batches_keep_all_hidden_materials_and_corner_order() {

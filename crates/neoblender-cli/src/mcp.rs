@@ -280,7 +280,7 @@ pub fn tool_schemas() -> Value {
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
                     "samples": { "type": "integer", "description": "12 pathtrace/relight, 32 Cycles/EEVEE" },
-                    "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295u64, "description": "Repeatable CPU sample pattern for pathtrace or relight" },
+                    "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295u64, "description": "Fixed sample pattern for pathtrace or relight (explicit GPU for pathtrace only, auto uses CPU)" },
                     "glass_samples": { "type": "integer", "minimum": 1, "description": "Total CPU samples on directly visible glass in pathtrace or relight, at least samples" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },

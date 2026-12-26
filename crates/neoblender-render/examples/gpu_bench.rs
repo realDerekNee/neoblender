@@ -24,6 +24,11 @@ fn median(mut v: Vec<f64>) -> f64 {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = args.get(1).map(String::as_str).unwrap_or("still");
+    // Pure host inspection. Never create a scene, queue, device or pipeline.
+    if mode == "still-build-info" {
+        println!("{}", option_env!("NEOBLENDER_STILL_LOCAL").unwrap_or("unverified"));
+        return;
+    }
     let path = &args[2];
     let w: u32 = args[3].parse().unwrap();
     let h: u32 = args[4].parse().unwrap();
@@ -57,7 +62,14 @@ fn main() {
             std::fs::create_dir_all(out).unwrap();
             let frame = match std::env::var("BENCH_FRAME") {
                 Ok(s) => s.parse::<f64>().expect("BENCH_FRAME must be a finite frame number"),
-                Err(_) => scene.timeline.start_frame as f64,
+                Err(_) => match std::env::var("NB_BENCH_FRAME") {
+                    Ok(v) => {
+                        let frame: i64 = v.parse().expect("integer frame");
+                        assert!((scene.timeline.start_frame as i64..=scene.timeline.end_frame as i64).contains(&frame));
+                        frame as f64
+                    }
+                    Err(_) => scene.timeline.start_frame as f64,
+                },
             };
             assert!(frame.is_finite(), "BENCH_FRAME must be finite");
             let ev = neoblender_kernel::evaluate_frame(scene, frame);

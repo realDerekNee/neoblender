@@ -221,12 +221,15 @@ NB_INLINE float texture_alpha(uint32_t tri, float u, float v);
 NB_INLINE void sample_surface(uint32_t tri, float u, float v, float3 &base, float &rough, float &metal, float3 &emission,
                               float3 &n, bool &unlit);
 
+NB_INLINE bool has_mapped_alpha(const NbTexMat &tm) {
+    return (tm.ids1[3] & 2u) != 0u || tm.factors[3] > 0.0f;
+}
 NB_INLINE float texture_alpha(uint32_t tri, float u, float v) {
     uint32_t mid = TRI(tri).mat;
     float tr = MAT(mid).p2[1];
     if (FC_HAS_TEXTURE) {
         const NbTexMat &tm = TEXMAT(mid);
-        if ((tm.ids1[3] & 2u) || tm.factors[3] > 0.0f) {
+        if (has_mapped_alpha(tm)) {
             float a = (1.0f - tr) * sample_map(tm.ids0[0], tri, u, v).w * sample_map(tm.ids1[0], tri, u, v).y;
             a = a < 0.0f ? 0.0f : (a > 1.0f ? 1.0f : a);
             if (tm.factors[3] > 0.0f && a < tm.factors[3]) return 1.0f;
@@ -1217,7 +1220,7 @@ NB_INLINE float env_pdf(float3 d) {
     uint32_t j = min((uint32_t)((1.0f - uv.y) * (float)PP().env_h), PP().env_h - 1);
     return env_pdf_texel(i, j);
 }
-NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf) {
+NB_INLINE bool env_sample(float u1, float u2, float coin, float3 &d, float3 &le, float &pdf) {
     if (env_black()) return false;
     if (PP().env_solid == 1u) {
         float z = 1.0f - 2.0f * u1;
@@ -1229,21 +1232,16 @@ NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf)
         return true;
     }
     uint32_t w = PP().env_w, h = PP().env_h;
-    uint32_t n = w * h;
-    float scaled = u1 * (float)n;
-    uint32_t idx = min((uint32_t)scaled, n - 1u);
-    float rem = clampf(scaled - (float)idx, 0.0f, 1.0f);
+    // A single 24-bit draw cannot address every 8K texel, let alone
+    // supply an alias decision too. Pick the axes independently, keeping
+    // the sub-texel fractions for jitter and a separate draw for the coin.
+    float sx = u1 * float(w), sy = u2 * float(h);
+    uint32_t col = min(uint32_t(sx), w - 1u), row_index = min(uint32_t(sy), h - 1u);
+    uint32_t idx = row_index * w + col;
     NbAlias e = ENV_ALIAS(idx);
-    uint32_t k;
-    float fx;
-    if (rem < e.prob) {
-        k = idx;
-        fx = e.prob > 0.0f ? clampf(rem / e.prob, 0.0f, 1.0f) : 0.5f;
-    } else {
-        k = e.alias;
-        float denom = 1.0f - e.prob;
-        fx = denom > 0.0f ? clampf((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
-    }
+    uint32_t k = coin < e.prob ? idx : e.alias;
+    float fx = sx - float(col);
+    u2 = sy - float(row_index);
     // Invert the Mapping rotation for source-to-world sampling.
     fx += PP().env_solid_color[3] * (float)w;
     uint32_t j = k / w;
@@ -1455,7 +1453,7 @@ NB_INLINE bool sample_light(float3 p, float4 u, LightSample &out) {
     if (!select_light(p, u.x, idx, psel)) return false;
     if ((int)idx == PP().env_entry) {
         float3 d, le; float pdf;
-        if (!env_sample(u.y, u.z, d, le, pdf)) return false;
+        if (!env_sample(u.y, u.z, u.w, d, le, pdf)) return false;
         out.dir = d; out.dist = NB_INF; out.le = le; out.pdf = pdf * psel; out.mis = true;
         return true;
     }
@@ -1481,6 +1479,11 @@ NB_INLINE bool sample_light(float3 p, float4 u, LightSample &out) {
         float cos_l = fabsf(dot(v3(TRI(ml.tri).gn), dir));
         if (cos_l <= 1e-6f) return false;
         out.dir = dir; out.dist = dist; out.le = v3(ml.le); out.pdf = psel * pm / ml.area * d2 / cos_l; out.mis = true;
+        // ml.le already accounts for constant alpha. Integrate textured
+        // coverage at the sampled barycentrics without changing selection.
+        if (FC_HAS_TEXTURE && has_mapped_alpha(TEXMAT(TRI(ml.tri).mat))) {
+            out.le = out.le * (1.0f - texture_alpha(ml.tri, a, b));
+        }
         return true;
     }
     const NbLightG &l = LIGHT(idx);
@@ -1692,6 +1695,27 @@ NB_INLINE float filter_offset(float u) {
     return FTAB(i) * (1.0f - f) + FTAB(i + 1) * f;
 }
 
+// Use the same shutter time for the camera basis, field of view and thin lens.
+// Interpolate the extents before scaling the pixel so a static lens stays bit-identical.
+NB_INLINE float4 shutter_optics(const NbParams &p, float t) {
+    const float end_w = p.right1[3], end_h = p.up1[3], end_radius = p.eye1[3];
+    // Focal length is proportional to the inverse frustum slope.
+    float w = p.half_w, h = p.half_h, r = p.aperture;
+    if (w != end_w || h != end_h) {
+        w = 1.0f / ((1.0f - t) / w + t / end_w);
+        h = 1.0f / ((1.0f - t) / h + t / end_h);
+    }
+    if (r != end_radius) {
+        if (r > 0.0f && end_radius > 0.0f) {
+            float stop = (1.0f - t) / (p.half_w * r) + t / (end_w * end_radius);
+            r = 1.0f / (w * stop);
+        } else {
+            r += t * (end_radius - r);
+        }
+    }
+    return make_float4(w, h, r, p.focus + t * (p.fwd1[3] - p.focus));
+}
+
 // Primary ray for (frame pixel, sample), identical to the Metal `render` kernel.
 NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s, float3 &o, float3 &d) {
     const NbParams &P = PP();
@@ -1702,8 +1726,14 @@ NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s,
     float sx = (2.0f * fx / W - 1.0f) * P.half_w;
     float sy = (1.0f - 2.0f * fy / H) * P.half_h;
     float3 eye = v3(P.eye), fwd = v3(P.fwd), right = v3(P.right), up = v3(P.up);
+    float aperture = P.aperture, focus = P.focus;
     if (P.has_cam_motion != 0u) {
         float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
+        float4 optics = shutter_optics(P, rt);
+        sx = (2.0f * fx / W - 1.0f) * optics.x;
+        sy = (1.0f - 2.0f * fy / H) * optics.y;
+        aperture = optics.z;
+        focus = optics.w;
         eye = mix3(eye, v3(P.eye1), rt);
         fwd = safe_normalize(mix3(fwd, v3(P.fwd1), rt));
         right = safe_normalize(mix3(right, v3(P.right1), rt));
@@ -1712,10 +1742,10 @@ NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s,
     float3 dir = safe_normalize(fwd + right * sx + up * sy);
     o = eye;
     d = dir;
-    if (P.aperture > 0.0f) {
+    if (aperture > 0.0f) {
         float2 dd = sample_disk(uc.z, uc.w);
-        float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
-        float ft = P.focus / fmaxf(dot(dir, fwd), 1e-6f);
+        float3 lens = right * (dd.x * aperture) + up * (dd.y * aperture);
+        float ft = focus / fmaxf(dot(dir, fwd), 1e-6f);
         float3 pf = eye + dir * ft;
         o = eye + lens;
         d = safe_normalize(pf - o);
@@ -1816,7 +1846,6 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
     // A face of a coincident pair takes its exact surface point, so both faces see the same event.
     const uint32_t cflag = CONTACT_FLAG(h.tri);
     float3 p = cflag == 2u ? tri_point(h.tri, h.u, h.v) : o + d * h.t;
-    if (st.camera_ray) st.prim_depth = fminf(h.t, 65000.0f);
     st.path_len += h.t;
     float3 wi = -d;
     float3 gn = v3(tri.gn);
@@ -1840,6 +1869,11 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                                       (source_in_alpha_as(h.tri) ? SOURCE_ALPHA_BIT : 0u);
                     } else {
                         st.o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
+                        if (st.camera_ray) {
+                            float advance = dot(st.o - p, d);
+                            st.path_len += advance;
+                            st.mis_distance += advance;
+                        }
                         st.skip_tri = h.tri;
                     }
                 } else {
@@ -1850,6 +1884,9 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
             }
         }
     }
+    // The wavefront kernel restores path_len from mis_distance on camera rays.
+    // Commit depth only after rejecting null hits; misses retain the sentinel.
+    if (st.camera_ray) st.prim_depth = fminf(st.path_len, 65000.0f);
     if (FC_HAS_EXT && st.camera_ray && st.raster_depth < 0.0f && P.fog[3] > 0.0f)
         st.raster_depth = st.path_len * dot(d, v3(P.fwd));
 
@@ -1898,6 +1935,11 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                 st.tp *= base;
                 st.o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
                 st.mis_distance += h.t;
+                if (st.camera_ray) {
+                    float advance = dot(st.o - p, d);
+                    st.path_len += advance;
+                    st.mis_distance += advance;
+                }
                 st.n_transp += 1;
             }
             st.skip_tri = h.tri;

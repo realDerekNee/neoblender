@@ -2,6 +2,17 @@
 //! any shader used without a byte-for-byte check against the final graph.
 use super::*;
 
+// The host and Metal must agree on the last queue. Scattering queues
+// thin out quickly. Finish the tail in the current shader invocation,
+// preserving the transport depth and all subsequent random draws.
+pub(super) fn queued_depth(scattering: bool) -> usize {
+    if scattering {
+        2
+    } else {
+        12
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct Inputs {
     pub w: u32,
@@ -11,6 +22,8 @@ pub(super) struct Inputs {
     pub round: bool,
     #[serde(default)]
     pub separate_channels: bool,
+    #[serde(default)]
+    pub pixel_filter: footprint::Filter,
 }
 
 impl Inputs {
@@ -20,6 +33,7 @@ impl Inputs {
             h,
             depth: spec.camera[6][0],
             radius: spec.camera[7][3],
+            pixel_filter: spec.pixel_filter,
             round: spec.stats.strands > 0,
             separate_channels: !spec.light_tree && spec.lamps.iter().any(|l| matches!(l[4][3] as u32 & 6, 2 | 4)),
         }
@@ -53,6 +67,7 @@ pub(super) struct Generator<'a> {
     pub layer_offset: usize,
     pub spp: u32,
     pub profile: bool,
+    pub adaptive: bool,
     pub debug: &'a str,
 }
 impl Generator<'_> {
@@ -71,11 +86,13 @@ impl Generator<'_> {
             radius,
             round,
             separate_channels,
+            pixel_filter,
         } = inputs;
         let Generator {
             layer_offset,
             spp,
             profile,
+            adaptive,
             debug,
         } = *self;
 
@@ -92,19 +109,42 @@ impl Generator<'_> {
         // shadow estimator on the deferred pipeline. Use the scene's original
         // light proposal regardless of where visibility is evaluated.
         let within_budget = w * h <= 3_000_000;
-        let surface_wave = deferred
+        // Wave continuations reuse two buffers at every depth. A scene
+        // that cannot afford a full shadow queue can still fit here.
+        // The 4096-byte counter block allows 16 counters plus 13 x 64 bins.
+        let surface_wave = !profile
+            && !shadows.scattering
             && within_budget
-            && depth >= 4.
-            && !layouts.fallback
+            && depth >= 4.0
+            && depth.fract() == 0.
+            && (!layouts.fallback || !deferred)
             && !layouts.bodies.is_empty()
             && !shadows.fallback
             && !(separate_channels && shadows.ray_dependent != 0);
         let deferred = deferred && !surface_wave;
         let wave = surface_wave
-            || (!profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && within_budget);
+            || (!profile && shadows.scattering && (1.0..=12.).contains(&depth) && depth.fract() == 0. && within_budget);
 
-        let reconstruct = (deferred || wave) && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
-        let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
+        // The gather is independent of the continuation and shadow queues.
+        // Harris fits a 3x3 stencil. For a Gaussian the UI width is
+        // four standard deviations and we retain the full six-sigma tail.
+        let gaussian = pixel_filter == footprint::Filter::Gaussian;
+        let reconstruct = !profile
+            && (adaptive
+                || ((0.5..=1.5).contains(&radius)
+                    && ((gaussian && w >= 5 && h >= 5)
+                        || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2))));
+        let adaptive = adaptive && reconstruct;
+        let debug = if adaptive {
+            format!("{debug}#define NB_ADAPTIVE 1\n")
+        } else {
+            debug.to_owned()
+        };
+        let debug = format!(
+            "{debug}#define NB_FOOTPRINT {}\n#define NB_FILTER_GAUSS {}\n",
+            u8::from(reconstruct),
+            u8::from(gaussian)
+        );
 
         let debug = format!(
             "{debug}#define NB_DEFER {}\n#define NB_ROUND {}\n",
@@ -114,11 +154,24 @@ impl Generator<'_> {
         let query = !profile && !shadows.scattering && !shadows.fallback;
         let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
         let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
+        // Convergence decisions cannot fall in the middle of a group.
+        let group = if adaptive && crate::adaptive::STEP % group != 0 {
+            1
+        } else {
+            group
+        };
+        let queue_depth = queued_depth(shadows.scattering);
         let debug = format!(
-            "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
+            "{debug}#define NB_GROUP {group}u\n#define NB_QUEUE_DEPTH {queue_depth}u\n#define NB_WAVE {}\n{}",
             u8::from(wave),
             features.defines()
         );
+        let debug = format!(
+            "{debug}#define NB_GENERATED_SHIFT {}\n",
+            u8::from(features.generated_shift)
+        );
+        let debug = format!("{debug}#define NB_MIXED_BOUNDARY {}\n", u8::from(features.mixed));
+        let debug = format!("{debug}#define NB_NODE_QUERIES {}\n", u8::from(features.queries));
         let reference = crate::pathtracer::physics_reference();
         let unclamped = crate::pathtracer::physics_unclamped();
         let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");
@@ -139,16 +192,21 @@ impl Generator<'_> {
             .replace("// NB_NODE_LIBRARY", include_str!("../../material_nodes.metal"))
             .replace(
                 "// NB_INSTANCED_LIBRARY",
-                &include_str!("../instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
+                &include_str!("../instanced.metal")
+                    .replace("// NB_ADAPTIVE_LIBRARY", if adaptive { include_str!("adaptive.metal") } else { "" })
+                    .replace("// SHADOW_GRAPH", &shadows.source())
             )
     );
-        let specialize = (wave && !layouts.fallback) || (deferred && !layouts.bodies.is_empty());
+        let specialize = !profile && !layouts.bodies.is_empty() && (!shadows.scattering || !layouts.fallback);
         let source = if specialize {
-            source
-                .replace("// NB_COMPILED_GRAPH", &layouts.source())
-                .replace("// NB_MEDIUM_GRAPH", &layouts.medium_source())
+            source.replace("// NB_COMPILED_GRAPH", &layouts.source())
         } else {
             source
+        };
+        let source = if !profile && shadows.scattering && layouts.media != 0 {
+            source.replace("// NB_MEDIUM_GRAPH", &layouts.medium_source())
+        } else {
+            source.replace("// NB_MEDIUM_GRAPH", "return node_eval(g,q,r);")
         };
         // Material layouts determine the shader. Neither mesh upload nor acceleration
         // structure construction needs it. Joining a scoped worker also fences error
@@ -164,6 +222,9 @@ impl Generator<'_> {
             entries.push("resolve_instanced");
         }
         if reconstruct {
+            if adaptive {
+                entries.push("filter_camera");
+            }
             entries.push("reconstruct_instanced");
         }
         if profile {
@@ -246,6 +307,7 @@ mod tests {
                 layer_offset: 0,
                 spp: 12,
                 profile,
+                adaptive: false,
                 debug: "#define NB_BORDER 0\n",
             }
             .build(
@@ -256,6 +318,7 @@ mod tests {
                     radius: 1.5,
                     round: false,
                     separate_channels: split,
+                    pixel_filter: Default::default(),
                 },
                 8,
                 &features::Features::default(),
@@ -277,6 +340,14 @@ mod tests {
         assert!(!surface.entries.contains(&"resolve_instanced"));
         assert!(surface.source.contains("#define NB_SCATTERING 0"));
         assert_eq!(surface.group, 4);
+        for depth in [8., 12., 13., 18., 32.] {
+            let long = plan(depth, 1440, false, false, 0, true, false);
+            assert!(long.wave && long.specialize && !long.deferred);
+            assert!(long.pending_size > 768 << 20);
+        }
+        let deep = plan(18., 1440, false, false, 0, false, false);
+        assert!(deep.wave && deep.source.contains("#define NB_QUEUE_DEPTH 12u"));
+        assert!(!plan(18.5, 1440, false, false, 0, false, false).wave);
         for p in [
             plan(3., 1920, false, false, 0, false, false),
             plan(4., 1920, false, true, 2, false, false),
@@ -289,6 +360,7 @@ mod tests {
         let medium = plan(4., 1920, false, false, 0, false, true);
         assert!(medium.wave && !medium.query && !medium.deferred);
         assert!(medium.source.contains("#define NB_SCATTERING 1"));
+        assert!(medium.source.contains("#define NB_QUEUE_DEPTH 2u"));
     }
 
     #[test]
@@ -297,6 +369,7 @@ mod tests {
             layer_offset: 0,
             spp: 16,
             profile: false,
+            adaptive: false,
             debug: "",
         };
         let inputs = |w| Inputs {
@@ -306,6 +379,7 @@ mod tests {
             radius: 1.5,
             round: false,
             separate_channels: false,
+            pixel_filter: Default::default(),
         };
         for (width, materials) in [(0, 1), (2160, 0), (u32::MAX, 1)] {
             let hint = Hint {
@@ -315,9 +389,18 @@ mod tests {
             assert!(matches!(generator.plan_programs(Path::new("."),hint),
                              Err(ref msg) if msg == "invalid compilation hint"));
         }
+    }
+
+    #[test]
+    fn precompile_rejects_the_first_sample_count_above_the_camera_limit() {
         // A precompile request must not use diagnostic state or launch Metal
         // unless its arguments are valid.
-        for spp in [0, 4097] {
+        for spp in [1, 4097, 8192] {
+            assert!(crate::huge::instanced::CAMERA_SPP.contains(&spp));
+        }
+        let first_unsupported = *crate::huge::instanced::CAMERA_SPP.end() + 1;
+        assert_eq!(first_unsupported, 8193);
+        for spp in [0, first_unsupported, u32::MAX] {
             assert_eq!(
                 precompile(Path::new("."), spp).unwrap_err(),
                 "invalid precompile request"
@@ -332,6 +415,7 @@ mod tests {
                 layer_offset: 0,
                 spp: 9,
                 profile: false,
+                adaptive: false,
                 debug: "#define NB_BORDER 0\n",
             };
             generator.build(
@@ -342,6 +426,7 @@ mod tests {
                     radius: 1.5,
                     round: strands,
                     separate_channels,
+                    pixel_filter: Default::default(),
                 },
                 registers,
                 &features::Features {

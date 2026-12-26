@@ -481,7 +481,20 @@ pub(crate) fn oidn_autoexposure(w: usize, h: usize, color: &[[f32; 3]]) -> f32 {
                     l += 0.212671 * s[0] + 0.715160 * s[1] + 0.072169 * s[2];
                 }
             }
-            let l = l / ((y1 - y0) * (x1 - x0)) as f32;
+            let pixels = (y1 - y0) * (x1 - x0);
+            if !l.is_finite() {
+                // A bin can overflow even when every HDR channel is finite.
+                // Revisit only that bin; preserve the ordinary f32 reduction.
+                let mut sum = 0.0f64;
+                for y in y0..y1 {
+                    for c in &color[y * w + x0..y * w + x1] {
+                        let s = c.map(|v| if v.is_finite() { f64::from(v.max(0.0)) } else { 0.0 });
+                        sum += 0.212671 * s[0] + 0.715160 * s[1] + 0.072169 * s[2];
+                    }
+                }
+                return ((sum / pixels as f64).log2(), 1usize);
+            }
+            let l = l / pixels as f32;
             if l > 1e-8 {
                 (l.log2() as f64, 1usize)
             } else {
@@ -491,7 +504,9 @@ pub(crate) fn oidn_autoexposure(w: usize, h: usize, color: &[[f32; 3]]) -> f32 {
         .collect();
     let (sum, count) = bins.iter().fold((0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
     if count > 0 {
-        0.18 / (sum / count as f64).exp2() as f32
+        // Keep the inverse usable even for a frame near f32::MAX. A
+        // subnormal scale may be flushed to zero on a device.
+        (0.18 / (sum / count as f64).exp2() as f32).max(f32::MIN_POSITIVE)
     } else {
         1.0
     }
@@ -500,6 +515,23 @@ pub(crate) fn oidn_autoexposure(w: usize, h: usize, color: &[[f32; 3]]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn autoexposure_keeps_the_weight_of_a_finite_overflowing_bin() {
+        let (w, h) = (321, 320);
+        let mut hdr = vec![[1.; 3]; w * h];
+        let ordinary = oidn_autoexposure(w, h, &hdr);
+        for row in hdr.chunks_exact_mut(w).take(16) {
+            row[305..].fill([1e37; 3]);
+        }
+        let scale = oidn_autoexposure(w, h, &hdr);
+        let expected = 0.18 / 1e37f64.powf(1.0 / 420.0);
+        assert!((f64::from(scale) - expected).abs() < 1e-5);
+        assert!(scale < ordinary);
+        hdr.fill([f32::MAX; 3]);
+        let top = oidn_autoexposure(w, h, &hdr);
+        assert!(top.is_finite() && top > 0. && top.recip().is_finite());
+    }
 
     fn image(w: u32, h: u32) -> DenoiseBuffers {
         let n = (w * h) as usize;

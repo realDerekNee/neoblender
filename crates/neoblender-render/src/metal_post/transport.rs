@@ -656,8 +656,8 @@ pub(crate) fn render_with_display(
             let t = Instant::now();
             if motion && next > first {
                 let inc = &mut renderer.inc;
-                let upd = inc.update_frame(scene, &frames[next]);
-                gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                let upd = inc.update_for_refit(scene, &frames[next])?;
+                gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                 renderer.stats.total_moved_tris += upd.moved_tris;
             }
             // sample() drains all in-flight commands even on error. A slot

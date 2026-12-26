@@ -457,6 +457,8 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             "meshes":s.meshes,"materials":s.materials,"frames":[frame(0.),frame(exposure)]
         });
         std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+        assert_gpu_movie_rejected(&dir, &["render", "clip.json"], None, NO_VIDEO_GPU);
+        assert_still_preflight_rejected(&dir, &["render", "clip.json", "--mp4", "x.mp4"], true);
         for (budget, ok) in [("1", false), ("7", true)] {
             let path = dir.join("movie.mp4");
             std::fs::write(&path, b"keep").unwrap();
@@ -538,6 +540,270 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             }
         }
     }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+const NO_VIDEO_GPU: &str = "no GPU backend available for path-traced video";
+
+#[test]
+fn cuda_visibility_checks_precede_still_and_movie_exports() {
+    let dir = std::env::temp_dir().join(format!("nb-cuda-visibility-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let command = || {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DISABLE_METAL", "1")
+            .env("CUDA_VISIBLE_DEVICES", "-1")
+            .env("NB_CACHE_DIR", dir.join("cache"))
+            .env_remove("NB_DEVICE")
+            .env_remove("HB_DEVICE");
+        cli
+    };
+    // No physical GPU. A CUDA stub that acknowledges initialization must
+    // reject the scene itself. Ordinary builds must keep the no-device error.
+    let doctor = run_cli(&mut command(), &["doctor", "--json"], true);
+    let cuda = doctor["environment"]["gpu"]["backend"] == "optix";
+    for mask in [
+        r#"ray_visibility("cover",camera=false)"#,
+        r#"ray_visibility("cover",shadow=false)"#,
+        r#"ray_visibility("key",glossy=false)"#,
+    ] {
+        let script = format!(
+            r#"timeline(fps=24,frames=2)
+cover=box(1,1,1)
+light_area("key",pos=(0,-3,3),target=(0,0,0),size=(1,1),energy=50)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+{mask}
+"#
+        );
+        std::fs::write(dir.join("scene.nb"), script).unwrap();
+        for movie in [false, true] {
+            let mut cli = command();
+            cli.args(["eval", "scene.nb", "--out", "kept.glb", "--device", "gpu"])
+                .args(["-s", "2", "-W", "32", "-H", "24", "--no-denoise"]);
+            let missing = if movie {
+                cli.args([
+                    "--mp4-pathtrace",
+                    "--mp4",
+                    "x.gif",
+                    "--mp4-range",
+                    "0:0",
+                    "--shutter",
+                    "0.5",
+                ]);
+                NO_VIDEO_GPU
+            } else {
+                cli.args(["--pathtrace", "x.png"]);
+                "no GPU backend available for path-traced still"
+            };
+            let files = ["kept.glb", "x.png", "x.gif"];
+            for name in files {
+                std::fs::write(dir.join(name), name.as_bytes()).unwrap();
+            }
+            let result = run_cli(&mut cli, &["--json"], false);
+            let expected = if cuda {
+                "CUDA does not support ray_visibility"
+            } else {
+                missing
+            };
+            assert!(
+                result["error"]["message"].as_str().unwrap().contains(expected),
+                "{result}"
+            );
+            assert_eq!(result["artifacts"], serde_json::json!([]), "{result}");
+            for name in files {
+                assert_eq!(std::fs::read(dir.join(name)).unwrap(), name.as_bytes(), "{result}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn assert_still_preflight_rejected(dir: &Path, args: &[&str], chroma_region: bool) {
+    let files = [
+        "kept.glb",
+        "scene.json",
+        "x.png",
+        "x.png.region-prev.png",
+        "x.mp4",
+        "x.exr",
+    ];
+    for file in files {
+        std::fs::write(dir.join(file), file.as_bytes()).unwrap();
+    }
+    let mut cli = Command::new(CLI);
+    cli.current_dir(dir)
+        .env("NEOBLENDER_DAEMON", "0")
+        .env("NB_DISABLE_METAL", "1")
+        .env("CUDA_VISIBLE_DEVICES", "-1")
+        .env("NB_CACHE_DIR", dir.join("cache"))
+        .env("NB_STILL_GUIDED_CHROMA", if chroma_region { "1" } else { "0" })
+        .args(args)
+        .args(["--out", "kept.glb", "--device", "gpu", "-W", "32", "-H", "24"]);
+    if !args.contains(&"--lightmix") && !args.contains(&"--lights") {
+        cli.args(["--pathtrace", "x.png"]);
+    }
+    let expected = if chroma_region {
+        cli.args(["--region", "4,4,8,8"]);
+        "NB_STILL_GUIDED_CHROMA=1 requires a full frame"
+    } else {
+        "no GPU backend available for path-traced still"
+    };
+    let result = run_cli(&mut cli, &["--json"], false);
+    assert!(
+        result["error"]["message"].as_str().unwrap().contains(expected),
+        "{result}"
+    );
+    assert_eq!(result["artifacts"], serde_json::json!([]), "{result}");
+    for file in files {
+        assert_eq!(
+            std::fs::read(dir.join(file)).unwrap(),
+            file.as_bytes(),
+            "{file}: {result}"
+        );
+    }
+}
+
+#[test]
+fn still_preflight_preserves_companion_exports_and_region_backup() {
+    let dir = std::env::temp_dir().join(format!("nb-still-preflight-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("scene.nb"), "part=cube(1)\n").unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/05_bpy_compat.py");
+    let bpy = [
+        "bpy",
+        src.to_str().unwrap(),
+        "--native-only",
+        "--ir",
+        "scene.json",
+        "--seed",
+        "3",
+    ];
+    assert_still_preflight_rejected(&dir, &["eval", "scene.nb"], false);
+    assert_still_preflight_rejected(&dir, &["eval", "scene.nb", "--lightmix", "x.exr"], false);
+    assert_still_preflight_rejected(&dir, &["eval", "scene.nb", "--lights", "x.png"], false);
+    for chroma_region in [false, true] {
+        assert_still_preflight_rejected(&dir, &["eval", "scene.nb", "--seed", "3"], chroma_region);
+        assert_still_preflight_rejected(&dir, &bpy, chroma_region);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn assert_gpu_movie_rejected(dir: &Path, args: &[&str], history: Option<(&str, &str)>, expected: &str) {
+    let glb = dir.join("kept.glb");
+    let movie = dir.join("x.mp4");
+    std::fs::write(&glb, b"keep mesh").unwrap();
+    std::fs::write(&movie, b"keep movie").unwrap();
+    let mut cli = Command::new(CLI);
+    cli.current_dir(dir)
+        .env("NEOBLENDER_DAEMON", "0")
+        .env("NB_DISABLE_METAL", "1")
+        .env("CUDA_VISIBLE_DEVICES", "-1")
+        .env("NB_CACHE_DIR", dir.join("cache"));
+    for key in [
+        "DEVICE",
+        "VIDEO_DENOISE",
+        "ANIM_TRANSPORT",
+        "ANIM_SHOT",
+        "ANIM_STABLE_SPP",
+        "MP4_FRAME_RANGE",
+    ] {
+        cli.env_remove(format!("NB_{key}")).env_remove(format!("HB_{key}"));
+    }
+    if let Some((key, value)) = history {
+        cli.env(key, value);
+    }
+    cli.args(args).args([
+        "--out",
+        "kept.glb",
+        "--mp4",
+        "x.mp4",
+        "--mp4-pathtrace",
+        "--device",
+        "gpu",
+        "-W",
+        "32",
+        "-H",
+        "24",
+    ]);
+    let result = run_cli(&mut cli, &["--json"], false);
+    assert_eq!(std::fs::read(glb).unwrap(), b"keep mesh", "{result}");
+    assert_eq!(std::fs::read(movie).unwrap(), b"keep movie", "{result}");
+    assert_eq!(result["artifacts"], serde_json::json!([]), "{result}");
+    assert!(
+        result["error"]["message"].as_str().unwrap().contains(expected),
+        "{result}"
+    );
+}
+
+#[test]
+fn gpu_movie_checks_the_selected_sampler_before_exporting() {
+    let dir = std::env::temp_dir().join(format!("nb-gpu-movie-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("scene.nb"), "timeline(fps=24,frames=2)\npart=cube(1)\n").unwrap();
+    let seeded = ["eval", "scene.nb", "-s", "2", "--seed", "3"];
+    for history in [
+        ("NB_VIDEO_DENOISE", "temporal"),
+        ("NB_ANIM_TRANSPORT", "1"),
+        ("NB_ANIM_SHOT", "1"),
+        ("NB_ANIM_STABLE_SPP", "1"),
+    ] {
+        // The incompatible seed must be reported even on machines without a GPU.
+        assert_gpu_movie_rejected(&dir, &seeded, Some(history), "--seed requires the native video sampler");
+    }
+    assert_gpu_movie_rejected(&dir, &seeded, None, NO_VIDEO_GPU);
+    assert_gpu_movie_rejected(&dir, &["eval", "scene.nb", "-s", "2"], None, NO_VIDEO_GPU);
+    assert_gpu_movie_rejected(&dir, &["eval", "scene.nb"], None, NO_VIDEO_GPU);
+    // Scene incompatibility must be reported even on a host without a GPU.
+    std::fs::write(
+        dir.join("scene.nb"),
+        "timeline(fps=24,frames=2)\npart=cube(1)\nshot(\"hero_dark\",subject=part,bloom=.2)\n",
+    )
+    .unwrap();
+    for args in [&seeded[..], &["eval", "scene.nb"]] {
+        assert_gpu_movie_rejected(&dir, args, None, "GPU animation does not support bloom");
+    }
+    std::fs::write(
+        dir.join("scene.nb"),
+        "timeline(fps=24,frames=2)\npart=cube(1)\ncam(\"hero\",pos=(0,-5,0),target=(0,0,0),lens=24)\nanim_cam(\"hero\",0..0.5,lens=(24,96),ease=\"step\")\n",
+    )
+    .unwrap();
+    for (spp, error) in [("1", "cannot align camera cuts"), ("16", NO_VIDEO_GPU)] {
+        let args = [
+            "eval",
+            "scene.nb",
+            "--shutter",
+            "1",
+            "--motion-steps",
+            "1",
+            "-s",
+            spp,
+            "--mp4-range",
+            "0:0",
+        ];
+        assert_gpu_movie_rejected(&dir, &args, None, error);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn bpy_ir_waits_for_gpu_movie_preflight() {
+    let dir = std::env::temp_dir().join(format!("nb-bpy-gpu-movie-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/05_bpy_compat.py");
+    let args = ["bpy", src.to_str().unwrap(), "--native-only", "--ir", "scene.json"];
+    let ir = dir.join("scene.json");
+    std::fs::write(&ir, b"keep ir").unwrap();
+    assert_gpu_movie_rejected(&dir, &args, None, NO_VIDEO_GPU);
+    assert_eq!(std::fs::read(&ir).unwrap(), b"keep ir");
+
+    let mut cli = Command::new(CLI);
+    cli.current_dir(&dir).env("NEOBLENDER_DAEMON", "0").args(args);
+    let result = run_cli(&mut cli, &["--json"], true);
+    assert_eq!(result["artifacts"][0]["kind"], "ir", "{result}");
+    let scene: neoblender_ir::Scene = serde_json::from_slice(&std::fs::read(ir).unwrap()).unwrap();
+    assert_eq!(scene.objects.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1111,7 +1377,7 @@ fn cpu_seed_matches_static_video_stills_regions_and_lightmix() {
         &["--pt", "still.png", "--seed", "-1"],
         &["--pt", "still.png", "--seed", "4294967296"],
         &["--pt", "still.png", "--seed", "0", "--seed", "9"],
-        &["--pt", "still.png", "--device", "gpu", "--seed", "3"],
+        &["--lightmix", "film.exr", "--device", "gpu", "--seed", "3"],
         &["--mp4", "hold.mp4", "--mp4-pathtrace", "--no-temporal", "--seed", "3"],
     ] {
         let r = eval(&[&["--out", "kept.glb"][..], invalid].concat(), true, false);

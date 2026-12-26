@@ -332,6 +332,9 @@ impl AnimTrack {
         let raw_t = ((f - k0.frame) / span).clamp(0.0, 1.0);
 
         match k0.easing {
+            // The key search already selected [k0.frame, k1.frame). Even
+            // k1.frame.next_down() can round to 1.0 after normalization.
+            Easing::Step => Some(k0.value),
             Easing::CatmullRom => {
                 let km1 = if i > 0 { &self.keyframes[i - 1] } else { k0 };
                 let kp2 = if i + 2 < n { &self.keyframes[i + 2] } else { k1 };
@@ -520,4 +523,51 @@ pub struct EvaluatedFrame {
     pub camera_target: [f64; 3],
     pub camera_optics: CameraOptics,
     pub scene_aabb: Aabb,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stepped_track(channel: AnimChannel, start: f64, cut: f64) -> AnimTrack {
+        AnimTrack {
+            target_id: "hero".into(),
+            channel,
+            keyframes: vec![
+                Keyframe {
+                    frame: start,
+                    value: [24., -3., 2.],
+                    easing: Easing::Step,
+                },
+                Keyframe {
+                    frame: cut,
+                    value: [96., 5., -8.],
+                    easing: Easing::Linear,
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn scalar_lens_step_holds_until_the_last_key() {
+        let track = stepped_track(AnimChannel::CameraLens, 0.3, 1.);
+        let mut optics = CameraOptics::default();
+        optics.sample_track(&track, 1_f64.next_down());
+        assert_eq!(optics.lens_mm, Some(24.));
+        optics.sample_track(&track, 1.);
+        assert_eq!(optics.lens_mm, Some(96.));
+    }
+
+    #[test]
+    fn vector_step_holds_until_the_interior_key_then_interpolates() {
+        let mut track = stepped_track(AnimChannel::CameraPos, 0.15, 0.5);
+        track.keyframes.push(Keyframe {
+            frame: 1.,
+            value: [144., 15., 16.],
+            easing: Easing::Linear,
+        });
+        assert_eq!(track.sample(0.5_f64.next_down()), Some([24., -3., 2.]));
+        assert_eq!(track.sample(0.5), Some([96., 5., -8.]));
+        assert_eq!(track.sample(0.75), Some([120., 10., 4.]));
+    }
 }

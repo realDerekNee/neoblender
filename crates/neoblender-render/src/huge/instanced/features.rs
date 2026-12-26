@@ -7,17 +7,31 @@ use serde_json::Value;
 pub(super) struct Features {
     pub(super) extended: bool,
     pub(super) emitter: bool,
+    pub(super) queries: bool,
+    pub(super) mixed: bool,
+    pub(super) generated_shift: bool,
+    pub(super) bump: bool,
+    pub(super) hosek: bool,
+    pub(super) legacy_walk: bool,
+    pub(super) beckmann: bool,
     pub(super) lobes: usize,
 }
 
 impl Features {
     pub(super) fn observe(&mut self, material: &Value) {
+        self.mixed |= material.get("medium_index").is_some();
         let graph = &material["node_graph"];
         if graph["version"] != 2 {
             self.extended = true;
             return;
         }
         let ops = graph["ops"].as_array().unwrap();
+        self.generated_shift |= ops
+            .iter()
+            .any(|op| op[0] == "channel_data" && op[1].as_u64().is_some_and(|mode| matches!(mode % 8, 5 | 6)));
+        self.hosek |= ops.iter().any(|op| op[0] == "hosek_sky");
+        self.bump |= ops.iter().any(|op| op[0] == "bump");
+        self.queries |= ops.iter().any(|op| op[0] == "occlusion");
         let literal = |i: &Value| -> Option<f32> {
             let op = &ops[i.as_u64()? as usize];
             (op[0] == "constant")
@@ -29,6 +43,7 @@ impl Features {
             let sockets = &leaf[2];
             let enabled = |i: usize| literal(&sockets[i]) != Some(0.);
             let kind = leaf[0].as_u64().unwrap();
+            self.beckmann |= kind == 2 && leaf[1] == 2;
             // This is a proposal hint. A linked color may be black at some
             // samples, but that must never cull a light or change its power.
             if matches!(kind, 0 | 7) && enabled(0) && enabled(24) {
@@ -48,6 +63,7 @@ impl Features {
                     } else {
                         literal(&sockets[27])
                     };
+                    self.legacy_walk |= kind == 0 && mode.is_none_or(|x| x == 1.);
                     // Thin wall, sheen and iridescence require the full model.
                     if enabled(13) || enabled(21) || mode.is_none_or(|x| x == 4.) {
                         self.extended = true;
@@ -78,7 +94,15 @@ impl Features {
 
     pub(super) fn defines(&self) -> String {
         format!(
-            "#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            "{}{}{}#define NB_BUMP_FOOTPRINT {}\n#define NB_COMPACT {}\n#define NB_LOBES {}\n",
+            if self.beckmann { "#define NB_BECKMANN 1\n" } else { "" },
+            if self.hosek { "#define NB_HOSEK 1\n" } else { "" },
+            if self.legacy_walk {
+                "#define NB_LEGACY_WALK 1\n"
+            } else {
+                ""
+            },
+            u8::from(self.bump),
             u8::from(!self.extended),
             self.slots()
         )
@@ -96,6 +120,48 @@ mod tests {
         json!({"node_graph":{"version":2,"ops":[["constant",0,[],[[0,0,0,0]]],
             ["coord",0,[],[]],["constant",0,[],[[5,5,5,5]]],["combine",0,[2,0,0],[]]],
             "leaves":[[0,1,sockets],[14,1,vec![0;28]],[14,0,vec![0;28]]]}})
+    }
+
+    #[test]
+    fn beckmann_is_specialized_per_graph_and_survives_mixed_lobes() {
+        let mut m = program();
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(!f.defines().contains("NB_BECKMANN"));
+        m["node_graph"]["leaves"][0] = json!([2, 2, vec![0; 28]]);
+        f.observe(&m);
+        f.observe(&program());
+        assert!(f.defines().contains("#define NB_BECKMANN 1"));
+    }
+
+    #[test]
+    fn camera_bump_is_independent_of_volume_boundaries() {
+        let mut m = program();
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(!f.bump);
+        m["node_graph"]["ops"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["bump", 0, [0, 1, 2, 1, 2, 2], []]));
+        f.observe(&m);
+        assert!(f.bump && !f.mixed);
+    }
+
+    #[test]
+    fn diffusion_profile_is_taken_from_the_active_shader() {
+        for (v, enabled) in [(0, false), (1, true), (2, false), (3, false), (4, false), (5, false)] {
+            let mut m = program();
+            m["node_graph"]["ops"][2][3][0][0] = json!(v);
+            let mut f = Features::default();
+            f.observe(&m);
+            assert_eq!(f.defines().contains("NB_LEGACY_WALK"), enabled);
+        }
+        let mut m = program();
+        m["node_graph"]["ops"][3][2][0] = json!(1);
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(f.legacy_walk);
     }
 
     #[test]

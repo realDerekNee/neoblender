@@ -868,15 +868,52 @@ struct Closure {
 #ifdef NB_INSTANCED
     // Diffusion replaces the surface closures, but the outgoing ray still
     // crosses the dielectric interface. Retain its roughness and relative IOR.
-    // A single dielectric sitting on a diffuse substrate. This cover must
-    // see the same angular loss at an ordinary hit and a projected exit.
-    bool diffuse_cover = false;
     float3 bssrdf_exit = float3(0);
 #endif
 #endif
 };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
-struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
+#if (defined(NB_INSTANCED) && NB_CAMERA_GUIDES && NB_ADAPTIVE && NB_WAVE && !NB_SCATTERING && !NB_OPTICAL_TREE)
+#define NB_PATH_FEATURES 1
+#else
+#define NB_PATH_FEATURES 0
+#endif
+struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w;
+#if NB_PATH_FEATURES
+    float3 diffuse, specular, normal;
+#endif
+};
+
+// Cycles averages the closure normals. A shorter vector carries the
+// disagreement between normals, including a mix of mapped and bare BSDFs.
+inline float3 first_guide_normal(thread const Aov &aov) {
+#if NB_PATH_FEATURES
+    float3 sum=aov.normal;
+#else
+    float3 sum=aov.nsum;
+#endif
+    return aov.sum_w>0.f?sum/aov.sum_w:float3(0.f);
+}
+
+#if NB_PATH_FEATURES
+inline void feature_lobe(thread Aov &aov, float3 albedo, float3 normal, float alpha) {
+    float diffuse=smoothstep(0.f,.15f,alpha);
+    float weight=avg3(albedo);
+    aov.diffuse+=albedo*diffuse;
+    aov.specular+=albedo*(1.f-diffuse);
+    aov.normal+=normal*weight;
+    aov.sum_w+=weight;
+    aov.nonspec_w+=weight*diffuse;
+}
+
+// As in Cycles film_write_denoising_features_surface: transmission through
+// a transparent closure is independent of the diffuse fraction.
+inline float3 deferred_albedo(thread const Aov &guides, float3 tr, thread float &f) {
+    f=guides.sum_w>0.f?smoothstep(0.f,.5f,guides.nonspec_w/guides.sum_w):0.f;
+    float3 deferred=guides.specular*(1.f-f)+tr;
+    return maxc(abs(deferred))>1.e-4f?deferred:float3(0);
+}
+#endif
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
@@ -885,17 +922,35 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
+#if NB_PATH_FEATURES
+            bool glossy=(l.kind>=K_SPEC && l.kind<=K_GLASS) || l.kind==K_THIN;
+            // A delta closure has zero diffuse feature weight. Its colour
+            // belongs only to the deferred path, even on a mixed first hit.
+            bool singular=glossy && guide_alpha==0.f;
+#else
+            constexpr bool singular=false;
+#endif
             // guide_alpha is GGX alpha, i.e. perceptual roughness squared.
             // Follow only near-delta chains; rough metal surfaces must contribute
             // their albedo and normal instead of noisy reflected scenery.
             if (l.kind == K_DIFFUSE || guide_alpha > GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
                 aov.diff_alb += albedo;
+#if !NB_PATH_FEATURES
                 aov.nonspec_w += l.sw;
-            } else {
+#endif
+            } else if (!singular) {
                 aov.spec_alb += albedo;
             }
             aov.nsum += l.n * l.sw;
+#if NB_PATH_FEATURES
+            // Feature weights use closure albedo, not the sampling
+            // probabilities modified by the integrator.
+            float alpha=glossy?guide_alpha:1.f;
+            if(glossy && l.axis.w>0.f)alpha=sqrt(max(0.f,alpha*l.axis.w));
+            feature_lobe(aov,albedo,l.n,alpha);
+#else
             aov.sum_w += l.sw;
+#endif
         }
     }
 }
@@ -1223,6 +1278,100 @@ inline float3 legacy_hair_sample(thread const Lobe &l,float3 wi,float2 uv,thread
 }
 
 // returns f*cos in xyz, pdf in w
+#ifdef NB_BECKMANN
+// Single-scatter Beckmann Glossy. Use the same stretched frame for the
+// visible-normal density and the draw, including anisotropic and blurred lobes.
+inline float2 beckmann_width(thread const Lobe &l) {
+    return float2(l.alpha, l.axis.w > 0.f ? l.axis.w : l.alpha);
+}
+inline float beckmann_lambda(float3 v, float2 width) {
+    float2 xy = v.xy * width;
+    float a = v.z * rsqrt(max(dot(xy, xy), 1.e-30f));
+    if (a >= 1.6f) return 0.f;
+    return max(0.f, (1.f - 1.259f*a + .396f*a*a) / (3.535f*a + 2.181f*a*a));
+}
+inline float4 beckmann_glossy(thread const Lobe &l, float3 wi, float3 wo, float3 h) {
+    float3 t, b;
+    if (l.axis.w > 0.f) { t = l.axis.xyz; b = cross(l.n, t); }
+    else make_frame(l.n, t, b);
+    float2 width = beckmann_width(l);
+    float3 m = to_local(h, t, b, l.n);
+    float2 slope = m.xy / (width * m.z);
+    float z2 = m.z*m.z;
+    float d = exp(-dot(slope, slope)) * INV_PI_F / (width.x * width.y * z2 * z2);
+    float3 i = to_local(wi, t, b, l.n);
+    float gi = 1.f + beckmann_lambda(i, width);
+    float go = beckmann_lambda(to_local(wo, t, b, l.n), width);
+    float common = .25f*d / i.z;
+    return float4(l.weight * l.tint * (common / (gi + go)), common / gi);
+}
+
+// Inverse error function, Giles' two-interval single-precision approximation.
+inline float beckmann_quantile(float x) {
+    x = clamp(x, -.99999994f, .99999994f);
+    float w = -log((1.f-x)*(1.f+x));
+    float p;
+    if (w < 5.f) {
+        w -= 2.5f;
+        p = 2.81022636e-8f;
+        p = p*w + 3.43273939e-7f;
+        p = p*w - 3.5233877e-6f;
+        p = p*w - 4.39150654e-6f;
+        p = p*w + .00021858087f;
+        p = p*w - .00125372503f;
+        p = p*w - .00417768164f;
+        p = p*w + .246640727f;
+        p = p*w + 1.50140941f;
+    } else {
+        w = sqrt(w) - 3.f;
+        p = -.000200214257f;
+        p = p*w + .000100950558f;
+        p = p*w + .00134934322f;
+        p = p*w - .00367342844f;
+        p = p*w + .00573950773f;
+        p = p*w - .0076224613f;
+        p = p*w + .00943887047f;
+        p = p*w + 1.00167406f;
+        p = p*w + 2.83297682f;
+    }
+    return p*x;
+}
+inline float3 beckmann_visible(float3 wi, float2 width, float2 u) {
+    float2 projected = wi.xy * width;
+    float len = length(projected);
+    if (len < 1.e-5f * wi.z) {
+        float r = sqrt(-log(max(1.f-u.x, 1.e-8f)));
+        return normalize(float3(width * r * float2(cos(TAU_F*u.y), sin(TAU_F*u.y)), 1.f));
+    }
+    // In the plane of incidence the unnormalized CDF is
+    // 1 + erf(s) + tan(theta)/sqrt(pi) * exp(-s^2), s <= cot(theta).
+    float cot = wi.z / len;
+    float k = .564189584f / cot;
+    float t = 1.f / (1.f + .3275911f*cot);
+    float tail = exp(-cot*cot);
+    float upper = 1.f - tail*t*((((1.061405429f*t - 1.453152027f)*t +
+                       1.421413741f)*t - .284496736f)*t + .254829592f);
+    float target = u.x * (1.f + upper + k*tail);
+    // Initialize by approximating exp(-s^2) with 1 - erf(s)^2.
+    float y = u.x * (1.f + upper + k*(1.f - upper*upper));
+    float a = 1.f + 2.f*k;
+    float lo = -1.f, hi = upper;
+    float x = 2.f*y / (a + sqrt(max(0.f, a*a - 4.f*k*y))) - 1.f;
+    float s = beckmann_quantile(x);
+    for (uint j = 0; j < 4; ++j) {
+        float err = (1.f + x - target) + k*exp(-s*s);
+        if (abs(err) <= 1.e-6f*(1.f+k)) break;
+        if (err > 0.f) hi = x; else lo = x;
+        float step = x - err / max(1.e-7f, 1.f - s/cot);
+        x = step > lo && step < hi ? step : .5f*(lo+hi);
+        s = beckmann_quantile(x);
+    }
+    float2 axis = projected / len;
+    float2 slope = s*axis + beckmann_quantile(2.f*u.y - 1.f)*float2(-axis.y, axis.x);
+    return normalize(float3(-slope * width, 1.f));
+}
+#endif
+
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans, bool directional = false) {
     if (l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
@@ -1291,6 +1440,9 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float cni = dot(n, wi), cno = dot(n, wo);
         if (cni <= 0.0f || cno <= 0.0f) return float4(0);
         float3 h = safe_normalize(wi + wo);
+#ifdef NB_BECKMANN
+        if (l.kind == K_METAL && l.eta == -2.f) return beckmann_glossy(l, wi, wo, h);
+#endif
         float chi = max(dot(h, wi), 0.0f);
         float3 f;
 #ifdef NB_NODES
@@ -1520,23 +1672,9 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     }
 #endif
     if (l.kind == K_GLASS && !(c.caustics & (trans ? 2u : 1u))) return float4(0);
-    if (c.directional) {
-#ifdef NB_INSTANCED
-        if (c.diffuse_cover) {
-            if (l.kind == K_DIFFUSE) r.xyz *= exit_layer(c, l.kind, wo);
-            if (l.kind == K_SPEC && !trans && l.alpha > 1.e-4f && dot(l.n, wo) > 0.f) {
-                // Multiple reflection replaces the incident gain here. It
-                // contributes to the value, never to the proposal PDF.
-                float2 loss = max(1.f - tab_e(c.tab, l.alpha, max(0.f, dot(l.n, wi))), float2(0));
-                float mu = dot(l.n, wo);
-                float missing = max(0.f, 1.f - tab_e(c.tab, l.alpha, mu).x);
-                float energy = loss.x * missing * mu * INV_PI_F / max(loss.y, 1.e-8f);
-                r.xyz += l.weight * multi_tint(float3(fresnel_dielectric_fss(l.eta)), loss.y) * energy;
-            }
-        }
-#endif
-        return r;
-    }
+    // Directional closures already include the incident-angle GGX
+    // compensation and the attenuation of the layers below it.
+    if (c.directional) return r;
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = cosine_mixture(l.kind, loss.x);
     r.w *= 1.f - p;
@@ -1648,7 +1786,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     if (l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
-        f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
+        // A standalone Glossy has a constant tint even in the delta limit.
+        // Only the metallic Principled lobe uses the grazing-angle Schlick term.
+        f = l.weight * (l.eta < 0.f ? l.tint : mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f)));
         pdf = l.sw / c.sw_sum;
         label = L_MIRROR;
         return dot(c.ng, wo) > 0.f;
@@ -1840,6 +1980,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
 #ifdef NB_NODES
         if(l.axis.w>0.f)hl=node_vndf(wil,max(float2(l.alpha,l.axis.w),float2(1.e-5f)),u.yz);
+#ifdef NB_BECKMANN
+        if (l.kind == K_METAL && l.eta == -2.f) hl = beckmann_visible(wil, beckmann_width(l), u.yz);
+#endif
 #endif
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
@@ -1953,7 +2096,7 @@ inline float env_pdf(thread const Ctx &c, float3 d) {
     uint j = min(uint((1.0f - uv.y) * float(c.P->env_h)), c.P->env_h - 1);
     return env_pdf_texel(c, i, j);
 }
-inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
+inline bool env_sample(thread const Ctx &c, float u1, float u2, float coin, thread float3 &d, thread float3 &le, thread float &pdf) {
     if (env_black(c)) return false;
     if ((c.P->env_solid & 1u) != 0u) {
         float z = 1.0f - 2.0f * u1;
@@ -1965,21 +2108,16 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
         return true;
     }
     uint w = c.P->env_w, h = c.P->env_h;
-    uint n = w * h;
-    float scaled = u1 * float(n);
-    uint idx = min(uint(scaled), n - 1u);
-    float rem = clamp(scaled - float(idx), 0.0f, 1.0f);
+    // A single 24-bit draw cannot address every 8K texel, let alone
+    // supply an alias decision too. Pick the axes independently, keeping
+    // the sub-texel fractions for jitter and a separate draw for the coin.
+    float sx = u1 * float(w), sy = u2 * float(h);
+    uint col = min(uint(sx), w - 1u), row_index = min(uint(sy), h - 1u);
+    uint idx = row_index * w + col;
     AliasEntry e = c.env_alias[idx];
-    uint k;
-    float fx;
-    if (rem < e.prob) {
-        k = idx;
-        fx = e.prob > 0.0f ? clamp(rem / e.prob, 0.0f, 1.0f) : 0.5f;
-    } else {
-        k = e.alias;
-        float denom = 1.0f - e.prob;
-        fx = denom > 0.0f ? clamp((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
-    }
+    uint k = coin < e.prob ? idx : e.alias;
+    float fx = sx - float(col);
+    u2 = sy - float(row_index);
     // Invert the Mapping rotation for source-to-world sampling.
     fx += c.P->env_solid_color.w * float(w);
     uint j = k / w;
@@ -2153,13 +2291,14 @@ inline float window_pdf(thread const Ctx &c,float3 p,float3 d) {
     return total>0.f ? .15f*uniform+.85f*xp/total : uniform;
 }
 inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d,thread float3 &le,thread float &pdf){
-    if(c.P->limits.w<=1u) return env_sample(c,u.y,u.z,d,le,pdf);
+    if(c.P->limits.w<=1u) return env_sample(c,u.y,u.z,u.w,d,le,pdf);
     float sum=0.f;
-    if(u.w<.85f){
+    const float mass = .85f;
+    if(u.w<mass){
         for(uint k=1u;k<c.P->limits.w;k++) sum+=portal_weight(c.lights[c.P->n_lights+k-1u],p);
     }
     if(sum>0.f){
-        float f=min(u.w/.85f,.9999999f)*sum;
+        float f=min(u.w/mass,.9999999f)*sum;
         uint chosen=0u;
         for(uint k=1u;k<c.P->limits.w;k++){
             uint i=c.P->n_lights+k-1u;
@@ -2175,7 +2314,12 @@ inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d
         else
             d=safe_normalize(l.a.xyz-p+(u.y-.5f)*l.b.xyz*l.a.w+(u.z-.5f)*l.c.xyz*l.b.w);
         le=env_eval(c,d);
-    } else if(!env_sample(c,u.y,u.z,d,le,pdf)) return false;
+    } else {
+        // Condition on the chosen interval. A zero-weight portal falls
+        // back to the environment from the lower interval as well.
+        float coin = u.w < mass ? u.w / mass : (u.w - mass) / (1.f - mass);
+        if(!env_sample(c,u.y,u.z,min(coin,.99999994f),d,le,pdf)) return false;
+    }
     pdf=window_pdf(c,p,d);
     return pdf>0.f && isfinite(pdf);
 }
@@ -2195,8 +2339,11 @@ inline float3 rect_radiance(LightG l, float distance) {
 }
 // Off-axis film shift changes the ray slope, not the thin-lens focal plane.
 // Blender's near clip applies only to primary rays, after sampling the lens.
+inline float primary_clip_distance(constant Params &P, float3 d) {
+    return P.eye.w > 0.f ? P.eye.w / max(dot(P.fwd.xyz,d), 1.e-6f) : 0.f;
+}
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
-    return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
+    return P.eye.w>0.f ? o + d*primary_clip_distance(P,d) : o;
 }
 struct LightSample { float reference_ratio; float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
 
@@ -4167,7 +4314,6 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         device const MatG &m = c.mats[fiber?P.curves.y:tri.mat];
         float3 p = surface_point(c, o, d, h.t, h.tri, h.u, h.v);
         bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
-        if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
         float3 wi = -d;
         float3 gn = tri.gn.xyz;
@@ -4276,6 +4422,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        // Split continuations close the guides and retain the front branch's depth.
+        if (st.camera_ray && st.aov_open) st.prim_depth = min(primary_clip_distance(P, d) + st.path_len, 65000.0f);
         if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
         float3 base = m.base.xyz;
         float rough = m.base.w;
@@ -6125,7 +6273,6 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
             if (camera_ray) {
-                outs[pid].nrm.w = half(min(wh.x, 65000.0f));
                 // Both modes keep L.w positive for valid samples. They
                 // are mutually exclusive. Count primary glass for focus,
                 // or matte primary receivers in the diffuse experiment.
@@ -6163,6 +6310,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
             }
 
+            if (camera_ray) outs[pid].nrm.w = half(min(primary_clip_distance(P, d) + mis_distance + wh.x, 65000.0f));
             float3 base = m.base.xyz;
             float rough = m.base.w;
             if (m.proc != 0u) {

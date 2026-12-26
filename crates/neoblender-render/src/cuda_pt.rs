@@ -1507,6 +1507,7 @@ pub(crate) fn render(
     display: Option<(crate::tonemap::ViewTransform, f32)>,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
+    ctx.validate_cuda_visibility()?;
     if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
         return Err("local volumes and volume bounces require CPU or Metal".into());
     }
@@ -1737,6 +1738,7 @@ pub struct GpuAnimProfile {
 /// updates, like the Metal session, to keep traversal quality).
 pub(crate) struct GpuAnimSession {
     scene: Scene,
+    emitters: crate::pathtracer::AnimEmitters,
     /// Scene template for the per-frame launch parameters (camera comes per sub-step).
     lights_n: u32,
     mesh_n: u32,
@@ -1781,6 +1783,7 @@ pub(crate) struct GpuAnimSession {
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+        ctx.validate_cuda_visibility()?;
         if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
             return Err("local volumes and volume bounces require CPU or Metal".into());
         }
@@ -1808,6 +1811,7 @@ impl GpuAnimSession {
         let ext_p = base_params(ctx, &cam0, 1, 1, 0, 0, 0, 0, false);
         Ok(Self {
             scene,
+            emitters: crate::pathtracer::AnimEmitters::new(&ctx.mats, ctx.raster_emission_visible),
             lights_n: pk.lights.len() as u32,
             mesh_n: pk.meshl.len() as u32,
             env_entry: ls.env_entry.map_or(-1, |e| e as i32),
@@ -1860,6 +1864,11 @@ impl GpuAnimSession {
     ) -> Result<(), String> {
         if dirty_ranges.is_empty() {
             return Ok(());
+        }
+        // The update ABI only patches geometry. A moving emitter needs
+        // a new selection table and reciprocal mesh-light probabilities.
+        if self.emitters.moved(tris, dirty_ranges) {
+            return Err("CUDA animation does not support moving mesh lights".into());
         }
         // Staging copies for this update (the shim copies them before returning).
         let mut tg: Vec<TriG> = Vec::new();
@@ -1966,6 +1975,7 @@ impl GpuAnimSession {
         sample_start: u32,
         sample_count: u32,
         total_spp: u32,
+        shutter_weight: f32,
         seed: u32,
         denoise: bool,
         finalize: bool,
@@ -2002,7 +2012,8 @@ impl GpuAnimSession {
             n_sel: self.n_sel,
             env_solid_color: self.env_solid_color,
             eye: v4(cam0.eye, 0.0),
-            fwd: v4(cam0.fwd, 0.0),
+            // Preserve the time interval's weight across split launches.
+            fwd: v4(cam0.fwd, shutter_weight),
             right: v4(cam0.right, 0.0),
             up: v4(cam0.up, 0.0),
             half_w: cam0.half_w,
@@ -2018,10 +2029,11 @@ impl GpuAnimSession {
             adaptive_min_spp: total_spp,
             has_cam_motion: cam1.is_some() as u32,
             pad_a1: 0,
-            eye1: cam1.map_or([0.0; 4], |c| v4(c.eye, 0.0)),
-            fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, 0.0)),
-            right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
-            up1: cam1.map_or([0.0; 4], |c| v4(c.up, 0.0)),
+            // Pack the end-of-shutter optics in the unused w lanes (NbParams).
+            eye1: cam1.map_or([0.0; 4], |c| v4(c.eye, c.aperture)),
+            fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, c.focus)),
+            right1: cam1.map_or([0.0; 4], |c| v4(c.right, c.half_w)),
+            up1: cam1.map_or([0.0; 4], |c| v4(c.up, c.half_h)),
             camera_bg: self.camera_bg,
             raster_lighting: self.raster_lighting,
             fog: self.fog,

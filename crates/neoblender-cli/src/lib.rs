@@ -326,7 +326,7 @@ fn run(args: &[String]) -> Result<(), String> {
         return Err("--require-expect is only available for DSL scripts with eval".into());
     }
     match args[1].as_str() {
-        "eval" => cmd_eval_scene(&args[2..], None),
+        "eval" => cmd_eval_scene(&args[2..], None, None),
         "bpy" => bpy::run(&args[2..]),
         "three" => three::run(&args[2..]),
         "render" => {
@@ -660,21 +660,27 @@ fn blend_notes(st: &neoblender_bridge::CompileStats) -> String {
     notes
 }
 
-fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(), String> {
-    eval_returning_scene(args, ir).map(drop)
+fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Option<&str>) -> Result<(), String> {
+    eval_returning_scene(args, ir, ir_out).map(drop)
 }
 
 // A capture can render a movie, then export the very same timeline.
 // Return ownership after this pass instead of cloning the scene for each output.
-fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<neoblender_ir::Scene, String> {
-    eval_with_sheet(args, ir, None)
+fn eval_returning_scene(
+    args: &[String],
+    ir: Option<neoblender_ir::Scene>,
+    ir_out: Option<&str>,
+) -> Result<neoblender_ir::Scene, String> {
+    eval_with_sheet(args, ir, None, ir_out)
 }
 
 fn eval_with_sheet(
     args: &[String],
     mut ir: Option<neoblender_ir::Scene>,
     sheet: Option<three::CaptureSheet>,
+    ir_out: Option<&str>,
 ) -> Result<neoblender_ir::Scene, String> {
+    use neoblender_render::video::VideoSampling;
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
     let mut outs: Vec<String> = Vec::new();
@@ -1039,6 +1045,13 @@ fn eval_with_sheet(
     if ir.is_none() {
         destinations::scene(script_path.as_deref().filter(|p| *p != "-"), args, None)?;
     }
+    let write_ir = |scene: &neoblender_ir::Scene| -> Result<(), String> {
+        if let Some(path) = ir_out {
+            std::fs::write(path, serde_json::to_vec(scene).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            artifact(Path::new(path), "ir", serde_json::json!({}));
+        }
+        Ok(())
+    };
     let table = agx::source(args)?;
     if revert {
         if table.is_some() {
@@ -1053,6 +1066,10 @@ fn eval_with_sheet(
         // Put the pixels of the last region render back; the scene is not evaluated.
         if region_arg.is_some() {
             return Err("--revert undoes the last --region render; use one or the other".into());
+        }
+        // Native bpy can export its captured IR even when only reverting a still.
+        if let Some(scene) = &ir {
+            write_ir(scene)?;
         }
         let p = pathtrace_out.as_deref().unwrap_or_default();
         let t = Instant::now();
@@ -1074,6 +1091,9 @@ fn eval_with_sheet(
         .as_deref()
         .map(|r| neoblender_render::region::parse_region(r, width, height))
         .transpose()?;
+    if region.is_some() {
+        neoblender_render::region::validate_region_effects()?;
+    }
     if samples.is_none() {
         samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
@@ -1088,7 +1108,8 @@ fn eval_with_sheet(
             return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
         }
     }
-    let seed = requests::sampling_seed(explicit_seed, &mut device)?;
+    let gpu_native = (pathtrace_out.is_some() || mp4_pathtrace) && lights_out.is_none() && lightmix_out.is_none();
+    let seed = requests::sampling_seed(explicit_seed, &mut device, gpu_native)?;
     if glass_samples.is_some() && !trace_requested {
         return Err("--glass-samples requires --pathtrace, --lightmix, --lights or --mp4-pathtrace".into());
     }
@@ -1111,32 +1132,44 @@ fn eval_with_sheet(
         motion_steps,
         temporal_stability: !no_temporal,
     };
-    let filter = temporal_filter.map(|flag| {
-        use neoblender_render::video::VideoSampling;
-        if flag == "--temporal-filter=centered" {
-            VideoSampling::CpuCentered {
-                seed: explicit_seed,
-                glass_samples,
-            }
-        } else {
-            VideoSampling::CpuReproject {
-                seed: explicit_seed,
-                glass_samples,
-            }
-        }
-    });
-    if let Some(policy) = filter {
+    // Validate exactly the policy passed to the encoder, including GPU seeds and
+    // unseeded explicit devices, before prewarming or writing any companion file.
+    let traced_movie = mp4_out.is_some() && mp4_pathtrace;
+    let traced_still = pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || shots_out.is_some();
+    let (movie_mode, movie_policy) = if traced_movie {
+        let (samples, default_policy) = movie_sampling(samples)?;
         let mode = VideoMode::PathTrace {
-            samples: pt_samples,
+            samples,
             denoise: !no_denoise,
         };
-        policy.validate_filter(width, height, mode, vopts, device)?;
-        device = neoblender_render::RenderDevice::Cpu;
-    }
+        let policy = match (temporal_filter, explicit_seed) {
+            (Some("--temporal-filter=centered"), seed) => VideoSampling::CpuCentered { seed, glass_samples },
+            (Some(_), seed) => VideoSampling::CpuReproject { seed, glass_samples },
+            (None, Some(seed)) if device == neoblender_render::RenderDevice::Gpu => VideoSampling::GpuSeeded(seed),
+            (None, Some(seed)) => VideoSampling::CpuSeeded { seed, glass_samples },
+            (None, None) if glass_samples > 0 => VideoSampling::CpuGlass(glass_samples),
+            _ => default_policy,
+        };
+        // An explicit GPU movie also needs the evaluated scene to check bloom.
+        // Keep automatic startup overlapped with evaluation as before.
+        if device != neoblender_render::RenderDevice::Gpu {
+            policy.validate_filter(width, height, mode, vopts, device)?;
+            if temporal_filter.is_some() {
+                device = neoblender_render::RenderDevice::Cpu;
+            }
+            if device != neoblender_render::RenderDevice::Cpu {
+                neoblender_render::prepare_persistent();
+            }
+        }
+        (mode, policy)
+    } else {
+        if traced_still {
+            requests::check_still_device(device)?;
+        }
+        (VideoMode::Studio, VideoSampling::Preview)
+    };
     // Overlap Metal start-up (~17 ms) with script evaluation.
-    if mp4_out.is_some() && mp4_pathtrace && device != neoblender_render::RenderDevice::Cpu {
-        neoblender_render::prepare_persistent();
-    } else if pathtrace_out.is_some() && device != neoblender_render::RenderDevice::Cpu {
+    if !traced_movie && pathtrace_out.is_some() && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::pathtracer::prewarm_gpu_for_still(
             !no_denoise,
             pt_samples,
@@ -1179,6 +1212,30 @@ fn eval_with_sheet(
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let movie = movie_plan(&session.scene.timeline, args)?;
+    if let Some(path) = mp4_out
+        .as_deref()
+        .filter(|_| mp4_pathtrace && device == neoblender_render::RenderDevice::Gpu)
+    {
+        if session.scene.environment.bloom.is_some() {
+            return Err("GPU animation does not support bloom. Disable bloom or use --device cpu.".into());
+        }
+        let range = movie.as_ref().ok_or("missing path-traced movie range")?;
+        neoblender_render::video::validate_gpu_shutter(&session.scene, range, movie_mode, vopts)?;
+        movie_policy.validate_filter(width, height, movie_mode, vopts, device)?;
+        neoblender_render::pathtracer::validate_gpu_visibility(&session.scene, device)?;
+        requests::check_gpu_movie_size(
+            (width, height),
+            movie_mode,
+            vopts,
+            &session.scene,
+            range,
+            Path::new(path),
+        )?;
+        neoblender_render::prepare_persistent();
+    } else if traced_still {
+        neoblender_render::pathtracer::validate_gpu_visibility(&session.scene, device)?;
+    }
+    write_ir(&session.scene)?;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
     let cached = std::cell::OnceCell::new();
     let current = || cached.get_or_init(|| evaluate_frame(&session.scene, eval_frame_num));
@@ -1643,41 +1700,22 @@ fn eval_with_sheet(
     if let (Some(p), Some(range)) = (&mp4_out, movie) {
         let t = Instant::now();
         let bounds = [*range.frames().start(), *range.frames().end()];
-        let (movie_spp, mut sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
-        if mp4_pathtrace {
-            use neoblender_render::video::VideoSampling;
-            if let Some(policy) = filter {
-                sampling = policy;
-            } else if let Some(seed) = explicit_seed {
-                sampling = VideoSampling::CpuSeeded { seed, glass_samples };
-            } else if glass_samples > 0 {
-                sampling = VideoSampling::CpuGlass(glass_samples);
-            }
-        }
-        let mode = if mp4_pathtrace {
-            VideoMode::PathTrace {
-                samples: movie_spp,
-                denoise: !no_denoise,
-            }
-        } else {
-            VideoMode::Studio
-        };
         let st = neoblender_render::video::render_timeline_mp4_with_sampling(
             &session.scene,
             range,
             width,
             height,
-            mode,
+            movie_mode,
             vopts,
             device,
             look,
             exposure,
-            sampling,
+            movie_policy,
             Path::new(p),
         )?;
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
         if json_out {
-            let mut details = video_details(&st, width, height, mode, wall_ms);
+            let mut details = video_details(&st, width, height, movie_mode, wall_ms);
             details["frame_range"] = serde_json::json!(bounds);
             if let Some(flag) = temporal_filter {
                 let centered = flag == "--temporal-filter=centered";
@@ -1958,7 +1996,7 @@ USAGE:
       --region x,y,w,h       Re-render only this rectangle (pixels, or fractions like 0.25,0.2,0.5,0.4) and lay it
                              into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure
       --revert               Put back the pixels the last --region render replaced (again: lay them in again)
-      --seed N               Fixed CPU sampling seed, 0..4294967295 (same pattern every traced video frame)
+      --seed N               Fixed seed, 0..4294967295 (native GPU stills and video, auto uses CPU)
       --transparent          CPU path-traced still with straight alpha. Keeps the world in reflections
       --contact-shadow <z,radius,opacity>  Add ambient contact to --transparent on a horizontal plane
       --glass-samples N      CPU total spp on glass, at least --samples (pathtrace, LightMix or traced video)

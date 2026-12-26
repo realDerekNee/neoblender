@@ -582,6 +582,7 @@ struct NbcScene {
     bool hist_valid = false;
     unsigned hist_w = 0, hist_h = 0;
     float prev_cam[14] = {};
+    float prev_aperture = 0.0f, prev_focus = 0.0f;
 };
 
 namespace {
@@ -1297,6 +1298,12 @@ int nbc_render(NbcScene *s, const NbcRenderDesc *rd, NbcRenderOut *out, char *er
                 } cam, pcam;
                 memcpy(cam.v, rd->tcam, sizeof cam.v);
                 memcpy(pcam.v, s->prev_cam, sizeof pcam.v);
+                // A pinhole is independent of focus distance. Otherwise a focus cut
+                // can project to the same pixel with a different blur footprint.
+                if (s->prev_aperture != rd->P.aperture ||
+                    (rd->P.aperture > 0.0f && s->prev_focus != rd->P.focus)) s->hist_valid = false;
+                s->prev_aperture = rd->P.aperture;
+                s->prev_focus = rd->P.focus;
                 unsigned first = s->hist_valid ? 0u : 1u;
                 unsigned same = s->hist_valid && memcmp(cam.v, pcam.v, sizeof cam.v) == 0;
                 float alpha = 0.25f, gamma = 1.25f;

@@ -241,7 +241,7 @@ impl Plan {
             let last = offset + n == samples;
             let result = gpu
                 .trace_substep(
-                    &cam, None, win, offset, n, samples, seed, true, false, None, last, false, false, false, None,
+                    &cam, None, win, offset, n, samples, 0., seed, true, false, None, last, false, false, false, None,
                 )
                 .map_err(|error| {
                     format!(
@@ -603,9 +603,9 @@ impl Plan {
                 let start = Instant::now();
                 let tracer = if let Some(actor) = moving.as_mut() {
                     let inc = &mut actor.inc;
-                    let upd = inc.update_frame(scene, frame);
+                    let upd = inc.update_for_refit(scene, frame)?;
                     let g = actor.gpu.as_mut().ok_or("shot actor needs a Metal scene")?;
-                    g.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                    g.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                     actor.stats.total_moved_tris += upd.moved_tris;
                     g
                 } else {
@@ -788,6 +788,17 @@ mod tests {
             half_w: 0.5,
             half_h: 0.3,
         }
+    }
+
+    #[test]
+    fn shot_budget_includes_the_scaled_camera_atlas() {
+        let layout = |w, h| {
+            let mut frame = cam(0.);
+            frame.half_h = frame.half_w * h as f32 / w as f32;
+            Plan::layout(vec![frame; 3], 1, [w, h], 1.25)
+        };
+        assert!(layout(96, 64).is_ok());
+        assert!(layout(2560, 1440).is_err());
     }
 
     #[test]

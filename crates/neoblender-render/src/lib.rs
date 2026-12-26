@@ -36,7 +36,12 @@ mod lazy_table;
 mod light_grid;
 mod lightmix;
 pub use lightmix::{light_group_names, parse_light_gains, render_hdr, render_hdr_grouped, HdrFrame, LightMixer};
+#[cfg(target_os = "macos")]
+mod camera_sampling;
 pub mod look;
+#[cfg(any(test, target_os = "macos"))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod metal_budget;
 #[cfg(target_os = "macos")]
 mod metal_nn;
 #[cfg(target_os = "macos")]
@@ -1128,14 +1133,20 @@ mod tests {
             aperture,
             focus,
         };
-        let mut sample = |start, count, ordered| {
+        let zoom = crate::metal_pt::Camera {
+            half_w: cam.half_w * 0.5,
+            half_h: cam.half_h * 0.5,
+            ..cam
+        };
+        let mut sample = |start, count, ordered, end| {
             gpu.trace_substep(
                 &cam,
-                None,
+                end,
                 crate::pathtracer::Window::full(w, h),
                 start,
                 count,
                 7,
+                0.,
                 41,
                 false,
                 false,
@@ -1149,15 +1160,18 @@ mod tests {
             .unwrap_or_else(|err| panic!("shutter at {start}: {err}"))
             .map(|f| f.finish().unwrap().hdr_color)
         };
-        assert!(sample(0, 3, true).is_none());
-        assert!(sample(3, 3, true).is_none());
-        let grouped = sample(6, 1, true).unwrap();
+        assert!(sample(0, 3, true, None).is_none());
+        assert!(sample(3, 3, true, None).is_none());
+        let grouped = sample(6, 1, true, None).unwrap();
         for start in 0..6 {
-            assert!(sample(start, 1, false).is_none());
+            assert!(sample(start, 1, false, None).is_none());
         }
-        let individual = sample(6, 1, false).unwrap();
+        let individual = sample(6, 1, false, None).unwrap();
         assert_eq!(grouped.len(), (w * h) as usize);
         assert!(grouped == individual, "ordered shutter changed the running sum");
+        let fixed = sample(0, 7, false, Some(&cam)).unwrap();
+        let changed = sample(0, 7, false, Some(&zoom)).unwrap();
+        assert!(fixed != changed, "shutter ignored a lens-only zoom");
     }
 
     /// Exercise both adaptive Metal kernels beyond the first convergence
@@ -1205,6 +1219,93 @@ mod tests {
                 psnr > 35.,
                 "adaptive GPU/CPU parity: {psnr:.2} dB, transmission={transmissive}"
             );
+        }
+    }
+
+    /// A cutout in the only light must leave the receiver dark. Put the
+    /// lamp outside the camera frustum so direct hits cannot fake a pass.
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
+    #[test]
+    fn gpu_mesh_light_uses_coverage_at_the_sampled_uv() {
+        use neoblender_ir::{ImageMap, MaterialMaps};
+        if gpu_device_name().is_none() {
+            return;
+        }
+        let mut scene = Scene::new();
+        scene.environment.preset = EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        scene.cameras.push(Camera {
+            position: [0., -4., 0.],
+            target: [0.; 3],
+            lens_mm: 45.,
+            ..Default::default()
+        });
+        for (id, mesh, translation, material) in [
+            ("wall", make_box_mesh(10., 0.1, 10.), [0.; 3], "matte_white"),
+            ("lamp", make_box_mesh(1., 0.02, 1.), [2., -1., 0.], "emissive_cyan"),
+        ] {
+            scene.meshes.insert(id.into(), mesh);
+            scene.materials.insert(id.into(), Material::preset(material));
+            scene.objects.insert(
+                id.into(),
+                SceneObject {
+                    id: id.into(),
+                    mesh_id: id.into(),
+                    material_id: id.into(),
+                    transform: Transform {
+                        translation,
+                        ..Transform::IDENTITY
+                    },
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        // Alpha maps use green. Select either texel through the UV transform,
+        // keeping the same texture, material emission, triangle area and seed.
+        scene
+            .images
+            .insert("mask", 2, 1, vec![255, 0, 255, 255, 0, 255, 0, 255])
+            .unwrap();
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 64,
+            height: 48,
+            samples: 8,
+            seed: 3,
+            view: ViewTransform::Standard,
+            denoise: false,
+            device: RenderDevice::Gpu,
+            ..Default::default()
+        };
+        for (u, threshold, blend) in [(0.25, 0.5, false), (0.25, 0., true), (0.75, 0.5, false)] {
+            scene.materials.get_mut("lamp").unwrap().maps = Some(MaterialMaps {
+                alpha: Some(ImageMap {
+                    path: "mask".into(),
+                    transform: [0., 0., 0., 0., 0., 0., u, 0.5, 1.],
+                    wrap_s: 1001,
+                    wrap_t: 1001,
+                    flip_y: false,
+                    srgb: false,
+                    channel: 0,
+                    uv_set: 0,
+                    nearest: true,
+                }),
+                alpha_test: threshold,
+                transparent: blend,
+                ..Default::default()
+            });
+            let (image, stats) = render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap();
+            assert!(matches!(stats.device, "metal" | "optix"));
+            let lit = image.rgba.chunks_exact(4).filter(|px| px[..3] != [0; 3]).count();
+            if u < 0.5 {
+                assert_eq!(lit, 0, "masked lamp lit {lit} pixels, blend={blend}");
+            } else {
+                assert!(lit > 0, "unmasked lamp must illuminate the wall");
+            }
         }
     }
 

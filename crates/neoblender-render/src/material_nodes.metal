@@ -356,14 +356,44 @@ inline float4 node_filtered(device const float4 *im, float2 uv, int2 size, uint 
     return mix(mix(node_texel(im, p, size, mode), node_texel(im, p + int2(1, 0), size, mode), f.x),
                mix(node_texel(im, p + int2(0, 1), size, mode), node_texel(im, p + 1, size, mode), f.x), f.y);
 }
-inline float4 node_image(device const float4 *im, float2 uv, int2 size, uint mode) {
-    float4 x = node_filtered(im, uv, size, mode);
+inline float4 node_decoded(float4 x, uint mode) {
     if ((mode & 32u) && x.w > 0.f)
         x.xyz /= x.w;
     if (mode & 64u)
         x.xyz = select(pow((x.xyz + .055f) / 1.055f, float3(2.4f)), x.xyz / 12.92f, x.xyz <= .04045f);
     return x;
 }
+inline float4 node_image(device const float4 *im, float2 uv, int2 size, uint mode) {
+    return node_decoded(node_filtered(im, uv, size, mode), mode);
+}
+#ifdef NB_INSTANCED
+// A texture handle in the table at the start of the instanced atlas.
+struct NodeImage { texture2d<float> image; };
+// The texture holds the atlas texels unchanged, so the sampler filters the
+// same stored values as node_filtered. Unassociating alpha and decoding sRGB
+// follow the filter, as Cycles does for byte images kept in sRGB.
+inline float4 node_sampled(texture2d<float> t, float2 uv, uint mode) {
+    constexpr sampler repeat_l(coord::normalized, address::repeat, filter::linear);
+    constexpr sampler extend_l(coord::normalized, address::clamp_to_edge, filter::linear);
+    constexpr sampler mirror_l(coord::normalized, address::mirrored_repeat, filter::linear);
+    constexpr sampler clip_l(coord::normalized, address::clamp_to_zero, filter::linear);
+    constexpr sampler repeat_n(coord::normalized, address::repeat, filter::nearest);
+    constexpr sampler extend_n(coord::normalized, address::clamp_to_edge, filter::nearest);
+    constexpr sampler mirror_n(coord::normalized, address::mirrored_repeat, filter::nearest);
+    constexpr sampler clip_n(coord::normalized, address::clamp_to_zero, filter::nearest);
+    uv = clamp(uv, -16384.f, 16384.f);
+    switch ((mode & 3u) | ((mode & 4u) ? 4u : 0u)) {
+    case 0u: return t.sample(repeat_l, uv, level(0));
+    case 1u: return t.sample(extend_l, uv, level(0));
+    case 2u: return t.sample(mirror_l, uv, level(0));
+    case 3u: return t.sample(clip_l, uv, level(0));
+    case 4u: return t.sample(repeat_n, uv, level(0));
+    case 5u: return t.sample(extend_n, uv, level(0));
+    case 6u: return t.sample(mirror_n, uv, level(0));
+    default: return t.sample(clip_n, uv, level(0));
+    }
+}
+#endif
 inline float3 node_box_weights(float3 normal, float blend) {
     float3 n = abs(normal);
     n /= max(n.x + n.y + n.z, 1.e-9f);
@@ -408,6 +438,9 @@ struct NodePoint {
     float3x3 normalToWorld;
     device const float4 *channels;
     uint channelStride;
+#if NB_GENERATED_SHIFT
+    float4 restStep;
+#endif
 #endif
     NodeRay ray;
     float3 view;
@@ -455,12 +488,29 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     return q;
 }
 constant float NODE_STEP_SIZE = .0005f;
+#if NB_BUMP_FOOTPRINT
+// A compact camera differential is expanded around the geometric normal.
+// The UV tangent frame remains independent for normal maps and anisotropy.
+inline float3 bump_x(float3 ng){
+    float3 v=cross(float3(1),ng);
+    if(is_zero(v))v=cross(float3(-1,1,1),ng);
+    return safe_normalize(v);
+}
+inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode, float width=.1f) {
+    float3 delta=0.f;
+    if(mode>=32u){
+        float3 x=bump_x(q.ng);
+        delta=(mode<64u?x:cross(q.ng,x))*(q.pixel*width);
+    }
+#else
 inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode) {
     float3 delta = mode < 32u ? float3(0) : NODE_STEP_SIZE * (mode < 64u ? q.t : q.b);
+#endif
     float4 p = float4(q.p + delta, 1.);
     float3 local = float3(dot(g[0], p), dot(g[1], p), dot(g[2], p));
 #ifdef NB_INSTANCED
-    local=q.localPosition+delta;
+    local=q.localPosition;
+    if(mode>=32u)local+=transpose(q.normalToWorld)*delta;
     if(mode%32u==15u) return float3(q.random);
     if(mode%32u==10u) return q.emitter;
 #endif
@@ -558,7 +608,11 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
         float3 val = 0.f;
         switch (code) {
         case 1:
+#if NB_BUMP_FOOTPRINT
+            val = node_coordinate(q, g, mode, len ? rows[0].x : .1f);
+#else
             val = node_coordinate(q, g, mode);
+#endif
             break;
         case 2:
             val = float3(mode ? dot(a, float3(.2126f, .7152f, .0722f)) : avg3(a));
@@ -618,7 +672,16 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             break;
         }
         case 13: {
+#if NB_BUMP_FOOTPRINT
+            float3 x=bump_x(q.ng), y=cross(q.ng,x);
+            float3 u=cross(y,d), v=cross(d,x);
+            float step=q.pixel*(len ? rows[0].x : .1f);
+            float det=dot(x,u)*step;
+            if(abs(det)<1.e-12f){val=d;break;}
+            float3 grad=(u*(b.x-a.x)+v*(c.x-a.x))/det;
+#else
             float3 grad = (q.t * (b.x - a.x) + q.b * (c.x - a.x)) / NODE_STEP_SIZE;
+#endif
             float amount = r[k.y].x * ((mode & 1u) ? -1.f : 1.f);
             if (mode & 2u)
                 amount *= length(float3(dot(g[8].xyz, q.n), dot(g[9].xyz, q.n), dot(g[10].xyz, q.n)));
@@ -657,6 +720,24 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             device const float4 *im = g + uint(g[7].z) + 256u * uint(rows[0].x);
             int2 size = int2(rows[0].yz);
             float4 rgba = 0.f;
+#ifdef NB_INSTANCED
+            // A nonzero slot selects the hardware sampler. Cubic filtering
+            // and images without a texture read the atlas instead.
+            uint slot = len > 1u ? uint(rows[1].x) : 0u;
+            if (slot) {
+                texture2d<float> t = reinterpret_cast<device const NodeImage *>(g + uint(g[7].z))[slot - 1u].image;
+                if (mode & 8u) {
+                    float3 n = q.local_n, w = node_box_weights(n, rows[0].w);
+                    if (w.x > 0.f)
+                        rgba += w.x * node_decoded(node_sampled(t, float2(n.x < 0.f ? 1.f - a.y : a.y, a.z), mode), mode);
+                    if (w.y > 0.f)
+                        rgba += w.y * node_decoded(node_sampled(t, float2(n.y > 0.f ? 1.f - a.x : a.x, a.z), mode), mode);
+                    if (w.z > 0.f)
+                        rgba += w.z * node_decoded(node_sampled(t, float2(n.z > 0.f ? 1.f - a.y : a.y, a.x), mode), mode);
+                } else
+                    rgba = node_decoded(node_sampled(t, a.xy, mode), mode);
+            } else
+#endif
             if (mode & 8u) {
                 float3 n = q.local_n, w = node_box_weights(n, rows[0].w);
                 if (w.x > 0.f)
@@ -852,11 +933,42 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
 #ifdef NB_INSTANCED
         case 40: val=mode==4u?q.n:float3(mode==5u?q.strand.w:mode==0u?float(q.channelStride==0u):q.strand[mode-1u]); break;
         case 41: val=float3(q.window,0);break;
+#ifdef NB_HOSEK
+        case 43: {
+            // Hosek-Wilkie XYZ, evaluated at the linked direction. Clamp the
+            // zenith term at the horizon *after* computing the solar angle.
+            float3 dir = safe_normalize(a);
+            float ct = max(dir.z, .001f);
+            float cg = clamp(dot(dir, rows[0].xyz), -1.f, 1.f);
+            float3 g = rows[9].xyz;
+            float3 den = max(1.f + g*g - 2.f*g*cg, 1.e-8f);
+            float3 mie = (1.f + cg*cg) / (den * sqrt(den));
+            float3 grad = 1.f + rows[1].xyz * exp(rows[2].xyz / (ct + .01f));
+            float3 xyz = grad * rows[10].xyz *
+                (rows[3].xyz + rows[4].xyz * exp(rows[5].xyz * acos(cg)) +
+                 rows[6].xyz * (cg*cg) + rows[7].xyz * mie + rows[8].xyz * sqrt(ct));
+            val = max(float3(dot(xyz, float3(3.240970f, -1.537383f, -.498611f)),
+                             dot(xyz, float3(-.969244f, 1.875968f, .041555f)),
+                             dot(xyz, float3(.055630f, -.203977f, 1.056972f))), 0.f);
+            break;
+        }
+#endif
         case 42: {
             float4 value=q.strandColor;
             if(q.channelStride!=0u){
                 device const float4 *buf=q.channels+(mode/8u)*q.channelStride;
-                value=buf[q.attributes.x]*q.bary.x+buf[q.attributes.y]*q.bary.y+buf[q.attributes.z]*q.bary.z;
+                float3 weights=q.bary;
+#if NB_GENERATED_SHIFT
+                if(mode%8u==5u||mode%8u==6u){
+                    float2 d=mode%8u==5u?q.restStep.xy:q.restStep.zw;
+#if NB_BUMP_FOOTPRINT
+                    d*=len ? rows[0].x : .1f;
+#endif
+                    weights+=float3(-d.x-d.y,d);
+                    mode=0u;
+                }
+#endif
+                value=buf[q.attributes.x]*weights.x+buf[q.attributes.y]*weights.y+buf[q.attributes.z]*weights.z;
             }
             uint field=mode%8u;
             val=field==3u?float3(value.w):field>=2u?float3(avg3(value.xyz)):value.xyz;
@@ -1033,6 +1145,7 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
 #ifdef NB_INSTANCED
 __attribute__((always_inline)) inline Closure node_surface(uint caustics, thread const Ctx &ctx, thread const NodePoint &q, device const float4 *g,
                             device const float4 *leaf, thread const float4 *reg, float3 wi,float blur,bool want,
+                            thread uint &scatter_lobe,
 #else
 inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
 #endif
@@ -1058,14 +1171,24 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
     cl.n = 0;
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
-#ifdef NB_PREPARED_GRAPH
+#ifdef NB_INSTANCED
+    // Like Hair Info's Is Strand, a zero corner stride identifies curves.
+    // Cycles skips bump shadowing there, even with the material flag set.
+    if (q.channelStride != 0u) {
+        float3 reference = q.n;
+#if NB_BUMP_FOOTPRINT
+        if (leaf[0].z > 0.f) reference = reg[uint(leaf[0].z)].xyz;
+#endif
+        cl.smooth_ref = float4(reference, g[9].w < 0.f ? -1.f : 1.f);
+    }
+#elif defined(NB_PREPARED_GRAPH)
     cl.smooth_ref = float4(q.n, g[8].w < 0.f ? -1.f : 1.f);
 #endif
     cl.emission = 0.f;
     device const float *tab = ctx.tab;
     for (uint i = 0; i < uint(g[11].y); i++, leaf += 8) {
         uint kind = uint(leaf[0].x);
-        bool multi = leaf[0].y > 0.f;
+        bool multi = leaf[0].y == 1.f;
         float3 w = float3(NODE_F(0) * saturate(NODE_F(7)));
         if (kind == 6u || maxc(w) <= 0.f)
             continue;
@@ -1130,10 +1253,12 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
         float3 medium = NODE_RGB(27);
         float4 volume = NODE_REF(26);
         bool thin = !NB_COMPACT && medium.x == 4.f;
+#ifndef NB_INSTANCED
         if (medium.x > 0.f && !thin) {
             scatter = volume;
             profile = medium;
         }
+#endif
         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
         cn = ensure_valid_specular_reflection(q.ng, wi, cn);
         if (!NB_COMPACT && NODE_F(13) > WEIGHT_CUTOFF) {
@@ -1172,6 +1297,12 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
         cl.emission += w * NODE_RGB(23) * NODE_F(24);
         float3 sn = ensure_valid_specular_reflection(q.ng, wi, n);
         float mu = saturate(dot(wi, sn)), alpha = rough * rough, ax = max(blur, alpha);
+        float glossy_eta = kind == 2u ? -1.f : 1.f;
+#ifdef NB_BECKMANN
+        // Negative eta marks constant-colour Glossy. -2 selects Beckmann
+        // independently of other Glossy nodes in the same shader.
+        if (kind == 2u && leaf[0].y == 2.f) glossy_eta = -2.f;
+#endif
         float4 axis = 0.f;
         float anis = clamp(NODE_F(18), -.99f, 1.f);
         if (abs(anis) > 1.e-6f) {
@@ -1184,8 +1315,21 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
                     aspect = 1.f / aspect;
                 ax = max(blur, alpha / aspect);
                 axis = float4(t * cos(phi) + cross(sn, t) * sin(phi), max(blur, alpha * aspect));
+#ifdef NB_BECKMANN
+                if (glossy_eta == -2.f) {
+                    // A standalone Glossy socket uses signed anisotropy.
+                    float stretch = anis < 0.f ? 1.f / (1.f + anis) : 1.f - anis;
+                    ax = max(blur, alpha * stretch);
+                    axis.w = max(blur, alpha / stretch);
+                }
+#endif
             }
         }
+#ifdef NB_BECKMANN
+        if (glossy_eta == -2.f && ax * (axis.w > 0.f ? axis.w : ax) <= 2.e-10f) {
+            ax = axis.w = 0.f;
+        }
+#endif
         float2 film = NB_COMPACT ? float2(0) : float2(NODE_F(21), NODE_F(22));
         float3 spec = max(NODE_RGB(17), 0.f);
         float3 cb = saturate(base);
@@ -1194,7 +1338,7 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
             float3 em = multi && !NB_REF && !NB_RECIPROCAL_LAYER ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
-            if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
+            if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, glossy_eta, cb,
                       axis, film, spec);
             w *= 1.f - metal;
         }
@@ -1241,21 +1385,11 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             float3 alb = film.x > .1f ? node_film(mu, eta, film) : mix(f0 * spec, float3(1), s);
             float3 em =
                 multi && !NB_REF && !NB_RECIPROCAL_LAYER ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
-            float3 layer = NB_RECIPROCAL_LAYER && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
+            // Cycles attenuates the substrate once using the specular
+            // albedo at the incident angle, even for a single dielectric.
+            // Keep the reciprocal integral exclusive to the reference path.
+            const float3 layer = NB_RECIPROCAL_LAYER && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
             float3 proposal = layer;
-#ifdef NB_INSTANCED
-            // Do not infer the cover from the remaining lobe count after
-            // sampling diffusion. The entry can remove the entire substrate.
-            cl.diffuse_cover = cl.directional && kind == 0u && g[11].y == 1.f &&
-                multi && !thin && trans == 0.f && metal == 0.f && coat == 0.f &&
-                cl.n == 0u && film.x <= .1f && axis.w == 0.f && all(spec == 1.f);
-            if (cl.diffuse_cover) {
-                // Keep the directional proposal. Use the same directional
-                // hemispherical integral for both legs of the covered layer.
-                layer = float3(layer_reflection(tab, ax, mu, eta));
-                em = 1.f;
-            }
-#endif
 #ifdef NB_MASKED_LIGHT_PDF
             // Cycles uses the Schlick estimate times its GGX darkening
             // for closure selection. The reciprocal layer stays unchanged.
@@ -1275,7 +1409,24 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             dw -= tw;
             node_push(cl, aov, want, K_TRANSLUCENT, n, tw, tw, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
         }
+#ifdef NB_INSTANCED
+        // The projected diffusion profile belongs to this leaf. A Mix
+        // may have emitted an unrelated diffuse closure before it.
+        uint slot = cl.n;
+#endif
         node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, saturate(NODE_F(25)), cb, 0.f, 0.f, -1.f);
+#ifdef NB_INSTANCED
+        if (medium.x > 0.f && !thin && cl.n > slot) {
+#ifdef NB_LEGACY_WALK
+            // The legacy walk uses the same effective IOR as the
+            // Principled specular layer, after its level adjustment.
+            if (medium.x == 1.f) ior = eta;
+#endif
+            scatter_lobe = slot;
+            scatter = volume;
+            profile = medium;
+        }
+#endif
     }
     return cl;
 }

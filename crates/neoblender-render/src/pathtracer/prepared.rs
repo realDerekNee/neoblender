@@ -157,7 +157,7 @@ impl<'a> PreparedMetalStill<'a> {
         clip_start: f32,
         profiles: &[AreaProfile],
     ) -> Result<Self, String> {
-        if opts.trace_device() == RenderDevice::Cpu || opts.window.is_some() {
+        if opts.gpu_compatible_device()? == RenderDevice::Cpu || opts.window.is_some() {
             return Err("prepared still requires a Metal-compatible full frame".into());
         }
         if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {
@@ -946,6 +946,8 @@ impl<'a> PreparedMetalStill<'a> {
             denoise,
             ..self.opts.clone()
         };
+        // The per-call budget can drop below the initial glass sample target.
+        opts.gpu_compatible_device()?;
         let win = Window::new(opts.width.max(1), opts.height.max(1), region);
         let spp = samples.max(1);
         let denoise = denoise && win.w >= 4 && win.h >= 4 && !denoise_disabled_by_env();
@@ -985,7 +987,11 @@ impl<'a> PreparedMetalStill<'a> {
             "metal",
             transmissive,
             self.scene.environment.fog_box.as_ref(),
-            g.volume_focus,
+            Some(StillPasses {
+                volume_focus: g.volume_focus,
+                variance: g.variance,
+                direct_beam: g.beam,
+            }),
             self.scene.environment.bloom.as_ref(),
             None,
             None, // Prepared renders never join independent caustic films.

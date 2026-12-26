@@ -575,12 +575,23 @@ impl Capture {
         let explicit_seed = opt(args, &["--seed"])
             .map(|v| super::parse_value("--seed", v))
             .transpose()?;
-        let seed = super::requests::sampling_seed(explicit_seed, &mut device)?;
+        let seed = super::requests::sampling_seed(explicit_seed, &mut device, false)?;
         let requested = opt(args, &["--glass-samples"])
             .map(|v| super::parse_value("--glass-samples", v))
             .transpose()?;
         let glass_samples = super::requests::glass_budget(requested, samples, "--glass-samples", &mut device)?;
         super::requests::check_image(w, h)?;
+        let denoise = !args.iter().any(|x| x == "--no-denoise");
+        if device == neoblender_render::RenderDevice::Gpu {
+            // Dynamic captures use independent stills. Check the device before starting FFmpeg.
+            neoblender_render::video::VideoSampling::Full.validate_filter(
+                w,
+                h,
+                neoblender_render::VideoMode::PathTrace { samples, denoise },
+                neoblender_render::VideoOptions::default(),
+                device,
+            )?;
+        }
         let t = Instant::now();
         // Consume the recordings as we go, lending each frame its referenced assets.
         let mut current: Option<CameraSequence> = None;
@@ -588,7 +599,7 @@ impl Capture {
             width: w,
             height: h,
             samples,
-            denoise: !args.iter().any(|x| x == "--no-denoise"),
+            denoise,
             device,
             seed,
             glass_samples,
@@ -614,7 +625,7 @@ impl Capture {
                         if !same_lights(&stage.lights, &f.lights) {
                             sequence.set_lights(f.lights);
                         }
-                        return Ok(sequence.render(i as f64, cameras, view, ev).0);
+                        return Ok(sequence.try_render(i as f64, cameras, view, ev)?.0);
                     }
                 }
                 if let Some(previous) = current.take() {
@@ -624,7 +635,7 @@ impl Capture {
                 }
                 let scene = f.into_scene(i, self.fps, &mut self.meshes, &mut self.materials)?;
                 let sequence = current.insert(CameraSequence::new(scene, opts.clone()));
-                Ok(sequence.render(i as f64, cameras, view, ev).0)
+                Ok(sequence.try_render(i as f64, cameras, view, ev)?.0)
             });
         neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
         if let Some(last) = current {
@@ -668,7 +679,7 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
     let mut b = match doc {
         Document::Native(scene) => {
             drop(input);
-            return super::cmd_eval_scene(args, Some(*scene));
+            return super::cmd_eval_scene(args, Some(*scene), None);
         }
         Document::Capture(b) => b,
     };
@@ -748,19 +759,28 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
     }
     let contact = super::requests::contact_arg(args)?;
     let transparent = args.iter().any(|a| a == "--transparent");
-    if transparent || contact.is_some() {
-        let mut device = opt(args, &["--device"])
-            .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
-            .transpose()?
-            .unwrap_or_default();
-        super::requests::film_background(
-            transparent,
-            contact,
-            opt(args, &["--pathtrace", "--pt"]).is_some()
-                && opt(args, &["--lightmix"]).is_none()
-                && !args.iter().any(|a| a == "--revert"),
-            &mut device,
-        )?;
+    let revert = args.iter().any(|a| a == "--revert");
+    let mut device = opt(args, &["--device"])
+        .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
+        .transpose()?
+        .unwrap_or_default();
+    super::requests::film_background(
+        transparent,
+        contact,
+        opt(args, &["--pathtrace", "--pt"]).is_some() && opt(args, &["--lightmix"]).is_none() && !revert,
+        &mut device,
+    )?;
+    // Capture movies and Blender files are written before cmd_eval_scene
+    // gets the selected still. Both movie paths check the device themselves.
+    if (blend || movie.is_some()) && !revert && opt(args, &["--region"]).is_some() {
+        neoblender_render::region::validate_region_effects()?;
+    }
+    if blend
+        && movie.is_none()
+        && !revert
+        && opt(args, &["--pathtrace", "--pt", "--lights", "--lightmix", "--shots"]).is_some()
+    {
+        super::requests::check_still_device(device)?;
     }
     if args
         .iter()
@@ -848,7 +868,7 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
                     movie_args.push(flag.into());
                 }
             }
-            scene = super::eval_returning_scene(&movie_args, Some(scene))?;
+            scene = super::eval_returning_scene(&movie_args, Some(scene), None)?;
         }
         scene
     } else if target.is_none() && !filmstrip {
@@ -936,11 +956,11 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
                 index: i,
                 samples: sampled,
             };
-            return super::eval_with_sheet(&rest, Some(scene), Some(sheet)).map(drop);
+            return super::eval_with_sheet(&rest, Some(scene), Some(sheet), None).map(drop);
         }
         scene = frame.into_scene(i, scene.timeline.fps, &mut scene.meshes, &mut scene.materials)?;
     }
-    super::cmd_eval_scene(&rest, Some(scene))
+    super::cmd_eval_scene(&rest, Some(scene), None)
 }
 fn strip_out(args: Vec<String>, p: &str) -> Vec<String> {
     strip_pair(strip_pair(args, "--out", p), "-o", p)

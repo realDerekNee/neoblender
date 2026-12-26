@@ -312,6 +312,64 @@ impl ContactIndex {
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
+// A normal offset can jump through the bottom or side of a second
+// solid when two objects cover the same patch, facing the same way.
+// Reject shared edges and vertices (zero common area) on both sets of
+// separating axes. Do not modify the opposing dielectric pair metadata.
+pub(crate) fn mark_overlays(tris: &[PackedTri], flags: &mut [(f32, [f32; 3])], opaque: impl Fn(u32) -> bool) -> bool {
+    let mut objects = tris.iter().filter(|t| opaque(t.mat_idx)).map(|t| t.obj_idx);
+    let Some(first) = objects.next() else { return false };
+    if objects.all(|id| id == first) {
+        return false;
+    }
+    let bounds: Vec<_> = tris.iter().map(PackedTri::aabb).collect();
+    let index = ContactIndex::new(&bounds, &(0..tris.len()).collect::<Vec<_>>());
+    let mut hits = Vec::new();
+    let mut any = false;
+    for (i, t) in tris.iter().enumerate() {
+        if flags[i].0 != 0. || !opaque(t.mat_idx) {
+            continue;
+        }
+        let (lo, hi) = bounds[i];
+        let scale = lo.into_iter().chain(hi).map(f32::abs).fold(0., f32::max);
+        let eps = 4. * f32::EPSILON * scale;
+        // Only test zero-distance contacts. Even a one-ULP gap
+        // between disjoint bounds must survive the coplanarity tolerance.
+        index.candidates(&bounds, bounds[i], 0., &mut hits);
+        let v = vertices(t);
+        // A single partner is sufficient. Ray traversal decides whether a
+        // departure actually hits a second face, including on partial overlaps.
+        if hits.iter().any(|&j| {
+            let u = &tris[j];
+            if t.obj_idx == u.obj_idx
+                || flags[j].0 > 0.
+                || !opaque(u.mat_idx)
+                || dot(t.geo_n, u.geo_n) < 1. - 1e-5
+                || !coplanar(t, u, bounds[i], bounds[j])
+            {
+                return false;
+            }
+            let w = vertices(u);
+            [v, w].iter().all(|a| {
+                (0..3).all(|k| {
+                    let edge: [f32; 3] = std::array::from_fn(|d| a[(k + 1) % 3][d] - a[k][d]);
+                    let axis = std::array::from_fn(|d| {
+                        let b = (d + 1) % 3;
+                        let c = (d + 2) % 3;
+                        edge[b] * t.geo_n[c] - edge[c] * t.geo_n[b]
+                    });
+                    !separated(&v, &w, axis, -eps)
+                })
+            })
+        }) {
+            flags[i].0 = -1.;
+            any = true;
+        }
+    }
+    any
+}
+
 // Test the same near-interface geometry for both the ordered list and flag-only paths.
 fn nearby(t: &PackedTri, u: &PackedTri, v: [[f32; 3]; 3], (lo, hi): Bounds, (a, b): Bounds, margin: f32) -> bool {
     let ndot = dot(t.geo_n, u.geo_n);
@@ -709,6 +767,55 @@ mod tests {
             obj_idx: object,
         }
     }
+    #[test]
+    fn overlay_marks_each_partial_overlap_but_keeps_gaps_and_dielectrics() {
+        let source = tri(0., false, 0, 1);
+        let mut left = tri(0., false, 1, 2);
+        left.v0 = [0.125, 0.125, 0.];
+        left.e1 = [0.25, 0., 0.];
+        left.e2 = [0., 0.25, 0.];
+        let mut right = left;
+        right.v0[0] = 0.5;
+        let mut above = left;
+        above.v0[2] = f32::EPSILON;
+        let tris = [source, left, above, right, source];
+        let mut flags = [(0., [0.; 3]); 5];
+        flags[4].0 = 3.;
+        flags[4].1 = [2., 3., 4.];
+        let dielectric = flags[4];
+        assert!(mark_overlays(&tris, &mut flags, |_| true));
+        assert_eq!(flags.map(|v| v.0), [-1., -1., 0., -1., 3.]);
+        assert_eq!(flags[4], dielectric);
+    }
+
+    #[test]
+    fn overlays_require_shared_area_across_different_opaque_objects() {
+        let a = tri(0., false, 0, 1);
+        let b = tri(0., false, 1, 2);
+        let mut side = b;
+        side.v0 = [1., 1., 0.];
+        side.e1 = [-1., 0., 0.];
+        side.e2 = [0., -1., 0.];
+        let zero = (0., [0.; 3]);
+        for candidate in [a, side, tri(0., true, 1, 2), tri(1e-5, false, 1, 2)] {
+            let mut flags = [zero; 2];
+            assert!(!mark_overlays(&[a, candidate], &mut flags, |_| true));
+            assert_eq!(flags, [zero; 2]);
+        }
+        let mut flags = [zero, (2., [1.; 3])];
+        assert!(!mark_overlays(&[a, b], &mut flags, |_| true));
+        assert_eq!(flags[1], (2., [1.; 3]));
+        let mut inner = b;
+        inner.v0 = [0.1, 0.2, 0.];
+        inner.e1 = [0.25, 0., 0.];
+        inner.e2 = [0., 0.25, 0.];
+        let mut flags = [zero; 3];
+        assert!(!mark_overlays(&[a, inner, side], &mut flags, |id| id == 0));
+        assert!(mark_overlays(&[a, inner, side], &mut flags, |_| true));
+        assert_eq!(flags.map(|v| v.0), [-1., -1., 0.]);
+        assert!(!mark_overlays(&[], &mut [], |_| true));
+    }
+
     #[test]
     fn isolated_glass_proof_never_skips_an_opposing_contact() {
         let glass = |m| m == 1;

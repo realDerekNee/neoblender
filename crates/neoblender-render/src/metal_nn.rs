@@ -296,9 +296,7 @@ struct Net {
     wbuf: Buffer,
     bbuf: Buffer,
     plans: Mutex<Vec<Plan>>,
-    // The animation queue and its plans never share writable buffers with
-    // still/CPU denoise. This permits independent trace and NN submissions.
-    anim_queue: OnceLock<Result<Retained<Queue>, String>>,
+    // Animation plans never share writable buffers with still/CPU denoise.
     anim_plans: Mutex<Vec<Plan>>,
     tm: usize,
     nsg: usize,
@@ -481,7 +479,6 @@ fn init() -> Result<Net, String> {
         wbuf,
         bbuf,
         plans: Mutex::new(Vec::new()),
-        anim_queue: OnceLock::new(),
         anim_plans: Mutex::new(Vec::new()),
         tm,
         nsg,
@@ -690,9 +687,68 @@ fn as_bytes<T: Copy>(v: &T) -> &[u8] {
     unsafe { std::slice::from_raw_parts(v as *const T as *const u8, std::mem::size_of::<T>()) }
 }
 
+// Keep one physical buffer for ordinary renders. In paced mode the
+// U-Net is split only between layers. All stages see the same exposure,
+// skip connections, padded borders and activation buffers. Encode every
+// stage before committing anything, so a failed encoder cannot leave an
+// in-flight writer to a plan that the caller is about to release.
+struct FilterCommands(Vec<Retained<CmdBuf>>);
+
+impl FilterCommands {
+    fn new(queue: &Queue) -> Result<Self, String> {
+        let paced = neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1")
+            && neoblender_ir::envvar::var_os("NN_PROFILE").is_none();
+        Self::allocate(queue, paced)
+    }
+
+    fn allocate(queue: &Queue, paced: bool) -> Result<Self, String> {
+        let stages = if paced { 7 } else { 1 };
+        let mut buffers = Vec::with_capacity(stages);
+        for stage in 0..stages {
+            let cb = queue.commandBuffer().ok_or("NN command buffer")?;
+            if paced {
+                cb.setLabel(Some(&NSString::from_str(&format!("nb.nn.{stage}"))));
+            }
+            buffers.push(cb);
+        }
+        Ok(Self(buffers))
+    }
+
+    fn first(&self) -> &CmdBuf {
+        &self.0[0]
+    }
+
+    fn last(&self) -> &CmdBuf {
+        self.0.last().unwrap()
+    }
+
+    fn commit(&self) {
+        for cb in &self.0 {
+            cb.commit();
+        }
+    }
+
+    fn completed(&self) -> bool {
+        self.last().waitUntilCompleted();
+        self.0.iter().all(|cb| cb.status() == MTLCommandBufferStatus::Completed)
+    }
+
+    // Preserve the existing end-to-end GPU span, including any gap between
+    // layers. Never accept a failed intermediate buffer even if post finished.
+    fn interval(&self, previous_end: f64) -> Result<(f64, f64), String> {
+        self.last().waitUntilCompleted();
+        for cb in &self.0 {
+            check(cb)?;
+        }
+        let begin = self.first().GPUStartTime().max(previous_end);
+        Ok((begin, self.last().GPUEndTime().max(begin)))
+    }
+}
+
 impl Net {
     /// Encode the whole denoiser into `cb`; the result lands in `plan.out` (f32 RGB, image size).
-    fn encode(&self, cb: &CmdBuf, plan: &mut Plan, inp: &Inputs) -> Result<(), String> {
+    fn encode(&self, commands: &FilterCommands, plan: &mut Plan, inp: &Inputs) -> Result<(), String> {
+        let cb = commands.first();
         if inp.smooth_glints && plan.glints.is_none() {
             debug_assert!(inp.stride == 4 && inp.inv > 0.);
             let bytes = plan.w * plan.h * 12;
@@ -719,7 +775,7 @@ impl Net {
             // Only a successfully completed command establishes zero borders.
         }
         let profile = neoblender_ir::envvar::var_os("NN_PROFILE").map(|_| std::cell::RefCell::new(Vec::new()));
-        let enc = Enc {
+        let mut enc = Enc {
             enc: cb.computeCommandEncoder().ok_or("compute encoder")?,
             net: self,
             profile,
@@ -773,11 +829,18 @@ impl Net {
             (8, 8),
         );
 
+        let boundary = |enc: &mut Enc<'_>, stage: usize| -> Result<(), String> {
+            if commands.0.len() > 1 {
+                enc.enc.endEncoding();
+                enc.enc = commands.0[stage].computeCommandEncoder().ok_or("NN stage encoder")?;
+            }
+            Ok(())
+        };
         let (wb, bb) = (&*self.wbuf, &*self.bbuf);
         let tm = self.tm;
         let tg = 32 * self.nsg;
         let mut li = self.layers.iter();
-        let mut conv = |src: &Buffer, src1: Option<&Buffer>, dst: &Buffer, level: usize| {
+        let mut conv = |enc: &Enc<'_>, src: &Buffer, src1: Option<&Buffer>, dst: &Buffer, level: usize| {
             let l = *li.next().unwrap();
             let (lw, lh) = plan.lv[level];
             let cp = ConvParams {
@@ -821,23 +884,29 @@ impl Net {
             }
         };
         let p = &plan.pools;
-        conv(&plan.inp, None, &plan.l0[0], 0); // enc_conv0
-        conv(&plan.l0[0], None, &p[0], 1); // enc_conv1 + pool
-        conv(&p[0], None, &p[1], 2);
-        conv(&p[1], None, &p[2], 3);
-        conv(&p[2], None, &p[3], 4);
-        conv(&p[3], None, &plan.e5[0], 4); // enc_conv5a
-        conv(&plan.e5[0], None, &plan.e5[1], 4);
-        conv(&plan.e5[1], Some(&p[2]), &plan.d4[0], 3); // dec_conv4a
-        conv(&plan.d4[0], None, &plan.d4[1], 3);
-        conv(&plan.d4[1], Some(&p[1]), &plan.d3[0], 2);
-        conv(&plan.d3[0], None, &plan.d3[1], 2);
-        conv(&plan.d3[1], Some(&p[0]), &plan.d2[0], 1);
-        conv(&plan.d2[0], None, &plan.d2[1], 1);
-        conv(&plan.d2[1], Some(&plan.inp), &plan.l0[0], 0); // dec_conv1a
-        conv(&plan.l0[0], None, &plan.l0[1], 0);
+        boundary(&mut enc, 1)?;
+        conv(&enc, &plan.inp, None, &plan.l0[0], 0); // enc_conv0
+        conv(&enc, &plan.l0[0], None, &p[0], 1); // enc_conv1 + pool
+        conv(&enc, &p[0], None, &p[1], 2);
+        boundary(&mut enc, 2)?;
+        conv(&enc, &p[1], None, &p[2], 3);
+        conv(&enc, &p[2], None, &p[3], 4);
+        conv(&enc, &p[3], None, &plan.e5[0], 4); // enc_conv5a
+        conv(&enc, &plan.e5[0], None, &plan.e5[1], 4);
+        conv(&enc, &plan.e5[1], Some(&p[2]), &plan.d4[0], 3); // dec_conv4a
+        conv(&enc, &plan.d4[0], None, &plan.d4[1], 3);
+        boundary(&mut enc, 3)?;
+        conv(&enc, &plan.d4[1], Some(&p[1]), &plan.d3[0], 2);
+        conv(&enc, &plan.d3[0], None, &plan.d3[1], 2);
+        conv(&enc, &plan.d3[1], Some(&p[0]), &plan.d2[0], 1);
+        conv(&enc, &plan.d2[0], None, &plan.d2[1], 1);
+        boundary(&mut enc, 4)?;
+        conv(&enc, &plan.d2[1], Some(&plan.inp), &plan.l0[0], 0); // dec_conv1a
+        boundary(&mut enc, 5)?;
+        conv(&enc, &plan.l0[0], None, &plan.l0[1], 0);
         let glints = plan.glints.as_ref().filter(|_| inp.smooth_glints);
-        conv(&plan.l0[1], None, glints.unwrap_or(&plan.out), 0); // dec_conv0 + output transform
+        boundary(&mut enc, 6)?;
+        conv(&enc, &plan.l0[1], None, glints.unwrap_or(&plan.out), 0); // dec_conv0 + output transform
         if let Some(prediction) = glints {
             enc.filter_glints(prediction, inp.color, inp.normal, &plan.out, &ip);
         }
@@ -943,7 +1012,7 @@ pub(crate) fn denoise_scaled(
     for (b, src) in io.iter().zip([color, albedo, normal]) {
         unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, n * 12) };
     }
-    let cb = net.queue.commandBuffer().ok_or("command buffer")?;
+    let cb = FilterCommands::new(net.queue)?;
     let inputs = Inputs {
         color: &io[0],
         albedo: &io[1],
@@ -955,7 +1024,7 @@ pub(crate) fn denoise_scaled(
     };
     net.encode(&cb, plan, &inputs)?;
     cb.commit();
-    let result = check(&cb);
+    let result = cb.interval(0.).map(|(begin, end)| (end - begin) * 1e3);
     plan.fresh = result.is_err();
     let gpu_ms = result?;
     Ok((read_rgb(&plan.out, n), gpu_ms, read_scale(plan)))
@@ -970,7 +1039,7 @@ fn read_scale(plan: &Plan) -> f32 {
 pub(crate) fn submit(w: usize, h: usize, inputs: &Inputs) -> Result<Pending, String> {
     let net = net()?;
     let mut plans = lock_plan(net, w, h)?;
-    let cb = net.queue.commandBuffer().ok_or("command buffer")?;
+    let cb = FilterCommands::new(net.queue)?;
     net.encode(&cb, plans.last_mut().unwrap(), inputs)?;
     cb.commit();
     Ok(Pending { plans, cb, n: w * h })
@@ -978,7 +1047,7 @@ pub(crate) fn submit(w: usize, h: usize, inputs: &Inputs) -> Result<Pending, Str
 
 pub(crate) struct Pending {
     plans: Plans,
-    cb: Retained<CmdBuf>,
+    cb: FilterCommands,
     n: usize,
 }
 
@@ -986,8 +1055,7 @@ impl Drop for Pending {
     fn drop(&mut self) {
         // An error in a preceding operation can drop the plan before
         // wait_profiled. Never give another caller an in-flight plan.
-        self.cb.waitUntilCompleted();
-        self.plans.last_mut().unwrap().fresh = self.cb.status() != MTLCommandBufferStatus::Completed;
+        self.plans.last_mut().unwrap().fresh = !self.cb.completed();
     }
 }
 
@@ -997,13 +1065,23 @@ impl Pending {
     /// buffer may be scheduled early, so its own start timestamp can precede the end of that work. CPU readback
     /// excludes the wait for GPU work.
     pub(crate) fn wait_profiled(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64, f64, f32), String> {
-        check(&self.cb)?;
-        let gpu_ms = ((self.cb.GPUEndTime() - self.cb.GPUStartTime().max(prev_gpu_end)) * 1e3).max(0.0);
+        let (begin, end) = self.cb.interval(prev_gpu_end)?;
+        let gpu_ms = (end - begin) * 1e3;
         let t = std::time::Instant::now();
         let plan = self.plans.last().unwrap();
         let rgb = read_rgb(&plan.out, self.n);
         Ok((rgb, gpu_ms, t.elapsed().as_secs_f64() * 1e3, read_scale(plan)))
     }
+}
+
+/// Check before allocating the animation plan or issuing any trace work.
+pub(crate) fn check_animation_size(w: usize, h: usize) -> Result<(), String> {
+    if w.saturating_mul(h) > MAX_PIXELS {
+        return Err(format!(
+            "animation denoiser image exceeds limit: {w}x{h}, maximum {MAX_PIXELS} pixels"
+        ));
+    }
+    Ok(())
 }
 
 /// Separate queue submission for an animation frame whose accumulation
@@ -1015,23 +1093,13 @@ pub(crate) fn submit_animation(
     inputs: &Inputs,
     dependency: Option<(&ProtocolObject<dyn MTLEvent>, u64)>,
 ) -> Result<AnimPending, String> {
+    check_animation_size(w, h)?;
     let net = net()?;
-    if w * h > MAX_PIXELS {
-        return Err("animation denoiser image exceeds limit".into());
-    }
     // Detailed per-dispatch diagnostics intentionally use the original queue.
     if neoblender_ir::envvar::var_os("NN_PROFILE").is_some() {
         return Err("animation overlap disabled during NN_PROFILE".into());
     }
-    let queue = if dependency.is_some() {
-        &**net
-            .anim_queue
-            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
-            .as_ref()
-            .map_err(|e| e.clone())?
-    } else {
-        net.queue
-    };
+    let queue = crate::metal_pt::animation_queue(dependency.is_some())?;
     let mut plan = {
         let mut cache = net.anim_plans.lock().map_err(|_| "animation plan lock")?;
         if let Some(i) = cache.iter().position(|p| p.w == w && p.h == h) {
@@ -1041,9 +1109,9 @@ pub(crate) fn submit_animation(
             Plan::new(net.dev, w, h, net.tm)?
         }
     };
-    let cb = queue.commandBuffer().ok_or("animation NN command buffer")?;
+    let cb = FilterCommands::new(queue)?;
     if let Some((event, value)) = dependency {
-        cb.encodeWaitForEvent_value(event, value);
+        cb.first().encodeWaitForEvent_value(event, value);
     }
     net.encode(&cb, &mut plan, inputs)?;
     cb.commit();
@@ -1068,22 +1136,12 @@ pub(crate) fn submit_animation_post<F>(
 where
     F: FnOnce(&CmdBuf, &Buffer) -> Result<(), String>,
 {
+    check_animation_size(w, h)?;
     let net = net()?;
-    if w * h > MAX_PIXELS {
-        return Err("animation denoiser image exceeds limit".into());
-    }
     if neoblender_ir::envvar::var_os("NN_PROFILE").is_some() {
         return Err("animation overlap disabled during NN_PROFILE".into());
     }
-    let queue = if dependency.is_some() {
-        &**net
-            .anim_queue
-            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
-            .as_ref()
-            .map_err(|e| e.clone())?
-    } else {
-        net.queue
-    };
+    let queue = crate::metal_pt::animation_queue(dependency.is_some())?;
     let mut plan = {
         let mut cache = net.anim_plans.lock().map_err(|_| "animation plan lock")?;
         if let Some(i) = cache.iter().position(|p| p.w == w && p.h == h) {
@@ -1093,12 +1151,12 @@ where
             Plan::new(net.dev, w, h, net.tm)?
         }
     };
-    let cb = queue.commandBuffer().ok_or("animation NN+post command buffer")?;
+    let cb = FilterCommands::new(queue)?;
     if let Some((event, value)) = dependency {
-        cb.encodeWaitForEvent_value(event, value);
+        cb.first().encodeWaitForEvent_value(event, value);
     }
     net.encode(&cb, &mut plan, inputs)?;
-    encode_post(&cb, &plan.out)?;
+    encode_post(cb.last(), &plan.out)?;
     cb.commit();
     Ok(AnimPending {
         net,
@@ -1109,27 +1167,13 @@ where
     })
 }
 
-/// Acquire the animation queue (separate when `separate_queue` is true) for post-only frames (`!denoise`).
-pub(crate) fn animation_queue(separate_queue: bool) -> Result<&'static Queue, String> {
-    let net = net()?;
-    if separate_queue {
-        net.anim_queue
-            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
-            .as_ref()
-            .map(|q| &**q)
-            .map_err(|e| e.clone())
-    } else {
-        Ok(net.queue)
-    }
-}
-
 /// Owns a denoiser plan until its GPU use and CPU readback are over, so the
 /// producer can queue another frame without blocking on the still-image cache.
 pub(crate) struct AnimPending {
     pub(crate) separate_queue: bool,
     net: &'static Net,
     plan: Option<Plan>,
-    cb: Retained<CmdBuf>,
+    cb: FilterCommands,
     n: usize,
 }
 
@@ -1139,18 +1183,14 @@ unsafe impl Send for AnimPending {}
 
 impl AnimPending {
     pub(crate) fn wait_profiled(self, trace_end: f64) -> Result<(Vec<[f32; 3]>, f64, f64, (f64, f64)), String> {
-        check(&self.cb)?;
-        let begin = self.cb.GPUStartTime().max(trace_end);
-        let end = self.cb.GPUEndTime().max(begin);
+        let (begin, end) = self.cb.interval(trace_end)?;
         let t = std::time::Instant::now();
         let rgb = read_rgb(&self.plan.as_ref().unwrap().out, self.n);
         Ok((rgb, (end - begin) * 1e3, t.elapsed().as_secs_f64() * 1e3, (begin, end)))
     }
 
     pub(crate) fn wait_done(self, trace_end: f64) -> Result<(f64, (f64, f64)), String> {
-        check(&self.cb)?;
-        let begin = self.cb.GPUStartTime().max(trace_end);
-        let end = self.cb.GPUEndTime().max(begin);
+        let (begin, end) = self.cb.interval(trace_end)?;
         Ok(((end - begin) * 1e3, (begin, end)))
     }
 }
@@ -1159,8 +1199,7 @@ impl Drop for AnimPending {
     fn drop(&mut self) {
         if let Some(mut plan) = self.plan.take() {
             // Also safe on cancellation/early channel close.
-            self.cb.waitUntilCompleted();
-            if self.cb.status() != MTLCommandBufferStatus::Completed {
+            if !self.cb.completed() {
                 return;
             }
             plan.fresh = false;
@@ -1179,6 +1218,14 @@ impl Drop for AnimPending {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn animation_limit_applies_to_pixels_not_either_axis() {
+        assert!(check_animation_size(4320, 1080).is_ok());
+        assert!(check_animation_size(2160, 2160).is_ok());
+        assert!(check_animation_size(2160, 2161).is_err());
+        assert!(check_animation_size(usize::MAX, 2).is_err());
+    }
 
     #[test]
     fn half_roundtrip() {
@@ -1330,8 +1377,26 @@ mod tests {
             scale: None,
             smooth_glints: false,
         };
-        // Submit consumer before producer; the event must make it wait for
-        // all three buffer writes, not read the earlier zero image.
+        // Split the same network at layer boundaries. The final image must
+        // be bit-identical even when each stage owns a different encoder.
+        let net = net().unwrap();
+        let staged = FilterCommands::allocate(queue, true).unwrap();
+        let mut plan = Plan::new(dev, w, h, net.tm).unwrap();
+        let staged_input = Inputs {
+            color: &staging[0],
+            albedo: &staging[1],
+            normal: &staging[2],
+            stride: 3,
+            inv: 1.,
+            scale: None,
+            smooth_glints: false,
+        };
+        net.encode(&staged, &mut plan, &staged_input).unwrap();
+        staged.commit();
+        staged.interval(0.).unwrap();
+        assert_eq!(read_rgb(&plan.out, n), expected);
+        // Submit the consumer before the producer. Only the event can
+        // protect the first stage from reading uninitialized buffers.
         let pending = submit_animation(w, h, &input, Some((&*event, 1))).unwrap();
         let cb = queue.commandBuffer().unwrap();
         let blit = cb.blitCommandEncoder().unwrap();

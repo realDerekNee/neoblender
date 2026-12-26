@@ -218,6 +218,7 @@ impl Resolve {
                     0,
                     budget.coarse,
                     budget.coarse,
+                    0.,
                     guide_seed,
                     true,
                     false,
@@ -302,6 +303,7 @@ impl Resolve {
                 0,
                 samples,
                 samples,
+                0.,
                 seed,
                 true,
                 custom,
@@ -473,6 +475,7 @@ impl Resolve {
                     0,
                     samples,
                     samples,
+                    0.,
                     seed,
                     false,
                     true,
@@ -748,6 +751,7 @@ pub(super) fn batches(
     batch: u32,
     full: u32,
     capacity: usize,
+    compact_limit: u32,
 ) -> impl Iterator<Item = Batch> + '_ {
     let (end, step) = plan.map_or((samples, batch), |p| (p.prefix, full));
     let prefix = (0..end).step_by(step as usize).map(move |start| Batch {
@@ -767,7 +771,9 @@ pub(super) fn batches(
                 // Compact suffixes can fill the existing pool. Limit the
                 // working set on larger images and never split one sample.
                 let target = capacity.min(2 * 1024 * 1024);
-                let step = (target / live).max(1).min(end as usize) as u32;
+                // Extra capacity may come from a previous full-frame allocation.
+                // It can never increase the paced submission limit.
+                let step = ((target / live).max(1).min(end as usize) as u32).min(compact_limit.max(1));
                 (p.prefix..end).step_by(step as usize).map(move |start| Batch {
                     start,
                     samples: step.min(end - start),
@@ -892,10 +898,28 @@ mod temporal_queue_tests {
     #[test]
     fn fully_cached_observation_only_dispatches_the_check_prefix() {
         let plan = Plan::new(512, 2, [153, 153, 101, 27], [0; TIERS]).unwrap();
-        let actual: Vec<_> = batches(Some(&plan), 512, 153, 4, 1, 2048).collect();
+        let actual: Vec<_> = batches(Some(&plan), 512, 153, 4, 1, 2048, u32::MAX).collect();
         assert_eq!(actual.len(), 2);
         assert!(actual.iter().all(|pass| pass.live == 0 && pass.samples == 1));
         assert_eq!(plan.paths(512), 1024);
+    }
+
+    #[test]
+    fn reused_full_pool_does_not_expand_paced_suffixes() {
+        for (pixels, live) in [(16, 8), (1920 * 1080, 259_200)] {
+            let p = Plan::new(pixels, 0, [8; TIERS], [live, 0, 0, 0]).unwrap();
+            for capacity in [live as usize, pixels] {
+                let rows = |limit| {
+                    batches(Some(&p), pixels, 8, 1, 1, capacity, limit)
+                        .map(|b| (b.start, b.samples, b.live))
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(rows(1), (0..8).map(|i| (i, 1, live as usize)).collect::<Vec<_>>());
+                let unpaced = rows(u32::MAX);
+                assert_eq!(unpaced[0].1, (capacity / live as usize).min(8) as u32);
+                assert_eq!(rows(4)[0].1, unpaced[0].1.min(4));
+            }
+        }
     }
 
     #[test]
@@ -944,7 +968,7 @@ mod temporal_queue_tests {
                     p.compact_observation(ready, miss);
                     let compact = ready && !miss && active != 0;
                     assert_eq!(p.prefix == 0, compact);
-                    let steps: Vec<_> = batches(Some(&p), 12, 32, 1, 1, 8).collect();
+                    let steps: Vec<_> = batches(Some(&p), 12, 32, 1, 1, 8, u32::MAX).collect();
                     assert_eq!(steps.iter().all(|step| step.live > 0), compact);
                     assert_eq!(p.paths(12), if compact { 12 } else { 12 + u64::from(active) * 5 });
                     if compact {
@@ -1075,7 +1099,7 @@ mod temporal_queue_tests {
         let plan = Plan::new(50, 2, [64, 32, 16, 12], [3, 0, 19, 1]).unwrap();
         let mut consumed = [0; TIERS];
         let mut primary = 0;
-        for b in batches(Some(&plan), 50, 64, 3, 2, 100) {
+        for b in batches(Some(&plan), 50, 64, 3, 2, 100, u32::MAX) {
             assert!(b.samples > 0);
             if b.live == 0 {
                 assert_eq!(b.start, primary);
@@ -1113,7 +1137,7 @@ mod temporal_queue_tests {
             let plan = Plan::new(pixels, prefix, limits, [703, 524_291, 1_110_111, 0]).unwrap();
             for capacity in [pixels, 2 * pixels] {
                 let mut total = 0;
-                for b in batches(Some(&plan), pixels, limits[0], 1, 1, capacity) {
+                for b in batches(Some(&plan), pixels, limits[0], 1, 1, capacity, u32::MAX) {
                     let paths = if b.live == 0 { pixels } else { b.live } * b.samples as usize;
                     assert!((1..=capacity).contains(&paths));
                     total += paths as u64;
@@ -1126,7 +1150,7 @@ mod temporal_queue_tests {
     #[test]
     fn probes_can_be_the_only_repair() {
         let plan = Plan::new(10, 0, [152, 76, 76, 76], [0, 6, 0, 0]).unwrap();
-        let steps = batches(Some(&plan), 10, 152, 5, 1, 30);
+        let steps = batches(Some(&plan), 10, 152, 5, 1, 30, u32::MAX);
         let mut paths = 0;
         for b in steps {
             assert_eq!((b.start, b.live, b.offset), (paths, 6, 40));
@@ -1140,7 +1164,7 @@ mod temporal_queue_tests {
 
     #[test]
     fn normal_wavefront_batching_is_unchanged() {
-        let rows: Vec<_> = batches(None, 10, 13, 5, 1, 50)
+        let rows: Vec<_> = batches(None, 10, 13, 5, 1, 50, u32::MAX)
             .map(|b| (b.start, b.samples, b.live))
             .collect();
         assert_eq!(rows, [(0, 5, 0), (5, 5, 0), (10, 3, 0)]);
