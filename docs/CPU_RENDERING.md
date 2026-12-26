@@ -500,7 +500,10 @@ This is optional and adds work. The filter requires a denoised
 path-traced movie, zero shutter and at least 4 × 4 pixels. It selects
 the CPU on auto and rejects an explicit GPU, `--no-temporal`,
 `--no-denoise` or a positive shutter. For Three.js captures, use it
-with a rigid movie. A clip composed of separately sampled scenes
+with a rigid movie. A [Three.js capture](../interop/three/README.md#zoom-focus-and-shutter)
+can retain its rigid timeline through a perspective zoom, focus pull or
+aperture change. Set `--shutter` and `--motion-steps` to sample fractional
+poses instead of filtering. A clip composed of separately sampled scenes
 cannot guarantee stable object identities.
 
 The one-sided filter leaves the first frame unchanged. The centred
