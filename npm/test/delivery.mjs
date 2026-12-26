@@ -146,6 +146,7 @@ try {
   }
   for (const args of [['-W', '9px'], ['-H', '-1'], ['-s', '1.2'], ['--frame', 'NaN'], ['--exposure', '1e80'],
     ['--studio-samples', '4'], ['--studio-samples', '8', '--render', join(dir, 'bad.png')],
+    ['--transparent'], ['--transparent', '--render', join(dir, 'bad.png')],
     ['--seed'], ['--seed', '42'], ['--pt', join(dir, 'bad.png'), '--seed', '-1'],
     ['--pt', join(dir, 'bad.png'), '--seed', '4e3'], ['--pt', join(dir, 'bad.png'), '--seed', '4294967296'],
     ['--pt', join(dir, 'bad.png'), '--seed', '0', '--seed', '9'],
@@ -177,6 +178,16 @@ try {
   assert.deepEqual(readFileSync(focused), Buffer.from(direct.pathtrace.png));
   await assert.rejects(evaluate(script, { glassSamples: 7 }), /inside the pathtrace/);
   await assert.rejects(evaluate(script, { seed: 42 }), /inside the pathtrace/);
+  await assert.rejects(evaluate(script, { transparent: true }), /inside the pathtrace/);
+  const clear = join(dir, 'cutout.png');
+  const cutout = spawnSync(process.execPath, [cli, 'eval', '-', '--pt', clear, '--json', '--transparent',
+    '--glass-samples', '7', '--seed', '0', '-s', '2', '-W', '51', '-H', '31'], { input: script, encoding: 'utf8' });
+  assert.equal(cutout.status, 0, cutout.stderr);
+  assert.deepEqual(JSON.parse(cutout.stdout).pathtrace, { ...report.pathtrace, seed: 0, transparent: true });
+  const rgba = await evaluate(script, { glb: false, width: 51, height: 31,
+    pathtrace: { transparent: true, seed: 0, samples: 2, glassSamples: 7 } });
+  assert.equal(rgba.pathtrace.stats.transparent, true);
+  assert.deepEqual(readFileSync(clear), Buffer.from(rgba.pathtrace.png));
   for (const seed of [0, 4294967295]) {
     const shotPath = join(dir, 'seed.png');
     const cliSeed = spawnSync(process.execPath, [cli, 'eval', '-', '--pathtrace', shotPath, '--json',

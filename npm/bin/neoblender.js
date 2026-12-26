@@ -29,6 +29,7 @@ USAGE:
     --pathtrace <out.png>  CPU path tracer (single-threaded here; A-Trous denoiser, analytic AgX by default)
     --samples N --glass-samples N (total on visible glass, at least --samples)
     --seed N (path tracing, 0 through 4294967295)
+    --transparent (path-traced PNG with straight alpha)
     --no-denoise --look agx|agx-punchy|standard --exposure EV
     --agx-lut <base.cube>  Use a local AgX Base sRGB table with agx or agx-punchy`
         : ''
@@ -131,7 +132,7 @@ function cmdEval(args) {
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
   let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples, seed;
-  let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
+  let noDenoise = false, transparent = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
     const n = Number(v);
@@ -157,6 +158,7 @@ function cmdEval(args) {
       if (!hasVal || !args[i + 1] || lutPath !== null) throw new RangeError('--agx-lut expects one file');
       lutPath = args[++i];
     }
+    else if (a === '--transparent') transparent = true;
     else if (a === '--glass-samples') glassSamples = num(args[++i], a);
     else if (a === '--seed') {
       const value = args[++i];
@@ -196,6 +198,12 @@ function cmdEval(args) {
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
   }
   // Validate every requested output before the first export.
+  if (transparent) {
+    if (!ptOut) throw new RangeError('--transparent requires --pathtrace');
+    if (!features().includes('transparent-film')) {
+      throw new NeoBlenderError('--transparent: this build does not support transparent film', 'eval');
+    }
+  }
   if (seed !== undefined) {
     if (!ptOut) throw new RangeError('--seed requires --pathtrace');
     if (!features().includes('pathtrace-seed')) {
@@ -283,7 +291,7 @@ function cmdEval(args) {
   }
   let profile;
   if (ptOut) {
-    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, seed, frame, denoise: !noDenoise, look, exposure });
+    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, seed, transparent, frame, denoise: !noDenoise, look, exposure });
     profile = stats.agx_profile;
     writeOut(ptOut, png);
     if (!json) {
@@ -300,6 +308,7 @@ function cmdEval(args) {
     const report = { ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, frame, summary: r.summary, expect: r.expect, lint };
     if (ptOut) {
       report.pathtrace = { requested_spp: samples, look };
+      if (transparent) report.pathtrace.transparent = true;
       if (seed !== undefined) report.pathtrace.seed = seed;
       if (glassSamples > samples) report.pathtrace.requested_glass_spp = glassSamples;
       if (profile) report.pathtrace.agx_profile = profile;

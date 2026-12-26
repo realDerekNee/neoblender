@@ -1,5 +1,6 @@
 // Standalone JS API and lifetime tests. No native renderer or GPU required.
 import assert from 'node:assert/strict';
+import { decodePng } from './png.mjs';
 import { readFileSync } from 'node:fs';
 import { agxProfile, features, init, openLightMix, resolveSums, Scene, setAgxLut } from '../index.js';
 
@@ -8,6 +9,8 @@ const scene = new Scene();
 if (!features().includes('pathtrace')) {
   assert.equal(features().includes('glass-samples'), false);
   assert.equal(features().includes('pathtrace-seed'), false);
+  assert.equal(features().includes('transparent-film'), false);
+  assert.throws(() => scene.renderPathtrace({ transparent: true }), /path tracer/);
   assert.throws(() => scene.renderPathtrace({ samples: 1, seed: 0 }), /path tracer/);
   assert.equal(features().includes('agx-lut'), false);
   assert.throws(() => agxProfile(), /AgX table support/);
@@ -26,6 +29,34 @@ const size = { width: 41, height: 23, frame: 17.25, samples: 4 };
 scene.eval(script);
 assert.ok(features().includes('glass-samples'));
 assert.ok(features().includes('pathtrace-seed'));
+assert.ok(features().includes('transparent-film'));
+for (const transparent of [null, 0, 1, 'true', 'false', {}]) {
+  assert.throws(() => scene.renderPathtrace({ ...size, transparent }), /transparent must be a boolean/);
+}
+assert.throws(() => scene.captureLightMix({ ...size, transparent: true }), /transparent/);
+assert.throws(() => scene.createPreview({ transparent: true }), /transparent/);
+assert.throws(() => scene.renderPathtrace({ width: 8192, height: 8192, transparent: true }), /WASM32/);
+const product = new Scene();
+try {
+  product.eval('p=sphere(.75,16,8) | mat("clear_glass",alpha=1,transmission=.96)\n' +
+    'cam("hero",pos=(0,-3.2,0),target=(0,0,0),lens=40)');
+  const options = { width: 93, height: 67, samples: 6, glassSamples: 17, transparent: true };
+  const a = product.renderPathtrace(options);
+  const b = product.renderPathtrace({ ...options, seed: 42 });
+  assert.equal(a.stats.transparent, true);
+  assert.ok(!('seed' in a.stats));
+  assert.equal(b.stats.seed, 42);
+  assert.equal(a.stats.requested_glass_spp, 17);
+  assert.deepEqual(a.png, b.png);
+  const alpha = data => decodePng(data.png).rgba.filter((_, i) => i % 4 === 3);
+  const cover = alpha(a);
+  assert.ok(cover.includes(0) && cover.includes(255) && cover.some(v => v > 0 && v < 255));
+  assert.deepEqual(cover, alpha(product.renderPathtrace({ ...options, denoise: false })));
+  const bg = product.renderPathtrace({ ...options, transparent: false });
+  assert.ok(!('transparent' in bg.stats));
+  assert.ok(alpha(bg).every(v => v === 255));
+  assert.deepEqual(bg.png, product.renderPathtrace({ ...options, transparent: undefined }).png);
+} finally { product.free(); }
 for (const seed of [null, false, '7', NaN, -1, 4.1, Infinity, 2 ** 32]) {
   assert.throws(() => scene.renderPathtrace({ ...size, seed }), RangeError);
 }

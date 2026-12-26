@@ -249,6 +249,9 @@ edge during filtering. Fully transparent pixels are stored as zero RGBA.
   active bloom and LightMix requests are rejected. Studio previews and
   movies retain their usual backgrounds. `artifacts[].details.transparent`
   reports the film mode of a path-traced PNG.
+- A full WebAssembly build exposes `scene.renderPathtrace({ transparent: true })`
+  and the same Node CLI flag. Check for
+  [transparent-film](../npm/README.md#transparent-product-pngs) in `features()`.
 - In Rust, call `FilmBackground::Transparent.render(&scene, &frame, &opts)`.
   Use `region::remember_with_background` and `region::render_over_with_background`
   with that same mode for regional updates. The existing entry points
