@@ -2,7 +2,7 @@ name: PR 72 exact three-light proportions
 on:
   push:
     branches: [audit/probe-72-dec26]
-    paths: ['prefix72/**', '.github/workflows/prefix72.yml']
+    paths: ['prefix72/**', 'lamps72/**', '.github/workflows/prefix72.yml']
 permissions:
   contents: read
 jobs:
