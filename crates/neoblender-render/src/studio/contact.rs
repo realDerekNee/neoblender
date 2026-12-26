@@ -64,13 +64,17 @@ impl Contact {
                 && b.max.y >= bounds.min.y
                 && b.min.y <= bounds.max.y
             {
-                // A thin AABB alone can be a shallow ramp. Check the actual
-                // upward faces, with the pose and winding used by the rasterizer.
+                // One global receiver height can only come from a solid
+                // support. A transparent overlay must not take contact
+                // away from the floor visible through it. Test the actual
+                // upward faces with the same coverage rules as the rasterizer.
                 if tris.object(index).any(|tri| {
                     tri.geo_n[2] > 0.99999
                         && (tri.v0[2] as f64 - b.max.z).abs() <= tolerance
                         && tri.e1[2].abs() as f64 <= tolerance
                         && tri.e2[2].abs() as f64 <= tolerance
+                        && materials[tri.mat_idx as usize].transmission <= 0.1
+                        && bindings.coverage(tri, materials).is_none()
                 }) {
                     floors.push((index, b.max.z));
                 }
@@ -349,6 +353,27 @@ mod tests {
         assert!(below.receivers[1]);
         let tilted = shadow("panel=plane(5,5) | rot(1,0,0) | move(0,0,.09)\nbody=cube(1) | ground()");
         assert!(tilted.receivers[1] && !tilted.receivers[2]);
+    }
+
+    #[test]
+    fn transparent_overlay_cannot_steal_contact_from_the_opaque_floor() {
+        // shadow() adds floor at z=0. The second plane also has the
+        // floor tag and is just high enough to win a height-only test.
+        let setup = |alpha| {
+            shadow(&format!(
+                r#"
+body=cube(1) | ground()
+overlay=plane(1,1) | move(0,0,.02) | mat("matte_white",alpha={alpha})
+"#
+            ))
+        };
+        let hidden = setup(0.);
+        assert_eq!(hidden.z, 0.);
+        assert_eq!(hidden.receivers, [false, true, false]);
+        assert!(hidden.factor(0., 0.) < 0.4);
+        let solid = setup(1.);
+        assert!((solid.z - 0.02).abs() < 1e-6);
+        assert_eq!(solid.receivers, [false, false, true]);
     }
 
     #[test]
