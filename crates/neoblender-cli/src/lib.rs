@@ -1177,7 +1177,8 @@ fn eval_returning_scene(
             (width, height),
             movie_mode,
             vopts,
-            !session.scene.ray_visibility.is_empty(),
+            &session.scene,
+            movie.as_ref().ok_or("missing path-traced movie range")?,
             Path::new(path),
         )?;
         neoblender_render::prepare_persistent();
