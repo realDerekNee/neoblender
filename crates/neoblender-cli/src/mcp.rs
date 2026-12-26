@@ -280,6 +280,7 @@ pub fn tool_schemas() -> Value {
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
                     "samples": { "type": "integer", "description": "12 pathtrace/relight, 32 Cycles/EEVEE" },
+                    "glass_samples": { "type": "integer", "minimum": 1, "description": "Total CPU samples on directly visible glass in pathtrace or relight, at least samples" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
                     "region": { "type": "array", "description": "Pathtrace [x,y,w,h] into existing out" }
@@ -694,7 +695,7 @@ fn dispatch_tool(
             neoblender_render::apply_render_settings(&session.scene);
             let frame = crate::requests::frame(args)?.unwrap_or(session.scene.timeline.start_frame as f64);
             let denoise = crate::requests::flag(args, "denoise", true)?;
-            let device = args
+            let mut device = args
                 .get("device")
                 .map(|v| {
                     v.as_str()
@@ -703,10 +704,21 @@ fn dispatch_tool(
                 })
                 .transpose()?
                 .unwrap_or_default();
+            let requested_glass = crate::requests::number(args, "glass_samples")?;
+            if requested_glass.is_some() && !matches!(mode, "pathtrace" | "relight") {
+                return Err("glass_samples requires pathtrace or relight mode".into());
+            }
+            let glass_samples = crate::requests::glass_budget(requested_glass, samples, "glass_samples", &mut device)?;
+            let sampling = if glass_samples > 0 {
+                format!("{samples} base spp, {glass_samples} glass")
+            } else {
+                samples.to_string()
+            };
             let opts = PathTraceOptions {
                 width: w,
                 height: h,
                 samples,
+                glass_samples,
                 denoise,
                 view,
                 exposure,
@@ -779,7 +791,7 @@ fn dispatch_tool(
                         "Relit in {:.0} ms{} ({}x{}, {} spp). Light groups: {}. Gains multiply each group's light (0 = off); a preview of the edit — keep it with shot(..., key=) or the lights' energy.",
                         ms,
                         if traced { format!(" after a {capture_ms:.0} ms capture") } else { String::new() },
-                        w, h, samples,
+                        w, h, sampling,
                         groups.join(", ")
                     );
                     if let Some(p) = out_path {
@@ -854,12 +866,12 @@ fn dispatch_tool(
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
                         neoblender_render::region::remember(&img, &session.scene, &ev, &opts, &st);
                         Ok(vec![
-                            json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {} spp, denoise={}, {:.1}ms)", p, w, h, samples, denoise, ms)}),
+                            json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {} spp, denoise={}, {:.1}ms)", p, w, h, sampling, denoise, ms)}),
                         ])
                     } else {
                         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                         Ok(vec![
-                            json!({"type":"text","text":format!("PathTrace ({}x{}, {} spp, {:.1}ms)", w, h, samples, ms)}),
+                            json!({"type":"text","text":format!("PathTrace ({}x{}, {} spp, {:.1}ms)", w, h, sampling, ms)}),
                             json!({"type":"image","data":b64,"mimeType":"image/png"}),
                         ])
                     }
@@ -1127,6 +1139,10 @@ mod tests {
         };
         let traced = |v: &[Value]| v[0]["text"].as_str().unwrap().contains(" capture");
         for bad in [
+            json!({"glass_samples":0}),
+            json!({"glass_samples":1}),
+            json!({"glass_samples":3,"device":"gpu"}),
+            json!({"glass_samples":3,"mode":"cam"}),
             json!({"gains":null}),
             json!({"gains":{"key":[1,false,0.3]}}),
             json!({"gains":{"absent":1}}),
@@ -1155,6 +1171,8 @@ mod tests {
         assert!(!traced(&back));
         assert_eq!(first[1]["data"], back[1]["data"]);
         for options in [
+            json!({"glass_samples":4}),
+            json!({"glass_samples":8}),
             json!({"denoise":true}),
             json!({"aliases":{"key":"studio"},"gains":{"studio":0.5}}),
             json!({"samples":3}),

@@ -157,7 +157,7 @@ impl<'a> PreparedMetalStill<'a> {
         clip_start: f32,
         profiles: &[AreaProfile],
     ) -> Result<Self, String> {
-        if opts.device.resolve() == RenderDevice::Cpu || opts.window.is_some() {
+        if opts.trace_device() == RenderDevice::Cpu || opts.window.is_some() {
             return Err("prepared still requires a Metal-compatible full frame".into());
         }
         if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {

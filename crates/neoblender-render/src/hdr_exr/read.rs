@@ -171,6 +171,7 @@ impl HdrFrame {
                 .map_err(|_| invalid("invalid capture settings"))?;
             if s.version != 1
                 || s.samples == 0
+                || s.glass_samples.is_some_and(|n| n <= s.samples)
                 || !s.exposure.is_finite()
                 || s.denoise_scale.is_some_and(|v| !v.is_finite())
                 || s.look.is_some_and(|v| {
@@ -185,6 +186,7 @@ impl HdrFrame {
                 return Err(invalid("unsupported capture settings"));
             }
             opts.samples = s.samples;
+            opts.glass_samples = s.glass_samples.unwrap_or(0);
             opts.seed = s.seed;
             opts.max_bounces = s.max_bounces;
             opts.denoise = s.denoise;

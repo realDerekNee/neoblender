@@ -224,6 +224,194 @@ fn json_reports_real_geometry_and_artifacts() {
     std::fs::remove_dir_all(d).unwrap();
 }
 #[test]
+fn cpu_glass_samples_follow_the_capture_region_and_movie() {
+    let dir = std::env::temp_dir().join(format!("nb-glass-samples-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("glass.nb"),
+        r#"
+timeline(fps=24,frames=2)
+pane = sphere(.72, 16, 10) | mat("clear_glass", transmission=.98)
+target = cube(.6) | move(.2, 1.1, 0) | mat("gold")
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=40)
+anim(target,0..2,to_pos=(.7,1.1,0),ease="linear")
+"#,
+    )
+    .unwrap();
+    let run = |args: &[&str], success| {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_CACHE_DIR", &dir)
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_OIDN_DEVICE", "cpu");
+        let mut all = vec![
+            "eval",
+            "glass.nb",
+            "-W",
+            "64",
+            "-H",
+            "48",
+            "-s",
+            "2",
+            "--no-denoise",
+            "--json",
+        ];
+        all.extend_from_slice(args);
+        run_cli(&mut cli, &all, success)
+    };
+    let png = dir.join("still.png");
+    std::fs::write(&png, b"keep").unwrap();
+    for args in [
+        vec!["--glass-samples", "1", "--pathtrace", "still.png"],
+        vec!["--glass-samples", "7", "--pathtrace", "still.png", "--device", "gpu"],
+        vec!["--glass-samples", "7", "--render", "still.png"],
+        vec!["--glass-samples", "7", "--mp4", "unused.mp4"],
+        vec!["--glass-samples", "7", "--pathtrace", "still.png", "--revert"],
+    ] {
+        let v = run(&args, false);
+        assert_eq!(v["error"]["code"], "ARGUMENT", "{v}");
+        assert_eq!(std::fs::read(&png).unwrap(), b"keep");
+    }
+    let full = run(&["--glass-samples", "7", "--pathtrace", "still.png"], true);
+    let first = std::fs::read(&png).unwrap();
+    let details = &full["artifacts"][0]["details"];
+    assert_eq!(details["requested_glass_spp"], 7);
+    assert_eq!(details["device"], "cpu");
+    let bad = run(
+        &[
+            "--glass-samples",
+            "9",
+            "--pathtrace",
+            "still.png",
+            "--region",
+            "12,14,16,18",
+        ],
+        false,
+    );
+    assert!(
+        bad["error"]["message"].as_str().unwrap().contains("glass samples"),
+        "{bad}"
+    );
+    assert_eq!(std::fs::read(&png).unwrap(), first);
+    let region = run(
+        &[
+            "--glass-samples",
+            "7",
+            "--pathtrace",
+            "still.png",
+            "--region",
+            "12,14,16,18",
+        ],
+        true,
+    );
+    assert_eq!(region["artifacts"][0]["details"]["requested_glass_spp"], 7);
+    let mix = run(
+        &[
+            "--glass-samples",
+            "7",
+            "--lightmix",
+            "studio.exr",
+            "--pathtrace",
+            "mix.png",
+        ],
+        true,
+    );
+    assert_eq!(mix["artifacts"][0]["details"]["requested_glass_spp"], 7);
+    assert_eq!(std::fs::read(dir.join("mix.png")).unwrap(), first);
+    let movie = run(
+        &[
+            "--mp4",
+            "cut.mp4",
+            "--mp4-pathtrace",
+            "--shutter",
+            ".5",
+            "--motion-steps",
+            "2",
+            "--glass-samples",
+            "7",
+        ],
+        true,
+    );
+    let lights = run(&["--glass-samples", "7", "--lights", "sheet.png"], true);
+    assert_eq!(lights["artifacts"][0]["details"]["requested_glass_spp"], 7);
+    let report = &movie["artifacts"][0]["details"];
+    assert_eq!(report["requested_glass_spp"], 7);
+    assert_eq!(report["requested_spp"], 2);
+    assert!(report["uniform_spp"].is_null());
+    assert_eq!(report["cpu_frames"], 3);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cpu_glass_samples_follow_both_three_movie_paths() {
+    let dir = std::env::temp_dir().join(format!("nb-glass-three-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"p = sphere(.7,12,8) | mat("clear_glass",transmission=.98)
+cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
+            true,
+        )
+        .unwrap();
+    let s = &session.scene;
+    let frame = |exposure| {
+        serde_json::json!({
+            "objects":s.objects,"cameras":s.cameras,"lights":s.lights,"environment":s.environment,
+            "render":{"look":"agx","exposure":exposure}
+        })
+    };
+    for exposure in [0., 0.5] {
+        // A changing display grade forces the frame-by-frame capture path.
+        let capture = serde_json::json!({
+            "format":"neoblender-three-capture-v1","fps":30,"width":64,"height":48,
+            "meshes":s.meshes,"materials":s.materials,"frames":[frame(0.),frame(exposure)]
+        });
+        std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+        for (budget, ok) in [("1", false), ("7", true)] {
+            let path = dir.join("movie.mp4");
+            std::fs::write(&path, b"keep").unwrap();
+            let mut cli = Command::new(CLI);
+            cli.current_dir(&dir)
+                .env("NEOBLENDER_DAEMON", "0")
+                .env("NB_CACHE_DIR", &dir)
+                .env("NB_DISABLE_METAL", "1")
+                .env("NB_OIDN_DEVICE", "cpu");
+            let v = run_cli(
+                &mut cli,
+                &[
+                    "render",
+                    "clip.json",
+                    "--mp4",
+                    "movie.mp4",
+                    "--glass-samples",
+                    budget,
+                    "--quality",
+                    "draft",
+                    "--no-denoise",
+                    "--json",
+                ],
+                ok,
+            );
+            if !ok {
+                assert_eq!(v["error"]["code"], "ARGUMENT", "{v}");
+                assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+                continue;
+            }
+            let details = &v["artifacts"][0]["details"];
+            assert_eq!(details["requested_glass_spp"], 7, "{v}");
+            assert_eq!(
+                details["requested_spp"],
+                neoblender_render::quality_samples("draft").unwrap()
+            );
+            assert_eq!(details["frames"], 2);
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn video_timings_cover_studio_and_explicit_cpu() {
     let dir = std::env::temp_dir().join(format!("nb-video-timing-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

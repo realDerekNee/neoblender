@@ -76,6 +76,14 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
         });
     }
 }
+/// Keep sampling settings together in the artifact details. Leave the
+/// original schema untouched when every pixel has the same budget.
+fn traced_artifact(path: &Path, kind: &str, mut details: serde_json::Value, glass_samples: u32) {
+    if glass_samples > 0 {
+        details["requested_glass_spp"] = serde_json::json!(glass_samples);
+    }
+    artifact(path, kind, details);
+}
 /// Adds `key` to the artifact entry already reported for `path`.
 pub(crate) fn artifact_field(path: &Path, key: &str, value: serde_json::Value) {
     if !json_mode() {
@@ -355,6 +363,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--height",
     "-H",
     "--samples",
+    "--glass-samples",
     "-s",
     "--frame",
     "-f",
@@ -618,6 +627,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut no_temporal = false;
     let mut width = 800u32;
     let mut height = 600u32;
+    let mut glass_samples: Option<u32> = None;
     let mut samples: Option<u32> = None; // default: PREVIEW_SPP for the path tracer, BLENDER_SPP for Cycles/EEVEE
     let mut frame: Option<f64> = None;
     let mut no_denoise = false;
@@ -737,6 +747,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
             "--height" | "-H" if i + 1 < args.len() => {
                 height = parse_value(&args[i], &args[i + 1])?;
+                i += 2;
+            }
+            "--glass-samples" if i + 1 < args.len() => {
+                glass_samples = Some(parse_value(&args[i], &args[i + 1])?);
                 i += 2;
             }
             "--samples" | "-s" if i + 1 < args.len() => {
@@ -918,6 +932,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         destinations::scene(script_path.as_deref().filter(|p| *p != "-"), args, None)?;
     }
     if revert {
+        if glass_samples.is_some() {
+            return Err("--glass-samples requires a new render and cannot be combined with --revert".into());
+        }
         // Put the pixels of the last region render back; the scene is not evaluated.
         if region_arg.is_some() {
             return Err("--revert undoes the last --region render; use one or the other".into());
@@ -946,6 +963,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
     let pt_samples = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
+    let glass_supported =
+        pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || mp4_out.is_some() && mp4_pathtrace;
+    if glass_samples.is_some() && !glass_supported {
+        return Err("--glass-samples requires --pathtrace, --lightmix, --lights or --mp4-pathtrace".into());
+    }
+    let glass_samples = requests::glass_budget(glass_samples, pt_samples, "--glass-samples", &mut device)?;
+    if glass_samples > 0 && !json_out {
+        println!("CPU tracing with {pt_samples} base samples and {glass_samples} on visible glass");
+    }
     // Overlap Metal start-up (~17 ms) with script evaluation.
     if mp4_out.is_some() && mp4_pathtrace && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::prepare_persistent();
@@ -1218,6 +1244,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             width,
             height,
             samples: pt_samples,
+            glass_samples,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1233,11 +1260,12 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             over.as_deref().map(Path::new),
         )?;
         let (st, win) = (&r.stats, r.window);
-        artifact(
+        traced_artifact(
             Path::new(p),
             "pathtrace",
             serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
                 "region":[region.x, region.y, region.w, region.h],"traced":[win.x, win.y, win.w, win.h],"margin":r.margin,"changed_pixels":r.changed,"over":r.base,"prev":r.prev,"denoise_scale_reused":r.recorded,"warnings":r.warnings}),
+            glass_samples,
         );
         if !json_out {
             for w in &r.warnings {
@@ -1267,6 +1295,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             width,
             height,
             samples: pt_samples,
+            glass_samples,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1290,6 +1319,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             width,
             height,
             samples,
+            glass_samples,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1301,10 +1331,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         img.save_png(Path::new(p))?;
         // What a later `--region` render over this picture must match (a small file in the cache).
         neoblender_render::region::remember(&img, &session.scene, ev, &opts, &st);
-        artifact(
+        traced_artifact(
             Path::new(p),
             "pathtrace",
             serde_json::json!({"width":width,"height":height,"requested_spp":samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            glass_samples,
         );
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
@@ -1366,6 +1397,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             width: cw,
             height: ch,
             samples: spp,
+            glass_samples,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1390,10 +1422,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             .iter()
             .map(|c| serde_json::json!({"label": c.label, "balance": c.balance, "gains": c.gains}))
             .collect();
-        artifact(
+        traced_artifact(
             Path::new(p),
             "lights",
             serde_json::json!({"cells": list, "cell": [cw, ch], "spp": spp, "capture_ms": capture_ms, "ms": t.elapsed().as_secs_f64() * 1000.0}),
+            glass_samples,
         );
         if !json_out {
             let names: Vec<&str> = cells.iter().map(|c| c.balance).collect();
@@ -1423,7 +1456,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if let (Some(p), Some(range)) = (&mp4_out, movie) {
         let t = Instant::now();
         let bounds = [*range.frames().start(), *range.frames().end()];
-        let (movie_spp, sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
+        let (movie_spp, mut sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
+        if mp4_pathtrace && glass_samples > 0 {
+            sampling = neoblender_render::video::VideoSampling::CpuGlass(glass_samples);
+        }
         let mode = if mp4_pathtrace {
             VideoMode::PathTrace {
                 samples: movie_spp,
@@ -1454,7 +1490,12 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         if json_out {
             let mut details = video_details(&st, width, height, mode, wall_ms);
             details["frame_range"] = serde_json::json!(bounds);
-            artifact(Path::new(p), "mp4", details);
+            traced_artifact(
+                Path::new(p),
+                "mp4",
+                details,
+                if mp4_pathtrace { glass_samples } else { 0 },
+            );
         } else {
             println!(
                 "VIDEO {p}: {} frames ({width}x{height}) in {wall_ms:.1}ms",
@@ -1720,6 +1761,7 @@ USAGE:
       --region x,y,w,h       Re-render only this rectangle (pixels, or fractions like 0.25,0.2,0.5,0.4) and lay it
                              into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure
       --revert               Put back the pixels the last --region render replaced (again: lay them in again)
+      --glass-samples N      CPU total spp on glass, at least --samples (pathtrace, LightMix or traced video)
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)

@@ -17,6 +17,8 @@ const MAX_HEADER: usize = 1024 * 1024;
 struct Settings {
     version: u8,
     samples: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    glass_samples: Option<u32>,
     seed: u64,
     max_bounces: u32,
     denoise: bool,
@@ -34,6 +36,7 @@ impl From<&HdrFrame> for Settings {
         Self {
             version: 1,
             samples: opts.samples.max(1),
+            glass_samples: (opts.glass_samples > opts.samples.max(1)).then_some(opts.glass_samples),
             seed: opts.seed,
             max_bounces: opts.max_bounces,
             denoise: opts.denoise,
@@ -260,6 +263,7 @@ mod tests {
         assert_eq!(frame.depth, other.depth);
         assert_eq!(frame.groups, other.groups);
         assert_eq!(other.options().seed, u64::MAX - 1);
+        assert_eq!(other.options().glass_samples, 0);
         assert_eq!(other.options().view, crate::ViewTransform::AgXPunchy);
         let mut a = crate::LightMixer::new(frame);
         let mut b = crate::LightMixer::new(other);
@@ -283,6 +287,7 @@ mod tests {
         let pools = [1, 4].map(|n| rayon::ThreadPoolBuilder::new().num_threads(n).build().unwrap());
         for h in [1, 15, 16, 17, 33, 65] {
             let mut frame = fixture_size(21, h);
+            frame.opts.glass_samples = 11;
             frame.beauty[0] = [0., -0., f32::from_bits(1)];
             frame.normal.last_mut().unwrap()[1] = -1.;
             frame.groups.values_mut().next().unwrap()[0][2] = 4096.125;
@@ -295,6 +300,7 @@ mod tests {
                     assert_eq!(output.position(), output.get_ref().len() as u64);
                     let bytes = output.into_inner();
                     let decoded = HdrFrame::read_exr_with_limit(Cursor::new(&bytes), raw.len() as u64).unwrap();
+                    assert_eq!(decoded.options().glass_samples, 11);
                     let mut again = Vec::new();
                     decoded.write_exr(&mut again).unwrap();
                     assert_eq!(raw, again);

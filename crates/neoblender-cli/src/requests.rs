@@ -31,6 +31,30 @@ pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
         .transpose()
 }
 
+pub(crate) fn glass_budget(
+    requested: Option<u32>,
+    samples: u32,
+    name: &str,
+    device: &mut neoblender_render::RenderDevice,
+) -> Result<u32, String> {
+    let Some(n) = requested else { return Ok(0) };
+    if n < samples {
+        return Err(format!(
+            "invalid value for {name} ({n}), expected at least the regular sample count ({samples})"
+        ));
+    }
+    if n == samples {
+        return Ok(0);
+    }
+    if *device == neoblender_render::RenderDevice::Gpu {
+        return Err(format!(
+            "{name} requires CPU tracing and cannot be combined with an explicit GPU device"
+        ));
+    }
+    *device = neoblender_render::RenderDevice::Cpu;
+    Ok(n)
+}
+
 pub(crate) fn studio_samples(args: &Value, studio: bool) -> Result<neoblender_render::StudioSamples, String> {
     let Some(samples) = number(args, "studio_samples")? else {
         return Ok(neoblender_render::StudioSamples::One);

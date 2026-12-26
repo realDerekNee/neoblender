@@ -293,9 +293,25 @@ impl Capture {
         let h = opt(args, &["--height", "-H"])
             .and_then(|s| s.parse().ok())
             .unwrap_or(self.height);
+        let preset = opt(args, &["--quality"])
+            .map(|q| neoblender_render::quality_samples(q).ok_or("--quality expects draft|preview|final"))
+            .transpose()?;
         let samples = opt(args, &["--samples", "-s"])
-            .and_then(|s| s.parse().ok())
+            .map(|v| super::parse_value("--samples", v))
+            .transpose()?
+            .or(preset)
             .unwrap_or(neoblender_render::PREVIEW_SPP);
+        if samples == 0 {
+            return Err("invalid value for --samples, expected a positive number".into());
+        }
+        let mut device = opt(args, &["--device"])
+            .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
+            .transpose()?
+            .unwrap_or_default();
+        let requested = opt(args, &["--glass-samples"])
+            .map(|v| super::parse_value("--glass-samples", v))
+            .transpose()?;
+        let glass_samples = super::requests::glass_budget(requested, samples, "--glass-samples", &mut device)?;
         super::requests::check_image(w, h)?;
         let t = Instant::now();
         let frames = (first..=last).map(|i| {
@@ -314,19 +330,19 @@ impl Capture {
                     .and_then(|s| s.parse().ok())
                     .unwrap_or(f.render.exposure),
                 denoise: !args.iter().any(|x| x == "--no-denoise"),
-                device: opt(args, &["--device"])
-                    .and_then(neoblender_render::RenderDevice::parse)
-                    .unwrap_or_default(),
+                device,
+                glass_samples,
                 ..PathTraceOptions::default()
             };
             let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
             Ok(im)
         });
         neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
-        super::artifact(
+        super::traced_artifact(
             Path::new(path),
             "mp4",
             serde_json::json!({"frames":count,"frame_range":[first,last],"width":w,"height":h,"requested_spp":samples,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            glass_samples,
         );
         if !super::json_mode() {
             println!(
@@ -340,6 +356,9 @@ impl Capture {
     }
 }
 pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), String> {
+    if args.last().is_some_and(|s| s == "--glass-samples") {
+        return Err("--glass-samples requires a value".into());
+    }
     let raw = value.clone();
     let b = Capture::decode(value)?;
     let i = frame_index(args, b.frames.len())?;
@@ -377,6 +396,8 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
             }
             for flags in [
                 ["--samples", "-s"],
+                ["--glass-samples", "--glass-samples"],
+                ["--quality", "--quality"],
                 ["--width", "-W"],
                 ["--height", "-H"],
                 ["--look", "--view-transform"],
@@ -397,9 +418,13 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
             b.movie(args, mp4, &span)?;
         }
     }
+    // The movie was rendered above. Preserve its optional budget for
+    // a simultaneous still, but do not pass a lone flag to the exporter.
+    let movie_only = opt(args, &["--mp4"]).is_some() && opt(args, &["--pathtrace", "--lightmix", "--lights"]).is_none();
     let mut j = 0;
     while j < args.len() {
         match args[j].as_str() {
+            "--glass-samples" if movie_only => j += 2,
             "--mp4" | "--mp4-range" => j += 2,
             "--mp4-pathtrace" => j += 1,
             "--to" => {

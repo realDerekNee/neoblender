@@ -55,12 +55,20 @@ fn main() {
             let runs: usize = args[6].parse().unwrap();
             let out = Path::new(&args[7]);
             std::fs::create_dir_all(out).unwrap();
-            let ev = neoblender_kernel::evaluate_frame(scene, scene.timeline.start_frame as f64);
+            let frame = match std::env::var("BENCH_FRAME") {
+                Ok(s) => s.parse::<f64>().expect("BENCH_FRAME must be a finite frame number"),
+                Err(_) => scene.timeline.start_frame as f64,
+            };
+            assert!(frame.is_finite(), "BENCH_FRAME must be finite");
+            let ev = neoblender_kernel::evaluate_frame(scene, frame);
             for spp in spps {
                 let opts = neoblender_render::PathTraceOptions {
                     width: w,
                     height: h,
                     samples: spp,
+                    glass_samples: std::env::var("BENCH_GLASS_SPP")
+                        .map(|s| s.parse().expect("BENCH_GLASS_SPP must be a nonnegative integer"))
+                        .unwrap_or(0),
                     denoise,
                     device,
                     seed,
@@ -123,7 +131,7 @@ fn main() {
                 println!(
                     "{}",
                     serde_json::json!({
-                        "mode": "still", "scene": stem, "w": w, "h": h, "spp": spp, "denoise": denoise,
+                        "mode": "still", "scene": stem, "frame": frame, "glass_samples": opts.glass_samples, "w": w, "h": h, "spp": spp, "denoise": denoise,
                         "device": st.device, "denoiser": st.denoiser, "first_ms": first,
                         "first_trace_ms": first_trace, "first_denoise_ms": first_den,
                         "warm_ms": median(times), "trace_ms": median(trace), "denoise_ms": median(den),

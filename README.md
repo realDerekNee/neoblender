@@ -435,6 +435,10 @@ While a daemon of the same build runs, `eval` and `render` hand it their argumen
 neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product.glb \
   --render out/quad.png --view quad --draw out/product.svg --pathtrace out/product.png -W 800 -H 600 -s 16
 
+# Spend 24 total samples on visible glass and 12 on the rest of the frame.
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --pathtrace out/glass.png --glass-samples 24 -s 12 -W 640 -H 480 --json
+
 # Path-traced MP4 with motion blur
 # On CPU, 16 samples split across four poses give four paths per pose.
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
@@ -447,6 +451,8 @@ neoblender eval examples/02_studio_product_turntable.nb --device cpu \
 # Native .blend and a Blender Cycles render of the same scene (needs Blender 5.x)
 neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
 ```
+
+For glass products, see the [CPU sampling comparison](docs/CPU_RENDERING.md#more-samples-on-visible-glass). The extra samples follow directly visible transmissive surfaces. They also work with LightMix, regions and path-traced movies.
 
 ### Motion study · Zephyr
 

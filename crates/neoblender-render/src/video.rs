@@ -308,9 +308,26 @@ pub fn render_video_mp4_with_display(
 pub enum VideoSampling {
     Full,
     Preview,
+    /// Trace glass pixels on the CPU at this total SPP over the whole shutter.
+    CpuGlass(u32),
 }
 
 impl VideoSampling {
+    fn glass_samples(self) -> u32 {
+        match self {
+            Self::CpuGlass(n) => n,
+            _ => 0,
+        }
+    }
+
+    fn device(self, device: RenderDevice) -> RenderDevice {
+        if matches!(self, Self::CpuGlass(_)) {
+            RenderDevice::Cpu
+        } else {
+            device
+        }
+    }
+
     fn reuse(self, setting: Option<&str>) -> bool {
         match setting {
             Some(value) => value == "1",
@@ -444,6 +461,7 @@ pub fn render_timeline_mp4_with_sampling(
     }
     let count = usize::try_from(u64::from(*range.end() - *range.start()) + 1)
         .map_err(|_| "Video frame count exceeds addressable range")?;
+    let device = sampling.device(device);
     let cpu = match device.resolve() {
         RenderDevice::Cpu => true,
         RenderDevice::Auto => !crate::pathtracer::gpu_backend_available(),
@@ -536,6 +554,7 @@ fn render_clip(
     sampling: VideoSampling,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    let device = sampling.device(device);
     let first_index = input.first_index;
     let frames = input.ready;
     let eval_at = input.eval_at;
@@ -634,6 +653,7 @@ fn render_clip(
                 width,
                 height,
                 samples,
+                glass_samples: sampling.glass_samples(),
                 denoise,
                 device,
                 view,
@@ -700,6 +720,7 @@ fn render_clip(
             )
             .with_display(view, exposure)
             .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
+            renderer.glass_samples = sampling.glass_samples();
             renderer.prepare_cpu_movie(scene, frames);
             // Auto also uses the CPU fallback if no incremental GPU session was created.
             let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
