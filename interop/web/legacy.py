@@ -4,7 +4,8 @@ Scenes from Blender 2.7x–2.8x build materials from Diffuse, Glossy, Glass and 
 shaders. The material bakes route Principled inputs (Base Color, Roughness, Metallic, ...) into an emission
 shader; without a Principled they fell back to a node's unlinked default and baked flat white. `modernize`
 replaces the closure tree under the material output with a single Principled whose inputs follow the old
-nodes: links are kept, Mix Shader factors become Mix nodes per input, Add shaders add colours.
+nodes: links are kept, Mix Shader factors become Mix nodes per input, Add shaders add colours. A Transparent side
+has no colour of its own and only lowers the alpha; an Emission side has no surface and only gives light.
 
 The same goes for two or more Principleds mixed together (a cloth of two halves): the converter reads one, so
 the others' colours were lost. A single Principled, with Transparent or Emission mixed in, keeps the converter's
@@ -119,6 +120,9 @@ class _Builder:
         self.made = []
         # Principled nodes standing for a dielectric highlight layer: they add specular, not colour.
         self.spec = set()
+        # Principled nodes standing for nothing but Transparent, and for nothing but Emission.
+        self.clear = set()
+        self.glow = set()
 
     def principled(self, **values):
         p = self.nt.nodes.new("ShaderNodeBsdfPrincipled")
@@ -153,6 +157,54 @@ class _Builder:
         _feed(self.nt, b, ib, kind)
         return out
 
+    def carry(self, p, name, kind, fac, a, b, blend="MIX"):
+        """Input `name` of p from sides a and b: by the Mix Shader factor (a socket), or added (None)."""
+        sa, sb = a.inputs[name], b.inputs[name]
+        if fac is not None and not (sa.links or sb.links or fac.links):
+            f, va, vb = float(fac.default_value), _value(sa, kind), _value(sb, kind)
+            p.inputs[name].default_value = (
+                tuple(x + (y - x) * f for x, y in zip(va, vb)) if kind == "RGBA" else va + (vb - va) * f
+            )
+        else:
+            self.nt.links.new(self.mix(kind, fac, sa, sb, blend), p.inputs[name])
+
+    def bump(self, p, *sides):
+        for s in sides:
+            if s.inputs["Normal"].links:
+                self.nt.links.new(s.inputs["Normal"].links[0].from_socket, p.inputs["Normal"])
+                return
+
+    def one_sided(self, p, fac, a, b):
+        """A side without a surface of its own, mixed with or added to one that has it. True when p is done.
+
+        Mixing in its stand-in's black, white or 0.5 changed what was there: Rain After Midnight's streaks (a tenth
+        Emission and Glossy, the rest Transparent) lost their colour and nine tenths of their light."""
+        if fac is not None and (a.name in self.clear) != (b.name in self.clear):
+            what = b if a.name in self.clear else a
+            for name, kind in CARRIED:
+                if name != "Alpha":
+                    _feed(self.nt, what.inputs[name], p.inputs[name], kind)
+            self.carry(p, "Alpha", "FLOAT", fac, a, b)
+        elif (a.name in self.glow) != (b.name in self.glow):
+            light, what = (a, b) if a.name in self.glow else (b, a)
+            lit = what.inputs["Emission Strength"]
+            if what.name in self.clear or lit.links or lit.default_value > 0:
+                return False
+            for name, kind in CARRIED:
+                if name == "Emission Color" or name == "Emission Strength" and fac is None:
+                    _feed(self.nt, light.inputs[name], p.inputs[name], kind)
+                elif name == "Emission Strength" or name == "Base Color" and fac is not None:
+                    self.carry(p, name, kind, fac, a, b)
+                else:
+                    _feed(self.nt, what.inputs[name], p.inputs[name], kind)
+        else:
+            return False
+        for group in (self.spec, self.glow):
+            if what.name in group:
+                group.add(p.name)
+        self.bump(p, what)
+        return True
+
     def collapse(self, node, depth=0):
         """A Principled standing for the closure tree under `node`, or None where it can't say (groups, volumes)."""
         if node is None:
@@ -171,6 +223,8 @@ class _Builder:
             p = self.principled()
             add = k == "ShaderNodeAddShader"
             fac = None if add else node.inputs[0]
+            if self.one_sided(p, fac, a, b):
+                return p
             # Diffuse + a highlight layer (the classic old material): colour and metalness come from the diffuse
             # side, roughness from the highlight; mixing a white "metal" in turned wood grey.
             sa_spec, sb_spec = a.name in self.spec, b.name in self.spec
@@ -180,28 +234,15 @@ class _Builder:
                     src = gloss if name == "Roughness" else base
                     _feed(self.nt, src.inputs[name], p.inputs[name], kind)
                 p.inputs["Specular IOR Level"].default_value = 0.5
-                for s_ in (base, gloss):
-                    if s_.inputs["Normal"].links:
-                        self.nt.links.new(s_.inputs["Normal"].links[0].from_socket, p.inputs["Normal"])
-                        break
+                self.bump(p, base, gloss)
                 return p
-            if sa_spec and sb_spec:
-                self.spec.add(p.name)
+            for group in (self.spec, self.clear, self.glow):
+                if a.name in group and b.name in group:
+                    group.add(p.name)
             for name, kind in CARRIED:
-                sa, sb = a.inputs[name], b.inputs[name]
-                if not sa.links and not sb.links and not add and not (fac is not None and fac.links):
-                    f = float(fac.default_value) if fac is not None else 0.5
-                    va, vb = _value(sa, kind), _value(sb, kind)
-                    p.inputs[name].default_value = (
-                        tuple(x + (y - x) * f for x, y in zip(va, vb)) if kind == "RGBA" else va + (vb - va) * f
-                    )
-                    continue
-                blend = "ADD" if add and name in ("Base Color", "Emission Color") else "MIX"
-                self.nt.links.new(self.mix(kind, fac, sa, sb, blend), p.inputs[name])
-            for s in (a, b):
-                if s.inputs["Normal"].links:
-                    self.nt.links.new(s.inputs["Normal"].links[0].from_socket, p.inputs["Normal"])
-                    break
+                self.carry(p, name, kind, fac, a, b,
+                           "ADD" if add and name in ("Base Color", "Emission Color") else "MIX")
+            self.bump(p, a, b)
             return p
         kind = LEGACY.get(k) or EXTRA.get(k)
         if kind is None:
@@ -232,9 +273,11 @@ class _Builder:
         elif kind == "sss":
             p.inputs["Subsurface Weight"].default_value = 1.0
         elif kind == "transparent":
+            self.clear.add(p.name)
             p.inputs["Alpha"].default_value = 0.0
             p.inputs["Base Color"].default_value = (0, 0, 0, 1)
         elif kind == "emission":
+            self.glow.add(p.name)
             p.inputs["Base Color"].default_value = (0, 0, 0, 1)
             p.inputs["Specular IOR Level"].default_value = 0.0
             _feed(self.nt, ins["Color"], p.inputs["Emission Color"], "RGBA")

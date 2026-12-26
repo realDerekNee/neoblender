@@ -34,6 +34,9 @@ from light_nodes import blackbody, light_shader  # noqa: E402
 
 import numpy as np
 
+from planar import planar_materials  # noqa: E402
+from scatter import scattered_albedo  # noqa: E402
+
 T0 = time.time()
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 
@@ -1269,8 +1272,15 @@ def sss_of(m):
 sss_mats = {n for n, m in mats.items() if n in bake_mats and sss_of(m)} if LIGHTMAP else set()
 
 
+def diffuse_share(m):
+    """How much of a material's surface is diffuse once the transmission it is exported with is taken off."""
+    pr = principled_of(m)
+    t = pr.inputs.get("Transmission Weight") if pr is not None else None
+    return 1.0 if t is None or t.links else 1.0 - min(1.0, max(0.0, float(t.default_value)))
+
+
 class MaskSwap:
-    """White emission on the named materials, black elsewhere: which texels belong to them."""
+    """Each named material emits its value, black elsewhere: which texels belong to them."""
 
     def __init__(self, mats_, names):
         self.saved = []
@@ -1281,7 +1291,7 @@ class MaskSwap:
             out, _ = r
             nt = m.node_tree
             em = nt.nodes.new("ShaderNodeEmission")
-            v = 1.0 if m.name in names else 0.0
+            v = names.get(m.name, 0.0)
             em.inputs["Color"].default_value = (v, v, v, 1)
             old = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
             nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
@@ -1442,13 +1452,13 @@ def bake_maps(proxy, proxy_mats, with_mask, flat=None):
             maps["ids"] = pixels(img)[..., 0].copy()
             maps["id_names"] = sw.names
         if with_mask:
-            sw = MaskSwap(proxy_mats, sss_mats)
+            sw = MaskSwap(proxy_mats, {m.name: diffuse_share(m) for m in proxy_mats if m.name in sss_mats})
             img = new_image("nb_sss", True)
             try:
                 bake("EMIT", img, [proxy], 1)
             finally:
                 sw.restore()
-            maps["sss"] = pixels(img)[..., 0] > 0.5
+            maps["sss"] = pixels(img)[..., 0] * (1.0 - np.clip(maps["metal"], 0, 1))
     finally:
         shade.restore()
         coords.restore()
@@ -1599,6 +1609,9 @@ for k, objs in enumerate(pages):
         page_lm[k] = denoise(page_lm[k], f"irr{k}", normals)
         if page_full[k] is not None:
             page_full[k] = denoise(page_full[k], f"full{k}", normals)
+# Wet ground and other flat, smooth materials the viewer mirrors the scene in. Asked while the materials still are the
+# scene's: the baked ones read their roughness from a picture, and none passed.
+planar = [] if animated else planar_materials(sc, meshes)
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
@@ -1617,20 +1630,9 @@ for k, objs in enumerate(pages):
 if any(x is not None for x in page_lm):
     for k in range(len(pages)):
         if page_full[k] is not None and "sss" in page_maps[k]:
-            mask = page_maps[k]["sss"]
-            irr = page_lm[k]
-            grey = (0.2126 * irr[..., 0] + 0.7152 * irr[..., 1] + 0.0722 * irr[..., 2])[..., None]
-            # The light's colour, from the texels that scatter nothing: the lightmap keeps it and the albedo loses
-            # it, so Render (whose lights have that colour) doesn't tint the scattered colour a second time.
-            plain = (~mask) & (grey[..., 0] > 1e-3)
-            tint = np.ones(3, dtype=np.float32)
-            if plain.any():
-                tint = (irr[plain] / grey[plain]).mean(axis=0)
-                tint = tint / max(1e-4, float(0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2]))
-            light = grey * tint
-            eff = page_full[k] / np.maximum(light, 1e-4)
-            page_maps[k]["base"][..., :3][mask] = np.clip(eff[mask], 0, 1)
-            irr[mask] = light[mask]
+            albedo, light, mask, tint = scattered_albedo(page_full[k], page_lm[k], page_maps[k]["sss"])
+            page_maps[k]["base"][..., :3][mask] = albedo[mask]
+            page_lm[k][mask] = light[mask]
             note(f"page {k}: {int(mask.sum())} subsurface texels get their scattered colour as albedo "
                  f"(light tint {np.round(tint, 3).tolist()})")
     lit = np.concatenate([x[x.max(axis=2) > 1e-6] for x in page_lm if x is not None])
@@ -2236,7 +2238,6 @@ for name in [f for k in range(max(1, len(pages))) for f in page_files(k)]:
 vs = sc.view_settings
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tonemap_lut import write_lut  # noqa: E402
-from planar import planar_materials  # noqa: E402
 
 tonemap = write_lut(sc, os.path.join(OUT, "tonemap.png"))
 info = {
@@ -2251,8 +2252,8 @@ info = {
     "view": {"transform": vs.view_transform, "look": vs.look, "exposure": vs.exposure, "gamma": vs.gamma},
     # The view as a lookup table (tonemap_lut.py): viewers show exactly Blender's colour management.
     "tonemap": tonemap,
-    # Wet ground and other flat, smooth materials the viewer mirrors the scene in (planar.py).
-    "planar": {"materials": [] if animated else planar_materials(sc, meshes)},
+    # planar.py; by the names the materials have in Blender.
+    "planar": {"materials": planar},
     "camera": camera,
     "unit_scale": sc.unit_settings.scale_length,
     "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg,focus,fstop", "keys": path},
