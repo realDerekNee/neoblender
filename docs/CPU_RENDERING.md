@@ -164,6 +164,70 @@ including the last partial span. Adaptive convergence still uses neighbors
 within the requested rectangle. Liquid pilot passes and the optional
 `NB_GLASS_SPLIT` diagnostic retain their row-based history.
 
+## More samples on visible glass
+
+```sh
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu NEOBLENDER_DAEMON=0 \
+  neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --pathtrace product.png --lightmix product.exr --glass-samples 24 \
+  -W 640 -H 480 -s 12 --frame 0 --json
+```
+
+Use this when a bottle or lens is noisy and the rest of the frame is already
+clean. The two budgets here are **12 total samples** on ordinary pixels and
+**24 total samples** on visible glass. Omitting the flag or setting the same
+count as `-s` leaves the usual path unchanged. Smaller counts are rejected.
+A higher count selects the CPU, including on `auto`. An explicit GPU request
+with a higher count is an error in the CLI and MCP.
+
+- Selection uses the first visible surface along the pixel center ray at
+  the pinhole, before the path samples are taken. It tests for material
+  transmission greater than 0.0001. Camera-hidden and fully cut-out
+  surfaces pass through up to the transparency limit. A partly opaque
+  surface can hide glass. Reflections, thin silhouettes and out-of-focus
+  highlights may miss the extra samples.
+- Every path still uses the original sampler, lens and lighting. With
+  adaptive sampling, ordinary pixels may finish early. Selected pixels
+  receive the full budget. Guide and light layers use the same counts.
+  Denoising and its quality preset still operate on the whole frame using
+  the base count. Adjacent pixels can change after filtering.
+- Use the same flag on `--region` patches. LightMix saves both budgets in
+  the capture. `--lights` uses them for its shared trace. For a traced
+  movie (`--mp4-pathtrace`), each budget covers the entire shutter. A moving
+  edge can change classification at each pose. The number of poses stays
+  bounded by the base count. Fast Studio previews, shot presets and Blender
+  renders have separate sampling settings.
+- The CLI reports `requested_glass_spp` in the artifact details when active.
+  Set `glass_samples` on MCP `nb_render` in `pathtrace` or `relight` mode,
+  or on HTTP `/render` in `pathtrace` mode. Rust callers using a complete
+  `PathTraceOptions` literal should add `glass_samples: 0` or use
+  `..Default::default()`. Exhaustive matches on `VideoSampling` should
+  handle `CpuGlass(u32)`.
+
+On the included turntable scene the bottle improved at similar total cost.
+The wider base lost detail compared with 16 uniform samples. Use a higher
+base count for textured backgrounds. Measurements below use an M4 Pro,
+six CPU workers, 640 × 480, OIDN on CPU and adaptive sampling off. Each
+setting covers frames 0, 15, 30, 45 and 60 with seeds 42 and 817. Time is
+the median of per-case warm timings, excluding file writes. Quality is
+mean display RGB PSNR in dB against separate 512-sample denoised images.
+
+| Base | Glass total | Warm ms | Whole image | Bottle | Base of product |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 12 | 876 | 39.53 | 33.15 | 37.07 |
+| 16 | 16 | 1116 | 40.22 | 33.79 | 37.77 |
+| 12 | 24 | 1084 | 40.22 | 34.30 | 37.33 |
+| 12 | 32 | 1194 | 40.44 | 34.71 | 37.39 |
+| 20 | 20 | 1379 | 40.67 | 34.28 | 38.24 |
+| 12 | 48 | 1397 | 40.64 | 35.08 | 37.47 |
+
+The bottle crop starts at (220, 68) and ends before (416, 295). The
+base runs from (200, 270) to (460, 400), also upper bounds exclusive.
+All ten bottle crops improved at 12/24 compared with uniform 16. Seven
+of the ten renders finished faster. These results measure still images.
+Covering most of the frame in glass can cost as much as a uniform high
+count plus the extra visibility test.
+
 ## Motion blur in CPU movies
 
 ```sh

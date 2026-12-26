@@ -27,6 +27,7 @@ impl Capture {
             width,
             height,
             samples,
+            glass_samples,
             max_bounces,
             seed,
             device,
@@ -40,6 +41,7 @@ impl Capture {
             && width == opts.width
             && height == opts.height
             && samples == opts.samples
+            && glass_samples == opts.glass_samples
             && max_bounces == opts.max_bounces
             && seed == opts.seed
             && device == opts.device

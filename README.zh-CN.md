@@ -427,6 +427,10 @@ neoblender daemon stop         # --all also stops daemons left by other builds
 neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product.glb \
   --render out/quad.png --view quad --draw out/product.svg --pathtrace out/product.png -W 800 -H 600 -s 16
 
+# 玻璃瓶身每像素共采样 24 次，其余区域 12 次。
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --pathtrace out/glass.png --glass-samples 24 -s 12 -W 640 -H 480 --json
+
 # 路径追踪视频，快门持续半帧。CPU 每像素的 16 次采样分给 4 个姿态，每个姿态 4 次。
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
   --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
@@ -438,6 +442,8 @@ neoblender eval examples/02_studio_product_turntable.nb --device cpu \
 # Native .blend and a Blender Cycles render of the same scene (needs Blender 5.x)
 neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
 ```
+
+拍玻璃产品时，可以先看 [CPU 采样实测](docs/CPU_RENDERING.md#more-samples-on-visible-glass)。额外采样只跟随相机直接看见的透射表面，也适用于 LightMix、局部重渲染和路径追踪视频。背景有精细纹理时，注意保留足够的基础采样。
 
 ### 动画示例 · Zephyr
 

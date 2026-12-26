@@ -95,6 +95,12 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
             };
             let samples = requests::number(args, "samples")?.unwrap_or(neoblender_render::PREVIEW_SPP);
             let studio_samples = requests::studio_samples(args, mode != "pathtrace")?;
+            let requested = requests::number(args, "glass_samples")?;
+            if requested.is_some() && mode != "pathtrace" {
+                return Err("glass_samples requires pathtrace mode".into());
+            }
+            let mut device = neoblender_render::RenderDevice::default();
+            let glass_samples = requests::glass_budget(requested, samples, "glass_samples", &mut device)?;
             let png = if mode == "pathtrace" {
                 let denoise = requests::flag(args, "denoise", true)?;
                 let ev = session.evaluate_frame(frame.unwrap_or(session.scene.timeline.start_frame as f64));
@@ -105,6 +111,8 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
                         width: w,
                         height: h,
                         samples,
+                        glass_samples,
+                        device,
                         denoise,
                         ..Default::default()
                     },
@@ -238,6 +246,30 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn http_glass_budget_requires_tracing_and_respects_the_base() {
+        let mut s = EditorSession::new();
+        post(
+            &mut s,
+            "/eval",
+            &json!({"code":"part=cube(1) | mat(\"clear_glass\", transmission=.98)"}),
+        )
+        .unwrap();
+        for args in [
+            json!({"glass_samples":3}),
+            json!({"mode":"pathtrace","samples":4,"glass_samples":3}),
+            json!({"mode":"pathtrace","samples":1,"glass_samples":false}),
+        ] {
+            assert!(post(&mut s, "/render", &args).is_err());
+        }
+        let mut query =
+            json!({"width":56,"height":42,"mode":"pathtrace","samples":1,"glass_samples":5,"denoise":false});
+        let focused = post(&mut s, "/render", &query).unwrap();
+        assert_eq!(focused.1, "image/png");
+        query.as_object_mut().unwrap().remove("glass_samples");
+        assert!(focused.2 != post(&mut s, "/render", &query).unwrap().2);
+    }
 
     #[test]
     fn studio_sampling_is_shared_by_http_and_mcp() {

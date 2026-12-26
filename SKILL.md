@@ -31,6 +31,10 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    emissive, ...) to a non-negative multiplier or [r, g, b]. Use `device: "cpu"` for the CPU.
    The same session can change gains, `look` and `exposure` on a captured frame. Up to eight active
    groups plus world and emissive fit. Combine lights with `aliases` (light ID to group name).
+   For visible glass on CPU try `-s 12 --glass-samples 24` with `--pathtrace`, `--lightmix` or
+   `--mp4-pathtrace`. MCP pathtrace and relight take `samples: 12, glass_samples: 24`. The second
+   number is the total for directly visible transmissive surfaces. Keep the base high enough for
+   fine texture elsewhere. See the [CPU guide](docs/CPU_RENDERING.md#more-samples-on-visible-glass).
    Save one capture with `--lightmix shot.exr` alongside the optional `--pathtrace original.png`.
    Add `--exr-compression zip` for lossless storage, or keep the raw default for older readers.
    Repack a saved frame via `neoblender relight shot.exr --out new.exr --exr-compression zip`.

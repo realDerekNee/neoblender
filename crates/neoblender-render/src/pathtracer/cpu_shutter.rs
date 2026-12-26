@@ -209,8 +209,9 @@ pub(super) fn render_poses<'f>(
         };
         let mode = CpuGuideMode::for_render(ctx, guides);
         let ideal = ideal_guide_samples(&ctx.mats, mode);
-        let (mut c, a, n) =
-            render_cpu_impl::<false>(ctx, &cam, interval(i, steps, spp), seed, None, mode, &ideal, &mut ());
+        let glass = (opts.glass_samples > spp).then(|| interval(i, steps, opts.glass_samples));
+        let samples = CpuSamples::new(ctx, interval(i, steps, spp), glass);
+        let (mut c, a, n) = render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, &mut ());
         // Each pose has different haze depth and sun visibility. Applying
         // one pose's post mask to the final exposure leaves frozen silhouettes.
         if crate::haze::wanted(scene, &rays, w, h) {

@@ -65,6 +65,9 @@ pub(crate) fn capture(
     let mut details = json!({"width":hdr.width,"height":hdr.height,"requested_spp":opts.samples,
         "device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,
         "groups":hdr.groups.keys().collect::<Vec<_>>(),"look":opts.view.name(),"exposure":opts.exposure});
+    if opts.glass_samples > opts.samples {
+        details["requested_glass_spp"] = json!(opts.glass_samples);
+    }
     let f = File::create(file).map_err(|e| format!("{}: {e}", file.display()))?;
     compression.write(&hdr, file, f, &mut details)?;
     details["ms"] = json!(elapsed(start));

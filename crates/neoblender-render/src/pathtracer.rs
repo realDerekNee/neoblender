@@ -39,7 +39,9 @@ mod source_settings;
 pub(crate) use source_settings::source;
 mod cpu_emitters;
 mod cpu_lightmix;
+mod cpu_samples;
 mod cpu_shutter;
+use cpu_samples::CpuSamples;
 mod glass_flux;
 mod layer_mean;
 mod preview;
@@ -139,6 +141,9 @@ pub struct PathTraceOptions {
     pub width: u32,
     pub height: u32,
     pub samples: u32,
+    /// Optional total sample count on directly visible transmissive surfaces.
+    /// Values above `samples` select CPU tracing. Zero uses the normal budget.
+    pub glass_samples: u32,
     /// Total bounce limit (Cycles "Total", default 12).
     pub max_bounces: u32,
     pub denoise: bool,
@@ -261,12 +266,23 @@ pub fn quality_samples(name: &str) -> Option<u32> {
 /// Samples of `--quality final`.
 pub const FINAL_SPP: u32 = 128;
 
+impl PathTraceOptions {
+    pub(crate) fn trace_device(&self) -> RenderDevice {
+        if self.glass_samples > self.samples.max(1) {
+            RenderDevice::Cpu
+        } else {
+            self.device.resolve()
+        }
+    }
+}
+
 impl Default for PathTraceOptions {
     fn default() -> Self {
         Self {
             width: 512,
             height: 512,
             samples: PREVIEW_SPP,
+            glass_samples: 0,
             max_bounces: 12,
             denoise: true,
             seed: 42,
@@ -5351,7 +5367,7 @@ fn try_trace(
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let device = opts.device.resolve();
+    let device = opts.trace_device();
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
     }
@@ -5557,7 +5573,7 @@ fn try_trace(
             render_cpu(
                 ctx,
                 win,
-                spp,
+                CpuSamples::still(ctx, spp, opts.glass_samples),
                 seed,
                 eye_f,
                 fwd_f,
@@ -6006,8 +6022,20 @@ cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_f
     ] {
         let render = |guides| {
             render_cpu(
-                &ctx, win, spp, 77, cam.eye, cam.fwd, cam.right, cam.up, cam.half_w, cam.half_h, aperture, focus,
-                adaptive, guides,
+                &ctx,
+                win,
+                CpuSamples::still(&ctx, spp, 0),
+                77,
+                cam.eye,
+                cam.fwd,
+                cam.right,
+                cam.up,
+                cam.half_w,
+                cam.half_h,
+                aperture,
+                focus,
+                adaptive,
+                guides,
             )
         };
         let (rgb, a, n) = render(false);
@@ -6048,7 +6076,7 @@ cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_f
         let (c, a, n) = render_cpu(
             &ctx,
             win,
-            if adaptive { 37 } else { 3 },
+            CpuSamples::still(&ctx, if adaptive { 37 } else { 3 }, 0),
             77,
             cam.eye,
             cam.fwd,
@@ -6220,7 +6248,7 @@ fn cpu_ideal_guide(
 fn render_cpu_adaptive(
     ctx: &Ctx,
     cam: &CpuCam,
-    spp: u32,
+    samples: CpuSamples,
     seed: u32,
     mode: CpuGuideMode,
     ideal: &[[f32; 4]],
@@ -6239,6 +6267,8 @@ fn render_cpu_adaptive(
     // Keep guide sums in their final planes, outside the convergence
     // state. This also avoids allocating either plane for raw renders.
     let mut planes = CpuGuidePlanes::new(wu * hu, mode);
+    let spp = samples.base.end;
+    let glass = samples.adaptive_mask(ctx, cam);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
     let mut done = 0u32;
@@ -6254,7 +6284,14 @@ fn render_cpu_adaptive(
                     if !act[x] {
                         continue;
                     }
-                    let (fx, fy) = cam.frame_xy(chunk * span + x);
+                    let index = chunk * span + x;
+                    let (fx, fy) = cam.frame_xy(index);
+                    // Continue the same Sobol prefix on the last pass. All
+                    // pixels still participate in the usual neighbor checks.
+                    let stop = match &glass {
+                        Some((mask, n)) if stop == spp && mask[index] => *n,
+                        _ => stop,
+                    };
                     band.pixel(x);
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(fx, fy, seed, si);
@@ -6287,8 +6324,8 @@ fn render_cpu_adaptive(
                 .map(|(p, &act)| !act || a.converged(p.c, p.half, p.count as f32))
                 .collect();
             let conv = crate::adaptive::dilate(wu, hu, &own);
-            for (act, conv) in active.iter_mut().zip(conv) {
-                *act &= !conv;
+            for (i, (act, conv)) in active.iter_mut().zip(conv).enumerate() {
+                *act &= !conv || glass.as_ref().is_some_and(|(mask, _)| mask[i]);
             }
             let n_active = active.iter().filter(|&&x| x).count();
             if neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -6366,7 +6403,7 @@ fn prepare_cpu_tables(ctx: &Ctx) {
 fn render_cpu(
     ctx: &Ctx,
     win: Window,
-    spp: u32,
+    samples: CpuSamples,
     seed: u32,
     eye_f: [f32; 3],
     fwd_f: [f32; 3],
@@ -6397,26 +6434,26 @@ fn render_cpu(
         focus,
     };
     if let Some(a) = adaptive.filter(|_| split.is_none()) {
-        return render_cpu_adaptive(ctx, &cam, spp, seed, mode, &ideal, a, &mut ());
+        return render_cpu_adaptive(ctx, &cam, samples, seed, mode, &ideal, a, &mut ());
     }
     if let Some(path) = split {
-        render_cpu_impl::<true>(ctx, &cam, 0..spp, seed, Some(path), mode, &ideal, &mut ())
+        render_cpu_impl::<true>(ctx, &cam, samples, seed, Some(path), mode, &ideal, &mut ())
     } else {
-        render_cpu_impl::<false>(ctx, &cam, 0..spp, seed, None, mode, &ideal, &mut ())
+        render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, &mut ())
     }
 }
 
 fn render_cpu_impl<const SPLIT: bool>(
     ctx: &Ctx,
     cam: &CpuCam,
-    samples: std::ops::Range<u32>,
+    samples: CpuSamples,
     seed: u32,
     split_path: Option<std::ffi::OsString>,
     mode: CpuGuideMode,
     ideal: &[[f32; 4]],
     layers: &mut impl cpu_lightmix::Layers,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    let spp = samples.end - samples.start;
+    let spp = samples.base.end - samples.base.start;
     let win = cam.win;
     let (w, h) = (win.w, win.h);
     let wu = w as usize;
@@ -6469,8 +6506,11 @@ fn render_cpu_impl<const SPLIT: bool>(
                     let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     band.pixel(px);
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
-                    for si in start..end {
-                        let (mut s, o, d) = cam.ray(fx, fy, seed, samples.start + si);
+                    let range = samples.at(ctx, cam, fx, fy);
+                    let local = range.end - range.start;
+                    let finish = if end == spp { local } else { end.min(local) };
+                    for si in start..finish {
+                        let (mut s, o, d) = cam.ray(fx, fy, seed, range.start + si);
                         let mut path_split = GlassSplitSample::default();
                         if primary {
                             path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[index] });
@@ -6489,12 +6529,18 @@ fn render_cpu_impl<const SPLIT: bool>(
                         }
                     }
                     if end == spp && !ideal.is_empty() {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, spp as f32) {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, local as f32) {
                             sa = ga;
                             sn = gn;
                         }
                     }
-                    let inv_spp = if end == spp { inv_spp } else { 1. };
+                    let inv_spp = if end != spp {
+                        1.
+                    } else if local == spp {
+                        inv_spp
+                    } else {
+                        1. / local as f32
+                    };
                     if end == spp {
                         band.normalize(px, inv_spp);
                     }
@@ -6505,7 +6551,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                     }
                     if let Some(row) = split_row.as_mut() {
                         if end == spp {
-                            stats.finish(spp);
+                            stats.finish(local);
                         }
                         row[px] = stats;
                     }
@@ -7533,7 +7579,7 @@ pub(crate) fn capture_hdr(
     opts: &PathTraceOptions,
     plan: crate::lightmix::GroupPlan,
 ) -> Result<crate::HdrFrame, String> {
-    let device = opts.device.resolve();
+    let device = opts.trace_device();
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu && !crate::metal_pt::disabled() {
         return capture_metal(scene, frame, opts, plan);
@@ -7960,6 +8006,7 @@ pub struct AnimSequenceRenderer {
     width: u32,
     height: u32,
     samples: u32,
+    pub(crate) glass_samples: u32,
     denoise: bool,
     pub stats: AnimRenderStats,
 }
@@ -8229,6 +8276,7 @@ impl AnimSequenceRenderer {
             width: w,
             height: h,
             samples: samples.max(1),
+            glass_samples: 0,
             denoise,
             stats: AnimRenderStats {
                 total_tris,
@@ -8315,6 +8363,7 @@ impl AnimSequenceRenderer {
                     width: self.width,
                     height: self.height,
                     samples: self.samples,
+                    glass_samples: self.glass_samples,
                     denoise: self.denoise,
                     device: RenderDevice::Cpu,
                     view: self.display.0,
@@ -8646,6 +8695,7 @@ impl AnimSequenceRenderer {
             width: self.width,
             height: self.height,
             samples: self.samples,
+            glass_samples: self.glass_samples,
             max_bounces: 12,
             denoise: self.denoise,
             seed: seed as u64,
