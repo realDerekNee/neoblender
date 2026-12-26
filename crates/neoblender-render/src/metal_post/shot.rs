@@ -791,6 +791,17 @@ mod tests {
     }
 
     #[test]
+    fn shot_budget_includes_the_scaled_camera_atlas() {
+        let layout = |w, h| {
+            let mut frame = cam(0.);
+            frame.half_h = frame.half_w * h as f32 / w as f32;
+            Plan::layout(vec![frame; 3], 1, [w, h], 1.25)
+        };
+        assert!(layout(96, 64).is_ok());
+        assert!(layout(2560, 1440).is_err());
+    }
+
+    #[test]
     fn angular_atlas_covers_interior_extrema_with_a_filter_border() {
         let views = vec![cam(0.), cam(-0.24), cam(0.), cam(0.15), cam(0.)];
         let p = Plan::layout(views, 1, [640, 384], 1.25).unwrap();

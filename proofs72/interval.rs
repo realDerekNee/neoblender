@@ -34,6 +34,9 @@ fn review72_public_frame_and_timeline_controls() {
     let changed = |a: &[u8], b: &[u8]| a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(a,b)|a != b).count();
     assert_ne!(sharp,midpoint);
     println!("one supplied start + camera end: {} pixels vs start, {} vs midpoint",changed(&supplied,&sharp),changed(&supplied,&midpoint));
+    let with_mid = render(Some(&end),std::slice::from_ref(&mid));
+    println!("one supplied midpoint + camera end: {} pixels vs start, {} vs midpoint",changed(&with_mid,&sharp),changed(&with_mid,&midpoint));
+    assert_eq!(with_mid,midpoint);
     let recovered = cpu_poses(&start,None,Some(&sample),1.,1,2).next().unwrap();
     assert_eq!(recovered.camera_optics.lens_mm,Some(60.));
     assert_eq!(render(None,&[recovered]),midpoint);

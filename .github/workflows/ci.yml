@@ -101,6 +101,7 @@ jobs:
           cargo test --release -p neoblender-render camera_sampling::
           cargo test --release -p neoblender-render metal_pt::offline::tests
           cargo test --release -p neoblender-render metal_pt::shutter_tests
+          cargo test --release -p neoblender-render metal_post::shot::tests::shot_budget_includes_the_scaled_camera_atlas
           cargo test --release -p neoblender-render --lib --features huge-scenes huge::instanced::range_test::lamp_bounce_probe_compiles -- --show-output
           cargo check -p neoblender-render --features huge-scenes,bench-oidn-commands --examples
 
