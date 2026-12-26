@@ -133,8 +133,8 @@ impl Frame {
         self,
         i: usize,
         fps: f64,
-        mut mesh: impl FnMut(&str) -> Option<TriMesh>,
-        mut material: impl FnMut(&str) -> Option<Material>,
+        meshes: &mut BTreeMap<String, TriMesh>,
+        materials: &mut BTreeMap<String, Material>,
     ) -> Result<Scene, String> {
         let mut s = Scene {
             objects: self.objects,
@@ -154,16 +154,27 @@ impl Frame {
         };
         for o in s.objects.values() {
             if !s.meshes.contains_key(&o.mesh_id) {
-                let m = mesh(&o.mesh_id).ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?;
+                let m = meshes
+                    .remove(&o.mesh_id)
+                    .ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?;
                 s.meshes.insert(o.mesh_id.clone(), m);
             }
             if !s.materials.contains_key(&o.material_id) {
-                let m = material(&o.material_id).ok_or_else(|| format!("unknown material {}", o.material_id))?;
+                let m = materials
+                    .remove(&o.material_id)
+                    .ok_or_else(|| format!("unknown material {}", o.material_id))?;
                 s.materials.insert(o.material_id.clone(), m);
             }
         }
         Ok(s)
     }
+}
+
+/// Deciding whether a clip can use the timeline must leave the sampled
+/// path intact. Build tracks first, then move just the referenced geometry.
+struct RigidTimeline {
+    cameras: Vec<Camera>,
+    tracks: Vec<AnimTrack>,
 }
 
 impl Capture {
@@ -188,29 +199,30 @@ impl Capture {
         }
         Ok(b)
     }
-    fn scene(&self, i: usize) -> Result<Scene, String> {
-        self.frames[i].clone().into_scene(
-            i,
-            self.fps,
-            |id| self.meshes.get(id).cloned(),
-            |id| self.materials.get(id).cloned(),
-        )
-    }
-
-    // The final snapshot owns the capture, including all shared
-    // geometry. Move only referenced entries into the scene.
+    // The final snapshot consumes the capture, including all shared
+    // meshes. Unreferenced assets are discarded with the capture.
     fn into_scene(mut self, i: usize) -> Result<Scene, String> {
         self.frames
             .swap_remove(i)
-            .into_scene(i, self.fps, |id| self.meshes.remove(id), |id| self.materials.remove(id))
+            .into_scene(i, self.fps, &mut self.meshes, &mut self.materials)
     }
-    fn rigid(&self) -> Result<Option<Scene>, String> {
+
+    fn into_timeline(self, timeline: RigidTimeline) -> Result<Scene, String> {
+        let end_frame = self.frames.len() as u32 - 1;
+        let mut scene = self.into_scene(0)?;
+        scene.cameras = timeline.cameras;
+        scene.timeline.end_frame = end_frame;
+        scene.animations = timeline.tracks;
+        Ok(scene)
+    }
+
+    fn rigid(&self) -> Option<RigidTimeline> {
         let first = &self.frames[0];
         // Timeline targets are names. Never let overlapping identities
         // redirect a second camera's sampled values to the first one.
         let mut ids = std::collections::BTreeSet::new();
         if first.cameras.iter().any(|cam| !ids.insert(&cam.id)) {
-            return Ok(None);
+            return None;
         }
         for f in &self.frames {
             if f.objects.len() != first.objects.len()
@@ -243,14 +255,14 @@ impl Capture {
                     })
                 })
             {
-                return Ok(None);
+                return None;
             }
         }
-        let mut s = self.scene(0)?;
+        let mut cameras = first.cameras.clone();
         // A normal lookAt orbit has a changing camera-local up vector, but
         // can be represented exactly by one fixed world-up vector. Preserve
         // that animation instead of unnecessarily falling back to snapshots.
-        for (i, camera) in s.cameras.iter_mut().enumerate() {
+        for (i, camera) in cameras.iter_mut().enumerate() {
             // "main" is also a legacy position/target alias for the active camera.
             if i != 0
                 && camera.id == "main"
@@ -259,7 +271,7 @@ impl Capture {
                     .iter()
                     .any(|f| f.cameras[i].position != camera.position || f.cameras[i].target != camera.target)
             {
-                return Ok(None);
+                return None;
             }
             let ups_equal = self.frames.iter().all(|f| f.cameras[i].up == camera.up);
             if !ups_equal {
@@ -271,11 +283,10 @@ impl Capture {
                 {
                     camera.up = world_up;
                 } else {
-                    return Ok(None); // arbitrary camera roll remains exact per snapshot
+                    return None; // arbitrary camera roll remains exact per snapshot
                 }
             }
         }
-        s.timeline.end_frame = self.frames.len() as u32 - 1;
         let mut tracks = Vec::new();
         let mut add = |target: &str, channel: AnimChannel, vals: Vec<[f64; 3]>, easing: Easing| {
             if vals.windows(2).any(|p| p[0] != p[1]) {
@@ -351,10 +362,15 @@ impl Capture {
             optical(AnimChannel::CameraFocus, |cam| cam.dof_focus_dist);
             optical(AnimChannel::CameraFstop, |cam| cam.dof_fstop);
         }
-        s.animations = tracks;
-        Ok(Some(s))
+        Some(RigidTimeline { cameras, tracks })
     }
-    fn movie(&self, args: &[String], path: &str, span: &neoblender_render::video::VideoRange) -> Result<(), String> {
+    fn movie(
+        mut self,
+        args: &[String],
+        path: &str,
+        span: &neoblender_render::video::VideoRange,
+        selected: usize,
+    ) -> Result<Scene, String> {
         let first = *span.frames().start() as usize;
         let last = *span.frames().end() as usize;
         let count = last - first + 1;
@@ -389,30 +405,40 @@ impl Capture {
         let glass_samples = super::requests::glass_budget(requested, samples, "--glass-samples", &mut device)?;
         super::requests::check_image(w, h)?;
         let t = Instant::now();
-        let frames = (first..=last).map(|i| {
-            let f = &self.frames[i];
-            let scene = self.scene(i)?;
-            let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
-            let opts = PathTraceOptions {
-                width: w,
-                height: h,
-                samples,
-                view: ViewTransform::from_str_loose(
-                    opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
-                )
-                .unwrap_or_default(),
-                exposure: opt(args, &["--exposure"])
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(f.render.exposure),
-                denoise: !args.iter().any(|x| x == "--no-denoise"),
-                device,
-                seed,
-                glass_samples,
-                ..PathTraceOptions::default()
-            };
-            let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
-            Ok(im)
-        });
+        // Keep just the pose needed after encoding. Consume the other
+        // snapshots as we go, lending each frame its referenced assets.
+        let snapshot = self.frames[selected].clone();
+        let frames = self
+            .frames
+            .into_iter()
+            .enumerate()
+            .skip(first)
+            .take(count)
+            .map(|(i, f)| {
+                let opts = PathTraceOptions {
+                    width: w,
+                    height: h,
+                    samples,
+                    view: ViewTransform::from_str_loose(
+                        opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
+                    )
+                    .unwrap_or_default(),
+                    exposure: opt(args, &["--exposure"])
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(f.render.exposure),
+                    denoise: !args.iter().any(|x| x == "--no-denoise"),
+                    device,
+                    seed,
+                    glass_samples,
+                    ..PathTraceOptions::default()
+                };
+                let scene = f.into_scene(i, self.fps, &mut self.meshes, &mut self.materials)?;
+                let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
+                let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
+                self.meshes.extend(scene.meshes);
+                self.materials.extend(scene.materials);
+                Ok(im)
+            });
         neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
         super::traced_artifact(
             Path::new(path),
@@ -431,7 +457,7 @@ impl Capture {
                 count as f64 / t.elapsed().as_secs_f64()
             );
         }
-        Ok(())
+        snapshot.into_scene(selected, self.fps, &mut self.meshes, &mut self.materials)
     }
 }
 pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
@@ -457,7 +483,7 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         "--to" => pair[1] == "glb",
         _ => false,
     });
-    let raw = blend.then_some(input);
+    let mut raw = blend.then_some(input);
     let i = frame_index(args, b.frames.len())?;
     let f = &b.frames[i];
     let mut rest = vec![
@@ -482,8 +508,8 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     )?;
     // A still needs the requested snapshot only. Building a timeline
     // here used to copy all the meshes twice just to discard the tracks.
-    let mut rigid = if movie.is_some() || animated_export || blend {
-        b.rigid()?
+    let rigid = if movie.is_some() || animated_export || blend {
+        b.rigid()
     } else {
         None
     };
@@ -567,12 +593,20 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
     }
     let has_movie = movie.is_some();
-    if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
-        if let Some(scene) = if animated_export || blend {
-            rigid.clone()
-        } else {
-            rigid.take()
-        } {
+    let target = opt(args, &["--mp4"]).zip(movie);
+    let (width, height) = (b.width, b.height);
+    let animated = rigid.is_some();
+    let mut snapshot = None;
+    let mut scene = if let Some(timeline) = rigid {
+        // A companion still without an animated export uses the exact
+        // sampled pose (including its original up vector and frame range).
+        // Only the pose needs to survive the movie, never a second mesh pool.
+        raw = None;
+        if !animated_export {
+            snapshot = Some(b.frames[i].clone());
+        }
+        let mut scene = b.into_timeline(timeline)?;
+        if let Some((mp4, span)) = target {
             let mut movie_args = rest.clone();
             movie_args.extend(["--mp4".into(), mp4.into(), "--mp4-pathtrace".into()]);
             if args.iter().any(|arg| arg == "--mp4-range") {
@@ -608,11 +642,14 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
                     movie_args.push(flag.into());
                 }
             }
-            super::cmd_eval_scene(&movie_args, Some(scene))?;
-        } else {
-            b.movie(args, mp4, &span)?;
+            scene = super::eval_returning_scene(&movie_args, Some(scene))?;
         }
-    }
+        scene
+    } else if let Some((mp4, span)) = target {
+        b.movie(args, mp4, &span, i)?
+    } else {
+        b.into_scene(i)?
+    };
     // The movie was rendered above. Preserve its optional budget for
     // a simultaneous still, but do not pass a lone flag to the exporter.
     let movie_only =
@@ -643,23 +680,22 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     // For a baked dynamic capture, glTF cannot represent arbitrary frame-wise
     // topology/visibility. A GLB is explicitly a frame export; the full bundle
     // is retained for MP4 or Blender.
+    let rigid = animated.then_some(&scene);
     let out = opt(&rest, &["--out", "-o"]).map(str::to_owned);
     if let Some(p) = out.filter(|p| p.ends_with(".blend")) {
-        write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
+        write_blend(raw.as_deref(), rigid, Path::new(&p), width, height)?;
         rest = strip_out(rest, &p);
     }
     if let Some(p) = opt(&rest, &["--blend"]).map(str::to_owned) {
-        write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
+        write_blend(raw.as_deref(), rigid, Path::new(&p), width, height)?;
         rest = strip_pair(rest, "--blend", &p);
     }
     if rigid.is_none() && animated_export {
         eprintln!("three: incompatible sampled scene changes; GLB/USD exports selected frame only (capture contains all frames)");
     }
-    // Preserve all tracks in rigid GLB/USD exports, or consume the selected snapshot.
-    let scene = match rigid.filter(|_| animated_export) {
-        Some(r) => r,
-        None => b.into_scene(i)?,
-    };
+    if let Some(frame) = snapshot {
+        scene = frame.into_scene(i, scene.timeline.fps, &mut scene.meshes, &mut scene.materials)?;
+    }
     super::cmd_eval_scene(&rest, Some(scene))
 }
 fn strip_out(args: Vec<String>, p: &str) -> Vec<String> {
@@ -735,8 +771,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let scene = if is_capture(&input)? {
                     let b = Capture::decode(&input)?;
                     let i = frame_index(args, b.frames.len())?;
-                    match b.rigid()? {
-                        Some(scene) => scene,
+                    match b.rigid() {
+                        Some(timeline) => b.into_timeline(timeline)?,
                         None => b.into_scene(i)?,
                     }
                 } else {
@@ -826,10 +862,12 @@ mod tests {
     #[test]
     fn zoom_and_focus_preserve_every_camera_and_interpolate_subframes() {
         let clip = zoom_capture();
-        let scene = clip.rigid().unwrap().unwrap();
+        let expected = clip.frames.clone();
+        let timeline = clip.rigid().unwrap();
+        let scene = clip.into_timeline(timeline).unwrap();
         assert_eq!(scene.timeline.end_frame, 2);
         assert_eq!(scene.animations.len(), 5);
-        for (i, f) in clip.frames.iter().enumerate() {
+        for (i, f) in expected.iter().enumerate() {
             let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
             for camera in &f.cameras {
                 let result = neoblender_kernel::camera_at(&scene, &ev, Some(&camera.id)).unwrap();
@@ -858,7 +896,8 @@ mod tests {
             c.position = [4., -4., 3.];
             c.dof_fstop = Some(2.);
         }
-        let scene = clip.rigid().unwrap().unwrap();
+        let timeline = clip.rigid().unwrap();
+        let scene = clip.into_timeline(timeline).unwrap();
         assert_eq!(scene.animations.len(), 1);
         assert_eq!(scene.animations[0].channel, AnimChannel::CameraFocus);
         let ev = neoblender_kernel::evaluate_frame(&scene, 2.);
@@ -882,16 +921,16 @@ mod tests {
         for change in changes {
             let mut clip = zoom_capture();
             change(&mut clip.frames[1].cameras[0]);
-            assert!(clip.rigid().unwrap().is_none());
+            assert!(clip.rigid().is_none());
         }
         let mut clip = zoom_capture();
         clip.frames[1].cameras[1].target = [0.; 3];
-        assert!(clip.rigid().unwrap().is_none());
+        assert!(clip.rigid().is_none());
         let mut clip = zoom_capture();
         for frame in &mut clip.frames {
             frame.cameras[0].id = "main".into();
         }
-        assert!(clip.rigid().unwrap().is_none());
+        assert!(clip.rigid().is_none());
     }
 
     #[test]
@@ -933,16 +972,39 @@ mod tests {
         let id = &objs.values().next().unwrap().mesh_id;
         let original = b.meshes[id].positions.as_ptr();
         b.meshes.insert("extra".into(), b.meshes[id].clone());
-        assert!(b.rigid().unwrap().is_none());
-        let expected = b.scene(1).unwrap();
+        assert!(b.rigid().is_none());
+        let loan = b.frames[1]
+            .clone()
+            .into_scene(1, b.fps, &mut b.meshes, &mut b.materials)
+            .unwrap();
+        assert_eq!(loan.meshes[id].positions.as_ptr(), original);
+        assert_eq!(loan.meshes.len(), 1);
+        assert_eq!(b.meshes.len(), 1);
+        let expected = serde_json::to_vec(&loan).unwrap();
+        b.meshes.extend(loan.meshes);
+        b.materials.extend(loan.materials);
         let selected = b.into_scene(1).unwrap();
         assert_eq!(selected.meshes[id].positions.as_ptr(), original);
         assert_eq!(selected.meshes.len(), 1);
         assert_eq!(selected.objects.len(), 2);
         assert_eq!(selected.timeline.start_frame, 1);
-        assert_eq!(
-            serde_json::to_vec(&selected).unwrap(),
-            serde_json::to_vec(&expected).unwrap()
-        );
+        assert_eq!(serde_json::to_vec(&selected).unwrap(), expected);
+
+        let mut clip = Capture::decode(&bytes).unwrap();
+        clip.frames[0].objects = objs.clone();
+        clip.frames[1]
+            .objects
+            .get_mut("duplicate")
+            .unwrap()
+            .transform
+            .translation[1] += 0.5;
+        let original = clip.meshes[id].positions.as_ptr();
+        clip.meshes.insert("unused".into(), clip.meshes[id].clone());
+        let timeline = clip.rigid().unwrap();
+        let scene = clip.into_timeline(timeline).unwrap();
+        assert_eq!(scene.meshes.len(), 1);
+        assert_eq!(scene.meshes[id].positions.as_ptr(), original);
+        assert_eq!(scene.animations.len(), 1);
+        assert_eq!(scene.timeline.end_frame, 1);
     }
 }

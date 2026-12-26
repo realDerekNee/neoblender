@@ -644,6 +644,12 @@ fn blend_notes(st: &neoblender_bridge::CompileStats) -> String {
 }
 
 fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(), String> {
+    eval_returning_scene(args, ir).map(drop)
+}
+
+// A capture can render a movie, then export the very same timeline.
+// Return ownership after this pass instead of cloning the scene for each output.
+fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<neoblender_ir::Scene, String> {
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
     let mut outs: Vec<String> = Vec::new();
@@ -1036,7 +1042,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 r.x, r.y, r.w, r.h
             );
         }
-        return Ok(());
+        return Ok(ir.unwrap_or_default());
     }
     let region = region_arg
         .as_deref()
@@ -1767,7 +1773,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             t_total.elapsed().as_secs_f64() * 1000.0
         );
     }
-    Ok(())
+    Ok(session.scene)
 }
 
 fn cmd_inspect(args: &[String]) -> Result<(), String> {

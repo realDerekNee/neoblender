@@ -589,6 +589,47 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38,dof_focus=3,dof_fstop=2)"#,
     for prop in ["focalLength", "focusDistance", "fStop"] {
         assert!(usd.contains(&format!("{prop}.timeSamples")));
     }
+    // A movie, two timeline exports and a selected-frame preview all share
+    // the asset pool. Running them together must not change any of them.
+    let verify_outputs = |animated: bool| {
+        run(&["--frame", "1", "--render", "only.png", "--view", "camera"], true);
+        run(&["--frame", "1", "--out", "only.glb", "--out", "only.usda"], true);
+        run(&["--mp4", "only.mp4", "--no-denoise", "--seed", "73"], true);
+        run(
+            &[
+                "--mp4",
+                "all.mp4",
+                "--no-denoise",
+                "--seed",
+                "73",
+                "--frame",
+                "1",
+                "--out",
+                "all.glb",
+                "--out",
+                "all.usda",
+                "--render",
+                "all.png",
+                "--view",
+                "camera",
+            ],
+            true,
+        );
+        for ext in ["png", "glb", "usda"] {
+            assert_eq!(
+                std::fs::read(dir.join(format!("all.{ext}"))).unwrap(),
+                std::fs::read(dir.join(format!("only.{ext}"))).unwrap(),
+                "{ext} changed when sharing assets"
+            );
+        }
+        let usd = std::fs::read_to_string(dir.join("all.usda")).unwrap();
+        assert_eq!(usd.contains("focalLength.timeSamples"), animated);
+        assert_eq!(
+            decode_rgb_movie(&dir.join("all.mp4")),
+            decode_rgb_movie(&dir.join("only.mp4"))
+        );
+    };
+    verify_outputs(true);
     let filtered = run(&["--mp4", "out.mp4", "--temporal-filter"], true);
     assert_eq!(filtered["artifacts"][0]["details"]["temporal_filter"], "cpu-reproject");
     let dest = dir.join("out.mp4");
@@ -603,6 +644,7 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38,dof_focus=3,dof_fstop=2)"#,
     }
     capture["frames"][1]["cameras"][0]["dof_fstop"] = Value::Null;
     std::fs::write(path, capture.to_string()).unwrap();
+    verify_outputs(false);
     let invalid = run(&["--mp4", "out.mp4", "--shutter", ".5"], false);
     assert!(invalid["error"]["message"].as_str().unwrap().contains("rigid"));
     assert_eq!(std::fs::read(dest).unwrap(), original);
