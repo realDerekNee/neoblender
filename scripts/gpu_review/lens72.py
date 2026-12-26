@@ -15,7 +15,7 @@ from audit73 import cli_report
 from compare import PACED, check, clean_env, data, digest, jsonlines, write
 from motion import FAILED
 from projects import CheckedQueue, DiskGuard, check_space
-from verify_ci import CONTEXT, verify_device
+from verify_ci import CONTEXT, receipt_text, verify_device
 
 
 # The only executable fixture is the reviewed mirror generator. Pin its bytes.
@@ -60,7 +60,7 @@ def check_log(log, dump):
     # The one induced ENOENT is the subject of the dump case. Never mask
     # incomplete Metal commands, retries or unrelated failures.
     text = LOCAL_IO.sub("", log) if dump else log
-    check(not FAILED.search(text), "worker or GPU error, stop this case")
+    check(not FAILED.search(receipt_text(text)), "worker or GPU error, stop this case")
 
 
 class Watch(DiskGuard):
@@ -82,8 +82,12 @@ def green(path, spp):
     raw = np.fromfile(path / "c.f32", dtype="<f4").reshape(60, 100, 4)
     count = np.fromfile(path / "a.f32", dtype="<f4").reshape(60, 100, 4)[:, :, 3]
     check(np.all(count == spp) and np.isfinite(raw[:, :, :3]).all(), "invalid shutter accumulators")
-    samples = raw[30, [30, 70], 1].astype(float)
-    return dict(raw_green=samples.tolist(), linear_green=(samples/spp).tolist(),
+    # The former y=30 lies on the silhouette. Compare a 7x7 interior on each side.
+    tiles = np.stack([raw[21:28, x-3:x+4, 1] for x in (30, 70)]).astype(float)
+    samples = tiles.mean(axis=(1, 2))
+    return dict(centers=[[30, 24], [70, 24]], side=7,
+                range_green=[[float(t.min()), float(t.max())] for t in tiles],
+                raw_green=samples.tolist(), linear_green=(samples/spp).tolist(),
                 absolute_gap=float(abs(samples[0]-samples[1])/spp),
                 sha256={s: digest(path / s) for s in ("a.f32", "c.f32", "n.f32")})
 
@@ -148,7 +152,12 @@ def movie(args, report, ticket, tag, name, steps, spp, size=(96, 64), interval="
     folder = args.out / tag
     folder.mkdir()
     src = folder / (name + ".nb")
-    shutil.copyfile(args.inputs / src.name, src)
+    if name == "midcut":
+        step = (args.inputs / "step.nb").read_text()
+        check(step.count("0..1") == 1, "unexpected step interval")
+        src.write_text(step.replace("0..1", "0..0.5"))
+    else:
+        shutil.copyfile(args.inputs / src.name, src)
     flags = movie_args(name, interval, steps, spp, size)
     row = report["rows"][tag] = dict(argv=flags, input_sha256=digest(src))
     extra = dict(NB_VIDEO_RGB="1", NB_ANIM_LOG_COUNTS="1", NB_ANIM_TEMPORAL_REUSE="0")
@@ -206,6 +215,34 @@ def mirror(args, report, ticket):
     module = runpy.run_path(str(script))
     films = {}
     for name, reflections, limit in module["CASES"]:
+        if name == "one" and args.scene == "instanced-rest":
+            # A JSON success field triggered the old log parser. Only accept the
+            # exact completed control, never replay a command or recover a fault.
+            root = args.out.parent / "instanced"
+            old = data(root / "result.json")
+            prior = root / "tickets/lens72-instanced"
+            lease = data(prior / "lease.json")
+            cmd, = lease["commands"]
+            check(lease["error"] == "worker or GPU error, stop this case" and not lease["valid"]
+                  and not lease["device"] and not lease["events"] and not lease["competitors"]
+                  and cmd["rc"] == 0 and cmd["log"] == "one.log" and not lease.get("watchdog")
+                  and old["worker_sha256"] == report["worker_sha256"] and old["generator_sha256"] == MIRROR
+                  and digest(prior / "one.log") == lease["files"]["one.log"], "invalid mirror control")
+            log = (prior / "one.log").read_text()
+            check_log(log, False)
+            result, = jsonlines(log, "RESULT ")
+            device = verify_device(log)
+            check(result["archive"]["fallback"] is False and not result["archive"]["errors"]
+                  and result["metal_rt"] and result["device"] == device["name"]
+                  and (result["width"], result["height"], result["spp"], result["seed"]) == (8, 8, 1, 73)
+                  and all(digest(root / name / k) == v for k,v in old["rows"][name]["inputs"].items()),
+                  "mirror control changed")
+            report["registry"] = device["registry"]
+            frame = films[name] = np.array(module["check"](root / name)).reshape(8, 8, 3)
+            report["rows"][name] = dict(prior=str(root), guard=device, timing_excluded=True,
+                                         film_sha256=digest(root / name / "shot-0.film"),
+                                         mean_rgb=frame.mean(axis=(0, 1)).tolist())
+            continue
         path = args.out / name
         module["build"](path, reflections, limit)
         row = report["rows"][name] = dict(reflections=reflections, max_bounces=limit,
@@ -227,17 +264,17 @@ def mirror(args, report, ticket):
 
 def run(args, report):
     check_space(args.out)
-    worker = "instanced" if args.scene == "instanced" else "neoblender"
+    worker = "instanced" if args.scene.startswith("instanced") else "neoblender"
     args.worker = args.artifacts / "candidate" / worker
     binary = args.worker.read_bytes()
     markers = (b"NB_REVIEW_GUARD_MS", b"NB_REVIEW_DEVICE", b"NB_REVIEW_COMMANDS", b"NB_REVIEW_LIMIT")
     check(os.access(args.worker, os.X_OK) and all(k in binary for k in markers), "missing guarded candidate")
     del binary
     report["worker_sha256"] = digest(args.worker)
-    if args.scene != "instanced":
+    if not args.scene.startswith("instanced"):
         args.ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
         check(Path(args.ffmpeg).is_file(), "missing FFmpeg")
-    if args.scene == "dump":
+    if args.scene in ("dump", "midcut"):
         control = controls(args, report)
     queue = CheckedQueue(CONTEXT, args.out)
     with queue.take("lens72-" + args.scene) as ticket:
@@ -251,6 +288,10 @@ def run(args, report):
         elif args.scene == "dump":
             frame = movie(args, report, ticket, "1-dump", "zoom", 1, 16)
             report["comparison"] = {f"vs_{key}": difference(frame, ref) for key, ref in control.items()}
+        elif args.scene == "midcut":
+            one, four = (movie(args, report, ticket, f"{s}-midcut", "midcut", s, 16) for s in (1, 4))
+            report["comparison"] = dict(one_zoom=difference(one, control["zoom"]),
+                                        one_four=difference(one, four), four_zoom=difference(four, control["zoom"]))
         elif args.scene == "weight":
             three, two = (movie(args, report, ticket, f"{spp}spp", "weight", 2, spp, (100, 60))
                           for spp in (3, 2))
@@ -273,7 +314,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("artifacts", "inputs", "out"):
         parser.add_argument("--" + key, type=Path, required=True)
-    parser.add_argument("--scene", choices=("lens", "dump", "weight", "area", "instanced"), required=True)
+    parser.add_argument("--scene", choices=("lens", "dump", "midcut", "weight", "area", "instanced", "instanced-rest"), required=True)
     args = parser.parse_args()
     check(all(p.is_absolute() for p in (args.artifacts, args.inputs, args.out)), "use absolute paths")
     check_space(args.out.parent)

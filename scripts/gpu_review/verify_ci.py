@@ -79,11 +79,16 @@ class Floor:
         proc.wait(timeout=min(.25, timeout))
 
 
+def receipt_text(log):
+    # `archive.fallback: false` is a success flag in the instanced JSON.
+    return re.sub(r'"fallback"\s*:\s*false(?=\s*[,}])', '', log)
+
+
 def verify_device(log):
     dev, = re.findall(r"^NB_REVIEW_DEVICE rt=1 limit_ms=100 name=(.+) registry=(\d+)$", log, re.M)
     cmd, = re.findall(r"^NB_REVIEW_COMMANDS count=(\d+) peak_ms=([\d.]+) submitted=(\d+)$", log, re.M)
     check(int(cmd[0]) == int(cmd[2]) > 0 and 0 < float(cmd[1]) < 100, "invalid command receipt")
-    check(not re.search(r"NB_REVIEW_LIMIT|retrying|fallback|falling back|using CPU|GPU failed", log, re.I),
+    check(not re.search(r"NB_REVIEW_LIMIT|retrying|fallback|falling back|using CPU|GPU failed", receipt_text(log), re.I),
           "retry or fallback")
     return dict(name=dev[0], registry=dev[1], commands=int(cmd[0]), peak_ms=float(cmd[1]))
 

@@ -86,7 +86,7 @@ class Tests(unittest.TestCase):
                     linear = Path(env["NB_ANIM_SHUTTER_DUMP"])
                     raw = np.zeros((h, w, 4), "<f4")
                     raw[:, :, 3] = spp
-                    raw[30, [30, 70], 1] = [spp-1, 1]
+                    raw[21:28, 27:34, 1], raw[21:28, 67:74, 1] = spp-1, 1
                     for prefix in ("a", "n", "c"):
                         raw.tofile(linear / (prefix + ".f32"))
                 log += json.dumps(dict(schema="neoblender-cli-v1", ok=True,

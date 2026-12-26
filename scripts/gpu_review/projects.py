@@ -2,6 +2,7 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ FLOOR = 4_000_000_000
 CAP = 96  # At Blender 5.3's 0.01, a cap of 32 cannot exercise adaptive stopping.
 SCENES = {j["id"]: j for j in sequence()["development"] if j["backend"] == "instance"}
 TARGETS = data(HERE / "scenes.json")
+VISUAL_SCENES = set(SCENES) - {"classroom", "monster"}
 
 
 def check_space(folder):
@@ -190,6 +192,9 @@ class Project(Frame):
                            dest=str(self.temp), compositor="project", sweep=f"{CAP}:{seed}:3",
                            cycles_control=True, unified=True, cycles_protocol=cycles_policy.POLICY,
                            timing_samples=CAP, reference=False))
+        return self.accept_cycles(row, seed)
+
+    def accept_cycles(self, row, seed):
         t = row["transport"]
         check(row["blender"] == "5.3.0" and row["version"] == "02f0899d78e3" and row["persistent"]
               and t["backend"] == "GPU" and t["rt"] == "ON" and len(t["devices"]) == 1,
@@ -281,8 +286,99 @@ def details(ctx, folder, ref, panel=None):
     return crop_results(ctx.boxes, *triple, panel=panel or folder / "detail.png")
 
 
-def measure(opt, out, scratch, report):
+def contested_cycles(source, scene):
+    """Read the failed ticket without taking a lease or changing any original files."""
+    name = f"{scene}-000-1-cycles"
+    ticket = source / "tickets" / name
+    film = source / "round-1/cycles"
+    check(scene in VISUAL_SCENES and source.name == scene and source.resolve() == source,
+          "expected the original instanced project directory")
+    check(list(source.parent.glob(f"*/tickets/{scene}-000-*")) == [ticket]
+          and {p.name for p in source.iterdir()} == {"round-1", "summary.json", "tickets"}
+          and list((source / "round-1").iterdir()) == [film]
+          and list((source / "tickets").iterdir()) == [ticket]
+          and {p.name for p in ticket.iterdir()} == {"cycles.log", "lease.json"}
+          and {p.name for p in film.iterdir()} == {"frame.png", "frame.rgb"}, "another attempt or output exists")
+    paths = [source / "summary.json", ticket / "lease.json", ticket / "cycles.log",
+             film / "frame.png", film / "frame.rgb"]
+    check(all(p.is_file() and p.resolve() == p for p in paths), "unexpected evidence link")
+    hashes = {str(p.relative_to(source)): digest(p) for p in paths}
+    old = data(source / "summary.json")
+    lease = data(ticket / "lease.json")
+    seed, = TARGETS[scene]["seeds"]
+    error = "external render, encode or compilation in lease"
+    check(old["scene"] == scene and old["cap"] == CAP and old["target"] == TARGETS[scene]
+          and old["main"]["status"] == "blocked" and "capture_bytes" not in old and "registry" not in old
+          and old["status"] == "stopped" and old["error"] == "ValueError: " + error
+          and old["rounds"] == [dict(order=["cycles", "candidate"], seed=seed, quality=None,
+                                     arms={"cycles": dict(ticket=name, role="cycles", status="incomplete")})],
+          "not the stopped first Cycles arm")
+    check(lease["ticket"] == name and lease["valid"] is False and lease["device"] is False
+          and lease["events"] == [] and lease["device_streak"] == 0 and lease["error"] == error
+          and lease["limit_s"] == 570 and 0 < lease["held"] < 570 and "watchdog" not in lease
+          and not lease.get("interrupted") and lease["competitors"]
+          and all(proc == "ffmpeg" for _, proc in lease["competitors"]), "not isolated ffmpeg contention")
+    command, = lease["commands"]
+    args = json.loads(command["argv"][-1])
+    check(command["rc"] == 0 and command["log"] == "cycles.log" and command["argv"][0] == str(BLENDER)
+          and old["start"] <= lease["take"] <= command["start"] < command["end"] <= lease["end"] <= old["end"]
+          and all(command["flags"].get(k) == v for k, v in dict(PACED, NB_REVIEW_GUARD_MS="100").items())
+          and command["argv"][-3] == str(HUGE / "project.py") and args["src"] == args["blend"] == old["source"]
+          and Path(args["dest"]).parents[1] == source and args["backend"] == "cycles"
+          and args["reference"] is False and args["sweep"] == f"{CAP}:{seed}:3" and args["timing_samples"] == CAP
+          and args["cycles_protocol"] == cycles_policy.POLICY, "different Cycles command or batch")
+    path = ticket / "cycles.log"
+    check(path.resolve() == path and lease["files"] == {"cycles.log": digest(path)}, "changed Cycles log")
+    log = path.read_text()
+    check("UNIFIED_BLENDER_02f0899d78e3" in log.splitlines()
+          and not re.search(r"NB_REVIEW_LIMIT|NB_OIDN_LIMIT|kIOGPU|GPU (error|hang|failed|benchmark failed)|"
+                            r"MTLCommandBufferError|InnocentVictim|ImpactingInteractivity|hardware exception|"
+                            r"Metal (command buffer error|retry)|device lost|CPU fallback|falling back|retrying|"
+                            r"out of GPU memory", log, re.I),
+          "wrong Blender build or GPU failure in Cycles log")
+    camera, = jsonlines(log, "REVIEW_CAMERA ")
+    result, = jsonlines(log, "RESULT ")
+    frame, = result["rows"]
+    warm(frame["ms"])  # Validate completeness only. Never export an elapsed time for this arm.
+    check(frame["seed"] == seed and frame["spp"] == CAP
+          and camera["camera"] == old["target"]["camera"] and camera["frame"] == old["target"]["frame"]
+          and jsonlines(log, "TRANSPORT ") == [result["transport"]]
+          and re.findall(r"^FRAME .*$", log, re.M) == [f"FRAME {CAP} {seed} {ms}" for ms in frame["ms"]],
+          "wrong frame, camera or controls")
+    w, h = old["target"]["res"]
+    read(film / "frame.rgb", (h, w, 3), frame["rgb_sha256"])
+    with Image.open(film / "frame.png") as img:
+        check(img.format == "PNG" and img.size == (w, h) and img.mode == "RGB", "invalid Cycles PNG")
+        img.verify()
+    return old, result, camera, hashes
+
+
+def visual_control(ctx, original, incident, dest):
+    old, result, camera, hashes = incident
+    # Archive-backed projects are re-extracted under a new private directory.
+    # The registered member digests identify the source across those paths.
+    for key in ("inputs", "reference", "revisions", "binary", "blender_sha256",
+                "oidn_sha256", "mesh_sha256", "bulk_mesh", "unpack"):
+        check(ctx.summary.get(key) == old.get(key), "changed project input or build " + key)
+    check(all(digest(original / key) == sha for key, sha in hashes.items()), "original evidence changed")
+    seed, = ctx.target["seeds"]
+    _, sha, controls = ctx.accept_cycles(result, seed)
+    # Only the image and sampling settings survive. Leave the contested ticket
+    # and all of its clocks in place, outside the new ticket directory.
+    dest.mkdir()
+    png = dest / "frame.png"
+    shutil.copyfile(original / "round-1/cycles/frame.png", png)
+    check(digest(png) == hashes["round-1/cycles/frame.png"], "Cycles PNG changed during copy")
+    ctx.summary.update(saved_camera=camera, contested_sha256=hashes, visual_only=True,
+                       scope="Visual diagnostic only. Original Cycles lease contested by ffmpeg. "
+                             "No Cycles clocks, paired quality verdict or speed comparison.")
+    return dict(old["rounds"][0]["arms"]["cycles"], timing_valid=False, reason="ffmpeg contention",
+                controls=controls, png_sha256=digest(png), rgb_sha256=sha)
+
+
+def measure(opt, out, scratch, report, incident=None):
     name = opt.scene
+    check(incident is None or (name in VISUAL_SCENES and opt.rounds == 1), "invalid candidate-only request")
     job = SCENES[name]
     exe = BLENDER
     oidn = exe.parents[1] / "Resources/lib/libOpenImageDenoise.dylib"
@@ -306,6 +402,11 @@ def measure(opt, out, scratch, report):
         row = dict(order=order, seed=seed, arms={}, quality=None)
         report["rounds"].append(row)
         for role in order:
+            if incident is not None and role == "cycles":
+                row["arms"][role] = visual_control(ctx, opt.diagnostic_after_contested_cycles,
+                                                   incident, folder / role)
+                write(out / "summary.json", report)
+                continue
             if role == "candidate" and not hasattr(ctx, "layers"):
                 ctx.temp = scratch
                 ctx.cfg["scratch"] = ctx.env["TMPDIR"] = str(scratch)
@@ -319,12 +420,14 @@ def measure(opt, out, scratch, report):
             ctx.arm(folder, role, seed, index, receipt)
             write(out / "summary.json", report)
         arms = row["arms"]
-        if hasattr(ctx, "ref"):
+        if incident is None and hasattr(ctx, "ref"):
             row["linear_pass"] = passes(arms["candidate"]["linear"], arms["cycles"]["linear"])
             row["crops"] = details(ctx, folder, report["reference"])
             row["quality"] = row["linear_pass"] and all(crop["passed"] for crop in row["crops"])
         write(out / "summary.json", report)
     report["status"] = "diagnostic"
+    if incident is not None:
+        return
     report["median_ms"] = {
         role: {key: statistics.median(r["arms"][role][key] for r in report["rounds"])
                for key in ("first_ms", "warm_ms", "process_ms")} for role in ("candidate", "cycles")}
@@ -336,15 +439,38 @@ def main():
     parser.add_argument("--artifacts", type=Path)
     parser.add_argument("--context", type=Path, default=Path.home() / "Documents/.neoblender-context")
     parser.add_argument("--out", type=Path)
-    parser.add_argument("--rounds", type=int, choices=(1, 2), default=2)
+    parser.add_argument("--rounds", type=int, choices=(1, 2))
+    parser.add_argument("--diagnostic-after-contested-cycles", type=Path, metavar="ORIGINAL_PROJECT_DIR",
+                        help="only the unattempted instanced candidate after first-arm ffmpeg contention")
     parser.add_argument("--offline", action="store_true", help="verify input and v2 data without a ticket")
     opt = parser.parse_args()
     opt.context = opt.context.resolve()
+    incident = None
+    if source := opt.diagnostic_after_contested_cycles:
+        if opt.scene not in VISUAL_SCENES or opt.rounds == 2:
+            parser.error("contested diagnostic requires round one of an instanced project")
+        source = opt.diagnostic_after_contested_cycles = source.resolve()
+        expected = source.with_name(opt.scene + "-diagnostic")
+        if opt.out and opt.out.resolve() != expected:
+            parser.error("use the sibling SCENE-diagnostic directory for the one permitted attempt")
+        # The exclusive out.mkdir() below reserves this one destination even
+        # on interruption or GPU failure. Never replay an existing attempt.
+        check(not expected.exists() and not expected.is_symlink(), "diagnostic already attempted")
+        opt.out, opt.rounds = expected, 1
+        incident = contested_cycles(source, opt.scene)
+    opt.rounds = opt.rounds or 2
     if opt.offline:
         job = SCENES[opt.scene]
         source, files = project(opt.context, job, None)
-        frame = Frame(job, 0, ROOT, ROOT, None, None, ROOT)
-        print(opt.scene, source or "archive", len(files), setup_reference(frame, opt.context))
+        frame = Project(job, 0, ROOT, ROOT, None, None, ROOT)
+        reference_info = setup_reference(frame, opt.context)
+        print(opt.scene, source or "archive", len(files), reference_info)
+        if incident:
+            check(incident[0]["reference"] == reference_info and incident[0]["inputs"] == files,
+                  "different project or reference")
+            frame.target = TARGETS[opt.scene]
+            frame.accept_cycles(incident[1], frame.target["seeds"][0])
+            print("Verified the contested visual control. No ticket taken.")
         return
     if not opt.artifacts or not opt.artifacts.is_absolute() or not opt.out:
         parser.error("--artifacts ABS --out NEW_DIR required")
@@ -356,7 +482,7 @@ def main():
                   scope="diagnostic, no ratio. Cycles has no per-command telemetry")
     try:
         with tempfile.TemporaryDirectory(dir=out, prefix=".scratch-") as scratch:
-            measure(opt, out, Path(scratch), report)
+            measure(opt, out, Path(scratch), report, incident)
     except BaseException as exc:
         report.update(status="stopped", error=f"{type(exc).__name__}: {exc}")
         raise
