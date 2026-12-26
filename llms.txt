@@ -1,6 +1,13 @@
 # NeoBlender (neoblender) — Agent-Native 3D Modeling, Animation & PBR Rendering Engine
 > Pure-Rust fast kernel + built-in studio rasterizer & PBR path tracer + persistent Headless Blender 5.3 native .blend bridge.
 
+## First picture
+Use the native .nb DSL, metres, +Z up and −Y front. See SKILL.md for complete object, interior and hinge examples.
+- Objects: bevel, rotate then place. For a group start with `shot("hero_light", subject="all", aspect="1:1", angle=(24,16), fill=0.84)`. Match the output ratio. For pale or reflective parts try `color=#8995a5, key=-0.45` on the shot. Use packshot for white backgrounds.
+- Rooms or motion: fixed camera, area key and soft fill. Check clearances and the entire path. Parent moving details to an empty at the pivot. Negative Y rotation raises +X. Sample the middle too.
+- Run `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 384 -H 384 -s 8`. Inspect warnings, framing and the actual PNG. Check silhouette, supports, visible details and highlights. On follow-ups keep unrelated choices fixed.
+- CLI shots use the evaluation size, HTTP uses the eval size and MCP assumes square. Explicit aspect wins. Reissue the shot to change framing for a different output.
+
 ## MCP Tools (5 fused tools, ~1370 schema tokens)
 - `nb_eval`: Execute NeoBlender DSL (modeling + materials + lighting + animation + rigs), run zero-noise spatial/topology/temporal lint and the script's declared `expect(...)` checks (failures report what was measured; `nb_observe` `mode: "expect"` lists all), render preview/filmstrip, and export .glb/.blend/.usda/.3mf/.stl/.obj/.svg in 1 turn.
 - `nb_observe`: Delta-first scene summary, single-part topology/contact/framing inspection, export check (`mode: "check"`, `profile`: general / game / print, `device`: web / mobile / pc budgets) exact measurement (`mode: "measure"`: distance/overlap of `a`+`b`, bounds of `a`, ray hit) and reference comparison (`mode: "compare"`: silhouette vs a photo or drawing, IoU and the farthest gaps as 3D moves).

@@ -7,22 +7,112 @@ description: Ultra-fast, token-efficient headless 3D modeling, animation, and PB
 
 Prefer the compact DSL. Trusted `import bpy` scripts: `neoblender bpy script.py --out scene.glb` (`--native-only` / `--blender-only`). The DSL compiles to watertight meshes, FK/IK animation, previews, path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj` and native `.blend`.
 
-## Finished product picture in three calls: `shot(...)`
+## First picture
 
-For product, packshot, hero and cinematic stills write only the model and one `shot` line; do not
-place lights, floors, env or cameras yourself (shot hides a flat floor of yours and frames, lights,
-grades the subject from its real size; the top keeps headroom, crops happen at the bottom). Model
-in metres (`units("m")`, a 45 mm case is 0.045): millimetre coordinates can streak floors on the GPU.
+Before writing, list the visible cues that distinguish the requested subject, the
+part that must stay unobstructed and what must stay fixed across edits. Design
+at thumbnail size. Put secondary details at least two pixels wide. Spend the
+geometry budget on the silhouette, connections, seams and support shadows.
+Use metres, +Z up, +X right, front faces toward −Y. Name parts for later edits.
 
-```bash
-cat > out/shot.nb <<'NB'
+Save one example below as `scene.nb` and run
+`neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 384 -H 384 -s 8`.
+Read `warnings`, `lint.report.framing` (including `hint`) and **open the PNG**.
+An empty warning list can still mean an invisible feature, a mirrored slope or
+white highlights erasing edges. Judge the intended silhouette, contact points,
+material separation and any cropped edges before increasing samples.
+
+### Objects, characters and assemblies
+
+```text
 units("m")
-body = box(0.07, 0.008, 0.15) | bevel(0.004, sel="all", segs=4) | ground() | material("satin_titanium")
-shot("hero_dark", subject=body)
-NB
-neoblender eval out/shot.nb --lint --json --shots out/looks.png --pathtrace out/draft.png --quality draft -W 960 -H 540
-neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H 1080
+base = cyl(0.085,0.025,segs=64) | bevel(0.004,segs=4) | ground() | mat("walnut")
+body = sphere(0.065,segs=64) | scale(1,1,1.25) | on(base) | mat("white_ceramic")
+band = torus(0.065,0.003) | move(0,0,0.106) | mat("polished_gold")
+shot("hero_light", subject="all", aspect="1:1", angle=(24,16), fill=0.84, color=#8995a5, key=-0.45)
 ```
+
+- Use one `shot` for the whole group. Include handles, feet, outlying hardware
+  and shadows. `subject=body` frames only that object. Use `subject="all"` or
+  list every important part. Match `aspect` to the output, including on older
+  binaries (they assume 16:9). CLI shots now default to the evaluation size,
+  HTTP to the eval size and MCP to square. A later render keeps that camera.
+- Aim for 70–85% coverage on the limiting axis, with breathing room on all
+  sides. Start near frontal for faces, 20–30° across for depth, 35–60° up for
+  holes or layered parts. Separate the layers in screen space. For cutaways
+  expose a section of the shell so the internals can actually be seen.
+- For pale ceramics or bright machined surfaces use the muted sweep above.
+  Current `hero_light` automatically darkens its sweep and eases the lights
+  for pale subjects when no color was given. For a required pure white field
+  use `packshot`, a slightly darker off-white body and distinct edge bevels.
+  On dark subjects keep a readable lit edge. For colored glass use a thin
+  wall with a visible interior, a dark edge reflection and a tinted insert.
+  A thick second shell over the moving parts can hide the whole explanation.
+- For characters use soft shapes (`sphere(0.1) | scale(1.25,0.8,1)`), a readable
+  pose and a few contrasting features. Separate limbs from the body in
+  silhouette. For hard surfaces bevel before rotating or placing. Vary
+  roughness between parts. For gentle wood use `tex="wood", color=#b98960,
+  color2=#a87b56, bump=0`. Current builds support `amount=0.15` to reduce
+  wood, marble, noise or checker color contrast. Older builds ignore this
+  control so specify nearby colors for portability.
+- For "warmer" change only `balance="warm"` on the same shot. For a lower
+  view reduce only the second angle. Preserve materials, names, positions and
+  lens unless requested. For recoloring use `set_material` on the named part.
+  Compare both images and make sure visible details survived the edit.
+
+### Rooms and buildings
+
+Use a fixed camera, practical lights and a large area source. A starting
+point for a metre-scale interior follows. Keep the camera side open.
+Extend walls and floor beyond the view, including reflections. Tag only
+deliberate scenery with `tag("backdrop")` so lint can isolate the subject.
+
+```text
+floor = box(9,9,0.08) | move(0,0,-0.04) | mat("concrete",color=#baa798)
+wall = box(9,0.1,5) | move(0,1.5,2.5) | mat("matte_plastic",color=#dad2c4) | tag("backdrop")
+plinth = box(1.4,0.75,0.6) | bevel(0.025,segs=3) | ground() | mat("walnut")
+vase = sphere(0.3) | scale(1,1,1.4) | on(plinth) | mat("glossy_ceramic",color=#227472)
+env("studio_softbox", strength=0.45)
+light_area("window",pos=(-2,-2,3),target=(0,0,0.8),size=(2,2.2),energy=110,color=#fff1dc)
+light_area("fill",pos=(2,-2.5,2),target=(0,0,0.8),size=(1.7,1.7),energy=30,color=#eaf3ff)
+cam("hero",pos=(1.3,-3.7,1.55),target=(0,0,0.8),lens=53)
+```
+
+For night keep a cool ambient fill and a warmer pool of light near each
+fixture. Pair a visible emissive surface with an actual light. For exteriors
+use `env("sky")` with a directional sun, a foreground scale cue, reveals
+around windows and shadow gaps between building layers. Check the horizon
+and avoid framing the distant scenery instead of the building.
+
+### Motion and inclined parts
+
+Build the moving parts relative to a pivot, with static supports outside its
+hierarchy. Transform order matters. Rotate first, then translate. A bar along
++X rises toward +Z with **negative** Y rotation. Check each end numerically
+before repeating a slope. Translation keys use bottom-center, not mesh center.
+
+```text
+timeline(fps=24,frames=24)
+hinge = empty(pos=(-0.5,0,0.2))
+beam = box(1,0.12,0.1) | bevel(0.012) | move(0.5,0,0) | mat("car_paint",color=#d05729) | parent(hinge)
+pin = cyl(0.09,0.2) | rot(90,0,0) | move(-0.5,0,0.2) | mat("brushed_steel")
+anim(hinge,0..24,from_rot=(0,0,0),to_rot=(0,-90,0),ease="smooth")
+env("studio_softbox",strength=0.65)
+light_area("key",pos=(-1,-2,2),target=(0,0,0.7),size=(1,1),energy=55)
+cam("hero",pos=(0.65,-3,1.2),target=(0,0,0.7),lens=65)
+```
+
+Keep the camera fixed on the entire travel envelope. For a 36 mm sensor,
+distance ≈ lens_mm × max(projected width, projected height × aspect) /
+(36 × desired fill), plus depth clearance. Check the start, maximum excursion
+and end with separate `--frame` renders (here 0, 12, 24). A moving part can
+leave the picture halfway even when both endpoints fit. Check that each
+attached detail moves with it and that stationary references stay still.
+
+## Studio shot options
+
+For a preset comparison add `--shots looks.png`. For a finished still use
+`--quality final` instead of the draft sample count. Keep the same aspect.
 
 1. One call gives lint, a sheet of every preset on your model (`--shots`, about 0.3 s; MCP
    `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
@@ -90,10 +180,10 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
      `normal_map=`, `alpha_map=` (green, `alpha_cutoff=0.5` for a cutout), `orm_map=` (occlusion R,
      roughness G, metallic B) or separate `ao_map=`, `roughness_map=`, `metallic_map=`. Use
      `project="uv"` to keep imported UVs. See docs/CPU_RENDERING.md for factors and wrap modes.
-   - Screen, watch face: `glass | material("black_glass", image="face.svg", emission_color=#fff,
+   - Screen, watch face: `glass | material("black_glass", image="face.svg", emission_color=#ffffff,
      emission_strength=2.5)`, the SVG shaped like the glass on black. Products sell with the screen on.
    - Label: a 0.15 mm tube just outside the bottle (`revolve` a thin rectangle) `| material("paper",
-     color=#fff, roughness=0.6, image="label.svg")`; art as wide as the circumference, centred.
+     color=#ffffff, roughness=0.6, image="label.svg")`; art as wide as the circumference, centred.
    - Knurled crown, ribbed cap: a dark core (`space_black`) with 36 ribs standing 0.2 mm proud
      `| array_radial(36, axis="x")` in `stainless_steel`; the end face matte (the case metal), never a
      polished disc.
@@ -101,9 +191,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
      side), screen art edge to edge (black border under 1 mm), every edge bevelled. A watch strap
      enters the case: its ends sit 1 mm inside the case's top and bottom faces, nearly the case's
      width, flush with the back. Thick rims, gaps and straps behind the case read as a toy.
-5. GPU: `details.device` in the JSON must be `metal`; `cpu` means a sandbox blocked Metal (Codex's
-   workspace-write does: ~1 min per final, not ~3 s). Run renders outside it: escalated permission in
-   Codex, or start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers.
+5. Check `details.device`. `--device cpu` is a supported path for previews
+   and final renders. Respect the host's device and resource limits.
 
 ## CLI quick reference (no MCP setup required)
 
@@ -266,7 +355,7 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 
 ## MCP Token-Saving Workflow
 1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `preview: "quad"` (or `"filmstrip"` for animation; add `wireframe: true` to see edges), and `out: ["model.glb", "scene.blend"]`.
-2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x=center, y=center)`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.
+2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x="center", y="center")`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.
 3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`solidify`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.
 4. **Iterate Incrementally**: Keep `reset: false` in `nb_eval` to modify only changed parts; a failing `nb_eval` changes nothing, so fix and resend that whole script; use `nb_tx` (`snapshot` / `rollback`) to go back further. Release unused snapshots with `nb_tx` and `{"action":"drop","name":"v1"}`.
 5. **Fast Preview First, Path-Trace/Cycles Last**: Validate geometry with `quad` (~3ms) and motion with `filmstrip` (~25ms), then render final stills/MP4 with built-in `pathtrace` or GPU `cycles`.
@@ -282,7 +371,7 @@ Lint knows nothing about your brief (a bolt 4 mm over its hole is lint-clean). S
 
 For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: true` to MCP `nb_eval`. At least one check must exist and all must pass. Failure skips all requested outputs and returns CLI error code `EXPECT` or an MCP tool error. The rejected MCP edit rolls back, including on reset. Lint and post-export read-back are separate diagnostics. Inspect `artifacts[].readback.clean` and `findings` too.
 - Two objects: `expect("touch", a, b)` (gap and overlap <= `tol`) · `expect("gap", a, b, min=0.002, max=0.01)` (`min` defaults to 0; negative allows overlap) · `expect("apart", a, b)` · `expect("inside", a, b)` (in b's solid, or within its bounds without crossing it: cavity, container)
-- One object: `expect("size", a, x=1.2, z=0.14)` (world bounds) · `expect("pos", a, z=0, anchor="bottom")` (`center` default, `bottom`, `top`) · `expect("watertight", a)` · `expect("check", a, profile="print")` (no ERROR; without `a`: whole scene) · `expect("in_frame", a, cam="hero")` (every vertex; active camera, `aspect=16/9` by default) · `expect("material", a, "gold")`
+- One object: `expect("size", a, x=1.2, z=0.14)` (world bounds) · `expect("pos", a, z=0, anchor="bottom")` (`center` default, `bottom`, `top`) · `expect("watertight", a)` · `expect("check", a, profile="print")` (no ERROR; without `a`: whole scene) · `expect("in_frame", a, cam="hero")` (every vertex; active camera, default aspect at declaration follows shot sizing, 16/9 without a host size) · `expect("material", a, "gold")`
 - Scene: `expect("count", 4, "bolt_*", tag="hw")` (visible objects)
 - Objects: variables, ids (`"bolt_1_0"`) or `*` patterns (`"bolt_*"`, all must pass); `_helpers` are not objects; a misspelled name is a DSL error. Lengths in scene units, `tol=` default 0.1 mm, `frame=` on every kind. MCP: `nb_eval` appends failing ones after every call (they persist across incremental calls until `reset`); `nb_observe` `mode: "expect"` lists all (`frame` moves those without their own).
 
@@ -305,9 +394,10 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
   - Eligible Boolean operations export live Blender modifiers with hidden, parented cutters. The bridge verifies the evaluated mesh or keeps the baked result. Inspect `details.editable_booleans` and `details.boolean_fallbacks`. Later topology edits such as bevel bake earlier steps. Use `editable=false` on a Boolean for a baked result.
   - Every `name = <mesh>` stays a visible object after use: `b = a | merge(c)` leaves `a` and `c` in the scene too. Pass helpers inline (`plate | cut(cyl(0.05, 0.3), at=[(0.4,0.2,0)])`), name them `_c` (hidden), or `hide(c)`.
 - `mirror(axis="x", merge=true)`, `array_linear(count, offset=(x,y,z))` and `array_radial(count, axis="z", angle=360)` keep imported material parts and both UV sets.
-- Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0, center=true, follow=true)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
+- Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` or `scale(sx,sy,sz)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0, center=true, follow=true)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
   - In a live session, moving or resizing a named support moves the stack on it by the change in its top center, including explicit offsets and translation keys. `center=false` follows Z alone. `follow=false` places once. This works for unparented, unrigged parts during edits. Use parenting for motion during playback. `nb_observe` with `mode: "part"` lists the support.
 - Material: `material(preset, base_color=#rrggbb, metallic=0..1, roughness=0..1, anisotropy=0..1, ior=1.5, transmission_weight=0..1, coat_weight=0..1, emission_color=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed"|"grain", scale=4, image="art.svg", project="auto")`; frosted glass: `tex="grain", scale=3000, amount=0.03` (keep it subtle; the soft sheen comes from roughness); `bump=0` drops a texture's bump
+- Use six-digit sRGB hex for portability. Current builds also accept `mat(#3af)` as `mat("matte_plastic", color=#33aaff)`. Check session warnings for dropped material keywords or texture names.
 - Presets: `studio_clay`, `brushed_aluminum`, `brushed_steel`, `titanium`, `chrome`, `gold`, `copper`, `matte_black`, `matte_white`, `matte_plastic`, `glossy_ceramic`, `car_paint`, `rubber`, `oak_wood`, `walnut`, `marble`, `concrete`, `checker`, `clear_glass`, `frosted_glass`, `emissive_cyan`, `emissive_warm`, `emissive_magenta`, `fabric`
 - Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!). Each `at` is a copy's bottom-center, like `from_pos`: `at=[(x,y,0)]` stands it on the ground.
 - Use `inst(_asset, at=[(0,0,0),(1,0,0)])` to keep all imported materials and share one mesh per part. An explicit `mat="gold"` replaces all parts with a single material. Choose an unused prefix or give each root a unique name.
