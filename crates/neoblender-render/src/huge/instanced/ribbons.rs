@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, ops::Range};
 
 // Limit the input to one command, not just one acceleration structure.
 // This leaves room for small meshes sharing its encoder.
-pub(super) const BUILD_SEGMENTS: u32 = 1_500_000;
+pub(super) const BUILD_SEGMENTS: u32 = super::build_budget::SEGMENTS;
 type Parts = BTreeMap<u32, Range<u32>>;
 
 // Preserve all original asset and placement indices for edits and motion.

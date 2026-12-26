@@ -1,0 +1,83 @@
+# neoblender eval zephyr-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 zephyr.mp4
+# NeoBlender · Zephyr / Rotor and camera study adapted from examples/07_zephyr.nb
+units("m")
+env("solid",color=#dbe6ff,strength=.28)
+cove = extrude(pts=[
+    (-15,-0.15), (4.65,-0.15), (4.65,12), (4.5,12), (4.5,2.25),
+    (4.4973,2.1396), (4.4892,2.0295), (4.4756,1.9199), (4.4568,1.811), (4.4326,1.7033),
+    (4.4031,1.5969), (4.3685,1.492), (4.3287,1.389), (4.284,1.288), (4.2343,1.1894),
+    (4.1799,1.0933), (4.1208,1), (4.0572,0.9097), (3.9893,0.8226), (3.9171,0.739),
+    (3.841,0.659), (3.761,0.5829), (3.6774,0.5107), (3.5903,0.4428), (3.5,0.3792),
+    (3.4067,0.3201), (3.3106,0.2657), (3.212,0.216), (3.111,0.1713), (3.008,0.1315),
+    (2.9031,0.0969), (2.7967,0.0674), (2.689,0.0432), (2.5801,0.0244), (2.4705,0.0108),
+    (2.3604,0.0027), (2.25,0), (-15,0)
+],h=28) | rot(90,0,90) | mat("matte_white",base_color=#123235,roughness=.71)
+
+rubber = cyl(.74,.055,segs=112) | bevel(.012,segs=3) | scale(1,.78,1) | move(0,0,.0275) | mat("matte_black",base_color=#262425,roughness=.51)
+plinth = revolve(profile=[(.742,.05),(.785,.055),(.807,.081),(.807,.109),(.791,.138),(.725,.172),(.663,.194),(.531,.213),(.366,.222),(.17,.244)],segs=128) | scale(1,.79,1) | mat("glossy_ceramic",base_color=#0c7678,roughness=.25,metallic=.36)
+band = torus(.803,.012,segs=128,minor_segs=12) | scale(1,.79,1) | move(0,0,.113) | mat("gold",roughness=.27)
+post = revolve(profile=[(.236,.233),(.233,.251),(.163,.279),(.125,.325),(.122,.43),(.105,.471)],segs=80) | move(0,.047,0) | mat("glossy_ceramic",base_color=#0e7476,metallic=.28,roughness=.21)
+collar = cyl(.129,.032,segs=76) | bevel(.004,segs=2) | move(0,.047,.349) | mat("gold",roughness=.21)
+dialrim = cyl(.141,.022,segs=68) | bevel(.006,segs=2) | move(.34,-.304,.214) | mat("gold",roughness=.29)
+ticks = box(.007,.019,.004) | move(0,.119,0) | rot(0,0,-116) | array_radial(13,axis="z",angle=232) | move(.34,-.304,.226) | mat("matte_black",base_color=#09393a)
+dial = cyl(.103,.074,segs=64) | bevel(.012,segs=3) | move(.34,-.304,.257) | mat("matte_white",base_color=#ffebc3,roughness=.26)
+index = box(.013,.067,.005) | rot(0,0,-22) | move(.359,-.256,.295) | mat("matte_black",base_color=#064446)
+fork = tube(path=[
+    (-1.122,0.047,1.565), (-1.1172,0.047,1.4615), (-1.1029,0.047,1.3588), (-1.0792,0.047,1.258), (-1.0462,0.047,1.1597),
+    (-1.0044,0.047,1.0649), (-0.9539,0.047,0.9743), (-0.8954,0.047,0.8888), (-0.8292,0.047,0.8091), (-0.7559,0.047,0.7358),
+    (-0.6762,0.047,0.6696), (-0.5907,0.047,0.6111), (-0.5001,0.047,0.5606), (-0.4053,0.047,0.5188), (-0.307,0.047,0.4858),
+    (-0.2062,0.047,0.4621), (-0.1035,0.047,0.4478), (0,0.047,0.443), (0.1035,0.047,0.4478), (0.2062,0.047,0.4621),
+    (0.307,0.047,0.4858), (0.4053,0.047,0.5188), (0.5001,0.047,0.5606), (0.5907,0.047,0.6111), (0.6762,0.047,0.6696),
+    (0.7559,0.047,0.7358), (0.8292,0.047,0.8091), (0.8954,0.047,0.8888), (0.9539,0.047,0.9743), (1.0044,0.047,1.0649),
+    (1.0462,0.047,1.1597), (1.0792,0.047,1.258), (1.1029,0.047,1.3588), (1.1172,0.047,1.4615), (1.122,0.047,1.565)
+],r=.049,segs=20) | mat("gold",roughness=.31)
+leftpin = cyl(.064,.024,segs=52) | bevel(.008,segs=3) | rot(0,90,0) | move(-1.22,.047,1.565) | mat("gold",roughness=.23)
+left = cyl(.104,.198,segs=64) | bevel(.011,segs=3) | rot(0,90,0) | move(-1.112,.047,1.565) | mat("glossy_ceramic",base_color=#064047,roughness=.23)
+right = cyl(.104,.198,segs=64) | bevel(.011,segs=3) | rot(0,90,0) | move(1.112,.047,1.565) | mat("glossy_ceramic",base_color=#064047,roughness=.23)
+pin = cyl(.064,.024,segs=52) | bevel(.008,segs=3) | rot(0,90,0) | move(1.22,.047,1.565) | mat("gold",roughness=.23)
+
+case = revolve(profile=[(.974,-.226),(1.008,-.248),(1.037,-.238),(1.056,-.211),(1.069,-.164),(1.069,.119),(1.065,.174),(1.053,.201),(1.023,.227),(.988,.231),(.966,.222),(.952,.199),(.952,-.185)],closed=true,segs=160) | rot(90,0,0) | move(0,0,1.565) | mat("glossy_ceramic",base_color=#0c8982,metallic=.34,roughness=.21)
+edge = torus(1.011,.016,segs=164,minor_segs=14) | rot(90,0,0) | move(0,-.227,1.565) | mat("gold",roughness=.24)
+liner = torus(.954,.013,segs=160,minor_segs=12) | rot(90,0,0) | move(0,-.181,1.565) | mat("matte_white",base_color=#ffe4af,roughness=.39)
+motor = cyl(.283,.441,segs=88) | bevel(.044,segs=5) | rot(90,0,0) | move(0,.343,1.565) | mat("glossy_ceramic",base_color=#075056,roughness=.27,metallic=.25)
+mounts = box(.067,.054,.771) | bevel(.014,segs=3) | move(0,.189,.601) | array_radial(3,axis="y") | move(0,0,1.565) | mat("glossy_ceramic",base_color=#08555d,roughness=.3)
+
+# The shaft, hub and vanes share a single bearing at the centre of the case.
+# Axle direction is world Y. The gold grille and front medallion stay fixed.
+spindle = empty(pos=(0,0,1.565),rot=(0,19,0))
+vanes = extrude(pts=[
+    (0.105,-0.026), (0.2183,-0.0633), (0.3225,-0.1139), (0.4184,-0.171), (0.5066,-0.2281),
+    (0.588,-0.2785), (0.6631,-0.3155), (0.7329,-0.3326), (0.798,-0.323), (0.841,-0.2883),
+    (0.874,-0.2349), (0.8965,-0.167), (0.9076,-0.0889), (0.9066,-0.0047), (0.8926,0.0813),
+    (0.865,0.1649), (0.823,0.242), (0.784,0.2774), (0.7433,0.2907), (0.7005,0.2863),
+    (0.6551,0.2687), (0.6068,0.2424), (0.5551,0.2119), (0.4996,0.1816), (0.44,0.156),
+    (0.3679,0.1312), (0.3024,0.1131), (0.2445,0.0987), (0.1952,0.0849), (0.1556,0.0686),
+    (0.1267,0.0467), (0.1095,0.0162)
+],h=.042) | bevel(.004,segs=2) | rot(76,0,0) | array_radial(4,axis="y") | parent(spindle) | mat("glossy_ceramic",base_color=#fc7731,roughness=.31,metallic=.24)
+hub = cyl(.218,.267,segs=92) | bevel(.046,segs=5) | rot(90,0,0) | move(0,-.017,0) | parent(spindle) | mat("gold",roughness=.36)
+# A small pair of ivory lacquer witness lines identifies one vane in motion.
+stripe = extrude(pts=[(.665,-.186),(.697,-.185),(.715,-.068),(.716,.04),(.698,.18),(.666,.187),(.685,.042),(.685,-.068)],h=.0008) | move(0,0,.02125) | rot(76,0,0) | parent(spindle) | mat("matte_white",base_color=#ffe5b0,roughness=.38)
+stripe_short = extrude(pts=[(.72,-.154),(.736,-.151),(.751,-.068),(.752,.038),(.741,.139),(.724,.147),(.736,.04),(.735,-.069)],h=.0008) | move(0,0,.02125) | rot(76,0,0) | parent(spindle) | mat("matte_white",base_color=#ffe5b0,roughness=.38)
+axle = cyl(.072,.116,segs=48) | rot(90,0,0) | move(0,.124,0) | parent(spindle) | mat("matte_black",base_color=#677581,metallic=.83,roughness=.3)
+
+# 80 rpm at 24 fps. A 20 degree step is less than half the 90 degree blade spacing.
+# Keep Euler angles unwrapped so the exporter can sample the full turns.
+anim(spindle,0..60,from_rot=(0,19,0),to_rot=(0,-1181,0),ease="linear")
+
+wire = tube(path=[(.157,-.337,0),(.446,-.33,0),(.738,-.303,0),(.891,-.269,0),(.994,-.217,0)],r=.0085,segs=10) | array_radial(18,axis="y") | move(0,0,1.565) | mat("gold",roughness=.29)
+ring1 = torus(.474,.009,segs=140,minor_segs=10) | rot(90,0,0) | move(0,-.334,1.565) | mat("gold",roughness=.31)
+ring2 = torus(.816,.011,segs=160,minor_segs=10) | rot(90,0,0) | move(0,-.293,1.565) | mat("gold",roughness=.31)
+crest = cyl(.196,.047,segs=92) | bevel(.013,segs=3) | rot(90,0,0) | move(0,-.347,1.565) | mat("gold",roughness=.23)
+badge = cyl(.174,.024,segs=96) | bevel(.01,segs=3) | rot(90,0,0) | move(0,-.371,1.565) | mat("glossy_ceramic",base_color=#06484c,roughness=.2)
+bars = box(.024,.009,.132) | bevel(.004,segs=3) | move(-.05,0,0) | array_linear(3,offset=(.05,0,0)) | rot(0,24,0) | move(0,-.386,1.565) | mat("matte_white",base_color=#ffdc8e,metallic=.63,roughness=.23)
+
+light_area("bounce",pos=(-3.35,-.5,1.11),target=(0,0,.85),size=(.5,1.9),energy=44,color=#c4eaff)
+light_area("spot",pos=(-1.95,1.41,1.9),target=(.17,4.4,2.12),size=(.5,1.3),energy=253,color=#97e8ff)
+light_area("key",pos=(-2.8,-3.61,4.88),target=(0,0,1.31),size=(2.42,2.69),energy=322,color=#fff5e1)
+light_area("fill",pos=(3.15,-1.85,2.77),target=(0,0,1.34),size=(1.26,2.58),energy=158,color=#d7f7ff)
+light_area("rim",pos=(.67,1.81,3.78),target=(0,0,1.51),size=(1.58,.68),energy=310,color=#ffe2ad)
+
+cam("portrait",pos=(-3.247,-6.106,2.76),target=(0,0,1.29),lens=46)
+orbit_cam("portrait",0..60,target=(0,0,1.29),start_angle=-118,deg=55,elev=12,radius=7.07,ease="ease_in_out")
+anim_cam("portrait",0..60,lens=(46,51),ease="smooth")
+timeline(fps=24,start=0,end=60)

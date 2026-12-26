@@ -103,14 +103,17 @@ impl Record for Band<'_> {
     }
 }
 
-// The widest separable pilot (5) plus the joint pass (9). The same
-// dependency radius applies in x and y, including a region render.
-pub(crate) const SUPPORT: u32 = 14;
+// Pilot (5), joint pass (9) and a final one-pixel symmetric pair.
+// The same dependency radius applies in x and y, including a crop.
+pub(crate) const SUPPORT: u32 = 15;
+pub(crate) const REVISION: u32 = 2;
 type Rgb = [f32; 3];
 
 #[derive(Clone, Copy)]
 struct Kernel {
     blend: f32,
+    pair: f32,
+    guide_scale: f32,
     reach: usize,
     weights: [f32; 10],
 }
@@ -128,7 +131,12 @@ impl Kernel {
         let (sigma, limit) = if joint {
             ((0.625 * r).min(5.), 9)
         } else {
-            (((0.13 * r + 0.22 + 0.075 * (r - 4.).max(0.)) * noise).min(2.), 5)
+            // Reserve part of the narrow kernel for edge-aligned taps.
+            let pilot = 0.9 + 0.1 * ((r - 4.) / 3.).clamp(0., 1.);
+            (
+                ((0.13 * r + 0.22 + 0.075 * (r - 4.).max(0.)) * noise * pilot).min(2.),
+                5,
+            )
         };
         let reach = ((2.4 * sigma + 0.5) as usize).min(limit);
         let mut weights = [0.; 10];
@@ -136,7 +144,15 @@ impl Kernel {
         for (j, w) in weights.iter_mut().enumerate().take(reach + 1).skip(1) {
             *w = (-0.5 * (j * j) as f32 / (sigma * sigma)).exp();
         }
-        Self { blend, reach, weights }
+        Self {
+            blend,
+            pair: (r - 1.5).clamp(0., 1.),
+            // In large circles of confusion a single material may cover
+            // only a small part of the pupil. Trust its noisy mean less.
+            guide_scale: 1. - 0.5 * ((r - 5.5) / 3.5).clamp(0., 1.),
+            reach,
+            weights,
+        }
     }
 }
 
@@ -193,7 +209,7 @@ impl Filter<'_> {
                         let delta = 1024. * distance(albedo[i], albedo[j])
                             + 36. * distance(normal[i], normal[j])
                             + 2.25 * lum * lum;
-                        let range = 1. + self.precision * delta;
+                        let range = 1. + self.precision * kernel.guide_scale * delta;
                         weight /= range * range;
                     }
                     for ch in 0..3 {
@@ -205,6 +221,53 @@ impl Filter<'_> {
                 *out = std::array::from_fn(|k| c[k] * (1. - kernel.blend) + sum[k] * factor);
             }
         });
+    }
+
+    // A thin rim can be lost between separable passes. Compare opposite
+    // neighbours across four axes. A smooth direction along the rim has
+    // low contrast across its endpoints AND relative to the centre. A
+    // pair crossing an edge has high contrast. Reject the whole pair if
+    // either end is in focus, keeping the filter centred at silhouettes.
+    fn along_edges(&self, src: &mut [Rgb], scratch: &mut [Rgb]) {
+        let w = self.width;
+        let h = src.len() / w;
+        let gate = |i: usize| self.kernels[self.radius[i] as usize].pair;
+        scratch.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for (x, out) in row.iter_mut().enumerate() {
+                let i = y * w + x;
+                let v = src[i];
+                *out = v;
+                let blend = gate(i);
+                if blend == 0. || x == 0 || x + 1 == w || y == 0 || y + 1 == h {
+                    continue;
+                }
+                let scale = 0.022 + luma(v).abs();
+                let mut sum = 0.;
+                let mut total = [0.; 3];
+                for step in [1, w, w + 1, w - 1] {
+                    let strength = gate(i - step) * gate(i + step);
+                    if strength == 0. {
+                        continue;
+                    }
+                    let a = src[i - step];
+                    let b = src[i + step];
+                    let contrast = distance(a, b) + 0.25 * (distance(v, a) + distance(v, b));
+                    let range = 1. + contrast / (scale * scale);
+                    let axial = if step == 1 || step == w { 1. } else { 0.55 };
+                    let weight = axial * strength / (range * range);
+                    sum += weight;
+                    for c in 0..3 {
+                        total[c] += (a[c] + b[c]) * weight;
+                    }
+                }
+                // Leave isolated marks unchanged as all pair weights vanish.
+                if sum > 0. {
+                    let mix = 0.75 * blend / (sum + 0.06);
+                    *out = std::array::from_fn(|c| v[c] + mix * (0.5 * total[c] - v[c] * sum));
+                }
+            }
+        });
+        src.copy_from_slice(scratch);
     }
 
     fn apply<const JOINT: bool>(&self, data: &mut [Rgb], scratch: &mut [Rgb], albedo: &[Rgb], normal: &[Rgb]) {
@@ -250,6 +313,10 @@ pub(super) fn prepare(
     }
     filter.kernels = std::array::from_fn(|i| Kernel::new(i, noise, true));
     filter.apply::<true>(color, &mut scratch, albedo, normal);
+    // Colour and albedo are divided in the next stage. Apply the same
+    // reconstruction to both, without modifying the signed normal plane.
+    filter.along_edges(color, &mut scratch);
+    filter.along_edges(albedo, &mut scratch);
 }
 
 #[cfg(test)]
@@ -328,6 +395,49 @@ mod tests {
                     assert!((a[i][0] - 0.2).abs() < 0.01);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn symmetric_taps_follow_a_thin_rim_without_borrowing_the_background() {
+        for step in [1, 4, 5, 6] {
+            // One dim sample between brighter neighbours on the rim,
+            // against a contrasting, much brighter surface.
+            let mut rgb = [[10.; 3]; 25];
+            rgb[12] = [0.8; 3];
+            rgb[12 - step] = [1.; 3];
+            rgb[12 + step] = [1.; 3];
+            let filter = Filter {
+                width: 5,
+                radius: &[207; 25],
+                kernels: std::array::from_fn(|i| Kernel::new(i, 1., true)),
+                precision: 1.,
+            };
+            filter.along_edges(&mut rgb, &mut [[0.; 3]; 25]);
+            assert!((0.91..0.96).contains(&rgb[12][0]), "{step}: {:?}", rgb[12]);
+            assert_eq!(rgb[12], [rgb[12][0]; 3]);
+        }
+    }
+
+    #[test]
+    fn incomplete_pairs_cannot_shift_a_silhouette_or_wrap_across_rows() {
+        for width in [1, 3, 9] {
+            // The centre can see four defocused neighbours but every
+            // opposite endpoint is sharp or a miss. Border taps would
+            // also be incomplete on single-row and single-column crops.
+            let mut radius = [207; 9];
+            radius[..4].copy_from_slice(&[127, 255, 120, 137]);
+            let filter = Filter {
+                width,
+                radius: &radius,
+                kernels: std::array::from_fn(|i| Kernel::new(i, 1., true)),
+                precision: 1.,
+            };
+            let mut rgb = [[1.; 3]; 9];
+            rgb[4] = [0.55; 3];
+            let original = rgb;
+            filter.along_edges(&mut rgb, &mut [[0.; 3]; 9]);
+            assert_eq!(rgb, original);
         }
     }
 

@@ -1,0 +1,31 @@
+name: PR 72 large-scene host witnesses
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['large72/**', '.github/workflows/large72.yml']
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NB_STILL_EXACT_GUIDES: '1'
+      NB_DISABLE_METAL: '1'
+      RAYON_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Attach host-only regression checks to disposable CI workspace
+        run: python3 large72/attach.py
+      - name: Check lighting, tile ownership, dispatch counts and warmup
+        run: cargo test --locked -p neoblender-render --lib review_large72 -- --nocapture --test-threads=1
+      - name: Enumerate the device scalar CDF with the Rust fixture
+        if: always()
+        run: |
+          c++ -std=c++20 -O2 large72/probe.cpp -o large72/probe
+          large72/probe
