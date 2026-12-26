@@ -6,7 +6,7 @@ mod review_cpu_oidn72 {
     fn cpu(schedule:&'static str)->Device{
         new_device(api().expect("OIDN"),OIDN_DEVICE_TYPE_CPU,schedule).unwrap().into_inner().unwrap()
     }
-    fn fixture(w:usize,h:usize)->[Vec<[f32;3]>;3]{
+    pub(super) fn fixture(w:usize,h:usize)->[Vec<[f32;3]>;3]{
         let mut c=vec![];
         let mut a=vec![];
         let mut n=vec![];
@@ -69,6 +69,50 @@ mod review_cpu_oidn72 {
                 eprintln!("OIDN-CPU {w}x{h} {case} changed={changed} cuts={xs:?}/{ys:?} MAE[other,seam]={mae:?} max={peak:?}");
                 assert!(mae[1]<0.0001+2.*mae[0],"seam band differs disproportionately");
             }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn review_cpu_oidn72_large_relight(){
+    fn cpu(schedule:&'static str)->Device{
+        new_device(api().unwrap(),OIDN_DEVICE_TYPE_CPU,schedule).unwrap().into_inner().unwrap()
+    }
+    let mut full=cpu("cpu");
+    let mut tile=cpu("metal");
+    for (w,h,edit) in [(1280usize,720usize,true),(1920,1080,false)]{
+        let [mut c,mut a,n]=review_cpu_oidn72::fixture(w,h);
+        let key:Key=(w,h,6,Guides::Prefilter,true,true,None);
+        let (xs,ys)=tiles::edges(key);
+        let mut prev:Option<Vec<[f32;3]>>=None;
+        for step in 0..3{
+            if step==1{
+                for row in c.chunks_exact_mut(w){
+                    for v in &mut row[w/2..]{v[0]*=1.6;v[1]*=0.45;}
+                }
+            }
+            if step==2{
+                for y in ys[0]-5..ys[0]+6{
+                    for x in xs[0]-5..xs[0]+6{a[y*w+x]=[0.,0.,0.];}
+                }
+            }
+            let reuse=tile.plans.iter().find(|p|p.key==key).and_then(|p|p.guides.as_ref()).is_some_and(|g|g.matches(&a,&n,true));
+            assert_eq!(reuse,step==1);
+            let mut fixed=key;
+            fixed.6=Some(crate::denoiser::oidn_autoexposure(w,h,&c).to_bits());
+            let standalone=unsafe{run(&mut full,false,fixed,&c,Some(&a),Some(&n),None)}.unwrap();
+            let actual=unsafe{run(&mut tile,edit,key,&c,Some(&a),Some(&n),Some(3))}.unwrap();
+            let diff=actual.iter().zip(&standalone).filter(|(x,y)|x!=y).count();
+            let changed=prev.as_ref().map_or(0,|v|v.iter().zip(&actual).filter(|(x,y)|x!=y).count());
+            let max=actual.iter().flatten().zip(standalone.iter().flatten()).map(|(p,q)|(p-q).abs()).fold(0f32,f32::max);
+            let snapshots=tile.plans.iter().filter(|p|p.guides.is_some()).count();
+            eprintln!("large OIDN-CPU {w}x{h} step={step} reuse={reuse} unmatched={diff} max={max} changed={changed} snapshots={snapshots}");
+            assert!(actual.iter().flatten().all(|v|v.is_finite()));
+            assert_eq!(snapshots,1);
+            if step>0{assert!(changed>0);}
+            assert_eq!(diff,0);
+            prev=Some(actual);
         }
     }
 }
