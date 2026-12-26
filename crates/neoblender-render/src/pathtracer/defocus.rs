@@ -109,7 +109,7 @@ impl Record for Band<'_> {
 // Pilot (5), joint pass (9) and a final one-pixel symmetric pair.
 // The same dependency radius applies in x and y, including a crop.
 pub(crate) const SUPPORT: u32 = 15;
-pub(crate) const REVISION: u32 = 3;
+pub(crate) const REVISION: u32 = 4;
 type Rgb = [f32; 3];
 
 #[derive(Clone, Copy)]
