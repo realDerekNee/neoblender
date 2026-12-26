@@ -115,7 +115,7 @@ export function createTracer() {
   if (typeof wasm.Tracer !== 'function') {
     throw new NeoBlenderError('This build does not include path tracing.', 'eval');
   }
-  return call(() => new wasm.Tracer());
+  return new Tracer(call(() => new wasm.Tracer()));
 }
 
 function uint(value, name, min = 0) {
@@ -123,6 +123,75 @@ function uint(value, name, min = 0) {
     throw new RangeError(`${name} must be an integer in [${min}, 4294967295]`);
   }
   return value;
+}
+
+// wasm-bindgen narrows integer arguments before Rust can check them.
+// Keep the zero-copy JS path for typed input and read plain array entries
+// just once so the bytes checked here are the ones sent to the engine.
+function unsignedData(data, Type, name) {
+  if (data instanceof Type) return data;
+  if (!Array.isArray(data) && !(ArrayBuffer.isView(data) && data.length !== undefined)) {
+    throw new TypeError(`${name} must be an array or typed array`);
+  }
+  const copy = new Type(data.length);
+  for (let i = 0; i < copy.length; i++) {
+    const value = data[i];
+    copy[i] = value;
+    if (copy[i] !== value) throw new RangeError(`${name}[${i}] must be an unsigned ${8 * Type.BYTES_PER_ELEMENT}-bit integer`);
+  }
+  return copy;
+}
+
+class Tracer {
+  constructor(inner) {
+    this._tracer = inner;
+  }
+  _live() {
+    if (!this._tracer) throw new Error('Tracer has been freed');
+    return this._tracer;
+  }
+  addImage(path, width, height, rgba) {
+    const t = this._live();
+    rasterSize(width, height, 4);
+    if (rgba?.length !== width * height * 4) throw new RangeError('expected four RGBA bytes per pixel');
+    const pixels = unsignedData(rgba, Uint8Array, 'RGBA');
+    call(() => t.addImage(path, width, height, pixels));
+  }
+  addHdr(path, width, height, rgb) {
+    const t = this._live();
+    rasterSize(width, height, 12);
+    if (rgb?.length !== width * height * 3) throw new RangeError('expected three RGB floats per pixel');
+    call(() => t.addHdr(path, width, height, rgb));
+  }
+  addMesh(id, positions, normals, uvs, uv1, indices, material) {
+    const t = this._live();
+    const corners = unsignedData(indices, Uint32Array, 'indices');
+    call(() => t.addMesh(id, positions, normals, uvs, uv1, corners, material));
+  }
+  setWorld(json) {
+    const t = this._live();
+    call(() => t.setWorld(json));
+  }
+  prepare(maxBounces) {
+    const t = this._live();
+    uint(maxBounces, 'maxBounces');
+    return call(() => t.prepare(maxBounces));
+  }
+  render(camera, width, height, y0, y1, spp, seed, sampleBase) {
+    const t = this._live();
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
+    uint(y0, 'y0');
+    uint(y1, 'y1');
+    uint(spp, 'spp', 1);
+    uint(seed, 'seed');
+    uint(sampleBase, 'sampleBase');
+    return call(() => t.render(camera, width, height, y0, y1, spp, seed, sampleBase));
+  }
+  free() {
+    this._tracer?.free();
+    this._tracer = null;
+  }
 }
 
 // A separate WASM method keeps older bindings callable and prevents an
