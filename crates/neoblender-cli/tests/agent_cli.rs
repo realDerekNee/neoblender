@@ -3020,10 +3020,7 @@ fn square_studio_default_matches_the_explicit_pale_product_recipe() {
         std::fs::read(dst).unwrap()
     };
     let auto = include_str!("fixtures/first_picture.nb");
-    let explicit = auto.replace(
-        r#"shot("hero_light")"#,
-        r#"shot("hero_light", aspect="1:1")"#,
-    );
+    let explicit = auto.replace(r#"shot("hero_light")"#, r#"shot("hero_light", aspect="1:1")"#);
     assert_ne!(auto, explicit);
     let a = render("auto", auto);
     let b = render("explicit", &explicit);
