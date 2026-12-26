@@ -246,12 +246,36 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     }
     // System fonts, loaded once per process when text first needs them.
     static FONTS: std::sync::OnceLock<resvg::usvg::FontdbResolver> = std::sync::OnceLock::new();
+    // usvg skips unresolved images and resvg can skip broken raster data.
+    // An incomplete label must not become a successful cached material.
+    use resvg::usvg::{ImageHrefResolver, ImageKind};
+    let failure = std::sync::OnceLock::new();
+    let check = |source: &str, image: Option<ImageKind>| {
+        let result = match &image {
+            Some(ImageKind::PNG(data) | ImageKind::JPEG(data)) => neoblender_image::decode_image(data).map(|_| ()),
+            None => Err("missing or unsupported image".into()),
+            Some(_) => Ok(()),
+        };
+        if let Err(reason) = result {
+            failure.get_or_init(|| format!("cannot load SVG image '{source}': {reason}"));
+            return None;
+        }
+        image
+    };
+    let string = ImageHrefResolver::default_string_resolver();
+    let data = ImageHrefResolver::default_data_resolver();
     let resolvers = resvg::usvg::Resolvers {
         font: FONTS.get_or_init(resvg::usvg::FontdbResolver::system),
-        ..Default::default()
+        image_href: ImageHrefResolver {
+            resolve_string: Box::new(|href, opt, res| check(href, string(href, opt, res))),
+            resolve_data: Box::new(|mime, bytes, opt, res| check(mime, data(mime, bytes, opt, res))),
+        },
     };
     let tree = resvg::usvg::Tree::from_data(bytes, &opt, &resolvers)
         .map_err(|e| format!("material(image=\"{path}\"): not a valid SVG ({e})"))?;
+    if let Some(err) = failure.get() {
+        return Err(err.clone());
+    }
     let size = tree.size();
     let scale = SVG_PIXELS as f32 / size.width().max(size.height()).max(1.0);
     let (w, h) = (

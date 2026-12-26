@@ -19,6 +19,30 @@ fn eval(src: &str) -> SceneSession {
 }
 
 #[test]
+fn missing_or_truncated_svg_images_fail_without_losing_the_previous_material() {
+    let dir = std::env::temp_dir().join(format!("nb-img-broken-link-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let label = dir.join("label.svg");
+    let tile = dir.join("side.png");
+    std::fs::write(&label, r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="50" height="1"><image xlink:href="side.png" width="50" height="1"/></svg>"#).unwrap();
+    let path = label.to_string_lossy().replace('\\', "/");
+    let edit = format!(r#"set_material(a,"paper",image="{path}")"#);
+    let mut s = eval("a=cube(1)");
+    let before = serde_json::to_value(&s.scene).unwrap();
+    for bytes in [None, Some(&b"\x89PNG\r\n\x1a\n"[..])] {
+        if let Some(bytes) = bytes {
+            std::fs::write(&tile, bytes).unwrap();
+        }
+        let err = s.eval_script(&edit, false).unwrap_err();
+        assert!(err.contains("label.svg") && err.contains("side.png"), "{err}");
+        assert_eq!(serde_json::to_value(&s.scene).unwrap(), before);
+    }
+    resvg::tiny_skia::Pixmap::new(1, 1).unwrap().save_png(&tile).unwrap();
+    s.eval_script(&edit, false).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn identical_svg_labels_follow_their_own_relative_images_and_replacements() {
     let dir = std::env::temp_dir().join(format!("nb-img-linked-{}", std::process::id()));
     let render = |folder: &str, red: u8| {
