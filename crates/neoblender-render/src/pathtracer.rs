@@ -1651,7 +1651,9 @@ fn sample_light(
 ) -> Option<LightSample> {
     let (idx, psel) = select_light(ls, p, u[0])?;
     if Some(idx) == ls.env_entry {
-        let (d, le, pdf) = env.sample(u[1], u[2])?;
+        // The world has no mesh triangle to select. Use the remaining
+        // scrambled Sobol dimension to resolve the alias threshold.
+        let (d, le, pdf) = env.sample_refined(u[1], u[2], u[3])?;
         return Some(LightSample {
             emitter: Emitter::World,
             dir: d,
@@ -9387,6 +9389,33 @@ mod analytic_light_tests {
         });
         let env = cached_env_map(&scene.environment);
         (build_lights(&scene, &[], 2., &[], &env), env)
+    }
+
+    #[test]
+    fn dark_world_texels_do_not_steal_a_fixed_fraction_of_a_bright_light() {
+        let (w, h) = (256, 128);
+        let mut pixels = vec![[0.; 3]; w * h];
+        let hot = w * h / 2 + w / 2;
+        pixels[hot] = [32_768.; 3];
+        let env = EnvMap::from_registered("sky", w, h, pixels).unwrap();
+        let mut scene = Scene::new();
+        scene.environment.hdri_path = Some("sky".into());
+        let ls = build_lights(&scene, &[], 1., &[], &env);
+        // Sweep every possible high-coordinate value in an equatorial
+        // dark bucket. Its probability (~1e-6) is below every refined
+        // threshold. A 24-bit lookup alone always keeps the first draw
+        // in that dark bucket (one in 512), instead of selecting the sun.
+        let bucket = hot + 1;
+        let steps = (1 << 24) / (w * h);
+        assert!(env.alias[bucket].prob > 0. && env.alias[bucket].prob < 0.25 / steps as f32);
+        assert_eq!(env.alias[bucket].alias as usize, hot);
+        for i in 0..steps {
+            let u = (bucket * steps + i) as f32 / 16_777_216.;
+            for extra in [0.25, 0.75] {
+                let draw = sample_light(&ls, &env, &[], &[], [0.; 3], [0.5, u, 0.5, extra]).unwrap();
+                assert!(draw.pdf > 1. && draw.le[0] > 10_000., "stratum {i}: {:?}", draw.le);
+            }
+        }
     }
 
     #[test]
