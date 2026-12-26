@@ -1020,6 +1020,11 @@ fn render_clip(
                 };
                 let mut timeline = input.iter().enumerate().peekable();
                 while let Some((i, sample)) = timeline.next() {
+                    if require_gpu && writer.is_finished() {
+                        // A failed asynchronous completion closes the reader.
+                        // Join below to surface the original error.
+                        break;
+                    }
                     let fr = sample.as_ref();
                     #[cfg(target_os = "macos")]
                     if reuse && i >= run_end {
@@ -1084,11 +1089,25 @@ fn render_clip(
                     let seed = renderer.frame_seed(sample_index);
                     let pending = if require_gpu {
                         // Fail before either the single-frame renderer or the CPU
-                        // shutter can retry a failed submission. The scope drops
-                        // tx and joins the writer before Encoder::finish runs.
-                        renderer
-                            .try_gpu_frame(scene, fr, cam_end_owned.as_ref(), &subframes, sample_index, pipeline)
-                            .map_err(|e| format!("GPU video frame {i} failed: {e}"))?
+                        // shutter can retry a failed submission. Drain previously
+                        // queued frames before handing the error to Encoder::finish.
+                        match renderer.try_gpu_frame(
+                            scene,
+                            fr,
+                            cam_end_owned.as_ref(),
+                            &subframes,
+                            sample_index,
+                            pipeline,
+                        ) {
+                            Ok(pending) => pending,
+                            Err(error) => {
+                                drop(tx);
+                                writer
+                                    .join()
+                                    .map_err(|_| "video writer thread panicked".to_string())??;
+                                return Err(format!("GPU video frame {i} failed: {error}"));
+                            }
+                        }
                     } else if let Some(image) = holds.as_ref().and_then(|cache| cache.get(seed)) {
                         renderer.stats.frames_rendered += 1;
                         renderer.stats.cpu_frames += 1;
