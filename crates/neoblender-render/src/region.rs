@@ -218,6 +218,10 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "adaptive": crate::adaptive::Adaptive::for_still(spp, denoise).map(|a| [a.threshold, a.min_samples as f32]),
         "camera": [eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z,
                    cam.fov_y_rad(aspect), cam.dof_fstop.unwrap_or(0.0), cam.dof_focus_dist.unwrap_or(0.0)],
+        // Equal fields of view need not have the same aperture in scene
+        // units. An absent focus distance uses the target, not zero.
+        "thin_lens": cam.dof_fstop.filter(|fs| *fs > 0.0)
+            .map(|_| (cam.lens_mm, scene.units.to_meters_scale(), cam.dof_focus_dist)),
         // Frame-wide looks: a region with another look, haze or sky than its surroundings would show a seam.
         "look": scene.environment.look,
         "haze": scene.environment.haze,
@@ -333,6 +337,7 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("seed", "seed"),
         ("adaptive", "adaptive sampling (NB_ADAPTIVE)"),
         ("camera", "camera"),
+        ("thin_lens", "depth of field (lens, units or focus)"),
         ("look", "look(...)"),
         ("haze", "haze / ground fog"),
         ("sky", "sky (its sun or turbidity)"),
@@ -781,6 +786,37 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn region_requires_the_same_physical_lens_even_at_equal_fov() {
+        let opts = PathTraceOptions {
+            view: crate::tonemap::ViewTransform::Standard,
+            ..Default::default()
+        };
+        let frame = EvaluatedFrame::default();
+        let record = |scene: &Scene| settings(scene, &frame, &opts, FilmBackground::Scene);
+        let mut scene = Scene::new();
+        scene.cameras.push(neoblender_ir::Camera {
+            dof_fstop: Some(2.),
+            ..Default::default()
+        });
+        let full = record(&scene);
+        scene.units = neoblender_ir::Units::Millimeters;
+        let patch = record(&scene);
+        assert_eq!(full["camera"], patch["camera"]);
+        assert_eq!(setting_mismatches(&full, &patch).len(), 1);
+
+        scene.units = neoblender_ir::Units::Meters;
+        scene.cameras[0].lens_mm *= 2.;
+        scene.cameras[0].sensor_width_mm *= 2.;
+        assert_eq!(setting_mismatches(&full, &record(&scene)).len(), 1);
+
+        // The aperture is irrelevant for a pinhole.
+        scene.cameras[0].dof_fstop = None;
+        let pinhole = record(&scene);
+        scene.units = neoblender_ir::Units::Millimeters;
+        assert!(setting_mismatches(&pinhole, &record(&scene)).is_empty());
     }
 
     #[test]
