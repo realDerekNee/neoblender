@@ -15,6 +15,8 @@ pub mod blender_prep;
 mod bloom;
 pub mod bvh;
 mod bvh4;
+#[cfg(feature = "bench-traversal")]
+pub use bvh4::walk::take_bvh4_counts;
 mod cache_dir;
 #[doc(hidden)]
 pub use cache_dir::use_portable_math_cache;

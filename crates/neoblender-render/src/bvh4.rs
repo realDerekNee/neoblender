@@ -6,6 +6,9 @@
 //! Hit results are bit-identical to the binary traversal: same box and triangle arithmetic, and the
 //! closest hit does not depend on traversal order.
 
+#[cfg(feature = "bench-traversal")]
+pub(crate) mod walk;
+
 use crate::bvh::{ray_faces, Bvh, PackedTri};
 use std::mem::MaybeUninit;
 use std::sync::Arc;
@@ -286,6 +289,8 @@ impl Bvh4 {
         mut t_max: f32,
         skip: u32,
     ) -> Option<(f32, f32, f32, u32)> {
+        #[cfg(feature = "bench-traversal")]
+        let mut walk = walk::Ray::new(false);
         if self.nodes.is_empty() {
             return None;
         }
@@ -296,6 +301,9 @@ impl Bvh4 {
         loop {
             let n = &self.nodes[cur as usize];
             let (tn, mut mask) = Self::slab::<FAST>(n, o, idir, t_max);
+            #[cfg(feature = "bench-traversal")]
+            walk.node(mask);
+
             // leaves first (they shrink t_max), inner children collected for ordered descent
             let mut inner: [(u32, f32); 4] = [(0, 0.0); 4];
             let mut ni = 0usize;
@@ -304,12 +312,19 @@ impl Bvh4 {
                 mask &= mask - 1;
                 let c = n.count[i];
                 if c > 0 {
+                    #[cfg(feature = "bench-traversal")]
+                    walk.leaf();
                     let first = n.child[i];
                     for idx in first..first + c {
                         if idx == skip {
                             continue;
                         }
+                        #[cfg(feature = "bench-traversal")]
+                        walk.test(tn[i] > t_max);
                         if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, 1e-7, t_max) {
+                            #[cfg(feature = "bench-traversal")]
+                            walk.hit();
+
                             t_max = t;
                             best = Some((t, u, v, idx));
                         }
@@ -371,6 +386,8 @@ impl Bvh4 {
                     cur = node;
                     break;
                 }
+                #[cfg(feature = "bench-traversal")]
+                walk.skip();
             }
         }
     }
@@ -410,6 +427,8 @@ impl Bvh4 {
         max_crossings: u32,
         pass: impl Fn(u32, Option<[f32; 2]>) -> Option<f32>,
     ) -> f32 {
+        #[cfg(feature = "bench-traversal")]
+        let mut walk = walk::Ray::new(true);
         if self.nodes.is_empty() {
             return 1.0;
         }
@@ -421,12 +440,17 @@ impl Bvh4 {
         loop {
             let n = &self.nodes[cur as usize];
             let (_, mut mask) = Self::slab::<FAST>(n, o, idir, t_max);
+            #[cfg(feature = "bench-traversal")]
+            walk.node(mask);
+
             let mut next = EMPTY;
             while mask != 0 {
                 let i = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
                 let c = n.count[i];
                 if c > 0 {
+                    #[cfg(feature = "bench-traversal")]
+                    walk.leaf();
                     let first = n.child[i];
                     for idx in first..first + c {
                         if idx == skip || idx == skip2 {
@@ -439,7 +463,12 @@ impl Bvh4 {
                         // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
                         // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
                         let tmin = if may_pass { -1e-6 } else { 1e-5 };
+                        #[cfg(feature = "bench-traversal")]
+                        walk.test(false);
                         if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
+                            #[cfg(feature = "bench-traversal")]
+                            walk.hit();
+
                             if FAST && t < 1e-5 && pass(idx, None).unwrap_or(1.) <= 0. {
                                 continue;
                             }

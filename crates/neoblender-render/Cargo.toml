@@ -35,6 +35,8 @@ objc2-metal = "0.3"
 # Opt-in, same-frame evidence for the standalone benchmark, never on by default.
 bench-linear = []
 huge-scenes = ["dep:libc", "dep:block2", "dep:dispatch2"]
+# Work counts for walk_bvh4. Never enabled for timing measurements.
+bench-traversal = []
 # NVIDIA backend: OptiX (RT cores) + CUDA path tracer and OptiX denoiser (`src/cuda_pt.rs`, `src/cuda/`).
 # Building it for real needs the CUDA toolkit (CUDA_PATH) and the OptiX headers (OPTIX_ROOT); without them the
 # feature still compiles and the backend reports itself unavailable. The CUDA driver and OptiX are loaded at
@@ -47,3 +49,7 @@ cc = { version = "1.2", optional = true }
 [[example]]
 name = "instanced"
 required-features = ["huge-scenes"]
+
+[[example]]
+name = "walk_bvh4"
+required-features = ["bench-traversal"]
