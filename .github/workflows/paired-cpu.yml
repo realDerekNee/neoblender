@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - label: colorfix
-            sha: 7731339c46bbdb51b4f3b3531ce8824ed9b55a90
+            sha: 8cfe69ccf6e8c0a0188f5082b99f785f29602cb9
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
