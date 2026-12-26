@@ -34,6 +34,10 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    For a cutout PNG use `--pathtrace out.png --device cpu --transparent`. Remove any visible
    floor. The world still appears in glass and reflections. Keep the same flag on region edits.
    Skip LightMix, volumes, haze and bloom for this shot.
+   For ambient contact on transparent film, add `--contact-shadow 0,0.49,0.9`.
+   Set the first number to the bottom Z of the product, then choose the occlusion
+   radius in world units and the opacity from 0 to 1. Keep all three for patches.
+   Native MCP and HTTP use `contact_shadow: {"z":0,"radius":0.49,"opacity":0.9}`.
    In MCP use `nb_render` with `mode: "pathtrace"` and `transparent: true`. HTTP `/render`
    accepts the same options, including `device`, `quality`, `look` and `exposure`.
    For visible glass on CPU try `-s 12 --glass-samples 24` with `--pathtrace`, `--lightmix` or

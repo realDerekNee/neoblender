@@ -389,6 +389,7 @@ const VALUE_FLAGS: &[&str] = &[
     "-H",
     "--samples",
     "--glass-samples",
+    "--contact-shadow",
     "--seed",
     "-s",
     "--frame",
@@ -824,7 +825,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 no_denoise = true;
                 i += 1;
             }
-            "--agx-lut" => i += 2, // validated with the output plan below
+            "--agx-lut" | "--contact-shadow" => i += 2, // validated with the output plan below
             "--look" | "--view-transform" if i + 1 < args.len() => {
                 look = ViewTransform::from_str_loose(&args[i + 1]).ok_or_else(|| {
                     format!(
@@ -985,9 +986,16 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     let background = requests::film_background(
         transparent,
+        requests::contact_arg(args)?,
         pathtrace_out.is_some() && lightmix_out.is_none() && !revert,
         &mut device,
     )?;
+    let film_details = |mut details: serde_json::Value| {
+        if let Some(shadow) = background.contact_shadow() {
+            details["contact_shadow"] = serde_json::json!(shadow);
+        }
+        details
+    };
     if temporal_filter.is_some() && (revert || !mp4_pathtrace || mp4_out.is_none()) {
         return Err("--temporal-filter requires --mp4 and --mp4-pathtrace".into());
     }
@@ -1389,8 +1397,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         traced_artifact(
             Path::new(p),
             "pathtrace",
-            serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"transparent":transparent,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
+            film_details(
+                serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"transparent":transparent,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
                 "region":[region.x, region.y, region.w, region.h],"traced":[win.x, win.y, win.w, win.h],"margin":r.margin,"changed_pixels":r.changed,"over":r.base,"prev":r.prev,"denoise_scale_reused":r.recorded,"warnings":r.warnings}),
+            ),
             glass_samples,
             explicit_seed,
             Some(opts.view),
@@ -1464,7 +1474,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         traced_artifact(
             Path::new(p),
             "pathtrace",
-            serde_json::json!({"width":width,"height":height,"requested_spp":samples,"transparent":transparent,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            film_details(
+                serde_json::json!({"width":width,"height":height,"requested_spp":samples,"transparent":transparent,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            ),
             glass_samples,
             explicit_seed,
             Some(opts.view),
@@ -1908,6 +1920,7 @@ USAGE:
       --revert               Put back the pixels the last --region render replaced (again: lay them in again)
       --seed N               Fixed CPU sampling seed, 0..4294967295 (same pattern every traced video frame)
       --transparent          CPU path-traced still with straight alpha. Keeps the world in reflections
+      --contact-shadow <z,radius,opacity>  Add ambient contact to --transparent on a horizontal plane
       --glass-samples N      CPU total spp on glass, at least --samples (pathtrace, LightMix or traced video)
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint

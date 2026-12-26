@@ -297,6 +297,62 @@ during filtering. Fully transparent pixels are stored as zero RGBA.
   with that same mode for regional updates. The existing entry points
   keep the scene background by default.
 
+### Contact shadows on transparent PNGs
+
+```sh
+neoblender eval examples/08_amber.nb --device cpu --transparent \
+  --contact-shadow 0,0.49,0.9 --pathtrace out/grounded.png \
+  --seed 42 -s 96 --glass-samples 192 -W 720 -H 576 --json
+```
+
+Place the object on an invisible horizontal plane. Supply its world
+Z height, a positive maximum distance in scene units and a strength from
+zero to one. The camera looks down at the plane. Keep the visible floor
+out of the scene. A typical starting radius is a quarter of the product
+width. Shorten it if the object casts too wide a shadow.
+
+The matte estimates local ambient occlusion. From a point on the plane
+a cosine-weighted ray tests the hemisphere above it. An opaque surface
+at distance `d` up to radius `R` blocks a fraction `1 - (d/R)^2` on
+average. The renderer uses the scene's rules for shadow visibility,
+glass and alpha cut-outs. This approximation has no key-light direction,
+bounce colour or reflections from a floor. Use a visible floor for
+a physically lit background.
+
+The subject is processed with the usual lighting, denoising and
+display settings. A black layer appears only through the uncovered
+part of a pixel. For coverage `a` and shadow amount `s`, the PNG
+alpha is `a + (1 - a) s`. The RGB channels remain unassociated.
+Multiplying them by the new alpha recovers the original foreground
+contribution to within half a display level on an 8-bit channel.
+Combine this asset over a backdrop in the same display colour space.
+
+The extra pass uses at least 16 shadow samples per eligible pixel and
+follows the base sample count above that. The pinhole camera projects
+nearby bounds onto the receiver so that empty tiles can be skipped.
+For opaque blockers the nearest hit gives the falloff directly. For
+layered alpha the tracer samples a distance cutoff and accumulates
+transmittance up to it. Surfaces hidden from shadow rays use none of
+the transparent bounce budget. Fully covered pixels keep their
+original values.
+
+With denoising enabled a first 5×5 pass estimates where the shadow
+edges are. A second 5×5 pass uses those differences to weight the
+original estimates, excluding pixels covered by the subject. Use
+`--no-denoise` to inspect the raw estimates and the raw subject.
+Repeat the same three parameters on every
+`--region` edit. They appear in `artifacts[].details.contact_shadow`.
+
+Native MCP `nb_render` and HTTP `/render` accept this form.
+
+```json
+{"mode":"pathtrace","transparent":true,"samples":96,
+ "contact_shadow":{"z":0,"radius":0.49,"opacity":0.9}}
+```
+
+In Rust construct `FilmBackground::Contact(ContactShadow::new(0., 0.49,
+0.9)?)`. Use the same background when saving the region record.
+
 ## More samples on visible glass
 
 ```sh
