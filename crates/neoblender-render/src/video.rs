@@ -1,6 +1,7 @@
 use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer, PendingAnimFrame, RenderDevice};
 mod encoder;
 mod holds;
+pub(crate) use holds::FilteredHolds;
 mod movie_file;
 pub use encoder::encode_rgba_video;
 mod studio_clip;

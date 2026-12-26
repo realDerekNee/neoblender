@@ -1631,6 +1631,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 let centered = flag == "--temporal-filter=centered";
                 details["temporal_filter"] = serde_json::json!(if centered { "cpu-centered" } else { "cpu-reproject" });
                 details["cpu_preroll_frames"] = serde_json::json!(st.cpu_preroll_frames);
+                details["cpu_filter_reuse_frames"] = serde_json::json!(st.cpu_filter_reuse_frames);
                 if centered {
                     details["cpu_postroll_frames"] = serde_json::json!(st.cpu_postroll_frames);
                 }

@@ -455,6 +455,11 @@ The one-sided filter keeps one observation between frames and the
 centred filter keeps up to two. The current input, output, bands of
 scratch space and optional static frame cache are additional. A blend
 never re-enters the filter. Exact holds reuse the original observations.
+When all inputs repeat, the CPU can reuse the filtered image before
+the film look. The original images have first claim on a shared 32 MiB
+cache. If four raw phases fill it, the filter still runs on each frame.
+`cpu_filter_reuse_frames` counts these filter hits separately from
+`static_reuse_frames`, which counts skipped traces.
 An aligned `--mp4-range` starting after the first frame traces one
 predecessor. The centred filter also traces one successor when the
 range ends early. This matches the corresponding full sequence before
@@ -488,6 +493,29 @@ The last three clips use aligned cuts with the extra poses described
 above. The reference frames are independently sampled stills and retain
 some noise. The results are scene-specific. Fast blades in particular
 can still need more samples or an exposure with motion blur.
+
+The cost depends on the clip boundaries and sample budget. This local
+CPU run at commit `07e18bc7` used six Rayon workers, lossless RGB video, OIDN and AgX, with
+a warm-up followed by the six permutations of the three modes. Entries
+are median whole-command milliseconds in the same order as above.
+The short timelines stop at the last frame listed. Only the cut of
+the product shot has outside observations.
+
+| Shot | Range | Size | SPP | Off / one-sided / centred (ms) |
+| --- | --- | --- | --- | --- |
+| Product | 0–8 | 320 × 240 | 12 with 24 on glass | 2533 / 2545 / 2559 |
+| Same shot, cut | 2–6 | 320 × 240 | 12 with 24 on glass | 1424 / 1742 / 2012 |
+| Arm | 0–8 | 320 × 240 | 12 | 956 / 961 / 961 |
+| Fan | 0–11 | 480 × 288 | 2 | 897 / 961 / 982 |
+| Pavilion | 0–5 | 960 × 540 | 1 | 636 / 704 / 737 |
+
+For a stationary frame, use the same radiance inputs across the hold.
+In a separate alternating six-pair test at 640 × 480 and one sample,
+reusing exact pre-look results on 60 frames cut one-sided time from
+319 to 282 ms and centred time from 442 to 346 ms. This includes
+encoding. The filter reused 55 and 54 images respectively. With
+`--seed` a stationary input already avoids filtering identical
+observations. A moving shot can see little change.
 
 ## Motion blur in CPU movies
 

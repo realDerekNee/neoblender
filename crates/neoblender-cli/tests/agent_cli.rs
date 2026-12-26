@@ -851,6 +851,14 @@ look(grain=.15)
             assert_eq!(info["temporal_filter"], kind);
             assert_eq!(info["static_reuse_frames"], hits, "{j}");
             assert_eq!(info["cpu_preroll_frames"], 0);
+            let expected = if !pattern.is_empty() {
+                0
+            } else if centered {
+                3
+            } else {
+                5
+            };
+            assert_eq!(info["cpu_filter_reuse_frames"], expected, "{j}");
             assert!(info["temporal_ms"].as_f64().unwrap() > 0.);
             assert!(info["temporal_history_pixels"].as_u64().unwrap() > 0);
             let full = decode_rgb_movie(&movie);
@@ -867,7 +875,10 @@ look(grain=.15)
             }
             assert!(full != raw);
             assert!(full[..stride] != full[4 * stride..5 * stride]);
-            run(&paired, false, true);
+            let uncached = run(&paired, false, true);
+            let other = &uncached["artifacts"][0]["details"];
+            assert_eq!(other["cpu_filter_reuse_frames"], 0);
+            assert_eq!(other["temporal_history_pixels"], info["temporal_history_pixels"]);
             assert!(decode_rgb_movie(&movie) == full);
             for (span, start, count) in [
                 ("120:120", 0, 1),
