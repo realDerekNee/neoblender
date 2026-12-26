@@ -737,14 +737,14 @@ inline float triangle_pdf(float density,float3 x,float3 y,float3 a,float n2,floa
 }
 #if NB_EMISSION_DRAW
 // Each entry stores the placement, the local triangle and the upper
-// bound of its interval in the transformed-area CDF.
+// bound of its interval on the 24-bit to_unit() probability grid.
 inline device const float *emitter_cdf(thread const SceneBuffers &b){
     return b.tables+as_type<uint>(b.cam[13].w);
 }
 inline bool draw_emitter(thread const SceneBuffers &b,device const float *cdf,float3 p,float3 u,
                          float density,thread SampledLamp &v){
     uint lo=0u,hi=as_type<uint>(cdf[0]);
-    float a=u.x/density;
+    float a=u.x;
     while(lo+1u<hi){
         uint mid=(lo+hi)/2u;
         if(a<cdf[1u+3u*mid])hi=mid;else lo=mid;
@@ -766,7 +766,10 @@ inline bool draw_emitter(thread const SceneBuffers &b,device const float *cdf,fl
     float3 d=origin+uv.x*x+uv.y*y,n=cross(x,y);
     float n2=dot(n,n),d2=dot(d,d),cosine=abs(dot(n,d));
     if(!(n2>0.f && d2>0.f && cosine>0.f))return false;
-    float pdf=density*d2*sqrt(d2*n2)/cosine;
+    // Use the actual discrete mass for the estimator. The triangle's
+    // area cancels against |n| in the area-to-solid-angle Jacobian.
+    float mass=cdf[4u+3u*lo]-(lo?cdf[1u+3u*lo]:0.f);
+    float pdf=2.f*mass*d2*sqrt(d2)/cosine;
     float ref=triangle_pdf(density,x,y,origin,n2,cosine,d2);
     if(!(pdf>0.f && ref>0.f && isfinite(pdf) && isfinite(ref)))return false;
     v.dist=sqrt(d2);v.dir=d/v.dist;
@@ -785,7 +788,7 @@ inline bool draw_emitter(thread const SceneBuffers &b,device const float *cdf,fl
     v.le=max(regs[uint(leaf[1].y)].xyz,0.f)*(strength/pdf);
     v.shadow=true;
     v.mask=14u;
-    if(mesh.flags&1u)v.mixedPdf=pdf;
+    if(mesh.flags&1u)v.mixedPdf=density*d2*sqrt(d2*n2)/cosine;
     v.misPdf=ref;
     v.clampWeight=ref/pdf;
     return true;
@@ -853,7 +856,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     // takes mass from the lamp proposal. Carry its full normalization even
     // when this particular draw is a mesh or misses the source.
     device const float *cdf=emitter_cdf(b);
-    float prob=cdf[1]*b.cam[13].z;
+    float prob=cdf[1];
     total/=1.f-prob;
     v.total=total;
     if(u.x<prob){
@@ -966,10 +969,10 @@ inline float pair_balance(float pdf,float other){
     return 1.f/(1.f+t*t);
 }
 #if NB_EMISSION_DRAW
-// Only split the reference light term. A uniform-area draw may have
-// much less density than the reference solid-angle draw. Limit its
-// share to the balance weight for the actual proposal. The reciprocal
-// BSDF hit carries the rest after clamping in the reference measure.
+// Only split the reference light term. Both directions use the same
+// unquantized area heuristic for this split. The discrete draw mass
+// affects the estimator and clamp conversion, never the reciprocal
+// BSDF hit, which carries the rest in the reference measure.
 inline float light_share(float areaPdf,float bsdfPdf,float referenceWeight){
     float balance=areaPdf/(areaPdf+bsdfPdf);
     return min(1.f,balance/max(1.e-20f,referenceWeight));
@@ -2558,7 +2561,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 skyColumn=lu.w;
 #endif
 #else
-                lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
+#if NB_EMISSION_DRAW
+                // Floating addition before fract() can round away odd
+                // grid points across the wrap. Rotate on the grid itself.
+                if(emitter_cdf(b)[1]>0.f){
+                    uint offset=uint((float(sid)/float(batch.spp))*16777216.f);
+                    lu.x=to_unit(shift+(offset<<8));
+                }else
+#endif
+                    lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
 #if NB_WORLD
                 // Scrambled Hammersley pair for the marginal row and
                 // conditional column. Keep the independent Sobol coordinates
