@@ -30,6 +30,26 @@ pub struct Token {
     pub col: usize,
 }
 
+/// The same sRGB conversion for quoted colors, literals and palette entries.
+/// Validate bytes before slicing: a seven-byte string can contain multi-byte characters.
+pub(crate) fn hex_color(hex: &str) -> Option<[f32; 3]> {
+    if !matches!(hex.len(), 3 | 6) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let width = hex.len() / 3;
+    let mut rgb = [0.0; 3];
+    for (i, channel) in rgb.iter_mut().enumerate() {
+        let value = u8::from_str_radix(&hex[i * width..(i + 1) * width], 16).ok()?;
+        let c = if width == 1 { value * 17 } else { value } as f32 / 255.0;
+        *channel = if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        };
+    }
+    Some(rgb)
+}
+
 pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = src.chars().collect();
     let n = chars.len();
@@ -70,30 +90,32 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 }
             }
             '#' => {
-                // Hex color `#rrggbb` if followed by 6 hex digits, otherwise line comment!
-                if i + 6 < n
-                    && chars[i + 1..=i + 6].iter().all(|c| c.is_ascii_hexdigit())
-                    && (i + 7 >= n || !chars[i + 7].is_ascii_alphanumeric())
-                {
-                    let hex: String = chars[i + 1..=i + 6].iter().collect();
-                    let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(255) as f32 / 255.0;
-                    let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(255) as f32 / 255.0;
-                    let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(255) as f32 / 255.0;
-                    // Convert sRGB hex color to linear space for physically accurate rendering
-                    let to_lin = |c: f32| {
-                        if c <= 0.04045 {
-                            c / 12.92
-                        } else {
-                            ((c + 0.055) / 1.055).powf(2.4)
-                        }
-                    };
+                // Keep #abc comments (including trailing comments). Only take
+                // shorthand where a value can start, followed by a delimiter.
+                let digits = chars[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+                let end = i + 1 + digits;
+                let value = matches!(
+                    tokens.last().map(|t| &t.kind),
+                    Some(TokenKind::Equals | TokenKind::Comma | TokenKind::LParen | TokenKind::LBracket)
+                );
+                let boundary = matches!(
+                    chars[end..].iter().find(|&&c| !matches!(c, ' ' | '\t' | '\r')),
+                    None | Some(',' | ')' | ']' | '\n' | ';' | '|')
+                );
+                let full = digits == 6 && !chars.get(end).is_some_and(char::is_ascii_alphanumeric);
+                if full || (value && boundary && digits == 3) {
+                    let hex: String = chars[i + 1..end].iter().collect();
                     tokens.push(Token {
-                        kind: TokenKind::HexColor([to_lin(r), to_lin(g), to_lin(b)]),
+                        kind: TokenKind::HexColor(hex_color(&hex).expect("validated hex digits")),
                         line,
                         col,
                     });
-                    i += 7;
-                    col += 7;
+                    col += end - i;
+                    i = end;
+                } else if value && boundary && digits > 0 {
+                    return Err(format!(
+                        "L{line}:C{col}: invalid color, use #rgb or #rrggbb (e.g. #37a8e1), with alpha= separately"
+                    ));
                 } else {
                     while i < n && chars[i] != '\n' {
                         i += 1;

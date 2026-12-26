@@ -120,6 +120,11 @@ impl EditorSession {
         })
     }
 
+    /// Choose the output ratio for new shots without invalidating cached observations.
+    pub fn set_shot_aspect(&mut self, ratio: f64) {
+        self.session.set_shot_aspect(ratio);
+    }
+
     /// See [`SceneSession::eval_script`].
     pub fn eval_script(&mut self, src: &str, reset_scene: bool) -> Result<(SceneSummary, SceneDiff), String> {
         self.eval_script_checked(src, reset_scene, |_| Ok(()))

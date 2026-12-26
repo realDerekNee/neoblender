@@ -907,6 +907,16 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
     let eye = Vec3::from_array(cam.position);
     let up = Vec3::from_array(cam.up_at(ev.frame));
     let (toward, right) = camera_side_frame(center, eye, up);
+    // A bright sweep reflects back into pale ceramics and machined metal.
+    // Set the background and illumination together. Respect authored colors,
+    // unbacked scenes and catalog packshots. Compute the area average once.
+    let pale = spec.backdrop != Backdrop::None
+        && spec.backdrop_color.is_none()
+        && p.name != "packshot"
+        && luminance(p.backdrop_color) > 0.5
+        && subject_albedo(scene, &spec.subject, ev) > 0.55;
+    let separate = pale && p.name == "hero_light";
+    let stops = spec.key_stops - if separate { 0.45 } else { 0.0 };
     let key_sign = if spec.key_right { 1.0 } else { -1.0 };
 
     let mut lights = Vec::with_capacity(p.lights.len());
@@ -930,7 +940,7 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
             }
         }
         let color = l.kelvin.map(blackbody_rgb).unwrap_or([1.0; 3]);
-        let e = p.key_irradiance * 2f64.powf(l.stops + spec.key_stops) / luminance(color).max(1e-6);
+        let e = p.key_irradiance * 2f64.powf(l.stops + stops) / luminance(color).max(1e-6);
         // The balance's gain: its largest channel scales the power, the rest tints the colour (colours stay <= 1).
         let gmax = gain.iter().copied().fold(0.0f32, f32::max);
         let color = [0, 1, 2].map(|i| color[i] * gain[i] / gmax);
@@ -962,17 +972,13 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
             };
             let mut mat = Material::preset("studio_clay");
             mat.name = spec.backdrop_id();
-            mat.base_color = spec.backdrop_color.unwrap_or_else(|| {
-                // White on white loses the subject: a pale subject on a light set gets a light grey sweep instead
-                // (what a product photographer does), so its shading reads against the background.
-                let bc = p.backdrop_color;
-                // (Not on a packshot: its sweep is lit past white on purpose, so a white subject still reads.)
-                if p.name != "packshot" && luminance(bc) > 0.5 && subject_albedo(scene, &spec.subject, ev) > 0.55 {
-                    [0.6, 0.605, 0.615]
-                } else {
-                    bc
-                }
-            });
+            mat.base_color = if separate {
+                [0.25, 0.30, 0.38]
+            } else if pale {
+                [0.6, 0.605, 0.615]
+            } else {
+                spec.backdrop_color.unwrap_or(p.backdrop_color)
+            };
             mat.roughness = p.backdrop_roughness;
             mat.metallic = 0.0;
             mat.clearcoat = p.backdrop_coat;

@@ -69,8 +69,9 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
     let (w, h) = requests::size(args, (512, 512))?;
     match path {
         "/eval" => {
-            let edit = requests::evaluate(session, args, true)?;
             let aspect = w as f64 / h as f64;
+            session.set_shot_aspect(aspect);
+            let edit = requests::evaluate(session, args, true)?;
             let lint = match &edit.pose {
                 Some(ev) => session.lint_at(ev, true, aspect),
                 None => session.lint(true, aspect),

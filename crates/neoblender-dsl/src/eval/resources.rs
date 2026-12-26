@@ -323,7 +323,64 @@ impl SceneSession {
     }
 
     pub(super) fn material_binding(&mut self, a: &EvalArgs, keep_alias: bool) -> Result<String, String> {
-        let preset_name = a.str_or(0, "name", "studio_clay")?;
+        // Unknown map slots already get a dedicated error in Pictures::bind.
+        // Preserve existing scenes that used extra metadata, but surface dropped edits.
+        const FIELDS: &[&str] = &[
+            "name",
+            "color",
+            "base_color",
+            "metallic",
+            "roughness",
+            "anisotropy",
+            "anisotropic",
+            "ior",
+            "transmission_weight",
+            "transmission",
+            "coat_weight",
+            "clearcoat",
+            "coat_roughness",
+            "clearcoat_roughness",
+            "bump",
+            "emission_color",
+            "emission",
+            "emission_strength",
+            "alpha",
+            "tex",
+            "scale",
+            "color2",
+            "amount",
+            "image",
+            "normal_scale",
+            "ao_strength",
+            "alpha_cutoff",
+            "alpha_mode",
+            "wrap",
+            "flip_y",
+            "project",
+        ];
+        if let Some(k) =
+            a.kw.keys()
+                .filter(|k| !k.ends_with("_map") && !FIELDS.contains(&k.as_str()))
+                .min()
+        {
+            self.warn(format!(
+                "material: {}. Ignored. Try mat(\"matte_plastic\", color=#347b82, roughness=0.4)",
+                unknown_with_hint("argument", k, FIELDS)
+            ));
+        }
+        let color = match a.pos.first() {
+            Some(Value::Color(_)) => a.pos.first(),
+            Some(Value::String(s)) if s.starts_with('#') => a.pos.first(),
+            _ => None,
+        };
+        let preset_name = if color.is_some() {
+            if a.kw.contains_key("color") || a.kw.contains_key("base_color") || a.kw.contains_key("name") {
+                return Err("material: give one color, e.g. mat(#347b82) or mat(\"gold\", color=#347b82)".into());
+            }
+            "matte_plastic".to_owned()
+        } else {
+            a.str_or(0, "name", "studio_clay")?
+        };
         let source = self.resources.material(preset_name.clone());
         let mut mat = self
             .scene
@@ -333,7 +390,7 @@ impl SceneSession {
             .unwrap_or_else(|| Material::preset(&preset_name));
 
         let mut customized = false;
-        if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")) {
+        if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")).or(color) {
             mat.base_color = v.as_color("color")?;
             customized = true;
         }
@@ -420,7 +477,26 @@ impl SceneSession {
                     scale: sc,
                     amount: a.f64_or(99, "amount", 0.05)?.clamp(0.0, 0.5) as f32,
                 },
-                _ => ProceduralTex::None,
+                "none" => ProceduralTex::None,
+                _ => {
+                    let available = &[
+                        "noise",
+                        "checker",
+                        "wood",
+                        "wood_grain",
+                        "marble",
+                        "brushed",
+                        "brushed_metal",
+                        "grain",
+                        "frost",
+                        "none",
+                    ];
+                    self.warn(format!(
+                        "material: {}. Texture disabled. Use tex=\"wood\" or tex=\"none\"",
+                        unknown_with_hint("texture", &tname, available)
+                    ));
+                    ProceduralTex::None
+                }
             };
             customized = true;
         } else if let Some(sc_v) = a.kw.get("scale") {

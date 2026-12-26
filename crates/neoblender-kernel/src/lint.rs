@@ -747,9 +747,15 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64
         0.0
     };
     let hint = if !behind.is_empty() || !clipped.is_empty() {
-        Some("Use cam(..., frame=all, fill=0.72) to auto-fit all hero objects cleanly.".to_string())
+        Some(
+            "Try cam(\"hero\", frame=\"all\", fill=0.72). Tag intentional scenery with | tag(\"backdrop\")."
+                .to_string(),
+        )
     } else if cov_x < 0.15 && cov_y < 0.15 && !frame.object_aabb.is_empty() {
-        Some("Subject covers <15% of frame; move camera closer or set frame=all.".to_string())
+        Some(
+            "Subject covers <15% of frame. Move the camera closer or use shot(\"hero_light\", subject=\"all\")."
+                .to_string(),
+        )
     } else {
         None
     };

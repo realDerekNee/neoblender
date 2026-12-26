@@ -370,6 +370,7 @@ fn dispatch_tool(
                     return Err("bake_materials requires a GLB in out".into());
                 }
             }
+            session.set_shot_aspect(MCP_PICTURE_ASPECT);
             let crate::requests::Edit {
                 pose,
                 summary,

@@ -1130,6 +1130,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
         };
 
+        session.set_shot_aspect(width as f64 / height as f64);
         let r = session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?;
         script_src = Some(src);
         r
@@ -1550,6 +1551,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             Some(src) => {
                 let mut cap = SceneSession::new();
                 cap.set_shot_capture(true);
+                cap.set_shot_aspect(cw as f64 / ch as f64);
                 cap.eval_script(src, true).map_err(|e| format!("DSL: {e}"))?;
                 let specs = cap.shot_specs();
                 (cap.scene, specs)
