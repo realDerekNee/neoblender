@@ -107,3 +107,24 @@ isolated spikes from counting as resolved detail. For adjacent exposures
 measure the difference of their reference-subtracted residuals. Also
 inspect the original frames as fine motion and denoising in the reference
 can bias all three measures.
+
+## Inspect fine ridges and slow changes in the same focus pull
+
+For Relay at 960 × 600, inspect two different scales on both frames.
+Coordinates below are half-open, measured from the top left.
+
+* Average luma down the fluted side of the teal control, x 642–725,
+  y 196–229. Take the difference of 0.7 and 3 px Gaussian blurs of
+  the resulting one-dimensional profile. Report its dot product with
+  the reference profile divided by the latter's squared norm. Check
+  their correlation as well. Randomly raising local contrast can
+  increase the profile energy without bringing the grooves back.
+* On the copper strip, x 140–794, y 79–92, take the difference of 2
+  and 12 px Gaussian blurs of the luma residual (truncate at 3 sigma).
+  Use a 36 px halo or more. Report RMS over the strip. Difference the
+  filtered residuals of frames 30 and 31 before taking RMS to measure
+  how the patches move. This metric has different units of comparison
+  from a direct frame difference on a compressed movie.
+
+Keep a separate comparison against a high-sample image without
+denoising. The high-sample reference can still contain path noise.

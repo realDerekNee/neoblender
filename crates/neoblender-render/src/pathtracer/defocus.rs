@@ -109,7 +109,7 @@ impl Record for Band<'_> {
 // Pilot (5), joint pass (9) and a final one-pixel symmetric pair.
 // The same dependency radius applies in x and y, including a crop.
 pub(crate) const SUPPORT: u32 = 15;
-pub(crate) const REVISION: u32 = 2;
+pub(crate) const REVISION: u32 = 3;
 type Rgb = [f32; 3];
 
 #[derive(Clone, Copy)]
@@ -150,9 +150,10 @@ impl Kernel {
         Self {
             blend,
             pair: (r - 1.5).clamp(0., 1.),
-            // In large circles of confusion a single material may cover
-            // only a small part of the pupil. Trust its noisy mean less.
-            guide_scale: 1. - 0.5 * ((r - 5.5) / 3.5).clamp(0., 1.),
+            // In the transition region the pilot still resolves fine
+            // changes in the normal. Keep those distinctions until the
+            // final directional reconstruction, then ease back to unity.
+            guide_scale: 1. + 5. * ((r - 1.75) / 0.75).clamp(0., 1.) * ((5.5 - r) * 0.5).clamp(0., 1.),
             reach,
             weights,
         }

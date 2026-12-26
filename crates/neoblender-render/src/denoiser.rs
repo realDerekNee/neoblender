@@ -47,6 +47,7 @@ impl Planes<'_> {
     pub(crate) fn guided_with_radius(&self, samples: u32, radius: &[u8]) -> Vec<[f32; 3]> {
         let mut image = denoise(self, 3, Some(samples.max(1)));
         contours::apply(self, samples, radius, &mut image);
+        aperture::apply(self, samples, radius, &mut image);
         image
     }
 }
@@ -148,6 +149,7 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
     ping
 }
 
+mod aperture;
 mod contours;
 mod paired;
 
