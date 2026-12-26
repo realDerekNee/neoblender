@@ -10,6 +10,7 @@ mod contact;
 use std::sync::OnceLock;
 mod materials;
 mod occlusion;
+mod procedural;
 mod raster;
 mod sampling;
 pub use sampling::StudioSamples;
@@ -250,7 +251,6 @@ struct ClipVert {
     clip: [f32; 4],
     pos: [f32; 3],
     nrm: [f32; 3],
-    uv: [f32; 2],
     orig_bary: [f32; 3],
     lin_z: f32,
 }
@@ -274,7 +274,6 @@ fn lerp_clip_vert(a: &ClipVert, b: &ClipVert, t: f32) -> ClipVert {
             a.nrm[1] + (b.nrm[1] - a.nrm[1]) * t,
             a.nrm[2] + (b.nrm[2] - a.nrm[2]) * t,
         ],
-        uv: [a.uv[0] + (b.uv[0] - a.uv[0]) * t, a.uv[1] + (b.uv[1] - a.uv[1]) * t],
         orig_bary: [
             a.orig_bary[0] + (b.orig_bary[0] - a.orig_bary[0]) * t,
             a.orig_bary[1] + (b.orig_bary[1] - a.orig_bary[1]) * t,
@@ -298,7 +297,6 @@ enum FaceOrder {
 struct Attributes {
     pos: [[f32; 3]; 3],
     nrm: [[f32; 3]; 3],
-    uv: [[f32; 2]; 3],
 }
 
 struct ClippedFace {
@@ -346,12 +344,10 @@ impl ScreenTri {
                 std::array::from_fn(|k| tri.v0[k] + tri.e2[k]),
             ],
             nrm: [tri.n0, tri.n1, tri.n2],
-            uv: [tri.uv0, tri.uv1, tri.uv2],
         };
         if matches!(self.order, FaceOrder::Reversed) {
             attrs.pos.swap(1, 2);
             attrs.nrm.swap(1, 2);
-            attrs.uv.swap(1, 2);
         }
         attrs
     }
@@ -376,7 +372,7 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
     let p1 = [p0[0] + tri.e1[0], p0[1] + tri.e1[1], p0[2] + tri.e1[2]];
     let p2 = [p0[0] + tri.e2[0], p0[1] + tri.e2[1], p0[2] + tri.e2[2]];
 
-    let make_cv = |p: [f32; 3], n: [f32; 3], uv: [f32; 2], ob: [f32; 3]| -> ClipVert {
+    let make_cv = |p: [f32; 3], n: [f32; 3], ob: [f32; 3]| -> ClipVert {
         let px = p[0] as f64;
         let py = p[1] as f64;
         let pz = p[2] as f64;
@@ -391,15 +387,14 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
             clip: [cx, cy, cz, cw],
             pos: p,
             nrm: n,
-            uv,
             orig_bary: ob,
             lin_z,
         }
     };
 
-    let v0 = make_cv(p0, tri.n0, tri.uv0, [1.0, 0.0, 0.0]);
-    let v1 = make_cv(p1, tri.n1, tri.uv1, [0.0, 1.0, 0.0]);
-    let v2 = make_cv(p2, tri.n2, tri.uv2, [0.0, 0.0, 1.0]);
+    let v0 = make_cv(p0, tri.n0, [1.0, 0.0, 0.0]);
+    let v1 = make_cv(p1, tri.n1, [0.0, 1.0, 0.0]);
+    let v2 = make_cv(p2, tri.n2, [0.0, 0.0, 1.0]);
 
     // Near-plane clipping: clip_z + clip_w >= 0 and clip_w >= 1e-4
     let dist = |v: &ClipVert| -> f32 { v.clip[2] + v.clip[3] };
@@ -482,7 +477,6 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
                 attrs: Attributes {
                     pos: verts.map(|v| v.pos),
                     nrm: verts.map(|v| v.nrm),
-                    uv: verts.map(|v| v.uv),
                 },
                 orig_bary: verts.map(|v| v.orig_bary),
             });
@@ -587,6 +581,8 @@ impl Projected {
 
 #[derive(Clone, Copy)]
 struct GPixel {
+    // NDC depth through visibility and alpha compositing. For scenes
+    // with bump maps the shading pass then reuses this slot for height.
     z_ndc: f32,
     tri_idx: u32,
     b0: f32,
@@ -1002,6 +998,7 @@ fn render_single_view(
 
     // One footprint per pose, shared between cameras.
     let bindings = resources.bindings(scene, materials);
+    let texture_frame = procedural::TextureFrame::new(scene, frame, cam, h, resources.samples.points().len());
     let make_contact =
         || contact.get_or_init(|| contact::Contact::new(scene, frame, scene_aabb, tris, materials, bindings));
     let tiles_x = wu.div_ceil(TILE);
@@ -1034,9 +1031,18 @@ fn render_single_view(
         // into the final G-buffer. Keep the 32x32 edge-function origins and
         // primitive order intact (both affect depth ties along shared edges).
         let PassBuffers { gbuf, overlays, .. } = buffers;
-        let overlay_shader = bindings
-            .alpha
-            .then(|| shading::Shader::new(scene, cam, screen_tris, tris, materials, bindings, make_contact()));
+        let overlay_shader = bindings.alpha.then(|| {
+            shading::Shader::new(
+                scene,
+                cam,
+                screen_tris,
+                tris,
+                materials,
+                bindings,
+                &texture_frame,
+                make_contact(),
+            )
+        });
         gbuf.par_chunks_mut(wu * TILE)
             .zip(tile_bins.par_chunks(tiles_x))
             .zip(overlays.par_iter_mut())
@@ -1109,7 +1115,16 @@ fn render_single_view(
         } else {
             rayon::join(|| rasterize(&mut buffers, pass, sample), make_contact)
         };
-        let shader = shading::Shader::new(scene, cam, screen_tris, tris, materials, bindings, shadows);
+        let shader = shading::Shader::new(
+            scene,
+            cam,
+            screen_tris,
+            tris,
+            materials,
+            bindings,
+            &texture_frame,
+            shadows,
+        );
         shade_sample(
             &mut film,
             pass,
@@ -1190,6 +1205,7 @@ fn shade_sample(
         emissive_mask,
     } = buffers;
 
+    shader.prepare_heights(gbuf);
     let inv_w = 1.0 / w as f64;
     let inv_h = 1.0 / h as f64;
 
@@ -1212,7 +1228,16 @@ fn shade_sample(
                 let gp = gbuf[py * wu + px];
 
                 if gp.tri_idx != u32::MAX {
-                    let surface = shader.shade(gp, bg);
+                    let surface = shader.shade(
+                        gp,
+                        bg,
+                        Some(procedural::Pixel {
+                            gbuf,
+                            width: wu,
+                            i: py * wu + px,
+                            x: px,
+                        }),
+                    );
                     r_col[px] = surface.color;
                     r_dep[px] = surface.depth;
                     r_nrm[px] = surface.normal;
@@ -1958,9 +1983,6 @@ mod tests {
             n0: [1., 0., 0.],
             n1: [0., 1., 0.],
             n2: [0., 0., 1.],
-            uv0: [0., 0.],
-            uv1: [1., 0.],
-            uv2: [0., 1.],
             ..Default::default()
         };
         let mut reverse = face;
@@ -1988,9 +2010,6 @@ mod tests {
                     let expected = tri.v0[k] + source[1] * tri.e1[k] + source[2] * tri.e2[k];
                     assert!((pos - expected).abs() < 1e-6);
                     assert_eq!(at(attrs.nrm[0][k], attrs.nrm[1][k], attrs.nrm[2][k]), source[k]);
-                }
-                for k in 0..2 {
-                    assert_eq!(at(attrs.uv[0][k], attrs.uv[1][k], attrs.uv[2][k]), source[k + 1]);
                 }
             }
         }

@@ -148,6 +148,13 @@ The renderer averages linear light before tone mapping and draws labels once.
 Higher counts take more CPU time. Both 4 and 16 use one additional RGB sum
 per output pixel (12 bytes).
 
+Both builds preview procedural materials in object space, including the
+texture frame of a reopened NeoBlender GLB. Studio shares colour and
+roughness ramps with the path tracer. It filters subpixel noise and waves,
+and reuses heights within a projected face for bump shading. Silhouettes,
+thin triangles, checker cells and transparent layers use direct samples.
+Lighting, relief and glints can differ from the final path-traced image.
+
 Both builds display image materials in `renderStudio` and `renderFilmstrip`.
 Studio applies occlusion maps to ambient light and reflections. Masked
 pixels reveal the surface behind them. Blend mode composites up to eight

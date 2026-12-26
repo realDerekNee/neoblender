@@ -223,3 +223,55 @@ fn studio_material_channels_match_scalar_values_and_respond_to_normals() {
     spec.ao_indirect_only = true;
     assert_ne!(center(&scene, &[mapped], &tris), plain);
 }
+
+#[test]
+fn procedural_surfaces_follow_animated_objects_and_baked_texture_coordinates() {
+    use neoblender_dsl::SceneSession;
+    use neoblender_kernel::evaluate_frame;
+    use std::borrow::Cow;
+
+    let mut session = SceneSession::new();
+    session
+        .eval_script(
+            r#"timeline(start=0,end=10)
+panel=box(1.72,.22,1.2)|mat("oak",tex="wood",scale=2.4,roughness=.5,color=#ecad61,color2=#522715)
+anim(panel,0..10,move=(.1,.2,-.15),rot=(8,-6,22),scale=(1.1,.9,.85))
+cam("a",pos=(.3,-3.3,.3),target=(0,0,0),lens=48)"#,
+            true,
+        )
+        .unwrap();
+    let mut scene = session.scene;
+    let panel = scene.objects["panel"].clone();
+    scene.meshes.get_mut(&panel.mesh_id).unwrap().texture_spaces =
+        vec![Some(Mat4::from_translation(Vec3::new(0.725, -0.5, 0.125)))];
+    let reference = crate::bake::materials(Cow::Borrowed(&scene), 512).unwrap();
+    for frame in [0., 5., 10.] {
+        let pose = evaluate_frame(&scene, frame);
+        let opts = StudioOptions {
+            view: StudioView::Camera,
+            width: 240,
+            height: 160,
+            show_axes: false,
+            show_labels: false,
+            ssao: false,
+            ..Default::default()
+        };
+        let a = render_studio_sampled(&scene, &pose, &opts, StudioSamples::Four);
+        let b = render_studio_sampled(&reference, &pose, &opts, StudioSamples::Four);
+        let error = a
+            .rgba
+            .iter()
+            .zip(&b.rgba)
+            .map(|(a, b)| a.abs_diff(*b) as u64)
+            .sum::<u64>() as f64
+            / f64::from(a.width * a.height * 3);
+        assert!(error < 4., "frame {frame}, RGB MAE {error}");
+        assert!(
+            a.rgba
+                .chunks_exact(4)
+                .filter(|rgb| rgb[0] > rgb[2].saturating_add(20))
+                .count()
+                > 1000
+        );
+    }
+}

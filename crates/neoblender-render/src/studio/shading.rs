@@ -1,8 +1,9 @@
+use super::procedural::{Pixel, TextureFrame};
 use super::{
     build_studio_lights, dot3, ggx_spec, materials::Bindings, norm3, GPixel, PackedTri, Projected, Scene, StudioLight,
     ViewCamera,
 };
-use crate::procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
+use crate::procedural::eval_environment;
 use crate::textures::Surface;
 use neoblender_ir::{Environment, Material, Vec3};
 use std::f32::consts::PI;
@@ -20,6 +21,7 @@ pub(super) struct Shader<'a> {
     pub tris: &'a [PackedTri],
     pub materials: &'a [Material],
     pub bindings: &'a Bindings,
+    pub(super) texture_frame: &'a TextureFrame,
     pub cam: &'a ViewCamera,
     env: &'a Environment,
     lights: Vec<StudioLight>,
@@ -27,6 +29,7 @@ pub(super) struct Shader<'a> {
 }
 
 impl<'a> Shader<'a> {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         scene: &'a Scene,
         cam: &'a ViewCamera,
@@ -34,6 +37,7 @@ impl<'a> Shader<'a> {
         tris: &'a [PackedTri],
         materials: &'a [Material],
         bindings: &'a Bindings,
+        texture_frame: &'a TextureFrame,
         contact: &'a super::contact::Contact,
     ) -> Self {
         Self {
@@ -42,13 +46,14 @@ impl<'a> Shader<'a> {
             tris,
             materials,
             bindings,
+            texture_frame,
             env: &scene.environment,
             lights: build_studio_lights(scene, cam),
             contact,
         }
     }
     #[inline(always)]
-    pub fn shade(&self, gp: GPixel, bg: [f32; 3]) -> Shaded {
+    pub fn shade(&self, gp: GPixel, bg: [f32; 3], pixel: Option<Pixel<'_>>) -> Shaded {
         let screen_tris = self.screen;
         let tris = self.tris;
         let materials = self.materials;
@@ -69,7 +74,6 @@ impl<'a> Shader<'a> {
             b0 * attrs.pos[0][1] + b1 * attrs.pos[1][1] + b2 * attrs.pos[2][1],
             b0 * attrs.pos[0][2] + b1 * attrs.pos[1][2] + b2 * attrs.pos[2][2],
         ];
-        let wp_v3 = Vec3::new(wp[0] as f64, wp[1] as f64, wp[2] as f64);
 
         let view_dir = if cam.is_ortho {
             [-cam.forward.x as f32, -cam.forward.y as f32, -cam.forward.z as f32]
@@ -94,15 +98,7 @@ impl<'a> Shader<'a> {
         let (albedo, rough) = if matches!(mat.procedural, neoblender_ir::ProceduralTex::None) {
             (mat.base_color, mat.roughness)
         } else {
-            let uv = [
-                (b0 * attrs.uv[0][0] + b1 * attrs.uv[1][0] + b2 * attrs.uv[2][0]) as f64,
-                (b0 * attrs.uv[0][1] + b1 * attrs.uv[1][1] + b2 * attrs.uv[2][1]) as f64,
-            ];
-
-            (
-                eval_material_albedo(mat, wp_v3, uv),
-                eval_material_roughness(mat, wp_v3, uv),
-            )
+            self.procedural(mat, source.obj_idx, wp, &mut n, pz, view_dir, pixel)
         };
         let (albedo, rough, metallic, emission, ambient) = if let Some(images) = self.bindings.get(source.mat_idx) {
             // Interpolate the source barycentrics in perspective, including for

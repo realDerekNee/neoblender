@@ -82,7 +82,7 @@ impl Scratch {
                 if (hit.z_ndc, hit.tri_idx) >= (opaque.z_ndc, opaque.tri_idx) {
                     break;
                 }
-                let color = shader.shade(hit, bg).color;
+                let color = shader.shade(hit, bg, None).color;
                 let weight = pixel[3] * opacity;
                 for k in 0..3 {
                     pixel[k] += weight * color[k];
