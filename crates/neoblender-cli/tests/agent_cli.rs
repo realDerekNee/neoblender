@@ -715,6 +715,104 @@ fn decode_rgb_movie(dst: &Path) -> Vec<u8> {
 }
 
 #[test]
+fn sampled_camera_batches_match_independent_stills_across_scene_changes() {
+    let dir = std::env::temp_dir().join(format!("nb-sampled-views-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"
+part = cube(1) | mat("gold")
+other = box(.8,.6,1.1) | mat("matte_black") | move(1.1,0,0)
+light_area("key",pos=(2,-4,5),energy=400)
+cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
+"#,
+            true,
+        )
+        .unwrap();
+    let s = &session.scene;
+    let mut frames = Vec::new();
+    for i in 0..8 {
+        let mut camera = s.cameras[0].clone();
+        camera.up[0] += 0.12 * i as f64;
+        camera.lens_mm += 2. * i as f64;
+        let mut objects = s.objects.clone();
+        let mut lights = s.lights.clone();
+        let mut environment = s.environment.clone();
+        if i == 3 {
+            objects.get_mut("part").unwrap().material_id = s.objects["other"].material_id.clone();
+        }
+        if i == 4 {
+            objects.remove("other");
+            objects.get_mut("part").unwrap().transform.translation[0] += 0.5;
+        }
+        if i == 5 {
+            lights.clear();
+        }
+        if i == 6 {
+            environment.strength = 0.;
+        }
+        frames.push(serde_json::json!({
+            "objects":objects,"cameras":[camera],"lights":lights,"environment":environment,
+            "render":{"look":if i==2 {"standard"} else {"agx"}, "exposure":i as f64 * 0.07}
+        }));
+    }
+    let capture = serde_json::json!({
+        "format":"neoblender-three-capture-v1","fps":24,"width":48,"height":32,
+        "meshes":s.meshes,"materials":s.materials,"frames":frames
+    });
+    std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_CACHE_DIR", &dir)
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_VIDEO_RGB", "1")
+            .args([
+                "render",
+                "clip.json",
+                "--device",
+                "cpu",
+                "-s",
+                "2",
+                "--seed",
+                "73",
+                "--no-denoise",
+                "--json",
+            ]);
+        run_cli(&mut cli, args, true)
+    };
+    run(&[
+        "--mp4",
+        "clip.mp4",
+        "--mp4-range",
+        "1:7",
+        "--frame",
+        "0",
+        "--pathtrace",
+        "picked.png",
+    ]);
+    let movie = decode_rgb_movie(&dir.join("clip.mp4"));
+    let mut expected = Vec::new();
+    for i in 0..8 {
+        run(&["--pathtrace", "still.png", "--frame", &i.to_string()]);
+        let png = std::fs::read(dir.join("still.png")).unwrap();
+        if i == 0 {
+            assert_eq!(std::fs::read(dir.join("picked.png")).unwrap(), png);
+        } else {
+            let image = neoblender_render::decode_reference(&png).unwrap();
+            for pixel in image.rgba.chunks_exact(4) {
+                expected.extend_from_slice(&pixel[..3]);
+            }
+        }
+    }
+    assert_eq!(movie.len(), 7 * 48 * 32 * 3);
+    assert!(movie == expected, "a sampled RGB frame differed from its still");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn absolute_cpu_movie_ranges_match_full_render_and_preflight_companion_files() {
     let dir = std::env::temp_dir().join(format!("nb-absolute-window-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

@@ -43,6 +43,7 @@ mod cpu_lightmix;
 pub use cpu_film::{ContactShadow, FilmBackground};
 mod cpu_samples;
 mod cpu_shutter;
+pub use cpu_shutter::CameraSequence;
 mod cpu_temporal;
 use cpu_samples::CpuSamples;
 mod glass_flux;

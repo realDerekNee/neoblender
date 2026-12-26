@@ -123,6 +123,64 @@ impl Prepared {
     }
 }
 
+/// Render a sequence of independent stills with exact per-view camera
+/// data and display settings. No film, denoiser history or jitter is shared.
+/// The scene is owned, keeping meshes, materials and lights immutable for
+/// the lifetime of a prepared CPU context.
+pub struct CameraSequence {
+    scene: Scene,
+    opts: PathTraceOptions,
+    prepared: Option<Box<Prepared>>,
+}
+
+impl CameraSequence {
+    pub fn new(scene: Scene, opts: PathTraceOptions) -> Self {
+        let reuse = (opts.trace_device() == RenderDevice::Cpu || !gpu_backend_available())
+            && neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() != Ok("0")
+            && crate::video::stable_movie_inputs(&scene);
+        Self {
+            scene,
+            opts,
+            prepared: reuse.then(Box::default),
+        }
+    }
+
+    /// The stage, including the camera list supplied by the last render.
+    pub fn scene(&self) -> &Scene {
+        &self.scene
+    }
+
+    /// Release the render context and return the stage for another output.
+    pub fn into_scene(self) -> Scene {
+        self.scene
+    }
+
+    /// Replace the cameras, evaluate this frame and return the same result as
+    /// a fresh still. A different object or bone pose rebuilds the context.
+    pub fn render(
+        &mut self,
+        frame: f64,
+        cameras: Vec<neoblender_ir::Camera>,
+        view: ViewTransform,
+        exposure: f32,
+    ) -> (ImageBuffer, PathTraceStats) {
+        self.scene.cameras = cameras;
+        self.opts.view = view;
+        self.opts.exposure = exposure;
+        let pose = neoblender_kernel::evaluate_frame(&self.scene, frame);
+        let result = try_trace(
+            &self.scene,
+            &pose,
+            &self.opts,
+            false,
+            None,
+            self.prepared.as_deref_mut(),
+        )
+        .expect("CPU fallback always enabled");
+        apply_still_look(&self.scene, &self.opts, result)
+    }
+}
+
 impl AnimSequenceRenderer {
     pub(crate) fn prepare_cpu_movie(&mut self, scene: &Scene, frames: &[EvaluatedFrame]) {
         if !self.stats.used_gpu
@@ -309,6 +367,39 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
         let hit = render(&scene, &pose, &poses, &opts, Some(&mut cache)).0;
         assert_eq!(cache.builds, 3);
         assert_eq!(hit.rgba, fresh.rgba);
+    }
+
+    #[test]
+    fn sampled_views_follow_roll_focus_display_and_geometry_without_reusing_pixels() {
+        let mut stage = scene();
+        let mut opts = options(2);
+        opts.seed = 473;
+        let mut sequence = CameraSequence::new(stage.clone(), opts.clone());
+        let mut previous = None;
+        for i in [0, 1, 2, 3, 0] {
+            let frame = if i == 3 { 4. } else { 0. };
+            let camera = &mut stage.cameras[0];
+            camera.lens_mm = 45. + (i as f64 * 3.);
+            camera.position[0] = i as f64 * 0.2;
+            camera.up = [0.15 * i as f64, 0., 1.];
+            camera.dof_fstop = (i == 2).then_some(0.7);
+            camera.dof_focus_dist = (i == 2).then_some(0.4);
+            opts.view = if i == 1 {
+                ViewTransform::AgX
+            } else {
+                ViewTransform::Standard
+            };
+            opts.exposure = i as f32 * 0.25 - 1.;
+            let fresh = render_pathtrace(&stage, &evaluate_frame(&stage, frame), &opts);
+            let (got, _) = sequence.render(frame, stage.cameras.clone(), opts.view, opts.exposure);
+            assert_eq!(got.rgba, fresh.rgba);
+            assert_ne!(previous.as_ref(), Some(&got.rgba));
+            previous = Some(got.rgba);
+        }
+        if let Some(prepared) = &sequence.prepared {
+            assert_eq!(prepared.builds, 3);
+        }
+        assert_eq!(sequence.into_scene().cameras, stage.cameras);
     }
 
     #[test]

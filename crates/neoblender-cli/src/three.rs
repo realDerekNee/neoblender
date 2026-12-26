@@ -5,7 +5,7 @@ use neoblender_ir::{
     AnimChannel, AnimTrack, Camera, Easing, Environment, Keyframe, Light, Material, Scene, SceneObject, Timeline,
     TriMesh,
 };
-use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
+use neoblender_render::{pathtracer::CameraSequence, PathTraceOptions, ViewTransform};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -408,38 +408,53 @@ impl Capture {
         // Keep just the pose needed after encoding. Consume the other
         // snapshots as we go, lending each frame its referenced assets.
         let snapshot = self.frames[selected].clone();
+        let mut current: Option<CameraSequence> = None;
+        let opts = PathTraceOptions {
+            width: w,
+            height: h,
+            samples,
+            denoise: !args.iter().any(|x| x == "--no-denoise"),
+            device,
+            seed,
+            glass_samples,
+            ..PathTraceOptions::default()
+        };
+        let look = opt(args, &["--look", "--view-transform"]);
+        let exposure = opt(args, &["--exposure"]).and_then(|s| s.parse().ok());
         let frames = self
             .frames
             .into_iter()
             .enumerate()
             .skip(first)
             .take(count)
-            .map(|(i, f)| {
-                let opts = PathTraceOptions {
-                    width: w,
-                    height: h,
-                    samples,
-                    view: ViewTransform::from_str_loose(
-                        opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
-                    )
-                    .unwrap_or_default(),
-                    exposure: opt(args, &["--exposure"])
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(f.render.exposure),
-                    denoise: !args.iter().any(|x| x == "--no-denoise"),
-                    device,
-                    seed,
-                    glass_samples,
-                    ..PathTraceOptions::default()
-                };
+            .map(|(i, mut f)| {
+                let view = ViewTransform::from_str_loose(look.unwrap_or(&f.render.look)).unwrap_or_default();
+                let ev = exposure.unwrap_or(f.render.exposure);
+                let cameras = std::mem::take(&mut f.cameras);
+                // A capture may change roll, optics or tone mapping on every
+                // sample. None of those requires rebuilding the scene. The
+                // pool is immutable, so equal object ids also name equal assets.
+                if let Some(sequence) = current.as_mut() {
+                    let stage = sequence.scene();
+                    if f.objects == stage.objects && f.lights == stage.lights && f.environment == stage.environment {
+                        return Ok(sequence.render(i as f64, cameras, view, ev).0);
+                    }
+                }
+                if let Some(previous) = current.take() {
+                    let scene = previous.into_scene();
+                    self.meshes.extend(scene.meshes);
+                    self.materials.extend(scene.materials);
+                }
                 let scene = f.into_scene(i, self.fps, &mut self.meshes, &mut self.materials)?;
-                let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
-                let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
-                self.meshes.extend(scene.meshes);
-                self.materials.extend(scene.materials);
-                Ok(im)
+                let sequence = current.insert(CameraSequence::new(scene, opts.clone()));
+                Ok(sequence.render(i as f64, cameras, view, ev).0)
             });
         neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
+        if let Some(last) = current {
+            let scene = last.into_scene();
+            self.meshes.extend(scene.meshes);
+            self.materials.extend(scene.materials);
+        }
         super::traced_artifact(
             Path::new(path),
             "mp4",
