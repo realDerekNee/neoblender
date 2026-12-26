@@ -152,7 +152,49 @@ def camera_control(row, target):
     check(not changed, "project controls differ: " + ", ".join(changed))
 
 
-def guard(log, layers, devices):
+def visual_receipt(log):
+    """One guarded process for one diagnostic film. Never authorize a timing run."""
+    check(not re.search(r"NB_(?:REVIEW_(?:LIMIT|BUSY)|OIDN_LIMIT)", log), "Metal command stop")
+    # Validate both the process-level summary and every individual slow command.
+    def records(key, pattern):
+        token = "NB_REVIEW_" + key
+        matches = re.findall(r"^" + token + " " + pattern + "$", log, re.M)
+        check(len(matches) == log.count(token), "invalid " + token)
+        return matches
+
+    devices = records("DEVICE", r"rt=1 limit_ms=100 name=(.+) registry=([1-9]\d*)")
+    policy = records("POLICY", r"audit_ms=100 hard_ms=250")
+    commands = records("COMMANDS", r"count=([1-9]\d*) peak_ms=(\d+\.\d+) submitted=([1-9]\d*)")
+    audit = records("AUDIT", r"slow=(\d+)")
+    check(len(devices) == len(policy) == len(commands) == len(audit) == 1, "missing visual audit guard")
+    count, peak, submitted = commands[0]
+    slow = records("SLOW", r"i=([1-9]\d*) ms=(\d+\.\d+)")
+    stages = records("STAGE", r"i=([1-9]\d*) label=.* ms=(\d+\.\d+)")
+    clocks = records("CLOCK", r"pid=[1-9]\d* i=([1-9]\d*) start=([\d.]+) end=([\d.]+) completed_ns=(\d+)")
+    check(count == submitted and 0 < float(peak) < 250
+          and len(slow) == len(dict(slow)) == int(audit[0])
+          and len(stages) == len(dict(stages)) == len(clocks)
+          and {i for i, *_ in clocks} == set(dict(stages))
+          and all(int(i) <= int(count) and 0 < float(ms) <= float(peak) for i, ms in stages)
+          and dict(slow) == {i: ms for i, ms in stages if float(ms) >= 100}
+          and ((not slow and float(peak) < 100) or (slow and max(float(ms) for _, ms in slow) == float(peak))),
+          "incomplete visual command audit")
+    marked = dict(slow)
+    for i, start, end, completed in clocks:
+        if i in marked:
+            check(0 < float(start) < float(end) and round(float(end) * 1e9) <= int(completed)
+                  and abs(1000 * (float(end) - float(start)) - float(marked[i])) < .001,
+                  "inconsistent slow command clock")
+    return dict(hard_ms=250, slow=len(slow), peak_ms=float(peak))
+
+
+def check_peak(ms, receipt):
+    """A visual exception must also be covered by the process-level peak."""
+    check(0 < ms < 100 or (receipt.get("slow") and receipt.get("hard_ms") == 250
+          and 100 <= ms < 250 and ms <= receipt["peak_ms"] + .001), "Metal command over budget")
+
+
+def guard(log, layers, devices, *, visual_audit=False):
     check("NB_REVIEW_LIMIT" not in log and "NB_OIDN_LIMIT" not in log, "Metal command guard tripped")
     gpu = re.findall(r"NB_REVIEW_DEVICE rt=1 limit_ms=100(?:\.0+)? name=([^\n]+?) registry=([1-9]\d*)", log)
     commands = re.findall(r"NB_REVIEW_COMMANDS count=(\d+) peak_ms=([\d.]+) submitted=(\d+)", log)
@@ -161,11 +203,12 @@ def guard(log, layers, devices):
           and len({registry for _, registry in gpu}) == 1
           and all(devices[0].split(" (GPU", 1)[0] == dev.strip() for dev, _ in gpu),
           "missing guard or GPU model mismatch")
-    check(all(int(n) > 0 and int(n) == int(submitted) and 0 < float(ms) < 100
+    audit = visual_receipt(log) if visual_audit else {}
+    check(all(int(n) > 0 and int(n) == int(submitted) and 0 < float(ms) < audit.get("hard_ms", 100)
               for n, ms, submitted in commands), "invalid command guard receipt")
     return dict(device=gpu[0][0], registry=gpu[0][1], rt=True, count=sum(int(n) for n, _, _ in commands),
                 submitted=sum(int(n) for _, _, n in commands),
-                peak_ms=max(float(ms) for _, ms, _ in commands), limit_ms=100)
+                peak_ms=max(float(ms) for _, ms, _ in commands), limit_ms=100) | audit
 
 
 class Project(Frame):
@@ -181,7 +224,9 @@ class Project(Frame):
         check(camera["camera"] == self.target["camera"] and camera["frame"] == self.target["frame"],
               "wrong project camera or frame")
         if tag == "post":
-            self.command_guard = guard(log, len(self.layers), self.transport["devices"])
+            self.command_guard = guard(log, len(self.layers), self.transport["devices"],
+                                       visual_audit=self.summary.get("visual_audit") is True
+                                       and self.summary["phase"] == "capture" and opts["count"] == 1)
             registry = self.command_guard["registry"]
             check(registry == self.summary.setdefault("registry", registry), "changed Neo GPU registry")
         return row

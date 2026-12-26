@@ -1,6 +1,27 @@
 // Temporary PR 72 instrument. Linked only to the two review builds.
 // Validate the default device and bound each completed Metal command,
 // including commands used by the denoiser in the same worker.
+#include <math.h>
+
+enum verdict { OK, SLOW, STOP };
+enum { HARD_MS = 250 };
+
+static enum verdict classify(int completed, double start, double end, unsigned audit) {
+    if (!completed || !isfinite(start) || !isfinite(end) || start <= 0 || end <= start)
+        return STOP;
+    double ms = 1e3 * (end - start);
+    // A caller may explicitly request a tighter historical stop, never a higher one.
+    if (ms >= HARD_MS || (audit < 100 && ms >= audit)) return STOP;
+    return ms >= audit ? SLOW : OK;
+}
+
+static int delay_ms(unsigned n) {
+    if (n >= 8) return -1;
+    if (n < 3) return 0;
+    return n == 7 ? 250 : 16 << (n - 3);
+}
+
+#ifndef NB_REVIEW_HOST_TEST
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <objc/runtime.h>
@@ -13,21 +34,47 @@
 
 static IMP previous;
 static _Atomic(unsigned long long) peak, submitted, completed;
+static _Atomic(unsigned long long) slow, resume_ns;
+static _Atomic(unsigned) streak;
 static unsigned limit_ms = 100;
 
 static void record(id<MTLCommandBuffer> buffer, SEL selector) {
+    // The rendering thread may already have yielded. Wait only for the
+    // remainder and never sleep in a Metal completion callback.
+    for (;;) {
+        unsigned long long target = atomic_load(&resume_ns);
+        if (!target) break;
+        unsigned long long now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        if (now >= target) break;
+        usleep((useconds_t)((target-now+999)/1000));
+    }
     unsigned long long serial = atomic_fetch_add(&submitted, 1) + 1;
     [buffer addCompletedHandler:^(id<MTLCommandBuffer> finished) {
-        double duration = 1e3 * (finished.GPUEndTime - finished.GPUStartTime);
-        if (duration >= 10 || serial <= 5 || finished.status != MTLCommandBufferStatusCompleted)
+        double start = finished.GPUStartTime, end = finished.GPUEndTime;
+        double duration = 1e3 * (end - start);
+        enum verdict action = classify(finished.status == MTLCommandBufferStatusCompleted,
+                                       start, end, limit_ms);
+        if (duration >= 10 || serial <= 5 || action != OK)
             fprintf(stderr, "NB_REVIEW_STAGE i=%llu label=%s ms=%.6f\n",serial,finished.label.UTF8String ?: "(private)", duration);
-        if (duration >= 10 || serial <= 5 || finished.status != MTLCommandBufferStatusCompleted)
+        if (duration >= 10 || serial <= 5 || action != OK)
             fprintf(stderr, "NB_REVIEW_CLOCK pid=%d i=%llu start=%.9f end=%.9f completed_ns=%llu\n",
                     getpid(), serial, finished.GPUStartTime, finished.GPUEndTime, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
-        if (finished.status != MTLCommandBufferStatusCompleted ||
-            !isfinite(duration) || duration <= 0 || duration >= limit_ms) {
+        if (action == STOP) {
             fprintf(stderr, "NB_REVIEW_LIMIT ms=%.6f status=%ld\n", duration, (long)finished.status);
             _exit(91);
+        }
+        if (action == SLOW) {
+            atomic_fetch_add(&slow, 1);
+            fprintf(stderr, "NB_REVIEW_SLOW i=%llu ms=%.6f\n", serial, duration);
+            int delay = delay_ms(atomic_fetch_add(&streak, 1) + 1);
+            if (delay < 0) {
+                fprintf(stderr, "NB_REVIEW_BUSY GPU is busy. Close other GPU-intensive apps and try again.\n");
+                _exit(96);
+            }
+            if (delay) atomic_store(&resume_ns, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+                                               + (unsigned long long)delay * 1000000);
+        } else {
+            atomic_store(&streak, 0);
         }
         unsigned long long ns = llround(duration * 1e6);
         unsigned long long old = atomic_load(&peak);
@@ -42,6 +89,7 @@ static void report(void) {
         usleep(1000);
     fprintf(stderr, "NB_REVIEW_COMMANDS count=%llu peak_ms=%.6f submitted=%llu\n",
             atomic_load(&completed), atomic_load(&peak) / 1e6, atomic_load(&submitted));
+    fprintf(stderr, "NB_REVIEW_AUDIT slow=%llu\n", atomic_load(&slow));
     if (atomic_load(&submitted) != atomic_load(&completed)) _exit(92);
 }
 
@@ -67,5 +115,8 @@ __attribute__((constructor)) static void install_guard(void) {
         atexit(report);
         fprintf(stderr, "NB_REVIEW_DEVICE rt=1 limit_ms=%u name=%s registry=%llu\n",
                 limit_ms, device.name.UTF8String, (unsigned long long)device.registryID);
+        fprintf(stderr, "NB_REVIEW_POLICY audit_ms=%u hard_ms=%d\n", limit_ms,
+                limit_ms < 100 ? (int)limit_ms : HARD_MS);
     }
 }
+#endif

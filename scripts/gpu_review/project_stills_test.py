@@ -104,7 +104,9 @@ class ProjectStills(unittest.TestCase):
         cmd, = self.meta["commands"]
         ticket.call = command
         queue = object.__new__(s.SceneQueue)
-        with patch.object(s.p.CheckedQueue, "take", take):
+        queue.out = self.root
+        with patch.object(s.p.CheckedQueue, "take", take), patch.object(s, "load_percent", return_value=5), \
+                patch.object(s.Monitor, "__enter__", autospec=True), patch.object(s.Monitor, "__exit__", return_value=False):
             for phase in ("capture", "timing"):
                 queue.report = dict(phase=phase, tickets={})
                 ticket.meta["commands"] = []

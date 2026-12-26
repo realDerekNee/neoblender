@@ -52,6 +52,10 @@ def verify_package(args, *, candidate_only=False):
             check(raw[:8] == bytes.fromhex("cffaedfe0c000001") and all(
                 needle in raw for needle in (b"NB_REVIEW_COMMANDS", b"NB_REVIEW_DEVICE", b"NB_REVIEW_LIMIT")),
                 "missing arm64 executable or command instrumentation: " + str(file))
+            if candidate_only:
+                check(all(tag in raw for tag in (b"NB_REVIEW_POLICY", b"NB_REVIEW_AUDIT",
+                                                   b"NB_REVIEW_BUSY", b"NB_REVIEW_SLOW")),
+                      "missing Studio pressure guard " + name)
             subprocess.run(["/usr/bin/codesign", "--verify", str(file)], check=True)
         names = ["metal_pt", "metal_post"]
         if side == "candidate":

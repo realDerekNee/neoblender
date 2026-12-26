@@ -9,6 +9,11 @@ import json
 import re
 import sys
 
+if __package__:
+    from .occupancy import classify
+else:
+    from occupancy import classify
+
 SCENES = ("spring", "phone_dark", "monster", "classroom", "junk-shop")
 STAGE = re.compile(r"NB_REVIEW_STAGE i=(\d+) label=(.+?) ms=([0-9.]+)$", re.M)
 CLOCK = re.compile(r"NB_REVIEW_CLOCK pid=(\d+) i=(\d+) start=([0-9.]+) end=([0-9.]+) completed_ns=(\d+)")
@@ -55,7 +60,8 @@ def audit(folder):
     text = raw.decode(errors="replace")
     track = folder/(ticket["ticket"]+".jsonl")
     with track.open() as f:
-        samples = [r for r in map(json.loads, f) if r["kind"] == "sample"]
+        observations = list(map(json.loads, f))
+    samples = [r for r in observations if r["kind"] == "sample"]
     if not samples:
         raise ValueError("missing GPU observations")
     stages = STAGE.findall(text)
@@ -67,10 +73,16 @@ def audit(folder):
     registries = set(re.findall(r"NB_REVIEW_DEVICE rt=1 limit_ms=100 name=.+? registry=(\d+)", text))
     if clocks and (len(registries) != 1 or any(str(s['registry']) not in registries for s in samples)):
         raise ValueError("monitor and renderer device mismatch")
-    if len(stages) != len(clocks):
+    if (len(stages) != len(clocks) or len({i for _,i,*_ in clocks}) != len(clocks)
+            or len({i for i,*_ in stages}) != len(stages)):
+        raise ValueError("duplicate or missing stage clock")
+    clocks_by_id = {c[1]: c for c in clocks}
+    if clocks_by_id.keys() != {s[0] for s in stages}:
         raise ValueError("unpaired stage clock")
     pids = {command["pid"]} | {int(c[0]) for c in clocks}
-    for (n, label, ms), (pid, i, start, end, completed) in zip(stages, clocks):
+    out["slow"] = []
+    for n, label, ms in stages:
+        pid, i, start, end, completed = clocks_by_id[n]
         lo, hi = round(float(start)*1e9), round(float(end)*1e9)
         if n!=i or not 0 < lo < hi <= int(completed) or abs((hi-lo)/1e6-float(ms)) > .00001:
             raise ValueError("invalid command times")
@@ -87,6 +99,9 @@ def audit(folder):
         row = dict(i=int(n), label=label, ms=float(ms), nearby_load_pct=nearest["utilization"],
                    sample_offset_ms=round((middle-(lo+hi)/2)/1e6,3),
                    submissions_ms={k:sorted(v) for k,v in seen.items()})
+        if float(ms) >= 100:
+            row["load_class"] = classify(observations, pids, lo, hi)
+            out["slow"].append(row)
         out["recorded"].append(row)
     if out['limits']:
         if not out['recorded'] or float(out["limits"][-1][0])!=out["recorded"][-1]["ms"]:

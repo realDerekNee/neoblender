@@ -46,7 +46,9 @@ def perfume_boxes(original, timed):
     return scaled
 
 
-def command_receipt(log, devices):
+def command_receipt(log, devices, *, visual_audit=False):
+    from projects import visual_receipt
+    audit = visual_receipt(log) if visual_audit else {}
     check("NB_REVIEW_LIMIT" not in log and "NB_OIDN_LIMIT" not in log, "Metal command limit")
     check(not re.search(r"retrying|falling back|using CPU|GPU failed", log, re.I), "retry or CPU fallback")
     names = re.findall(r"^NB_REVIEW_DEVICE rt=1 limit_ms=100(?:\.0+)? name=(.+) registry=([1-9]\d*)$", log, re.M)
@@ -57,7 +59,8 @@ def command_receipt(log, devices):
     check(len(devices) == 1 and name == re.sub(r" \(GPU - \d+ cores\)$", "", devices[0]),
           "Neo and Cycles GPU names differ")
     count, peak, submitted = samples[0]
-    check(count == submitted and 0 < float(peak) < 100, "incomplete or invalid process Metal timing")
+    check(count == submitted and 0 < float(peak) < audit.get("hard_ms", 100),
+          "incomplete or invalid process Metal timing")
     frame, = [json.loads(s) for s in log.splitlines() if s.startswith("{") and '"first_ms"' in s]
     check(frame["frame"] == 0 and frame["glass_samples"] == 0, "changed frame or glass override")
     return dict(device=name, registry=registry, rt=True, count=int(count), submitted=int(submitted),
@@ -65,7 +68,7 @@ def command_receipt(log, devices):
                 runtime_library_ms=[float(x) for x in re.findall(r"^hb: metal library ([\d.]+) ms$", log, re.M)],
                 embedded=[s for s in log.splitlines() if s.startswith("nb: embedded still ")],
                 effective=[s.split("NB_SCENE_EFFECTIVE ", 1)[1] for s in log.splitlines()
-                           if "NB_SCENE_EFFECTIVE " in s])
+                           if "NB_SCENE_EFFECTIVE " in s]) | audit
 
 
 def space(path):
@@ -105,8 +108,8 @@ class ProductFrame(compare.Frame):
     pose = None
     registry = None
 
-    def guard(self, log, devices):
-        receipt = command_receipt(log, devices)
+    def guard(self, log, devices, *, visual_audit=False):
+        receipt = command_receipt(log, devices, visual_audit=visual_audit)
         check(self.registry is None or self.registry == receipt["registry"], "Neo Metal device changed")
         self.registry = receipt["registry"]
         return receipt

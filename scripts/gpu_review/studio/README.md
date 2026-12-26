@@ -1,6 +1,6 @@
 # Studio capture for PR 72
 
-This runner uses a disposable candidate worktree. Keep the product tree, this benchmark branch, and the output directory separate. Set `RUNNER_TEMP` to an absolute private scratch directory on the checkout volume with a clean detached candidate checkout under `trees/candidate`. Confirm free space with `df -k` before building. Run `bash scripts/gpu_review/studio/build.sh` on macOS arm64 with an existing offline Cargo cache and Metal toolchain. It checks space during the build and stops below 25 GB. The linked command observer requires ray tracing, aborts a worker at 100 ms and records command labels where available. The checkout receives the included no-retry edit. The artifacts include the exact change, source revision, build flags and hashes.
+This runner uses a disposable candidate worktree. Keep the product tree, this benchmark branch, and the output directory separate. Set `RUNNER_TEMP` to an absolute private scratch directory on the checkout volume with a clean detached candidate checkout under `trees/candidate`. Confirm free space with `df -k` before building. Run `bash scripts/gpu_review/studio/build.sh` on macOS arm64 with an existing offline Cargo cache and Metal toolchain. It checks space during the build and stops below 25 GB. The linked command observer requires ray tracing, records every interval at or above 100 ms and stops on a failed command, invalid clock or interval of at least 250 ms. The checkout receives the included no-retry edit. The artifacts include the exact change, source revision, build flags and hashes.
 
 Verify the manifest via `verify_ci.verify_package(..., candidate_only=True)` with the full expected revision and the build ID in toolchain.txt. Check the compiled shader defines against the checkout. Write the returned metadata to package.json in the batch root and put all scene folders under its work directory.
 
@@ -70,3 +70,29 @@ The guard records clocks for the first five commands, commands lasting at least
 10 ms and failures. Ordinals may therefore have gaps. A submission in the same
 time window does not prove preemption. IORegistry can also miss submissions.
 An empty list does not imply an idle device. Keep the original logs private.
+
+## Visual captures under load
+
+The diagnostic guard labels each 100 ms interval with its original command number,
+clock and duration. It also reports a summary, including the count of such
+intervals. A completed command remains eligible for a picture only if the full
+receipt reconciles. At three consecutive slow commands the worker must yield
+before further submissions. Eight in a row stop the worker. Delays use monotonic
+deadlines, so a yield already taken by the renderer is counted once. The stricter
+12 and 20 ms trace targets live in the renderer. To run the C policy test without
+touching Metal, compile guard_test.c as C11 and run its executable.
+
+Use command_windows.py on the separate capture batch. Classifications use
+non-worker AppUsage counter changes between samples bracketing the command.
+Matching checks include the registry, client key, population and monotonic
+counter sequence. The same 25% heuristic as quiet admission applies. A bracket
+over budget gives 被占用. All brackets present and quiet gives 安静时超线.
+Missing evidence gives 未能归因. This is a contention screen, not proof that
+a given process stalled a GPU dispatch. Keep the timestamps and all intervals.
+Never subtract the other clients' time or turn the result into a speed ratio.
+
+The project and product timing runners observe both render arms. Reject a
+non-quiet entry, a contested ticket, any missing or reset bracket or any busy
+interval. Timing still requires the stricter original latency checks and a new
+pair of films. An earlier Cycles control may only be reused for untimed review
+when the registered inputs, settings and checksums are verified.

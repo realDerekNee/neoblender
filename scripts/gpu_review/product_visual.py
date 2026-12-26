@@ -114,7 +114,10 @@ def neo_command(ctx, role, binary, seed, count):
 
 
 def check_neo(ctx, role, log, seed, count, dest):
-    guard = ctx.guard(log, ctx.transport["devices"])
+    report = getattr(ctx, "summary", {})
+    audit = (role == "candidate" and count == 1 and report.get("visual_audit") is True
+             and report["phase"] == "capture")
+    guard = ctx.guard(log, ctx.transport["devices"], **({"visual_audit": True} if audit else {}))
     guard.pop("runtime_library_ms")
     compare.require_effective(log, ctx.cfg["saved"])
     hot, = compare.jsonlines(log, "BENCH_HOT ")
@@ -144,7 +147,8 @@ def check_neo(ctx, role, log, seed, count, dest):
         camera, = compare.jsonlines(log, "CAMERA_RECEIPT ")
         guard["actual_mean_spp"] = compare.volume_camera.verify(camera, ctx.w, ctx.h, cap, sampling=ctx.sampling)
         command, = compare.jsonlines(log, "NB_METAL_COMMANDS ")
-        check(still_parity.metal_max([command]) < 100, "over-budget candidate command")
+        from projects import check_peak
+        check_peak(still_parity.metal_max([command]), guard if audit else {})
     return path, guard
 
 

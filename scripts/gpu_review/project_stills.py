@@ -12,6 +12,7 @@ import subprocess
 import numpy as np
 from PIL import Image, ImageDraw
 from studio.clients import Monitor
+from studio.occupancy import check_timing
 
 import projects as p
 from engine import still_parity
@@ -40,11 +41,18 @@ def product_flags(scene):
     return flags
 
 
-def completed(meta, contested):
+def completed(meta, contested, *, audit_log=None):
+    if audit_log is not None:
+        check(meta["ticket"].endswith("-candidate") and not FAULT.search(audit_log),
+              "invalid visual candidate receipt")
+        audit = p.visual_receipt(audit_log)
+    else:
+        audit = {}
+    if meta.get("observed_command_ms") is not None:
+        p.check_peak(meta["observed_command_ms"], audit)
     check(meta["limit_s"] == 570 and 0 < meta["held"] < 570 and meta["device"] is False
           and not meta["events"] and meta["device_streak"] == 0 and not meta.get("watchdog")
-          and "diagnostic_error" not in meta and not meta.get("interrupted")
-          and (meta.get("observed_command_ms") is None or 0 < meta["observed_command_ms"] < 100),
+          and "diagnostic_error" not in meta and not meta.get("interrupted"),
           "device failure, timeout or incomplete audit")
     cmd, = meta["commands"]
     check(cmd["rc"] == 0 and meta["take"] <= cmd["start"] < cmd["end"] <= meta["end"],
@@ -61,7 +69,9 @@ def completed(meta, contested):
 
 class SingleWorker:
     """Allow an otherwise successful still to finish evidence checks after ffmpeg contention."""
-    def __init__(self, ticket, visual):
+    def __init__(self, ticket, visual, *, visual_audit=False):
+        check(not visual_audit or visual, "visual command policy cannot be timed")
+        self.visual_audit = visual_audit
         self.ticket, self.visual = ticket, visual
         self.path, self.meta = ticket.path, ticket.meta
 
@@ -78,6 +88,9 @@ class SingleWorker:
                   "failed worker or non-encoder contention")
             log = (self.path / cmd["log"]).read_text()
         check(not FAULT.search(log), "GPU failure, limit or retry")
+        if self.visual_audit:
+            check(tag in ("post", "native"), "visual audit only for a candidate")
+            p.visual_receipt(log)
         return log
 
 
@@ -112,6 +125,7 @@ class SceneQueue(p.CheckedQueue):
     @contextmanager
     def take(self, label):
         visual = self.report["phase"] == "capture"
+        timed = self.report["phase"] == "timing" and label.endswith(("-cycles", "-candidate"))
         observe = visual and label.endswith("-candidate")
         if observe:
             # Cycles and scene export may have taken minutes. Recheck the
@@ -120,7 +134,9 @@ class SceneQueue(p.CheckedQueue):
         done = False
         try:
             with super().take(label) as t:
-                with Monitor(self.out / (label+".jsonl")) if observe else nullcontext():
+                with Monitor(self.out / (label+".jsonl")) if observe or timed else nullcontext():
+                    if timed:
+                        check(load_percent() <= 25, "timing cancelled before worker: GPU busy")
                     if observe:
                         check(load_percent() <= 35, "GPU busy again after FIFO, no worker started")
                     yield SingleWorker(t, visual)
@@ -137,7 +153,11 @@ class SceneQueue(p.CheckedQueue):
         cmd, = meta["commands"]
         check(meta["ticket"] == label and meta["files"][cmd["log"]] == digest(t.path / cmd["log"]),
               "inconsistent ticket log")
-        self.report["tickets"][label] = dict(sha256=digest(path), contested=contested)
+        entry = dict(sha256=digest(path), contested=contested)
+        if timed:
+            monitor = self.out / (label+".jsonl")
+            entry.update(quiet_window=check_timing(monitor, meta), observations_sha256=digest(monitor))
+        self.report["tickets"][label] = entry
 
 
 def quiet_pair(a, b, elapsed):
@@ -279,7 +299,7 @@ def sampling(trace, t, cap, seed, count):
                 denoiser=trace["denoiser"], guide_prefilter=trace["guide_prefilter"])
 
 
-def check_post(control, post, seed, count):
+def check_post(control, post, seed, count, *, audit=None):
     t = dict(control["transport"], samples=p.CAP)
     check(all(post[k] == control[k] for k in ("configured", "project_device", "version"))
           and all(post[k] == t[k] for k in ("view", "look", "exposure", "gamma", "camera", "frame"))
@@ -300,7 +320,7 @@ def check_post(control, post, seed, count):
         if count == 3:
             details[name].update(denoise_ms=trace["denoise_ms"], trace_ms=trace["trace_ms"])
     peak = still_parity.metal_max([tr["metal_commands"] for tr in traces.values()])
-    check(peak < 100, "instanced command over budget")
+    p.check_peak(peak, (audit or {}) if count == 1 else {})
     if count == 3:
         check_pair(control, post, p.CAP, seed, True, True, True)
     return dict(layers=details, actual_mean_spp={k: v["means"] for k, v in details.items()},
@@ -327,7 +347,7 @@ class Still(p.Project):
             live=True, live_shared=True, denoise=True, guides=True, uniform=True, sampling_profile=t,
             use_denoising=True, seed=seed, width=self.w, spp=cap, count=count, layer_sources=self.layers,
             source=next(iter(self.layers.values())), out=str(dest), compositor="project"))
-        receipt = check_post(self.control, post, seed, count)
+        receipt = check_post(self.control, post, seed, count, audit=self.command_guard)
         receipt["command_guard"] = self.command_guard
         if count == 3:
             receipt["phases"] = [r["phases_ms"] for r in post["rows"]]
