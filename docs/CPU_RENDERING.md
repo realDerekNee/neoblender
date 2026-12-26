@@ -435,7 +435,12 @@ edge coverage. Each worker can write its row bands directly. Projected
 faces reference their source vertices by index and winding. Faces cut
 by the near plane also carry interpolated attributes.
 
-Within one filmstrip, camera-only animation can share the transformed mesh.
+CLI, MCP and Web timeline previews sample nine evenly spaced times including
+the endpoints. In Rust, `render_timeline_filmstrip` takes one cell's width
+and height and the Studio sample count. It evaluates just one pose for a
+still or a camera-only move. The number of frames in the clip does not
+affect the number of samples. Use `render_filmstrip_sampled` for a custom
+grid or explicit poses.
 If the resolved camera, object and bone poses, and object bounds also stay
 fixed, the sheet can reuse the shaded cell. Frame badges and motion trails
 are applied individually. Camera roll is part of the comparison.
@@ -446,6 +451,17 @@ triangles. Moving objects are evaluated from their original meshes and
 transforms, even if their scale changes sign. Bone motion, missing object
 transforms or a moving object without reference faces cause the batch
 to use independent extractions.
+
+For an eligible batch, only chunks of 2,048 triangles touched by a moving
+object need a private copy. A change in the number of nondegenerate faces
+rebuilds the ordered stream for that pose. An exact match in projection,
+viewport and sampling also allows sharing screen triangles. When at least
+half the chunks stay fixed and coverage is opaque, Studio can cache their
+visibility for each sample, up to 16 MiB of extra pixel data per batch.
+The moving triangles still win equal-depth ties if they appeared earlier
+in the original draw order. Lighting, ambient occlusion and shadows are
+resolved for the current pose. Alpha compositing uses the full draw order.
+
 For filmstrips and Studio movies with several distinct views at the same
 resolution, the eight ambient occlusion offsets can share two rotation
 seeds per pixel. This uses up to 16 MiB per sequence. Depth is sampled

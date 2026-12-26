@@ -1,4 +1,4 @@
-use crate::bvh::{render_tris, resolve_camera, resolve_scene_aabb, PackedTri};
+use crate::bvh::{render_tris, resolve_camera, resolve_scene_aabb, PackedTri, Triangles};
 use crate::image::ImageBuffer;
 use neoblender_ir::{Aabb, EvaluatedFrame, LightKind, Mat4, Material, Scene, Vec3};
 use rayon::prelude::*;
@@ -8,12 +8,13 @@ mod blend;
 mod contact;
 mod filmstrip;
 pub use filmstrip::{render_filmstrip, render_filmstrip_sampled, render_timeline_filmstrip};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 mod materials;
 mod occlusion;
 mod procedural;
 mod raster;
 mod sampling;
+mod visibility;
 pub use sampling::StudioSamples;
 mod shading;
 #[cfg(test)]
@@ -538,32 +539,83 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
     }
 }
 
+// Prepare once before rendering cells in parallel. An eager projection
+// lets workers divide the chunks instead of competing for the same one.
+pub(crate) struct ProjectionCache<'a> {
+    base: &'a [PackedTri],
+    key: (ViewCamera, u32, u32, StudioSamples),
+    stable: Vec<bool>,
+    layer: Option<visibility::StaticLayer>,
+    screen: Projected,
+}
+
+impl<'a> ProjectionCache<'a> {
+    pub(crate) fn prepare(
+        batch: &'a crate::bvh::FrameBatch<'_>,
+        scene: &Scene,
+        cam: &ViewCamera,
+        w: u32,
+        h: u32,
+        resources: &StudioResources,
+    ) -> Self {
+        let base = batch.base();
+        let stable = batch.static_chunks();
+        let screen = Projected::build(&Triangles::borrowed(base), cam, w, h, None);
+        // Alpha compositing requires a single ordered stream.
+        let layer = if resources.bindings(scene, batch.materials()).alpha {
+            None
+        } else {
+            visibility::StaticLayer::prepare(&screen, &stable, w as usize, h as usize, resources.samples)
+        };
+        Self {
+            base,
+            key: (*cam, w, h, resources.samples),
+            stable,
+            layer,
+            screen,
+        }
+    }
+}
+
 // Clipping can produce zero, one, or two faces. Give each input chunk
 // an independent index range so projecting in parallel never requires a
 // second copy of the (large) screen triangles or a change in draw order.
-struct Projected(Vec<ProjectedChunk>);
+struct Projected(Vec<Arc<ProjectedChunk>>);
 
 impl Projected {
-    const CHUNK: usize = 2048;
+    const CHUNK: usize = Triangles::CHUNK;
     const STRIDE: usize = 2 * Self::CHUNK;
 
+    #[cfg(test)]
     fn new(tris: &[PackedTri], cam: &ViewCamera, w: u32, h: u32) -> Self {
-        let project = |(i, chunk): (usize, &[PackedTri])| {
-            let mut out = ProjectedChunk {
-                faces: Vec::with_capacity(chunk.len()),
-                clipped: Vec::new(),
+        Self::build(&Triangles::borrowed(tris), cam, w, h, None)
+    }
+
+    fn build(tris: &Triangles<'_>, cam: &ViewCamera, w: u32, h: u32, shared: Option<&ProjectionCache<'_>>) -> Self {
+        let project = |i: usize| {
+            let make = || {
+                let chunk = tris.chunk(i);
+                let mut out = ProjectedChunk {
+                    faces: Vec::with_capacity(chunk.len()),
+                    clipped: Vec::new(),
+                };
+                for (j, tri) in chunk.iter().enumerate() {
+                    clip_project_tri((i * Self::CHUNK + j) as u32, tri, cam, w as f32, h as f32, &mut out);
+                }
+                debug_assert!(out.faces.len() <= Self::STRIDE);
+                Arc::new(out)
             };
-            for (j, tri) in chunk.iter().enumerate() {
-                clip_project_tri((i * Self::CHUNK + j) as u32, tri, cam, w as f32, h as f32, &mut out);
+            if let Some(cache) = shared.filter(|_| tris.patch(i).is_none()) {
+                return Arc::clone(&cache.screen.0[i]);
             }
-            debug_assert!(out.faces.len() <= Self::STRIDE);
-            out
+            make()
         };
         // Reserve u32::MAX for an empty pixel.
         assert!(tris.len() <= u32::MAX as usize / 2);
-        Self(tris.par_chunks(Self::CHUNK).enumerate().map(project).collect())
+        Self((0..tris.chunks()).into_par_iter().map(project).collect())
     }
 
+    #[cfg(test)]
     fn ordered(&self) -> impl Iterator<Item = (u32, &ScreenTri)> {
         self.0.iter().enumerate().flat_map(|(i, chunk)| {
             chunk
@@ -982,7 +1034,8 @@ impl PassBuffers {
 fn render_single_view(
     scene: &Scene,
     frame: &EvaluatedFrame,
-    tris: &[PackedTri],
+    tris: &Triangles<'_>,
+    shared: Option<&ProjectionCache<'_>>,
     materials: &[Material],
     scene_aabb: &Aabb,
     cam: &ViewCamera,
@@ -1003,30 +1056,14 @@ fn render_single_view(
     let make_contact =
         || contact.get_or_init(|| contact::Contact::new(scene, frame, scene_aabb, tris, materials, bindings));
     let tiles_x = wu.div_ceil(TILE);
+    let shared = shared.filter(|cache| tris.shares(cache.base) && cache.key == (*cam, w, h, resources.samples));
     let projection = OnceLock::new();
     let rasterize = |buffers: &mut PassBuffers, pass: usize, sample: [f32; 2]| {
-        let (screen_tris, tile_bins) = projection.get_or_init(|| {
-            let screen_tris = Projected::new(tris, cam, w, h);
-
-            // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
-            let tiles_y = (hu + TILE - 1) / TILE;
-            let num_tiles = tiles_x * tiles_y;
-
-            let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
-            for (ti, st) in screen_tris.ordered() {
-                let tx0 = (st.min_x as usize) / TILE;
-                let tx1 = (st.max_x as usize) / TILE;
-                let ty0 = (st.min_y as usize) / TILE;
-                let ty1 = (st.max_y as usize) / TILE;
-                for ty in ty0..=ty1 {
-                    let row_off = ty * tiles_x;
-                    for tx in tx0..=tx1 {
-                        tile_bins[row_off + tx].push(ti);
-                    }
-                }
-            }
-
-            (screen_tris, tile_bins)
+        let (screen_tris, tile_bins, fixed) = projection.get_or_init(|| {
+            let screen = Projected::build(tris, cam, w, h, shared);
+            let fixed = shared.and_then(|cache| cache.layer.as_ref().map(|v| (v, &cache.stable)));
+            let bins = visibility::bins(&screen, wu, hu, |i| fixed.is_none_or(|(_, stable)| !stable[i]));
+            (screen, bins, fixed.map(|(layer, _)| layer))
         });
         // 3. Each worker owns complete horizontal bands, so rasterize straight
         // into the final G-buffer. Keep the 32x32 edge-function origins and
@@ -1049,7 +1086,9 @@ fn render_single_view(
             .zip(overlays.par_iter_mut())
             .enumerate()
             .for_each_init(blend::Scratch::default, |scratch, (ty, ((band, bins), overlay))| {
-                if pass > 0 {
+                if let Some(layer) = fixed {
+                    band.copy_from_slice(layer.band(pass, ty));
+                } else if pass > 0 {
                     band.fill(GPixel::default());
                     overlay.color.clear();
                     overlay.front.clear();
@@ -1068,6 +1107,12 @@ fn render_single_view(
                         wu,
                         sample,
                     };
+                    if fixed.is_some() {
+                        for &id in bin {
+                            tile.draw::<true>(screen_tris.get(id), id, |slot, hit, _| *slot = hit);
+                        }
+                        continue;
+                    }
                     for &id in bin {
                         let st = screen_tris.get(id);
                         let coverage = if bindings.alpha {
@@ -1076,7 +1121,7 @@ fn render_single_view(
                             None
                         };
                         if let Some(alpha) = coverage {
-                            tile.draw(st, id, |slot, hit, i| {
+                            tile.draw::<false>(st, id, |slot, hit, i| {
                                 let opacity = alpha.opacity(st.bary(screen_tris, hit.b0, hit.b1));
                                 if opacity >= 1. {
                                     *slot = hit;
@@ -1085,7 +1130,7 @@ fn render_single_view(
                                 }
                             });
                         } else {
-                            tile.draw(st, id, |slot, hit, _| *slot = hit);
+                            tile.draw::<false>(st, id, |slot, hit, _| *slot = hit);
                         }
                     }
                     if let Some(shader) = &overlay_shader {
@@ -1524,7 +1569,8 @@ pub fn render_studio_sampled(
         scene,
         frame,
         opts,
-        &tris,
+        &Triangles::borrowed(&tris),
+        None,
         &materials,
         &StudioResources::with_samples(samples),
         &OnceLock::new(),
@@ -1536,7 +1582,8 @@ pub(crate) fn render_prepared(
     scene: &Scene,
     frame: &EvaluatedFrame,
     opts: &StudioOptions,
-    tris: &[PackedTri],
+    tris: &Triangles<'_>,
+    shared: Option<&ProjectionCache<'_>>,
     materials: &[Material],
     resources: &StudioResources,
     contact: &OnceLock<contact::Contact>,
@@ -1582,6 +1629,7 @@ pub(crate) fn render_prepared(
                     scene,
                     frame,
                     tris,
+                    shared,
                     materials,
                     &scene_aabb,
                     &cam,
@@ -1611,6 +1659,7 @@ pub(crate) fn render_prepared(
             scene,
             frame,
             tris,
+            shared,
             materials,
             &scene_aabb,
             &cam,

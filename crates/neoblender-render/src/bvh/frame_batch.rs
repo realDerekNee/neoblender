@@ -4,6 +4,74 @@
 use super::{append_mesh, render_tris, EvaluatedFrame, Material, PackedTri, Scene};
 use std::{borrow::Cow, collections::BTreeSet, ops::Range};
 
+/// World-space chunks follow the projection chunk boundaries. Unchanged
+/// chunks borrow the batch's first pose. A changed face count falls back
+/// to a contiguous, freshly ordered stream so primitive IDs never drift.
+pub(crate) struct Triangles<'a> {
+    base: Cow<'a, [PackedTri]>,
+    patches: Vec<Vec<PackedTri>>,
+}
+
+impl<'a> Triangles<'a> {
+    pub(crate) const CHUNK: usize = 2048;
+
+    pub(crate) fn borrowed(base: &'a [PackedTri]) -> Self {
+        Self {
+            base: Cow::Borrowed(base),
+            patches: Vec::new(),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.base.len()
+    }
+
+    pub(crate) fn chunks(&self) -> usize {
+        self.len().div_ceil(Self::CHUNK)
+    }
+
+    #[inline]
+    pub(crate) fn patch(&self, i: usize) -> Option<&[PackedTri]> {
+        self.patches.get(i).filter(|p| !p.is_empty()).map(Vec::as_slice)
+    }
+
+    pub(crate) fn chunk(&self, i: usize) -> &[PackedTri] {
+        self.patch(i).unwrap_or_else(|| {
+            let start = i * Self::CHUNK;
+            &self.base[start..(start + Self::CHUNK).min(self.len())]
+        })
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &PackedTri> {
+        (0..self.chunks()).flat_map(|i| self.chunk(i))
+    }
+
+    pub(crate) fn object(&self, id: usize) -> impl Iterator<Item = &PackedTri> {
+        // Stable patches preserve object indices. Reordered streams own
+        // their new base, so the binary search is correct for either case.
+        let first = self.base.partition_point(|tri| (tri.obj_idx as usize) < id);
+        (first..self.len())
+            .map(|i| &self[i])
+            .take_while(move |tri| tri.obj_idx as usize == id)
+    }
+
+    pub(crate) fn shares(&self, base: &[PackedTri]) -> bool {
+        std::ptr::eq(&*self.base, base)
+    }
+}
+
+impl std::ops::Index<usize> for Triangles<'_> {
+    type Output = PackedTri;
+    #[inline]
+    fn index(&self, i: usize) -> &Self::Output {
+        if let Some(patch) = self.patch(i / Self::CHUNK) {
+            &patch[i % Self::CHUNK]
+        } else {
+            &self.base[i]
+        }
+    }
+}
+
 struct Change<'a> {
     id: &'a str,
     object: &'a neoblender_ir::SceneObject,
@@ -92,15 +160,38 @@ impl<'a> FrameBatch<'a> {
         })
     }
 
-    pub(crate) fn geometry(&self, i: usize) -> (Cow<'_, [PackedTri]>, &[Material]) {
-        let frame = self.frames[i];
-        if i == 0 || self.changed.is_empty() {
-            return (Cow::Borrowed(&self.base), &self.materials);
-        }
-        let mut out = Vec::with_capacity(self.base.len());
-        let mut start = 0;
+    pub(crate) fn static_chunks(&self) -> Vec<bool> {
+        let mut stable = vec![true; self.base.len().div_ceil(Triangles::CHUNK)];
         for job in &self.changed {
-            out.extend_from_slice(&self.base[start..job.range.start]);
+            stable[job.range.start / Triangles::CHUNK..job.range.end.div_ceil(Triangles::CHUNK)].fill(false);
+        }
+        stable
+    }
+
+    pub(crate) fn materials(&self) -> &[Material] {
+        &self.materials
+    }
+
+    pub(crate) fn base(&self) -> &[PackedTri] {
+        &self.base
+    }
+
+    pub(crate) fn geometry(&self, i: usize) -> (Triangles<'_>, &[Material]) {
+        let frame = self.frames[i];
+        let mut tris = Triangles::borrowed(&self.base);
+        if i == 0 || self.changed.is_empty() {
+            return (tris, &self.materials);
+        }
+
+        // Generate moving faces once per object. Most rigid edits leave
+        // the number of nondegenerate faces unchanged, including mirrors.
+        let mut updates = Vec::new();
+        let mut aligned = true;
+        for job in &self.changed {
+            if frame.object_world.get(job.id) == self.frames[0].object_world.get(job.id) {
+                continue;
+            }
+            let mut faces = Vec::with_capacity(job.range.len());
             append_mesh(
                 self.scene,
                 frame,
@@ -110,12 +201,46 @@ impl<'a> FrameBatch<'a> {
                 job.material,
                 job.index,
                 None,
-                &mut out,
+                &mut faces,
             );
-            start = job.range.end;
+            aligned &= faces.len() == job.range.len();
+            updates.push((job.range.clone(), faces));
         }
-        out.extend_from_slice(&self.base[start..]);
-        (Cow::Owned(out), &self.materials)
+        if updates.is_empty() {
+            return (tris, &self.materials);
+        }
+        if !aligned {
+            let size = updates
+                .iter()
+                .fold(self.base.len(), |n, (range, faces)| n - range.len() + faces.len());
+            let mut out = Vec::with_capacity(size);
+            let mut start = 0;
+            for (range, faces) in updates {
+                out.extend_from_slice(&self.base[start..range.start]);
+                out.extend_from_slice(&faces);
+                start = range.end;
+            }
+            out.extend_from_slice(&self.base[start..]);
+            tris.base = Cow::Owned(out);
+        } else {
+            tris.patches.resize_with(tris.chunks(), Vec::new);
+            for (range, faces) in updates {
+                let mut start = range.start;
+                while start < range.end {
+                    let chunk = start / Triangles::CHUNK;
+                    let first = chunk * Triangles::CHUNK;
+                    let stop = (first + Triangles::CHUNK).min(self.base.len());
+                    let end = stop.min(range.end);
+                    let patch = &mut tris.patches[chunk];
+                    if patch.is_empty() {
+                        patch.extend_from_slice(&self.base[first..stop]);
+                    }
+                    patch[start - first..end - first].copy_from_slice(&faces[start - range.start..end - range.start]);
+                    start = end;
+                }
+            }
+        }
+        (tris, &self.materials)
     }
 }
 

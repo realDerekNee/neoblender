@@ -1,7 +1,6 @@
 use super::procedural::{Pixel, TextureFrame};
 use super::{
-    build_studio_lights, dot3, ggx_spec, materials::Bindings, norm3, GPixel, PackedTri, Projected, Scene, StudioLight,
-    ViewCamera,
+    build_studio_lights, dot3, ggx_spec, materials::Bindings, norm3, GPixel, Projected, Scene, StudioLight, ViewCamera,
 };
 use crate::procedural::eval_environment;
 use crate::textures::Surface;
@@ -18,7 +17,7 @@ pub(super) struct Shaded {
 
 pub(super) struct Shader<'a> {
     pub screen: &'a Projected,
-    pub tris: &'a [PackedTri],
+    pub tris: &'a super::Triangles<'a>,
     pub materials: &'a [Material],
     pub bindings: &'a Bindings,
     pub(super) texture_frame: &'a TextureFrame,
@@ -34,7 +33,7 @@ impl<'a> Shader<'a> {
         scene: &'a Scene,
         cam: &'a ViewCamera,
         screen: &'a Projected,
-        tris: &'a [PackedTri],
+        tris: &'a super::Triangles<'a>,
         materials: &'a [Material],
         bindings: &'a Bindings,
         texture_frame: &'a TextureFrame,

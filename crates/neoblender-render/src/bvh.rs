@@ -2,7 +2,7 @@ use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, MeshPose, Scen
 use std::collections::HashMap;
 
 mod frame_batch;
-pub(crate) use frame_batch::FrameBatch;
+pub(crate) use frame_batch::{FrameBatch, Triangles};
 mod still;
 pub(crate) use still::CpuBvh;
 

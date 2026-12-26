@@ -70,7 +70,8 @@ fn sampled_center(scene: &Scene, materials: &[Material], tris: &[PackedTri], sam
     let img = render_single_view(
         scene,
         &frame,
-        tris,
+        &crate::bvh::Triangles::borrowed(tris),
+        None,
         materials,
         &bounds,
         &cam,
