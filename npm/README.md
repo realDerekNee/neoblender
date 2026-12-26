@@ -548,6 +548,23 @@ has the same focus distance across the image.
 
 Use a positive distance and an f-stop of at least 0.1. Both must fit the
 normal range of a 32-bit float.
+If a worker uses a smaller film while the user drags the camera,
+`frame.focusDistanceAt(u, v)` can pick a thin feature between preview
+pixels. Pass a point in the displayed image with the same framing,
+normalized from `(0, 0)` at the top left to `(1, 1)` at the bottom right.
+For an image filling a canvas with no padding or letterboxing:
+
+```js
+const rect = canvas.getBoundingClientRect();
+const u = (event.clientX - rect.left) / rect.width;
+const v = (event.clientY - rect.top) / rect.height;
+const distance = frame.focusDistanceAt(u, v);
+if (distance !== undefined) frame.setFocus({ distance, fstop: 1.4 });
+```
+
+This casts a single ray without resizing the film or changing sample
+progress. As with `focusDistance`, sky returns `undefined`.
+
 `frame.focus` returns a fresh `{ distance, fstop }` snapshot or `null` for a
 pinhole. Read it after `setFrame` to update aperture and focus controls while
 scrubbing. The distance is in scene units and follows the target when the camera

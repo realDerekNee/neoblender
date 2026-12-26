@@ -363,6 +363,13 @@ class Preview {
     uint(y, 'y');
     return call(() => p.focusDistance(x, y));
   }
+  focusDistanceAt(u, v) {
+    const p = this._live();
+    if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u > 1 || v < 0 || v > 1) {
+      throw new RangeError('focus coordinates must be finite and in [0, 1]');
+    }
+    return call(() => p.focusDistanceAt(u, v));
+  }
   setFocus(value) {
     const p = this._live();
     if (value === null) return call(() => p.setFocus());

@@ -128,6 +128,9 @@ export interface Preview {
   /** Axial distance in scene units to the first visible surface at an integer pixel
    *  (origin at top left). Returns undefined for sky. Does not affect sampling. */
   focusDistance(x: number, y: number): number | undefined;
+  /** Pick a point in the continuous image. Coordinates are normalized to
+   *  [0, 1] from the top left. This does not round to preview pixels. */
+  focusDistanceAt(u: number, v: number): number | undefined;
   /** Use a positive distance and fstop >= 0.1, or null for a pinhole.
    *  Returns true if optics changed and all passes, including partial progress, were reset. */
   setFocus(value: { distance: number; fstop: number } | null): boolean;

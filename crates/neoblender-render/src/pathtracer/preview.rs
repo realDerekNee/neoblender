@@ -308,6 +308,19 @@ impl CpuPreview {
         if self.cam == cam {
             return Ok(false);
         }
+        // A pure focus pull has the same pinhole projection. Preserve
+        // the atmosphere and its visibility queries, as set_focus does.
+        if cam
+            == (CpuCam {
+                aperture,
+                focus,
+                ..self.cam
+            })
+        {
+            self.cam = cam;
+            self.reset_film();
+            return Ok(true);
+        }
         self.opts.width = cam.w;
         self.opts.height = cam.h;
         self.ctx.pixel_spread = 2. * rays.half_h / cam.h as f32;
@@ -327,11 +340,23 @@ impl CpuPreview {
         if x >= self.cam.w || y >= self.cam.h {
             return Err("focus pixel outside preview bounds".into());
         }
-        let (hit, _) = cpu_samples::primary(&self.ctx, &self.cam, (y * self.cam.w + x) as usize);
-        Ok(hit.map(|hit| {
-            let dir = self.cam.dir(x as f32 + 0.5, y as f32 + 0.5);
-            hit.t * dot(dir, self.cam.fwd)
-        }))
+        Ok(self.pick_focus(x as f32 + 0.5, y as f32 + 0.5))
+    }
+
+    /// Pick in the continuous image, from (0, 0) at the top left to
+    /// (1, 1) at the bottom right. The displayed image and the active
+    /// film may have different resolutions with the same framing.
+    pub fn focus_distance_at(&self, u: f64, v: f64) -> Result<Option<f32>, String> {
+        if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+            return Err("focus coordinates must be finite and in [0, 1]".into());
+        }
+        Ok(self.pick_focus((u * self.cam.w as f64) as f32, (v * self.cam.h as f64) as f32))
+    }
+
+    fn pick_focus(&self, x: f32, y: f32) -> Option<f32> {
+        let dir = self.cam.dir(x, y);
+        let (hit, _) = cpu_samples::primary_ray(&self.ctx, &self.cam, dir);
+        hit.map(|hit| hit.t * dot(dir, self.cam.fwd))
     }
 
     /// Set (positive distance in scene units, f-stop >= 0.1) or use
@@ -1047,8 +1072,14 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=36,dof_fstop=.1,dof_focus=.2)
         let mut p = CpuPreview::new(&s.scene, &frame, 81, 41, 4, 3, false).unwrap();
         assert_eq!(p.focus_distance(0, 0).unwrap(), None);
         p.step(83).unwrap();
+        for x in [f64::NAN, f64::INFINITY, -0.001, 1.001] {
+            assert!(p.focus_distance_at(x, 0.5).is_err());
+            assert!(p.focus_distance_at(0.5, x).is_err());
+        }
+        assert_eq!(p.focus_distance_at(0., 1.).unwrap(), None);
         for x in [23, 40, 57] {
             let depth = p.focus_distance(x, 20).unwrap().unwrap();
+            assert_eq!(p.focus_distance_at((x as f64 + 0.5) / 81., 0.5).unwrap(), Some(depth));
             assert!((depth - 3.9).abs() < 1e-4, "{x}: {depth}");
         }
         for (x, y) in [(81, 0), (0, 41), (u32::MAX, u32::MAX)] {

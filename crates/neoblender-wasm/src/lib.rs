@@ -1081,6 +1081,12 @@ impl Preview {
         self.inner.focus_distance(x, y).map_err(|e| JsError::new(&e))
     }
 
+    /// Continuous coordinates on the image, normalized from the top left.
+    #[wasm_bindgen(js_name = focusDistanceAt)]
+    pub fn focus_distance_at(&self, u: f64, v: f64) -> Result<Option<f32>, JsError> {
+        self.inner.focus_distance_at(u, v).map_err(|e| JsError::new(&e))
+    }
+
     /// Supply both values to focus, or omit both to switch to a pinhole.
     #[wasm_bindgen(js_name = setFocus)]
     pub fn set_focus(&mut self, distance: Option<f64>, fstop: Option<f64>) -> Result<bool, JsError> {

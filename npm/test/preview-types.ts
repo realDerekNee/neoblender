@@ -29,6 +29,9 @@ const optics: { distance: number; fstop: number } | null = preview.focus;
 preview.setFocus(optics);
 // @ts-expect-error Change the aperture through setFocus.
 preview.focus = null;
+const center: number | undefined = preview.focusDistanceAt(0.5, 0.5);
+// @ts-expect-error Both normalized coordinates are required.
+preview.focusDistanceAt(0.5);
 const distance = preview.focusDistance(12, 5);
 const reset: boolean = distance === undefined
   ? preview.setFocus(null)

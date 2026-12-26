@@ -309,6 +309,12 @@ try {
   const distance = at.focusDistance(32, 17);
   assert.ok(Math.abs(distance - 1.8) < 1e-5);
   assert.equal(at.focusDistance(0, 0), undefined);
+  assert.equal(at.focusDistanceAt(32.5 / opts.width, 17.5 / opts.height), distance);
+  assert.equal(at.focusDistanceAt(0, 1), undefined);
+  for (const bad of [1.01, -0.01, '0', NaN, Infinity, null, undefined]) {
+    assert.throws(() => at.focusDistanceAt(bad, 0), RangeError);
+    assert.throws(() => at.focusDistanceAt(0, bad), RangeError);
+  }
   at.step(75);
   for (const v of [-1, 0.5, NaN, Infinity, 2 ** 32, '0']) {
     assert.throws(() => at.focusDistance(v, 0), RangeError);
@@ -363,6 +369,7 @@ assert.throws(() => at.focusDistance(0, 0), /freed/);
 assert.throws(() => at.setFocus(null), /freed/);
 assert.throws(() => at.camera, /freed/);
 assert.throws(() => at.focus, /freed/);
+assert.throws(() => at.focusDistanceAt(0.5, 0.5), /freed/);
 assert.throws(() => at.setCamera(null), /freed/);
 
 // An implicit focus plane follows the camera unless explicitly locked.
@@ -381,6 +388,25 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=50,dof_fstop=2)`);
 } finally {
   tracked?.free();
   tracking.free();
+}
+
+// A narrow subject lies between the centre rays of a low-res film.
+const pinpoint = new Scene();
+let tiny;
+try {
+  pinpoint.eval(`pin=box(.01,.1,.01)
+cam("eye",pos=(0,-3,0),target=(0,0,0),lens=50)`);
+  tiny = pinpoint.createPreview({ width: 20, height: 10 });
+  assert.equal(tiny.focusDistance(10, 5), undefined);
+  const d = tiny.focusDistanceAt(0.5, 0.5);
+  assert.ok(Math.abs(d - 2.95) < 1e-5);
+  tiny.resize(101, 51);
+  assert.equal(tiny.focusDistance(50, 25), d);
+  assert.equal(tiny.focusDistanceAt(0.5, 0.5), d);
+  assert.equal(tiny.samples, 0);
+} finally {
+  tiny?.free();
+  pinpoint.free();
 }
 
 // A masked texture can expose the sky. Picks use the snapshotted maps
