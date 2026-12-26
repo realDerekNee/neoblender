@@ -765,9 +765,11 @@ impl Session {
             return Err(JsError::new("frame must be finite"));
         }
         let ev = neoblender_kernel::evaluate_frame(scene, frame);
+        let pixel_limit = Preview::pixel_limit(denoise && width >= 4 && height >= 4);
+        Preview::check_size(width, height, pixel_limit)?;
         let inner = neoblender_render::CpuPreview::new(scene, &ev, width, height, max_bounces, seed, denoise)
             .map_err(|e| JsError::new(&e))?;
-        Ok(Preview { inner })
+        Ok(Preview { inner, pixel_limit })
     }
 
     #[wasm_bindgen(js_name = listSnapshots)]
@@ -972,10 +974,26 @@ impl LightMix {
 #[wasm_bindgen]
 pub struct Preview {
     inner: neoblender_render::CpuPreview,
+    pixel_limit: u64,
 }
 
 #[cfg(feature = "pathtrace")]
 impl Preview {
+    // The linear address space and the size of one Rust allocation have
+    // separate limits. With guides the eight RGB float planes also need
+    // a fixed-guide mask. Turning off the display filter keeps the guides.
+    fn pixel_limit(guides: bool) -> u64 {
+        let stride = if guides { 8 * 12 + 1 } else { 2 * 12 };
+        (u32::MAX as u64 / stride).min(i32::MAX as u64 / 36)
+    }
+
+    fn check_size(width: u32, height: u32, limit: u64) -> Result<(), JsError> {
+        if u64::from(width) * u64::from(height) > limit {
+            return Err(JsError::new("image dimensions exceed WASM32 memory"));
+        }
+        Ok(())
+    }
+
     fn image(&mut self, look: &str, exposure: f32) -> Result<neoblender_render::ImageBuffer, JsError> {
         let view = neoblender_render::ViewTransform::from_str_loose(look)
             .ok_or_else(|| JsError::new(&format!("unknown view transform '{look}'")))?;
@@ -995,6 +1013,43 @@ impl Preview {
     #[wasm_bindgen(getter, js_name = partialPixels)]
     pub fn partial_pixels(&self) -> u32 {
         self.inner.partial_pixels()
+    }
+
+    /// Reproject this camera at a different resolution on the same prepared scene.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, JsError> {
+        Self::check_size(width, height, self.pixel_limit)?;
+        self.inner.resize(width, height).map_err(|e| JsError::new(&e))
+    }
+
+    /// Evaluated position, target and up triples, then lens and sensor width (mm).
+    #[wasm_bindgen(getter)]
+    pub fn camera(&self) -> Vec<f64> {
+        let camera = self.inner.camera();
+        let mut values = Vec::with_capacity(11);
+        values.extend(camera.position);
+        values.extend(camera.target);
+        values.extend(camera.up);
+        values.extend([camera.lens_mm, camera.sensor_width_mm]);
+        values
+    }
+
+    /// Update the camera on this snapshot. Omit the array to restore framing.
+    #[wasm_bindgen(js_name = setCamera)]
+    pub fn set_camera(&mut self, values: Option<Vec<f64>>) -> Result<bool, JsError> {
+        let camera = match values.as_deref() {
+            None => None,
+            Some(&[x, y, z, tx, ty, tz, ux, uy, uz, lens_mm, sensor_width_mm]) => {
+                Some(neoblender_render::PreviewCamera {
+                    position: [x, y, z],
+                    target: [tx, ty, tz],
+                    up: [ux, uy, uz],
+                    lens_mm,
+                    sensor_width_mm,
+                })
+            }
+            _ => return Err(JsError::new("setCamera needs 11 camera values")),
+        };
+        self.inner.set_camera(camera).map_err(|e| JsError::new(&e))
     }
 
     /// Axial distance in scene units at a top-left-origin pixel, or undefined for sky.

@@ -254,12 +254,12 @@ pub fn analyze_frame_lint_measured(
                 }
             }
 
-            let framing = analyze_camera_framing(scene, ev, aspect);
-            if !framing.behind_camera.is_empty() {
+            let behind = FramingProjection::new(scene, ev, aspect).behind(scene, ev);
+            if !behind.is_empty() {
                 report.temporal_issues.push(TemporalIssue {
                     frame: fr,
                     kind: "OFF_CAMERA".into(),
-                    detail: format!("objects behind camera: {:?}", framing.behind_camera),
+                    detail: format!("objects behind camera: {behind:?}"),
                 });
             }
         }
@@ -654,6 +654,10 @@ struct Projected {
     hi: [f64; 2],
 }
 
+fn clips(ndc: Vec3) -> bool {
+    ndc.x.abs() > 1.02 || ndc.y.abs() > 1.02
+}
+
 fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> Projected {
     let mut out = Projected {
         behind: false,
@@ -666,7 +670,7 @@ fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> P
             if w <= near {
                 out.behind = true;
             } else {
-                if ndc.x.abs() > 1.02 || ndc.y.abs() > 1.02 {
+                if clips(ndc) {
                     out.clip = true;
                 }
                 for (k, c) in [ndc.x, ndc.y].into_iter().enumerate() {
@@ -679,23 +683,118 @@ fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> P
     out
 }
 
+struct FramingProjection {
+    camera_id: String,
+    aspect: f64,
+    near: f64,
+    vp: Mat4,
+}
+
+impl FramingProjection {
+    fn new(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> Self {
+        let mut cam = scene.active_camera();
+        frame.camera_optics.apply(&mut cam);
+        let eye = Vec3::from_array(frame.camera_pos);
+        let target = Vec3::from_array(frame.camera_target);
+        let up = Vec3::from_array(cam.up_at(frame.frame));
+        let aspect = if aspect.is_finite() && aspect > 0.0 {
+            aspect
+        } else {
+            16.0 / 9.0
+        };
+        let near = meters(scene.units, 0.05);
+        let view = Mat4::look_at(eye, target, up);
+        let proj = Mat4::perspective(cam.fov_y_rad(aspect), aspect, near, meters(scene.units, 500.0));
+        let vp = proj.mul(&view);
+
+        Self {
+            camera_id: cam.id,
+            aspect,
+            near,
+            vp,
+        }
+    }
+
+    // Homogeneous w is affine in world space. Its minimum over the box
+    // occurs at the corner selected by the signs of its three coefficients.
+    // Keep the ordinary projection path for ambiguous or invalid depths.
+    fn clear_of_near_plane(&self, bounds: &Aabb) -> bool {
+        let m = &self.vp.cols;
+        let (lo, hi) = (bounds.min, bounds.max);
+        let closest = Vec3::new(
+            if m[0][3] < 0. { hi.x } else { lo.x },
+            if m[1][3] < 0. { hi.y } else { lo.y },
+            if m[2][3] < 0. { hi.z } else { lo.z },
+        );
+        self.vp
+            .project_point(closest)
+            .is_some_and(|(_, w)| w.is_finite() && w > self.near)
+    }
+
+    // Temporal samples report OFF_CAMERA only. Side clipping and screen
+    // extents are still checked in full at the requested display frame.
+    fn behind(&self, scene: &Scene, frame: &EvaluatedFrame) -> Vec<String> {
+        if self.clear_of_near_plane(&frame.scene_aabb) {
+            return Vec::new();
+        }
+        let mut behind = Vec::new();
+        for (id, bb) in &frame.object_aabb {
+            if !self.clear_of_near_plane(bb)
+                && self
+                    .project(scene, frame, id, bb, false)
+                    .is_some_and(|seen| seen.behind)
+            {
+                behind.push(id.clone());
+            }
+        }
+        behind
+    }
+
+    fn project(
+        &self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        id: &str,
+        bb: &Aabb,
+        frame_covered: bool,
+    ) -> Option<Projected> {
+        // Skip large studio backdrop/floor slabs from framing clip checks
+        if let Some(obj) = scene.objects.get(id) {
+            if obj.tags.iter().any(|t| t == "floor" || t == "backdrop")
+                || id.contains("floor")
+                || id.contains("ground")
+                || id.contains("backdrop")
+            {
+                return None;
+            }
+        }
+        // The box's corners reach past the object (a cylinder's box corners stick out ~40% beyond its rim, and a
+        // rotated part's box is looser still): when they leave the frame, decide on the vertices themselves.
+        let mut seen = project_points(&self.vp, self.near, aabb_corners(bb).into_iter());
+        if seen.behind || seen.clip {
+            if let Ok(pose) = crate::measure::mesh_pose(scene, frame, id) {
+                if !pose.source().positions.is_empty() {
+                    // Once earlier objects span both axes, no vertex can expand
+                    // the clamped extent. Still prove side clipping on the mesh,
+                    // and never short-circuit a possible near-plane crossing.
+                    if frame_covered && self.clear_of_near_plane(bb) {
+                        seen.clip = pose
+                            .vertices()
+                            .any(|p| self.vp.project_point(p).is_some_and(|(ndc, _)| clips(ndc)));
+                    } else {
+                        seen = project_points(&self.vp, self.near, pose.vertices());
+                    }
+                }
+            }
+        }
+        Some(seen)
+    }
+}
+
 /// Which objects the active camera clips or has behind it at `frame`, for a picture of `aspect` (width / height;
 /// anything not positive and finite counts as 16 / 9).
 pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> CameraFramingReport {
-    let mut cam = scene.active_camera();
-    frame.camera_optics.apply(&mut cam);
-    let eye = Vec3::from_array(frame.camera_pos);
-    let target = Vec3::from_array(frame.camera_target);
-    let up = Vec3::from_array(cam.up_at(frame.frame));
-    let aspect = if aspect.is_finite() && aspect > 0.0 {
-        aspect
-    } else {
-        16.0 / 9.0
-    };
-    let near = meters(scene.units, 0.05);
-    let view = Mat4::look_at(eye, target, up);
-    let proj = Mat4::perspective(cam.fov_y_rad(aspect), aspect, near, meters(scene.units, 500.0));
-    let vp = proj.mul(&view);
+    let projection = FramingProjection::new(scene, frame, aspect);
 
     let mut min_x = f64::INFINITY;
     let mut max_x = f64::NEG_INFINITY;
@@ -705,26 +804,10 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64
     let mut behind = Vec::new();
 
     for (id, bb) in &frame.object_aabb {
-        // Skip large studio backdrop/floor slabs from framing clip checks
-        if let Some(obj) = scene.objects.get(id) {
-            if obj.tags.iter().any(|t| t == "floor" || t == "backdrop")
-                || id.contains("floor")
-                || id.contains("ground")
-                || id.contains("backdrop")
-            {
-                continue;
-            }
-        }
-        // The box's corners reach past the object (a cylinder's box corners stick out ~40% beyond its rim, and a
-        // rotated part's box is looser still): when they leave the frame, decide on the vertices themselves.
-        let mut seen = project_points(&vp, near, aabb_corners(bb).into_iter());
-        if seen.behind || seen.clip {
-            if let Ok(pose) = crate::measure::mesh_pose(scene, frame, id) {
-                if !pose.source().positions.is_empty() {
-                    seen = project_points(&vp, near, pose.vertices());
-                }
-            }
-        }
+        let covered = min_x == -1. && max_x == 1. && min_y == -1. && max_y == 1.;
+        let Some(seen) = projection.project(scene, frame, id, bb, covered) else {
+            continue;
+        };
         min_x = min_x.min(seen.lo[0]);
         max_x = max_x.max(seen.hi[0]);
         min_y = min_y.min(seen.lo[1]);
@@ -755,8 +838,8 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64
     };
 
     CameraFramingReport {
-        camera_id: cam.id,
-        aspect,
+        camera_id: projection.camera_id,
+        aspect: projection.aspect,
         coverage_x: cov_x,
         coverage_y: cov_y,
         clipped_objects: clipped,
@@ -784,6 +867,50 @@ mod ordinary_scene_tests {
 
     fn tri(p: [[f64; 3]; 3]) -> [Vec3; 3] {
         p.map(Vec3::from_array)
+    }
+
+    #[test]
+    fn temporal_depth_matches_complete_framing_at_every_camera_angle() {
+        use crate::check::tests::{moved, scene_of};
+        let mut scene = scene_of(vec![
+            ("subject", crate::make_sphere(0.35, 21, 11), moved(0., 0., 0.)),
+            ("edge", crate::make_box(0.45, 0.05, 0.3), moved(1.4, -0.4, 0.)),
+            ("floor", crate::make_box(60., 60., 0.1), moved(0., 0., -1.)),
+        ]);
+        scene.objects.get_mut("edge").unwrap().transform.rotation_deg = [0., 0., -25.];
+        scene.cameras = vec![neoblender_ir::Camera::default()];
+        let mut comparisons = 0;
+        let mut behind = 0;
+        let mut clipped = 0;
+        for i in 0..32 {
+            let (x, y) = (std::f64::consts::TAU * i as f64 / 32.).sin_cos();
+            for dist in [-1., 0., 0.049, 0.05, 0.051, 0.39, 0.41, 0.5, 1.5, 15., 80.] {
+                let camera = &mut scene.cameras[0];
+                camera.position = [x * dist, y * dist, 0.];
+                camera.target = [x * (dist - 1.), y * (dist - 1.), 0.];
+                camera.lens_mm = if i % 2 == 0 { 400. } else { 22. };
+                let frame = evaluate_frame(&scene, 0.);
+                for aspect in [0., 0.7, 2.] {
+                    let full = analyze_camera_framing(&scene, &frame, aspect);
+                    let sampled = FramingProjection::new(&scene, &frame, aspect).behind(&scene, &frame);
+                    assert_eq!(sampled, full.behind_camera, "{i} {dist} {aspect}");
+                    let projection = FramingProjection::new(&scene, &frame, aspect);
+                    for (id, bb) in &frame.object_aabb {
+                        let status = |covered| {
+                            projection
+                                .project(&scene, &frame, id, bb, covered)
+                                .map(|p| (p.behind, p.clip))
+                        };
+                        assert_eq!(status(true), status(false), "{id} {i} {dist} {aspect}");
+                    }
+                    assert!(!sampled.iter().any(|id| id == "floor"));
+                    behind += usize::from(!sampled.is_empty());
+                    clipped += usize::from(!full.clipped_objects.is_empty());
+                    comparisons += 1;
+                }
+            }
+        }
+        assert!(behind > 0 && behind < comparisons && clipped > 0);
     }
 
     #[test]
