@@ -221,7 +221,7 @@ pub fn tool_schemas() -> Value {
     json!([
         {
             "name": "nb_eval",
-            "description": "Apply NeoBlender DSL, lint, check expect(), preview and export. Script errors roll back the edit. Fix and retry.",
+            "description": "Apply DSL, lint, check expect(), preview and export. Script errors roll back.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -229,11 +229,12 @@ pub fn tool_schemas() -> Value {
                     "reset": { "type": "boolean", "default": false, "description": "Clear first" },
                     "frame": { "type": "number", "description": "Pose for preview, bounds, lint, unpinned checks, OBJ/STL/3MF" },
                     "require_expect": { "type": "boolean", "description": "Roll back on missing or failed expect()" },
-                    "lint": { "type": "boolean", "description": "Topology, contacts, framing, motion (default on)" },
+                    "lint": { "type": "boolean", "description": "Geometry, framing, motion (default on)" },
                     "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Inline PNG. Quad = front/right/top/cam" },
                     "wireframe": { "type": "boolean" },
-                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Samples per Studio/filmstrip pixel (default 1)" },
-                    "out": { "type": "array", "items": { "type": "string" }, "description": "Paths for GLB, OBJ, STL or native 3MF with read-back checks, or .blend/.usda/.svg/.mp4" }
+                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Studio spp (default 1)" },
+                    "bake_materials": { "type": "integer", "minimum": 64, "maximum": 2048, "description": "GLB texture size in pixels" },
+                    "out": { "type": "array", "items": { "type": "string" }, "description": "GLB/OBJ/STL/3MF (verified), blend/usda/svg/mp4" }
                 },
                 "required": ["code"]
             }
@@ -262,7 +263,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_render",
-            "description": "Render a view, shots or video. Relight reuses a capture across gains, look and exposure edits.",
+            "description": "Render views or video. Relight edits a capture.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -270,11 +271,11 @@ pub fn tool_schemas() -> Value {
                     "gains": { "type": "object", "description": "Per-group nonnegative gain or [r,g,b] (default 1, 0 off)" },
                     "aliases": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Map light IDs to 8 groups max, plus world and emissive" },
                     "device": { "type": "string", "enum": ["auto", "cpu", "gpu"] },
-                    "look": { "type": "string", "description": "View transform, e.g. agx or standard" },
+                    "look": { "type": "string", "description": "View transform, e.g. agx" },
                     "exposure": { "type": "number", "description": "Stops for pathtrace/relight" },
                     "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
                     "wireframe": { "type": "boolean" },
-                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Samples per Studio/filmstrip pixel (default 1)" },
+                    "studio_samples": { "type": "integer", "enum": [1, 4, 16], "description": "Studio spp (default 1)" },
                     "out": { "type": "string", "description": "Path, else inline PNG" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
@@ -345,6 +346,18 @@ fn dispatch_tool(
             }
             let wire = crate::requests::flag(args, "wireframe", false)?;
             let studio_samples = crate::requests::studio_samples(args, preview.is_some())?;
+            let bake_materials = crate::requests::number(args, "bake_materials")?;
+            if let Some(side) = bake_materials {
+                neoblender_render::bake::validate_size(side).map_err(|e| format!("bake_materials: {e}"))?;
+                if !args.get("out").and_then(Value::as_array).is_some_and(|paths| {
+                    paths
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .any(|p| crate::readback::Format::of(Path::new(p)) == Some(crate::readback::Format::Glb))
+                }) {
+                    return Err("bake_materials requires a GLB in out".into());
+                }
+            }
             let crate::requests::Edit {
                 pose,
                 summary,
@@ -433,7 +446,8 @@ fn dispatch_tool(
                                 text.push_str(&format!("EXPORT[{}]: {} frames video\n", p_str, stats.frames_rendered));
                             }
                             _ => {
-                                let (info, prepared) = crate::export_native(&session.scene, p, pose.as_ref())?;
+                                let (info, prepared) =
+                                    crate::export_native(&session.scene, p, pose.as_ref(), bake_materials)?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
                                 // .glb / .obj / .stl / .3mf read back: lines only when the file differs from the scene.
                                 if let Some(rb) =
@@ -1225,6 +1239,38 @@ mod tests {
         )
         .is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn portable_maps_are_export_only_and_invalid_sizes_precede_edits() {
+        let mut s = EditorSession::new();
+        let p = std::env::temp_dir().join(format!("nb-mcp-bake-{}.glb", std::process::id()));
+        for n in [json!(63), json!(8192), json!(125.5), json!("128")] {
+            let error = call(
+                &mut s,
+                "nb_eval",
+                json!({"code":"x=cube(1)","out":[p],"bake_materials":n}),
+            )
+            .unwrap_err();
+            assert!(error.contains("bake_materials"), "{error}");
+            assert!(s.scene.objects.is_empty());
+        }
+        let result = call(
+            &mut s,
+            "nb_eval",
+            json!({"code":r#"a=cube(1)|mat("wood",tex="wood")"#,"out":[p],"bake_materials":128}),
+        )
+        .unwrap();
+        assert!(!result[0]["text"].as_str().unwrap().contains("READBACK["));
+        let bytes = std::fs::read(&p).unwrap();
+        let gltf = neoblender_export::gltf_import::gltf_facts(&bytes, None).unwrap();
+        assert_eq!(gltf.images.len(), 3);
+        assert!(s.scene.image_maps().next().is_none());
+        assert!(matches!(
+            s.scene.materials[&s.scene.objects["a"].material_id].procedural,
+            neoblender_ir::ProceduralTex::WoodGrain { .. }
+        ));
+        std::fs::remove_file(p).unwrap();
     }
 
     #[test]

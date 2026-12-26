@@ -15,6 +15,7 @@ pub fn renderer_core_enabled() -> bool {
         Ok("1" | "on" | "true")
     )
 }
+pub mod bake;
 pub mod blender_prep;
 mod bloom;
 pub mod bvh;

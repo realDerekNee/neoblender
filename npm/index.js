@@ -334,9 +334,13 @@ export class Scene {
     return { clean: l.clean, text: l.text, cliText: l.cli_text, report: l.report };
   }
 
-  /** Binary glTF 2.0 (`.glb`) bytes. */
-  glb() {
-    return call(() => this._s.glb());
+  /** Binary glTF 2.0 bytes. Set bakeMaterials to a square map size for portable textures. */
+  glb({ bakeMaterials } = {}) {
+    if (bakeMaterials === undefined) return call(() => this._s.glb());
+    if (!Number.isInteger(bakeMaterials) || bakeMaterials < 64 || bakeMaterials > 2048) {
+      throw new RangeError('bakeMaterials must be an integer from 64 to 2048');
+    }
+    return call(() => this._s.glbBaked(bakeMaterials));
   }
 
   /** Studio preview PNG. `view`: quad (default) | iso | cam | front | right | left | back | top. */
@@ -451,7 +455,7 @@ export class Scene {
 /**
  * One-shot: evaluate a script and return what was asked for.
  * @param {string} src NeoBlender DSL
- * @param {object} [opts] `{lint=true, glb=true, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
+ * @param {object} [opts] `{lint=true, glb=true, bakeMaterials?, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
  *   pathtrace=false|{samples, denoise, look, exposure}, width=800, height=600, frame}`
  */
 export async function evaluate(src, opts = {}) {
@@ -475,7 +479,10 @@ export async function evaluate(src, opts = {}) {
     const out = { summary: r.summary, text: r.text, materials: s.materials() };
     if (r.expect) Object.assign(out, { expect: r.expect, expect_text: r.expect_text });
     if (opts.lint !== false) out.lint = s.lint({ width, height, frame: opts.frame });
-    if (opts.glb !== false) out.glb = s.glb();
+    if (opts.bakeMaterials !== undefined && opts.glb === false) {
+      throw new RangeError('bakeMaterials requires glb');
+    }
+    if (opts.glb !== false) out.glb = s.glb({ bakeMaterials: opts.bakeMaterials });
     if (opts.render) {
       const view = opts.render === true ? 'quad' : opts.render;
       out.render = s.renderStudio({ width, height, view, frame: opts.frame, samples: opts.studioSamples });

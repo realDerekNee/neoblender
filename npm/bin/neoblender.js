@@ -19,6 +19,7 @@ function usage() {
 USAGE:
   neoblender eval <script.nb | -> [options]
     --out <file.glb>       Export binary glTF (repeatable; .obj/.stl/.3mf/.usda/.blend need native hb)
+    --bake-materials N     Bake GLB procedural maps at N x N pixels (64..2048) for other viewers
     --render <out.png>     CPU studio preview (--view quad|iso|cam|front|right|left|back|top)
     --studio-samples N     Subpixel samples for --render and --filmstrip (1, 4 or 16, default 1)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
@@ -57,7 +58,7 @@ function cmdEval(args) {
   let scriptPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
-  let width = 800, height = 600, samples = 12, frame, studioSamples;
+  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials;
   let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
@@ -76,6 +77,10 @@ function cmdEval(args) {
     if ((a === '--out' || a === '-o') && hasVal) outs.push(args[++i]);
     else if ((a === '--render' || a === '--studio') && hasVal) studioOut = args[++i];
     else if (a === '--view' && hasVal) view = args[++i];
+    else if (a === '--bake-materials') {
+      bakeMaterials = num(args[++i], a);
+      if (bakeMaterials < 64 || bakeMaterials > 2048) throw new RangeError('--bake-materials must be from 64 to 2048');
+    }
     else if (a === '--studio-samples') {
       studioSamples = num(args[++i], a);
       if (![1, 4, 16].includes(studioSamples)) throw new RangeError('--studio-samples must be 1, 4 or 16');
@@ -107,6 +112,7 @@ function cmdEval(args) {
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
   }
   // Validate every requested output before the first export.
+  if (bakeMaterials !== undefined && !outs.length) throw new RangeError('--bake-materials requires --out <file.glb>');
   if (studioSamples !== undefined && !studioOut && !filmstripOut) {
     throw new RangeError('--studio-samples requires --render or --filmstrip');
   }
@@ -146,8 +152,8 @@ function cmdEval(args) {
   const lint = doLint ? scene.lint({ width, height, frame }) : undefined;
   if (!json && lint) console.log(lint.cliText);
   if (!json && r.expect_text) console.log(r.expect_text);
+  const bytes = outs.length ? scene.glb({ bakeMaterials }) : undefined;
   for (const o of outs) {
-    const bytes = scene.glb();
     writeOut(o, bytes);
     if (!json) console.log(`EXPORT ${o}: Exported GLB (${bytes.length} bytes) to ${o}`);
   }

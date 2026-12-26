@@ -216,7 +216,15 @@ pub mod core {
         }
 
         pub fn glb(&self) -> Result<Vec<u8>, String> {
-            neoblender_export::export_glb_bytes(neoblender_kernel::try_scene_for_glb(&self.session.scene)?.as_ref())
+            self.glb_with_materials(None)
+        }
+
+        pub fn glb_with_materials(&self, size: Option<u32>) -> Result<Vec<u8>, String> {
+            let mut ready = neoblender_kernel::try_scene_for_glb(&self.session.scene)?;
+            if let Some(n) = size {
+                ready = neoblender_render::bake::materials(ready, n)?;
+            }
+            neoblender_export::export_glb_bytes(&ready)
         }
 
         /// `neoblender eval --render out.png --view <view> -W <width> -H <height> [--frame f]`.
@@ -443,6 +451,12 @@ impl Session {
     /// Binary glTF of the scene (byte-identical to `neoblender eval --out x.glb`).
     pub fn glb(&self) -> Result<Vec<u8>, JsError> {
         self.core.glb().map_err(|e| JsError::new(&e))
+    }
+
+    /// Bake DSL materials into embedded PNGs for other viewers.
+    #[wasm_bindgen(js_name = glbBaked)]
+    pub fn glb_baked(&self, size: u32) -> Result<Vec<u8>, JsError> {
+        self.core.glb_with_materials(Some(size)).map_err(|e| JsError::new(&e))
     }
 
     /// Studio preview PNG. `view`: quad | iso | cam | front | right | left | back | top.

@@ -250,3 +250,34 @@ try {
   packed.free();
 }
 console.log('Named scene images, GLB pixels, quotas, replacement and snapshot isolation passed');
+
+// Bake materials on a temporary copy, with texture slots that need no
+// NeoBlender extras, while preserving the compact default delivery.
+const oak = '_x=cube(1)|mat("warm",tex="wood",scale=4.5)\ninst(_x,at=[(0,0,0),(2,0,0)])';
+const oakScene = new Scene();
+try {
+  oakScene.eval(oak);
+  const original = oakScene.glb();
+  const compact = glbInfo(original);
+  assert.equal(compact.mat.extras.neoblender.procedural.type, 'wood_grain');
+  assert.equal(compact.doc.images, undefined);
+  for (const bakeMaterials of [0, 63, 64.1, 2049, -1, NaN, null, '256']) {
+    assert.throws(() => oakScene.glb({ bakeMaterials }), /bakeMaterials/);
+  }
+  const bytes = oakScene.glb({ bakeMaterials: 128 });
+  const { doc, mat, pbr, pixels } = glbInfo(bytes);
+  assert.equal(doc.images.length, 3);
+  assert.equal(doc.meshes.length, 1);
+  assert.equal(mat.extras, undefined);
+  assert.deepEqual(pbr.baseColorFactor ?? [1, 1, 1, 1], [1, 1, 1, 1]);
+  for (const slot of [pbr.baseColorTexture, pbr.metallicRoughnessTexture, mat.normalTexture]) {
+    const data = pixels(slot);
+    assert.equal(data.length, 128 * 128 * 4);
+    assert.ok(new Set(data).size > 8);
+  }
+  assert.deepEqual(oakScene.glb(), original);
+  assert.deepEqual((await evaluate(oak, { bakeMaterials: 128 })).glb, bytes);
+  await assert.rejects(() => evaluate(oak, { bakeMaterials: 128, glb: false }), /requires glb/);
+} finally {
+  oakScene.free();
+}

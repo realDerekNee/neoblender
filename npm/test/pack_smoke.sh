@@ -31,6 +31,14 @@ npx --offline neoblender skill | grep -q '^name: neoblender' && echo "skill: ok"
 if npx --offline neoblender eval scene.hb --blend x.blend 2>/dev/null; then echo "--blend should fail in wasm"; exit 1; fi
 echo "native-only flag rejected: ok"
 
+printf '%s\n' 'part=cube(1)|mat("oak",tex="wood",scale=3)' > oak.nb
+npx --offline neoblender eval oak.nb --out compact.glb >/dev/null
+npx --offline neoblender eval oak.nb --out oak.glb --bake-materials 128 >/dev/null
+test "$(wc -c < oak.glb)" -gt "$(wc -c < compact.glb)"
+if npx --offline neoblender eval oak.nb --out bad.glb --bake-materials 63 2>/dev/null; then exit 1; fi
+test ! -e bad.glb
+echo "portable GLB maps and bounds: ok"
+
 cat > use.mjs <<'EOF'
 import { readFileSync } from 'node:fs';
 import { createTracer, evaluate, init, openLightMix, resolveSums, Scene, NeoBlenderError } from 'neoblender';
@@ -82,6 +90,8 @@ fi
 if [ -n "$hb" ]; then
   "$hb" eval scene.hb --out native.glb >/dev/null
   cmp -s a.glb native.glb || { echo "FAIL: .glb differs from $hb (needs a --features portable-math build)"; exit 1; }
+  "$hb" eval oak.nb --out native-oak.glb --bake-materials 128 >/dev/null
+  cmp -s oak.glb native-oak.glb || { echo "FAIL: portable maps differ from $hb"; exit 1; }
   echo "glb byte-identical to $hb"
 fi
 echo "pack smoke test passed"
