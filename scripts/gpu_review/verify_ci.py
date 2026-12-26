@@ -18,7 +18,7 @@ BINS = ("neoblender", "gpu_bench", "instanced", "production")
 SIDES = ("main", "candidate")
 
 
-def verify_package(args):
+def verify_package(args, *, candidate_only=False):
     pair = args.artifacts
     sums = {}
     for line in (pair / "SHA256SUMS").read_text().splitlines():
@@ -31,7 +31,7 @@ def verify_package(args):
     check(toolchain.split()[0] == args.run and "aarch64-apple-darwin" in toolchain
           and "--release --locked" in toolchain and "toolchain.txt" in sums, "unexpected toolchain")
     report = dict(run=args.run, toolchain=toolchain, files=sums, revisions={}, guards={})
-    for side in SIDES:
+    for side in (("candidate",) if candidate_only else SIDES):
         folder = pair / side
         sha = (folder / "revision").read_text().strip()
         check(sha == getattr(args, side) and side + "/revision" in sums, "wrong source revision")
@@ -62,8 +62,9 @@ def verify_package(args):
             path = folder / "shaders" / (name + ".metallib")
             check(str(path.relative_to(pair)) in sums and path.read_bytes().startswith(b"MTLB"),
                   f"invalid Metal library {path}")
-    check(all(sums["main/"+n] != sums["candidate/"+n] for n in ("neoblender", "gpu_bench")),
-          "duplicate package")
+    if not candidate_only:
+        check(all(sums["main/"+n] != sums["candidate/"+n] for n in ("neoblender", "gpu_bench")),
+              "duplicate package")
     return report
 
 
