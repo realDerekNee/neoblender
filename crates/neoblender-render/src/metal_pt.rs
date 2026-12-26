@@ -1851,6 +1851,7 @@ struct Gpu {
     path_log: Option<std::path::PathBuf>,
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    animation_queue: OnceLock<Result<Retained<ProtocolObject<dyn MTLCommandQueue>>, String>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     // Match the original device's transport definitions even when a later
     // render first requests an optional wavefront shading pipeline.
@@ -2725,6 +2726,7 @@ fn init() -> Result<Gpu, String> {
         path_log,
         dev,
         queue,
+        animation_queue: OnceLock::new(),
         lib,
         shader_defines,
         safe_math,
@@ -3413,6 +3415,19 @@ pub(crate) fn device_queue() -> Result<
     String,
 > {
     gpu().map(|g| (&*g.dev, &*g.queue))
+}
+
+/// Keep postprocessing ordered on one queue across both tracing slots.
+/// A display-only pass must not require denoiser weights or NN pipelines.
+pub(crate) fn animation_queue(overlap: bool) -> Result<&'static ProtocolObject<dyn MTLCommandQueue>, String> {
+    let g = gpu()?;
+    if !overlap {
+        return Ok(&g.queue);
+    }
+    g.animation_queue
+        .get_or_init(|| g.dev.newCommandQueue().ok_or("Metal animation queue".into()))
+        .as_deref()
+        .map_err(|e| e.clone())
 }
 
 /// The path tracer's command queue (an `id<MTLCommandQueue>`), so OIDN's Metal device can share it.
@@ -8543,8 +8558,8 @@ pub(crate) enum TraceFailure {
 }
 
 // A denoiser error cannot be corrected by resubmitting the path samples.
-fn animation_filter<T>(pending: Result<T, String>) -> Result<T, TraceFailure> {
-    pending.map_err(|e| TraceFailure::Fatal(format!("animation denoiser submission failed: {e}")))
+fn animation_filter<T>(stage: &str, result: Result<T, String>) -> Result<T, TraceFailure> {
+    result.map_err(|e| TraceFailure::Fatal(format!("animation denoiser {stage} failed: {e}")))
 }
 
 impl std::fmt::Display for TraceFailure {
@@ -9837,6 +9852,10 @@ impl GpuAnimSession {
         )>,
     ) -> Result<Option<PendingGpuFrame>, TraceFailure> {
         let (w, h) = (win.w, win.h);
+        let use_nn = denoise && !separate_filter && w >= 4 && h >= 4;
+        if use_nn {
+            crate::metal_nn::check_animation_size(w as usize, h as usize)?;
+        }
         let g = self.g;
         let dev = &*g.dev;
         let npx = (w as usize) * (h as usize);
@@ -11122,7 +11141,7 @@ impl GpuAnimSession {
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
                 .unwrap_or(0.75);
-            let (nn_pending, post_cb) = if denoise && w >= 4 && h >= 4 {
+            let (nn_pending, post_cb) = if use_nn {
                 let inputs = crate::metal_nn::Inputs {
                     color: &acc_c,
                     albedo: &acc_a,
@@ -11150,7 +11169,7 @@ impl GpuAnimSession {
                     })?;
                 (Some(nn), None)
             } else {
-                let q = crate::metal_nn::animation_queue(overlap)?;
+                let q = animation_queue(overlap)?;
                 let cb = q.commandBuffer().ok_or("post_only command buffer")?;
                 if let Some((event, value)) = dependency {
                     cb.encodeWaitForEvent_value(event, value);
@@ -11200,7 +11219,7 @@ impl GpuAnimSession {
                 need_temporal_aovs,
             };
             self.last_trace = pending.cbs.last().cloned();
-            if denoise && w >= 4 && h >= 4 {
+            if use_nn {
                 // Concurrent kernels on different queues can contend for
                 // the same GPU. Keep same-queue batching as the default
                 // candidate, and expose explicit `overlap` mode for testing.
@@ -11234,11 +11253,12 @@ impl GpuAnimSession {
                         // Preserve denoiser quality on devices that cannot
                         // allocate a second queue/event or private NN plan.
                         // The regular queue submission is behind the trace.
-                        crate::metal_nn::warn_once(&e);
+                        eprintln!("nb: animation NN overlap unavailable ({e}), using the shared Metal queue");
                         pending.wait_trace()?;
-                        let nn = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
+                        let nn =
+                            animation_filter("submission", crate::metal_nn::submit(w as usize, h as usize, &inputs))?;
                         let trace_end = pending.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
-                        let (v, gpu_ms, read_ms, _) = nn.wait_profiled(trace_end)?;
+                        let (v, gpu_ms, read_ms, _) = animation_filter("completion", nn.wait_profiled(trace_end))?;
                         let mut deferred = pending.finish()?;
                         deferred.hdr_color = v;
                         self.profile.denoise_gpu_ms += gpu_ms;
@@ -11284,7 +11304,7 @@ impl GpuAnimSession {
                 }
             }
         }
-        let pending = if denoise && !separate_filter && w >= 4 && h >= 4 {
+        let pending = if use_nn {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
                 albedo: &acc_a,
@@ -11296,15 +11316,16 @@ impl GpuAnimSession {
             };
             // read_anim_acc(None) returns unfiltered pixels. There is no
             // OIDN pass here, so never report that result as a denoised film.
-            Some(animation_filter(crate::metal_nn::submit(
-                w as usize, h as usize, &inputs,
-            ))?)
+            Some(animation_filter(
+                "submission",
+                crate::metal_nn::submit(w as usize, h as usize, &inputs),
+            )?)
         } else {
             None
         };
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         let denoised_opt = if let Some(p) = pending {
-            let (v, gpu_ms, read_ms, _) = p.wait_profiled(trace_end).map_err(TraceFailure::Incomplete)?;
+            let (v, gpu_ms, read_ms, _) = animation_filter("completion", p.wait_profiled(trace_end))?;
             self.profile.denoise_gpu_ms += gpu_ms;
             self.profile.readback_cpu_ms += read_ms;
             Some(v)
@@ -12121,17 +12142,19 @@ mod shutter_tests {
 
     #[test]
     fn failed_animation_filter_cannot_publish_an_unfiltered_frame_or_retry() {
-        let mut submissions = 0;
-        let result = trace_shutter(2, 1, |_, _, _, _| {
-            submissions += 1;
-            let frame = animation_filter::<()>(Err("mock NN refused 96 x 64".into()))?;
-            Ok(Some(frame))
-        });
-        assert_eq!(submissions, 1);
-        assert_eq!(
-            result.unwrap_err(),
-            "animation denoiser submission failed: mock NN refused 96 x 64"
-        );
+        for stage in ["submission", "completion"] {
+            let mut submissions = 0;
+            let result = trace_shutter(2, 1, |_, _, _, _| {
+                submissions += 1;
+                let frame = animation_filter::<()>(stage, Err("mock NN refused 96 x 64".into()))?;
+                Ok(Some(frame))
+            });
+            assert_eq!(submissions, 1);
+            assert_eq!(
+                result.unwrap_err(),
+                format!("animation denoiser {stage} failed: mock NN refused 96 x 64")
+            );
+        }
     }
 
     #[test]
