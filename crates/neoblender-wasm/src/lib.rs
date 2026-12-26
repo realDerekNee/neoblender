@@ -261,7 +261,7 @@ pub mod core {
             look: &str,
             exposure: f32,
         ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
-            self.render_pathtrace_budget_png(width, height, samples, frame, denoise, look, exposure, samples)
+            self.render_pathtrace_budget_png(width, height, samples, frame, denoise, look, exposure, samples, None)
         }
 
         #[cfg(feature = "pathtrace")]
@@ -276,6 +276,7 @@ pub mod core {
             look: &str,
             exposure: f32,
             glass_samples: u32,
+            seed: Option<u32>,
         ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
             use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
             let glass_samples = super::glass_budget(samples, glass_samples)?;
@@ -287,6 +288,7 @@ pub mod core {
                 height,
                 samples,
                 glass_samples,
+                seed: seed.map_or_else(|| PathTraceOptions::default().seed, u64::from),
                 denoise,
                 view,
                 exposure,
@@ -333,7 +335,7 @@ pub fn version() -> String {
 pub fn features() -> String {
     let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg", "images"];
     if cfg!(feature = "pathtrace") {
-        f.extend(["pathtrace", "glass-samples"]);
+        f.extend(["pathtrace", "glass-samples", "pathtrace-seed"]);
         if cfg!(target_arch = "wasm32") {
             f.push("agx-lut");
         }
@@ -538,14 +540,56 @@ impl Session {
         exposure: f32,
         glass_samples: u32,
     ) -> Result<Vec<u8>, JsError> {
+        self.render_pathtrace_seeded(
+            width,
+            height,
+            samples,
+            frame,
+            denoise,
+            look,
+            exposure,
+            glass_samples,
+            None,
+        )
+    }
+
+    /// Set the sample pattern explicitly without changing the original bindings.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = renderPathtraceSeeded)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_pathtrace_seeded(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        denoise: bool,
+        look: &str,
+        exposure: f32,
+        glass_samples: u32,
+        seed: Option<u32>,
+    ) -> Result<Vec<u8>, JsError> {
         let (png, trace_ms, denoise_ms, denoiser) = self
             .core
-            .render_pathtrace_budget_png(width, height, samples, frame, denoise, look, exposure, glass_samples)
+            .render_pathtrace_budget_png(
+                width,
+                height,
+                samples,
+                frame,
+                denoise,
+                look,
+                exposure,
+                glass_samples,
+                seed,
+            )
             .map_err(|e| JsError::new(&e))?;
         PT_STATS.with(|s| {
             let mut stats = serde_json::json!({
                 "trace_ms": trace_ms, "denoise_ms": denoise_ms, "denoiser": denoiser
             });
+            if let Some(seed) = seed {
+                stats["seed"] = seed.into();
+            }
             if glass_samples > samples {
                 stats["requested_spp"] = samples.into();
                 stats["requested_glass_spp"] = glass_samples.into();
@@ -746,6 +790,13 @@ impl LightMix {
         let opts = self.mixer.frame().options();
         let mut settings = serde_json::json!({"width":opts.width, "height":opts.height, "samples":opts.samples,
             "look":opts.view.name(), "exposure":opts.exposure, "denoise":opts.denoise});
+        // Native EXRs may contain a full u64. Never round its value
+        // through JSON.parse or imply that a JS renderer can accept it.
+        if let Ok(seed) = u32::try_from(opts.seed) {
+            settings["seed"] = seed.into();
+        } else {
+            settings["seed64"] = opts.seed.to_string().into();
+        }
         if opts.glass_samples > opts.samples {
             settings["glassSamples"] = opts.glass_samples.into();
         }

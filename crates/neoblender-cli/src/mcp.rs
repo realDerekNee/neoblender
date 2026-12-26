@@ -280,6 +280,7 @@ pub fn tool_schemas() -> Value {
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
                     "samples": { "type": "integer", "description": "12 pathtrace/relight, 32 Cycles/EEVEE" },
+                    "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295u64, "description": "Repeatable CPU sample pattern for pathtrace or relight" },
                     "glass_samples": { "type": "integer", "minimum": 1, "description": "Total CPU samples on directly visible glass in pathtrace or relight, at least samples" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
@@ -704,21 +705,26 @@ fn dispatch_tool(
                 })
                 .transpose()?
                 .unwrap_or_default();
+            let seed = crate::requests::request_seed(args, matches!(mode, "pathtrace" | "relight"), &mut device)?;
             let requested_glass = crate::requests::number(args, "glass_samples")?;
             if requested_glass.is_some() && !matches!(mode, "pathtrace" | "relight") {
                 return Err("glass_samples requires pathtrace or relight mode".into());
             }
             let glass_samples = crate::requests::glass_budget(requested_glass, samples, "glass_samples", &mut device)?;
-            let sampling = if glass_samples > 0 {
-                format!("{samples} base spp, {glass_samples} glass")
+            let mut sampling = if glass_samples > 0 {
+                format!("{samples} base spp, {glass_samples} glass spp")
             } else {
-                samples.to_string()
+                format!("{samples} spp")
             };
+            if args.get("seed").is_some() {
+                sampling.push_str(&format!(", seed {seed}"));
+            }
             let opts = PathTraceOptions {
                 width: w,
                 height: h,
                 samples,
                 glass_samples,
+                seed,
                 denoise,
                 view,
                 exposure,
@@ -788,7 +794,7 @@ fn dispatch_tool(
                     let capture_ms = (t0.elapsed().as_secs_f64() * 1000.0 - ms).max(0.0);
                     let png = img.encode_png();
                     let text = format!(
-                        "Relit in {:.0} ms{} ({}x{}, {} spp). Light groups: {}. Gains multiply each group's light (0 = off); a preview of the edit — keep it with shot(..., key=) or the lights' energy.",
+                        "Relit in {:.0} ms{} ({}x{}, {}). Light groups: {}. Gains multiply each group's light (0 = off); a preview of the edit — keep it with shot(..., key=) or the lights' energy.",
                         ms,
                         if traced { format!(" after a {capture_ms:.0} ms capture") } else { String::new() },
                         w, h, sampling,
@@ -866,12 +872,12 @@ fn dispatch_tool(
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
                         neoblender_render::region::remember(&img, &session.scene, &ev, &opts, &st);
                         Ok(vec![
-                            json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {} spp, denoise={}, {:.1}ms)", p, w, h, sampling, denoise, ms)}),
+                            json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {}, denoise={}, {:.1}ms)", p, w, h, sampling, denoise, ms)}),
                         ])
                     } else {
                         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                         Ok(vec![
-                            json!({"type":"text","text":format!("PathTrace ({}x{}, {} spp, {:.1}ms)", w, h, sampling, ms)}),
+                            json!({"type":"text","text":format!("PathTrace ({}x{}, {}, {:.1}ms)", w, h, sampling, ms)}),
                             json!({"type":"image","data":b64,"mimeType":"image/png"}),
                         ])
                     }
@@ -1139,6 +1145,13 @@ mod tests {
         };
         let traced = |v: &[Value]| v[0]["text"].as_str().unwrap().contains(" capture");
         for bad in [
+            json!({"seed":0,"mode":"cam"}),
+            json!({"seed":null}),
+            json!({"seed":42,"device":"gpu"}),
+            json!({"seed":-1}),
+            json!({"seed":"7"}),
+            json!({"seed":0.5}),
+            json!({"seed":4294967296u64}),
             json!({"glass_samples":0}),
             json!({"glass_samples":1}),
             json!({"glass_samples":3,"device":"gpu"}),
@@ -1157,7 +1170,13 @@ mod tests {
         ] {
             assert!(request("nb_render", render(bad)).is_err());
         }
+        let direct = request("nb_render", render(json!({"mode":"pathtrace","seed":0}))).unwrap();
+        assert!(direct[0]["text"].as_str().unwrap().contains("seed 0"));
+        let locked = request("nb_render", render(json!({"seed":0}))).unwrap();
+        assert!(traced(&locked));
+        assert_eq!(locked[1]["data"], direct[1]["data"]);
         let first = request("nb_render", render(json!({}))).unwrap();
+        assert_ne!(first[1]["data"], locked[1]["data"]);
         assert!(traced(&first));
         let edit = request(
             "nb_render",
@@ -1171,6 +1190,8 @@ mod tests {
         assert!(!traced(&back));
         assert_eq!(first[1]["data"], back[1]["data"]);
         for options in [
+            json!({"seed":0}),
+            json!({"seed":u32::MAX}),
             json!({"glass_samples":4}),
             json!({"glass_samples":8}),
             json!({"denoise":true}),

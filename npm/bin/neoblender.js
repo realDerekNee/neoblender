@@ -28,6 +28,7 @@ USAGE:
         ? `
     --pathtrace <out.png>  CPU path tracer (single-threaded here; A-Trous denoiser, analytic AgX by default)
     --samples N --glass-samples N (total on visible glass, at least --samples)
+    --seed N (path tracing, 0 through 4294967295)
     --no-denoise --look agx|agx-punchy|standard --exposure EV
     --agx-lut <base.cube>  Use a local AgX Base sRGB table with agx or agx-punchy`
         : ''
@@ -129,7 +130,7 @@ function cmdEval(args) {
   let scriptPath = null, lutPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
-  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples;
+  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples, seed;
   let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
@@ -157,6 +158,13 @@ function cmdEval(args) {
       lutPath = args[++i];
     }
     else if (a === '--glass-samples') glassSamples = num(args[++i], a);
+    else if (a === '--seed') {
+      const value = args[++i];
+      if (seed !== undefined || !/^\+?\d+$/.test(value) || Number(value) > 0xFFFFFFFF) {
+        throw new RangeError('--seed expects one unsigned 32-bit number');
+      }
+      seed = Number(value);
+    }
     else if (a === '--studio-samples') {
       studioSamples = num(args[++i], a);
       if (![1, 4, 16].includes(studioSamples)) throw new RangeError('--studio-samples must be 1, 4 or 16');
@@ -188,6 +196,12 @@ function cmdEval(args) {
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
   }
   // Validate every requested output before the first export.
+  if (seed !== undefined) {
+    if (!ptOut) throw new RangeError('--seed requires --pathtrace');
+    if (!features().includes('pathtrace-seed')) {
+      throw new NeoBlenderError('--seed: this build does not support a path tracing seed', 'eval');
+    }
+  }
   if (glassSamples !== undefined) {
     if (!ptOut) throw new RangeError('--glass-samples requires --pathtrace');
     if (glassSamples < samples) throw new RangeError('--glass-samples must be at least --samples');
@@ -269,7 +283,7 @@ function cmdEval(args) {
   }
   let profile;
   if (ptOut) {
-    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, frame, denoise: !noDenoise, look, exposure });
+    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, seed, frame, denoise: !noDenoise, look, exposure });
     profile = stats.agx_profile;
     writeOut(ptOut, png);
     if (!json) {
@@ -286,6 +300,7 @@ function cmdEval(args) {
     const report = { ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, frame, summary: r.summary, expect: r.expect, lint };
     if (ptOut) {
       report.pathtrace = { requested_spp: samples, look };
+      if (seed !== undefined) report.pathtrace.seed = seed;
       if (glassSamples > samples) report.pathtrace.requested_glass_spp = glassSamples;
       if (profile) report.pathtrace.agx_profile = profile;
     }

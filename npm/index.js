@@ -413,7 +413,7 @@ export class Scene {
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
@@ -421,19 +421,29 @@ export class Scene {
     rasterSize(width, height, denoise ? 60 : 24);
     frameNumber(frame);
     const focus = focusedGlass(samples, glassSamples, this._s.renderPathtraceGlass);
+    if (seed !== undefined) {
+      uint(seed, 'seed');
+      if (typeof this._s.renderPathtraceSeeded !== 'function') {
+        throw new NeoBlenderError('This build does not support a path tracing seed.', 'eval');
+      }
+    }
     if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for renderPathtrace');
     if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
       throw new RangeError('exposure must be finite in f32');
     }
     const t0 = performance.now();
-    const png = call(() => focus
-      ? this._s.renderPathtraceGlass(width, height, samples, frame, denoise, String(look), exposure, glassSamples)
-      : this._s.renderPathtrace(width, height, samples, frame, denoise, String(look), exposure));
+    const png = call(() => {
+      const args = [width, height, samples, frame, denoise, String(look), exposure];
+      if (seed !== undefined) return this._s.renderPathtraceSeeded(...args, glassSamples ?? samples, seed);
+      if (focus) return this._s.renderPathtraceGlass(...args, glassSamples);
+      return this._s.renderPathtrace(...args);
+    });
     const st = JSON.parse(wasm.lastPathtraceStats());
     const stats = { total_ms: performance.now() - t0, denoiser: st.denoiser };
     if (/^(agx|agx[-_]punchy|punchy)$/i.test(look) && typeof wasm.agxProfile === 'function') {
       stats.agx_profile = agxProfile();
     }
+    if (seed !== undefined) stats.seed = st.seed;
     if (focus) Object.assign(stats, { requested_spp: st.requested_spp, requested_glass_spp: st.requested_glass_spp });
     return { png, stats };
   }
@@ -510,7 +520,7 @@ export class Scene {
  * One-shot: evaluate a script and return what was asked for.
  * @param {string} src NeoBlender DSL
  * @param {object} [opts] `{lint=true, glb=true, bakeMaterials?, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
- *   pathtrace=false|{samples, glassSamples, denoise, look, exposure}, width=800, height=600, frame}`
+ *   pathtrace=false|{samples, glassSamples, seed, denoise, look, exposure}, width=800, height=600, frame}`
  */
 export async function evaluate(src, opts = {}) {
   await init();
@@ -524,6 +534,7 @@ export async function evaluate(src, opts = {}) {
         s.addImage(name, image?.width, image?.height, image?.rgba);
       }
     }
+    if (opts.seed !== undefined) throw new RangeError('put seed inside the pathtrace options');
     if (opts.glassSamples !== undefined) throw new RangeError('put glassSamples inside the pathtrace options');
     if (opts.studioSamples !== undefined && !opts.render && !opts.filmstrip) {
       throw new RangeError('studioSamples requires render or filmstrip');

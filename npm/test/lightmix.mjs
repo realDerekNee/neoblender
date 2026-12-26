@@ -7,6 +7,8 @@ await init();
 const scene = new Scene();
 if (!features().includes('pathtrace')) {
   assert.equal(features().includes('glass-samples'), false);
+  assert.equal(features().includes('pathtrace-seed'), false);
+  assert.throws(() => scene.renderPathtrace({ samples: 1, seed: 0 }), /path tracer/);
   assert.equal(features().includes('agx-lut'), false);
   assert.throws(() => agxProfile(), /AgX table support/);
   assert.throws(() => setAgxLut(null), /AgX table support/);
@@ -23,6 +25,45 @@ const script = readFileSync(source, 'utf8') + '\nlook("cinema")';
 const size = { width: 41, height: 23, frame: 17.25, samples: 4 };
 scene.eval(script);
 assert.ok(features().includes('glass-samples'));
+assert.ok(features().includes('pathtrace-seed'));
+for (const seed of [null, false, '7', NaN, -1, 4.1, Infinity, 2 ** 32]) {
+  assert.throws(() => scene.renderPathtrace({ ...size, seed }), RangeError);
+}
+const defaultFilm = scene.renderPathtrace(size);
+assert.ok(!('seed' in defaultFilm.stats));
+assert.deepEqual(defaultFilm.png, scene.renderPathtrace({ ...size, seed: 42 }).png);
+for (const seed of [0, 4294967295]) {
+  const options = { ...size, seed, glassSamples: 9, denoise: seed === 0 };
+  const direct = scene.renderPathtrace(options);
+  assert.equal(direct.stats.seed, seed);
+  assert.notDeepEqual(direct.png, scene.renderPathtrace({ ...options, seed: 42 }).png);
+  const capture = scene.captureLightMix(options);
+  try {
+    assert.equal(capture.settings.seed, seed);
+    assert.deepEqual(direct.png, capture.png());
+    const reopened = openLightMix(capture.exr({ compression: 'zip' }));
+    try {
+      assert.deepEqual(reopened.settings, capture.settings);
+      assert.deepEqual(reopened.png(), direct.png);
+    } finally { reopened.free(); }
+    if (seed !== 0) {
+      // Mock a native 64-bit seed inside the same EXR attribute length.
+      const bytes = Buffer.from(capture.exr());
+      const budget = '"glass_samples":9,"seed":4294967295';
+      const offset = bytes.indexOf(budget);
+      assert.ok(offset > 0);
+      bytes.write('"seed":18446744073709551614'.padEnd(budget.length), offset);
+      const wide = openLightMix(bytes);
+      try {
+        assert.equal(wide.settings.seed, undefined);
+        assert.equal(wide.settings.seed64, '18446744073709551614');
+        const roundtrip = openLightMix(wide.exr({ compression: 'zip' }));
+        try { assert.deepEqual(roundtrip.settings, wide.settings); }
+        finally { roundtrip.free(); }
+      } finally { wide.free(); }
+    }
+  } finally { capture.free(); }
+}
 for (const glassSamples of [null, false, '7', NaN, 0, 3, 4.1, Infinity, 2 ** 32]) {
   assert.throws(() => scene.renderPathtrace({ ...size, glassSamples }), RangeError);
   assert.throws(() => scene.captureLightMix({ ...size, glassSamples }), RangeError);

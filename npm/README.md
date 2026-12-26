@@ -232,6 +232,33 @@ For the Node CLI, the file must load successfully before any export.
 The JSON report includes `pathtrace.agx_profile`. The JS API reports the
 same value in `renderPathtrace(...).stats.agx_profile`.
 
+## Repeatable CPU sampling
+
+```js
+const shot = { width: 320, height: 240, samples: 12, glassSamples: 24, seed: 0 };
+const { stats } = scene.renderPathtrace(shot);
+const capture = scene.captureLightMix(shot);
+try {
+  console.log(stats.seed, capture.settings.seed);
+} finally {
+  capture.free();
+}
+```
+
+Check `features().includes('pathtrace-seed')` for direct rendering support.
+The optional seed is an integer from 0 through 4294967295. Omitting it
+retains the default of 42. The Node CLI accepts `--seed 0` with
+`--pathtrace`. Pass `evaluate(src, { pathtrace: { seed: 0 } })` for a
+one-shot render. An explicit seed appears in the path trace stats.
+Use the same dimensions, camera, samples, denoiser and display transform
+when comparing renders.
+
+LightMix reports the actual seed. Files from native Rust callers can
+store a larger, 64-bit seed. In that case `settings.seed64` is its exact
+decimal string and `settings.seed` is absent. You can relight and export
+these captures without changing their seed. Reproducing the original
+paths with such a seed requires the native Rust API.
+
 ## More samples on visible glass
 
 ```js
