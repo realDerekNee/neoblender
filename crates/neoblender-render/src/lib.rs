@@ -8,13 +8,8 @@
 
 mod adaptive;
 
-/// Opt-in path shared by the CLI, MCP and HTTP hosts. No change to scene serialization.
-pub fn renderer_core_enabled() -> bool {
-    matches!(
-        neoblender_ir::envvar::var("RENDER_CORE").as_deref(),
-        Ok("1" | "on" | "true")
-    )
-}
+mod renderer_core;
+pub use renderer_core::{renderer_core_enabled, studio_render_scope};
 pub mod bake;
 pub mod blender_prep;
 mod bloom;

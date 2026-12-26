@@ -671,7 +671,7 @@ fn dispatch_tool(
                 ..
             } = opts;
             let frame = crate::requests::frame(args)?.unwrap_or(session.scene.timeline.start_frame as f64);
-            crate::studio_shots::prefer_core_for(&session.scene);
+            let _core = neoblender_render::studio_render_scope(&session.scene);
             neoblender_render::apply_render_settings(&session.scene);
             let mut sampling = if glass_samples > 0 {
                 format!("{samples} base spp, {glass_samples} glass spp")
