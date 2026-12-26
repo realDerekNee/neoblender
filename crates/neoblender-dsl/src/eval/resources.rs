@@ -23,11 +23,20 @@ struct Recipe {
     projection: Option<images::Projection>,
 }
 
+#[derive(Debug, Clone)]
+struct Primitive {
+    mesh: String,
+    pivot: Vec3,
+    revision: usize,
+}
+
 #[derive(Debug, Default, Clone)]
 pub(super) struct Resources {
     // Valid while evaluating one script. The public Scene can change between calls.
-    primitives: HashMap<Recipe, (String, Vec3)>,
+    primitives: HashMap<Recipe, Primitive>,
+    revisions: HashMap<String, usize>,
     pub(super) tracks: super::tracks::Index,
+    pub(super) relations: super::relations::Relations,
     // Narrow candidates by color and surface properties, always verify the entire Material.
     custom: HashMap<(String, [u32; 3], u32, u32), Vec<String>>,
     aliases: HashMap<String, String>,
@@ -37,16 +46,28 @@ pub(super) struct Resources {
 impl Resources {
     pub(super) fn finish(&mut self) {
         self.primitives.clear();
+        self.revisions.clear();
         self.tracks.clear();
+        self.relations = Default::default();
         self.pictures.finish();
     }
 
+    // Replacing a mesh invalidates any recipe that referred to the old
+    // value, even when the same name is deleted and reused in one script.
+    // Tag the change once instead of walking all cached recipes per edit.
     pub(super) fn forget_mesh(&mut self, key: &str) {
-        self.primitives.retain(|_, (mid, _)| mid != key);
+        if !self.primitives.is_empty() {
+            *self.revisions.entry(key.to_owned()).or_default() += 1;
+        }
     }
 
-    pub(super) fn forget_meshes(&mut self, keys: &std::collections::HashSet<String>) {
-        self.primitives.retain(|_, (mid, _)| !keys.contains(mid));
+    fn revision(&self, key: &str) -> usize {
+        self.revisions.get(key).copied().unwrap_or_default()
+    }
+
+    fn primitive(&self, key: &Recipe) -> Option<(String, Vec3)> {
+        let cached = self.primitives.get(key)?;
+        (cached.revision == self.revision(&cached.mesh)).then(|| (cached.mesh.clone(), cached.pivot))
     }
 
     pub(super) fn material(&self, name: String) -> String {
@@ -154,7 +175,7 @@ impl SceneSession {
             ground,
             projection,
         };
-        let cached = self.resources.primitives.get(&key).cloned();
+        let cached = self.resources.primitive(&key);
         let mut part = if cached.is_some() {
             MeshPart::from_mesh(TriMesh::default())
         } else {
@@ -194,7 +215,12 @@ impl SceneSession {
             };
             part.mesh.transform(&neoblender_ir::Mat4::from_translation(-pivot));
             let mesh_id = self.store_mesh(id, std::mem::take(&mut part.mesh));
-            self.resources.primitives.insert(key, (mesh_id.clone(), pivot));
+            let value = Primitive {
+                mesh: mesh_id.clone(),
+                pivot,
+                revision: self.resources.revision(&mesh_id),
+            };
+            self.resources.primitives.insert(key, value);
             (mesh_id, pivot)
         };
         self.publish_object(id, &part, mesh_id, (pivot + shift).to_array());
@@ -206,14 +232,11 @@ impl SceneSession {
         let mut key = format!("mesh_{id}");
         let mut suffix = 0;
         while self.scene.meshes.contains_key(&key)
-            && self.scene.objects.values().any(|o| o.id != id && o.mesh_id == key)
+            && self.resources.relations.shared(&self.scene.objects, &key, Some(id))
         {
             // A colon cannot occur in an ordinary DSL identifier.
             suffix += 1;
             key = format!("mesh:{id}:{suffix}");
-        }
-        if self.scene.meshes.contains_key(&key) {
-            self.resources.forget_mesh(&key);
         }
         self.put_mesh(key.clone(), mesh);
         key
@@ -284,13 +307,12 @@ impl SceneSession {
             if let Some(mode) = images::projection(&self.scene.materials[&material], args, has_uvs)? {
                 let uvs = images::projected_uvs(mesh, mode);
                 if uvs != mesh.uvs {
-                    if self.scene.objects.values().any(|o| o.id != id && o.mesh_id == key) {
+                    if self.resources.relations.shared(&self.scene.objects, &key, Some(id)) {
                         let mut copy = mesh.clone();
                         copy.uvs = uvs;
                         let private = self.store_mesh(id, copy);
-                        self.scene.objects.get_mut(id).unwrap().mesh_id = private;
+                        self.change_mesh(id, private);
                     } else {
-                        self.resources.forget_mesh(&key);
                         self.put_uvs(&key, uvs);
                     }
                 }

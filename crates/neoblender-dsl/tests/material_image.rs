@@ -312,3 +312,39 @@ fn invalid_map_edits_roll_back_and_a_path_is_rechecked_between_calls() {
     assert_eq!(serde_json::to_value(&s.scene).unwrap(), saved);
     std::fs::remove_file(p).unwrap();
 }
+
+#[test]
+fn batched_projections_keep_the_last_owner_and_retire_the_original_recipe() {
+    let dir = std::env::temp_dir().join(format!("nb-img-shared-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let art = svg(&dir, "art.svg");
+    let mut s = eval("anchor=empty()");
+    let before = serde_json::to_value(&s.scene).unwrap();
+    let script = format!(
+        r#"
+        a=box(2,0.05,3)
+        b=box(2,0.05,3)
+        c=box(2,0.05,3)
+        d=box(2,0.05,3)
+        set_material(a,"paper",image="{art}",project="flat")
+        set_material(b,"paper",image="{art}",project="flat")
+        delete(c)
+        set_material(d,"paper",image="{art}",project="flat")
+        plain=box(2,0.05,3)
+        other=box(2,0.05,3)
+    "#
+    );
+    assert!(s.eval_script_checked(&script, false, |_| Err("reject".into())).is_err());
+    assert_eq!(before, serde_json::to_value(&s.scene).unwrap());
+    s.eval_script(&script, false).unwrap();
+    let key = |id: &str| s.scene.objects[id].mesh_id.clone();
+    assert_eq!(key("d"), "mesh_a");
+    assert_ne!(key("a"), key("d"));
+    assert_ne!(key("b"), key("d"));
+    assert_eq!(key("plain"), key("other"));
+    let projected = &s.scene.meshes[&key("a")].uvs;
+    assert_eq!(projected, &s.scene.meshes[&key("b")].uvs);
+    assert_eq!(projected, &s.scene.meshes[&key("d")].uvs);
+    assert_ne!(projected, &s.scene.meshes[&key("plain")].uvs);
+    std::fs::remove_dir_all(dir).ok();
+}

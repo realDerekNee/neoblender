@@ -266,20 +266,17 @@ impl SceneSession {
             let bid = spec.backdrop_id();
             let mesh_key = format!("mesh_{bid}");
             self.put_mesh(mesh_key.clone(), TriMesh::new(Vec::new(), Vec::new()));
-            self.scene.objects.insert(
-                bid.clone(),
-                SceneObject {
-                    id: bid.clone(),
-                    mesh_id: mesh_key,
-                    material_id: bid.clone(),
-                    transform: Transform::IDENTITY,
-                    parent: None,
-                    rig_attach: None,
-                    visible: true,
-                    collection: "shot".into(),
-                    tags: vec!["backdrop".into()],
-                },
-            );
+            self.put_object(SceneObject {
+                id: bid.clone(),
+                mesh_id: mesh_key,
+                material_id: bid.clone(),
+                transform: Transform::IDENTITY,
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "shot".into(),
+                tags: vec!["backdrop".into()],
+            });
         }
         self.managed_lights.push(ManagedLight::Shot {
             spec: Box::new(spec),
@@ -300,7 +297,7 @@ impl SceneSession {
             .map(|o| (o.id.clone(), o.material_id.clone()))
             .collect();
         for (oid, mid) in gone {
-            self.scene.objects.remove(&oid);
+            self.take_object(&oid);
             if mid.contains("__shot") {
                 self.scene.materials.remove(&mid);
             }
@@ -485,7 +482,7 @@ impl SceneSession {
                 if let Some(v) = self.scene.ray_visibility.get(id).copied() {
                     self.scene.ray_visibility.insert(c.id.clone(), v);
                 }
-                self.scene.objects.insert(c.id.clone(), c);
+                self.put_object(c);
             }
         }
         Ok(made)
@@ -504,7 +501,7 @@ impl SceneSession {
         self.drop_copies(id);
         for (lights, backdrop, hidden) in gone {
             self.scene.lights.retain(|l| !lights.contains(&l.id));
-            if let Some(o) = self.scene.objects.remove(&backdrop) {
+            if let Some(o) = self.take_object(&backdrop) {
                 self.remove_mesh(&o.mesh_id);
                 self.scene.materials.remove(&o.material_id);
             }

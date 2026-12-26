@@ -97,6 +97,9 @@ impl SceneSession {
     }
 
     pub(super) fn put_mesh(&mut self, key: String, mesh: TriMesh) {
+        if self.scene.meshes.contains_key(&key) {
+            self.resources.forget_mesh(&key);
+        }
         if let Some(log) = &mut self.edits.0 {
             let old = self.scene.meshes.insert(key.clone(), mesh);
             log.meshes.entry(key).or_insert_with(|| old.map(Box::new));
@@ -107,12 +110,14 @@ impl SceneSession {
 
     pub(super) fn remove_mesh(&mut self, key: &str) {
         let old = self.scene.meshes.remove(key);
+        self.resources.forget_mesh(key);
         if let (Some(log), Some(mesh)) = (&mut self.edits.0, old) {
             remember(&mut log.meshes, key, Some(mesh));
         }
     }
 
     pub(super) fn put_uvs(&mut self, key: &str, uvs: Vec<[f64; 2]>) {
+        self.resources.forget_mesh(key);
         let mesh = self.scene.meshes.get_mut(key).unwrap();
         let old = std::mem::replace(&mut mesh.uvs, uvs);
         if let Some(log) = &mut self.edits.0 {
