@@ -10112,7 +10112,8 @@ impl GpuAnimSession {
             // A sparse repair may reuse the pool allocated for a full observation.
             // Never allocate extra space or expose stale lanes from a different image.
             let available = need_paths.max(wf.cap_paths.min(npx));
-            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, available) {
+            let compact_limit = if paced { batch } else { u32::MAX };
+            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, available, compact_limit) {
                 params.sample_start = sample_start + step.start;
                 params.sample_count = step.samples;
                 let rows = if step.live == 0 {
@@ -12538,7 +12539,7 @@ mod moving_glass_tests {
         assert_eq!(animation_batch_limit(true, true, adaptive), 4);
         assert_eq!(animation_batch_limit(false, false, 16), 16);
         let step = animation_batch_limit(true, false, 16);
-        let samples = temporal::batches(None, 224 * 128, 16, step, step, 224 * 128)
+        let samples = temporal::batches(None, 224 * 128, 16, step, step, 224 * 128, step)
             .map(|b| (b.start, b.samples))
             .collect::<Vec<_>>();
         assert_eq!(samples, (0..16).map(|i| (i, 1)).collect::<Vec<_>>());
