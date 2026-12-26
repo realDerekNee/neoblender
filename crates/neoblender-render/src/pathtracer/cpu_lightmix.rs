@@ -43,8 +43,8 @@ pub(super) trait Record {
 impl Record for () {}
 
 pub(super) trait Layers {
-    fn flat_world(&self, ctx: &Ctx, cam: &CpuCam, mode: CpuGuideMode) -> Option<cpu_film::FlatWorld> {
-        cpu_film::FlatWorld::new(ctx, cam, mode)
+    fn world_tiles(&self, ctx: &Ctx, cam: &CpuCam, mode: CpuGuideMode) -> Option<cpu_film::WorldTiles> {
+        cpu_film::WorldTiles::new(ctx, cam, mode)
     }
 
     fn bands(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = impl Record + Send + '_>;
@@ -213,7 +213,7 @@ mod background_tests {
     // Keep a regular estimator independent of any projected camera tiles.
     struct Full(Film);
     impl Layers for Full {
-        fn flat_world(&self, _: &Ctx, _: &CpuCam, _: CpuGuideMode) -> Option<cpu_film::FlatWorld> {
+        fn world_tiles(&self, _: &Ctx, _: &CpuCam, _: CpuGuideMode) -> Option<cpu_film::WorldTiles> {
             None
         }
 
@@ -265,17 +265,57 @@ env("solid",color=#c28d2e,strength=.4123)
             w: 55,
             h: 39,
         });
-        for (background, window, mode, adaptive) in [
-            (None, None, CpuGuideMode::Off, false),
-            (None, crop, CpuGuideMode::Standard, true),
-            (Some([0.141, 0.014, 16.5]), crop, CpuGuideMode::Standard, false),
-            (Some([0.24, 1.4, 1048576.]), None, CpuGuideMode::Hdr, true),
+        let map = crate::textures::LoadedMap {
+            spec: neoblender_ir::ImageMap {
+                path: String::new(),
+                transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                wrap_s: 1001,
+                wrap_t: 1001,
+                flip_y: false,
+                srgb: false,
+                channel: 0,
+                uv_set: 0,
+                nearest: false,
+            },
+            image: std::sync::Arc::new(crate::textures::Image {
+                width: 2,
+                height: 2,
+                rgba: vec![0, 0, 0, 255, 255, 0, 255, 255, 0, 128, 70, 255, 70, 65, 199, 255],
+            }),
+        };
+        let flat = ctx.env.clone();
+        let directional = std::sync::Arc::new(EnvMap::from_environment_sized(
+            &neoblender_ir::Environment {
+                preset: neoblender_ir::EnvPreset::Sunset,
+                ..Default::default()
+            },
+            16,
+            8,
+        ));
+        for (background, window, mode, adaptive, mapped, sky) in [
+            (None, None, CpuGuideMode::Off, false, false, false),
+            (None, crop, CpuGuideMode::Standard, true, false, false),
+            (
+                Some([0.141, 0.014, 16.5]),
+                crop,
+                CpuGuideMode::Standard,
+                false,
+                false,
+                true,
+            ),
+            (Some([0.24, 1.4, 1048576.]), None, CpuGuideMode::Hdr, true, false, false),
+            (Some([1.; 3]), None, CpuGuideMode::Hdr, true, true, false),
+            (None, crop, CpuGuideMode::Standard, false, true, false),
+            (None, crop, CpuGuideMode::Standard, true, false, true),
+            (None, None, CpuGuideMode::Off, false, false, true),
         ] {
             ctx.camera_background = background;
+            ctx.camera_background_map = mapped.then(|| map.clone());
+            ctx.env = if sky { directional.clone() } else { flat.clone() };
             let win = Window::new(opts.width, opts.height, window);
             let cam = CpuCam::from_rays(win, &rays, 0., 3.);
             let pixels = (win.w * win.h) as usize;
-            let world = cpu_film::FlatWorld::new(&ctx, &cam, mode).unwrap();
+            let world = cpu_film::WorldTiles::new(&ctx, &cam, mode).unwrap();
             let clear = (0..pixels).filter(|&i| world.at(i).is_some()).count();
             assert!(clear > pixels / 4 && clear < pixels);
             let mut fast = layers(&ctx, pixels);
@@ -298,9 +338,9 @@ env("solid",color=#c28d2e,strength=.4123)
             assert!(fast.depth == slow.0.depth);
             assert!(fast.groups == slow.0.groups);
             let lens = CpuCam::from_rays(win, &rays, 0.01, 3.);
-            assert!(cpu_film::FlatWorld::new(&ctx, &lens, mode).is_none());
+            assert!(cpu_film::WorldTiles::new(&ctx, &lens, mode).is_none());
             ctx.fog_density = 0.03;
-            assert!(cpu_film::FlatWorld::new(&ctx, &cam, mode).is_none());
+            assert!(cpu_film::WorldTiles::new(&ctx, &cam, mode).is_none());
             ctx.fog_density = 0.;
         }
     }

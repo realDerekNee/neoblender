@@ -2958,6 +2958,17 @@ impl Ctx<'_> {
         })
     }
 
+    #[inline]
+    fn camera_radiance(&self, d: [f32; 3]) -> [f32; 3] {
+        if let (Some(map), Some((fwd, right, up, hw, hh))) = (&self.camera_background_map, self.camera_basis) {
+            let k = dot(d, fwd).max(1e-6);
+            let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
+            [v[0], v[1], v[2]]
+        } else {
+            self.camera_background.unwrap_or_else(|| self.env.eval(d))
+        }
+    }
+
     /// Exact substrate/dielectric ordering, with zero-distance partner hits
     /// generated only at validated overlapping points.
     fn beauty_hit(&self, o: [f32; 3], d: [f32; 3], skip: u32, source: Option<u32>) -> Option<Hit> {
@@ -4588,14 +4599,7 @@ fn trace_recorded<const SPLIT: bool>(
                 )
             } else {
                 let le = if camera_ray {
-                    if let (Some(map), Some((fwd, right, up, hw, hh))) = (&ctx.camera_background_map, ctx.camera_basis)
-                    {
-                        let k = dot(d, fwd).max(1e-6);
-                        let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
-                        [v[0], v[1], v[2]]
-                    } else {
-                        ctx.camera_background.unwrap_or_else(|| ctx.env.eval(d))
-                    }
+                    ctx.camera_radiance(d)
                 } else {
                     ctx.env.eval(d)
                 };
@@ -6354,7 +6358,7 @@ fn render_cpu_adaptive(
     samples.prepare_adaptive(ctx, cam);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
-    let mut world = layers.flat_world(ctx, cam, mode);
+    let mut world = layers.world_tiles(ctx, cam, mode);
     let mut done = 0u32;
     while done < spp {
         let stop = a.next_stop(done, spp);
@@ -6378,7 +6382,14 @@ fn render_cpu_adaptive(
                         continue;
                     }
                     let index = chunk * span + x;
-                    if let Some(sum) = world.as_ref().and_then(|w| w.at(index)) {
+                    if let Some(sky) = world.as_ref().and_then(|w| w.at(index)) {
+                        let prefix = cpu_film::WorldSums {
+                            color: p.c,
+                            half: p.half,
+                            albedo: guides.as_ref().map_or([0.; 3], |(a, _)| a[x]),
+                            ..Default::default()
+                        };
+                        let sum = sky.accumulate::<true>(ctx, cam, index, seed, done..stop, prefix);
                         p.c = sum.color;
                         p.half = sum.half;
                         p.count = stop;
@@ -6587,7 +6598,11 @@ fn render_cpu_impl<const SPLIT: bool>(
     // The diagnostic and volume history own whole rows.
     let span = if SPLIT || primary { wu } else { cam.work_span() };
     let count = npx.div_ceil(span);
-    let mut world = if SPLIT { None } else { layers.flat_world(ctx, cam, mode) };
+    let mut world = if SPLIT {
+        None
+    } else {
+        layers.world_tiles(ctx, cam, mode)
+    };
     if let Some(world) = &mut world {
         world.advance::<false>(samples.base.clone());
     }
@@ -6614,7 +6629,9 @@ fn render_cpu_impl<const SPLIT: bool>(
                         continue;
                     }
                     let index = chunk * span + px;
-                    if let Some(sum) = world.as_ref().and_then(|w| w.at(index)) {
+                    if let Some(sky) = world.as_ref().and_then(|w| w.at(index)) {
+                        let sum =
+                            sky.accumulate::<false>(ctx, cam, index, seed, samples.base.clone(), Default::default());
                         rc[px] = scale(sum.color, inv_spp);
                         band.world_sums(px, sum.color, sum.depth);
                         band.normalize(px, inv_spp);

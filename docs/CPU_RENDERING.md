@@ -237,6 +237,23 @@ block boundaries, row filters and checksums. Other layouts and ambiguous
 boundaries use the regular image decoder and a complete PNG encode.
 The renderer still reads the whole image to verify the pixel hash.
 
+## Background tiles in CPU renders
+
+For pinhole stills, LightMix and CPU movie poses the tracer projects
+the binary BVH onto an 8 × 8 pixel grid. It expands the bounds for pixel
+jitter and clips them to the requested window. In a tile outside every
+projected bound, primary rays cannot hit a surface. With a solid camera
+background the renderer can share sums for colour, albedo, depth and
+the adaptive convergence check, preserving the order of floating-point
+additions. With a camera texture or a directional sky it still evaluates
+each camera sample at the original direction.
+
+Indirect, shadow and transmission rays always see the full scene.
+Aperture blur, volumes, bounds crossing the eye plane and the diagnostic
+glass split use the ordinary camera path. A scene filling the frame can
+spend a little extra time on projection with no tiles to skip.
+`NB_DEBUG=1` reports how many tiles can be skipped when projection succeeds.
+
 ## Transparent PNG stills
 
 ```sh

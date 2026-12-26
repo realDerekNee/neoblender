@@ -3,11 +3,11 @@
 use super::*;
 use cpu_lightmix::{Layers, Record};
 mod contact;
-mod solid;
 mod tiles;
+mod world;
 pub use contact::ContactShadow;
-pub(super) use solid::FlatWorld;
 use tiles::Tiles;
+pub(super) use world::{WorldSums, WorldTiles};
 
 /// How direct camera rays that miss every visible surface appear in a still.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,7 +68,7 @@ struct Band<'a> {
 }
 
 impl Layers for Coverage {
-    fn flat_world(&self, _: &Ctx, _: &CpuCam, _: CpuGuideMode) -> Option<FlatWorld> {
+    fn world_tiles(&self, _: &Ctx, _: &CpuCam, _: CpuGuideMode) -> Option<WorldTiles> {
         None
     }
 
