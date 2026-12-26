@@ -74,15 +74,19 @@ fn hash_comments_survive_around_multiline_material_arguments() {
 a = cube(1) | mat(#3af) #copper
 b = cube(1) | mat( # material
     #walnut
-    "matte_plastic", #copper
+    "matte_plastic", #TODO, tune later
+    #copper, an alternative
     #1234
     #abc
     color= #note
+        ## choose swatch
         #33aaff
     # keep the closing parenthesis
 ) #123456
 c = cube(1) | mat(
     #3af
+    // the value above must survive both kinds of comment
+    # wood tone
 )
 "#,
         true,

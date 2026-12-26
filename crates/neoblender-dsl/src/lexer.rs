@@ -70,29 +70,31 @@ fn hash_value<'a>(tokens: &'a [Token], tail: &[char]) -> Option<(&'a str, usize)
         .iter()
         .take_while(|c| !c.is_whitespace() && !matches!(c, ',' | ')' | ']' | ';' | '|' | '#' | '/'))
         .count();
-    let mut rest = tail[len..]
-        .iter()
-        .copied()
-        .skip_while(|c| matches!(c, ' ' | '\t' | '\r'));
-    let boundary = rest.next();
     let hex = matches!(len, 3 | 6) && tail[..len].iter().all(char::is_ascii_hexdigit);
-    // Only diagnose an unnamed #word with an explicit argument delimiter,
-    // as in mat(#walnut). Leave comments after '(' or ',' alone.
-    if key.is_none() && !hex && !matches!(boundary, Some(',' | ')' | ']')) {
-        return None;
-    }
-    match boundary {
+    let rest = &tail[len..];
+    let gap = rest.iter().take_while(|c| matches!(c, ' ' | '\t' | '\r')).count();
+    match rest.get(gap) {
+        // Distinguish mat(#copper, ...) from a comment like ", #TODO, tune later".
+        Some(',') if !hex && key.is_none() && !matches!(tokens.last()?.kind, TokenKind::LParen) => return None,
+        Some(',' | ')' | ']' | ';' | '|') => {}
+        Some('#' | '/') if len > 0 && (hex || key.is_some()) => {}
+        Some('\n') | None if !hex && key.is_none() => return None,
         Some('\n') if key.is_none() || !hex => {
             // A lone #note before the next argument or after '=' is a comment.
-            // Keep a standalone value if the call closes on the following line.
-            if !matches!(
-                rest.find(|c| !c.is_whitespace()),
-                None | Some(',' | ')' | ']' | ';' | '|')
-            ) {
+            // For a positional color, look past comments for the closing delimiter.
+            let next = rest[gap + 1..].split(|&c| c == '\n').find_map(|line| {
+                let pos = line.iter().position(|c| !c.is_whitespace())?;
+                let text = &line[pos..];
+                if hex && matches!(text, ['#', ..] | ['/', '/', ..]) {
+                    return None;
+                }
+                text.first()
+            });
+            if !matches!(next, None | Some(',' | ')' | ']' | ';' | '|')) {
                 return None;
             }
         }
-        None | Some(',' | ')' | ']' | '\n' | ';' | '|' | '#' | '/') => {}
+        Some('\n') | None => {}
         _ => return None,
     }
     Some((key.unwrap_or("color"), len))
