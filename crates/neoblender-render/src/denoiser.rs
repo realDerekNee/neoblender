@@ -142,6 +142,30 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
     ping
 }
 
+mod paired;
+
+// B3-spline 5-tap separable kernel weights
+const KERNEL: [f32; 5] = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0];
+
+#[inline]
+fn albedo_weight<const GUIDED: bool>(d2: f32, inv_sigma_a2: f32) -> f32 {
+    if d2 == 0. {
+        1.
+    } else if GUIDED {
+        (1.0 / (1.0 + d2 * inv_sigma_a2 * 0.25)).powi(4)
+    } else {
+        (-d2 * inv_sigma_a2).exp()
+    }
+}
+
+// Blend the squared arithmetic and geometric means so a bright reflection
+// alone cannot open the full tolerance in a nearby shadow.
+#[inline]
+fn illumination(lum0: f32, lum1: f32) -> f32 {
+    let mean = (lum0 + lum1) * 0.5;
+    0.04 + mean * mean + lum0 * lum1
+}
+
 #[inline]
 fn distance2(a: [f32; 3], b: [f32; 3]) -> f32 {
     let x = a[0] - b[0];
@@ -226,10 +250,14 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
 ) -> Vec<[f32; 3]> {
     let (w, h) = (buffers.width as usize, buffers.height as usize);
 
-    let mut pong = vec![[0.0f32; 3]; ping.len()];
-
-    // B3-spline 5-tap separable kernel weights
-    const KERNEL: [f32; 5] = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0];
+    // Wasm has one worker. A 17-row strip of 64-byte records fits
+    // inside the spare RGB plane from row 91 and never exceeds 8.5 MiB.
+    let paired = cfg!(target_arch = "wasm32") && GUIDED && !DEPTH && num_passes == 3 && h >= 96 && w <= 8192;
+    let mut pong = if paired {
+        Vec::new()
+    } else {
+        vec![[0.0f32; 3]; ping.len()]
+    };
 
     for pass in 0..num_passes {
         let step = 1i32 << pass;
@@ -253,6 +281,16 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
         // Neighbors are clamped independently at the image boundaries.
         // Reuse horizontal indices across rows and row offsets across columns.
         let columns: Vec<_> = (0..w).map(|x| taps(x, step, w)).collect();
+
+        if paired {
+            paired::Scale {
+                pass,
+                sigma: guided_sigma2,
+                inv_sigma_a2,
+            }
+            .apply(buffers, &mut ping, geometry, &columns);
+            continue;
+        }
 
         pong.par_chunks_mut(w).enumerate().for_each(|(y, out_row)| {
             let rows = taps(y, step, h).map(|sy| sy * w);
@@ -314,15 +352,7 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                             };
 
                             let w_a = if ALBEDO {
-                                let a1 = buffers.albedo[sidx];
-                                let d2 = distance2(a0, a1);
-                                if d2 == 0. {
-                                    1.
-                                } else if GUIDED {
-                                    (1.0 / (1.0 + d2 * inv_sigma_a2 * 0.25)).powi(4)
-                                } else {
-                                    (-d2 * inv_sigma_a2).exp()
-                                }
+                                albedo_weight::<GUIDED>(distance2(a0, buffers.albedo[sidx]), inv_sigma_a2)
                             } else {
                                 1.0
                             };
@@ -335,11 +365,7 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                             // Symmetric tolerance lets a dark, undersampled
                             // center borrow light from a brighter neighbor.
                             let lum1 = luminance(c1);
-                            let mean = (lum0 + lum1) * 0.5;
-                            // Blend the squared arithmetic and geometric
-                            // means so a bright reflection alone cannot
-                            // open the full tolerance in a nearby shadow.
-                            let tol = (0.04 + mean * mean + lum0 * lum1) * guided_sigma2;
+                            let tol = illumination(lum0, lum1) * guided_sigma2;
                             (tol / (tol + dist_c2)).powi(2)
                         } else {
                             (-(dist_c2 * lum_scale) * inv_sigma_c2).exp()
