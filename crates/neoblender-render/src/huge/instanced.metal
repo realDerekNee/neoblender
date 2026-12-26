@@ -840,29 +840,51 @@ inline float draw_importance(constant LampData &l,float3 p,uint receiver,bool te
     float a=light_importance(l,p,receiver);
     return temper?sqrt(max(a,0.f)):a;
 }
+// Keep both terms of the weight sum. Reassociation would erase the
+// rounding residual of FastTwoSum. Only these scalar helpers need it off.
+inline float2 lamp_add(float2 s,float a){
+#pragma clang fp reassociate(off) contract(off)
+    float big=max(s.x,a),small=min(s.x,a);
+    float hi=big+small;
+    float lo=((big-hi)+small)+s.y;
+    float rounded=hi+lo;
+    return float2(rounded,(hi-rounded)+lo);
+}
+// Compare mass*x >= upper*budget before rounding away the low terms.
+// The first pair of FMAs shares the same rounded product, so this also
+// works when the non-mesh budget is not a power of two.
+inline bool lamp_next(float2 mass,float x,float2 upper,float budget){
+#pragma clang fp reassociate(off) contract(off)
+    float edge=upper.x*budget;
+    float high=fma(mass.x,x,-edge);
+    float low=fma(-upper.x,budget,edge);
+    return high>=fma(upper.y,budget,-fma(mass.y,x,low));
+}
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u,bool temper=false){
     SampledLamp v={};
 #ifdef NB_FIXED_LAMP_COUNT
     count=NB_FIXED_LAMP_COUNT;
 #endif
-    float total=0;
+    float2 mass=float2(0.f);
     uint last=count;
     for(uint i=0;i<count;i++){
         float a=draw_importance(b.lights[i],p,receiver,temper);
         if(a>0.f)last=i;
-        total+=a;
+        mass=lamp_add(mass,a);
     }
 #if NB_WORLD
     float world=surface?b.cam[11].w:0.f;
-    total+=world;
+    mass=lamp_add(mass,world);
 #endif
+    float total=mass.x,budget=1.f;
 #if NB_EMISSION_DRAW
     // One light draw per event. Only the area represented by the table
     // takes mass from the lamp proposal. Carry its full normalization even
     // when this particular draw is a mesh or misses the source.
     device const float *cdf=emitter_cdf(b);
     float prob=cdf[1];
-    total/=1.f-prob;
+    budget=1.f-prob;
+    total/=budget;
     v.total=total;
     if(u.x<prob){
         draw_emitter(b,cdf,p,u,b.cam[13].z,v);
@@ -873,10 +895,11 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
     v.total=total;
 #endif
     if(total<=0.f)return v;
-    float upper=0.f;
+    float2 upper=float2(0.f);
 #if NB_WORLD
     float f=total*u.x;
-    if(world>0.f && (f<world || count==0u)){
+    upper.x=world;
+    if(world>0.f && (last==count || !lamp_next(mass,u.x,upper,budget))){
         float2 skyUV=float2(count?f/world:u.x,skyColumn>=0.f?skyColumn:u.y);
         float4 sky=sample_world(b,skyUV,v.dir);
         v.misPdf=sky.w*(world/total);
@@ -884,18 +907,16 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
         v.dist=INFINITY;v.shadow=true;v.mask=14u;
         return v;
     }
-    upper=world;
 #endif
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
         float a=draw_importance(l,p,receiver,temper);
         if(a<=0.f)continue;
         // Half-open intervals: a draw exactly on the edge belongs to
-        // the next lamp. Fuse the comparison so a product just below
-        // the edge cannot round up to it. Any residual rounding at the
+        // the next lamp. Any residual rounding at the
         // end belongs to the last positive lamp, never a masked one.
-        upper+=a;
-        if(i!=last && fma(total,u.x,-upper)>=0.f)continue;
+        upper=lamp_add(upper,a);
+        if(i!=last && lamp_next(mass,u.x,upper,budget))continue;
         uint kind=lamp_kind(l);
 #ifdef NB_LAMP_POLICY
         // Cycles tests the bounce limit after the light draw. Rejecting
