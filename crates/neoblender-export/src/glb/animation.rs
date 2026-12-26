@@ -1,7 +1,9 @@
 //! glTF puts every channel in a clip on the same seconds clock. Sample
 //! curves on their original frame axis, then rebase at the timeline start.
 //! Clipping the control points themselves changes eased and spline motion.
-use neoblender_ir::{AnimChannel, AnimTrack, Camera, Easing, Scene, Timeline, Transform};
+use neoblender_ir::{
+    apply_axis_limits, AnimChannel, AnimTrack, Camera, Constraint, Easing, Keyframe, Quat, Scene, Timeline, Transform,
+};
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -17,7 +19,105 @@ pub(crate) fn camera_samples(timeline: &Timeline) -> Result<usize, String> {
     Ok(n as usize)
 }
 
+type Limits = ([f64; 3], [f64; 3]);
+
+/// A native joint rotates in the world axes of the rest pose. A glTF
+/// joint underneath a rotated armature rotates in armature axes.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Rotation {
+    basis: Option<Quat>,
+    limits: Option<Limits>,
+}
+
+impl Rotation {
+    pub fn gltf(self, mut degrees: [f64; 3]) -> [f64; 4] {
+        if let Some((lo, hi)) = self.limits {
+            apply_axis_limits(&mut degrees, &lo, &hi);
+        }
+        let q = Quat::from_euler_xyz_deg(degrees);
+        let q = match self.basis {
+            Some(r) => r.conjugate().mul(q).mul(r),
+            None => q,
+        };
+        super::quat_z_to_y(q)
+    }
+
+    // If linear motion hits a stop between two samples, preserve the
+    // instant it gets there, including the leading and trailing holds.
+    fn stops(self, a: &Keyframe, b: &Keyframe, from: f64, to: f64) -> Vec<f64> {
+        let mut stops = Vec::new();
+        if let Some((lo, hi)) = self.limits {
+            for i in 0..3 {
+                if lo[i] > hi[i] || b.value[i] == a.value[i] {
+                    continue;
+                }
+                for v in [lo[i], hi[i]] {
+                    let t = (v - a.value[i]) / (b.value[i] - a.value[i]);
+                    let frame = a.frame + t * (b.frame - a.frame);
+                    if frame > from && frame < to {
+                        stops.push(frame);
+                    }
+                }
+            }
+            stops.sort_unstable_by(f64::total_cmp);
+            stops.dedup();
+        }
+        stops
+    }
+}
+
+pub(crate) struct Joints<'s> {
+    basis: HashMap<&'s str, Quat>,
+    limits: HashMap<(&'s str, &'s str), Limits>,
+}
+
+impl<'s> Joints<'s> {
+    pub fn new(scene: &'s Scene) -> Self {
+        let basis = scene
+            .rigs
+            .iter()
+            .filter(|(_, rig)| rig.origin.rotation_deg != [0.; 3])
+            .map(|(id, rig)| {
+                (
+                    id.as_str(),
+                    Quat::from_euler_xyz_deg(rig.origin.rotation_deg).normalized(),
+                )
+            })
+            .collect();
+        let mut limits = HashMap::new();
+        for c in &scene.constraints {
+            if let Constraint::BoneLimitRotation {
+                rig_id,
+                bone,
+                min_deg,
+                max_deg,
+            } = c
+            {
+                limits.insert((rig_id.as_str(), bone.as_str()), (*min_deg, *max_deg));
+            }
+        }
+        Self { basis, limits }
+    }
+
+    fn joint(&self, id: &str, bone: &str) -> Rotation {
+        Rotation {
+            basis: self.basis.get(id).copied(),
+            limits: self.limits.get(&(id, bone)).copied(),
+        }
+    }
+
+    pub fn for_track(&self, tr: &AnimTrack) -> Rotation {
+        if let AnimChannel::BoneRotDeg { bone } = &tr.channel {
+            self.joint(&tr.target_id, bone)
+        } else {
+            Rotation::default()
+        }
+    }
+}
+
 pub(super) struct Plan<'s> {
+    pub joints: Joints<'s>,
+    joint_starts: HashMap<(&'s str, &'s str), [f64; 3]>,
     pub tracks: Vec<Cow<'s, AnimTrack>>,
     pub poses: HashMap<&'s str, Transform>,
     cameras: HashMap<&'s str, [Option<usize>; 2]>,
@@ -59,6 +159,8 @@ impl<'s> Plan<'s> {
             return Err("GLB animation requires a positive finite frame rate".into());
         }
         let mut plan = Self {
+            joints: Joints::new(scene),
+            joint_starts: HashMap::new(),
             tracks: Vec::with_capacity(scene.animations.len()),
             poses: HashMap::new(),
             cameras: HashMap::new(),
@@ -103,11 +205,20 @@ impl<'s> Plan<'s> {
                         }
                     }
                 }
-                _ => {}
+                AnimChannel::BoneRotDeg { ref bone } => {
+                    plan.joint_starts
+                        .insert((id, bone.as_str()), track.sample(plan.start).unwrap());
+                }
+                AnimChannel::IkTarget { .. } => {}
             }
             plan.tracks.push(track);
         }
         Ok(plan)
+    }
+
+    pub fn joint_rotation(&self, id: &str, bone: &str) -> [f64; 4] {
+        let degrees = self.joint_starts.get(&(id, bone)).copied().unwrap_or([0.; 3]);
+        self.joints.joint(id, bone).gltf(degrees)
     }
 
     pub fn camera(&self, cam: &Camera) -> [Option<&AnimTrack>; 2] {
@@ -131,6 +242,7 @@ impl<'s> Plan<'s> {
         let keys = &track.keyframes;
         let end = self.end.unwrap_or_else(|| keys.last().unwrap().frame.max(self.start));
         let step = keys.len() > 1 && keys[..keys.len() - 1].iter().all(|k| matches!(k.easing, Easing::Step));
+        let joint = self.joints.for_track(track);
         let mut out = Samples {
             interpolation: if step { "STEP" } else { "LINEAR" },
             points: Vec::with_capacity(keys.len().min(1 << 20)),
@@ -164,14 +276,29 @@ impl<'s> Plan<'s> {
                         out.push(hold, a.value)?;
                     }
                 }
-            } else if !linear || delta > 60. {
+            } else if !linear || delta > 60. || joint.limits.is_some() {
                 let span = hi - lo;
-                let steps = (span.ceil() as usize)
-                    .max((delta / 25.).ceil() as usize)
-                    .clamp(if linear { 1 } else { 8 }, 4096);
-                for i in 1..steps {
-                    let f = lo + span * (i as f64 / steps as f64);
-                    out.push(self.seconds(f)?, track.sample(f).unwrap())?;
+                let steps = if linear && delta <= 60. {
+                    1
+                } else {
+                    (span.ceil() as usize)
+                        .max((delta / 25.).ceil() as usize)
+                        .clamp(if linear { 1 } else { 8 }, 4096)
+                };
+                let stops = if linear { joint.stops(a, b, lo, hi) } else { Vec::new() };
+                let mut stops = stops.into_iter().peekable();
+                for i in 1..=steps {
+                    let f = if i == steps {
+                        hi
+                    } else {
+                        lo + span * (i as f64 / steps as f64)
+                    };
+                    while let Some(stop) = stops.next_if(|&s| s <= f) {
+                        out.push(self.seconds(stop)?, track.sample(stop).unwrap())?;
+                    }
+                    if i < steps {
+                        out.push(self.seconds(f)?, track.sample(f).unwrap())?;
+                    }
                 }
             }
             let value = if hi == b.frame {
@@ -213,7 +340,6 @@ impl Samples {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use neoblender_ir::Keyframe;
 
     fn key(frame: f64, x: f64, easing: Easing) -> Keyframe {
         Keyframe {
@@ -228,6 +354,37 @@ mod tests {
             target_id: "joint".into(),
             channel: AnimChannel::BoneRotDeg { bone: "elbow".into() },
             keyframes,
+        }
+    }
+
+    #[test]
+    fn linear_joint_inserts_exact_stops_at_both_rotation_limits() {
+        let mut scene = Scene::new();
+        scene.timeline = Timeline {
+            fps: 1.,
+            start_frame: 2,
+            end_frame: 8,
+        };
+        scene.constraints.push(Constraint::BoneLimitRotation {
+            rig_id: "arm".into(),
+            bone: "elbow".into(),
+            min_deg: [-3.5; 3],
+            max_deg: [7.; 3],
+        });
+        let tr = AnimTrack {
+            target_id: "arm".into(),
+            channel: AnimChannel::BoneRotDeg { bone: "elbow".into() },
+            keyframes: vec![key(0., -20., Easing::Linear), key(10., 40., Easing::Linear)],
+        };
+        let plan = Plan::new(&scene).unwrap();
+        let values = plan.samples(&tr, true).unwrap();
+        assert_eq!(
+            values.points.iter().map(|(t, _)| *t).collect::<Vec<_>>(),
+            [0., 0.75, 2.5, 6.]
+        );
+        let axis = plan.joints.for_track(&tr);
+        for ((_, v), angle) in values.points.into_iter().zip([-3.5, -3.5, 7., 7.]) {
+            assert!((axis.gltf(v)[0] - (angle * std::f64::consts::PI / 360.).sin()).abs() < 1e-8);
         }
     }
 

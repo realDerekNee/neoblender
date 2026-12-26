@@ -192,7 +192,10 @@ keep Blender's action and baking conventions. Native CLI and MCP inspect animati
 in the written GLB. They compare targets, paths, start and end times, and the values at authored
 or baked sample times, accepting equivalent quaternion signs. Extra interpolation samples are
 allowed. The CLI's `readback.animation` lists channel counts, checked keys and end time.
-A viewer showing only the rest pose may still need playback enabled.
+Joint node rotations match the first sample at the clip start. A viewer that leaves playback
+paused shows the initial pose of rigid attachments and skinned meshes. Rest matrices remain
+unchanged for binding. The exporter also converts joint rotations into the local axes of a
+rotated armature and samples linear motion where a joint reaches a rotation limit.
 
 A dense IK export supports up to 1,048,576 bone samples across all driven rigs. Each bone is
 counted once per frame even when several IK targets affect one rig. Shorten a clip with

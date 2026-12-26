@@ -1511,10 +1511,9 @@ mod tests {
         assert!(unbaked.ends_with("which this .glb does not carry: its IK was not baked into bone tracks)"));
     }
 
-    /// The rest transform the read-back assumes is the one the exporters write: a rig posed by `ik()` reads back
-    /// as rest-pose findings for exactly its parts, in .glb (IK baked, as `eval` does) and .obj.
+    /// A baked GLB includes a default pose while OBJ keeps rest transforms.
     #[test]
-    fn rigged_parts_read_back_at_their_rest_transform() {
+    fn glb_includes_the_start_pose_of_rigid_joint_attachments() {
         let src = "rig(\"arm\") {\n bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n bone(\"upper\", parent=\"base\", \
                    tail=(0,0.05,1.2))\n bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
                    up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
@@ -1527,6 +1526,11 @@ mod tests {
             let p = temp(&format!("rig.{ext}"));
             neoblender_export::export_by_extension(s, &p).unwrap();
             let rb = read_back_from(s, &scene, &p, None).unwrap();
+            if ext == "glb" {
+                assert!(rb.clean, "{rb:?}");
+                assert_eq!(rb.animation.unwrap().checked_keys, 2);
+                continue;
+            }
             let got: Vec<(&str, &str)> = rb.findings.iter().map(|f| (f.kind, f.objects[0].as_str())).collect();
             assert_eq!(
                 got,
@@ -1817,6 +1821,108 @@ timeline(fps=24,start=120,end=168)"#,
         let shifted = check(&bytes);
         assert!(!shifted.clean);
         assert!(shifted.findings.iter().any(|f| f.text.contains("time span")));
+    }
+
+    #[test]
+    fn paused_and_playing_joints_agree_in_rotated_armatures_even_without_a_mesh() {
+        let source = eval(
+            r#"
+            a=cube(.5)
+            rig("arm",rot=(0,0,90)) {
+                bone("pivot",head=(0,0,0),tail=(0,0,1))
+            }
+            pose("arm","pivot",0..20,to=(120,0,0),ease="linear")
+            timeline(start=10,end=15)
+        "#,
+        );
+        let p = temp("joint-axes.glb");
+        let bytes = neoblender_export::export_glb_bytes(&source).unwrap();
+        let check = |bytes: &[u8]| {
+            std::fs::write(&p, bytes).unwrap();
+            read_back(&source, &p).unwrap()
+        };
+        assert!(check(&bytes).clean);
+        let flipped = tamper(&bytes, |j| {
+            let joint = j["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|n| n["name"] == "pivot")
+                .unwrap();
+            // 60° around world X is -Y in this rig, hence +Z in the file.
+            for (v, expected) in
+                joint["rotation"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .zip([0., 0., 0.5, 3f64.sqrt() / 2.])
+            {
+                let value = v.as_f64().unwrap();
+                assert!((value - expected).abs() < 1e-6);
+                *v = Value::from(-value);
+            }
+        });
+        assert!(check(&flipped).clean);
+        let stale = tamper(&bytes, |j| {
+            let joint = j["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|n| n["name"] == "pivot")
+                .unwrap();
+            joint.as_object_mut().unwrap().remove("rotation");
+        });
+        assert!(check(&stale)
+            .findings
+            .iter()
+            .any(|f| f.kind == "animation" && f.text.contains("default joint rotation")));
+    }
+
+    #[test]
+    fn rigid_and_skinned_clip_starts_match_preview_with_armature_rotation_and_limits() {
+        for (kind, attachment) in [("rigid", "attach(\"arm.tip\")"), ("skin", "skin(\"arm\")")] {
+            for (drive, animation) in [
+                (
+                    "fk",
+                    r#"pose("arm","root",0..20,to=(0,90,0),ease="linear")
+                    pose("arm","tip",0..20,to=(35,40,70))"#,
+                ),
+                (
+                    "ik",
+                    r#"ik("arm",tip="tip",0..20,from=(0.2,0.3,1.55),to=(0.65,0.45,0.6))"#,
+                ),
+                ("static", ""),
+            ] {
+                let src = format!(
+                    r#"
+                    rig("arm",pos=(0.2,-0.1,0.1),rot=(17,-32,90)) {{
+                        bone("root",head=(0,0,0),tail=(0,0,1))
+                        bone("tip",parent="root",tail=(0,0.4,1.45))
+                    }}
+                    tool=box(.2,.35,.18) | move(.2,.3,1.55) | {attachment}
+                    {animation}
+                    bone_limit("arm","root",min=(-20,5,0),max=(20,20,0))
+                    timeline(start=10,end=18)
+                "#
+                );
+                let source = eval(&src);
+                let prepared = neoblender_kernel::try_scene_for_glb(&source).unwrap();
+                let p = temp(&format!("posed-{kind}-{drive}.glb"));
+                neoblender_export::export_by_extension(&prepared, &p).unwrap();
+                let r = read_back_from(&prepared, &source, &p, None).unwrap();
+                assert!(r.clean, "{kind} {drive}: {:?}", r.findings);
+                for f in 10..=18 {
+                    let a = evaluate_frame(&source, f as f64);
+                    let b = evaluate_frame(&prepared, f as f64);
+                    for (id, (_, h, t)) in &a.bone_world {
+                        let (_, h2, t2) = &b.bone_world[id];
+                        for (a, b) in h.iter().chain(t).zip(h2.iter().chain(t2)) {
+                            assert!((a - b).abs() < 1e-6, "{kind} {drive} {id:?} {f}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

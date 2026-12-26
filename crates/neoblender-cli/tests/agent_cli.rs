@@ -716,7 +716,7 @@ fn readback_and_device_budgets() {
         f["text"].as_str().unwrap().contains("in the scene") && f["text"].as_str().unwrap().ends_with("(animated)")
     );
 
-    // A rig posed by ik(): its parts are one line per rig in text, one finding per part in JSON.
+    // A static viewer sees the same initial joint pose as the baked animation.
     let rig = d.join("rig.nb");
     std::fs::write(
         &rig,
@@ -732,27 +732,15 @@ fn readback_and_device_budgets() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    let rb_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("READBACK[")).collect();
-    assert_eq!(
-        rb_lines,
-        [format!(
-            "READBACK[{}]: 2 parts on rig arm are in the rest pose in the file (the start pose comes from ik() and is \
-             only in the animation tracks; viewers that don't play animation show the rest pose)",
-            glb.to_str().unwrap()
-        )],
-        "{text}"
-    );
+    assert!(out.status.success(), "{text}");
+    assert!(!text.lines().any(|l| l.starts_with("READBACK[")), "{text}");
     let r = run(
         &["eval", rig.to_str().unwrap(), "--out", glb.to_str().unwrap(), "--json"],
         true,
     );
     let rb = &r["artifacts"][0]["readback"];
-    let findings = rb["findings"].as_array().unwrap();
-    assert_eq!(findings.len(), 2);
-    assert!(findings
-        .iter()
-        .all(|f| f["kind"] == "rest_pose" && f["group"] == "rig arm"));
-    assert_eq!(rb["text"], rb_lines[0]);
+    assert_eq!(rb["clean"], true, "{rb}");
+    assert_eq!(rb["animation"]["checked_keys"], 2);
 
     // Device budgets: implied game profile, every row in JSON, one summary line when all pass.
     let v = run(&["check", s, "--device", "mobile", "--json"], true);

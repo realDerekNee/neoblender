@@ -1,6 +1,6 @@
 //! Dense, per-rig IK baking for joint animation exports.
 use super::{
-    quat_conjugate, quat_to_euler_xyz_deg,
+    quat_to_euler_xyz_deg,
     rig::{RigInputs, RigSolver},
 };
 use neoblender_ir::{AnimChannel, AnimTrack, Constraint, Easing, Keyframe, Quat, Rig, Scene, Timeline};
@@ -60,8 +60,6 @@ fn bake_rig(
 ) -> Result<(), String> {
     let mut solver = RigSolver::new(rig, inputs);
     let mut rotations = vec![Quat::IDENTITY; rig.bones.len()];
-    let rig_rot = Quat::from_euler_xyz_deg(rig.origin.rotation_deg).normalized();
-    let inv = quat_conjugate(rig_rot);
     let mut channels = Vec::with_capacity(rig.bones.len());
     for bone in &rig.bones {
         let mut keys: Vec<Keyframe> = Vec::new();
@@ -75,14 +73,15 @@ fn bake_rig(
         let changed = solver.solve_at(f as f64);
         if changed {
             for (i, rot) in rotations.iter_mut().enumerate() {
-                let world = solver.delta(i).decompose_trs().1.normalized();
-                *rot = inv.mul(world).mul(rig_rot).normalized();
+                // Native FK tracks are parent-relative rotations in world
+                // axes. The glTF writer changes basis for both FK and IK.
+                *rot = solver.delta(i).decompose_trs().1.normalized();
             }
         }
         for (i, (_, keys)) in channels.iter_mut().enumerate() {
             let value = if changed {
                 let local = match solver.parent[i] {
-                    Some(p) => quat_conjugate(rotations[p]).mul(rotations[i]).normalized(),
+                    Some(p) => rotations[p].conjugate().mul(rotations[i]).normalized(),
                     None => rotations[i],
                 };
                 let mut deg = quat_to_euler_xyz_deg(local);

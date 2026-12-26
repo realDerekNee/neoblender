@@ -1,8 +1,8 @@
 //! Check a native GLB against the scene prepared for export. The geometry importer
 //! evaluates only the default pose. A missing animation can have exactly that pose.
 use super::{arr, idx, Doc, ImportedAsset};
-use crate::glb::{animation, quat_z_to_y, scale_z_to_y, view_pose, z_to_y};
-use neoblender_ir::{AnimChannel, Easing, Quat, Scene};
+use crate::glb::{animation, scale_z_to_y, view_pose, z_to_y};
+use neoblender_ir::{AnimChannel, Easing, Scene};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -103,6 +103,7 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
         [x * unit, y * unit, z * unit, 0.]
     };
     let timeline = &scene.timeline;
+    let joints = animation::Joints::new(scene);
     let first = f64::from(timeline.start_frame);
     let fps = timeline.fps;
     if fps <= 0. || !fps.is_finite() {
@@ -133,6 +134,7 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
             step: src.len() > 1 && src[..src.len() - 1].iter().all(|k| matches!(k.easing, Easing::Step)),
             ..Keys::default()
         };
+        let rotation = joints.for_track(tr);
         let mut record = |frame: f64, v: [f64; 3]| {
             let value = match path {
                 "translation" => position(v),
@@ -140,7 +142,7 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                     let [x, y, z] = scale_z_to_y(v);
                     [x, y, z, 0.]
                 }
-                _ => quat_z_to_y(Quat::from_euler_xyz_deg(v)),
+                _ => rotation.gltf(v),
             };
             keys.push(((frame - first) / fps) as f32, value);
         };
@@ -262,6 +264,29 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
                 let times = &cached_time.as_ref().unwrap().1;
                 let (output, width) = doc.accessor(idx(s, "output").ok_or("missing sampler output")?)?;
                 let count = keys.verify(path, times, &output, width)?;
+                if joint_roots[node].is_some() && path == "rotation" {
+                    // Check the paused pose even if the joint drives no
+                    // visible mesh or rotates a perfectly symmetric part.
+                    let mut default = [0., 0., 0., 1.];
+                    if let Some(rotation) = nodes[node].get("rotation") {
+                        let q = rotation
+                            .as_array()
+                            .filter(|q| q.len() == 4)
+                            .ok_or("invalid joint rotation")?;
+                        for (dst, value) in default.iter_mut().zip(q) {
+                            *dst = value.as_f64().ok_or("invalid joint rotation")?;
+                        }
+                    }
+                    let matches = |sign: f64| {
+                        default
+                            .iter()
+                            .zip(&output[..4])
+                            .all(|(a, b)| (a - sign * b).abs() <= 2e-6)
+                    };
+                    if !matches(1.) && !matches(-1.) {
+                        return Err("default joint rotation differs from the first key".into());
+                    }
+                }
                 let mode = s["interpolation"].as_str().unwrap_or("LINEAR");
                 if mode != if keys.step { "STEP" } else { "LINEAR" } {
                     return Err("interpolation differs from the scene".to_string());

@@ -1,7 +1,7 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
-    Aabb, AnimChannel, AnimTrack, Camera, Constraint, EvaluatedFrame, Mat4, MeshPose, Quat, Rig, Scene, SceneObject,
-    SceneObservation, Transform, TriMesh, Vec3,
+    apply_axis_limits as apply_limits, Aabb, AnimChannel, AnimTrack, Camera, Constraint, EvaluatedFrame, Mat4,
+    MeshPose, Quat, Rig, Scene, SceneObject, SceneObservation, Transform, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -381,16 +381,6 @@ pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option
         auto_frame_camera(scene, &mut cam, &ev.object_aabb, ev.scene_aabb);
     }
     Some(cam)
-}
-
-// DSL callers get a line error on invalid intervals. A raw IR scene can
-// bypass those checks. Leave an invalid axis unconstrained in that case.
-fn apply_limits(v: &mut [f64], lo: &[f64; 3], hi: &[f64; 3]) {
-    for i in 0..3 {
-        if lo[i].is_finite() && hi[i].is_finite() && lo[i] <= hi[i] {
-            v[i] = v[i].clamp(lo[i], hi[i]);
-        }
-    }
 }
 
 /// Apply object-level animation constraints (`LookAt`, `CopyLocation`, `CopyRotation`, `LimitLocation`).
@@ -851,15 +841,6 @@ pub fn compute_auto_skin_weights(mesh: &mut TriMesh, rig: &Rig) {
         let (j, w) = bind(pos);
         mesh.skin_joints.push(j);
         mesh.skin_weights.push(w);
-    }
-}
-
-fn quat_conjugate(q: Quat) -> Quat {
-    Quat {
-        x: -q.x,
-        y: -q.y,
-        z: -q.z,
-        w: q.w,
     }
 }
 
