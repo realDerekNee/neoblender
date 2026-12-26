@@ -34,3 +34,7 @@ candidate based on main at 45e6d39d. Remove the artifact job after use.
   Show both absolute scores and the paired result against the old renderer.
   Report named-item failures across every brief, including the edits separately.
   Different briefs and author clusters limit direct cross-round comparisons.
+
+Sealed UTF-8 TSV SHA-256 (20 standalone + 4 follow-ups):
+`af8d3745d6eccda709ca0c58c04ac4d85b78e66369a81d779983ff998b0f8622`.
+The last column lists atomic visual requirements for reviewers only.
