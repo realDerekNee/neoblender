@@ -981,9 +981,9 @@ pub struct Preview {
 impl Preview {
     // The linear address space and the size of one Rust allocation have
     // separate limits. With guides the eight RGB float planes also need
-    // a fixed-guide mask. Turning off the display filter keeps the guides.
+    // a fixed-guide mask and a lens radius. Disabling the filter retains the guides.
     fn pixel_limit(guides: bool) -> u64 {
-        let stride = if guides { 8 * 12 + 1 } else { 2 * 12 };
+        let stride = if guides { 8 * 12 + 2 } else { 2 * 12 };
         (u32::MAX as u64 / stride).min(i32::MAX as u64 / 36)
     }
 
