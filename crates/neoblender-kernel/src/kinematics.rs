@@ -1,9 +1,14 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
-    Aabb, AnimChannel, AnimTrack, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, MeshPose, Quat, Rig,
-    Scene, SceneObject, SceneObservation, Transform, TriMesh, Vec3,
+    Aabb, AnimChannel, AnimTrack, Camera, Constraint, EvaluatedFrame, Mat4, MeshPose, Quat, Rig, Scene, SceneObject,
+    SceneObservation, Transform, TriMesh, Vec3,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
+
+mod bake;
+mod rig;
+pub use bake::{bake_ik_to_bone_tracks, scene_for_glb, try_scene_for_glb};
+use rig::{RigInputs, RigSolver};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
 pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
@@ -16,55 +21,30 @@ pub fn evaluate_frame_measured(scene: &Scene, frame: f64, measured: Option<&Scen
     // Base transforms already live on the objects. Store only animated
     // overrides, avoiding a second map of every static part.
     let mut trs_override = HashMap::new();
-    let mut bone_rot_overrides = HashMap::new();
-    let mut ik_targets = BTreeMap::new();
-
+    let mut rigs = RigInputs::new(&scene.constraints);
     for track in &scene.animations {
-        if matches!(track.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget) {
-            continue;
-        }
-        let Some(val) = track.sample(frame) else { continue };
         match &track.channel {
             AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
                 let id = track.target_id.as_str();
                 let Some(obj) = scene.objects.get(id) else { continue };
+                let Some(val) = track.sample(frame) else { continue };
                 let t = trs_override.entry(id).or_insert(obj.transform);
                 apply_trs(t, &track.channel, val);
             }
             AnimChannel::CameraPos | AnimChannel::CameraTarget => {}
-            AnimChannel::BoneRotDeg { bone } => {
-                bone_rot_overrides.insert((track.target_id.clone(), bone.clone()), val);
-            }
-            AnimChannel::IkTarget { tip_bone, chain } => {
-                ik_targets.insert((track.target_id.clone(), tip_bone.clone()), (val, *chain));
-            }
+            AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. } => rigs.add(track),
         }
     }
 
-    // 2. Evaluate all Rigs (FK + bone limits, then Blender-legacy IK trees with pole targets)
-    let mut bone_limits: HashMap<(String, String), ([f64; 3], [f64; 3])> = HashMap::new();
-    let mut ik_poles: HashMap<(String, String), [f64; 3]> = HashMap::new();
-    for c in &scene.constraints {
-        match c {
-            Constraint::BoneLimitRotation {
-                rig_id,
-                bone,
-                min_deg,
-                max_deg,
-            } => {
-                bone_limits.insert((rig_id.clone(), bone.clone()), (*min_deg, *max_deg));
-            }
-            Constraint::IkPoleTarget { rig_id, tip_bone, pole } => {
-                ik_poles.insert((rig_id.clone(), tip_bone.clone()), *pole);
-            }
-            _ => {}
-        }
-    }
-    let mut bone_world: BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])> = BTreeMap::new();
+    let mut bone_world = BTreeMap::new();
     for (rig_id, rig) in &scene.rigs {
-        let solved = solve_rig(rig, &bone_rot_overrides, &ik_targets, &bone_limits, &ik_poles);
-        for (bname, data) in solved {
-            bone_world.insert((rig_id.clone(), bname), data);
+        let mut solver = RigSolver::new(rig, &rigs);
+        solver.solve_at(frame);
+        for (i, bone) in rig.bones.iter().enumerate() {
+            bone_world.insert(
+                (rig_id.clone(), bone.name.clone()),
+                (solver.delta(i), solver.head[i].to_array(), solver.tail[i].to_array()),
+            );
         }
     }
 
@@ -497,111 +477,6 @@ fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTree
     }
 }
 
-/// Solve Forward Kinematics, then Inverse Kinematics the way Blender's default IK solver does (`crate::ik`).
-/// Returns map of `bone_name -> (world_delta_matrix, posed_head_world, posed_tail_world)`.
-fn solve_rig(
-    rig: &Rig,
-    bone_rots: &HashMap<(String, String), [f64; 3]>,
-    ik_targets: &BTreeMap<(String, String), ([f64; 3], u32)>,
-    bone_limits: &HashMap<(String, String), ([f64; 3], [f64; 3])>,
-    ik_poles: &HashMap<(String, String), [f64; 3]>,
-) -> BTreeMap<String, (Mat4, [f64; 3], [f64; 3])> {
-    let rig_mat = rig.origin.to_mat4();
-    let n = rig.bones.len();
-    let mut name_to_idx: HashMap<&str, usize> = HashMap::new();
-    for (i, b) in rig.bones.iter().enumerate() {
-        name_to_idx.insert(b.name.as_str(), i);
-    }
-
-    let mut rest_head = vec![Vec3::ZERO; n];
-    let mut rest_tail = vec![Vec3::ZERO; n];
-    let mut rest_dir = vec![Vec3::Z; n];
-    let mut bone_len = vec![0.0; n];
-
-    for (i, b) in rig.bones.iter().enumerate() {
-        rest_head[i] = rig_mat.transform_point(Vec3::from_array(b.head));
-        rest_tail[i] = rig_mat.transform_point(Vec3::from_array(b.tail));
-        let d = rest_tail[i] - rest_head[i];
-        bone_len[i] = d.length().max(1e-6);
-        rest_dir[i] = d / bone_len[i];
-    }
-
-    // Pass 1: Forward Kinematics (parent -> child)
-    let mut posed_head = rest_head.clone();
-    let mut posed_tail = rest_tail.clone();
-    let mut posed_rot = vec![Quat::IDENTITY; n];
-
-    for (i, b) in rig.bones.iter().enumerate() {
-        let mut deg = bone_rots
-            .get(&(rig.id.clone(), b.name.clone()))
-            .copied()
-            .unwrap_or([0.0; 3]);
-        if let Some(&(lo, hi)) = bone_limits.get(&(rig.id.clone(), b.name.clone())) {
-            apply_limits(&mut deg, &lo, &hi);
-        }
-        let local_rot = Quat::from_euler_xyz_deg(deg);
-
-        if let Some(pname) = &b.parent {
-            if let Some(&pi) = name_to_idx.get(pname.as_str()) {
-                let p_rot = posed_rot[pi];
-                let rel_head = rest_head[i] - rest_head[pi];
-                posed_head[i] = posed_head[pi] + p_rot.rotate_vec3(rel_head);
-                let w_rot = p_rot.mul(local_rot).normalized();
-                posed_rot[i] = w_rot;
-                let dir = w_rot.rotate_vec3(rest_dir[i]);
-                posed_tail[i] = posed_head[i] + dir * bone_len[i];
-                continue;
-            }
-        }
-        posed_rot[i] = local_rot;
-        posed_tail[i] = posed_head[i] + local_rot.rotate_vec3(rest_dir[i]) * bone_len[i];
-    }
-
-    // Pass 2: Inverse Kinematics — Blender's legacy ("Standard") IK solver, see `crate::ik`.
-    let (parent_idx, rig_rot, rest_frame) = rig_rest_frames(rig, &name_to_idx);
-    let mut targets: Vec<IkChainTarget> = Vec::new();
-    for ((rid, tip_name), &(target, chain)) in ik_targets {
-        if rid != &rig.id {
-            continue;
-        }
-        if let Some(&tip) = name_to_idx.get(tip_name.as_str()) {
-            let pole = ik_poles.get(&(rig.id.clone(), tip_name.clone())).map(|&p| {
-                let angle = auto_pole_angle(&parent_idx, &rest_frame, &rest_head, &rest_tail, tip, chain);
-                (Vec3::from_array(p), angle)
-            });
-            targets.push(IkChainTarget {
-                tip,
-                chain,
-                position: Vec3::from_array(target),
-                pole,
-            });
-        }
-    }
-    targets.sort_by_key(|t| t.tip);
-    let mut pose = RigPose {
-        head: &mut posed_head,
-        tail: &mut posed_tail,
-        rot: &mut posed_rot,
-    };
-    for tree in build_ik_trees(&parent_idx, &targets) {
-        solve_ik_tree(&tree, &targets, &parent_idx, &rest_frame, &bone_len, rig_rot, &mut pose);
-    }
-
-    // Build delta world matrix for every bone: transforms a rest-space point attached to bone i into posed world space!
-    // P_posed = posed_head[i] + posed_rot[i] * (P_rest - rest_head[i])
-    let mut out = BTreeMap::new();
-    for (i, b) in rig.bones.iter().enumerate() {
-        let delta = Mat4::from_translation(posed_head[i])
-            .mul(&posed_rot[i].to_mat4())
-            .mul(&Mat4::from_translation(-rest_head[i]));
-        out.insert(
-            b.name.clone(),
-            (delta, posed_head[i].to_array(), posed_tail[i].to_array()),
-        );
-    }
-    out
-}
-
 /// One IK constraint of a rig: tip bone (its tail is the end effector), Blender `chain_count`, target
 /// and optional pole target with its Blender pole angle (radians).
 struct IkChainTarget {
@@ -999,115 +874,10 @@ fn quat_to_euler_xyz_deg(q: Quat) -> [f64; 3] {
     [rx.to_degrees(), ry.to_degrees(), rz.to_degrees()]
 }
 
-/// Prepare native glTF exports and device estimates without copying static scenes.
-/// Explicit bpy exports have their own opt-in baking policy to match Blender.
-pub fn scene_for_glb(scene: &Scene) -> std::borrow::Cow<'_, Scene> {
-    if scene
-        .animations
-        .iter()
-        .any(|t| matches!(t.channel, AnimChannel::IkTarget { .. }))
-    {
-        std::borrow::Cow::Owned(bake_ik_to_bone_tracks(scene))
-    } else {
-        std::borrow::Cow::Borrowed(scene)
-    }
-}
-
-/// Bake `AnimChannel::IkTarget` rig tracks into per-frame `AnimChannel::BoneRotDeg` tracks
-/// so exporters that serialize skeletal joint rotations (such as glTF/GLB) preserve exact IK motion.
-pub fn bake_ik_to_bone_tracks(scene: &Scene) -> Scene {
-    let ik_rigs: HashSet<String> = scene
-        .animations
-        .iter()
-        .filter_map(|t| match &t.channel {
-            AnimChannel::IkTarget { .. } if scene.rigs.contains_key(&t.target_id) => Some(t.target_id.clone()),
-            _ => None,
-        })
-        .collect();
-    if ik_rigs.is_empty() {
-        return scene.clone();
-    }
-
-    let start = scene.timeline.start_frame;
-    let end = scene.timeline.end_frame.max(start);
-    let frame_count = (end - start + 1) as usize;
-
-    let mut per_bone: BTreeMap<(String, String), Vec<Keyframe>> = BTreeMap::new();
-    let mut prev_euler: HashMap<(String, String), [f64; 3]> = HashMap::new();
-
-    for f in start..=end {
-        let ev = evaluate_frame(scene, f as f64);
-        for (rig_id, rig) in &scene.rigs {
-            if !ik_rigs.contains(rig_id) {
-                continue;
-            }
-            let rig_rot = Quat::from_euler_xyz_deg(rig.origin.rotation_deg).normalized();
-            let rig_rot_inv = quat_conjugate(rig_rot);
-
-            let mut rig_space_rot: HashMap<&str, Quat> = HashMap::with_capacity(rig.bones.len());
-            for bone in &rig.bones {
-                let world_rot = ev
-                    .bone_world
-                    .get(&(rig_id.clone(), bone.name.clone()))
-                    .map(|(delta, _, _)| delta.decompose_trs().1.normalized())
-                    .unwrap_or(Quat::IDENTITY);
-                let r_rig = rig_rot_inv.mul(world_rot).mul(rig_rot).normalized();
-                rig_space_rot.insert(bone.name.as_str(), r_rig);
-            }
-
-            for bone in &rig.bones {
-                let r_rig = rig_space_rot.get(bone.name.as_str()).copied().unwrap_or(Quat::IDENTITY);
-                let r_local = if let Some(pname) = &bone.parent {
-                    let p_rig = rig_space_rot.get(pname.as_str()).copied().unwrap_or(Quat::IDENTITY);
-                    quat_conjugate(p_rig).mul(r_rig).normalized()
-                } else {
-                    r_rig
-                };
-                let mut deg = quat_to_euler_xyz_deg(r_local);
-                let key = (rig_id.clone(), bone.name.clone());
-                if let Some(prev) = prev_euler.get(&key) {
-                    for i in 0..3 {
-                        let shift = ((prev[i] - deg[i]) / 360.0).round() * 360.0;
-                        deg[i] += shift;
-                    }
-                }
-                prev_euler.insert(key.clone(), deg);
-                per_bone
-                    .entry(key)
-                    .or_insert_with(|| Vec::with_capacity(frame_count))
-                    .push(Keyframe {
-                        frame: f as f64,
-                        value: deg,
-                        easing: Easing::Linear,
-                    });
-            }
-        }
-    }
-
-    let mut baked = scene.clone();
-    baked.animations.retain(|t| {
-        if !ik_rigs.contains(&t.target_id) {
-            return true;
-        }
-        !matches!(t.channel, AnimChannel::IkTarget { .. } | AnimChannel::BoneRotDeg { .. })
-    });
-    for ((rig_id, bone), keyframes) in per_bone {
-        let non_identity = keyframes.iter().any(|k| k.value.iter().any(|v| v.abs() > 1e-6));
-        if non_identity {
-            baked.animations.push(AnimTrack {
-                target_id: rig_id,
-                channel: AnimChannel::BoneRotDeg { bone },
-                keyframes,
-            });
-        }
-    }
-    baked
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use neoblender_ir::{Bone, Transform};
+    use neoblender_ir::{Bone, Easing, Keyframe, Transform};
 
     #[test]
     fn bind_weights_match_stable_sort_for_ties_flat_bones_and_transformed_rigs() {
@@ -1286,6 +1056,105 @@ mod tests {
             }],
         });
         scene
+    }
+
+    #[test]
+    fn dense_budget_counts_only_distinct_driven_rigs_before_allocating() {
+        let mut s = chain_scene(
+            &[
+                ("a", None, [0.; 3], [0., 0., 1.]),
+                ("b", Some("a"), [0., 0., 1.], [0., 1., 1.]),
+            ],
+            "b",
+            2,
+            [0.5, 0.75, 1.0],
+        );
+        let mut second = s.animations[0].clone();
+        second.channel = AnimChannel::IkTarget {
+            tip_bone: "a".into(),
+            chain: 1,
+        };
+        s.animations.push(second);
+        let mut other = s.rigs["arm"].clone();
+        other.id = "other".into();
+        s.rigs.insert(other.id.clone(), other);
+        s.timeline.end_frame = (1 << 19) - 1;
+        assert_eq!(s.ik_bake_rigs().unwrap().len(), 1);
+        let mut track = s.animations[0].clone();
+        track.target_id = "other".into();
+        s.animations.push(track);
+        assert!(try_scene_for_glb(&s).unwrap_err().contains("4 bones"));
+        s.animations.pop();
+        s.timeline.end_frame += 1;
+        assert!(try_scene_for_glb(&s).unwrap_err().contains("2 bones"));
+        s.timeline.end_frame = u32::MAX;
+        assert!(try_scene_for_glb(&s).unwrap_err().contains("4294967296 frames"));
+        assert!(matches!(scene_for_glb(&s), std::borrow::Cow::Borrowed(_)));
+        s.animations.clear();
+        assert!(matches!(try_scene_for_glb(&s).unwrap(), std::borrow::Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn baked_motion_follows_preview_through_animated_fk_pole_limits_and_holds() {
+        let mut s = chain_scene(
+            &[
+                ("z", None, [0.; 3], [0., 0., 1.]),
+                ("a", Some("z"), [0., 0., 1.], [0., 0.5, 1.7]),
+                ("b", Some("a"), [0., 0.5, 1.7], [0., 1., 2.]),
+            ],
+            "b",
+            2,
+            [0.5, 0.75, 1.0],
+        );
+        s.timeline.start_frame = 4;
+        s.timeline.end_frame = 21;
+        let k = |frame, value| Keyframe {
+            frame,
+            value,
+            easing: Easing::CubicInOut,
+        };
+        s.animations[0].keyframes.push(k(12., [-0.5, 0.3, 1.2]));
+        s.animations.push(AnimTrack {
+            target_id: "arm".into(),
+            channel: AnimChannel::BoneRotDeg { bone: "z".into() },
+            keyframes: vec![k(0., [0.; 3]), k(18., [0., 0., 90.])],
+        });
+        s.constraints.push(Constraint::BoneLimitRotation {
+            rig_id: "arm".into(),
+            bone: "z".into(),
+            min_deg: [-30.; 3],
+            max_deg: [30.; 3],
+        });
+        s.constraints.push(Constraint::IkPoleTarget {
+            rig_id: "arm".into(),
+            tip_bone: "b".into(),
+            pole: [0.0, 0.8, 1.5],
+        });
+        s.constraints.push(Constraint::BoneLimitRotation {
+            rig_id: "arm".into(),
+            bone: "a".into(),
+            min_deg: [0.; 3],
+            max_deg: [0.; 3],
+        });
+        let baked = try_scene_for_glb(&s).unwrap();
+        assert!(baked.constraints.is_empty());
+        assert_eq!(s.constraints.len(), 3);
+        assert_eq!(baked.animations.len(), 3);
+        for t in &baked.animations {
+            assert!(matches!(t.channel, AnimChannel::BoneRotDeg { .. }));
+            assert_eq!(t.keyframes.len(), 18);
+            assert_eq!(t.keyframes[17].value, t.keyframes[16].value);
+        }
+        for f in 4..=21 {
+            let source = evaluate_frame(&s, f as f64);
+            let clip = evaluate_frame(&baked, f as f64);
+            for (id, (_, h, t)) in &source.bone_world {
+                let (_, bh, bt) = &clip.bone_world[id];
+                for (a, b) in h.iter().chain(t).zip(bh.iter().chain(bt)) {
+                    assert!((a - b).abs() < 1e-6, "{id:?} frame {f}: {a} vs {b}");
+                }
+            }
+        }
     }
 
     fn assert_tails(scene: &Scene, expected: &[(&str, [f64; 3])]) {

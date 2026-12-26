@@ -22,6 +22,19 @@ try {
   assert.throws(() => scene.eval('timeline(start=1.5,end=3)'), /whole frame/);
   assert.deepEqual(scene.glb(), clip);
 
+  const arm = `rig("arm") {
+    bone("pivot",head=(0,0,0),tail=(0,0,1))
+  }
+  tool = cube(.2) | move(0,0,1) | attach("arm.pivot")
+  ik("arm",tip="pivot",0..20,from=(0,0,1),to=(.5,0,.5))`;
+  scene.eval(arm);
+  const shortClip = scene.glb();
+  const huge = scene.eval('timeline(end=4294967295)', { reset: false });
+  assert.throws(() => scene.glb(), /IK bake exceeds/);
+  assert.deepEqual(scene.observe().summary, huge.summary);
+  scene.eval('timeline(end=20)', { reset: false });
+  assert.deepEqual(scene.glb(), shortClip);
+
   assert.equal(scene.eval(plate, { requireExpect: true }).expect.passed, 1);
   const edit = { reset: false, requireExpect: true };
   assert.equal(scene.eval('plate = plate | scale(1,1,2)', edit).expect.passed, 1);

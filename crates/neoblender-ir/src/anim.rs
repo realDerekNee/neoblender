@@ -218,6 +218,38 @@ pub struct AnimTrack {
     pub keyframes: Vec<Keyframe>,
 }
 
+impl crate::Scene {
+    /// Rigs needing a dense IK bake. Count every affected bone once, even
+    /// when several effectors share a chain. Unrelated rigs and sparse object
+    /// tracks do not consume the budget.
+    pub fn ik_bake_rigs(&self) -> Result<std::collections::BTreeSet<&str>, String> {
+        const MAX_KEYS: u64 = 1 << 20;
+        let mut ids = std::collections::BTreeSet::new();
+        if self.rigs.is_empty() {
+            return Ok(ids);
+        }
+        let mut bones = 0u64;
+        for track in &self.animations {
+            if !matches!(track.channel, AnimChannel::IkTarget { .. }) || track.keyframes.is_empty() {
+                continue;
+            }
+            let Some(rig) = self.rigs.get(&track.target_id) else {
+                continue;
+            };
+            if !rig.bones.is_empty() && ids.insert(track.target_id.as_str()) {
+                bones = bones.saturating_add(rig.bones.len() as u64);
+            }
+        }
+        let frames = self.timeline.frame_count_u64();
+        if frames.saturating_mul(bones) > MAX_KEYS {
+            return Err(format!(
+                "IK bake exceeds {MAX_KEYS} bone samples ({frames} frames × {bones} bones). Shorten the timeline or split the clip"
+            ));
+        }
+        Ok(ids)
+    }
+}
+
 impl AnimTrack {
     pub fn sample(&self, frame: f64) -> Option<[f64; 3]> {
         self.sample_extrapolated(frame, Extrapolation::Clamp)
