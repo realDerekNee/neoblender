@@ -2804,17 +2804,46 @@ struct GuideTile {
     h: u32,
 }
 
+#[test]
+fn reducing_guide_work_partway_through_a_window_never_revisits_pixels() {
+    let (width, height) = (37, 29);
+    let mut seen = vec![false; (width * height) as usize];
+    let mut cursor = [0, 0];
+    let mut index = 0usize;
+    loop {
+        let limit = [160, 75, 32, 16, 8, 4][index.min(5)];
+        let Some(tile) = next_guide_tile(width, height, &mut cursor, limit) else {
+            break;
+        };
+        assert!(tile.w * tile.h <= limit);
+        for y in tile.y..tile.y + tile.h {
+            for x in tile.x..tile.x + tile.w {
+                assert!(!std::mem::replace(&mut seen[(y * width + x) as usize], true));
+            }
+        }
+        index += 1;
+    }
+    assert!(seen.into_iter().all(|hit| hit));
+}
+
+fn next_guide_tile(width: u32, height: u32, cursor: &mut [u32; 2], limit: u32) -> Option<GuideTile> {
+    let [x, y] = *cursor;
+    if width == 0 || y >= height {
+        return None;
+    }
+    let w = (width - x).min(limit);
+    let h = if x == 0 && w == width {
+        (limit / width).min(height - y)
+    } else {
+        1
+    };
+    *cursor = if x + w == width { [0, y + h] } else { [x + w, y] };
+    Some(GuideTile { x, y, w, h })
+}
+
 fn guide_tiles(width: u32, height: u32, limit: u32) -> impl Iterator<Item = GuideTile> {
-    let tw = width.clamp(1, limit);
-    let th = limit / tw;
-    (0..height).step_by(th as usize).flat_map(move |y| {
-        (0..width).step_by(tw as usize).map(move |x| GuideTile {
-            x,
-            y,
-            w: tw.min(width - x),
-            h: th.min(height - y),
-        })
-    })
+    let mut cursor = [0, 0];
+    std::iter::from_fn(move || next_guide_tile(width, height, &mut cursor, limit))
 }
 
 #[test]
@@ -2907,15 +2936,19 @@ fn core_metal_bounded_guide_drains_and_never_replays() {
                     let mut passes = Passes::new(a, keep, false, false);
                     // Real Metal completion, simulated host error. Never submit
                     // invalid GPU work to exercise the non-replay path.
+                    let scratch = buf_with(&g.dev, &[0u32; 4]).unwrap();
                     for tile in 0..4 {
                         let cb = g.queue.commandBuffer().unwrap();
+                        let blit = cb.blitCommandEncoder().unwrap();
+                        blit.fillBuffer_range_value(&scratch, objc2_foundation::NSRange::new(0, 16), 0);
+                        blit.endEncoding();
                         if tile == 2 {
                             crate::metal_still::fail_next_traces(1);
                         }
                         passes.before_commit();
                         cb.commit();
                         submitted += 1;
-                        passes.submitted_guide(cb.clone())?;
+                        passes.submitted_guide(cb.clone(), 1)?;
                         assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
                         assert_eq!(passes.commands.len(), if keep { tile + 1 } else { 0 });
                     }
@@ -3834,8 +3867,13 @@ fn cached_conductor_uses_the_same_knots_and_direction_on_both_legs() {
     }
 }
 
-fn material_buffer(g: &Gpu, mats: &[MatG], ctx: &Ctx, still: bool) -> Result<Buffer, String> {
-    let extended = if still && curve_specialization() {
+fn material_buffer(
+    g: &Gpu,
+    mats: &[MatG],
+    ctx: &Ctx,
+    still: Option<&mut crate::metal_still::StillPressure>,
+) -> Result<Buffer, String> {
+    let extended = if still.is_some() && curve_specialization() {
         direction_records(mats, material_specialization())
     } else {
         None
@@ -3883,6 +3921,9 @@ fn material_buffer(g: &Gpu, mats: &[MatG], ctx: &Ctx, still: bool) -> Result<Buf
     cb.waitUntilCompleted();
     if cb.status() != MTLCommandBufferStatus::Completed {
         return Err(format!("reference layer means failed: {:?}", cb.error()));
+    }
+    if let Some(pressure) = still {
+        pressure.observe([cb.GPUStartTime(), cb.GPUEndTime()], crate::metal_budget::LIMIT_MS, 0)?;
     }
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
         eprintln!("nb: prepared reference layer means for {} materials", mats.len());
@@ -4078,6 +4119,7 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
 /// private to this invocation, so an intervening render may use the pool.
 #[derive(Default)]
 struct ReferenceProgress {
+    pressure: crate::metal_still::StillPressure,
     limits: [u64; 3],
     backed_off: bool,
     start: u32,
@@ -4378,7 +4420,7 @@ impl StillBuffers {
 }
 
 /// Callers that only consume color can skip ideal-specular retracing and
-/// two full-resolution readbacks. A failed neural pass still needs guides.
+/// two full-resolution readbacks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StillOutputs {
     Color,
@@ -4396,6 +4438,25 @@ impl StillOutputs {
             Self::Color
         }
     }
+}
+
+#[test]
+fn failed_still_filter_cannot_trigger_a_second_gpu_attempt() {
+    for stage in ["submission", "completion"] {
+        let mut attempts = 0;
+        let error = crate::metal_still::run(true, 0, |_| {
+            attempts += 1;
+            still_filter::<()>(stage, Err("device reset".into()))
+        })
+        .unwrap_err();
+        assert!(error.contains(stage) && error.contains("device reset"));
+        assert_eq!(attempts, 1);
+    }
+}
+
+// A missing result would ask finish_hdr to submit the same NN again.
+fn still_filter<T>(stage: &str, result: Result<T, String>) -> Result<T, String> {
+    result.map_err(|e| format!("Metal still denoiser {stage} failed: {e}"))
 }
 
 /// Trace the selected pixels. With MetalNn, run the denoiser on the same
@@ -4979,10 +5040,12 @@ fn render_attempt(
         slice_bytes(alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
-    let upload_shading = |previous: Option<&ShadingBuffers>| -> Result<ShadingBuffers, String> {
+    let upload_shading = |previous: Option<&ShadingBuffers>,
+                          pressure: &mut crate::metal_still::StillPressure|
+     -> Result<ShadingBuffers, String> {
         let b_mats = match previous.filter(|p| p.material_key == material_key) {
             Some(p) => p.b_mats.clone(),
-            None => material_buffer(g, &mats, ctx, true)?,
+            None => material_buffer(g, &mats, ctx, Some(pressure))?,
         };
         Ok(ShadingBuffers {
             key: shading_key,
@@ -5013,7 +5076,7 @@ fn render_attempt(
             // Every pipeline includes AS membership and contact classes in
             // scene_key. Ordinary stills can keep their AS too. No rendered
             // pixels, guide histories or per-frame textures live here.
-            sc.shading = upload_shading(Some(&sc.shading))?;
+            sc.shading = upload_shading(Some(&sc.shading), &mut progress.pressure)?;
             cache_hit = true;
             if dbg {
                 eprintln!("nb: reused Metal AS, updated shading");
@@ -5203,6 +5266,9 @@ fn render_attempt(
             ae.endEncoding();
             cb.commit();
             attempt.wait(&cb, "AS build/refit", 1)?;
+            progress
+                .pressure
+                .observe([cb.GPUStartTime(), cb.GPUEndTime()], crate::metal_budget::LIMIT_MS, 0)?;
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
@@ -5228,7 +5294,7 @@ fn render_attempt(
             } else {
                 buf_with(dev, &tri_v).ok_or("buffer")?
             },
-            shading: upload_shading(sc_guard.as_ref().map(|old| &old.shading))?,
+            shading: upload_shading(sc_guard.as_ref().map(|old| &old.shading), &mut progress.pressure)?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             has_transparent,
@@ -6179,6 +6245,7 @@ fn render_attempt(
     // The next grid depends on the completed interval, including for
     // ordinary non-core films. No speculative backlog on the desktop.
     passes.isolate();
+    passes.pressure = progress.pressure;
     // A fresh compact pilot is mandatory. Never reroute a resumed film,
     // animation or diagnostic through a different intersection pipeline.
     let walk = glass_walk() != 0
@@ -6867,7 +6934,7 @@ fn render_attempt(
         let mut commit_ms = 0.;
         let mut wait_ms = 0.;
         let mut joined = 0;
-        // Pilot budgets require the same short serial commands and stop guard as
+        // Pilot budgets require the same short serial commands and soft limit as
         // deep glass. Never enable the mask on an unbounded or resumed stream.
         let glass_error = serial_tiles
             && glass_floor == 8
@@ -6915,10 +6982,12 @@ fn render_attempt(
         } else {
             path_cap
         };
-        let stop_ms = if guarded_glass {
-            crate::metal_still::GLASS_STOP_MS
+        let soft_ms = if guarded_glass {
+            crate::metal_still::GLASS_SOFT_MS
+        } else if serial_tiles {
+            crate::metal_still::TRACE_SOFT_MS
         } else {
-            crate::metal_still::TRACE_STOP_MS
+            crate::metal_budget::LIMIT_MS
         };
         let mut glass_refill = (0usize, 0usize, 0f64);
         let mut scheduler = if serial_tiles {
@@ -7037,6 +7106,7 @@ fn render_attempt(
             if serial_tiles && budget > path_cap {
                 return Err("one row exceeds the serial path limit".to_owned());
             }
+            budget = passes.pressure.bound(budget, w as usize * depth);
             let rows = if packed {
                 crate::metal_still::compact_rows(w as usize, lanes - next_row * w as usize, depth, budget)?
             } else {
@@ -7053,6 +7123,7 @@ fn render_attempt(
             }
             let first_row = next_row;
             next_row += rows;
+            let paths = (lanes - first_row * w as usize).min(rows * w as usize) * depth;
             let pass_end = s0 + params.sample_count;
             // This path is strictly opaque, with at most one surface shadow
             // per path. Intersect, shade and shadow check ctrl[2], ctrl[2]
@@ -7122,7 +7193,7 @@ fn render_attempt(
                         enc.endEncoding();
                         if !stage_encoders {
                             cb.commit();
-                            passes.submitted(cb)?;
+                            passes.submitted_grid(cb, soft_ms, paths)?;
                             if profile_passes {
                                 pass_labels.push($label);
                             }
@@ -7163,7 +7234,7 @@ fn render_attempt(
                             enc.endEncoding();
                             passes.before_commit();
                             cb.commit();
-                            passes.submitted(cb)?;
+                            passes.submitted_grid(cb, soft_ms, paths)?;
                             if profile_passes {
                                 pass_labels.push(2);
                             }
@@ -7175,7 +7246,7 @@ fn render_attempt(
                             enc.endEncoding();
                             passes.before_commit();
                             cb.commit();
-                            passes.submitted(cb)?;
+                            passes.submitted_grid(cb, soft_ms, paths)?;
                             if profile_passes {
                                 pass_labels.push(2);
                             }
@@ -7602,7 +7673,7 @@ fn render_attempt(
             }
             let begin_wait = clock.then(std::time::Instant::now);
             let idle = passes.idle;
-            passes.submitted(cb)?;
+            passes.submitted_grid(cb, soft_ms, paths)?;
             if let Some(t) = begin_wait {
                 wait_ms += (t.elapsed().saturating_sub(passes.idle - idle)).as_secs_f64() * 1000.;
             }
@@ -7610,11 +7681,9 @@ fn render_attempt(
                 pass_labels.push(0usize);
             }
             {
-                // Serial mode has already drained this command. Metal
-                // cannot cancel submitted work. Stop on a duration breach
-                // and reduce the following dispatches after a slower tile.
+                // The command has already retired and passed its status
+                // and pressure checks. Predict the next grid from its time.
                 let elapsed = (command.GPUEndTime() - command.GPUStartTime()) * 1000.;
-                let paths = (lanes - first_row * w as usize).min(rows * w as usize) * depth;
                 tile_count += 1;
                 if track_emitters {
                     // SAFETY: the shared control block contains >=20 u32s.
@@ -7640,17 +7709,13 @@ fn render_attempt(
                     glass_refill.1 = glass_refill.1.max(paths);
                     glass_refill.2 = glass_refill.2.max(elapsed);
                 }
-                if serial_tiles && (!elapsed.is_finite() || elapsed <= 0. || elapsed > stop_ms) {
-                    return Err(format!(
-                        "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
-                    ));
-                }
                 let updated = if guarded_glass && elapsed > 4. {
                     scheduler.restrict((budget / 2).max(w as usize * 8));
                     scheduler.paths(1)
                 } else {
                     scheduler.after(budget, w as usize * depth, paths, elapsed)
                 };
+                let updated = passes.pressure.bound(updated, w as usize * depth);
                 floor = floor.min(updated);
                 increases += u32::from(updated > budget);
                 budget = updated;
@@ -7738,7 +7803,8 @@ fn render_attempt(
             }
             if guarded_glass {
                 let (n, peak, ms) = glass_refill;
-                eprintln!("nb: glass refill tiles={n} max_paths={peak} max_ms={ms:.4} stop_ms={stop_ms}");
+                // Preserve the field parsed by existing glass audit scripts.
+                eprintln!("nb: glass refill tiles={n} max_paths={peak} max_ms={ms:.4} stop_ms={soft_ms} policy=soft");
             }
             eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4} floor={floor} increases={increases}");
         }
@@ -7847,7 +7913,10 @@ fn render_attempt(
             let stride = w as usize * params.sample_count as usize;
             let mut first = 0;
             while first < dispatch_rows {
-                let capacity = scheduler.paths(stride) / stride;
+                let capacity = passes
+                    .pressure
+                    .bound(scheduler.paths(stride).min(band as usize * stride), stride)
+                    / stride;
                 let rows = band.min(dispatch_rows - first).min(capacity as u32);
                 params.sample_group = first;
                 let cb = trace_command()?;
@@ -7931,17 +8000,17 @@ fn render_attempt(
                 enc.endEncoding();
                 let command = cb.clone();
                 cb.commit();
-                passes.submitted(cb)?;
-                let elapsed = 1000. * (command.GPUEndTime() - command.GPUStartTime());
                 let paths = stride * rows as usize;
+                let soft_ms = if texture_bands {
+                    crate::metal_still::GLASS_SOFT_MS
+                } else {
+                    crate::metal_budget::LIMIT_MS
+                };
+                passes.submitted_grid(cb, soft_ms, paths)?;
+                let elapsed = 1000. * (command.GPUEndTime() - command.GPUStartTime());
                 scheduler.observe(paths, elapsed);
                 first += rows;
                 if texture_bands {
-                    if !elapsed.is_finite() || elapsed <= 0. || elapsed > crate::metal_still::GLASS_STOP_MS {
-                        return Err(format!(
-                            "texture command out of budget {elapsed:.4} ms for {paths} paths"
-                        ));
-                    }
                     bounds.0 += 1;
                     bounds.1 = bounds.1.max(paths);
                     bounds.2 = bounds.2.max(elapsed);
@@ -7999,6 +8068,7 @@ fn render_attempt(
     }
     if progress.stride != 0 && s0 < spp {
         passes.finish()?;
+        progress.pressure = passes.pressure;
         progress.collect_limits(&controls, offset)?;
         progress.save(acc_ref, npx, s0);
         *resident = sc_guard;
@@ -8041,7 +8111,13 @@ fn render_attempt(
                 );
             }
         }
-        for tile in guide_tiles(params.width, params.height, pass.limit) {
+        let mut cursor = [0, 0];
+        let stride = pass.samples.max(pass.lanes).max(1) as usize;
+        loop {
+            let limit = passes.pressure.bound(pass.limit as usize * stride, stride) / stride;
+            let Some(tile) = next_guide_tile(params.width, params.height, &mut cursor, limit as u32) else {
+                break;
+            };
             guide_commands += 1;
             if pass.bounded {
                 passes.before_commit();
@@ -8066,11 +8142,7 @@ fn render_attempt(
                 &acc_a,
                 &acc_n,
             )?;
-            if pass.bounded {
-                passes.submitted_guide(cb)?;
-            } else {
-                passes.submitted(cb)?;
-            }
+            passes.submitted_guide(cb, tile.w as usize * tile.h as usize * stride)?;
         }
     }
     let inv = if adaptive_threshold > 0.0 {
@@ -8125,9 +8197,10 @@ fn render_attempt(
             scale: nn_scale,
             smooth_glints: false,
         };
-        crate::metal_nn::submit(w as usize, h as usize, &inputs)
-            .map_err(|e| crate::metal_nn::warn_once(&e))
-            .ok()
+        Some(still_filter(
+            "submission",
+            crate::metal_nn::submit(w as usize, h as usize, &inputs),
+        )?)
     } else {
         None
     };
@@ -8206,20 +8279,17 @@ fn render_attempt(
     let tp = std::time::Instant::now();
     let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
     let mut denoise_scale = None;
-    let denoised = pending.and_then(|p| match p.wait_profiled(trace_end) {
-        Ok((v, gpu_ms, read_ms, scale)) => {
-            if dbg {
-                eprintln!("hb: metal-nn gpu  {gpu_ms:7.2} ms");
-                eprintln!("hb: nn readback   {read_ms:7.2} ms");
-            }
-            denoise_scale = Some(scale);
-            Some(v)
+    let denoised = if let Some(p) = pending {
+        let (v, gpu_ms, read_ms, scale) = still_filter("completion", p.wait_profiled(trace_end))?;
+        if dbg {
+            eprintln!("hb: metal-nn gpu  {gpu_ms:7.2} ms");
+            eprintln!("hb: nn readback   {read_ms:7.2} ms");
         }
-        Err(e) => {
-            crate::metal_nn::warn_once(&e);
-            None
-        }
-    });
+        denoise_scale = Some(scale);
+        Some(v)
+    } else {
+        None
+    };
     let denoise_ms = if denoised.is_some() {
         tp.elapsed().as_secs_f64() * 1e3
     } else {
@@ -9361,7 +9431,7 @@ impl GpuAnimSession {
                 meshl.is_empty() && ls.mesh_entry.is_none(),
                 env.solid.is_some(),
             ),
-            b_mats: material_buffer(g, &mats, ctx, false)?,
+            b_mats: material_buffer(g, &mats, ctx, None)?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,

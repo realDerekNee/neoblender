@@ -2,7 +2,8 @@
 //! reset here. Other renderers may be using the same device.
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError as Error, MTLCommandBufferStatus as Status};
+use objc2_metal::{MTLCommandBuffer, MTLCommandBufferStatus as Status};
+#[cfg(test)]
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
@@ -344,12 +345,12 @@ fn tile_budget_early_checks_never_cross_an_explicit_cap() {
 /// wavefront command. Keep the ordinary 8x8 layout whenever possible.
 /// The last tile may cover a partial row of a compacted queue.
 pub(super) const TRACE_PATHS: usize = 262_144;
-pub(super) const TRACE_STOP_MS: f64 = 20.0;
+pub(super) const TRACE_SOFT_MS: f64 = 20.0;
 
 // A floor on sparse transmission keeps the most expensive part of the
 // queue active. Bound *all* passes including the tail after the floor.
 // The cap counts expanded paths, not active pixels or allocation capacity.
-pub(super) const GLASS_STOP_MS: f64 = 12.;
+pub(super) const GLASS_SOFT_MS: f64 = 12.;
 pub(super) const GLASS_FRONT: usize = 32_768;
 pub(super) const GLASS_REFILL: usize = 16_384;
 
@@ -677,26 +678,39 @@ fn trace_rows_cover_dense_and_compacted_sample_ranges_once() {
 pub(super) struct Attempt {
     pub core: bool,
     serial: bool,
-    transient: Cell<bool>,
+    #[cfg(test)]
+    injected: Cell<bool>,
 }
 
-// Diagnostics and FIFO benchmarks must surface the first failed command.
-// Synthetic failures injected by the recovery tests do not touch a device.
-fn replay_driver_error(code: isize, message: &str, stop_on_reset: bool) -> bool {
-    !stop_on_reset && recoverable(code, message)
+/// Retained for the whole still, including reference checkpoints. A zero
+/// work count denotes an auxiliary command without a comparable path grid.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct StillPressure {
+    monitor: crate::metal_budget::Pressure,
+    cap: Option<usize>,
+    pending: u32,
 }
 
-fn recoverable(code: isize, message: &str) -> bool {
-    let code = Error(code as usize);
-    code == Error::Timeout
-        || (code == Error::Internal
-            && [
-                "kIOGPUCommandBufferCallbackErrorHang",
-                "kIOGPUCommandBufferCallbackErrorInnocentVictim",
-                "kIOGPUCommandBufferCallbackErrorImpactingInteractivity",
-            ]
-            .iter()
-            .any(|s| message.contains(s)))
+impl StillPressure {
+    pub(super) fn observe(&mut self, times: [f64; 2], soft_ms: f64, work: usize) -> Result<(), String> {
+        if self.monitor.observe(times, soft_ms)? {
+            if work == 0 {
+                self.pending = self.pending.saturating_add(1);
+            } else {
+                self.cap = Some((self.cap.unwrap_or(work).min(work) / 2).max(1));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn bound(&mut self, budget: usize, stride: usize) -> usize {
+        if self.pending != 0 {
+            let paths = self.cap.unwrap_or(budget).min(budget);
+            self.cap = Some(paths.checked_shr(self.pending).unwrap_or(0).max(1));
+            self.pending = 0;
+        }
+        budget.min(self.cap.unwrap_or(budget).max(stride))
+    }
 }
 
 #[cfg(test)]
@@ -723,7 +737,8 @@ impl Attempt {
         Self {
             core,
             serial,
-            transient: Cell::new(false),
+            #[cfg(test)]
+            injected: Cell::new(false),
         }
     }
 
@@ -855,8 +870,8 @@ impl Attempt {
             let (code, msg) = error
                 .map(|e| (e.code(), e.localizedDescription().to_string()))
                 .unwrap_or((-1, "unknown command error".into()));
-            let stop = neoblender_ir::envvar::var("BENCH_STOP_ON_RESET").as_deref() == Ok("1");
-            self.transient.set(replay_driver_error(code, &msg, stop));
+            #[cfg(test)]
+            self.injected.set(false);
             let location = cb.label().map_or(String::new(), |s| format!(" [{s}]"));
             return Err(format!(
                 "Metal {stage} command {index} failed ({code}){location}: {msg}"
@@ -865,7 +880,7 @@ impl Attempt {
         #[cfg(test)]
         if stage == "trace" && FAILURES.get() > 0 {
             FAILURES.set(FAILURES.get() - 1);
-            self.transient.set(true);
+            self.injected.set(true);
             return Err(format!("injected test failure after {stage} command {index}"));
         }
         Ok(())
@@ -883,6 +898,8 @@ pub(super) fn run<T>(
     if neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1") {
         return render(&Attempt::new(core, true));
     }
+    // Only synthetic failures may exercise checkpoint restoration. There
+    // is no production retry branch, including on a timeout or device reset.
     #[cfg(test)]
     if core && SERIAL.get() {
         return render(&Attempt::new(true, true));
@@ -893,37 +910,23 @@ pub(super) fn run<T>(
         fail_next_traces(1);
     }
     let first = Attempt::new(core, false);
-    let original = match render(&first) {
-        // Diagnostics must not launch a second workload on a shared
-        // display after the first failure. Normal renders still resume.
-        Err(e)
-            if core
-                && first.transient.get()
-                && !matches!(
-                    neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref(),
-                    Ok("stages" | "encoders")
-                ) =>
-        {
-            e
-        }
-        result => return result,
-    };
-    #[cfg(test)]
-    REPLAY_FROM.set(Some(start));
-    // Rate-limit recovery across simultaneous clients. The first render
-    // has already drained all commands and relinquished every lock.
+    let result = render(&first);
     #[cfg(not(test))]
-    {
-        static LAST: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-        let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-        if last.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
-            return Err(format!("{original}, Metal retry cooling down"));
+    let _ = start;
+    #[cfg(test)]
+    if let Err(original) = &result {
+        if core
+            && first.injected.get()
+            && !matches!(
+                neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref(),
+                Ok("stages" | "encoders")
+            )
+        {
+            REPLAY_FROM.set(Some(start));
+            return render(&Attempt::new(true, true)).map_err(|e| format!("{original}, Metal retry failed ({e})"));
         }
-        *last = Some(Instant::now());
     }
-    eprintln!("nb: Metal retry 1/1, restarting at sample {start} ({original})");
-    std::thread::sleep(Duration::from_millis(50));
-    render(&Attempt::new(true, true)).map_err(|e| format!("{original}, Metal retry failed ({e})"))
+    result
 }
 
 // Limit continuous GPU occupancy on a shared display device. A short
@@ -1011,6 +1014,7 @@ fn tile_budget_split_gap_never_shortens_the_desktop_pause() {
 
 pub(super) struct Passes<'a> {
     attempt: &'a Attempt,
+    pub(super) pressure: StillPressure,
     keep: bool,
     pacing: Option<Pacing>,
     limit: usize,
@@ -1032,6 +1036,7 @@ impl<'a> Passes<'a> {
         let pacing = Pacing::new(reference, recovering || attempt.serial);
         Self {
             attempt,
+            pressure: StillPressure::default(),
             keep,
             pacing,
             limit: pacing.map_or(3, |p| p.inflight),
@@ -1087,10 +1092,14 @@ impl<'a> Passes<'a> {
     }
 
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
+        self.submitted_grid(cb, crate::metal_budget::LIMIT_MS, 0)
+    }
+
+    pub(super) fn submitted_grid(&mut self, cb: Command, soft_ms: f64, work: usize) -> Result<(), String> {
         let timer = self.gpu_burst.map(|_| cb.clone());
         self.commands.push(cb);
-        if self.must_drain(self.commands.len() - self.checked) {
-            self.finish()?;
+        if work != 0 || self.must_drain(self.commands.len() - self.checked) {
+            self.finish_grid(soft_ms, work)?;
             if let Some(cb) = timer {
                 self.gpu_burst = count_busy(
                     self.gpu_burst.unwrap(),
@@ -1116,16 +1125,21 @@ impl<'a> Passes<'a> {
     /// A bounded auxiliary tile must retire before the next tile can reuse
     /// its queue or the film. Preserve trace pacing and retained timestamps.
     /// A failed guide must never schedule another attempt on this device.
-    pub fn submitted_guide(&mut self, cb: Command) -> Result<(), String> {
+    pub fn submitted_guide(&mut self, cb: Command, work: usize) -> Result<(), String> {
         debug_assert_eq!(self.checked, self.commands.len());
-        let result = self.submitted(cb).and_then(|_| self.finish());
+        let result = self.submitted_grid(cb, crate::metal_budget::LIMIT_MS, work);
+        #[cfg(test)]
         if result.is_err() {
-            self.attempt.transient.set(false);
+            self.attempt.injected.set(false);
         }
         result
     }
 
     pub fn finish(&mut self) -> Result<(), String> {
+        self.finish_grid(crate::metal_budget::LIMIT_MS, 0)
+    }
+
+    fn finish_grid(&mut self, soft_ms: f64, work: usize) -> Result<(), String> {
         if self.commands.is_empty() && self.total == 0 {
             return Err("no samples".into());
         }
@@ -1133,8 +1147,7 @@ impl<'a> Passes<'a> {
         // command before releasing the leases. A permanent second
         // failure must not be masked by a transient first one.
         let mut errors = Vec::new();
-        let mut transient = true;
-        for cb in &self.commands[self.checked..] {
+        for (i, cb) in self.commands.iter().enumerate().skip(self.checked) {
             self.total += 1;
             cb.waitUntilCompleted();
             // Keep injected failures scoped to one per attempt.
@@ -1143,13 +1156,22 @@ impl<'a> Passes<'a> {
                 continue;
             }
             if let Err(message) = self.attempt.check_result(cb, "trace", self.total) {
-                transient &= self.attempt.transient.get();
                 errors.push(message);
+                continue;
+            }
+            // Grids drain immediately. Any preceding commands were ordinary
+            // auxiliary submissions, each accounted once even when retained.
+            let (soft, paths) = if i + 1 == self.commands.len() {
+                (soft_ms, work)
+            } else {
+                (crate::metal_budget::LIMIT_MS, 0)
+            };
+            if let Err(e) = self.pressure.observe([cb.GPUStartTime(), cb.GPUEndTime()], soft, paths) {
+                errors.push(format!("Metal still command {}: {e}", self.total));
             }
         }
         if !errors.is_empty() {
             self.checked = self.commands.len();
-            self.attempt.transient.set(transient);
             return Err(errors.join(" | "));
         }
         if !self.keep {
@@ -1198,6 +1220,35 @@ fn second_decision_is_bounded_and_opt_in() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn still_pressure_only_reduces_future_work_and_keeps_complete_rows() {
+        for soft_ms in [GLASS_SOFT_MS, TRACE_SOFT_MS, crate::metal_budget::LIMIT_MS] {
+            let mut pressure = StillPressure::default();
+            assert_eq!(pressure.bound(65_536, 2048), 65_536);
+            pressure
+                .observe([1., 1. + (soft_ms + 1.) / 1000.], soft_ms, 32_768)
+                .unwrap();
+            assert_eq!(pressure.bound(65_536, 2048), 16_384);
+            assert_eq!(pressure.bound(8192, 2048), 8192);
+            assert_eq!(pressure.bound(65_536, 20_000), 20_000);
+            pressure.observe([2., 2.001], soft_ms, 1024).unwrap();
+            assert_eq!(pressure.bound(65_536, 2048), 16_384);
+            pressure.observe([3., 3.11], soft_ms, 12_288).unwrap();
+            assert_eq!(pressure.bound(65_536, 2048), 6144);
+        }
+    }
+
+    #[test]
+    fn slow_auxiliary_commands_reduce_the_next_grid_and_bad_clocks_stop() {
+        let mut pressure = StillPressure::default();
+        pressure.observe([1., 1.11], 100., 0).unwrap();
+        assert_eq!(pressure.bound(8192, 512), 4096);
+        assert_eq!(pressure.bound(16384, 512), 4096);
+        for invalid in [[0., 1.], [1., 1.], [2., 1.], [1., f64::NAN], [1., 1.25]] {
+            assert!(pressure.observe(invalid, 100., 1024).is_err());
+        }
+    }
 
     #[test]
     fn explicit_serial_drains_each_submission_for_legacy_and_core() {
@@ -1310,19 +1361,13 @@ mod tests {
     }
 
     #[test]
-    fn only_transient_failures_replay_once() {
-        let hang = "Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)";
-        assert!(recoverable(1, hang));
-        assert!(recoverable(2, ""));
-        for code in [-1, 3, 4, 7, 8, 9, 11, 12] {
-            assert!(!recoverable(code, hang));
-        }
-        for (core, transient, expected) in [(true, true, 2), (false, true, 1), (true, false, 1)] {
+    fn only_synthetic_failures_replay_once() {
+        for (core, injected, expected) in [(true, true, 2), (false, true, 1), (true, false, 1)] {
             let mut n = 0;
             let result: Result<(), _> = run(core, 0, |a| {
                 assert_eq!(a.serial, n == 1);
                 n += 1;
-                a.transient.set(transient);
+                a.injected.set(injected);
                 Err("failed".into())
             });
             assert!(result.is_err());
@@ -1396,24 +1441,21 @@ mod tests {
     }
 
     #[test]
-    fn benchmark_stops_before_a_second_metal_submission() {
-        for (code, msg) in [
-            (1, "kIOGPUCommandBufferCallbackErrorHang"),
-            (1, "kIOGPUCommandBufferCallbackErrorInnocentVictim"),
-            (1, "kIOGPUCommandBufferCallbackErrorImpactingInteractivity"),
-            (2, "timeout"),
+    fn real_failures_stop_before_a_second_metal_submission() {
+        for msg in [
+            "kIOGPUCommandBufferCallbackErrorHang",
+            "kIOGPUCommandBufferCallbackErrorInnocentVictim",
+            "kIOGPUCommandBufferCallbackErrorImpactingInteractivity",
+            "timeout",
         ] {
-            assert!(replay_driver_error(code, msg, false));
             let mut attempts = 0;
-            let result: Result<(), String> = run(true, 0, |attempt| {
+            let result: Result<(), String> = run(true, 0, |_| {
                 attempts += 1;
-                attempt.transient.set(replay_driver_error(code, msg, true));
                 Err(msg.to_string())
             });
             assert_eq!(result.unwrap_err(), msg);
             assert_eq!(attempts, 1);
         }
-        assert!(!replay_driver_error(1, "other error", false));
     }
 
     #[test]
