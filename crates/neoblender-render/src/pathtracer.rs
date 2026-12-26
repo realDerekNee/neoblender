@@ -7647,6 +7647,7 @@ pub struct AnimRenderStats {
     pub trace_ms: f64,
     /// Wall time in CPU fallback rendering or parallel studio batches.
     pub render_cpu_ms: f64,
+    /// Frames delivered through the CPU, including exact holds.
     pub cpu_frames: usize,
     /// Non-incremental GPU frames lack the animation session's device timestamps.
     pub single_frame_gpu_ms: f64,
@@ -8592,7 +8593,7 @@ impl AnimSequenceRenderer {
         )
     }
 
-    fn frame_seed(&self, frame_index: usize) -> u32 {
+    pub(crate) fn frame_seed(&self, frame_index: usize) -> u32 {
         // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
         if self.temporal_enabled {
             42u32.wrapping_add((frame_index as u32 & 3) * 17)

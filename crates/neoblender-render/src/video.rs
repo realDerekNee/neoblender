@@ -1,10 +1,20 @@
 use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer, PendingAnimFrame, RenderDevice};
 mod encoder;
+mod holds;
 mod studio_clip;
 use neoblender_ir::{EvaluatedFrame, Scene};
 use std::io::Write;
 use std::path::Path;
 pub use studio_clip::render_studio_video;
+
+// File-backed images may change during a movie. Embedded images share
+// the lifetime of the immutable scene.
+pub(crate) fn stable_movie_inputs(scene: &Scene) -> bool {
+    scene.environment.hdri_path.is_none()
+        && scene
+            .surface_image_maps()
+            .all(|image| scene.images.get(&image.path).is_some())
+}
 
 // The entire sampled scene/camera state must be exactly unchanged. A static
 // primary surface alone is not proof that its indirect illumination or shadow
@@ -710,16 +720,23 @@ fn render_clip(
                     let (temporal_ms, tone_ms) = post.as_ref().map_or((0.0, 0.0), |p| (p.temporal_ms, p.tone_ms));
                     Ok((write_ms, temporal_ms, tone_ms))
                 });
-                #[cfg(target_os = "macos")]
-                let reuse = pipeline
-                    && renderer.stats.used_gpu
-                    && vopts.temporal_stability
-                    && shutter <= 1e-4
-                    && (width as usize) * (height as usize) <= 1_048_576
+                let allow_holds = vopts.temporal_stability
                     && neoblender_ir::envvar::var("ANIM_STATIC_REUSE").map_or(true, |v| v != "0");
                 #[cfg(target_os = "macos")]
+                let reuse =
+                    pipeline && renderer.stats.used_gpu && allow_holds && shutter <= 1e-4 && pixels <= 1_048_576;
+                #[cfg(target_os = "macos")]
                 let (mut run_start, mut run_end, mut cached_mask) = (0usize, 0usize, 0u8);
-                for (i, sample) in input.iter().enumerate() {
+                // Equal endpoints alone say nothing about fractional motion.
+                // Only a fixed timeline can omit exposure sampling altogether.
+                let fixed = input.count > frames.len() && eval_at.is_none();
+                let mut holds = if allow_holds && device.resolve() == RenderDevice::Cpu && (shutter <= 1e-4 || fixed) {
+                    holds::Holds::new(scene, pixels, input.count)
+                } else {
+                    None
+                };
+                let mut timeline = input.iter().enumerate().peekable();
+                while let Some((i, sample)) = timeline.next() {
                     let fr = sample.as_ref();
                     #[cfg(target_os = "macos")]
                     if reuse && i >= run_end {
@@ -778,7 +795,13 @@ fn render_clip(
                             renderer.set_interleaving(scheduler.submit());
                         }
                     }
-                    let pending = if cpu_shutter {
+                    let seed = renderer.frame_seed(i);
+                    let pending = if let Some(image) = holds.as_ref().and_then(|cache| cache.get(seed)) {
+                        renderer.stats.frames_rendered += 1;
+                        renderer.stats.cpu_frames += 1;
+                        renderer.stats.static_reuse_frames += 1;
+                        PendingAnimFrame::Ready(image)
+                    } else if cpu_shutter {
                         // Ready frames have no GPU post queue. The CPU finish
                         // step already applied the single display transform.
                         let poses = cpu_poses(fr, next_fr, eval_at, shutter, vopts.motion_steps as usize, samples);
@@ -809,6 +832,12 @@ fn render_clip(
                     } else {
                         pending
                     };
+                    if let Some(cache) = &mut holds {
+                        let continues = timeline
+                            .peek()
+                            .is_some_and(|(_, next)| same_radiance_state(scene, fr, next.as_ref()));
+                        cache.remember(seed, &pending, continues);
+                    }
                     if tx.send(pending).is_err() {
                         break;
                     }

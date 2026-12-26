@@ -89,8 +89,9 @@ Metal NN UNet denoiser (`800×600` GPU kernel time): **7.58 ms** (`NSG=1`) -> **
 Use `NB_MP4_FRAME_RANGE=40:51 neoblender eval scene.nb --mp4 cut.mp4 --device cpu --json`
 to deliver 12 frames. Both endpoints are inclusive offsets from the timeline
 start. The range keeps absolute key times and starts a new encoder and sampling
-history. It applies to the CLI's MP4 and GIF output. A path-traced export
-prepares the selected poses together for temporal processing.
+history. It applies to the CLI's MP4 and GIF output. CPU path tracing reads the first two or three poses for cache selection
+and streams the remaining poses. Hardware sessions keep the selected
+trajectory for temporal processing.
 
 A studio export consumes up to 16 poses per batch. Frame size, object count
 and triangle count can lower this limit. It estimates 384 MiB of concurrent
@@ -104,6 +105,12 @@ fresh images, and `static_reuse_frames` counts exact holds, including across
 batch boundaries. A change in camera roll invalidates a held image. Measure
 `details.ms` for the movie as a whole. `timing.render_cpu_ms` measures work
 on studio images, excluding scene evaluation and FFmpeg waits.
+
+For CPU path tracing, `cpu_frames` also includes exact holds.
+`cpu_traced_frames` counts newly rendered frames on an all-CPU path-traced
+export and is null for other modes. `static_reuse_frames` counts replays of
+matching sample seeds at a stationary pose. Compare the same command with
+`NB_ANIM_STATIC_REUSE=0` to disable replays while preserving the seed cycle.
 
 ## 5. Metal animation
 

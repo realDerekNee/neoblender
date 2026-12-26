@@ -276,6 +276,79 @@ fn video_timings_cover_studio_and_explicit_cpu() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
+fn cpu_movie_reuses_exact_seed_phases_but_keeps_per_frame_film_grain() {
+    let dir = std::env::temp_dir().join(format!("nb-movie-holds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("hold.nb");
+    let dst = dir.join("hold.mp4");
+    let fixed = "timeline(fps=24,frames=16)\npart=cube(1)\nlook(grain=.2)\n";
+    let render = |reuse: bool, temporal: bool, shutter: &str| {
+        let mut cli = Command::new(CLI);
+        cli.env("NEOBLENDER_DAEMON", "0")
+            .env("NB_ANIM_STATIC_REUSE", if reuse { "1" } else { "0" })
+            .env("NB_VIDEO_DENOISE", "off")
+            .env_remove("NB_DUMP_AOV")
+            .env_remove("HB_DUMP_AOV");
+        let mut args = vec![
+            "eval",
+            src.to_str().unwrap(),
+            "--device",
+            "cpu",
+            "--mp4",
+            dst.to_str().unwrap(),
+            "--mp4-pathtrace",
+            "--no-denoise",
+            "-s",
+            "2",
+            "-W",
+            "64",
+            "-H",
+            "40",
+            "--shutter",
+            shutter,
+            "--json",
+        ];
+        if !temporal {
+            args.push("--no-temporal");
+        }
+        let r = run_cli(&mut cli, &args, true);
+        let d = &r["artifacts"][0]["details"];
+        assert_eq!(d["cpu_frames"], 17);
+        let held = d["static_reuse_frames"].as_u64().unwrap();
+        assert_eq!(d["cpu_traced_frames"], 17 - held);
+        let out = Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-threads", "1", "-hwaccel", "none", "-i"])
+            .arg(&dst)
+            .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(out.stdout.len(), 17 * 64 * 40 * 3);
+        (held, out.stdout)
+    };
+
+    std::fs::write(&src, fixed).unwrap();
+    let (count, frames) = render(true, true, "0");
+    assert_eq!(count, 13);
+    assert_eq!(frames, render(false, true, "0").1);
+    assert_eq!(render(true, false, "0").0, 0);
+    assert_eq!(render(true, true, "0.75").0, 13);
+    let stride = 64 * 40 * 3;
+    assert_ne!(&frames[..stride], &frames[4 * stride..5 * stride]);
+
+    std::fs::write(
+        &src,
+        format!("{fixed}anim(part,6..9,to_pos=(.6,.3,.2),ease=\"linear\")\n"),
+    )
+    .unwrap();
+    let (count, frames) = render(true, true, "0");
+    // Same poses on frames 0..=6 and 9..=16. Each run needs four seeds.
+    assert_eq!(count, 7);
+    assert_eq!(frames, render(false, true, "0").1);
+    assert_eq!(render(true, true, "0.75").0, 0);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn movie_windows_trim_pose_evaluation_and_keep_late_keys() {
     let dir = std::env::temp_dir().join(format!("nb-window-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

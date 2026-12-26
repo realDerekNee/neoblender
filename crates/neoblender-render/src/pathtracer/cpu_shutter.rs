@@ -73,13 +73,7 @@ impl Prepared {
     }
 
     fn for_movie(scene: &Scene, frames: &[EvaluatedFrame]) -> Option<Self> {
-        // File-backed images may change between frames. Embedded images
-        // share the lifetime of the borrowed scene.
-        if scene.environment.hdri_path.is_some()
-            || scene
-                .surface_image_maps()
-                .any(|image| scene.images.get(&image.path).is_none())
-        {
+        if !crate::video::stable_movie_inputs(scene) {
             return None;
         }
         let sparse = Self::sparse(scene, frames);
