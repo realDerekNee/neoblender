@@ -1,0 +1,4 @@
+env("solid", color=#000000, strength=0)
+wall = box(10,.1,10) | mat("matte_white")
+lamp = box(1,.02,1) | move(0,-1,0) | mat("emissive_cyan", emission_strength=12, alpha_map="black.png", alpha_mode="mask")
+cam("hero",pos=(0,-4,0), target=(0,0,0), lens=45)

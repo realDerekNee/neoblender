@@ -1,0 +1,6 @@
+timeline(fps=24,frames=2)
+env("solid",color=#000000,strength=0)
+wall=box(10,.1,10)|mat("matte_white")
+lamp=box(.2,.02,.2)|move(1,-1,0)|mat("emissive_cyan",emission_strength=12)
+anim(lamp,0..1,from_scale=1,to_scale=(4,1,4),ease="linear")
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)

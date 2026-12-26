@@ -1,0 +1,5 @@
+env("solid",color=#000000,strength=0)
+wall=box(10,.1,10) | mat("matte_white")
+cover=box(10,.1,10) | move(0,-2,0) | mat("mirror",roughness=.01)
+ray_visibility("cover",camera=false)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)

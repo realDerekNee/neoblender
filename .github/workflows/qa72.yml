@@ -35,3 +35,4 @@ jobs:
       - name: Reproduce with actual CLI outputs in private scratch directories
         run: |
           python3 review72/no_device.py baseline/target/release/neoblender target/release/neoblender
+          python3 review72/size.py baseline/target/release/neoblender target/release/neoblender
