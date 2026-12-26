@@ -13,6 +13,7 @@ mod images;
 mod instances;
 mod lifetime;
 mod placement;
+mod relations;
 mod resources;
 mod rigs;
 mod shot;
@@ -443,17 +444,6 @@ impl SceneSession {
         if !self.warnings.contains(&msg) {
             self.warnings.push(msg);
         }
-    }
-
-    /// Child objects holding the other parts of a multi-part asset object `id`.
-    fn part_children(&self, id: &str) -> Vec<String> {
-        let tag = format!("{PART_TAG}{id}");
-        self.scene
-            .objects
-            .iter()
-            .filter(|(_, o)| o.parent.as_deref() == Some(id) && o.tags.contains(&tag))
-            .map(|(k, _)| k.clone())
-            .collect()
     }
 
     /// Insert an imported material under `<file stem>/<material name>` (reused when the same material is
@@ -1757,24 +1747,21 @@ impl SceneSession {
                 .insert(part.material_id.clone(), Material::preset(&part.material_id));
         }
 
-        self.scene.objects.insert(
-            name.to_string(),
-            SceneObject {
-                id: name.to_string(),
-                mesh_id,
-                material_id: part.material_id.clone(),
-                transform: Transform {
-                    translation,
-                    rotation_deg: [0.0, 0.0, 0.0],
-                    scale: [1.0, 1.0, 1.0],
-                },
-                parent: part.parent.clone(),
-                rig_attach: part.rig_attach.clone(),
-                visible: true,
-                collection: part.collection.clone(),
-                tags: part.tags.clone(),
+        self.put_object(SceneObject {
+            id: name.to_string(),
+            mesh_id,
+            material_id: part.material_id.clone(),
+            transform: Transform {
+                translation,
+                rotation_deg: [0.0, 0.0, 0.0],
+                scale: [1.0, 1.0, 1.0],
             },
-        );
+            parent: part.parent.clone(),
+            rig_attach: part.rig_attach.clone(),
+            visible: true,
+            collection: part.collection.clone(),
+            tags: part.tags.clone(),
+        });
     }
 
     fn part_id(&self, name: &str, part: &str) -> String {
@@ -1810,30 +1797,27 @@ impl SceneSession {
             if i > 0 {
                 tags.push(tag.clone());
             }
-            self.scene.objects.insert(
-                id.clone(),
-                SceneObject {
-                    id,
-                    mesh_id,
-                    material_id: mat.clone(),
-                    transform: Transform {
-                        translation: if i == 0 { translation } else { [0.0; 3] },
-                        rotation_deg: [0.0; 3],
-                        scale: [1.0; 3],
-                    },
-                    parent: if i == 0 {
-                        part.parent.clone()
-                    } else {
-                        Some(name.to_string())
-                    },
-                    // Rigid children inherit the owner's delta exactly once.
-                    // For a smooth binding each part carries its own vertex weights.
-                    rig_attach: part.rig_attach.clone().filter(|a| i == 0 || a.bone_name.is_none()),
-                    visible: true,
-                    collection: part.collection.clone(),
-                    tags,
+            self.put_object(SceneObject {
+                id,
+                mesh_id,
+                material_id: mat.clone(),
+                transform: Transform {
+                    translation: if i == 0 { translation } else { [0.0; 3] },
+                    rotation_deg: [0.0; 3],
+                    scale: [1.0; 3],
                 },
-            );
+                parent: if i == 0 {
+                    part.parent.clone()
+                } else {
+                    Some(name.to_string())
+                },
+                // Rigid children inherit the owner's delta exactly once.
+                // For a smooth binding each part carries its own vertex weights.
+                rig_attach: part.rig_attach.clone().filter(|a| i == 0 || a.bone_name.is_none()),
+                visible: true,
+                collection: part.collection.clone(),
+                tags,
+            });
         }
     }
 
@@ -3300,10 +3284,7 @@ impl SceneSession {
             "parent" => {
                 let child = a.str_or(0, "child", "")?;
                 let par = a.str_or(1, "parent", "")?;
-                if let Some(o) = self.scene.objects.get_mut(&child) {
-                    o.parent = Some(par);
-                    self.unlink_supports(&child);
-                }
+                self.reparent_object(&child, par);
                 Ok(Value::Unit)
             }
             "hide" => {

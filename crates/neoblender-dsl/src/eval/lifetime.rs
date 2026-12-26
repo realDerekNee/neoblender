@@ -1,6 +1,6 @@
 //! End an object's lifetime without reclaiming a mesh still used by an instance,
 //! or carrying its animation into an unrelated object with the same name.
-use super::{EvalArgs, Expr, HelperUse, SceneSession, Stmt, Value, PART_TAG};
+use super::{EvalArgs, Expr, HelperUse, SceneSession, Stmt, Value};
 use neoblender_ir::{AnimChannel, Constraint};
 use std::collections::HashSet;
 
@@ -80,20 +80,11 @@ impl SceneSession {
         if ids.is_empty() {
             return Removed::default();
         }
-        let parts: Vec<_> = self
-            .scene
-            .objects
-            .iter()
-            .filter_map(|(id, o)| {
-                let parent = o.parent.as_ref()?;
-                (ids.contains(parent) && o.tags.iter().any(|t| t.strip_prefix(PART_TAG) == Some(parent)))
-                    .then(|| id.clone())
-            })
-            .collect();
+        let parts: Vec<_> = ids.iter().flat_map(|id| self.part_children(id)).collect();
         ids.extend(parts);
         let mut meshes = HashSet::new();
         for id in &ids {
-            let old = self.scene.objects.remove(id).unwrap();
+            let old = self.take_object(id).unwrap();
             self.remove_boolean(id);
             meshes.insert(old.mesh_id);
         }
@@ -117,17 +108,12 @@ impl SceneSession {
         }
         // Sweep only meshes owned by the previous objects. Standalone assets supplied
         // by the host are independent of this edit. Invisible users count too.
-        for obj in self.scene.objects.values_mut() {
-            meshes.remove(&obj.mesh_id);
-            if obj.parent.as_ref().is_some_and(|parent| ids.contains(parent)) {
-                obj.parent = None;
-            }
+        for id in &ids {
+            self.detach_children(id);
         }
-        if !meshes.is_empty() {
-            self.resources.forget_meshes(&meshes);
-            for mesh in meshes {
-                self.remove_mesh(&mesh);
-            }
+        meshes.retain(|key| !self.resources.relations.shared(&self.scene.objects, key, None));
+        for mesh in meshes {
+            self.remove_mesh(&mesh);
         }
         if ids.is_empty() {
             return;

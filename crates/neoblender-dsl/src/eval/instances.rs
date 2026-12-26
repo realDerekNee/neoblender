@@ -120,20 +120,17 @@ impl SceneSession {
                     tags.push(format!("{PART_TAG}{root}"));
                     (self.part_id(root, &part.name), Some(root.clone()), Transform::IDENTITY)
                 };
-                self.scene.objects.insert(
-                    id.clone(),
-                    SceneObject {
-                        id,
-                        mesh_id: part.mesh.clone(),
-                        material_id: part.material.clone(),
-                        transform,
-                        parent,
-                        rig_attach: None,
-                        visible: true,
-                        collection: proto.collection.clone(),
-                        tags,
-                    },
-                );
+                self.put_object(SceneObject {
+                    id,
+                    mesh_id: part.mesh.clone(),
+                    material_id: part.material.clone(),
+                    transform,
+                    parent,
+                    rig_attach: None,
+                    visible: true,
+                    collection: proto.collection.clone(),
+                    tags,
+                });
             }
         }
         Ok(Value::Unit)

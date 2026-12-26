@@ -150,3 +150,135 @@ fn deleting_an_object_does_not_erase_a_later_ordinary_variable() {
     let (summary, _) = s.eval_script("a=cube(1)\na=3\ndelete(\"a\")\nb=cube(a)", true).unwrap();
     assert_eq!(summary.objects["b"].size, [3.; 3]);
 }
+
+#[test]
+fn part_queries_follow_reparenting_replacement_and_late_instances() {
+    let mut s = SceneSession::new();
+    s.eval_script(
+        r#"
+        root = cube(1)
+        other = cube(2)
+        panel = cube(1) | parent(root) | tag("part_of:root")
+        screw = cube(1) | parent(panel)
+        regular = cube(1) | parent(root)
+        rays(root, "glossy")
+        parent(panel, other)
+        hide(root)
+        moved = cube(1) | parent(other) | tag("part_of:root")
+        parent(moved, root)
+        inst(cube(1) | parent(root) | tag("part_of:root"), names=["a","b"], at=[(0,1,0),(1,0,0)])
+        hide(root)
+        "#,
+        true,
+    )
+    .unwrap();
+    for id in ["root", "moved", "a", "b"] {
+        assert!(!s.scene.objects[id].visible, "{id}");
+    }
+    for id in ["panel", "screw", "other", "regular"] {
+        assert!(s.scene.objects[id].visible, "{id}");
+    }
+    assert_eq!(s.scene.ray_visibility["panel"], s.scene.ray_visibility["root"]);
+    assert!(!s.scene.ray_visibility.contains_key("moved"));
+
+    let replace = "hide(other)\nparent(panel, root)\nroot = cube(3)";
+    let old = serde_json::to_vec(&s.scene).unwrap();
+    let err = s.eval_script_checked(replace, false, |cur| {
+        for id in ["panel", "moved", "a", "b"] {
+            assert!(!cur.scene.objects.contains_key(id), "{id}");
+        }
+        assert_eq!(cur.scene.objects["screw"].parent, None);
+        assert_eq!(cur.scene.objects["regular"].parent.as_deref(), Some("root"));
+        Err("rollback".into())
+    });
+    assert_eq!(err.unwrap_err(), "rollback");
+    assert_eq!(old, serde_json::to_vec(&s.scene).unwrap());
+
+    // A host can change object links directly between evaluations.
+    s.scene
+        .objects
+        .get_mut("regular")
+        .unwrap()
+        .tags
+        .push("part_of:root".to_owned());
+    s.eval_script(replace, false).unwrap();
+    assert!(!s.scene.objects.contains_key("regular"));
+    assert_eq!(s.scene.objects["screw"].parent, None);
+    s.eval_script("delete(root)", false).unwrap();
+    assert_eq!(s.scene.objects.len(), 2);
+    assert!(s.scene.meshes.contains_key(&s.scene.objects["screw"].mesh_id));
+}
+
+#[test]
+fn batched_owner_changes_match_separate_edits_after_detaching_and_deleting() {
+    let mut s = SceneSession::new();
+    s.eval_script(
+        r#"
+        a=cube(1)
+        b=cube(1)
+        c=cube(1)
+        hide(c)
+        big=box(2,3,4)
+        small=box(2,3,4)
+        hub=empty()
+        pin=empty() | parent(hub)
+        "#,
+        true,
+    )
+    .unwrap();
+    let edits = [
+        "a=cube(2)",
+        "b=cube(3)",
+        "big=cube(4)",
+        "small=empty()",
+        "delete(hub)",
+        "a=cube(5)",
+        "delete(b)",
+        "a=cube(6)",
+        "pin=cube(7)",
+        "delete(small)",
+    ];
+    let mut serial = s.clone();
+    for edit in edits {
+        serial.eval_script(edit, false).unwrap();
+    }
+    let (summary, _) = s.eval_script(&edits.join("\n"), false).unwrap();
+    assert_eq!(
+        serde_json::to_value(&s.scene).unwrap(),
+        serde_json::to_value(&serial.scene).unwrap()
+    );
+    assert_eq!(
+        s.scene.meshes[&s.scene.objects["c"].mesh_id].aabb().size().to_array(),
+        [1.; 3]
+    );
+    assert_eq!(summary.objects["a"].size, [6.; 3]);
+    assert!(!s.scene.objects["c"].visible);
+    assert_eq!(s.scene.meshes.len(), 4);
+}
+
+#[test]
+fn repeated_mesh_name_reuse_preserves_each_recipe_in_one_evaluation() {
+    let mut s = SceneSession::new();
+    let (v, _) = s
+        .eval_script(
+            r#"
+        a=cube(1)
+        delete(a)
+        a=cube(2)
+        delete(a)
+        a=cube(3)
+        b=cube(1)
+        c=cube(2)
+        d=cube(3)
+        e=cube(2)
+        f=cube(1)
+    "#,
+            true,
+        )
+        .unwrap();
+    assert_eq!(s.scene.meshes.len(), 3);
+    for (first, second, size) in [("a", "d", 3.), ("b", "f", 1.), ("c", "e", 2.)] {
+        assert_eq!(v.objects[first].size, [size; 3]);
+        assert_eq!(v.objects[first].mesh, v.objects[second].mesh);
+    }
+}
