@@ -86,7 +86,7 @@ NeoBlender 用一个 Rust 程序提供命令行工具、MCP 服务和 HTTP 服�
 **1. 编译**
 
 ```bash
-git clone https://github.com/realDerekNee/neoblender.git
+git clone --branch main https://github.com/realDerekNee/neoblender.git
 cd neoblender
 # On macOS select the SDK matched to the active developer toolchain.
 if [ "$(uname -s)" = Darwin ]; then export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; fi
@@ -122,6 +122,26 @@ neoblender eval out/quick.nb --json --mp4 out/quick.mp4 --mp4-pathtrace -W 640 -
 ```
 
 第一条检查模型（水密、贴合、取景）、导出 `.glb` 并渲染一张静帧；第二条把 49 帧全部路径追踪成 MP4（M4 Pro 上约半秒）。
+
+**同一张图，试三种布光**
+
+<table>
+<tr><td width="33%"><img src="docs/images/meridian-gold.png" alt="天球仪，柔和金光"></td><td width="33%"><img src="docs/images/meridian-amber.png" alt="天球仪，橙色逆光"></td><td width="33%"><img src="docs/images/meridian-violet.png" alt="天球仪，紫蓝补光"></td></tr>
+<tr><td align="center">柔和金光</td><td align="center">橙色逆光</td><td align="center">紫蓝补光</td></tr>
+</table>
+
+原生 CLI 将[天球仪](examples/06_meridian_lightmix.nb)的主光、补光、轮廓光和环境光分层保存在一个 EXR 里。改[调光参数](examples/06_meridian_edits.jsonl)后，只需重跑第二条命令。
+
+```bash
+mkdir -p out
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/06_meridian_lightmix.nb \
+  --device cpu -W 480 -H 288 -s 96 --look agx-punchy \
+  --lightmix out/meridian.exr --exr-compression zip --pathtrace out/original.png
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender relight out/meridian.exr \
+  --batch examples/06_meridian_edits.jsonl --out out/looks --json
+```
+
+每行参数都从同一份原始照明开始，按顺序生成 `edit_0.png`、`edit_1.png` 和 `edit_2.png`。亮度用数字，颜色用 RGB 三个倍率。移动灯、改材质或换相机后，需要重新采集。详见 [LightMix 用法](docs/CPU_RENDERING.md#light-groups)。
 
 **3. 跑一个 bpy 脚本**
 
