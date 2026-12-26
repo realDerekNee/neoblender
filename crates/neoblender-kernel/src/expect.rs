@@ -14,10 +14,12 @@ use crate::kinematics::{camera_at, FrameSampler};
 use crate::measure::{measure_bounds, measure_surfaces, mesh_pose, MeasuredSurface};
 use neoblender_ir::{
     fmt_len, unit_suffix, Aabb, Anchor, EvaluatedFrame, ExpectReport, ExpectResult, ExpectSpec, Expectation, Mat4,
-    MeshAnalysis, PairMeasure, PairRelation, Scene, Units, Vec3,
+    MeshAnalysis, PairMeasure, PairRelation, RelationAxis, Scene, Units, Vec3,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+
+mod relations;
 
 /// Default tolerance of the length comparisons: 0.1 mm, in scene units.
 pub fn default_tolerance(units: Units) -> f64 {
@@ -419,6 +421,75 @@ impl<'s> Ctx<'s, '_> {
                 res.want = format!("inside {b} (its solid, or its bounds without crossing it)");
                 self.pairs(a, b, queries, None, |x, y, m| self.inside(x, y, m, tol))
             }
+            ExpectSpec::Offset {
+                a,
+                b,
+                axis,
+                anchor,
+                reference,
+                min,
+                max,
+                tol,
+            } => {
+                let tol = self.tol(*tol);
+                let range = match (min, max) {
+                    (Some(lo), Some(hi)) => format!("{}..{}", self.len(*lo), self.len(*hi)),
+                    (Some(lo), None) => format!(">= {}", self.len(*lo)),
+                    (None, Some(hi)) => format!("<= {}", self.len(*hi)),
+                    _ => {
+                        res.observed = "offset needs at least one bound".into();
+                        return res;
+                    }
+                };
+                let axis = relations::index(*axis);
+                res.want = format!(
+                    "{} of {a} minus {} of {b} on {} {range} +- {}",
+                    anchor.name(),
+                    reference.name(),
+                    AXES[axis],
+                    self.len(tol)
+                );
+                self.offset(
+                    a,
+                    b,
+                    axis,
+                    [*anchor, *reference],
+                    [min.unwrap_or(f64::NEG_INFINITY), max.unwrap_or(f64::INFINITY)],
+                    tol,
+                )
+            }
+            ExpectSpec::Supported { a, b, tol } => {
+                let tol = self.tol(*tol);
+                res.want = format!("{a} on top of {b} within {}", self.len(tol));
+                self.pairs(a, b, queries, None, |x, y, m| self.supported(x, y, m, tol))
+            }
+            ExpectSpec::Connected { a, b, tol } => {
+                let tol = self.tol(*tol);
+                res.want = format!("solids connected within {}", self.len(tol));
+                self.pairs(a, b, queries, None, |x, y, m| self.connected(x, y, m, tol))
+            }
+            ExpectSpec::Straight {
+                a,
+                b,
+                c,
+                plane_normal,
+                anchor,
+                tol,
+            } => {
+                let tol = self.tol(*tol);
+                let plane = match plane_normal {
+                    None => "3D",
+                    Some(RelationAxis::X) => "yz",
+                    Some(RelationAxis::Y) => "xz",
+                    Some(RelationAxis::Z) => "xy",
+                };
+                res.want = format!(
+                    "{b} on {a}–{c} segment ({}, {plane}) within {}",
+                    anchor.name(),
+                    self.len(tol)
+                );
+                self.straight([a, b, c], *plane_normal, *anchor, tol)
+            }
             ExpectSpec::Size { a, want, tol } => {
                 let tol = self.tol(*tol);
                 res.want = self.axes_want("", want, tol);
@@ -645,16 +716,10 @@ impl<'s> Ctx<'s, '_> {
     }
 
     fn pos(&self, id: &str, want: &[Option<f64>; 3], anchor: Anchor, tol: f64) -> Verdict {
-        let b = match measure_bounds(self.scene, self.ev, id) {
-            Ok(b) => b,
+        let p = match self.anchor_point(id, anchor) {
+            Ok(p) => p,
             Err(e) => return Verdict::broken(e),
         };
-        let mut p = b.center;
-        match anchor {
-            Anchor::Center => {}
-            Anchor::Bottom => p[2] = b.min[2],
-            Anchor::Top => p[2] = b.max[2],
-        }
         let dev = (0..3)
             .filter_map(|k| want[k].map(|w| (p[k] - w).abs()))
             .fold(0.0, f64::max);

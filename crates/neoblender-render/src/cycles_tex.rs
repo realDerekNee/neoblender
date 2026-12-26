@@ -614,20 +614,20 @@ fn sampled_heights<const N: usize>(proc: &ProceduralTex, co: [[f32; 3]; N], filt
     }
 }
 
+/// A board sawn along local X. The old Z-axis wave put a log's end grain
+/// on every horizontal surface. Use elongated, non-periodic fibres, with
+/// the same field driving colour, roughness and height. The serialized
+/// ring_scale now controls cross-grain density (oak 60 cells/m at scale 5).
+pub(crate) fn wood_mapping(ring_scale: f32) -> [f32; 3] {
+    let across = ring_scale.max(1.0);
+    [0.5, across, across]
+}
+
 #[inline(always)]
 fn wood_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, ring_scale: f32, filter: Filter<'_>) -> [f32; N] {
-    let s = scale.max(0.1);
-    let m = co.map(|p| [p[0] * s, p[1] * s, p[2] * 0.22 * s]);
-    wave_samples(
-        WaveKind::RingsZ,
-        m,
-        (ring_scale * 0.45).max(1.0),
-        4.5,
-        2.0,
-        0.55,
-        0.0,
-        filter.scaled(s),
-    )
+    let [x, y, z] = wood_mapping(ring_scale);
+    let m = co.map(|p| [p[0] * x, p[1] * y, p[2] * z]);
+    noise_samples(m, scale.max(0.1), 4.5, 0.55, 2.0, filter.scaled(y))
 }
 
 #[inline(always)]
@@ -748,6 +748,28 @@ pub fn grain_fac(co: [f32; 3], scale: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sawn_wood_has_visible_cross_grain_and_continuous_long_fibres() {
+        let mat = neoblender_ir::Material::preset("oak");
+        let height = |p| eval_height(&mat.procedural, p);
+        let mut variation = [0.0; 3];
+        for i in 0..1024 {
+            let t = i as f32;
+            let p = [t * 0.01237, t * 0.00311, t * -0.00117];
+            let h = height(p);
+            for (axis, sum) in variation.iter_mut().enumerate() {
+                let mut q = p;
+                q[axis] += 0.005;
+                *sum += (height(q) - h).abs();
+            }
+            // A distant Studio sample covering more than one base cell
+            // should settle at the mean, without unresolved stripes.
+            assert_eq!(heights_at(&mat.procedural, [p], 0.02), [0.5]);
+        }
+        let [along, top, front] = variation;
+        assert!(top.min(front) > 10. && top.min(front) > 4. * along, "{variation:?}");
+    }
 
     #[test]
     fn grain_keeps_the_mean_colour_and_spans_the_amount() {
@@ -960,7 +982,7 @@ mod blender_parity_dump {
         let n = 96usize;
         let zoff = 0.37f32;
         let mut out = String::from("{");
-        let cfgs: [&str; 5] = ["noise", "brushed", "rings", "bands", "checker"];
+        let cfgs = ["noise", "brushed", "rings", "wood", "bands", "checker"];
         for (ci, c) in cfgs.iter().enumerate() {
             let mut vals = Vec::with_capacity(n * n);
             for j in 0..n {
@@ -971,7 +993,16 @@ mod blender_parity_dump {
                     let v = match *c {
                         "noise" => tex_noise_fac(co, 8.0, 4.0, 0.55, 2.0),
                         "brushed" => brushed_fac([co], 35.0, Filter::new(0.))[0],
-                        "rings" => wood_fac([co], 6.0, 14.0, Filter::new(0.))[0],
+                        "rings" => svm_wave_sin(
+                            WaveKind::RingsZ,
+                            [x * 6., y * 6., zoff * 0.22 * 6.],
+                            14. * 0.45,
+                            4.5,
+                            2.,
+                            0.55,
+                            0.,
+                        ),
+                        "wood" => wood_fac([co], 6.0, 14.0, Filter::new(0.))[0],
                         "bands" => marble_fac([co], 4.0, Filter::new(0.))[0],
                         _ => svm_checker([co[0] * 2.0, co[1] * 2.0, co[2] * 2.0]),
                     };

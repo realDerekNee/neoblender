@@ -1,3 +1,6 @@
+mod visibility;
+pub use visibility::review_composition;
+
 use crate::bvh::MeshBvh;
 use crate::kinematics::{evaluate_frame, evaluate_frame_measured};
 use crate::measure::{triangle_closest_points, TriBounds};
@@ -215,6 +218,8 @@ pub fn analyze_frame_lint_measured(
     if !report.parts.is_empty() {
         report.framing = Some(analyze_camera_framing(scene, f0, aspect));
     }
+
+    report.composition = review_composition(scene, f0, aspect);
 
     // 4. Temporal Animation Lint (scan sampled frames for mid-motion clipping, ground penetration, or leaving frame)
     if check_temporal && scene.timeline.is_animated() {
@@ -830,9 +835,15 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64
         0.0
     };
     let hint = if !behind.is_empty() || !clipped.is_empty() {
-        Some("Use cam(..., frame=all, fill=0.72) to auto-fit all hero objects cleanly.".to_string())
+        Some(
+            "Try cam(\"hero\", frame=\"all\", fill=0.72). Tag intentional scenery with | tag(\"backdrop\")."
+                .to_string(),
+        )
     } else if cov_x < 0.15 && cov_y < 0.15 && !frame.object_aabb.is_empty() {
-        Some("Subject covers <15% of frame; move camera closer or set frame=all.".to_string())
+        Some(
+            "Subject covers <15% of frame. Move the camera closer or use shot(\"hero_light\", subject=\"all\")."
+                .to_string(),
+        )
     } else {
         None
     };

@@ -65,7 +65,12 @@ impl TextureFrame {
                         (v.dot(cam.right).powi(2) + v.dot(cam.up).powi(2)) as f32
                     });
                     let stretch = match mat.map(|m| &m.procedural) {
-                        Some(ProceduralTex::WoodGrain { .. }) => ((dx + dy) * 0.5).max(dz * 0.22 * 0.22),
+                        Some(ProceduralTex::WoodGrain { ring_scale, .. }) => {
+                            // wood_fac applies the cross-grain frequency to the
+                            // pitch. Project X in the same units as Y and Z.
+                            let [along, across, _] = crate::cycles_tex::wood_mapping(*ring_scale);
+                            dy.max(dz).max(dx * (along / across).powi(2))
+                        }
                         Some(ProceduralTex::BrushedMetal { scale, .. }) => dx
                             .max(dz)
                             .max(dy * ((*scale * 0.08).max(1.) / scale.abs().max(1.)).powi(2)),
@@ -287,7 +292,8 @@ mod tests {
         }
         // A compressed axis perpendicular to the view plane cannot
         // turn the front face of the panel into a solid-colour patch.
-        assert!((0.003..0.0051).contains(&space.pitch), "{}", space.pitch);
+        // The projected cross-grain axis is local Y, stretched by two.
+        assert!((space.pitch - 0.0025).abs() < 1e-6, "{}", space.pitch);
         scene.objects.get_mut("d").unwrap().visible = false;
         assert!(!TextureFrame::new(scene, &pose, &cam, 200, 1).uses_heights);
     }

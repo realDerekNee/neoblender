@@ -920,6 +920,11 @@ pub enum EnvPreset {
     Solid,
     /// Physical clear sky for the scene's sun ([`Environment::sky`]).
     Sky,
+    /// Art-directed worlds with broad, disc-free horizons for weather().
+    Dawn,
+    Noon,
+    CloudBank,
+    Moonlit,
 }
 
 impl Default for EnvPreset {

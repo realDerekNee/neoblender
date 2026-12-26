@@ -17,9 +17,11 @@ mod relations;
 mod resources;
 mod rigs;
 mod shot;
+mod site;
 mod snapshot;
 mod tracks;
 mod transaction;
+mod weather;
 use placement::Support;
 
 #[derive(Debug, Clone)]
@@ -191,19 +193,8 @@ impl Value {
                 v[1].as_f64(ctx)? as f32,
                 v[2].as_f64(ctx)? as f32,
             ]),
-            Value::String(s) if s.starts_with('#') && s.len() == 7 => {
-                let r = u8::from_str_radix(&s[1..3], 16).unwrap_or(255) as f32 / 255.0;
-                let g = u8::from_str_radix(&s[3..5], 16).unwrap_or(255) as f32 / 255.0;
-                let b = u8::from_str_radix(&s[5..7], 16).unwrap_or(255) as f32 / 255.0;
-                let to_lin = |c: f32| {
-                    if c <= 0.04045 {
-                        c / 12.92
-                    } else {
-                        ((c + 0.055) / 1.055).powf(2.4)
-                    }
-                };
-                Ok([to_lin(r), to_lin(g), to_lin(b)])
-            }
+            Value::String(s) if s.starts_with('#') => crate::lexer::hex_color(&s[1..])
+                .ok_or_else(|| format!("{ctx}: invalid color {s:?}, use #rgb or #rrggbb (e.g. #37a8e1)")),
             _ => Err(format!(
                 "{}: expected #rrggbb or (r,g,b) color, got {}",
                 ctx,
@@ -325,6 +316,7 @@ pub struct SceneSession {
     /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
     /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
     shot_capture: bool,
+    shot_aspect: f64,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -414,6 +406,7 @@ impl SceneSession {
             sky_sun: None,
             sky_line: 0,
             shot_capture: false,
+            shot_aspect: DEFAULT_FRAME_ASPECT,
         }
     }
 
@@ -422,6 +415,16 @@ impl SceneSession {
     /// balance's gains on that capture.
     pub fn set_shot_capture(&mut self, on: bool) {
         self.shot_capture = on;
+    }
+
+    /// Default width/height for subsequently declared shots, including after a reset.
+    /// A script's explicit aspect always wins. Existing shots keep their authored camera.
+    pub fn set_shot_aspect(&mut self, ratio: f64) {
+        self.shot_aspect = if ratio.is_finite() && ratio > 0.0 {
+            ratio
+        } else {
+            DEFAULT_FRAME_ASPECT
+        };
     }
 
     /// The shots of the scene, in call order.
@@ -577,6 +580,24 @@ impl SceneSession {
         measured: Option<&SceneObservation>,
     ) -> LintReport {
         let mut report = analyze_frame_lint_measured(&self.scene, ev, check_temporal, aspect, measured);
+        if let Some(frame) = &mut report.framing {
+            for light in &self.managed_lights {
+                let ManagedLight::Shot { spec, .. } = light else {
+                    continue;
+                };
+                let Some(f) = &spec.framing else { continue };
+                if spec.camera != frame.camera_id {
+                    continue;
+                }
+                let clipped = !frame.clipped_objects.is_empty() || !frame.behind_camera.is_empty();
+                if clipped || (frame.aspect / f.aspect - 1.0).abs() > 0.01 {
+                    frame.hint = Some(format!(
+                        "shot framed for {}, output {}. For a full view use subject=\"all\", aspect=\"{}\", fill=0.82 on shot(). Keep the crop for a close-up.",
+                        aspect_label(f.aspect), aspect_label(frame.aspect), aspect_label(frame.aspect)
+                    ));
+                }
+            }
+        }
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {
@@ -672,6 +693,7 @@ impl SceneSession {
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_observation = self.last_observation.clone();
             fresh.shot_capture = self.shot_capture;
+            fresh.shot_aspect = self.shot_aspect;
             fresh.scene.images = self.scene.images.clone();
             std::mem::replace(self, fresh)
         } else {
@@ -684,8 +706,7 @@ impl SceneSession {
         }
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
         if let Err(e) = self
-            .resolve_managed_lights()
-            .and_then(|()| self.apply_restyles())
+            .settle_styling()
             .and_then(|()| self.settle_sun_and_sky())
             .and_then(|()| self.settle_expectations(declared_before))
             .and_then(|()| check(self))
@@ -786,7 +807,24 @@ impl SceneSession {
     /// Poses (and with `irradiance=` / `key=`, powers) every managed light from the finished scene: subject boxes and
     /// the camera at the timeline's start frame. Their lights already sit in `scene.lights` (placeholders from the
     /// call); each is the last light with its id.
-    /// Applies the script's restyle(id, ...) calls on the finished scene (after the shots made their copies).
+    // An ordinary shot needs the final surface colors for automatic contrast.
+    // Generated copies and the backdrop still have to be styled after creation.
+    fn settle_styling(&mut self) -> Result<(), String> {
+        let late = self.restyles.is_empty()
+            || self.managed_lights.iter().any(|m| {
+                matches!(m, ManagedLight::Shot { spec, .. } if spec.copies > 1 ||
+                self.restyles.iter().any(|(id, _)| *id == spec.backdrop_id()))
+            });
+        if late {
+            self.resolve_managed_lights()?;
+            self.apply_restyles()
+        } else {
+            self.apply_restyles()?;
+            self.resolve_managed_lights()
+        }
+    }
+
+    /// Apply per-object overrides, including any generated copies.
     fn apply_restyles(&mut self) -> Result<(), String> {
         for (id, kw) in self.restyles.clone() {
             let Some(mat) = self.scene.objects.get(&id).map(|o| o.material_id.clone()) else {
@@ -1399,8 +1437,13 @@ impl SceneSession {
                 .iter()
                 .find(|k| a.kw.contains_key(**k))
             {
+                let repair = if *k == "irradiance" && call == "light_area" {
+                    ". For a fixed position use energy= in watts, e.g. light_area(\"key\", pos=(2,-2,3), target=(0,0,0), size=(2,2), energy=100). Irradiance at the target is in W/m^2"
+                } else {
+                    ""
+                };
                 return Err(format!(
-                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=)"
+                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=){repair}"
                 ));
             }
             return Ok(None);
@@ -2051,6 +2094,18 @@ impl SceneSession {
             ),
             ExpectKind::Apart => ("expect(\"apart\", a, b, tol=)", 2..=2, &["tol", "frame"]),
             ExpectKind::Inside => ("expect(\"inside\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Offset => (
+                "expect(\"offset\", a, b, axis=, anchor=, reference=, min=, max=, tol=)",
+                2..=2,
+                &["axis", "anchor", "reference", "min", "max", "tol", "frame"],
+            ),
+            ExpectKind::Supported => ("expect(\"supported\", a, base, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Connected => ("expect(\"connected\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Straight => (
+                "expect(\"straight\", start, middle, end, plane=, anchor=, tol=)",
+                3..=3,
+                &["plane", "anchor", "tol", "frame"],
+            ),
             ExpectKind::Size => (
                 "expect(\"size\", a, x=, y=, z=, tol=)",
                 1..=1,
@@ -2088,10 +2143,21 @@ impl SceneSession {
                 rest.len()
             ));
         }
+        let can_span = matches!(
+            kind,
+            ExpectKind::Touch
+                | ExpectKind::Gap
+                | ExpectKind::Apart
+                | ExpectKind::Inside
+                | ExpectKind::Offset
+                | ExpectKind::Supported
+                | ExpectKind::Connected
+                | ExpectKind::Straight
+        );
         let mut kw: HashMap<&str, Value> = HashMap::new();
         for a in raw {
             if let Some(k) = a.name.as_deref() {
-                if !allowed.contains(&k) {
+                if !allowed.contains(&k) && !(k == "through" && can_span) {
                     return Err(format!(
                         "{}; usage: {usage} (frame= works for every kind)",
                         unknown_with_hint(&format!("{label} argument"), k, allowed)
@@ -2115,6 +2181,38 @@ impl SceneSession {
             }
         };
         let frame = num("frame")?;
+        // Expand bounded intervals into the ordinary pose scheduler. Explicit
+        // frames survive MCP updates and share sampled poses and pair queries.
+        let span = if let Some(end) = num("through")? {
+            let start = frame.ok_or_else(|| format!("{label}: through= needs a starting frame="))?;
+            if start.fract() != 0.
+                || end.fract() != 0.
+                || start < i32::MIN as f64
+                || end > i32::MAX as f64
+                || start > end
+                || end - start >= 256.
+            {
+                return Err(format!(
+                    "{label}: use ordered whole frames, at most 256 per range. Split longer runs."
+                ));
+            }
+            let n = (end - start) as usize + 1;
+            if self.expectations.len().saturating_add(n) > 4096 {
+                return Err(format!(
+                    "{label}: too many scheduled checks. Split the review into smaller batches."
+                ));
+            }
+            Some((start, n))
+        } else {
+            None
+        };
+        let anchor = |key: &str| -> Result<Anchor, String> {
+            let Some(value) = kw.get(key) else {
+                return Ok(Anchor::default());
+            };
+            let s = value.as_str(key)?;
+            Anchor::parse(&s).ok_or_else(|| format!("{label}: unknown {key} '{s}' (use center, bottom, top or origin)"))
+        };
         let tol = num("tol")?;
         if tol.is_some_and(|t| t < 0.0) {
             return Err(format!("{label}: tol must be >= 0"));
@@ -2127,7 +2225,13 @@ impl SceneSession {
             return Err(format!("{label}: sizes must be >= 0"));
         }
         let spec = match kind {
-            ExpectKind::Touch | ExpectKind::Gap | ExpectKind::Apart | ExpectKind::Inside => {
+            ExpectKind::Touch
+            | ExpectKind::Gap
+            | ExpectKind::Apart
+            | ExpectKind::Inside
+            | ExpectKind::Supported
+            | ExpectKind::Connected
+            | ExpectKind::Offset => {
                 let (a, b) = (self.expect_subject(rest[0])?, self.expect_subject(rest[1])?);
                 if a == b && !a.contains('*') {
                     return Err(format!("{label} needs two different objects (got '{a}' twice)"));
@@ -2135,6 +2239,35 @@ impl SceneSession {
                 match kind {
                     ExpectKind::Touch => ExpectSpec::Touch { a, b, tol },
                     ExpectKind::Apart => ExpectSpec::Apart { a, b, tol },
+                    ExpectKind::Supported => ExpectSpec::Supported { a, b, tol },
+                    ExpectKind::Connected => ExpectSpec::Connected { a, b, tol },
+                    ExpectKind::Offset => {
+                        let axis = match kw.get("axis").map(|v| v.as_str("axis")).transpose()?.as_deref() {
+                            Some("x") => RelationAxis::X,
+                            Some("y") => RelationAxis::Y,
+                            Some("z") => RelationAxis::Z,
+                            _ => return Err(format!("{label}: set axis to 'x', 'y' or 'z'")),
+                        };
+                        let (min, max) = (num("min")?, num("max")?);
+                        if min.is_none() && max.is_none() {
+                            return Err(format!(
+                                "{label} needs min= and/or max= for the signed offset of a minus b"
+                            ));
+                        }
+                        if min.zip(max).is_some_and(|(lo, hi)| lo > hi) {
+                            return Err(format!("{label}: min cannot exceed max"));
+                        }
+                        ExpectSpec::Offset {
+                            a,
+                            b,
+                            axis,
+                            anchor: anchor("anchor")?,
+                            reference: anchor("reference")?,
+                            min,
+                            max,
+                            tol,
+                        }
+                    }
                     ExpectKind::Inside => ExpectSpec::Inside { a, b, tol },
                     _ => {
                         let (min, max) = (num("min")?, num("max")?);
@@ -2161,19 +2294,32 @@ impl SceneSession {
                 want: xyz,
                 tol,
             },
-            ExpectKind::Pos => {
-                let anchor = match kw.get("anchor") {
-                    None => Anchor::default(),
-                    Some(v) => {
-                        let s = v.as_str("anchor")?;
-                        Anchor::parse(&s)
-                            .ok_or_else(|| format!("{label}: unknown anchor '{s}' (use center, bottom or top)"))?
-                    }
+            ExpectKind::Pos => ExpectSpec::Pos {
+                a: self.expect_subject(rest[0])?,
+                want: xyz,
+                anchor: anchor("anchor")?,
+                tol,
+            },
+            ExpectKind::Straight => {
+                let a = self.expect_subject(rest[0])?;
+                let b = self.expect_subject(rest[1])?;
+                let c = self.expect_subject(rest[2])?;
+                if a == b || b == c || a == c || [&a, &b, &c].iter().any(|s| s.contains('*')) {
+                    return Err(format!("{label} needs three different named objects without wildcards"));
+                }
+                let plane_normal = match kw.get("plane").map(|v| v.as_str("plane")).transpose()?.as_deref() {
+                    None | Some("xyz") => None,
+                    Some("xy") => Some(RelationAxis::Z),
+                    Some("xz") => Some(RelationAxis::Y),
+                    Some("yz") => Some(RelationAxis::X),
+                    _ => return Err(format!("{label}: use plane 'xy', 'xz', 'yz' or 'xyz'")),
                 };
-                ExpectSpec::Pos {
-                    a: self.expect_subject(rest[0])?,
-                    want: xyz,
-                    anchor,
+                ExpectSpec::Straight {
+                    a,
+                    b,
+                    c,
+                    plane_normal,
+                    anchor: anchor("anchor")?,
                     tol,
                 }
             }
@@ -2193,7 +2339,7 @@ impl SceneSession {
                 ExpectSpec::Check { a, profile }
             }
             ExpectKind::InFrame => {
-                let aspect = num("aspect")?.unwrap_or(DEFAULT_FRAME_ASPECT);
+                let aspect = num("aspect")?.unwrap_or(self.shot_aspect);
                 if aspect <= 0.0 {
                     return Err(format!("{label}: aspect must be > 0 (width / height)"));
                 }
@@ -2222,7 +2368,15 @@ impl SceneSession {
                 name: self.eval_expr(rest[1])?.as_str(&format!("{label} name"))?,
             },
         };
-        self.expectations.push(Expectation { line, frame, spec });
+        if let Some((start, n)) = span {
+            self.expectations.extend((0..n).map(|i| Expectation {
+                line,
+                frame: Some(start + i as f64),
+                spec: spec.clone(),
+            }));
+        } else {
+            self.expectations.push(Expectation { line, frame, spec });
+        }
         Ok(Value::Unit)
     }
 
@@ -2315,6 +2469,7 @@ impl SceneSession {
                 Ok(Value::Unit)
             }
             "look" => self.look(&a),
+            "weather" => self.weather(&a),
             "env" => {
                 let preset_s = a.str_or(0, "preset", "studio_softbox")?;
                 let preset = match preset_s.to_ascii_lowercase().as_str() {
@@ -2567,6 +2722,9 @@ impl SceneSession {
             }
 
             // === Primitives ===
+            "tree" | "shrub" | "grove" | "tunnel" | "masonry" | "ridge" | "paving" | "curb" | "path" | "road" => {
+                self.site(name, &a)
+            }
             "box" => {
                 let w = a.f64_or(0, "w", 1.0)?;
                 let d = a.f64_or(1, "d", w)?;
@@ -3350,12 +3508,14 @@ impl SceneSession {
                 // restyle("back__shot1", coat_roughness=0.035): this object only gets a copy of its material with these
                 // material() keywords, applied after the shots, so a line-up copy can differ from the others.
                 let id = a.str_or(0, "id", "")?;
-                if a.kw.is_empty() {
+                let mut kw = a.kw;
+                kw.remove("id");
+                if kw.is_empty() {
                     return Err(format!(
                         "restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"
                     ));
                 }
-                self.restyles.push((id, a.kw.clone()));
+                self.restyles.push((id, kw));
                 Ok(Value::Unit)
             }
             "render_settings" => {
@@ -3387,6 +3547,17 @@ impl SceneSession {
                     "set_material",
                     "empty",
                     "pivot",
+                    "tree",
+                    "shrub",
+                    "weather",
+                    "tunnel",
+                    "masonry",
+                    "grove",
+                    "ridge",
+                    "paving",
+                    "curb",
+                    "path",
+                    "road",
                     "box",
                     "cube",
                     "cyl",

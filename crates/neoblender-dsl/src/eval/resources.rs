@@ -3,6 +3,26 @@ use super::{images, unknown_with_hint, EvalArgs, Expr, MeshPart, SceneSession, V
 use neoblender_ir::{Material, ProceduralTex, TriMesh, Vec3};
 use std::collections::HashMap;
 
+fn secondary_color(texture: &mut ProceduralTex) -> Option<&mut [f32; 3]> {
+    match texture {
+        ProceduralTex::Noise { color2, .. }
+        | ProceduralTex::Checker { color2, .. }
+        | ProceduralTex::WoodGrain { color2, .. }
+        | ProceduralTex::Marble { color2, .. } => Some(color2),
+        _ => None,
+    }
+}
+
+/// Keep the texture's per-channel contrast when tinting a preset or a shot copy.
+pub(super) fn tint_material(mat: &mut Material, color: [f32; 3]) {
+    if let Some(second) = secondary_color(&mut mat.procedural) {
+        for i in 0..3 {
+            second[i] = (color[i] * second[i] / mat.base_color[i].max(1e-4)).clamp(0.0, 1.0);
+        }
+    }
+    mat.base_color = color;
+}
+
 fn pure(expr: &Expr) -> bool {
     match expr {
         Expr::Number(_) | Expr::Bool(_) | Expr::String(_) | Expr::Ident(_) | Expr::Color(_) => true,
@@ -323,18 +343,92 @@ impl SceneSession {
     }
 
     pub(super) fn material_binding(&mut self, a: &EvalArgs, keep_alias: bool) -> Result<String, String> {
+        // Unknown map slots already get a dedicated error in Pictures::bind.
+        // Preserve existing scenes that used extra metadata, but surface dropped edits.
+        const FIELDS: &[&str] = &[
+            "name",
+            "color",
+            "base_color",
+            "metallic",
+            "roughness",
+            "anisotropy",
+            "anisotropic",
+            "ior",
+            "transmission_weight",
+            "transmission",
+            "coat_weight",
+            "clearcoat",
+            "coat_roughness",
+            "clearcoat_roughness",
+            "bump",
+            "emission_color",
+            "emission",
+            "emission_strength",
+            "alpha",
+            "tex",
+            "scale",
+            "color2",
+            "amount",
+            "image",
+            "normal_scale",
+            "ao_strength",
+            "alpha_cutoff",
+            "alpha_mode",
+            "wrap",
+            "flip_y",
+            "project",
+        ];
+        if let Some(k) =
+            a.kw.keys()
+                .filter(|k| !k.ends_with("_map") && !FIELDS.contains(&k.as_str()))
+                .min()
+        {
+            self.warn(format!(
+                "material: {}. Ignored. Try mat(\"matte_plastic\", color=#347b82, roughness=0.4)",
+                unknown_with_hint("argument", k, FIELDS)
+            ));
+        }
+        // Normalize the shorthand before texture binding so an explicit tint
+        // is preserved when a base color map supplies the rest of the color.
+        if let Some(v) = a
+            .pos
+            .first()
+            .filter(|v| matches!(v, Value::Color(_)) || matches!(v, Value::String(s) if s.starts_with('#')))
+        {
+            if a.kw.contains_key("color") || a.kw.contains_key("base_color") || a.kw.contains_key("name") {
+                return Err("material: give one color, e.g. mat(#347b82) or mat(\"gold\", color=#347b82)".into());
+            }
+            let mut normalized = EvalArgs {
+                pos: vec![Value::String("matte_plastic".into())],
+                kw: a.kw.clone(),
+            };
+            normalized.kw.insert("color".into(), v.clone());
+            return self.material_binding(&normalized, keep_alias);
+        }
         let preset_name = a.str_or(0, "name", "studio_clay")?;
         let source = self.resources.material(preset_name.clone());
-        let mut mat = self
-            .scene
-            .materials
-            .get(&source)
-            .cloned()
-            .unwrap_or_else(|| Material::preset(&preset_name));
+        let existing = self.scene.materials.get(&source);
+        let mut mat = existing.cloned().unwrap_or_else(|| Material::preset(&preset_name));
+        let texture_override = a.kw.get("tex");
+        let inherited_pair = texture_override.is_none() && secondary_color(&mut mat.procedural).is_some();
+        let color2 =
+            a.kw.get("color2")
+                .filter(|_| inherited_pair || texture_override.is_some())
+                .map(|v| v.as_color("color2"))
+                .transpose()?;
+        // Only a built-in palette has an implicit second colour. Named materials may
+        // have an independently authored colour, even if they shadow a preset.
+        let preset_palette =
+            inherited_pair && Material::is_preset(&source) && existing.is_none_or(|m| *m == Material::preset(&source));
 
         let mut customized = false;
         if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")) {
-            mat.base_color = v.as_color("color")?;
+            let color = v.as_color("color")?;
+            if preset_palette && color2.is_none() {
+                tint_material(&mut mat, color);
+            } else {
+                mat.base_color = color;
+            }
             customized = true;
         }
         if let Some(v) = a.kw.get("metallic") {
@@ -386,19 +480,12 @@ impl SceneSession {
             customized = true;
         }
         customized |= self.resources.pictures.bind(&mut mat, a, &self.scene.images)?;
-        if let Some(tv) = a.kw.get("tex") {
+        if let Some(tv) = texture_override {
             let tname = tv.as_str("tex")?;
             let sc = a.f64_or(99, "scale", 4.0)? as f32;
-            let c2 =
-                a.kw.get("color2")
-                    .map(|v| v.as_color("color2"))
-                    .transpose()?
-                    .unwrap_or([
-                        mat.base_color[0] * 0.45,
-                        mat.base_color[1] * 0.45,
-                        mat.base_color[2] * 0.45,
-                    ]);
-            mat.procedural = match tname.to_ascii_lowercase().as_str() {
+            let c2 = mat.base_color.map(|v| v * 0.45);
+            let texture = tname.to_ascii_lowercase();
+            mat.procedural = match texture.as_str() {
                 "noise" => ProceduralTex::Noise {
                     scale: sc,
                     detail: 4.0,
@@ -420,7 +507,26 @@ impl SceneSession {
                     scale: sc,
                     amount: a.f64_or(99, "amount", 0.05)?.clamp(0.0, 0.5) as f32,
                 },
-                _ => ProceduralTex::None,
+                "none" => ProceduralTex::None,
+                _ => {
+                    let available = &[
+                        "noise",
+                        "checker",
+                        "wood",
+                        "wood_grain",
+                        "marble",
+                        "brushed",
+                        "brushed_metal",
+                        "grain",
+                        "frost",
+                        "none",
+                    ];
+                    self.warn(format!(
+                        "material: {}. Texture disabled. Use tex=\"wood\" or tex=\"none\"",
+                        unknown_with_hint("texture", &tname, available)
+                    ));
+                    ProceduralTex::None
+                }
             };
             customized = true;
         } else if let Some(sc_v) = a.kw.get("scale") {
@@ -436,6 +542,26 @@ impl SceneSession {
                     customized = true;
                 }
                 ProceduralTex::None => {}
+            }
+        }
+
+        // Apply contrast once, after selecting a fresh palette. A recurring restyle
+        // of a named material must not compound an earlier contrast adjustment.
+        if let Some(second) = secondary_color(&mut mat.procedural) {
+            if let Some(value) = color2 {
+                *second = value;
+                customized = true;
+            }
+            let fresh = preset_palette || texture_override.is_some() || color2.is_some();
+            if let Some(value) = a.kw.get("amount").filter(|_| fresh) {
+                let amount = value.as_f64("amount")?;
+                if !(0.0..=1.0).contains(&amount) {
+                    return Err("material: amount=0..1 controls texture color contrast. Try amount=0.15, bump=0 for subtle grain".into());
+                }
+                for (channel, base) in second.iter_mut().zip(mat.base_color) {
+                    *channel = base + (*channel - base) * amount as f32;
+                }
+                customized = true;
             }
         }
 

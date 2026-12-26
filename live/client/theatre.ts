@@ -1352,17 +1352,15 @@ function finishOf(m: Mat): { key: string; color: string; rough: string } {
   const name = (m.name ?? "").toLowerCase();
   const tex = (m as any).tex?.type as string | undefined;
   if (tex === "wood_grain") {
-    // The engine's wood (path tracer, Metal, Cycles): a Wave texture, rings around the object's Z on mapping
-    // (s, s, 0.22 s), distortion ring_scale × 0.45 over fBM (detail 4.5, roughness 0.55, scale 2); colour ramp
-    // color2 (≤ 0.2) → base colour (≥ 0.8); roughness ± 0.1. The same here, so the desk looks like the render.
+    // Approximate cycles_tex::wood_fac with the viewer's fBM along local X.
     const t = (m as any).tex as { scale?: number; ring_scale?: number; color2?: number[] };
-    const s = Math.max(t.scale ?? 5, 0.1), d = Math.max((t.ring_scale ?? 12) * 0.45, 1);
+    const s = Math.max(t.scale ?? 5, 0.1), d = Math.max(t.ring_scale ?? 12, 1);
     const c2 = (t.color2 ?? [0.3, 0.2, 0.1]).slice(0, 3);
     const f = (x: number) => x.toFixed(5);
     return {
       key: `wood:${f(s)}:${f(d)}:${c2.map(f).join(",")}`,
-      color: `vec3 wm = vObj * vec3(${f(s)}, ${f(s)}, ${f(0.22 * s)});
-        float woodF = 0.5 + 0.5 * sin(length(wm.xy) * 20.0 + ${f(d)} * (cfbm(wm * 2.0, 0.55) * 2.0 - 1.0) - 1.5707963);
+      color: `vec3 wm = vObj * vec3(0.5, ${f(d)}, ${f(d)}) * ${f(s)};
+        float woodF = cfbm(wm, 0.55);
         diffuseColor.rgb = mix(vec3(${c2.map(f).join(", ")}), diffuseColor.rgb, clamp((woodF - 0.2) / 0.6, 0.0, 1.0));`,
       rough: `roughnessFactor = clamp(roughnessFactor - 0.1 + 0.2 * woodF, 0.05, 0.98);`,
     };

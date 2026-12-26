@@ -165,25 +165,8 @@ pub fn eval_material_albedo(mat: &Material, world_pos: Vec3, uv: [f64; 2]) -> [f
                 color2
             }
         }
-        ProceduralTex::WoodGrain {
-            scale,
-            ring_scale,
-            color2,
-        } => {
-            let s = scale.max(1e-4);
-            let rs = ring_scale.max(0.1);
-            let wx = px * s;
-            let wy = py * s;
-            let wz = pz * s;
-
-            // Organic domain warping for natural concentric timber rings
-            let warp = fbm3(wx * 0.7, wy * 0.25, wz * 0.7, 4) - 0.5;
-            let fine = fbm3(wx * 4.5, wy * 0.6, wz * 4.5, 3);
-            let radial = ((wx * 1.15).hypot(wz * 1.35) + wy * 0.14) + warp * 0.85;
-            let ring_phase = (radial * rs).fract();
-            let ring = (0.5 - 0.5 * (ring_phase * std::f32::consts::TAU).cos()).powf(0.65);
-            let t = (ring * 0.82 + fine * 0.18).clamp(0.0, 1.0);
-            lerp_rgb(mat.base_color, color2, t)
+        ProceduralTex::WoodGrain { .. } => {
+            crate::cycles_tex::eval_graph(&mat.procedural, mat.base_color, mat.roughness, [px, py, pz]).albedo
         }
         ProceduralTex::Marble { scale, color2 } => {
             let s = scale.max(1e-4);
@@ -229,11 +212,9 @@ pub fn eval_material_roughness(mat: &Material, world_pos: Vec3, uv: [f64; 2]) ->
             );
             (base + n * strength * 0.18).clamp(0.03, 0.98)
         }
-        ProceduralTex::WoodGrain { scale, ring_scale, .. } => {
-            let s = scale.max(1e-4);
-            let r = (world_pos.x as f32 * s).hypot(world_pos.z as f32 * s) * ring_scale;
-            let grain = 0.5 + 0.5 * (r * std::f32::consts::TAU).sin();
-            (base + (grain - 0.5) * 0.12).clamp(0.05, 0.98)
+        ProceduralTex::WoodGrain { .. } => {
+            let co = world_pos.to_array().map(|v| v as f32);
+            crate::cycles_tex::eval_graph(&mat.procedural, mat.base_color, mat.roughness, co).roughness
         }
         _ => base,
     }
@@ -299,6 +280,8 @@ fn panel_basis(center: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     let v = cross3(c, u);
     (c, u, v)
 }
+
+mod weather;
 
 /// Evaluate analytical HDR studio / sky environment radiance along world-space direction `dir` (Z-up).
 pub fn eval_environment(env: &Environment, dir: Vec3) -> [f32; 3] {
@@ -438,6 +421,9 @@ pub fn eval_environment(env: &Environment, dir: Vec3) -> [f32; 3] {
             col[2] += p3 * 3.4;
 
             col
+        }
+        EnvPreset::Dawn | EnvPreset::Noon | EnvPreset::CloudBank | EnvPreset::Moonlit => {
+            weather::radiance(env.preset, d)
         }
         EnvPreset::Solid => env.bg_color,
         // Cheap stand-in for the studio rasterizer only: the path tracer and the .blend bake the physical sky

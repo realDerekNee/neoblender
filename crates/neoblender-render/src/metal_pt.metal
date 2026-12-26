@@ -790,7 +790,8 @@ inline float eval_height(device const MatG &m, float3 co) {
         case 2: return svm_checker(co * m.pscale);
         case 3: {
             float s = max(m.pscale, 0.1f);
-            return wave_sin(0u, float3(co.x * s, co.y * s, co.z * 0.22f * s), max(m.pa * 0.45f, 1.0f), 4.5f, 2.0f, 0.55f);
+            float across = max(m.pa, 1.0f);
+            return tex_noise_fac(co * float3(0.5f, across, across), s, 4.5f, 0.55f, 2.0f);
         }
         case 4: {
             float s = max(m.pscale, 0.1f);
@@ -810,8 +811,9 @@ inline float4 eval_height_grad(device const MatG &m, float3 co) {
         case 2: return float4(svm_checker(co * m.pscale), 0.0f, 0.0f, 0.0f);
         case 3: {
             float s = max(m.pscale, 0.1f);
-            float3 sc = float3(s, s, 0.22f * s);
-            float4 r = wave_sin_grad(0u, co * sc, max(m.pa * 0.45f, 1.0f), 4.5f, 2.0f, 0.55f);
+            float across = max(m.pa, 1.0f);
+            float3 sc = float3(0.5f, across, across);
+            float4 r = tex_noise_fac_grad(co * sc, s, 4.5f, 0.55f, 2.0f);
             return float4(r.x, r.yzw * sc);
         }
         case 4: {

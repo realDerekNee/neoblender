@@ -203,6 +203,7 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
     let denoise = opts.denoise && w >= 4 && h >= 4 && !crate::pathtracer::denoise_disabled_by_env();
     let spp = opts.samples.max(1);
     json!({
+        "surface_revision": 2,
         "width": w,
         "height": h,
         "samples": spp,
@@ -225,6 +226,25 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "haze": scene.environment.haze,
         "sky": scene.environment.sky,
     })
+}
+
+// Legacy records lack the wood and guided revisions and the shot's
+// lighting and sweep. Refresh generated studio sets once even without
+// denoising. A current record still permits local material edits.
+fn needs_surface_refresh(last: &Value, now: &Value, scene: &Scene) -> bool {
+    last.get("surface_revision") != now.get("surface_revision")
+        && ((last["denoiser"] == "guided"
+            && last["samples"]
+                .as_u64()
+                .is_some_and(|s| s <= u64::from(crate::denoiser::PREVIEW_GUIDED_MAX_SPP)))
+            || scene
+                .objects
+                .values()
+                .any(|o| o.collection == "shot" && o.tags.iter().any(|t| t == "backdrop"))
+            || scene
+                .materials
+                .values()
+                .any(|m| matches!(m.procedural, neoblender_ir::ProceduralTex::WoodGrain { .. })))
 }
 
 fn records_dir() -> PathBuf {
@@ -524,6 +544,11 @@ pub fn render_over_with_background(
     let record = load_record(original_hash);
     let recorded = record.as_ref().is_some_and(|r| !r["denoise_scale"].is_null());
     if let Some(rec) = &record {
+        if needs_surface_refresh(rec, &now, scene) {
+            return Err(
+                "studio lighting, wood or guided filtering may have changed since the last render. Render the full frame first".into(),
+            );
+        }
         let diff = setting_mismatches(rec, &now);
         if !diff.is_empty() {
             return Err(format!(
@@ -808,6 +833,45 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn region_rejects_legacy_guided_and_wood_records() {
+        let mut scene = Scene::new();
+        let now = json!({"surface_revision":2});
+        let mut old = json!({"denoiser":"guided", "samples":8});
+        assert!(needs_surface_refresh(&old, &now, &scene));
+        old["samples"] = json!(32);
+        assert!(!needs_surface_refresh(&old, &now, &scene));
+        scene
+            .materials
+            .insert("plank".into(), neoblender_ir::Material::preset("oak"));
+        assert!(needs_surface_refresh(&old, &now, &scene));
+        assert!(!needs_surface_refresh(&now, &now, &scene));
+    }
+
+    #[test]
+    fn region_refreshes_legacy_studio_sets_even_without_a_filter() {
+        let mut scene = Scene::new();
+        let legacy = json!({"denoiser":"none", "samples":32});
+        let now = json!({"surface_revision":2, "denoiser":"none", "samples":32});
+        let mut sweep = neoblender_ir::SceneObject {
+            id: "custom_backdrop".into(),
+            mesh_id: "cyc".into(),
+            material_id: "clay".into(),
+            transform: neoblender_ir::Transform::IDENTITY,
+            parent: None,
+            rig_attach: None,
+            visible: true,
+            collection: "Scene".into(),
+            tags: vec!["backdrop".into()],
+        };
+        scene.objects.insert(sweep.id.clone(), sweep.clone());
+        assert!(!needs_surface_refresh(&legacy, &now, &scene));
+        sweep.collection = "shot".into();
+        scene.objects.insert(sweep.id.clone(), sweep);
+        assert!(needs_surface_refresh(&legacy, &now, &scene));
+        assert!(!needs_surface_refresh(&now, &now, &scene));
     }
 
     #[test]

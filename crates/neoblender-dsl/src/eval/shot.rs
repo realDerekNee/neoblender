@@ -1,8 +1,8 @@
 //! `shot(preset, subject, ...)`: a designed camera + backdrop + lights + world + grade in one call
 //! (`neoblender_kernel::shot`). The call creates the shot's camera, world, look and grade at once; its lights and
 //! backdrop are placeholders posed from the finished scene at the end of every script, like `light_rig`.
-use super::{unknown_with_hint, EvalArgs, ManagedLight, SceneSession, Value};
-use neoblender_ir::{AutoFrameSpec, Camera, Grade, Light, LightKind, ProceduralTex, SceneObject, Transform, TriMesh};
+use super::{resources::tint_material, unknown_with_hint, EvalArgs, ManagedLight, SceneSession, Value};
+use neoblender_ir::{AutoFrameSpec, Camera, Grade, Light, LightKind, SceneObject, Transform, TriMesh};
 use neoblender_kernel::shot::{self, Backdrop, ShotFraming, ShotSpec};
 
 const ARGS: &[&str] = &[
@@ -19,7 +19,7 @@ impl SceneSession {
         if let Some(bad) = names.into_iter().find(|k| !ARGS.contains(&k.as_str())) {
             return Err(format!("shot: {}", unknown_with_hint("argument", bad, ARGS)));
         }
-        let pname = a.str_or(0, "preset", "hero_dark")?;
+        let pname = a.str_or(0, "preset", "hero_light")?;
         let preset = shot::preset(&pname)
             .ok_or_else(|| format!("shot: {}", unknown_with_hint("preset", &pname, &shot::preset_names())))?;
         let as_name = |v: &Value| -> Result<String, String> {
@@ -126,11 +126,17 @@ impl SceneSession {
                 ));
             }
             let aspect = match a.kw.get("aspect") {
-                None => 16.0 / 9.0,
+                None => self.shot_aspect,
                 Some(Value::String(s)) => parse_aspect(s).ok_or_else(|| {
                     format!("shot: aspect=\"{s}\": use a ratio such as \"16:9\", \"4:5\", \"1:1\" or \"2.39:1\"")
                 })?,
-                Some(v) => v.as_f64("aspect")?,
+                Some(v) => {
+                    let ratio = v.as_f64("aspect")?;
+                    if !(0.2..=5.0).contains(&ratio) {
+                        return Err("shot: aspect must be width / height in 0.2..5, e.g. 4/5".into());
+                    }
+                    ratio
+                }
             };
             framing = Some(ShotFraming {
                 azimuth_deg: ang[0],
@@ -426,21 +432,7 @@ impl SceneSession {
                         let shade = lum(mat.base_color) / lm;
                         let nid = format!("{fid}__shot{k}");
                         mat.name = nid.clone();
-                        let old = mat.base_color;
-                        mat.base_color = c.map(|x| (x * shade).clamp(0.0, 1.0));
-                        // A texture's second colour (grain, checker) keeps its ratio to the base in the new colour.
-                        let follow = |c2: &mut [f32; 3]| {
-                            for i in 0..3 {
-                                c2[i] = (mat.base_color[i] * c2[i] / old[i].max(1e-4)).clamp(0.0, 1.0);
-                            }
-                        };
-                        match &mut mat.procedural {
-                            ProceduralTex::Noise { color2, .. }
-                            | ProceduralTex::Checker { color2, .. }
-                            | ProceduralTex::WoodGrain { color2, .. }
-                            | ProceduralTex::Marble { color2, .. } => follow(color2),
-                            _ => {}
-                        }
+                        tint_material(&mut mat, c.map(|x| (x * shade).clamp(0.0, 1.0)));
                         self.scene.materials.insert(nid.clone(), mat);
                         recolored.insert(fid, nid);
                     }

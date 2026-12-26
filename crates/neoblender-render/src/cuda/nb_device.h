@@ -594,7 +594,8 @@ NB_INLINE float eval_height(const NbMatG &m, float3 co) {
         case 2: return svm_checker(co * m.pscale);
         case 3: {
             float s = fmaxf(m.pscale, 0.1f);
-            return wave_sin(0u, f3(co.x * s, co.y * s, co.z * 0.22f * s), fmaxf(m.pa * 0.45f, 1.0f), 4.5f, 2.0f, 0.55f);
+            float across = fmaxf(m.pa, 1.0f);
+            return tex_noise_fac(co * f3(0.5f, across, across), s, 4.5f, 0.55f, 2.0f);
         }
         case 4: {
             float s = fmaxf(m.pscale, 0.1f);
@@ -613,8 +614,9 @@ NB_INLINE float4 eval_height_grad(const NbMatG &m, float3 co) {
         case 2: return make_float4(svm_checker(co * m.pscale), 0.0f, 0.0f, 0.0f);
         case 3: {
             float s = fmaxf(m.pscale, 0.1f);
-            float3 sc = f3(s, s, 0.22f * s);
-            float4 r = wave_sin_grad(0u, co * sc, fmaxf(m.pa * 0.45f, 1.0f), 4.5f, 2.0f, 0.55f);
+            float across = fmaxf(m.pa, 1.0f);
+            float3 sc = f3(0.5f, across, across);
+            float4 r = tex_noise_fac_grad(co * sc, s, 4.5f, 0.55f, 2.0f);
             return make_float4(r.x, r.y * sc.x, r.z * sc.y, r.w * sc.z);
         }
         case 4: {
