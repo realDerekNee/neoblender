@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 mod bake;
 mod rig;
 pub use bake::{bake_ik_to_bone_tracks, scene_for_glb, try_scene_for_glb};
+pub use rig::RigAnimation;
 use rig::{RigInputs, RigSolver};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.

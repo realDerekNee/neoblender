@@ -304,75 +304,117 @@ impl BlendInspection {
 // Transport-only extension: the canonical IR stays solver-independent.
 // Blender receives the native world-space rest-to-pose deltas, not a second IK solve.
 #[derive(Serialize)]
-struct BakedRigFrame {
+struct BakedRigFrame<'f> {
     frame: u32,
-    bones: BTreeMap<String, Mat4>,
+    bones: &'f BTreeMap<&'f str, Mat4>,
+}
+
+struct RigClips<'a> {
+    scene: &'a Scene,
+    ids: BTreeSet<&'a str>,
+}
+
+impl RigClips<'_> {
+    fn is_empty(&self) -> bool {
+        self.ids.is_empty()
+    }
+}
+
+impl Serialize for RigClips<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.ids.len()))?;
+        let motion = neoblender_kernel::RigAnimation::new(self.scene);
+        for id in &self.ids {
+            map.serialize_entry(
+                id,
+                &RigClip {
+                    motion: &motion,
+                    rig: &self.scene.rigs[*id],
+                    timeline: &self.scene.timeline,
+                },
+            )?;
+        }
+        map.end()
+    }
+}
+
+struct RigClip<'a> {
+    motion: &'a neoblender_kernel::RigAnimation<'a>,
+    rig: &'a neoblender_ir::Rig,
+    timeline: &'a neoblender_ir::Timeline,
+}
+
+impl Serialize for RigClip<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        let start = self.timeline.start_frame;
+        let end = self.timeline.end_frame.max(start);
+        let mut frames = serializer.serialize_seq(Some(self.timeline.frame_count_u64() as usize))?;
+        self.motion.visit(self.rig, start..=end, |frame, bones| {
+            frames.serialize_element(&BakedRigFrame { frame, bones })
+        })?;
+        frames.end()
+    }
 }
 
 #[derive(Serialize)]
 struct BlenderScene<'a> {
     #[serde(flatten)]
     scene: &'a Scene,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    baked_rig_poses: BTreeMap<String, Vec<BakedRigFrame>>,
+    #[serde(skip_serializing_if = "RigClips::is_empty")]
+    baked_rig_poses: RigClips<'a>,
     /// Blender `pole_angle` (radians) per rig and IK tip bone, as used by NeoBlender's solver.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     ik_pole_angles: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 impl<'a> BlenderScene<'a> {
-    fn new(scene: &'a Scene) -> Self {
-        // Debug/parity option: NEOBLENDER_LIVE_IK=1 leaves rigs with IK targets unbaked, so the exported
-        // .blend keeps Blender's own (unmuted) IK constraint solving them (bench/ik_parity.py reference).
+    fn new(scene: &'a Scene) -> Result<Self, String> {
+        // Debug/parity option: leave rigs with IK targets to Blender's own solver.
         let live_ik = env::var("NEOBLENDER_LIVE_IK").is_ok_and(|v| !v.is_empty() && v != "0");
+        Self::prepare(scene, live_ik)
+    }
+
+    fn prepare(scene: &'a Scene, live_ik: bool) -> Result<Self, String> {
         let ik_rigs: BTreeSet<_> = scene
             .animations
             .iter()
             .filter(|track| live_ik && matches!(track.channel, AnimChannel::IkTarget { .. }))
-            .map(|track| track.target_id.clone())
+            .map(|track| track.target_id.as_str())
             .collect();
-        let animated_rigs: BTreeSet<_> = scene
-            .animations
-            .iter()
-            .filter(|track| {
-                !track.keyframes.is_empty()
-                    && scene.rigs.contains_key(&track.target_id)
-                    && !ik_rigs.contains(&track.target_id)
-                    && matches!(
-                        track.channel,
-                        AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. }
-                    )
-            })
-            .map(|track| track.target_id.clone())
-            .collect();
-        let mut baked_rig_poses: BTreeMap<String, Vec<BakedRigFrame>> =
-            animated_rigs.into_iter().map(|id| (id, Vec::new())).collect();
-        if !baked_rig_poses.is_empty() {
-            for frame in scene.timeline.start_frame..=scene.timeline.end_frame.max(scene.timeline.start_frame) {
-                let evaluated = neoblender_kernel::evaluate_frame(scene, f64::from(frame));
-                let mut pose = BTreeMap::<String, BTreeMap<String, Mat4>>::new();
-                for ((rig, bone), (delta, _, _)) in evaluated.bone_world {
-                    if baked_rig_poses.contains_key(&rig) {
-                        pose.entry(rig).or_default().insert(bone, delta);
-                    }
-                }
-                for (rig, bones) in pose {
-                    baked_rig_poses
-                        .get_mut(&rig)
-                        .unwrap()
-                        .push(BakedRigFrame { frame, bones });
-                }
+        let mut ids = BTreeSet::new();
+        let mut bones = 0u64;
+        for track in &scene.animations {
+            let id = track.target_id.as_str();
+            if track.keyframes.is_empty()
+                || ik_rigs.contains(id)
+                || !matches!(
+                    track.channel,
+                    AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. }
+                )
+            {
+                continue;
+            }
+            let Some(rig) = scene.rigs.get(id) else { continue };
+            if !rig.bones.is_empty() && ids.insert(id) {
+                bones = bones.saturating_add(rig.bones.len() as u64);
             }
         }
+
+        // The worker decodes the whole JSON. Bound its dense payload even
+        // though the writer itself only retains one pose at a time.
+        scene.timeline.check_bone_samples(bones, "Blender pose bake")?;
+        let baked_rig_poses = RigClips { scene, ids };
         let mut ik_pole_angles: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
         for ((rig, tip), angle) in neoblender_kernel::ik_pole_angles(scene) {
             ik_pole_angles.entry(rig).or_default().insert(tip, angle);
         }
-        Self {
+        Ok(Self {
             scene,
             baked_rig_poses,
             ik_pole_angles,
-        }
+        })
     }
 }
 
@@ -388,15 +430,30 @@ impl TempFileGuard {
             .unwrap_or(0);
         let id = NEXT_RPC_ID.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir().join(format!("hb_scene_{}_{}_{}.json", std::process::id(), ts, id));
-        let json_bytes = serde_json::to_vec(&BlenderScene::new(scene))
+        use std::io::{BufWriter, Write};
+        let export = BlenderScene::new(scene)?;
+        let file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(|e| format!("Failed to create temp scene JSON {}: {e}", path.display()))?;
+        // Install the cleanup guard before the first write. A short write,
+        // serialization error or failed flush must not leave a partial file.
+        let guard = Self { path };
+        let mut writer = BufWriter::with_capacity(128 * 1024, file);
+        serde_json::to_writer(&mut writer, &export)
             .map_err(|e| format!("Failed to serialize neoblender_ir::Scene to JSON: {e}"))?;
-        fs::write(&path, &json_bytes)
-            .map_err(|e| format!("Failed to write temp scene JSON {}: {e}", path.display()))?;
+        writer
+            .flush()
+            .map_err(|e| format!("Failed to write temp scene JSON {}: {e}", guard.path.display()))?;
+        drop(writer);
         if let Ok(dump) = neoblender_ir::envvar::var("DUMP_SCENE_JSON") {
-            // Debug aid: keep a copy of what the Blender worker receives (bench/blend_bench.py uses it).
-            let _ = fs::write(dump, &json_bytes);
+            // Debug aid: keep a copy without loading the payload into memory.
+            if Path::new(&dump) != guard.path() {
+                let _ = fs::copy(guard.path(), dump);
+            }
         }
-        Ok(Self { path })
+        Ok(guard)
     }
 
     fn path(&self) -> &Path {
@@ -1701,26 +1758,59 @@ mod tests {
 
     #[test]
     fn blender_transport_bakes_every_native_pose() {
-        let scene = make_rich_test_scene();
-        let export = BlenderScene::new(&scene);
-        let frames = &export.baked_rig_poses["robot_arm"];
+        let mut scene = make_rich_test_scene();
+        scene.timeline.start_frame = 3;
+        let export = BlenderScene::prepare(&scene, false).unwrap();
+        let serialized = serde_json::to_value(&export).unwrap();
+        let frames = serialized["baked_rig_poses"]["robot_arm"].as_array().unwrap();
         assert_eq!(frames.len(), scene.timeline.frame_count() as usize);
-        for baked in frames {
-            let native = neoblender_kernel::evaluate_frame(&scene, f64::from(baked.frame));
-            assert_eq!(baked.bones.len(), scene.rigs["robot_arm"].bones.len());
-            for (name, delta) in &baked.bones {
-                assert_eq!(*delta, native.bone_world[&("robot_arm".into(), name.clone())].0);
+        for (i, baked) in frames.iter().enumerate() {
+            let frame = scene.timeline.start_frame + i as u32;
+            assert_eq!(baked["frame"], frame);
+            let native = neoblender_kernel::evaluate_frame(&scene, f64::from(frame));
+            let bones = baked["bones"].as_object().unwrap();
+            assert_eq!(bones.len(), scene.rigs["robot_arm"].bones.len());
+            for (name, delta) in bones {
+                assert_eq!(*delta, json!(native.bone_world[&("robot_arm".into(), name.clone())].0));
             }
         }
-        let frame_count = frames.len();
-        let serialized = serde_json::to_value(export).unwrap();
-        assert_eq!(
-            serialized["baked_rig_poses"]["robot_arm"].as_array().unwrap().len(),
-            frame_count
-        );
         let decoded: Scene = serde_json::from_value(serialized).unwrap();
         assert_eq!(decoded.animations, scene.animations);
-        assert!(BlenderScene::new(&Scene::new()).baked_rig_poses.is_empty());
+        let empty = serde_json::to_value(BlenderScene::new(&Scene::new()).unwrap()).unwrap();
+        assert!(empty.get("baked_rig_poses").is_none());
+    }
+
+    #[test]
+    fn blender_transport_budget_respects_live_ik_and_the_inclusive_frame_range() {
+        let mut scene = make_rich_test_scene();
+        scene.timeline.end_frame = u32::MAX;
+        let err = BlenderScene::prepare(&scene, false).err().unwrap();
+        assert!(err.contains("4294967296 frames"), "{err}");
+        let live = BlenderScene::prepare(&scene, true).unwrap();
+        assert!(live.baked_rig_poses.is_empty());
+        scene
+            .animations
+            .retain(|track| !matches!(track.channel, AnimChannel::IkTarget { .. }));
+        assert!(BlenderScene::prepare(&scene, true).is_err());
+        scene.timeline.start_frame = u32::MAX - 1;
+        let value = serde_json::to_value(BlenderScene::prepare(&scene, true).unwrap()).unwrap();
+        let frames = value["baked_rig_poses"]["robot_arm"].as_array().unwrap();
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[1]["frame"], u32::MAX);
+        scene.animations.clear();
+        scene.timeline.start_frame = 0;
+        assert!(BlenderScene::prepare(&scene, false).unwrap().baked_rig_poses.is_empty());
+    }
+
+    #[test]
+    fn blender_transport_flushes_the_exact_wire_payload_and_removes_the_file() {
+        let scene = make_rich_test_scene();
+        let file = TempFileGuard::write_scene_json(&scene).unwrap();
+        let path = file.path().to_owned();
+        let expected = serde_json::to_vec(&BlenderScene::new(&scene).unwrap()).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        drop(file);
+        assert!(!path.exists());
     }
 
     /// Scratch dir + a fake `blender` (POSIX shell script) that appends a line to `starts` on every launch and then

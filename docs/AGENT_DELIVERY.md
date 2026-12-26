@@ -202,6 +202,10 @@ counted once per frame even when several IK targets affect one rig. Shorten a cl
 `timeline(start=30,end=90)` after the animation commands. A rejected export leaves any
 existing GLB intact. In Rust, use `neoblender_kernel::try_scene_for_glb` for diagnostics.
 
+The Blender bridge uses this same sample cap across the rigs it bakes, including FK.
+It streams each rig's world-space matrices to the worker file one frame at a time.
+This bounds the writer's pose memory. The Blender worker still reads the full JSON file.
+
 Straight, axis-aligned solids with isolated through-cuts can reuse the exact rim vertices.
 Both native bpy and DSL use this path. Blind cuts, side exits, ambiguous profiles and failed
 topology checks use the general 3D Boolean path. There is no polygon reduction tolerance.
