@@ -1,6 +1,16 @@
 import {Extension} from '@gltf-transform/core';
 import {zoomCameraIndex} from './camera-zoom.mjs';
 
+// sourceCamera describes only the active (first) view. Preserve every other
+// lens and leave animated projections at their first key.
+export function restoreCaptureFov(root, zoom, degrees) {
+  if (!Number.isFinite(degrees) || degrees <= 0 || degrees >= 180) return;
+  const [active] = root.listCameras();
+  if (active?.getType() !== 'perspective') return;
+  if (zoom) for (const camera of zoom.targets.values()) if (camera === active) return;
+  active.setYFov(degrees * Math.PI / 180);
+}
+
 // glTF Transform 4.5.1 retains the sampler but drops unknown target extensions.
 // Associate channels with camera objects so writer indices can change safely.
 export class CameraPointers extends Extension {
