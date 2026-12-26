@@ -203,6 +203,7 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
     let denoise = opts.denoise && w >= 4 && h >= 4 && !crate::pathtracer::denoise_disabled_by_env();
     let spp = opts.samples.max(1);
     json!({
+        "surface_revision": 2,
         "width": w,
         "height": h,
         "samples": spp,
@@ -223,6 +224,21 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "haze": scene.environment.haze,
         "sky": scene.environment.sky,
     })
+}
+
+// The prior filter uses the same public name, and old records do not
+// identify the wood algorithm. Avoid a visible seam on affected frames.
+// A current record still permits adding or removing wood in a local edit.
+fn needs_surface_refresh(last: &Value, now: &Value, scene: &Scene) -> bool {
+    last.get("surface_revision") != now.get("surface_revision")
+        && ((last["denoiser"] == "guided"
+            && last["samples"]
+                .as_u64()
+                .is_some_and(|s| s <= u64::from(crate::denoiser::PREVIEW_GUIDED_MAX_SPP)))
+            || scene
+                .materials
+                .values()
+                .any(|m| matches!(m.procedural, neoblender_ir::ProceduralTex::WoodGrain { .. })))
 }
 
 fn records_dir() -> PathBuf {
@@ -516,6 +532,11 @@ pub fn render_over_with_background(
     let record = load_record(original_hash);
     let recorded = record.as_ref().is_some_and(|r| !r["denoise_scale"].is_null());
     if let Some(rec) = &record {
+        if needs_surface_refresh(rec, &now, scene) {
+            return Err(
+                "wood grain or guided denoising changed since the last render: render the full frame first".into(),
+            );
+        }
         let diff = setting_mismatches(rec, &now);
         if !diff.is_empty() {
             return Err(format!(
@@ -781,6 +802,21 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn region_rejects_legacy_guided_and_wood_records() {
+        let mut scene = Scene::new();
+        let now = json!({"surface_revision":2});
+        let mut old = json!({"denoiser":"guided", "samples":8});
+        assert!(needs_surface_refresh(&old, &now, &scene));
+        old["samples"] = json!(32);
+        assert!(!needs_surface_refresh(&old, &now, &scene));
+        scene
+            .materials
+            .insert("plank".into(), neoblender_ir::Material::preset("oak"));
+        assert!(needs_surface_refresh(&old, &now, &scene));
+        assert!(!needs_surface_refresh(&now, &now, &scene));
     }
 
     #[test]

@@ -1,5 +1,8 @@
 use rayon::prelude::*;
 
+/// Low-count previews benefit from a final, broad pass on uniform surfaces.
+pub(crate) const PREVIEW_GUIDED_MAX_SPP: u32 = 16;
+
 /// Input AOV buffers for edge-aware A-Trous wavelet denoising.
 #[derive(Debug, Clone)]
 pub struct DenoiseBuffers {
@@ -55,9 +58,9 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
 
 /// Sample-aware A-Trous preview for averaged CPU or worker films.
 ///
-/// Uses local illumination variance, three wavelet scales and both
-/// albedo and normal guides. A missing guide selects the ordinary
-/// three-pass filter. Supply the number of samples per pixel.
+/// Uses local illumination variance and both albedo and normal guides.
+/// At up to 16 samples a fourth scale cleans low-frequency noise on
+/// flat surfaces. A missing guide selects the ordinary three-pass filter.
 pub fn denoise_guided(buffers: &DenoiseBuffers, samples: u32) -> Vec<[f32; 3]> {
     buffers.planes().guided(samples)
 }
@@ -110,10 +113,13 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
     // albedo edge weights apply only when we also have a normal guide.
     ping = if let Some(spp) = guided {
         estimate_noise(&ping, &mut geometry, w, h, spp);
+        // Even at four scales the dependency radius stays inside the
+        // 32 px region margin (30 kernel + 1 noise + 1 despike).
+        let scales = if spp <= PREVIEW_GUIDED_MAX_SPP { 4 } else { 3 };
         if has_depth {
-            filter::<true, true, true, true>(buffers, ping, &geometry, 3, spp)
+            filter::<true, true, true, true>(buffers, ping, &geometry, scales, spp)
         } else {
-            filter::<true, true, false, true>(buffers, ping, &geometry, 3, spp)
+            filter::<true, true, false, true>(buffers, ping, &geometry, scales, spp)
         }
     } else {
         match (has_normal, has_albedo, has_depth) {
@@ -202,10 +208,11 @@ fn normal_weight<const GUIDED: bool>(a: [f32; 3], b: [f32; 3], pass: usize) -> f
             return 0.;
         }
         let weight = similarity.powi(4);
-        if pass == 0 {
-            weight
-        } else {
-            weight.powi(4)
+        match pass {
+            0 => weight,
+            // At stride eight, avoid averaging across a bevel or curve.
+            3 => weight.powi(64),
+            _ => weight.powi(4),
         }
     } else {
         let ndot = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).max(0.);
@@ -241,11 +248,15 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
         // than 1/spp as the neighborhood signal becomes more reliable.
         let guided_sigma2 = if GUIDED {
             let s = spp as f32;
-            [170., 11.25, 3.][pass] / ((s + [0., 3., 10.][pass]) * (s + 2.).sqrt())
+            [170., 11.25, 3., 0.8][pass] / ((s + [0., 3., 10., 10.][pass]) * (s + 2.).sqrt())
         } else {
             0.
         };
-        let sigma_a = if GUIDED { [0.40f32, 0.25, 0.16][pass] } else { 0.28 };
+        let sigma_a = if GUIDED {
+            [0.40f32, 0.25, 0.16, 0.05][pass]
+        } else {
+            0.28
+        };
         let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
         let sigma_z = 0.08f32 * (step as f32).sqrt();
 
@@ -269,13 +280,22 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                 let z0 = if DEPTH { buffers.depth[idx] } else { 0.0 };
                 let a0 = if ALBEDO { buffers.albedo[idx] } else { [1.0, 1.0, 1.0] };
 
-                // The local estimate scales variance between 0.6 and 3.2
-                // times the base level. This restores structure on clean
-                // gradients without sharpening noisy indirect lighting.
-                let guided_sigma2 = if GUIDED {
-                    guided_sigma2 * (0.6 + (geometry[idx] - 1) as f32 * (2.6 / 254.))
+                let guided_sigma2 = if GUIDED && pass < 3 {
+                    let noise = (geometry[idx] - 1) as f32;
+                    let local = 0.6 + noise * (2.6 / 254.);
+                    // In sparse indirect light and penumbrae, a zero-hit
+                    // sample otherwise rejects its lit neighbours. Open
+                    // the range kernel only at the two finest scales,
+                    // concentrating the extra weight on high variance.
+                    if spp <= PREVIEW_GUIDED_MAX_SPP && pass < 2 {
+                        guided_sigma2 * local * (1. + 2. * (noise / 254.).powi(2))
+                    } else {
+                        guided_sigma2 * local
+                    }
                 } else {
-                    0.
+                    // Original pixel variance no longer describes the
+                    // residual at stride eight. Use a narrow fixed gate.
+                    guided_sigma2
                 };
                 let lum0 = luminance(c0);
                 let lum_scale = 1.0 / (0.15 + lum0 * lum0);
@@ -532,6 +552,47 @@ mod tests {
         b.depth[40] = 9.;
         // Depth is a continuous Gaussian weight with a small nonzero tail.
         assert!(denoise_guided(&b, 1)[40].iter().all(|v| v.abs() < 1e-12));
+    }
+
+    #[test]
+    fn guided_preview_smooths_sparse_light_and_preserves_contact_and_paint() {
+        let mut b = image(128, 80);
+        let mut rng = 13u32;
+        // A wall with a sharp cast shadow. The dark side sees the
+        // source once in eight rays on average. Keep one-pixel inlays.
+        for i in 0..b.color.len() {
+            let x = i % 128;
+            let a = if x % 16 == 8 { 0.25 } else { 1. };
+            b.albedo[i] = [a; 3];
+            let mut lit = 0;
+            for _ in 0..8 {
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                lit += u32::from((rng >> 29) < if x < 64 { 1 } else { 6 });
+            }
+            b.color[i] = [a * lit as f32 / 8.; 3];
+        }
+        let out = denoise_guided(&b, 8);
+        let mut error = 0.;
+        for y in 12..68 {
+            let row = &out[y * 128..][..128];
+            for x in 12..116 {
+                let expected = if x < 64 { 0.125 } else { 0.75 };
+                error += (row[x][0] / b.albedo[y * 128 + x][0] - expected).powi(2);
+            }
+            assert!(row[88][0] < row[89][0] * 0.4);
+        }
+        assert!((error / (56. * 104.)).sqrt() < 0.04);
+
+        // A 32 px margin must resolve identically to a full frame.
+        let mut part = image(80, 80);
+        for y in 0..80 {
+            part.color[y * 80..][..80].copy_from_slice(&b.color[y * 128 + 24..][..80]);
+            part.albedo[y * 80..][..80].copy_from_slice(&b.albedo[y * 128 + 24..][..80]);
+        }
+        let cropped = denoise_guided(&part, 8);
+        for y in 0..80 {
+            assert_eq!(&cropped[y * 80 + 32..][..16], &out[y * 128 + 56..][..16]);
+        }
     }
 
     #[test]
