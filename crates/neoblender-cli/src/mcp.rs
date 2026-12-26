@@ -436,7 +436,7 @@ fn dispatch_tool(
                                 text.push_str(&format!("EXPORT[{}]: studio quad png\n", p_str));
                             }
                             "mp4" | "gif" => {
-                                let stats = crate::studio_movie(
+                                let stats = neoblender_render::video::render_studio_timeline(
                                     &session.scene,
                                     crate::movie_window(&session.scene, None)?,
                                     640,
@@ -730,8 +730,13 @@ fn dispatch_tool(
                 }
                 "mp4" => {
                     let p = Path::new(out_path.unwrap_or("neoblender_anim.mp4"));
-                    let stats =
-                        crate::studio_movie(&session.scene, crate::movie_window(&session.scene, None)?, w, h, p)?;
+                    let stats = neoblender_render::video::render_studio_timeline(
+                        &session.scene,
+                        crate::movie_window(&session.scene, None)?,
+                        w,
+                        h,
+                        p,
+                    )?;
                     Ok(vec![
                         json!({"type":"text","text":format!("MP4 rendered to {} ({} frames, {:.1}ms)", p.display(), stats.frames_rendered, t0.elapsed().as_secs_f64()*1000.0)}),
                     ])

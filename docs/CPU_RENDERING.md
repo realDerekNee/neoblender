@@ -189,7 +189,15 @@ planes, then denoises, applies bloom and converts to display colour once.
 Haze and the visible sun follow the individual camera poses. A stationary
 exposure retains the ordinary still path and its sampling settings.
 
-In the Rust video API, pass a fractional frame evaluator for object,
+The CLI and Rust `video::render_timeline_mp4_with_sampling` accept an
+inclusive range. CPU path tracing reads at most three whole poses up
+front to select geometry reuse, then evaluates the rest on demand. The
+number of live pose maps stays bounded as the clip grows. The encoder
+may still buffer images. Studio streams batches. GPU paths keep the
+full trajectory for algorithms that read earlier and later poses.
+
+With a custom slice in `video::render_video_mp4_with_sampling`, pass a
+fractional frame evaluator for object,
 skeletal and camera motion. Without it, only camera position and target
 are interpolated towards the next available frame. Object poses stay fixed.
 
@@ -284,7 +292,7 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
 - For a native CPU movie with at least three frames and 32,768 to
   1,048,576 faces, the standard builder also checks for sparse motion.
-  If the first changed pose moves at most one eighth of the faces and
+  If the first change in the initial poses moves at most one eighth of the faces and
   leaves the bones alone, the next pose can take ownership of the last
   triangle array. Only objects with changed world transforms are packed
   again. The builder recomputes the top of the tree and reuses a subtree

@@ -6607,7 +6607,7 @@ pub fn gpu_device_name() -> Option<String> {
 
 /// Whether a GPU path tracer (Metal on macOS, OptiX with `--features cuda`) can run here. On macOS this is assumed
 /// (the Metal device is probed lazily, as before); the NVIDIA backend is initialised by this call.
-fn gpu_backend_available() -> bool {
+pub(crate) fn gpu_backend_available() -> bool {
     #[cfg(target_os = "macos")]
     if !crate::metal_pt::disabled() {
         return true;

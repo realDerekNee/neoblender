@@ -445,23 +445,6 @@ fn movie_window(scene: &neoblender_ir::Scene, window: Option<&str>) -> Result<st
     Ok(start + first..=start + last)
 }
 
-fn studio_movie(
-    scene: &neoblender_ir::Scene,
-    range: std::ops::RangeInclusive<u32>,
-    width: u32,
-    height: u32,
-    path: &Path,
-) -> Result<AnimRenderStats, String> {
-    use neoblender_render::video::render_studio_video;
-    if scene.animations.is_empty() && scene.cameras.first().is_none_or(|c| c.up_keys.is_empty()) {
-        let fixed = evaluate_frame(scene, *range.start() as f64);
-        return render_studio_video(scene, range.map(|_| &fixed), width, height, path);
-    }
-    let mut sampler = neoblender_kernel::FrameSampler::new(scene);
-    let frames = range.map(|i| sampler.sample(i as f64).clone());
-    render_studio_video(scene, frames, width, height, path)
-}
-
 fn movie_sampling(samples: Option<u32>) -> Result<(u32, neoblender_render::video::VideoSampling), String> {
     use neoblender_render::video::VideoSampling;
     match samples {
@@ -1397,28 +1380,19 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             motion_steps,
             temporal_stability: !no_temporal,
         };
-        let st = if mp4_pathtrace {
-            // Path-traced transport can consult earlier and later poses.
-            let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
-            let frames: Vec<_> = range.map(|i| eval_fn(i as f64)).collect();
-            // Path-traced frames use the same view transform and exposure as a still of the scene (a shot's grade).
-            neoblender_render::video::render_video_mp4_with_sampling(
-                &session.scene,
-                &frames,
-                Some(&eval_fn),
-                width,
-                height,
-                mode,
-                vopts,
-                device,
-                look,
-                exposure,
-                sampling,
-                Path::new(p),
-            )?
-        } else {
-            studio_movie(&session.scene, range, width, height, Path::new(p))?
-        };
+        let st = neoblender_render::video::render_timeline_mp4_with_sampling(
+            &session.scene,
+            range,
+            width,
+            height,
+            mode,
+            vopts,
+            device,
+            look,
+            exposure,
+            sampling,
+            Path::new(p),
+        )?;
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
         if json_out {
             artifact(Path::new(p), "mp4", video_details(&st, width, height, mode, wall_ms));
