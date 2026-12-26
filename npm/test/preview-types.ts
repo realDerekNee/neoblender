@@ -1,8 +1,16 @@
 // tsc --strict --noEmit --module nodenext npm/test/preview-types.ts
-import type { Scene } from '../index.js';
+import type { PreviewCamera, Scene } from '../index.js';
 
 declare const scene: Scene;
 const preview = scene.createPreview({ denoise: 'guided' });
+const original: PreviewCamera = preview.camera;
+const changed: boolean = preview.setCamera({ position: [0, -3, 1], target: Float64Array.of(0, 0, 0.2), lens: 42 });
+if (changed) preview.setCamera(original);
+preview.setCamera(null);
+// @ts-expect-error Framing edits cannot advance the animation.
+preview.setCamera({ frame: 2 });
+// @ts-expect-error Camera directions use triples.
+preview.setCamera({ up: [0, 1] });
 const distance = preview.focusDistance(12, 5);
 const reset: boolean = distance === undefined
   ? preview.setFocus(null)

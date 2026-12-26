@@ -84,11 +84,34 @@ export interface DisplayOptions {
   exposure?: number;
 }
 
-/** Frozen scene and framing. Call advance before reading the first image. */
+/** Camera at one frame. Position and target use scene units. Lens and sensor width use millimeters. */
+export interface PreviewCamera {
+  position: [number, number, number];
+  target: [number, number, number];
+  up: [number, number, number];
+  lens: number;
+  sensorWidth: number;
+}
+
+type CameraTriple = readonly [number, number, number] | Float32Array | Float64Array;
+export interface PreviewCameraUpdate {
+  position?: CameraTriple;
+  target?: CameraTriple;
+  up?: CameraTriple;
+  lens?: number;
+  sensorWidth?: number;
+}
+
+/** Frozen scene with editable framing. Call advance before reading the first image. */
 export interface Preview {
   readonly samples: number;
   /** Number of pixels already sampled in an incomplete pass. Zero at a checkpoint. */
   readonly partialPixels: number;
+  /** A detached copy of the current framing, initially the evaluated scene camera. */
+  readonly camera: PreviewCamera;
+  /** Edit any camera fields or pass null to restore the original framing. Keeps explicit
+   *  focus settings. Returns true if the film restarted, including any partial pass. */
+  setCamera(update: PreviewCameraUpdate | null): boolean;
   /** Axial distance in scene units to the first visible surface at an integer pixel
    *  (origin at top left). Returns undefined for sky. Does not affect sampling. */
   focusDistance(x: number, y: number): number | undefined;
