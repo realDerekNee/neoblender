@@ -1,0 +1,86 @@
+name: CPU optics comparison on x86-64
+on:
+  push:
+    branches: [bench/optics-x86-dec26]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event.created && github.repository == 'realDerekNee/neoblender'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      NB_DEVICE: cpu
+      NB_DISABLE_METAL: 1
+      NB_OIDN_DEVICE: cpu
+      NEOBLENDER_DAEMON: 0
+      RAYON_NUM_THREADS: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 45e6d39d7d8653c837d9d1f75961fe11b0df9acf
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 940c0713436c6607f697401d52d028d8264786c1
+          path: legacy
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Check inputs and build both main revisions
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = ad525418530346774a2df63695c902e3a15d5173
+          git diff --exit-code HEAD^ -- . ':!.github/workflows/optics-x86-dec26.yml' ':!bench/optics/host'
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/release-build"
+          echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+          python3 -B bench/optics/prepare.py work/scenes
+          mkdir -p work/{baseline,candidate,legacy,results}
+          rustc --version
+          lscpu | grep -E 'Model name|CPU\(s\)|Architecture'
+          nproc
+          cargo build --release --locked --manifest-path baseline/Cargo.toml -p neoblender-cli --bin neoblender
+          cp "$CARGO_TARGET_DIR/release/neoblender" work/baseline/neoblender
+          cargo build --release --locked -p neoblender-cli --bin neoblender
+          cp "$CARGO_TARGET_DIR/release/neoblender" work/candidate/neoblender
+          if cmp -s work/{baseline,candidate}/neoblender; then exit 1; fi
+      - name: Check full PNGs and alternate timing order on all five scenes
+        run: |
+          python3 -B bench/optics/host/render_trials.py work/results work/{baseline,candidate}/neoblender \
+            --suite walk --threads 3 --repeats 6 --spp 4 --tag walk --scenes work/scenes
+      - name: Compare focus pull costs with identical settings
+        run: |
+          python3 -B bench/optics/host/render_trials.py work/results work/{baseline,candidate}/neoblender \
+            --suite optics --threads 4 --repeats 4 --spp 16,96 --tag lens --scenes work/scenes
+      - name: Check 840 and 900 instances against two baselines
+        run: |
+          cargo build --release --locked --manifest-path legacy/Cargo.toml -p neoblender-cli --bin neoblender
+          cp "$CARGO_TARGET_DIR/release/neoblender" work/legacy/neoblender
+          if cmp -s work/{legacy,baseline}/neoblender; then exit 1; fi
+          python3 -B bench/optics/host/edit_latency.py work/{baseline,candidate}/neoblender work/results \
+            --threads 1 --cases bvh840,bvh900 --pairs 6 --edits 5 --tag edit --legacy work/legacy/neoblender
+      - name: Include measured JSON and machine details in the job log
+        if: always()
+        shell: python
+        run: |
+          from pathlib import Path
+          import json,os,platform,subprocess
+          p=Path('work/results')
+          data={f.stem:json.loads(f.read_text()) for f in p.glob('*.json') if f.stem in ('walk','edit','lens')}
+          data['host']={'platform':platform.platform(),'cores':len(os.sched_getaffinity(0)),
+                        'model':next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')),None),
+                        'toolchain':subprocess.check_output(['rustc','--version'],text=True).strip()}
+          for k,v in data.items():
+              payload=json.dumps(v,separators=(',',':'))
+              for i in range(0,len(payload),900):
+                  print(f'NB-MEASURED-{k}-{i:06d} '+payload[i:i+900])
