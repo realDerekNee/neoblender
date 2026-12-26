@@ -73,6 +73,25 @@ Checks default to the timeline start. The guard covers only declared
 expectations. Lint, later I/O errors and post-export read-back are separate. Check the exit
 status, artifact list and `artifacts[].readback.clean` in native CLI JSON.
 
+### Choose distinct paths
+
+Keep the scene file and each output at different paths. The native and
+Node CLIs check these paths before writing the first artifact. Existing
+Unix files are compared by device and inode, including hard links. New
+paths are resolved relative to the closest existing directory. On macOS
+and Windows, avoid names that differ only in letter case.
+
+The native CLI also checks the OBJ material library, region backup,
+explicit JSON scene and native bpy paths, and the files in a relight
+batch. A collision returns `error.code = "OUTPUT_CONFLICT"` in both
+CLIs with `--json`. Each run can still update a previous result in place. For a
+region edit, `--pathtrace` can still name the base image.
+
+These checks apply to the named inputs and effective outputs of the
+command. They do not inspect writes inside third-party scripts, protect
+every texture dependency, lock paths against concurrent changes or roll
+back earlier files if a later write fails.
+
 ### Deliver a specific pose
 
 In this [hinge example](../crates/neoblender-cli/tests/fixtures/hinge.nb) a pin

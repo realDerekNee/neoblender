@@ -215,11 +215,23 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         if jobs.is_empty() {
             return Err("no edits in batch".into());
         }
-        fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
         jobs
     } else {
         vec![(out.to_path_buf(), edit(&hdr, &single)?)]
     };
+    // Even a later batch destination may link to the EXR, the list of
+    // edits or an earlier PNG. Verify all names before editing any files.
+    let mut files = crate::destinations::Files::default();
+    files.add("capture", Path::new(input))?;
+    if let Some(path) = batch {
+        files.add("--batch", Path::new(path))?;
+    }
+    for (path, _) in &jobs {
+        files.add("relight output", path)?;
+    }
+    if batch.is_some() {
+        fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    }
     let mut mixer = LightMixer::new(hdr);
     for (target, e) in jobs {
         let t = Instant::now();

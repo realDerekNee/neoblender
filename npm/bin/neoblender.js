@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // `neoblender` CLI: the `neoblender eval` subset that runs in WebAssembly, with the same flags and output lines.
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
-import { dirname, extname } from 'node:path';
+import { readFileSync, writeFileSync, mkdirSync, lstatSync, statSync, realpathSync } from 'node:fs';
+import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { init, Scene, version, features, NeoBlenderError } from '../index.js';
 
@@ -37,6 +37,45 @@ USAGE:
 
 Not in the WebAssembly build (use the native hb): --blend, --cycles, --eevee, --mp4, OIDN denoising,
 mesh import via load(), neoblender mcp / serve / inspect / blender.`;
+}
+
+// Resolve existing links and compare device/inode pairs. For a new file,
+// resolve its closest existing ancestor before appending the missing names.
+function fileKey(path) {
+  const stat = (p) => statSync(p, { bigint: true, throwIfNoEntry: false });
+  const id = (s) => (s && s.ino !== 0n ? `file:${s.dev}:${s.ino}` : null);
+  const found = id(stat(path));
+  if (found) return found;
+  const tail = [];
+  let head = path;
+  while (!lstatSync(head, { throwIfNoEntry: false })) {
+    const parent = dirname(head);
+    if (parent === head) throw new Error(`cannot resolve ${path}`);
+    tail.push(basename(head));
+    head = parent;
+  }
+  let full = realpathSync.native(head);
+  for (const part of tail.reverse()) {
+    full = join(full, part);
+    // A ".." after a missing directory can expose a second symlink.
+    if (lstatSync(full, { throwIfNoEntry: false })) full = realpathSync.native(full);
+  }
+  const normalized = id(stat(full));
+  if (normalized) return normalized;
+  return 'name:' + (process.platform === 'darwin' || process.platform === 'win32' ? full.toLowerCase() : full);
+}
+
+function checkDestinations(source, paths) {
+  const names = new Map();
+  if (source !== null && source !== '-') names.set(fileKey(source), 'input ' + source);
+  for (const path of paths) {
+    if (path === null) continue;
+    const key = fileKey(path);
+    if (names.has(key)) {
+      throw new NeoBlenderError(`path conflict: output ${path} and ${names.get(key)} refer to the same file`, 'eval');
+    }
+    names.set(key, 'output ' + path);
+  }
 }
 
 function writeOut(path, data) {
@@ -144,6 +183,7 @@ function cmdEval(args) {
     }
   }
 
+  checkDestinations(scriptPath, [...outs, studioOut, filmstripOut, svgOut, ptOut]);
   const scene = new Scene();
   const tEval = performance.now();
   const r = scene.eval(src, { requireExpect, frame });
@@ -218,7 +258,9 @@ async function main() {
 
 main().catch((e) => {
   if (process.argv.includes('--json') && e instanceof Error) {
-    const code = e.message.startsWith('EXPECT') ? 'EXPECT' : e instanceof RangeError ? 'ARGUMENT' : 'EVAL';
+    const code = e.message.startsWith('EXPECT') ? 'EXPECT'
+      : e.message.startsWith('path conflict:') ? 'OUTPUT_CONFLICT'
+      : e instanceof RangeError ? 'ARGUMENT' : 'EVAL';
     console.log(JSON.stringify({ ok: false, error: { code, message: e.message } }));
   } else console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);

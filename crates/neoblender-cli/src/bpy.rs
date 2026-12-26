@@ -939,19 +939,21 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                 }
                 return Ok(());
             }
+            render_args.push("--mesh-only-glb".into());
+            render_args.extend(extra);
+            super::destinations::scene(Some(script), &render_args, ir.as_deref())?;
             if let Some(path) = ir {
                 std::fs::write(&path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
                 super::artifact(Path::new(&path), "ir", serde_json::json!({}));
             }
-            render_args.push("--mesh-only-glb".into());
-            render_args.extend(extra);
             super::cmd_eval_scene(&render_args, Some(scene))
         }
         Err(reason) => {
             if native_only || ir.is_some() {
                 return Err(format!("native bpy unsupported: {reason}"));
             }
+            super::destinations::scene(Some(script), &extra, None)?;
             eprintln!("BPY: resident Blender fallback ({reason})");
             super::report_field("bpy_engine", serde_json::json!("blender"));
             super::report_field("fallback_reason", serde_json::json!(reason));
