@@ -231,6 +231,10 @@ adaptive sampling and the extra glass budget. The denoiser only edits
 colour. A narrow extension of the foreground and its guides protects the
 edge during filtering. Fully transparent pixels are stored as zero RGBA.
 
+- Pinhole renders skip 8 × 8 tiles only when the projected scene bounds
+  exclude every filtered primary ray. Aperture blur and uncertain bounds
+  use regular tracing. Set `NB_DEBUG=1` to see the skipped tile count
+  when a mask is available.
 - Direct camera misses are clear. The environment still lights the subject
   and appears in mirrors and through glass. For a solid glass object use
   `alpha=1` with transmission. Material alpha below one represents

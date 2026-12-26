@@ -2,6 +2,8 @@
 //! reflections and refractions. Only an uncovered primary sample sees clear film.
 use super::*;
 use cpu_lightmix::{Layers, Record};
+mod tiles;
+use tiles::Tiles;
 
 /// How direct camera rays that miss every visible surface appear in a still.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -34,21 +36,39 @@ impl FilmBackground {
 // One u32 per pixel. Count only first visible surfaces, including those
 // behind null/cutout events. On the final pass overwrite the counts with
 // 8-bit coverage, using the actual path count (adaptive or extra glass).
-struct Coverage(Vec<u32>);
+struct Coverage {
+    counts: Vec<u32>,
+    tiles: Option<Tiles>,
+}
 
 struct Band<'a> {
     counts: &'a mut [u32],
+    tiles: Option<&'a Tiles>,
+    start: usize,
     index: usize,
 }
 
 impl Layers for Coverage {
     fn bands(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = impl Record + Send + '_> {
-        debug_assert_eq!(self.0.len().div_ceil(span), count);
-        self.0.par_chunks_mut(span).map(|counts| Band { counts, index: 0 })
+        debug_assert_eq!(self.counts.len().div_ceil(span), count);
+        let tiles = self.tiles.as_ref();
+        self.counts
+            .par_chunks_mut(span)
+            .enumerate()
+            .map(move |(i, counts)| Band {
+                counts,
+                tiles,
+                start: i * span,
+                index: 0,
+            })
     }
 }
 
 impl Record for Band<'_> {
+    fn empty(&self, index: usize) -> bool {
+        self.tiles.is_some_and(|m| m.empty(self.start + index))
+    }
+
     fn pixel(&mut self, index: usize) {
         self.index = index;
     }
@@ -151,7 +171,10 @@ fn transparent(
     let samples = CpuSamples::still(&ctx, spp, opts.glass_samples);
     let denoise = opts.denoise && win.film_w >= 4 && win.film_h >= 4 && !denoise_disabled_by_env();
     let mode = CpuGuideMode::for_render(&ctx, denoise && win.w >= 4 && win.h >= 4);
-    let mut film = Coverage(vec![0; count as usize]);
+    let mut film = Coverage {
+        counts: vec![0; count as usize],
+        tiles: Tiles::build(ctx.cpu_tree().tree(), &cam),
+    };
     // Use only covered rays for the guide planes too. Independent pinhole
     // guides could sample the background and mix its colour into the edge.
     let (mut color, mut albedo, mut normal) = if let Some(a) = crate::adaptive::Adaptive::for_still(spp, denoise) {
@@ -160,7 +183,7 @@ fn transparent(
         render_cpu_impl::<false>(&ctx, &cam, samples, seed, None, mode, &[], &mut film)
     };
     if FilmBackground::Transparent.border(scene, denoise) > 0 {
-        extend(&mut film.0, win.w as usize, &mut color, &mut albedo, &mut normal);
+        extend(&mut film.counts, win.w as usize, &mut color, &mut albedo, &mut normal);
     }
     let trace_ms = t.elapsed().as_secs_f64() * 1e3;
     let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
@@ -182,7 +205,7 @@ fn transparent(
         None,
     );
     let (mut img, stats) = apply_still_look(scene, opts, result);
-    for (pixel, alpha) in img.rgba.chunks_exact_mut(4).zip(film.0) {
+    for (pixel, alpha) in img.rgba.chunks_exact_mut(4).zip(film.counts) {
         if alpha as u8 == 0 {
             pixel.fill(0);
         } else {
@@ -375,10 +398,107 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
     }
 
     #[test]
+    fn tile_bounds_preserve_filtered_coverage_radiance_guides_and_adaptation() {
+        let s = scene("clear_glass");
+        let frame = evaluate_frame(&s, 0.);
+        let options = PathTraceOptions {
+            width: 157,
+            height: 111,
+            ..opts()
+        };
+        let (ctx, rays, _, focus) = prepare_still(&s, &frame, &options, true, true, |_, _| {});
+        prepare_cpu_tables(&ctx);
+        let tree = ctx.cpu_tree().tree();
+        for (x, y, w, h) in [(0, 0, 157, 111), (2, 48, 143, 5), (97, 11, 55, 73), (4, 7, 23, 17)] {
+            let win = Window::new(157, 111, Some(PixelRect { x, y, w, h }));
+            let cam = CpuCam::from_rays(win, &rays, 0., focus);
+            let size = (w * h) as usize;
+            let render = |cull: bool, adapt: bool| {
+                let mut film = Coverage {
+                    counts: vec![0; size],
+                    tiles: cull.then(|| Tiles::build(tree, &cam).unwrap()),
+                };
+                if let Some(m) = &film.tiles {
+                    assert!((0..size).any(|i| m.empty(i)));
+                }
+                let samples = CpuSamples::still(&ctx, 19, 23);
+                let mode = CpuGuideMode::for_render(&ctx, true);
+                let rgb = if adapt {
+                    let a = crate::adaptive::Adaptive::new(19, 0.04, 4).unwrap();
+                    render_cpu_adaptive(&ctx, &cam, samples, 7, mode, &[], a, &mut film)
+                } else {
+                    render_cpu_impl::<false>(&ctx, &cam, samples, 7, None, mode, &[], &mut film)
+                };
+                (rgb, film.counts)
+            };
+            for adaptive in [false, true] {
+                let baseline = render(false, adaptive);
+                let fast = render(true, adaptive);
+                assert!(baseline == fast, "window {x} {y} {w} {h} adaptive {adaptive}");
+                if x == 0 {
+                    assert!(fast.1.iter().any(|&v| v != 0 && v != 255));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn uncertain_tiles_trace_normally_and_empty_scenes_can_skip_every_pixel() {
+        let s = scene("matte_white");
+        let frame = evaluate_frame(&s, 0.);
+        let (ctx, rays, _, focus) = prepare_still(&s, &frame, &opts(), true, true, |_, _| {});
+        let mut cam = CpuCam::from_rays(Window::full(111, 81), &rays, 0., focus);
+        let tree = ctx.cpu_tree().tree();
+        let empty = Tiles::build(&crate::bvh::Bvh::empty(), &cam).unwrap();
+        assert!((0..111 * 81).all(|i| empty.empty(i)));
+        cam.aperture = 0.01;
+        assert!(Tiles::build(tree, &cam).is_none());
+        cam.aperture = 0.;
+        cam.eye = [0.; 3];
+        assert!(Tiles::build(tree, &cam).is_none());
+        cam.eye = [0., 4., 0.];
+        let behind = Tiles::build(tree, &cam).unwrap();
+        assert!((0..111 * 81).all(|i| behind.empty(i)));
+        cam.eye = rays.eye;
+        cam.half_w = 1e-9;
+        assert!(Tiles::build(tree, &cam).is_none());
+        cam.half_w = rays.half_w;
+        cam.right = cam.up;
+        assert!(Tiles::build(tree, &cam).is_none());
+    }
+
+    #[test]
+    fn layered_geometry_cannot_overflow_the_tile_difference_grid() {
+        let s = scene("matte_white");
+        let frame = evaluate_frame(&s, 0.);
+        let (ctx, rays, _, focus) = prepare_still(&s, &frame, &opts(), true, true, |_, _| {});
+        let tree = ctx.cpu_tree().tree();
+        let cam = CpuCam::from_rays(Window::full(1280, 853), &rays, 0., focus);
+        // All 8192 leaves overlap. The entire grid must still agree
+        // with a single copy of the root. No triangles are read here.
+        let mut root = tree.nodes[0];
+        root.tri_count = 1;
+        let mut layered = crate::bvh::Bvh::empty();
+        layered.nodes.push(root);
+        let one = Tiles::build(&layered, &cam).unwrap();
+        layered.nodes.resize(16383, root);
+        for (i, node) in layered.nodes.iter_mut().enumerate().take(8191) {
+            node.tri_count = 0;
+            node.left_or_first = (2 * i + 1) as u32;
+        }
+        let many = Tiles::build(&layered, &cam).unwrap();
+        assert!(many.empty(0));
+        assert!(!many.empty(426 * 1280 + 640));
+        assert!((0..1280 * 853).all(|i| one.empty(i) == many.empty(i)));
+    }
+
+    #[test]
     fn actual_counts_survive_partial_bands_multiple_passes_and_large_budgets() {
         let mut counts = [0, 0, u32::MAX];
         let mut band = Band {
             counts: &mut counts,
+            tiles: None,
+            start: 0,
             index: 0,
         };
         for _ in 0..2 {
