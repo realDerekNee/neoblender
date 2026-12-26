@@ -7,6 +7,9 @@ use crate::bvh4::{Bvh4, TriV};
 use crate::contact_pair::{self, ContactPairs};
 use std::sync::{Arc, Mutex};
 
+mod predicted;
+use predicted::Predicted;
+
 // With at most four triangles per leaf a layout needs at least N/2 - 1
 // nodes. Only rule out impossible sizes here. Check the actual split
 // count before copying vertices or nodes into the persistent snapshot.
@@ -14,7 +17,12 @@ const MIN_BYTES_PER_TRI: usize = size_of::<TriV>() + size_of::<u32>() + size_of:
 // Include the strong and weak counters of up to five retained Arc allocations.
 const CAP: usize = (32 << 20) - 10 * size_of::<usize>();
 const OVERHEAD: usize = size_of::<Layout>() + size_of::<Vec<TriV>>();
-const MAX_TRIANGLES: usize = (CAP + size_of::<PackedNode>() - OVERHEAD) / MIN_BYTES_PER_TRI;
+// Even the largest binary tree for this many triangles fits the node code.
+const MAX_PREDICTED: usize = (PackedNode::INDEX_MASK as usize + 1) / 2;
+
+const fn max_direct(cap: usize) -> usize {
+    (cap + size_of::<PackedNode>()).saturating_sub(OVERHEAD) / MIN_BYTES_PER_TRI
+}
 
 fn geometry_bytes(positions: usize, order: usize) -> usize {
     OVERHEAD + positions * size_of::<TriV>() + order * size_of::<u32>()
@@ -51,11 +59,7 @@ impl Nodes {
         {
             return None;
         }
-        let mut codes = Vec::with_capacity(tree.nodes.len());
-        for node in &tree.nodes {
-            codes.push(PackedNode::encode(node)?);
-        }
-        Some(Self::Topology(codes.into_boxed_slice()))
+        Some(Self::Topology(PackedNode::collect(&tree.nodes)?))
     }
 
     fn bytes(&self) -> usize {
@@ -73,7 +77,7 @@ impl Nodes {
     }
 }
 
-// 21 bits cover even 2 * MAX_TRIANGLES - 1 nodes, then three bits for
+// 21 bits cover even 2 * MAX_PREDICTED - 1 nodes, then three bits for
 // the leaf size (zero is an inner node). The builder scans primitives
 // before splitting them. Merging in tree order can change which signed
 // zero survives an equal min/max, so retain those six signs explicitly.
@@ -85,6 +89,14 @@ impl PackedNode {
     const INDEX_MASK: u32 = (1 << Self::INDEX_BITS) - 1;
     const SIGN_SHIFT: usize = Self::INDEX_BITS + 3;
     const HAS_ZERO: u32 = 1 << (Self::SIGN_SHIFT + 6);
+
+    fn collect(nodes: &[BvhNode]) -> Option<Box<[Self]>> {
+        let mut codes = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            codes.push(Self::encode(node)?);
+        }
+        Some(codes.into_boxed_slice())
+    }
 
     fn encode(node: &BvhNode) -> Option<Self> {
         if node.left_or_first > Self::INDEX_MASK || node.tri_count > 4 {
@@ -334,8 +346,16 @@ impl Layout {
     }
 }
 
+// Only one layout is retained. Predicted inputs are not a traversal array,
+// so they never accompany the live tree or retain derived tables.
+#[derive(Clone)]
+enum Snapshot {
+    Direct(Arc<Layout>),
+    Predicted(Arc<Predicted>),
+}
+
 struct Cache {
-    last: Mutex<Option<Arc<Layout>>>,
+    last: Mutex<Option<Snapshot>>,
     cap: usize,
 }
 
@@ -350,24 +370,50 @@ impl Cache {
     fn build(&self, raw: Vec<PackedTri>, core: bool) -> (CpuBvh, bool) {
         // A snapshot keeps the slow comparison and build outside the lock.
         let previous = self.last.lock().ok().and_then(|entry| entry.clone());
-        if let Some(bvh) = previous.as_ref().and_then(|p| p.apply(&raw, core)) {
-            return (
-                CpuBvh {
-                    tree: bvh,
-                    layout: previous,
-                },
-                true,
-            );
+        match previous {
+            Some(Snapshot::Direct(layout)) => {
+                if let Some(tree) = layout.apply(&raw, core) {
+                    return (
+                        CpuBvh {
+                            tree,
+                            layout: Some(layout),
+                        },
+                        true,
+                    );
+                }
+            }
+            Some(Snapshot::Predicted(plan)) => {
+                if plan.matches(&raw, core) {
+                    return (plan.restore(raw).into(), true);
+                }
+                // Release the old stream before building another large tree.
+                if let Ok(mut entry) = self.last.lock() {
+                    if matches!(entry.as_ref(), Some(Snapshot::Predicted(p)) if Arc::ptr_eq(p, &plan)) {
+                        *entry = None;
+                    }
+                }
+            }
+            None => {}
         }
-        drop(previous);
-        let mut order = Vec::with_capacity(raw.len());
+        let save = raw.len() <= max_direct(self.cap) || Predicted::promising(&raw);
+        let mut order = save.then(|| Vec::with_capacity(raw.len()));
         let tree = if core {
-            Bvh::build_impl::<true>(raw, Some(&mut order))
+            Bvh::build_impl::<true>(raw, order.as_mut())
         } else {
-            Bvh::build_impl::<false>(raw, Some(&mut order))
+            Bvh::build_impl::<false>(raw, order.as_mut())
         };
+        let Some(order) = order else {
+            return (tree.into(), false);
+        };
+        // Actual splits may cross the direct limit even below max_direct.
+        // Always prefer traversal-ready positions when they fit.
         let minimum = geometry_bytes(tree.tris.len(), order.capacity()) + tree.nodes.len() * size_of::<PackedNode>();
         if minimum > self.cap {
+            if let Some(plan) = Predicted::capture(&tree, order, core, self.cap) {
+                if let Ok(mut entry) = self.last.lock() {
+                    *entry = Some(Snapshot::Predicted(Arc::new(plan)));
+                }
+            }
             return (tree.into(), false);
         }
         let positions = TriV::collect(&tree.tris);
@@ -387,7 +433,7 @@ impl Cache {
             derived: Mutex::default(),
         });
         if let Ok(mut entry) = self.last.lock() {
-            *entry = Some(plan.clone());
+            *entry = Some(Snapshot::Direct(plan.clone()));
         }
         (
             CpuBvh {
@@ -403,7 +449,7 @@ impl Bvh {
     pub(crate) fn build_still(raw: Vec<PackedTri>) -> CpuBvh {
         static CACHE: Cache = Cache::new(CAP);
         if cfg!(target_arch = "wasm32")
-            || !(256..=MAX_TRIANGLES).contains(&raw.len())
+            || !(256..=MAX_PREDICTED).contains(&raw.len())
             || neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() == Ok("0")
         {
             return Self::build(raw).into();
@@ -446,6 +492,13 @@ mod tests {
         Cache::new(geometry_bytes(n, n) + (2 * n - 1) * size_of::<PackedNode>())
     }
 
+    fn predicted_bytes(cache: &Cache) -> usize {
+        match cache.last.lock().unwrap().as_ref() {
+            Some(Snapshot::Predicted(plan)) => plan.bytes(),
+            _ => panic!("expected a compressed input record"),
+        }
+    }
+
     fn verify(cache: &Cache, raw: &[PackedTri], core: bool, hit: Option<bool>) -> CpuBvh {
         let (built, actual) = cache.build(raw.to_vec(), core);
         let tree = &built.tree;
@@ -478,7 +531,7 @@ mod tests {
 
     #[test]
     fn refresh_attributes_and_invalidate_geometry_or_build_mode() {
-        for cache in [Cache::new(CAP), compact_cache(1024)] {
+        for cache in [Cache::new(CAP), compact_cache(1024), Cache::new(32 << 10)] {
             check_refresh(cache);
         }
     }
@@ -508,6 +561,146 @@ mod tests {
     }
 
     #[test]
+    fn predicted_records_verify_every_component_and_exact_budget() {
+        let mut raw = mesh();
+        // Scale the 32 MiB budget down to 1,024 faces.
+        let cache = Cache::new(32 << 10);
+        let cold = verify(&cache, &raw, false, Some(false));
+        let bytes = predicted_bytes(&cache);
+        let warm = verify(&cache, &raw, false, Some(true));
+        assert!(warm.layout.is_none());
+        assert!(!Arc::ptr_eq(&cold.wide(), &warm.wide()));
+        for cap in [bytes, bytes - 1] {
+            let limited = Cache::new(cap);
+            verify(&limited, &raw, false, Some(false));
+            verify(&limited, &raw, false, Some(cap >= bytes));
+        }
+
+        // An unchanged prefix must not authorize a different tail. Exercise
+        // both tag-only differences and individual bit changes in literals.
+        for i in 0..9 {
+            let last = raw.last_mut().unwrap();
+            let v = &mut [&mut last.v0, &mut last.e1, &mut last.e2][i / 3][i % 3];
+            *v = f32::from_bits(v.to_bits() ^ if *v == 0. { 1 << 31 } else { 1 });
+            verify(&cache, &raw, false, Some(false));
+            verify(&cache, &raw, false, Some(true));
+        }
+        let cache = Cache::new(8 << 10);
+        let mut zeros = vec![PackedTri::default(); 256];
+        zeros[0].v0[0] = 1.;
+        verify(&cache, &zeros, true, Some(false));
+        zeros[1].v0[0] = 1.; // copy tag instead of zero, same literal stream
+        verify(&cache, &zeros, true, Some(false));
+        verify(&cache, &zeros, true, Some(true));
+        zeros[10].e2[0] = f32::NAN;
+        assert!(!cache.build(zeros, true).1);
+        assert!(cache.last.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn predicted_records_skip_incompressible_faces_and_share_one_slot() {
+        let cache = Cache::new(32 << 10);
+        let mut raw = mesh();
+        for n in [1024, 512, 1024] {
+            let cold = verify(&cache, &raw[..n], false, Some(false));
+            assert_eq!(cold.layout.is_some(), n == 512);
+            verify(&cache, &raw[..n], false, Some(true));
+        }
+        let mut i = 1u32;
+        for t in &mut raw {
+            for v in t.v0.iter_mut().chain(&mut t.e1).chain(&mut t.e2) {
+                *v = i as f32;
+                i += 1;
+            }
+        }
+        assert!(!Predicted::promising(&raw));
+        verify(&cache, &raw, false, Some(false));
+        verify(&cache, &raw, false, Some(false));
+        assert!(cache.last.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn predicted_replays_keep_per_render_attributes_during_eviction() {
+        let cache = Cache::new(32 << 10);
+        let render = |id: u32| {
+            let mut raw = mesh();
+            for pass in 0..4 {
+                raw[14].obj_idx = id;
+                raw[12].mat_idx = pass;
+                raw[77].e1[1] = if pass == 2 { id as f32 } else { 0. };
+                verify(&cache, &raw, false, None);
+            }
+        };
+        std::thread::scope(|s| {
+            s.spawn(|| render(7));
+            render(11);
+        });
+    }
+
+    #[test]
+    #[ignore = "compares million-face trees under the production budget"]
+    fn predicted_snapshots_fit_spheres_and_height_grid() {
+        fn face([a, b, c]: [[f32; 3]; 3]) -> PackedTri {
+            let [e1, e2, geo_n] = crate::bvh::face_geometry(a, b, c).unwrap();
+            PackedTri {
+                v0: a,
+                e1,
+                e2,
+                geo_n,
+                ..Default::default()
+            }
+        }
+        fn compare(mut raw: Vec<PackedTri>, core: bool) {
+            assert!(raw.len() > max_direct(CAP) && raw.len() <= MAX_PREDICTED);
+            let cache = Cache::new(CAP);
+            let (mut cold, hit) = cache.build(raw.clone(), core);
+            assert!(!hit);
+            let bytes = predicted_bytes(&cache);
+            assert!(bytes <= CAP);
+            eprintln!(
+                "core={core}, {} faces, {} nodes, {bytes} retained bytes",
+                raw.len(),
+                cold.tree.nodes.len()
+            );
+            for t in raw.iter_mut().chain(&mut cold.tree.tris) {
+                t.mat_idx = 42;
+            }
+            let (warm, hit) = cache.build(raw, core);
+            assert!(hit);
+            assert_same_tree(&cold.tree, &warm.tree);
+        }
+        for core in [false, true] {
+            let sphere = neoblender_kernel::make_sphere(0.45, 48, 24);
+            let mut spheres = Vec::with_capacity(847_872);
+            for i in 0..384 {
+                for tri in &sphere.indices {
+                    spheres.push(face(tri.map(|index| {
+                        let [x, y, z] = sphere.positions[index as usize];
+                        [x + (i % 24) as f64, y + (i / 24) as f64, z].map(|v| v as f32)
+                    })));
+                }
+            }
+            assert_eq!(spheres.len(), 847_872);
+            compare(spheres, core);
+
+            let p = |x: u32, y: u32| {
+                let (x, y) = (x as f32 * 0.01, y as f32 * 0.01);
+                [x, y, (x * y).sin() * 0.05]
+            };
+            let mut grid = Vec::with_capacity(1_036_800);
+            for y in 0..720 {
+                for x in 0..720 {
+                    let (a, b, c, d) = (p(x, y), p(x, y + 1), p(x + 1, y + 1), p(x + 1, y));
+                    grid.push(face([a, b, d]));
+                    grid.push(face([b, c, d]));
+                }
+            }
+            assert_eq!(grid.len(), 1_036_800);
+            compare(grid, core);
+        }
+    }
+
+    #[test]
     #[ignore = "retains two large trees to compare a full-size snapshot"]
     fn packed_snapshot_with_740k_faces_fits_the_production_budget() {
         let cache = Cache::new(CAP);
@@ -519,7 +712,7 @@ mod tests {
                 ..tri
             })
             .collect();
-        assert!((256..=MAX_TRIANGLES).contains(&raw.len()));
+        assert!((256..=max_direct(CAP)).contains(&raw.len()));
         for core in [false, true] {
             let (cold, hit) = cache.build(raw.clone(), core);
             assert!(!hit);
@@ -539,7 +732,7 @@ mod tests {
     #[test]
     fn packed_budget_accounts_for_actual_splits_and_keeps_full_copies_first() {
         assert_eq!(size_of::<PackedNode>(), 4);
-        const _: () = assert!(2 * MAX_TRIANGLES - 1 <= PackedNode::INDEX_MASK as usize);
+        const _: () = assert!(2 * MAX_PREDICTED - 1 <= PackedNode::INDEX_MASK as usize);
         let raw = mesh();
         let nodes = Bvh::build_impl::<false>(raw.clone(), None).nodes.len();
         let fixed = geometry_bytes(raw.len(), raw.len());
@@ -548,9 +741,10 @@ mod tests {
         for cap in [full, full - 1, compact, compact - 1] {
             let cache = Cache::new(cap);
             let cold = verify(&cache, &raw, false, Some(false));
-            let warm = verify(&cache, &raw, false, Some(cap >= compact));
+            let warm = verify(&cache, &raw, false, Some(true));
             let Some(layout) = &warm.layout else {
                 assert!(cap < compact);
+                assert!(predicted_bytes(&cache) <= cap);
                 continue;
             };
             assert!(Arc::ptr_eq(cold.layout.as_ref().unwrap(), layout));
@@ -682,7 +876,7 @@ mod tests {
             .iter()
             .zip(&parallel_order)
             .all(|(t, &i)| *t == raw[i as usize]));
-        for cache in [Cache::new(CAP), compact_cache(raw.len())] {
+        for cache in [Cache::new(CAP), compact_cache(raw.len()), Cache::new(32 * raw.len())] {
             verify(&cache, &raw, false, Some(false));
             raw.last_mut().unwrap().mat_idx += 1;
             verify(&cache, &raw, false, Some(true));
@@ -758,7 +952,7 @@ mod tests {
         let bytes = geometry_bytes(vertices.capacity(), layout.order.capacity()) + layout.nodes.bytes();
         assert_eq!(bytes + layout.budget, CAP);
         assert!(bytes + wide.index_bytes() <= CAP);
-        let n = MAX_TRIANGLES + 1;
+        let n = max_direct(CAP) + 1;
         assert!(geometry_bytes(n, n) + (n.div_ceil(4) * 2 - 1) * size_of::<PackedNode>() > CAP);
     }
 
