@@ -22,13 +22,7 @@ ROLES = stills.ROLES
 OLD_BENCH = "23497e1bf4f42d5509457b7671266982b3bf9421281f22b094d03e0b9d5d4307"
 
 
-def product_flags(scene):
-    # Preserve Phone's actual first-attempt settings. Remaining products
-    # use smaller physical bands, without changing coverage or sampling.
-    flags = stills.FLAGS.copy()
-    if scene in ("perfume_glass", "speaker_light"):
-        flags["NB_CORE_TRACE_PATHS"] = "32768"
-    return flags
+product_flags = stills.product_flags
 
 
 def binary_at(root):

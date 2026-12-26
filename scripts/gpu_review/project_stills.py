@@ -30,6 +30,15 @@ FAULT = re.compile(r"NB_(?:REVIEW|OIDN)_LIMIT|out of budget|GPU (?:failed|hang|e
                    r"retrying|CPU fallback|falling back|using CPU", re.I)
 
 
+def product_flags(scene):
+    # Preserve Phone's actual first-attempt settings. Remaining products
+    # use smaller physical bands, without changing coverage or sampling.
+    flags = FLAGS.copy()
+    if scene in ("perfume_glass", "speaker_light"):
+        flags["NB_CORE_TRACE_PATHS"] = "32768"
+    return flags
+
+
 def completed(meta, contested):
     check(meta["limit_s"] == 570 and 0 < meta["held"] < 570 and meta["device"] is False
           and not meta["events"] and meta["device_streak"] == 0 and not meta.get("watchdog")
@@ -39,7 +48,8 @@ def completed(meta, contested):
     cmd, = meta["commands"]
     check(cmd["rc"] == 0 and meta["take"] <= cmd["start"] < cmd["end"] <= meta["end"],
           "incomplete worker")
-    check(all(cmd["flags"].get(k) == v for k, v in FLAGS.items()), "changed worker safety policy")
+    expected = product_flags(meta["ticket"].split("-000-", 1)[0])
+    check(all(cmd["flags"].get(k) == v for k, v in expected.items()), "changed worker safety policy")
     if contested:
         check(meta["valid"] is False and meta["error"] == "empty or contested ticket"
               and {name.lower() for _, name in meta["competitors"]} == {"ffmpeg"},

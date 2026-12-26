@@ -10,6 +10,16 @@ import project_stills as s
 
 
 class ProjectStills(unittest.TestCase):
+    def test_receipt_uses_the_exact_registered_product_band(self):
+        for name in ("perfume_glass", "speaker_light", "phone_dark"):
+            meta = dict(self.meta, ticket=name + "-000-1-cycles")
+            cmd, = meta["commands"]
+            cmd["flags"] = s.product_flags(name)
+            s.completed(meta, True)
+            cmd["flags"]["NB_CORE_TRACE_PATHS"] = "65536" if name != "phone_dark" else "32768"
+            with self.assertRaisesRegex(ValueError, "safety"):
+                s.completed(meta, True)
+
     def test_candidate_window_is_contiguous_and_outside_ticket(self):
         sample = iter([99, 9, 8, 100, 35, 18, 22, 1, 77])
         with patch.object(s.time, "sleep") as wait, patch.object(s.p, "check_space") as space:
