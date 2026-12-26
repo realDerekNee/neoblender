@@ -1,0 +1,45 @@
+# Second visual trial
+
+The new independent set is sealed with SHA-256
+`04468e3e281f76efd3d136b52f05b661c2eeb101d69a9997bc6aa9837ae6f876`.
+Freeze the candidate guides and implementation before opening the file.
+Do not use the original H cases as unseen. They are diagnostics for the
+specific defects reported by the reviewer.
+
+## Method fixed before the trial
+
+- Compare the unmodified parent 5b630723 (original CLI and original guides)
+  to this branch (revised CLI and guides). Use both macOS arm64 artifacts
+  built by GitHub Actions. Check the recorded revision and SHA-256.
+- Regenerate all 60 development requests with fresh authors, including all
+  22 previous misses. Count the first *submission*, including errors, and
+  report coverage of the 22 separately. Use fresh image reviewers for this
+  round. The prior 38/60 was a self-rating at 384 px, so this is a higher
+  resolution re-test with a different panel.
+- Use six other authors on the unseen set, three separate batches of 7/7/6
+  per side. Pair prompts and keep each edit with its parent. No shared
+  author code, no access to the repository, past pictures or opposing
+  drafts. Authors get the respective SKILL.md, llms.txt and requests. Capture
+  each batch before feedback. Allow up to two visual passes after first
+  output. Record errors and permit a syntax-only repair separately from
+  visual edits. No improvements from missing images count as wins.
+- Both arms use CPU, 768×768, 8 spp guided, seed 17, frame 0 for stills and
+  0,12,24 for motion. Check native default denoising separately. Inspect the
+  actual images. No post-processing. Review all motion samples.
+- Score 0–4 for fidelity and appearance separately using the prior rubric
+  (0 absent, 1 unusable, 2 partial/rough, 3 substantially right/usable,
+  4 complete/polished). First-picture pass requires both >=3. On the new
+  set, report paired visible results from each side's earliest runnable
+  draft and its final submission, plus raw execution failures. Record
+  recurring parameter errors separately and exclude missing or unpaired
+  images from preference comparisons and paired averages.
+- Randomize sides per scene for independent blind reviewers, retaining
+  parent context on the matching side. Withhold author names, versions,
+  logs, filenames and implementation details. Decide preference on visible
+  beauty, craftsmanship and clarity for the request. Keep ties. Primary
+  comparison is the final set. No tuning on these results.
+- Pass criteria are at least 51 of 60 development first pictures, no drop
+  in mean final appearance, more wins than losses and no clean sweep against
+  the candidate in either architecture or motion. Report both categories.
+  Authors and prompts are clustered. These counts do not establish causal
+  effects for any one change.

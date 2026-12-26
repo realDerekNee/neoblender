@@ -2693,7 +2693,7 @@ fn square_studio_default_matches_the_explicit_pale_product_recipe() {
     let auto = include_str!("fixtures/first_picture.nb");
     let explicit = auto.replace(
         r#"shot("hero_light")"#,
-        r#"shot("hero_light", aspect="1:1", color=(0.25,0.30,0.38), key=-0.45)"#,
+        r#"shot("hero_light", aspect="1:1", color=(0.44,0.47,0.51))"#,
     );
     assert_ne!(auto, explicit);
     let a = render("auto", auto);

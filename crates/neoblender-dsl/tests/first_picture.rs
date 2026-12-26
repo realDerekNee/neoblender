@@ -74,7 +74,10 @@ fn pale_sweep_is_conditional() {
     let (bg, power) = run("matte_white", "\"hero_light\"");
     let (explicit, full) = run("matte_white", "\"hero_light\",color=#ffffff");
     assert_eq!(explicit, [1.0; 3]);
-    assert!(bg[0] < 0.4 && power < full);
+    assert_eq!(bg, [0.44, 0.47, 0.51]);
+    assert_eq!(power, full);
+    let (_, raised) = run("matte_white", "\"hero_light\",key=1");
+    assert!((raised - 2.0 * full).abs() < 1e-4);
     assert!(run("matte_white", "\"packshot\"").0[0] > 0.8);
     assert!(run("matte_black", "\"hero_light\"").0[0] > 0.8);
 }
@@ -102,7 +105,7 @@ restyle(id="b",color=#fff)
     );
     assert!(s.warnings().is_empty(), "{:?}", s.warnings());
     let sweep = s.scene.materials["shot_backdrop"].base_color;
-    assert!(sweep[0] < 0.4);
+    assert_eq!(sweep, [0.44, 0.47, 0.51]);
     s.eval_script("", false).unwrap();
     assert_eq!(s.scene.materials["shot_backdrop"].base_color, sweep);
 }
@@ -140,4 +143,21 @@ expect("in_frame",a)
     assert!(!s.verify_expectations(None).unwrap().all_passed());
     let report = s.lint(false, 0.8);
     assert!(report.feedback_text().contains("FRAMING TIP"));
+}
+
+#[test]
+fn area_light_error_gives_a_working_fix_in_the_right_units() {
+    let mut s = SceneSession::new();
+    let error = s
+        .eval_script(r#"light_area("key",pos=(2,-2,3),target=(0,0,0),irradiance=3)"#, true)
+        .unwrap_err();
+    let example = error
+        .split_once("e.g. ")
+        .unwrap()
+        .1
+        .split_once(". Irradiance")
+        .unwrap()
+        .0;
+    assert!(example.contains("energy="));
+    s.eval_script(example, true).unwrap();
 }

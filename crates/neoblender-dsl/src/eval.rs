@@ -1435,8 +1435,13 @@ impl SceneSession {
                 .iter()
                 .find(|k| a.kw.contains_key(**k))
             {
+                let repair = if *k == "irradiance" && call == "light_area" {
+                    ". For a fixed position use energy= in watts, e.g. light_area(\"key\", pos=(2,-2,3), target=(0,0,0), size=(2,2), energy=100). Irradiance at the target is in W/m^2"
+                } else {
+                    ""
+                };
                 return Err(format!(
-                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=)"
+                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=){repair}"
                 ));
             }
             return Ok(None);
