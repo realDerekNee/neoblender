@@ -14,3 +14,4 @@ rayon.workspace = true
 crc32fast = "1.5"
 itoa = "1"
 base64.workspace = true
+bytemuck = "1"

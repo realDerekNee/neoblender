@@ -41,11 +41,9 @@ pub(super) fn upload(
     let vertices = positions.len();
     let target = Some(TARGET_ARRAY_BUFFER);
     let has_uv = |uvs: &[[f64; 2]]| uvs.len() == mesh.positions.len();
-    let uv_sets = usize::from(has_uv(&mesh.uvs)) + usize::from(has_uv(&mesh.extra_uvs));
-    bin.reserve_mesh(vertices, uv_sets, indices.len());
     let position = bin.floats(positions, target, true);
     let normal = match normals {
-        Some(values) => bin.encoded_normals(&values),
+        Some(values) => bin.encoded_normals(values),
         None => bin.floats(mesh.normals.iter().copied().map(normal), target, false),
     };
     let mut upload_uv = |uvs: &[[f64; 2]]| {
@@ -56,7 +54,7 @@ pub(super) fn upload(
         normal,
         texcoord: upload_uv(&mesh.uvs),
         texcoord1: upload_uv(&mesh.extra_uvs),
-        indices: bin.push_indices(&indices, vertices),
+        indices: bin.push_indices(indices, vertices),
     };
     (accessors, source)
 }
