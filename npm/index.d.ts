@@ -84,11 +84,17 @@ export interface DisplayOptions {
   exposure?: number;
 }
 
-/** Frozen scene and camera. Call advance before reading the first image. */
+/** Frozen scene and framing. Call advance before reading the first image. */
 export interface Preview {
   readonly samples: number;
   /** Number of pixels already sampled in an incomplete pass. Zero at a checkpoint. */
   readonly partialPixels: number;
+  /** Axial distance in scene units to the first visible surface at an integer pixel
+   *  (origin at top left). Returns undefined for sky. Does not affect sampling. */
+  focusDistance(x: number, y: number): number | undefined;
+  /** Use a positive distance and fstop >= 0.1, or null for a pinhole.
+   *  Returns true if optics changed and all passes, including partial progress, were reset. */
+  setFocus(value: { distance: number; fstop: number } | null): boolean;
   /** Trace at most maxPixels of one pass. Returns pixels remaining in that pass.
    *  Read rgba() or png() only at a checkpoint, when this returns zero. */
   step(maxPixels: number): number;
