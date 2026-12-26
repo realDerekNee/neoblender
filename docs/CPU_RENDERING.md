@@ -389,9 +389,10 @@ ground shadows. The renderer averages linear light before tone mapping.
 It draws labels and axes once at output size. More samples cost more CPU
 time. Both sampled modes store one extra 12-byte RGB sum per output pixel
 (about 24 MiB at 1920 × 1080), independent of sample count. Each view
-reuses the same depth, visibility, guide and transparency buffers across
-samples. Repeated passes can cache four bytes of occlusion offsets per
-pixel (up to 16 MiB per view). Small four-sample views skip this cache.
+reuses its shading, guide and transparency buffers across samples. The
+tiled renderer also reuses a single depth and visibility buffer. Repeated
+passes can cache four bytes of occlusion offsets per pixel (up to 16 MiB
+per view). Small four-sample views skip this cache.
 
 Studio previews, filmstrips and Studio movies read base colour, emission,
 metallic, roughness, normal and occlusion images. They use the image's UV
@@ -434,6 +435,20 @@ preserves primitive order and the 32 × 32 tile origins for depth ties and
 edge coverage. Each worker can write its row bands directly. Projected
 faces reference their source vertices by index and winding. Faces cut
 by the near plane also carry interpolated attributes.
+
+For dense opaque previews, Studio can test depth while projecting. It
+keeps a projected face only when a sample accepts it. In a shared view,
+this applies to static chunks. Chunks affected by motion still need
+their full first projection. This path requires at least 65,536 triangles
+and four triangles per pixel. Each group resolves its own visibility,
+then results merge in primitive order. Sheets with many cameras use up
+to four groups per view. A single view can use up to sixteen when the
+buffer budget permits. A single worker, including WebAssembly, uses one.
+The extra hit buffers for all groups and samples together are limited to
+16 MiB per view or half the estimated space for one projected face per
+input triangle, whichever is smaller. This limit excludes geometry and
+shading. Layers using alpha and larger viewports keep the
+normal tile pass.
 
 CLI, MCP and Web timeline previews sample nine evenly spaced times including
 the endpoints. In Rust, `render_timeline_filmstrip` takes one cell's width
