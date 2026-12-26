@@ -128,6 +128,22 @@ fn camera_matches_world_up(camera: &Camera, world_up: [f64; 3]) -> bool {
     let reconstructed = right.cross(f).normalized();
     reconstructed.dot(Vec3::from_array(camera.up).normalized()) > 1.0 - 1e-8
 }
+
+fn same_lights(a: &[Light], b: &[Light]) -> bool {
+    // The sampling basis uses copysign on the light direction. A horizontal
+    // sun with -0.0 in Z can produce different rays from one with +0.0.
+    use neoblender_ir::LightKind;
+    let vectors = |light: &Light| {
+        let pair = match light.kind {
+            LightKind::Sun { direction, .. } => [direction, [0.; 3]],
+            LightKind::Point { position, .. } => [position, [0.; 3]],
+            LightKind::Area { position, target, .. } | LightKind::Spot { position, target, .. } => [position, target],
+        };
+        pair.map(|v| v.map(f64::to_bits))
+    };
+    a == b && a.iter().map(vectors).eq(b.iter().map(vectors))
+}
+
 impl Frame {
     fn into_scene(
         self,
@@ -226,7 +242,7 @@ impl Capture {
         }
         for f in &self.frames {
             if f.objects.len() != first.objects.len()
-                || f.lights != first.lights
+                || !same_lights(&f.lights, &first.lights)
                 || f.environment != first.environment
                 || f.render != first.render
                 || f.cameras.len() != first.cameras.len()
@@ -431,12 +447,15 @@ impl Capture {
                 let view = ViewTransform::from_str_loose(look.unwrap_or(&f.render.look)).unwrap_or_default();
                 let ev = exposure.unwrap_or(f.render.exposure);
                 let cameras = std::mem::take(&mut f.cameras);
-                // A capture may change roll, optics or tone mapping on every
-                // sample. None of those requires rebuilding the scene. The
-                // pool is immutable, so equal object ids also name equal assets.
+                // The pool is immutable, so equal objects name equal assets.
+                // Animated lights can use the same CPU geometry while each
+                // view still gets its own optics, exposure and fresh film.
                 if let Some(sequence) = current.as_mut() {
                     let stage = sequence.scene();
-                    if f.objects == stage.objects && f.lights == stage.lights && f.environment == stage.environment {
+                    if f.objects == stage.objects && f.environment == stage.environment {
+                        if !same_lights(&stage.lights, &f.lights) {
+                            sequence.set_lights(f.lights);
+                        }
                         return Ok(sequence.render(i as f64, cameras, view, ev).0);
                     }
                 }
@@ -919,6 +938,27 @@ mod tests {
         assert_eq!(ev.camera_optics.focus_distance, Some(6.));
         assert!(ev.camera_optics.fstop.is_none());
         assert!(ev.camera_optics.lens_mm.is_none());
+    }
+
+    #[test]
+    fn sampled_lights_preserve_the_sign_of_horizontal_sun_directions() {
+        let mut clip = zoom_capture();
+        for frame in &mut clip.frames {
+            frame.lights.push(Light {
+                id: "sun".into(),
+                kind: neoblender_ir::LightKind::Sun {
+                    direction: [0., 1., 0.],
+                    angle_deg: 3.,
+                },
+                energy: 2.,
+                color: [1.; 3],
+            });
+        }
+        assert!(clip.rigid().is_some());
+        if let neoblender_ir::LightKind::Sun { direction, .. } = &mut clip.frames[1].lights[0].kind {
+            direction[2] = -0.;
+        }
+        assert!(clip.rigid().is_none());
     }
 
     #[test]

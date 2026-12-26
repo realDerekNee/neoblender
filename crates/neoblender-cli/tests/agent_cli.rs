@@ -724,6 +724,7 @@ fn sampled_camera_batches_match_independent_stills_across_scene_changes() {
             r#"
 part = cube(1) | mat("gold")
 other = box(.8,.6,1.1) | mat("matte_black") | move(1.1,0,0)
+bulb = cube(.2) | mat("emissive_cyan", emission_strength=1) | move(-1,0,.5)
 light_area("key",pos=(2,-4,5),energy=400)
 cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
 "#,
@@ -732,31 +733,42 @@ cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
         .unwrap();
     let s = &session.scene;
     let mut frames = Vec::new();
-    for i in 0..8 {
+    for i in 0..12 {
+        // Hold the entire stage and camera from frame 7, changing only lamps.
+        let pose = i.min(7) as f64;
         let mut camera = s.cameras[0].clone();
-        camera.up[0] += 0.12 * i as f64;
-        camera.lens_mm += 2. * i as f64;
+        camera.up[0] += 0.12 * pose;
+        camera.lens_mm += 2. * pose;
         let mut objects = s.objects.clone();
         let mut lights = s.lights.clone();
         let mut environment = s.environment.clone();
         if i == 3 {
             objects.get_mut("part").unwrap().material_id = s.objects["other"].material_id.clone();
+            objects.get_mut("bulb").unwrap().material_id = s.objects["other"].material_id.clone();
         }
         if i == 4 {
             objects.remove("other");
             objects.get_mut("part").unwrap().transform.translation[0] += 0.5;
         }
-        if i == 5 {
-            lights.clear();
-        }
-        if i == 6 {
-            environment.strength = 0.;
+        match i {
+            5 | 9 => lights.clear(),
+            6 => environment.strength = 0.,
+            8 => lights[0].energy = 0.,
+            10 => {
+                lights[0].kind = neoblender_ir::LightKind::Point {
+                    position: [-1., -2., 1.],
+                    radius: 0.1,
+                };
+                lights[0].color = [0.1, 1., 0.3];
+            }
+            _ => {}
         }
         frames.push(serde_json::json!({
             "objects":objects,"cameras":[camera],"lights":lights,"environment":environment,
-            "render":{"look":if i==2 {"standard"} else {"agx"}, "exposure":i as f64 * 0.07}
+            "render":{"look":if i==2 {"standard"} else {"agx"}, "exposure":pose * 0.07}
         }));
     }
+    let count = frames.len();
     let capture = serde_json::json!({
         "format":"neoblender-three-capture-v1","fps":24,"width":48,"height":32,
         "meshes":s.meshes,"materials":s.materials,"frames":frames
@@ -787,7 +799,7 @@ cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
         "--mp4",
         "clip.mp4",
         "--mp4-range",
-        "1:7",
+        &format!("1:{}", count - 1),
         "--frame",
         "0",
         "--pathtrace",
@@ -795,7 +807,7 @@ cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
     ]);
     let movie = decode_rgb_movie(&dir.join("clip.mp4"));
     let mut expected = Vec::new();
-    for i in 0..8 {
+    for i in 0..count {
         run(&["--pathtrace", "still.png", "--frame", &i.to_string()]);
         let png = std::fs::read(dir.join("still.png")).unwrap();
         if i == 0 {
@@ -807,8 +819,15 @@ cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
             }
         }
     }
-    assert_eq!(movie.len(), 7 * 48 * 32 * 3);
-    assert!(movie == expected, "a sampled RGB frame differed from its still");
+    assert_eq!(movie.len(), (count - 1) * 48 * 32 * 3);
+    assert_eq!(movie.len(), expected.len());
+    for (i, (got, want)) in movie
+        .chunks_exact(48 * 32 * 3)
+        .zip(expected.chunks_exact(48 * 32 * 3))
+        .enumerate()
+    {
+        assert!(got == want, "sampled RGB frame {} differed from its still", i + 1);
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
