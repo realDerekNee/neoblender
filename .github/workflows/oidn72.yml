@@ -1,0 +1,43 @@
+name: PR 72 tiled vs full OIDN on a CPU
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['oidn72/**', '.github/workflows/oidn72.yml']
+permissions:
+  contents: read
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RAYON_NUM_THREADS: '2'
+      NB_DISABLE_METAL: '1'
+      OIDN_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Fetch and check the Linux Open Image Denoise binary on this disposable runner
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 2 https://api.github.com/repos/RenderKit/oidn/releases/tags/v2.5.0 >release.json
+          jq -r '.assets[] | [.name,.digest] | @tsv' release.json
+          asset=oidn-2.5.0.x86_64.linux.tar.gz
+          read -r url digest < <(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | [.browser_download_url,.digest] | @tsv' release.json)
+          [[ "$url" == https://github.com/* && "$digest" == sha256:* ]]
+          curl --proto '=https' -fsSL --retry 2 "$url" -o oidn.tar.gz
+          echo "${digest#sha256:}  oidn.tar.gz" | sha256sum --check
+          mkdir deps
+          tar -xzf oidn.tar.gz -C deps --strip-components=1
+          ls deps/lib
+          echo "NB_OIDN_LIB=$RUNNER_TEMP/deps/lib/libOpenImageDenoise.so.2" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$RUNNER_TEMP/deps/lib" >> "$GITHUB_ENV"
+      - name: Compare CPU filters using the full and windowed scheduling code
+        run: |
+          cat oidn72/real.rs >> crates/neoblender-render/src/oidn.rs
+          cat oidn72/edges.rs >> crates/neoblender-render/src/oidn/tiles.rs
+          cargo test --locked -p neoblender-render --lib review_cpu_oidn72 -- --nocapture --test-threads=1

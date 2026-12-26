@@ -1,0 +1,64 @@
+
+#[cfg(test)]
+mod review_cpu_oidn72 {
+    use super::*;
+    // A real CPU device in both arms. Only the host schedule label changes.
+    fn cpu(schedule:&'static str)->Device{
+        new_device(api().expect("OIDN"),OIDN_DEVICE_TYPE_CPU,schedule).unwrap().into_inner().unwrap()
+    }
+    fn fixture(w:usize,h:usize)->[Vec<[f32;3]>;3]{
+        let mut c=vec![];
+        let mut a=vec![];
+        let mut n=vec![];
+        let mut s=17u32;
+        let mut u=||{s=s.wrapping_mul(1664525).wrapping_add(1013904223); (s>>8) as f32/16777216.};
+        for y in 0..h{
+            for x in 0..w{
+                let t=if (x/37+y/19)%2==0{0.05}else{0.95};
+                let sun=if (x+3*y)%113==0 {32.} else {0.};
+                let v=(x as f32/w as f32).powi(5);
+                c.push([v*3.+t*u()+sun,0.1+0.6*u()+sun,0.2+v*t*u()]);
+                a.push([t,0.3+u()*0.03,0.4+u()*0.1]);
+                n.push(if x>y{[0.,0.8,0.6]}else{[0.,0.,1.]});
+            }
+        }
+        [c,a,n]
+    }
+    #[test]
+    fn actual_two_pass_cpu_network(){
+        let mut full=cpu("cpu");
+        let mut tiled=cpu("metal");
+        for (w,h) in [(321,320),(513,341),(640,480),(337,433)]{
+            let [mut c,a,n]=fixture(w,h);
+            let k:Key=(w,h,6,Guides::Prefilter,true,true,None);
+            let (xs,ys)=tiles::edges(k);
+            for (case,scale) in [("fixed",Some(0.7f32)),("auto",None),("relit",None)] {
+                if case=="relit"{for px in &mut c {for v in px{*v*=8.;}}}
+                let mut key=k;
+                key.6=scale.map(f32::to_bits);
+                let compare=|d:&mut Device|unsafe{run(d,false,key,&c,Some(&a),Some(&n),None)}.unwrap();
+                let left=compare(&mut full);
+                let right=compare(&mut tiled);
+                let mut count=[0usize;2];
+                let mut peak=[0f32;2];
+                let mut sum=[0f64;2];
+                let mut changed=0;
+                for (i,(p,q)) in left.iter().zip(&right).enumerate(){
+                    let (x,y)=(i%w,i/w);
+                    let edge=(xs.iter().any(|&b|x.abs_diff(b)<=2)||ys.iter().any(|&b|y.abs_diff(b)<=2)) as usize;
+                    if p!=q{changed+=1;}
+                    for j in 0..3{
+                        let err=(p[j]-q[j]).abs();
+                        assert!(err.is_finite());
+                        peak[edge]=peak[edge].max(err);
+                        sum[edge]+=err as f64;
+                        count[edge]+=1;
+                    }
+                }
+                let mae=[sum[0]/count[0] as f64,sum[1]/count[1] as f64];
+                eprintln!("OIDN-CPU {w}x{h} {case} changed={changed} cuts={xs:?}/{ys:?} MAE[other,seam]={mae:?} max={peak:?}");
+                assert!(mae[1]<0.0001+2.*mae[0],"seam band differs disproportionately");
+            }
+        }
+    }
+}
