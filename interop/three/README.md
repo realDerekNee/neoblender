@@ -95,6 +95,10 @@ material assignment or environment change starts a new stage. Each view
 has its own image. Native GLB verification still reopens the actual file,
 and checks triangle membership and transformed vertex bounds. The common
 rigid path reads the vertex and index streams through checked buffer views.
+Large native GLBs can write and reopen consecutive groups of buffer views
+in separate allocations. This lets the reader reuse memory from the writer.
+The file still contains one standard BIN chunk. Other layouts use the
+ordinary GLB reader.
 Skinning, morph targets and unusual accessor layouts retain full decoding.
 USDA file output streams geometry in bounded batches. Exporting a string
 still requires storage for the entire text.

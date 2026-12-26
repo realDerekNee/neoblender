@@ -909,16 +909,30 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   actual number of nodes. If full nodes would exceed the budget, the
   cache can retain four bytes of topology per node and reconstruct
   the bounds from the verified triangles on a hit. Non-finite inputs
-  skip this compact form. The binary layout and wide tree share a single
+  skip this compact form. When space permits, the binary and wide trees share a single
   array of triangle vertices and edges, stored in traversal order. Cache
   validation uses the stored permutation to compare fresh input against
   that array. Contact tables take priority when only one of the two fits.
   Their key also checks each face's geometric
   normal, object index and solid dielectric classification. Color or lighting
   edits can reuse the tables. Switching a solid to a thin sheet refreshes
-  contact data. Meshes below 256 triangles, oversized meshes and WebAssembly
-  bypass reuse. Set `NB_CPU_BVH_CACHE=0` to compare with unconditional
-  construction. `NB_DEBUG=1` logs each type of cache hit separately.
+  contact data.
+- When those vertices alone would overflow the budget, the cache can
+  record the input triangles in their original order with lossless
+  references to components of the preceding two faces. Repeated literal
+  values can share a table of exact float bits. A size estimate may skip
+  an unlikely fit. Only the full record can authorize a hit, including
+  the signs of zero. This form rebuilds the wide tree and contact tables
+  from fresh shading records. The 32 MiB limit applies to the retained
+  cache entry. Building or using the tree needs additional working memory.
+- Direct CLI commands with a single traced output skip the initial
+  cache entry. A movie can still reuse its own prepared geometry across
+  frames. Repeated builds with similar input can start retaining entries
+  again, for example when a recording switches materials on an unchanged
+  mesh. Set `NB_CPU_BVH_CACHE=1` to allow retention from the first build
+  or `NB_CPU_BVH_CACHE=0` to disable the native still cache. Meshes below
+  256 triangles, unrepresentable layouts and WebAssembly bypass reuse.
+  `NB_DEBUG=1` logs each type of cache hit separately.
 - A scene without solid transmitting materials only needs zero contact
   flags. For glass scenes the CPU queries the existing binary BVH and
   allocates partner lists only if it finds exact contacts. CUDA and Metal
@@ -988,12 +1002,24 @@ passes with the same camera.
 To reframe this snapshot, copy the evaluated `PreviewCamera` with
 `let mut camera = preview.camera()`, edit `position`, `target`, `up`,
 `lens_mm` or `sensor_width_mm`, then call `preview.set_camera(Some(camera))`.
-`set_camera(None)` restores the initial framing. Both retain explicit
+`set_camera(None)` restores the selected frame's framing. Both retain explicit
 `set_focus` settings. A camera change reuses the prepared geometry and BVH,
 updates the background, haze and sun projection, and returns `Ok(true)`
 when it clears the film, including any partial pass. Equivalent rays
-preserve all progress. Create a new preview for a different time, mesh,
-material or light. See the [orbit example](../npm/README.md#moving-the-camera).
+preserve all progress. See the [orbit example](../npm/README.md#moving-the-camera).
+
+For camera-only animation, check `preview.can_set_frame()` and use
+`preview.set_frame(12.5)?` to move along the original camera track.
+This replaces manual framing and focus edits, even at the current time.
+The geometry, BVH, resolution and filter stay in place. A hold can update
+`preview.frame()` without discarding any samples. Use `preview.focus()`
+to read back the distance in scene units and the f-number. A pinhole
+returns `None`. Pick an axial distance with `preview.focus_distance(x, y)?`
+for an integer pixel or `preview.focus_distance_at(u, v)?` for a continuous
+point in the image. For the latter, the top left is `(0., 0.)` and the
+bottom right is `(1., 1.)`, even when dragging at reduced resolution.
+Create a new preview when seeking is unavailable or when changing the
+mesh, material or lighting.
 
 Use `preview.resize(width, height)?` to switch from a small interactive
 film to the final resolution. The evaluated camera stays fixed, including
@@ -1035,6 +1061,14 @@ worker bands in image order. Wait for every band before requesting A-Trous
 filtering so the kernel can use neighbors across the boundaries.
 
 ## Studio previews and display output
+
+Quad views and animation sheets render in batches. The renderer estimates
+the temporary cost of transformed geometry, projection and pixel buffers
+to choose how many views can run together within a 256 MiB target. A
+single view may exceed that estimate. Camera moves share world-space
+geometry and a single view can still use multiple workers. A Three.js
+recording uses the full clip for the [nine-frame sheet](../interop/three/README.md#multiple-outputs),
+even when the same command selects a different still or movie range.
 
 For a still or filmstrip, use `--studio-samples 4` to smooth silhouettes,
 small holes, texture edges and reflections. Use `16` for more demanding
