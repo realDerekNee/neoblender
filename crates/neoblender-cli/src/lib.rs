@@ -1054,6 +1054,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Opt
         .as_deref()
         .map(|r| neoblender_render::region::parse_region(r, width, height))
         .transpose()?;
+    if region.is_some() {
+        neoblender_render::region::validate_region_effects()?;
+    }
     if samples.is_none() {
         samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
@@ -1094,7 +1097,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Opt
     };
     // Validate exactly the policy passed to the encoder, including GPU seeds and
     // unseeded explicit devices, before prewarming or writing any companion file.
-    let (movie_mode, movie_policy) = if mp4_out.is_some() && mp4_pathtrace {
+    let traced_movie = mp4_out.is_some() && mp4_pathtrace;
+    let (movie_mode, movie_policy) = if traced_movie {
         let (samples, default_policy) = movie_sampling(samples)?;
         let mode = VideoMode::PathTrace {
             samples,
@@ -1108,18 +1112,26 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Opt
             (None, None) if glass_samples > 0 => VideoSampling::CpuGlass(glass_samples),
             _ => default_policy,
         };
-        policy.validate_filter(width, height, mode, vopts, device)?;
-        if temporal_filter.is_some() {
-            device = neoblender_render::RenderDevice::Cpu;
+        // An explicit GPU movie also needs the evaluated scene to check bloom.
+        // Keep automatic startup overlapped with evaluation as before.
+        if device != neoblender_render::RenderDevice::Gpu {
+            policy.validate_filter(width, height, mode, vopts, device)?;
+            if temporal_filter.is_some() {
+                device = neoblender_render::RenderDevice::Cpu;
+            }
+            if device != neoblender_render::RenderDevice::Cpu {
+                neoblender_render::prepare_persistent();
+            }
         }
         (mode, policy)
     } else {
+        if pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || shots_out.is_some() {
+            requests::check_still_device(device)?;
+        }
         (VideoMode::Studio, VideoSampling::Preview)
     };
     // Overlap Metal start-up (~17 ms) with script evaluation.
-    if mp4_out.is_some() && mp4_pathtrace && device != neoblender_render::RenderDevice::Cpu {
-        neoblender_render::prepare_persistent();
-    } else if pathtrace_out.is_some() && device != neoblender_render::RenderDevice::Cpu {
+    if !traced_movie && pathtrace_out.is_some() && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::pathtracer::prewarm_gpu_for_still(
             !no_denoise,
             pt_samples,
@@ -1151,6 +1163,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Opt
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let movie = movie_plan(&session.scene.timeline, args)?;
+    if traced_movie && device == neoblender_render::RenderDevice::Gpu {
+        if session.scene.environment.bloom.is_some() {
+            return Err("GPU animation does not support bloom. Disable bloom or use --device cpu.".into());
+        }
+        movie_policy.validate_filter(width, height, movie_mode, vopts, device)?;
+        neoblender_render::prepare_persistent();
+    }
     write_ir(&session.scene)?;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
     let cached = std::cell::OnceCell::new();

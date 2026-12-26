@@ -458,6 +458,7 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
         });
         std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
         assert_gpu_movie_rejected(&dir, &["render", "clip.json"], None, NO_VIDEO_GPU);
+        assert_still_preflight_rejected(&dir, &["render", "clip.json", "--mp4", "x.mp4"], true);
         for (budget, ok) in [("1", false), ("7", true)] {
             let path = dir.join("movie.mp4");
             std::fs::write(&path, b"keep").unwrap();
@@ -544,6 +545,76 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
 
 const NO_VIDEO_GPU: &str = "no GPU backend available for path-traced video";
 
+fn assert_still_preflight_rejected(dir: &Path, args: &[&str], chroma_region: bool) {
+    let files = [
+        "kept.glb",
+        "scene.json",
+        "x.png",
+        "x.png.region-prev.png",
+        "x.mp4",
+        "x.exr",
+    ];
+    for file in files {
+        std::fs::write(dir.join(file), file.as_bytes()).unwrap();
+    }
+    let mut cli = Command::new(CLI);
+    cli.current_dir(dir)
+        .env("NEOBLENDER_DAEMON", "0")
+        .env("NB_DISABLE_METAL", "1")
+        .env("CUDA_VISIBLE_DEVICES", "-1")
+        .env("NB_CACHE_DIR", dir.join("cache"))
+        .env("NB_STILL_GUIDED_CHROMA", if chroma_region { "1" } else { "0" })
+        .args(args)
+        .args(["--out", "kept.glb", "--device", "gpu", "-W", "32", "-H", "24"]);
+    if !args.contains(&"--lightmix") && !args.contains(&"--lights") {
+        cli.args(["--pathtrace", "x.png"]);
+    }
+    let expected = if chroma_region {
+        cli.args(["--region", "4,4,8,8"]);
+        "NB_STILL_GUIDED_CHROMA=1 requires a full frame"
+    } else {
+        "no GPU backend available for path-traced still"
+    };
+    let result = run_cli(&mut cli, &["--json"], false);
+    assert!(
+        result["error"]["message"].as_str().unwrap().contains(expected),
+        "{result}"
+    );
+    assert_eq!(result["artifacts"], serde_json::json!([]), "{result}");
+    for file in files {
+        assert_eq!(
+            std::fs::read(dir.join(file)).unwrap(),
+            file.as_bytes(),
+            "{file}: {result}"
+        );
+    }
+}
+
+#[test]
+fn still_preflight_preserves_companion_exports_and_region_backup() {
+    let dir = std::env::temp_dir().join(format!("nb-still-preflight-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("scene.nb"), "part=cube(1)\n").unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/05_bpy_compat.py");
+    let bpy = [
+        "bpy",
+        src.to_str().unwrap(),
+        "--native-only",
+        "--ir",
+        "scene.json",
+        "--seed",
+        "3",
+    ];
+    assert_still_preflight_rejected(&dir, &["eval", "scene.nb"], false);
+    assert_still_preflight_rejected(&dir, &["eval", "scene.nb", "--lightmix", "x.exr"], false);
+    assert_still_preflight_rejected(&dir, &["eval", "scene.nb", "--lights", "x.png"], false);
+    for chroma_region in [false, true] {
+        assert_still_preflight_rejected(&dir, &["eval", "scene.nb", "--seed", "3"], chroma_region);
+        assert_still_preflight_rejected(&dir, &bpy, chroma_region);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn assert_gpu_movie_rejected(dir: &Path, args: &[&str], history: Option<(&str, &str)>, expected: &str) {
     let glb = dir.join("kept.glb");
     let movie = dir.join("x.mp4");
@@ -609,6 +680,15 @@ fn gpu_movie_checks_the_selected_sampler_before_exporting() {
     assert_gpu_movie_rejected(&dir, &seeded, None, NO_VIDEO_GPU);
     assert_gpu_movie_rejected(&dir, &["eval", "scene.nb", "-s", "2"], None, NO_VIDEO_GPU);
     assert_gpu_movie_rejected(&dir, &["eval", "scene.nb"], None, NO_VIDEO_GPU);
+    // Scene incompatibility must be reported even on a host without a GPU.
+    std::fs::write(
+        dir.join("scene.nb"),
+        "timeline(fps=24,frames=2)\npart=cube(1)\nshot(\"hero_dark\",subject=part,bloom=.2)\n",
+    )
+    .unwrap();
+    for args in [&seeded[..], &["eval", "scene.nb"]] {
+        assert_gpu_movie_rejected(&dir, args, None, "GPU animation does not support bloom");
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 

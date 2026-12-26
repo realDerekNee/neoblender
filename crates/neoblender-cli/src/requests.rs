@@ -256,6 +256,15 @@ pub(crate) fn glass_budget(
     Ok(n)
 }
 
+/// Reject unavailable explicit devices before any companion output. Keep the
+/// automatic device lazy so it can still fall back to the CPU.
+pub(crate) fn check_still_device(device: neoblender_render::RenderDevice) -> Result<(), String> {
+    if device == neoblender_render::RenderDevice::Gpu && neoblender_render::gpu_device_name().is_none() {
+        return Err("no GPU backend available for path-traced still".into());
+    }
+    Ok(())
+}
+
 pub(crate) fn studio_samples(args: &Value, studio: bool) -> Result<neoblender_render::StudioSamples, String> {
     let Some(samples) = number(args, "studio_samples")? else {
         return Ok(neoblender_render::StudioSamples::One);

@@ -528,19 +528,28 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     }
     let contact = super::requests::contact_arg(args)?;
     let transparent = args.iter().any(|a| a == "--transparent");
-    if transparent || contact.is_some() {
-        let mut device = opt(args, &["--device"])
-            .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
-            .transpose()?
-            .unwrap_or_default();
-        super::requests::film_background(
-            transparent,
-            contact,
-            opt(args, &["--pathtrace", "--pt"]).is_some()
-                && opt(args, &["--lightmix"]).is_none()
-                && !args.iter().any(|a| a == "--revert"),
-            &mut device,
-        )?;
+    let revert = args.iter().any(|a| a == "--revert");
+    let mut device = opt(args, &["--device"])
+        .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
+        .transpose()?
+        .unwrap_or_default();
+    super::requests::film_background(
+        transparent,
+        contact,
+        opt(args, &["--pathtrace", "--pt"]).is_some() && opt(args, &["--lightmix"]).is_none() && !revert,
+        &mut device,
+    )?;
+    // Capture movies and Blender files are written before cmd_eval_scene
+    // gets the selected still. Both movie paths check the device themselves.
+    if (blend || movie.is_some()) && !revert && opt(args, &["--region"]).is_some() {
+        neoblender_render::region::validate_region_effects()?;
+    }
+    if blend
+        && movie.is_none()
+        && !revert
+        && opt(args, &["--pathtrace", "--pt", "--lights", "--lightmix", "--shots"]).is_some()
+    {
+        super::requests::check_still_device(device)?;
     }
     if args
         .iter()
