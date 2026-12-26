@@ -96,3 +96,22 @@ non-quiet entry, a contested ticket, any missing or reset bracket or any busy
 interval. Timing still requires the stricter original latency checks and a new
 pair of films. An earlier Cycles control may only be reused for untimed review
 when the registered inputs, settings and checksums are verified.
+
+To check a registered, unchanged Cycles control with a newly built candidate
+use the following from the benchmark checkout. Supply absolute paths and use a
+fresh batch folder, outside both the old batch and the scratch geometry tree.
+Repeat offline validation for all five scenes before requesting a lease.
+Remove the final flag to acquire one candidate frame. This never launches
+Cycles. A display conversion for Phone takes its own subsequent ticket.
+
+```sh
+python -B scripts/gpu_review/studio/reuse_controls.py --source "$old_batch" \
+    --batch "$new_batch" --inputs "$sealed_inputs" --artifacts "$pair" \
+    --scene spring --offline
+```
+
+The accepted scene keys are spring, phone_dark, monster, classroom and junk-shop.
+The evidence digest identifies the original Studio controls. The new worker
+checks registration, device, sampling, input and geometry hashes, verified
+binary and embedded libraries. The reused control has a separate provenance
+record. Neither timing measurements nor candidate outputs are imported.
