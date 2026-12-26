@@ -12,6 +12,16 @@ const gap = 'knob = knob | move(0,0,0.002)';
 await init();
 const scene = new Scene();
 try {
+  const motion = 'a = cube(1)\nanim(a,0..10,move=(2,0,0),ease="linear")';
+  assert.equal(scene.eval(motion, { frame: 5 }).summary.objects.a.pos[0], 1);
+  const edited = scene.eval('anim(a,0..10,move=(8,0,0),ease="linear")', { reset: false, frame: 5 });
+  assert.equal(edited.summary.objects.a.pos[0], 4);
+  assert.equal(edited.summary.anim_tracks, 1);
+  const clip = scene.glb();
+  assert.throws(() => scene.eval('timeline(fps=0)', { reset: false }), /fps must be positive/);
+  assert.throws(() => scene.eval('timeline(start=1.5,end=3)'), /whole frame/);
+  assert.deepEqual(scene.glb(), clip);
+
   assert.equal(scene.eval(plate, { requireExpect: true }).expect.passed, 1);
   const edit = { reset: false, requireExpect: true };
   assert.equal(scene.eval('plate = plate | scale(1,1,2)', edit).expect.passed, 1);

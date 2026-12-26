@@ -27,6 +27,7 @@ struct Recipe {
 pub(super) struct Resources {
     // Valid while evaluating one script. The public Scene can change between calls.
     primitives: HashMap<Recipe, (String, Vec3)>,
+    pub(super) tracks: super::tracks::Index,
     // Narrow candidates by color and surface properties, always verify the entire Material.
     custom: HashMap<(String, [u32; 3], u32, u32), Vec<String>>,
     aliases: HashMap<String, String>,
@@ -36,6 +37,7 @@ pub(super) struct Resources {
 impl Resources {
     pub(super) fn finish(&mut self) {
         self.primitives.clear();
+        self.tracks.clear();
         self.pictures.finish();
     }
 

@@ -17,6 +17,7 @@ mod resources;
 mod rigs;
 mod shot;
 mod snapshot;
+mod tracks;
 mod transaction;
 use placement::Support;
 
@@ -211,16 +212,24 @@ impl Value {
     }
 
     fn as_range(&self, ctx: &str) -> Result<(f64, f64), String> {
-        match self {
-            Value::Range(a, b) => Ok((*a, *b)),
-            Value::Tuple(v) | Value::List(v) if v.len() == 2 => Ok((v[0].as_f64(ctx)?, v[1].as_f64(ctx)?)),
-            Value::Number(n) => Ok((*n, *n)),
-            _ => Err(format!(
-                "{}: expected frame range start..end, got {}",
-                ctx,
-                self.kind_name()
-            )),
+        let (start, end) = match self {
+            Value::Range(a, b) => (*a, *b),
+            Value::Tuple(v) | Value::List(v) if v.len() == 2 => (v[0].as_f64(ctx)?, v[1].as_f64(ctx)?),
+            Value::Number(n) => (*n, *n),
+            _ => {
+                return Err(format!(
+                    "{ctx}: expected frame range start..end, got {}",
+                    self.kind_name()
+                ))
+            }
+        };
+        if !start.is_finite() || !end.is_finite() || end < start || end > u32::MAX as f64 {
+            return Err(format!(
+                "{ctx}: expected finite ordered keyframes with start <= end <= {}",
+                u32::MAX
+            ));
         }
+        Ok((start, end))
     }
 
     fn kind_name(&self) -> &'static str {
@@ -2305,20 +2314,7 @@ impl SceneSession {
                 Ok(Value::Unit)
             }
             "timeline" => {
-                let fps = a.f64_or(0, "fps", 30.0)?;
-                let start = a.f64_or(99, "start", 0.0)? as u32;
-                let end = if let Some(v) = a.kw.get("end") {
-                    v.as_f64("end")? as u32
-                } else if let Some(v) = a.get(1, "frames") {
-                    v.as_f64("frames")? as u32
-                } else {
-                    120
-                };
-                self.scene.timeline = Timeline {
-                    fps,
-                    start_frame: start,
-                    end_frame: end,
-                };
+                self.scene.timeline = a.timeline()?;
                 Ok(Value::Unit)
             }
             "look" => self.look(&a),
@@ -2956,11 +2952,11 @@ impl SceneSession {
             "anim" => {
                 let target_id = a.str_or(0, "target", "")?;
                 let (f0, f1) = a
-                    .get(1, "frames")
+                    .frames(1)
                     .ok_or("anim requires frame range start..end")?
                     .as_range("anim")?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
 
                 let base_tr = self
                     .scene
@@ -3007,13 +3003,13 @@ impl SceneSession {
             "turntable" => {
                 let target_id = a.str_or(0, "target", "")?;
                 let (f0, f1) = a
-                    .get(1, "frames")
+                    .frames(1)
                     .ok_or("turntable requires start..end")?
                     .as_range("turntable")?;
                 let deg = a.f64_or(2, "deg", 360.0)?;
                 let axis = a.str_or(99, "axis", "z")?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "linear")?)?);
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
                 let base = self
                     .scene
                     .objects
@@ -3032,8 +3028,8 @@ impl SceneSession {
             "orbit_cam" => {
                 let cam_id = a.str_or(0, "cam", "main")?;
                 let (f0, f1) = a
-                    .get(1, "frames")
-                    .or_else(|| a.get(2, "frames"))
+                    .frames(1)
+                    .or_else(|| a.frames(2))
                     .ok_or("orbit_cam requires start..end")?
                     .as_range("orbit_cam")?;
                 let target = if let Some(tv) = a.kw.get("target") {
@@ -3046,7 +3042,7 @@ impl SceneSession {
                 let radius = a.f64_or(99, "radius", 3.5)?;
                 let start_angle = a.f64_or(99, "start_angle", -45.0)?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "linear")?)?);
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
 
                 let steps = 24usize;
                 let mut pos_kfs = Vec::with_capacity(steps + 1);
@@ -3055,7 +3051,7 @@ impl SceneSession {
                     let u = s as f64 / steps as f64;
                     let eu = ease.eval(u);
                     let az = (start_angle + deg * eu).to_radians();
-                    let fr = f0 + (f1 - f0) * u;
+                    let fr = if s == steps { f1 } else { f0 + (f1 - f0) * u };
                     let p = [
                         target[0] + radius * el.cos() * az.cos(),
                         target[1] + radius * el.cos() * az.sin(),
@@ -3067,33 +3063,22 @@ impl SceneSession {
                         easing: Easing::Linear,
                     });
                 }
-                self.scene.animations.push(AnimTrack {
-                    target_id: cam_id.clone(),
-                    channel: AnimChannel::CameraPos,
-                    keyframes: pos_kfs,
-                });
-                self.scene.animations.push(AnimTrack {
-                    target_id: cam_id,
-                    channel: AnimChannel::CameraTarget,
-                    keyframes: vec![
-                        Keyframe {
-                            frame: f0,
-                            value: target,
-                            easing: Easing::Linear,
-                        },
-                        Keyframe {
-                            frame: f1,
-                            value: target,
-                            easing: Easing::Linear,
-                        },
-                    ],
-                });
+                self.put_keys(&cam_id, AnimChannel::CameraPos, pos_kfs);
+                self.push_track(
+                    &cam_id,
+                    AnimChannel::CameraTarget,
+                    f0,
+                    target,
+                    f1,
+                    target,
+                    Easing::Linear,
+                );
                 Ok(Value::Unit)
             }
             "dolly_cam" => {
                 let cam_id = a.str_or(0, "cam", "main")?;
                 let (f0, f1) = a
-                    .get(1, "frames")
+                    .frames(1)
                     .ok_or("dolly_cam requires start..end")?
                     .as_range("dolly_cam")?;
                 let from =
@@ -3107,7 +3092,7 @@ impl SceneSession {
                         .transpose()?
                         .unwrap_or([0.0, 0.0, 0.5]);
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
                 self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease);
                 self.push_track(
                     &cam_id,
@@ -3123,41 +3108,42 @@ impl SceneSession {
             "follow_path" => {
                 let target_id = a.str_or(0, "target", "")?;
                 let (f0, f1) = a
-                    .get(1, "frames")
+                    .frames(1)
                     .ok_or("follow_path requires start..end")?
                     .as_range("follow_path")?;
                 let pts = parse_vec3_list(a.kw.get("points").ok_or("follow_path requires points=[...]")?, "points")?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
-                self.extend_timeline(f1 as u32);
-                if pts.len() >= 2 {
-                    let mut kfs = Vec::with_capacity(pts.len());
-                    let m = pts.len() - 1;
-                    for (i, &p) in pts.iter().enumerate() {
-                        let fr = f0 + (f1 - f0) * (i as f64 / m as f64);
-                        kfs.push(Keyframe {
-                            frame: fr,
-                            value: p,
-                            easing: ease,
-                        });
-                    }
-                    self.scene.animations.push(AnimTrack {
-                        target_id,
-                        channel: AnimChannel::Translation,
-                        keyframes: kfs,
+                self.extend_timeline(f1);
+                if pts.len() < 2 {
+                    return Err("follow_path requires at least two points".into());
+                }
+                let mut kfs = Vec::with_capacity(pts.len());
+                let m = pts.len() - 1;
+                for (i, &p) in pts.iter().enumerate() {
+                    let fr = if i == m {
+                        f1
+                    } else {
+                        f0 + (f1 - f0) * (i as f64 / m as f64)
+                    };
+                    kfs.push(Keyframe {
+                        frame: fr,
+                        value: p,
+                        easing: ease,
                     });
                 }
+                self.put_keys(&target_id, AnimChannel::Translation, kfs);
                 Ok(Value::Unit)
             }
             "oscillate" => {
                 let target_id = a.str_or(0, "target", "")?;
                 let (f0, f1) = a
-                    .get(1, "frames")
+                    .frames(1)
                     .ok_or("oscillate requires start..end")?
                     .as_range("oscillate")?;
                 let axis = a.str_or(99, "axis", "z")?;
                 let amp = a.f64_or(99, "amp", 0.2)?;
                 let freq = a.f64_or(99, "freq", 1.0)?;
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
                 let base = self
                     .scene
                     .objects
@@ -3176,23 +3162,19 @@ impl SceneSession {
                         _ => p[2] += off,
                     }
                     kfs.push(Keyframe {
-                        frame: f0 + (f1 - f0) * u,
+                        frame: if s == steps { f1 } else { f0 + (f1 - f0) * u },
                         value: p,
                         easing: Easing::Linear,
                     });
                 }
-                self.scene.animations.push(AnimTrack {
-                    target_id,
-                    channel: AnimChannel::Translation,
-                    keyframes: kfs,
-                });
+                self.put_keys(&target_id, AnimChannel::Translation, kfs);
                 Ok(Value::Unit)
             }
             "pose" => {
                 let rig_id = a.str_or(0, "rig", "")?;
                 let bone = a.str_or(1, "bone", "")?;
                 let (f0, f1) = a
-                    .get(2, "frames")
+                    .frames(2)
                     .map(|v| v.as_range("pose"))
                     .transpose()?
                     .unwrap_or((0.0, 0.0));
@@ -3207,19 +3189,14 @@ impl SceneSession {
                         .ok_or("pose requires to=(rx,ry,rz) or rot=(...)")?
                         .as_vec3("to")?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
                 self.push_track(&rig_id, AnimChannel::BoneRotDeg { bone }, f0, from, f1, to, ease);
                 Ok(Value::Unit)
             }
             "ik" => {
                 let rig_id = a.str_or(0, "rig", "")?;
                 let tip_bone = a.str_or(99, "tip", "")?;
-                let (f0, f1) = a
-                    .get(1, "frames")
-                    .or_else(|| a.kw.get("frame"))
-                    .map(|v| v.as_range("ik"))
-                    .transpose()?
-                    .unwrap_or((0.0, 0.0));
+                let (f0, f1) = a.frames(1).map(|v| v.as_range("ik")).transpose()?.unwrap_or((0.0, 0.0));
                 let to =
                     a.kw.get("to")
                         .or_else(|| a.kw.get("target"))
@@ -3230,12 +3207,7 @@ impl SceneSession {
                 // Bones the solver may rotate, counted from the tip (Blender's chain_count); 0 = whole chain.
                 // Like Blender's one IK constraint per bone, it belongs to the tip's whole IK track: `chain=` on
                 // any ik() call for this tip sets it, calls without it keep the current value.
-                let existing = self.scene.animations.iter_mut().find_map(|t| match &mut t.channel {
-                    AnimChannel::IkTarget { tip_bone: tb, chain } if t.target_id == rig_id && *tb == tip_bone => {
-                        Some(chain)
-                    }
-                    _ => None,
-                });
+                let existing = self.ik_channel(&rig_id, &tip_bone);
                 let chain = match a.kw.get("chain") {
                     Some(v) => {
                         let c = v.as_f64("chain")?;
@@ -3259,7 +3231,7 @@ impl SceneSession {
                         pole,
                     });
                 }
-                self.extend_timeline(f1 as u32);
+                self.extend_timeline(f1);
                 self.push_track(
                     &rig_id,
                     AnimChannel::IkTarget { tip_bone, chain },
@@ -3814,75 +3786,6 @@ impl SceneSession {
         }
 
         Ok(Value::Mesh(part))
-    }
-
-    fn extend_timeline(&mut self, end_frame: u32) {
-        if end_frame > self.scene.timeline.end_frame {
-            self.scene.timeline.end_frame = end_frame;
-        }
-    }
-
-    fn push_track(
-        &mut self,
-        target_id: &str,
-        channel: AnimChannel,
-        f0: f64,
-        v0: [f64; 3],
-        f1: f64,
-        v1: [f64; 3],
-        easing: Easing,
-    ) {
-        if let Some(existing) = self
-            .scene
-            .animations
-            .iter_mut()
-            .find(|t| t.target_id == target_id && t.channel == channel)
-        {
-            if existing
-                .keyframes
-                .last()
-                .map(|k| (k.frame - f0).abs() < 1e-6)
-                .unwrap_or(false)
-            {
-                if let Some(last) = existing.keyframes.last_mut() {
-                    last.easing = easing;
-                }
-            } else {
-                existing.keyframes.push(Keyframe {
-                    frame: f0,
-                    value: v0,
-                    easing,
-                });
-            }
-            if (f1 - f0).abs() > 1e-6 {
-                existing.keyframes.push(Keyframe {
-                    frame: f1,
-                    value: v1,
-                    easing: Easing::Linear,
-                });
-            }
-            existing
-                .keyframes
-                .sort_by(|a, b| a.frame.partial_cmp(&b.frame).unwrap_or(std::cmp::Ordering::Equal));
-        } else {
-            let mut kfs = vec![Keyframe {
-                frame: f0,
-                value: v0,
-                easing,
-            }];
-            if (f1 - f0).abs() > 1e-6 {
-                kfs.push(Keyframe {
-                    frame: f1,
-                    value: v1,
-                    easing: Easing::Linear,
-                });
-            }
-            self.scene.animations.push(AnimTrack {
-                target_id: target_id.to_string(),
-                channel,
-                keyframes: kfs,
-            });
-        }
     }
 }
 
