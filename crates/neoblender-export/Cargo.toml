@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 neoblender-ir = { path = "../neoblender-ir" }
+neoblender-kernel = { path = "../neoblender-kernel" }
 neoblender-image = { path = "../neoblender-image" }
 serde.workspace = true
 serde_json.workspace = true
@@ -13,3 +14,4 @@ rayon.workspace = true
 crc32fast = "1.5"
 itoa = "1"
 base64.workspace = true
+bytemuck = "1"

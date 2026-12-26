@@ -42,6 +42,14 @@ pub struct TriMesh {
     pub texture_spaces: Vec<Option<Mat4>>,
 }
 
+/// A split mesh can borrow every vertex attribute except its shading normals.
+/// Each output vertex keeps its original index into those attributes.
+pub struct SplitCornerNormals<N> {
+    pub source: Vec<u32>,
+    pub normals: Vec<N>,
+    pub indices: Vec<[u32; 3]>,
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -335,6 +343,12 @@ impl TriMesh {
     pub fn compute_normals(&mut self, smooth_angle_deg: f64) {
         self.smooth_angle_deg = smooth_angle_deg;
         self.source_normals = false;
+        self.normals = self.generated_normals();
+    }
+
+    /// Area-weighted vertex normals for readers that cannot change the
+    /// source mesh. The smoothing angle is applied later at face corners.
+    pub fn generated_normals(&self) -> Vec<[f64; 3]> {
         let n_verts = self.positions.len();
         let mut accum = vec![Vec3::ZERO; n_verts];
         for &[ia, ib, ic] in &self.indices {
@@ -346,7 +360,7 @@ impl TriMesh {
             accum[ib as usize] += fn_area;
             accum[ic as usize] += fn_area;
         }
-        self.normals = accum
+        accum
             .into_iter()
             .map(|n| {
                 let len = n.length();
@@ -356,13 +370,18 @@ impl TriMesh {
                     [0.0, 0.0, 1.0]
                 }
             })
-            .collect();
+            .collect()
     }
 
     /// Triplanar / box projection UVs (scale-consistent for procedural/PBR textures).
     pub fn compute_box_uvs(&mut self) {
-        let mut uvs = vec![[0.0f64; 2]; self.positions.len()];
-        for (i, &p) in self.positions.iter().enumerate() {
+        self.uvs = self.box_uvs().collect();
+    }
+
+    /// Project directly from the source normals, falling back to +Z
+    /// for a missing entry. Exporters can consume this one vertex at a time.
+    pub fn box_uvs(&self) -> impl ExactSizeIterator<Item = [f64; 2]> + '_ {
+        self.positions.iter().enumerate().map(|(i, &p)| {
             let n = if i < self.normals.len() {
                 self.normals[i]
             } else {
@@ -371,15 +390,14 @@ impl TriMesh {
             let ax = n[0].abs();
             let ay = n[1].abs();
             let az = n[2].abs();
-            uvs[i] = if az >= ax && az >= ay {
+            if az >= ax && az >= ay {
                 [p[0], p[1]]
             } else if ax >= ay {
                 [p[1], p[2]]
             } else {
                 [p[0], p[2]]
-            };
-        }
-        self.uvs = uvs;
+            }
+        })
     }
 
     pub fn face_normal(&self, tri_idx: usize) -> Vec3 {
@@ -418,40 +436,53 @@ impl TriMesh {
         h.finish(&self.indices)
     }
 
+    // Shading has a much smaller degeneracy threshold than Vec3::normalized.
+    fn shading_normal(&self, tri: [u32; 3]) -> Vec3 {
+        let [a, b, c] = tri.map(|i| i as usize);
+        let pos = |i: usize| Vec3::from_array(self.positions[i]);
+        if a >= self.positions.len() || b >= self.positions.len() || c >= self.positions.len() {
+            return Vec3::ZERO;
+        }
+        let n = (pos(b) - pos(a)).cross(pos(c) - pos(a));
+        let l = n.length();
+        if l < 1e-24 {
+            Vec3::ZERO
+        } else {
+            n / l
+        }
+    }
+
     /// Per-corner shading normals with Blender's split-normal rule, the same one the
     /// path tracer shades with: faces are smooth, edges whose dihedral angle exceeds
     /// `smooth_angle_deg` are sharp (<= 0: flat, >= 179.9: all manifold edges smooth),
     /// non-manifold edges are sharp, and each corner takes the corner-angle-weighted
     /// average of the face normals in its smooth fan. Degenerate triangles keep a zero normal.
     pub fn corner_normals(&self) -> Vec<[[f64; 3]; 3]> {
+        if self.smooth_angle_deg <= 0.0 {
+            return self
+                .indices
+                .iter()
+                .map(|&t| [self.shading_normal(t).to_array(); 3])
+                .collect();
+        }
+        self.smooth_corners(|n| n)
+    }
+
+    // A caller can either store the normal itself or give each smooth
+    // fan a compact handle. Every corner in a fan uses the same sum.
+    fn smooth_corners<N: Copy>(&self, mut encode: impl FnMut([f64; 3]) -> N) -> Vec<[N; 3]> {
         let n_verts = self.positions.len();
         let pos = |i: usize| Vec3::from_array(self.positions[i]);
-        let mut tri_geo = Vec::with_capacity(self.indices.len());
-        for t in &self.indices {
-            let [a, b, c] = t.map(|i| i as usize);
-            if a >= n_verts || b >= n_verts || c >= n_verts {
-                tri_geo.push(Vec3::ZERO);
-                continue;
-            }
-            let n = (pos(b) - pos(a)).cross(pos(c) - pos(a));
-            let l = n.length();
-            if l < 1e-24 {
-                tri_geo.push(Vec3::ZERO);
-                continue;
-            }
-            tri_geo.push(n / l);
-        }
-        let mut corners: Vec<[[f64; 3]; 3]> = tri_geo.iter().map(|g| [g.to_array(); 3]).collect();
         let angle = self.smooth_angle_deg;
-        if angle <= 0.0 {
-            return corners;
-        }
+        let tri_geo: Vec<_> = self.indices.iter().map(|&t| self.shading_normal(t)).collect();
+        let mut corners = vec![[encode([0.; 3]); 3]; self.indices.len()];
         let all_smooth = angle >= 179.9;
         let cos_sharp = angle.clamp(0.0, 180.0).to_radians().cos();
         use crate::smoothing::{corner, incident_faces, SmoothFans};
         let (offsets, faces) = incident_faces(n_verts, &self.indices, |t| tri_geo[t] != Vec3::ZERO);
         let mut work = SmoothFans::new(0, n_verts);
         let mut acc = Vec::new();
+        let mut values = Vec::new();
         for (v, span) in offsets.windows(2).enumerate() {
             let ts = &faces[span[0]..span[1]];
             if ts.is_empty() {
@@ -474,72 +505,133 @@ impl TriMesh {
                 };
                 acc[root] += tri_geo[t] * w;
             }
+            values.clear();
+            values.resize(ts.len(), None);
             for (&t, &root) in ts.iter().zip(roots) {
                 let t = t as usize;
-                let s = acc[root];
-                let l = s.length();
-                corners[t][corner(self.indices[t], v).0] = if l > 1e-12 {
-                    (s / l).to_array()
-                } else {
-                    tri_geo[t].to_array()
-                };
+                let value = values[root].unwrap_or_else(|| {
+                    let s = acc[root];
+                    let l = s.length();
+                    if l > 1e-12 {
+                        let value = encode((s / l).to_array());
+                        values[root] = Some(value);
+                        value
+                    } else {
+                        // A cancelling fan falls back to each face separately.
+                        encode(tri_geo[t].to_array())
+                    }
+                });
+                corners[t][corner(self.indices[t], v).0] = value;
             }
         }
         corners
+    }
+
+    /// Assign split vertices in first corner order, rounding only for the
+    /// equality test. Encode the first exact normal for each variant in the
+    /// caller's output format. Authored normals need no split or remapping.
+    pub fn split_corner_normals<N: Copy>(&self, encode: impl Fn([f64; 3]) -> N) -> Option<SplitCornerNormals<N>> {
+        if self.source_normals && self.normals.len() == self.positions.len() {
+            return None;
+        }
+        let flat = self.smooth_angle_deg <= 0.;
+        let corners = self.indices.len() * 3;
+        let capacity = if flat {
+            corners
+        } else {
+            self.positions.len().min(corners)
+        };
+        // The common case is a single normal, or just a few at a
+        // crease. Bound the local search at high-valence vertices.
+        let mut head = vec![u32::MAX; self.positions.len()];
+        let mut links: Vec<([i32; 3], u32)> = Vec::with_capacity(capacity);
+        let mut overflow = HashMap::new();
+        let mut source = Vec::with_capacity(capacity);
+        let mut normals = Vec::with_capacity(capacity);
+        let mut variant = |v: u32, key: [i32; 3]| {
+            let first = &mut head[v as usize];
+            let mut slot = *first;
+            let mut depth = 0;
+            while slot != u32::MAX && depth < 8 {
+                let (normal, next) = links[slot as usize];
+                if key == normal {
+                    return slot;
+                }
+                slot = next;
+                depth += 1;
+            }
+            let id = source.len() as u32;
+            if depth == 8 {
+                let slot = *overflow.entry((v, key)).or_insert(id);
+                if slot != id {
+                    return slot;
+                }
+            }
+            source.push(v);
+            links.push((key, *first));
+            if depth < 8 {
+                *first = id;
+            }
+            id
+        };
+        let key = |n: [f64; 3]| n.map(|x| (x * 1e6).round() as i32);
+        let indices = if flat {
+            // All three corners share the face normal. Never materialize
+            // the three double-precision vectors per triangle.
+            let mut indices = Vec::with_capacity(self.indices.len());
+            for &tri in &self.indices {
+                let n = self.shading_normal(tri).to_array();
+                let slot = key(n);
+                let value = encode(n);
+                indices.push(tri.map(|v| {
+                    let i = variant(v, slot);
+                    if i as usize == normals.len() {
+                        normals.push(value);
+                    }
+                    i
+                }));
+            }
+            indices
+        } else {
+            // Fans are visited in source vertex order. Replace their
+            // handles in-place with final indices in first corner order.
+            let mut fans = Vec::with_capacity(capacity + 1);
+            let mut indices = self.smooth_corners(|n| {
+                let id = fans.len() as u32;
+                fans.push((key(n), encode(n)));
+                id
+            });
+            for (tri, row) in self.indices.iter().zip(&mut indices) {
+                for (&v, index) in tri.iter().zip(row) {
+                    let (slot, value) = fans[*index as usize];
+                    let i = variant(v, slot);
+                    if i as usize == normals.len() {
+                        normals.push(value);
+                    }
+                    *index = i;
+                }
+            }
+            indices
+        };
+        Some(SplitCornerNormals {
+            source,
+            normals,
+            indices,
+        })
     }
 
     /// A copy whose vertices are split wherever corner normals differ, with those
     /// normals stored per vertex (what a glTF consumer needs to shade like the
     /// path tracer / Blender). Returns the copy and, per new vertex, its source vertex.
     pub fn with_split_corner_normals(&self) -> (TriMesh, Vec<u32>) {
-        if self.source_normals && self.normals.len() == self.positions.len() {
+        let Some(SplitCornerNormals {
+            source: src,
+            normals,
+            indices,
+        }) = self.split_corner_normals(|n| n)
+        else {
             return (self.clone(), (0..self.positions.len() as u32).collect());
-        }
-        let corners = self.corner_normals();
-        // The common case is a single normal, or just a few at a
-        // crease. Bound the local search at high-valence vertices.
-        let mut head = vec![u32::MAX; self.positions.len()];
-        let mut links: Vec<([i32; 3], u32)> = Vec::with_capacity(self.positions.len());
-        let mut overflow = HashMap::new();
-        let mut src = Vec::with_capacity(self.positions.len());
-        let mut normals = Vec::with_capacity(self.positions.len());
-        let mut indices = Vec::with_capacity(self.indices.len());
-        for (t, tri) in self.indices.iter().enumerate() {
-            let mut out = [0u32; 3];
-            for k in 0..3 {
-                let n = corners[t][k];
-                let key = n.map(|x| (x * 1e6).round() as i32);
-                let first = &mut head[tri[k] as usize];
-                let mut slot = *first;
-                let mut depth = 0;
-                while slot != u32::MAX && depth < 8 {
-                    let (normal, next) = links[slot as usize];
-                    if key == normal {
-                        break;
-                    }
-                    slot = next;
-                    depth += 1;
-                }
-                if depth == 8 {
-                    let extra = overflow.entry((tri[k], key)).or_insert(u32::MAX);
-                    slot = *extra;
-                    if slot == u32::MAX {
-                        *extra = src.len() as u32;
-                    }
-                }
-                if slot == u32::MAX {
-                    slot = src.len() as u32;
-                    src.push(tri[k]);
-                    normals.push(n);
-                    links.push((key, *first));
-                    if depth < 8 {
-                        *first = slot;
-                    }
-                }
-                out[k] = slot;
-            }
-            indices.push(out);
-        }
+        };
         let pick2 = |v: &Vec<[f64; 2]>| {
             if v.len() == self.positions.len() {
                 src.iter().map(|&i| v[i as usize]).collect()
@@ -679,6 +771,32 @@ mod corner_normal_tests {
                 assert_eq!(out.normals[v as usize], expected);
             }
         }
+    }
+
+    #[test]
+    fn splitting_keeps_tiny_faces_cancelling_fans_and_the_first_unrounded_normal() {
+        let mut mesh = TriMesh {
+            positions: vec![[0.; 3], [1e-9, 0., 0.], [0., 1e-9, 0.]],
+            indices: vec![[0, 1, 2], [2, 1, 0]],
+            ..TriMesh::default()
+        };
+        for angle in [0., 180.] {
+            mesh.smooth_angle_deg = angle;
+            // Opposite normals cancel at 180 degrees, even though both
+            // faces are large enough for a valid geometric normal.
+            let split = mesh.split_corner_normals(|n| n).unwrap();
+            assert_eq!(split.source, [0, 1, 2, 2, 1, 0]);
+            assert!(split.normals[..3].iter().all(|n| n[2] > 0.99999));
+            assert!(split.normals[3..].iter().all(|n| n[2] < -0.99999));
+        }
+        mesh.positions = vec![[0.; 3], [1., 0., 0.], [0., 1., 3e-7], [0., 1., 4e-7]];
+        mesh.indices = vec![[1, 2, 0], [1, 3, 0]];
+        mesh.smooth_angle_deg = 0.;
+        let split = mesh.split_corner_normals(|n| n).unwrap();
+        assert_eq!(split.indices, [[0, 1, 2], [0, 3, 2]]);
+        assert_eq!(split.source, [1, 2, 0, 3]);
+        assert_eq!(split.normals[0], mesh.face_normal(0).to_array());
+        assert_ne!(split.normals[0], mesh.face_normal(1).to_array());
     }
 
     #[test]

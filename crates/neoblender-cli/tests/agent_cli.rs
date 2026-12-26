@@ -542,6 +542,218 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
 }
 
 #[test]
+fn three_zoom_preserves_rigid_exports_and_checks_motion_before_writing() {
+    let dir = std::env::temp_dir().join(format!("nb-three-zoom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"p = cube(1)
+cam("c",pos=(0,-3,0),target=(0,0,0),lens=38,dof_focus=3,dof_fstop=2)"#,
+            true,
+        )
+        .unwrap();
+    let s = &session.scene;
+    let frame = |lens, focus, stop| {
+        let mut camera = s.cameras[0].clone();
+        camera.lens_mm = lens;
+        camera.dof_focus_dist = Some(focus);
+        camera.dof_fstop = Some(stop);
+        serde_json::json!({
+            "objects":s.objects,"cameras":[camera],"lights":s.lights,"environment":s.environment,
+            "render":{"look":"agx","exposure":0.}
+        })
+    };
+    let mut capture = serde_json::json!({
+        "format":"neoblender-three-capture-v1","fps":24,"width":80,"height":48,
+        "meshes":s.meshes,"materials":s.materials,"frames":[frame(38.,3.,2.),frame(56.,4.,4.)]
+    });
+    let path = dir.join("clip.json");
+    std::fs::write(&path, capture.to_string()).unwrap();
+    let run = |args: &[&str], success| {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DEVICE", "cpu")
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_DENOISER", "atrous")
+            .args(["render", "clip.json", "--json", "--device", "cpu", "-s", "2"]);
+        run_cli(&mut cli, args, success)
+    };
+    run(&["--out", "shot.glb", "--out", "shot.usda", "--frame", "1"], true);
+    let glb = std::fs::read(dir.join("shot.glb")).unwrap();
+    let size = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let header = std::str::from_utf8(&glb[20..20 + size]).unwrap();
+    assert!(header.contains("/cameras/0/perspective/yfov"));
+    let usd = std::fs::read_to_string(dir.join("shot.usda")).unwrap();
+    for prop in ["focalLength", "focusDistance", "fStop"] {
+        assert!(usd.contains(&format!("{prop}.timeSamples")));
+    }
+    // A movie, two timeline exports and a selected-frame preview all share
+    // the asset pool. Running them together must not change any of them.
+    let verify_outputs = |animated: bool| {
+        run(&["--frame", "1", "--render", "only.png", "--view", "camera"], true);
+        run(&["--frame", "1", "--out", "only.glb", "--out", "only.usda"], true);
+        run(&["--mp4", "only.mp4", "--no-denoise", "--seed", "73"], true);
+        run(
+            &[
+                "--mp4",
+                "all.mp4",
+                "--no-denoise",
+                "--seed",
+                "73",
+                "--frame",
+                "1",
+                "--out",
+                "all.glb",
+                "--out",
+                "all.usda",
+                "--render",
+                "all.png",
+                "--view",
+                "camera",
+            ],
+            true,
+        );
+        for ext in ["png", "glb", "usda"] {
+            assert_eq!(
+                std::fs::read(dir.join(format!("all.{ext}"))).unwrap(),
+                std::fs::read(dir.join(format!("only.{ext}"))).unwrap(),
+                "{ext} changed when sharing assets"
+            );
+        }
+        let usd = std::fs::read_to_string(dir.join("all.usda")).unwrap();
+        assert_eq!(usd.contains("focalLength.timeSamples"), animated);
+        assert_eq!(
+            decode_rgb_movie(&dir.join("all.mp4")),
+            decode_rgb_movie(&dir.join("only.mp4"))
+        );
+    };
+    verify_outputs(true);
+    // A standalone contact sheet covers the same animation as one bundled
+    // with an export, even when a particular still was also selected.
+    let verify_sheet = |sampled| {
+        let pixels = |path: &str| {
+            let mut reader = png::Decoder::new(std::fs::File::open(dir.join(path)).unwrap())
+                .read_info()
+                .unwrap();
+            let mut bytes = vec![0; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut bytes).unwrap();
+            assert_eq!(info.color_type, png::ColorType::Rgba);
+            (bytes, info.width as usize)
+        };
+        let crop = |path: &str, column: usize, row: usize| {
+            let (data, width) = pixels(path);
+            let mut region = Vec::new();
+            for y in 32..109 {
+                let offset = ((row * 150 + y) * width + column * 200 + 50) * 4;
+                region.extend_from_slice(&data[offset..offset + 400]);
+            }
+            region
+        };
+        for (f, path) in [("0", "first.png"), ("1", "last.png")] {
+            run(
+                &[
+                    "--frame",
+                    f,
+                    "--render",
+                    path,
+                    "--view",
+                    "camera",
+                    "-W",
+                    "200",
+                    "-H",
+                    "150",
+                    "--studio-samples",
+                    "4",
+                ],
+                true,
+            );
+        }
+        run(&["--filmstrip", "sheet.png", "--studio-samples", "4"], true);
+        run(
+            &[
+                "--frame",
+                "1",
+                "--render",
+                "single.png",
+                "--view",
+                "camera",
+                "-W",
+                "200",
+                "-H",
+                "150",
+                "--filmstrip",
+                "combo.png",
+                "--studio-samples",
+                "4",
+                "--out",
+                "bundle.glb",
+                "--mp4",
+                "clip.mp4",
+                "--mp4-range",
+                "0:0",
+                "--no-denoise",
+            ],
+            true,
+        );
+        let first = crop("first.png", 0, 0);
+        let last = crop("last.png", 0, 0);
+        assert_ne!(first, last);
+        assert_eq!(crop("sheet.png", 0, 0), first);
+        assert_eq!(crop("sheet.png", 2, 2), last);
+        if sampled {
+            for slot in 0..9 {
+                let reference = if slot < 4 { &first } else { &last };
+                assert_eq!(&crop("sheet.png", slot % 3, slot / 3), reference);
+            }
+        }
+        assert_eq!(
+            std::fs::read(dir.join("combo.png")).unwrap(),
+            std::fs::read(dir.join("sheet.png")).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(dir.join("single.png")).unwrap(),
+            std::fs::read(dir.join("last.png")).unwrap()
+        );
+    };
+    verify_sheet(false);
+    let filtered = run(&["--mp4", "out.mp4", "--temporal-filter"], true);
+    assert_eq!(filtered["artifacts"][0]["details"]["temporal_filter"], "cpu-reproject");
+    let dest = dir.join("out.mp4");
+    let original = std::fs::read(&dest).unwrap();
+    for args in [
+        vec!["--mp4", "out.mp4", "--temporal-filter", "--shutter", ".5"],
+        vec!["--mp4", "out.mp4", "--motion-steps", "0"],
+        vec!["--mp4", "out.mp4", "--shutter"],
+    ] {
+        run(&args, false);
+        assert_eq!(std::fs::read(&dest).unwrap(), original);
+    }
+    capture["frames"][1]["cameras"][0]["dof_fstop"] = Value::Null;
+    std::fs::write(path, capture.to_string()).unwrap();
+    verify_outputs(false);
+    // Sampled geometry can refer to an asset missing from the selected pose.
+    let id = s.objects.keys().next().unwrap();
+    let mesh = capture["meshes"][&s.objects[id].mesh_id].take();
+    capture["meshes"].as_object_mut().unwrap().clear();
+    let mut wider = mesh.clone();
+    for vertex in wider["positions"].as_array_mut().unwrap() {
+        vertex[0] = Value::from(vertex[0].as_f64().unwrap() * 1.35);
+    }
+    capture["meshes"]["early"] = wider;
+    capture["meshes"]["late"] = mesh;
+    capture["frames"][0]["objects"][id]["mesh_id"] = Value::from("early");
+    capture["frames"][1]["objects"][id]["mesh_id"] = Value::from("late");
+    std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+    verify_sheet(true);
+    let invalid = run(&["--mp4", "out.mp4", "--shutter", ".5"], false);
+    assert!(invalid["error"]["message"].as_str().unwrap().contains("rigid"));
+    assert_eq!(std::fs::read(dest).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn video_timings_cover_studio_and_explicit_cpu() {
     let dir = std::env::temp_dir().join(format!("nb-video-timing-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -602,6 +814,123 @@ fn decode_rgb_movie(dst: &Path) -> Vec<u8> {
         .unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     out.stdout
+}
+
+#[test]
+fn sampled_camera_batches_match_independent_stills_across_scene_changes() {
+    let dir = std::env::temp_dir().join(format!("nb-sampled-views-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"
+part = cube(1) | mat("gold")
+other = box(.8,.6,1.1) | mat("matte_black") | move(1.1,0,0)
+bulb = cube(.2) | mat("emissive_cyan", emission_strength=1) | move(-1,0,.5)
+light_area("key",pos=(2,-4,5),energy=400)
+cam("c",pos=(0,-4,1),target=(0,0,0),lens=38)
+"#,
+            true,
+        )
+        .unwrap();
+    let s = &session.scene;
+    let mut frames = Vec::new();
+    for i in 0..12 {
+        // Hold the entire stage and camera from frame 7, changing only lamps.
+        let pose = i.min(7) as f64;
+        let mut camera = s.cameras[0].clone();
+        camera.up[0] += 0.12 * pose;
+        camera.lens_mm += 2. * pose;
+        let mut objects = s.objects.clone();
+        let mut lights = s.lights.clone();
+        let mut environment = s.environment.clone();
+        if i == 3 {
+            objects.get_mut("part").unwrap().material_id = s.objects["other"].material_id.clone();
+            objects.get_mut("bulb").unwrap().material_id = s.objects["other"].material_id.clone();
+        }
+        if i == 4 {
+            objects.remove("other");
+            objects.get_mut("part").unwrap().transform.translation[0] += 0.5;
+        }
+        match i {
+            5 | 9 => lights.clear(),
+            6 => environment.strength = 0.,
+            8 => lights[0].energy = 0.,
+            10 => {
+                lights[0].kind = neoblender_ir::LightKind::Point {
+                    position: [-1., -2., 1.],
+                    radius: 0.1,
+                };
+                lights[0].color = [0.1, 1., 0.3];
+            }
+            _ => {}
+        }
+        frames.push(serde_json::json!({
+            "objects":objects,"cameras":[camera],"lights":lights,"environment":environment,
+            "render":{"look":if i==2 {"standard"} else {"agx"}, "exposure":pose * 0.07}
+        }));
+    }
+    let count = frames.len();
+    let capture = serde_json::json!({
+        "format":"neoblender-three-capture-v1","fps":24,"width":48,"height":32,
+        "meshes":s.meshes,"materials":s.materials,"frames":frames
+    });
+    std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+    let run = |args: &[&str]| {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_CACHE_DIR", &dir)
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_VIDEO_RGB", "1")
+            .args([
+                "render",
+                "clip.json",
+                "--device",
+                "cpu",
+                "-s",
+                "2",
+                "--seed",
+                "73",
+                "--no-denoise",
+                "--json",
+            ]);
+        run_cli(&mut cli, args, true)
+    };
+    run(&[
+        "--mp4",
+        "clip.mp4",
+        "--mp4-range",
+        &format!("1:{}", count - 1),
+        "--frame",
+        "0",
+        "--pathtrace",
+        "picked.png",
+    ]);
+    let movie = decode_rgb_movie(&dir.join("clip.mp4"));
+    let mut expected = Vec::new();
+    for i in 0..count {
+        run(&["--pathtrace", "still.png", "--frame", &i.to_string()]);
+        let png = std::fs::read(dir.join("still.png")).unwrap();
+        if i == 0 {
+            assert_eq!(std::fs::read(dir.join("picked.png")).unwrap(), png);
+        } else {
+            let image = neoblender_render::decode_reference(&png).unwrap();
+            for pixel in image.rgba.chunks_exact(4) {
+                expected.extend_from_slice(&pixel[..3]);
+            }
+        }
+    }
+    assert_eq!(movie.len(), (count - 1) * 48 * 32 * 3);
+    assert_eq!(movie.len(), expected.len());
+    for (i, (got, want)) in movie
+        .chunks_exact(48 * 32 * 3)
+        .zip(expected.chunks_exact(48 * 32 * 3))
+        .enumerate()
+    {
+        assert!(got == want, "sampled RGB frame {} differed from its still", i + 1);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

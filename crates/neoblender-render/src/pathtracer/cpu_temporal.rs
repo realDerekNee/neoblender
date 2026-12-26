@@ -3,7 +3,7 @@
 use super::{
     add,
     cpu_samples::{primary, Targets},
-    len, scale, sub, CpuCam, CpuSamples, Ctx, EvaluatedFrame, ImageBuffer, PendingAnimFrame, Scene, Window,
+    dot, len, scale, sub, CpuCam, CpuSamples, Ctx, EvaluatedFrame, ImageBuffer, PendingAnimFrame, Scene, Window,
 };
 use crate::haze::CameraRays;
 use crate::temporal::CameraFrame;
@@ -19,8 +19,60 @@ struct Surface {
     distance: f32,
 }
 
+/// Thin-lens blur radius in pixels at an axial surface depth.
+/// This needs two constants per observation and no per-pixel storage.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Defocus {
+    scale: f32,
+    bias: f32,
+}
+
+impl Defocus {
+    fn new((aperture, focus): (f32, f32), width: usize, half_w: f32) -> Self {
+        if aperture <= 0. {
+            return Self::default();
+        }
+        let scale = aperture * (0.5 * width as f32 / half_w);
+        Self {
+            scale,
+            bias: scale / focus,
+        }
+    }
+
+    fn scaled(self, ratio: f32) -> Self {
+        Self {
+            scale: self.scale * ratio,
+            bias: self.bias * ratio,
+        }
+    }
+
+    fn radius(self, depth: f32) -> f32 {
+        if self.scale == 0. {
+            0.
+        } else {
+            self.scale / depth - self.bias
+        }
+    }
+
+    fn agrees(self, previous: Self, z: f32, old_z: f32) -> bool {
+        // The circular pupil produces the same disc on either side
+        // of the focal plane. Allow the 3x3 footprint plus a fraction
+        // of the blur the two observations already have in common.
+        let r = self.radius(z).abs();
+        let old = previous.radius(old_z).abs();
+        (r - old).abs() <= 1.5 + 0.5 * r.min(old)
+    }
+
+    fn always_agrees(self, previous: Self) -> bool {
+        // At constant projected aperture this bounds the difference
+        // at every depth. Includes the common pair of pinhole frames.
+        self.scale == previous.scale && (self.bias - previous.bias).abs() <= 1.5
+    }
+}
+
 struct Observation {
     camera: CameraFrame,
+    blur: Defocus,
     surfaces: Vec<Surface>,
     worlds: Vec<Option<Mat4>>,
 }
@@ -91,19 +143,31 @@ struct Reprojection<'a> {
     w: usize,
     h: usize,
     fixed_view: bool,
+    fixed_blur: bool,
+    blur: Defocus,
+    old_blur: Defocus,
     tolerance: f32,
 }
 
 impl<'a> Reprojection<'a> {
     fn new(now: &'a Observation, old: &'a Observation, motion: &'a [Motion], w: usize, h: usize) -> Self {
         let pixel_width = 2. * (old.camera.half_w / w as f32).max(old.camera.half_h / h as f32);
+        // Compare blur in the same film coordinates. A zoom also
+        // enlarges the reprojected footprint of the old observation.
+        // Work in pixels of the wider view so the rule is symmetric.
+        let half_w = now.camera.half_w.max(old.camera.half_w);
+        let blur = now.blur.scaled(now.camera.half_w / half_w);
+        let old_blur = old.blur.scaled(old.camera.half_w / half_w);
         Self {
             now,
             old,
+            blur,
+            old_blur,
             motion,
             w,
             h,
             fixed_view: now.camera == old.camera,
+            fixed_blur: blur.always_agrees(old_blur),
             tolerance: (pixel_width * 3.).clamp(0.001, 0.03),
         }
     }
@@ -124,8 +188,20 @@ impl<'a> Reprojection<'a> {
         match m {
             Motion::Unknown => return None,
             Motion::Fixed if self.fixed_view => {
-                // A moving foreground can still uncover this surface.
-                return self.agrees(surface, i, surface.distance).then_some(Match::Fixed);
+                if !self.agrees(surface, i, surface.distance) {
+                    return None;
+                }
+                if self.fixed_blur {
+                    return Some(Match::Fixed);
+                }
+                let ray = self.now.camera.ray_dir(
+                    (i % self.w) as f32 + 0.5,
+                    (i / self.w) as f32 + 0.5,
+                    self.w as f32,
+                    self.h as f32,
+                );
+                let z = dot(ray, self.now.camera.fwd) * surface.distance;
+                return self.blur.agrees(self.old_blur, z, z).then_some(Match::Fixed);
             }
             _ => {}
         }
@@ -147,6 +223,17 @@ impl<'a> Reprojection<'a> {
             }
             sub(pos, old.camera.eye)
         };
+        if self.blur.scale != 0. || self.old_blur.scale != 0. {
+            let z = dot(ray, camera.fwd) * surface.distance;
+            let old_z = if surface.object == SKY {
+                f32::INFINITY
+            } else {
+                dot(dir, old.camera.fwd)
+            };
+            if !self.blur.agrees(self.old_blur, z, old_z) {
+                return None;
+            }
+        }
         let (u, v) = old.camera.project_dir(dir, wf, hf)?;
         let (u, v) = (u - 0.5, v - 0.5);
         if !(u >= 0. && u <= wf - 1. && v >= 0. && v <= hf - 1.) {
@@ -178,6 +265,7 @@ impl History {
         frame: &EvaluatedFrame,
         ctx: &Ctx,
         rays: &CameraRays,
+        lens: (f32, f32),
         samples: &mut CpuSamples,
     ) -> f64 {
         let start = Instant::now();
@@ -218,6 +306,7 @@ impl History {
         };
         let current = Observation {
             camera,
+            blur: Defocus::new(lens, w, camera.half_w),
             surfaces,
             worlds: worlds(scene, frame),
         };
@@ -553,6 +642,7 @@ mod tests {
 
     fn observation() -> Observation {
         Observation {
+            blur: Defocus::default(),
             camera: CameraFrame {
                 eye: [0.; 3],
                 fwd: [0., 0., -1.],
@@ -570,6 +660,108 @@ mod tests {
             ],
             worlds: vec![Some(Mat4::IDENTITY)],
         }
+    }
+
+    #[test]
+    fn changing_focus_rejects_a_stale_disc_even_when_the_view_is_fixed() {
+        let mut now = observation();
+        let mut old = observation();
+        let fixed = [Motion::Fixed];
+        let check = |now: &Observation, old: &Observation| Reprojection::new(now, old, &fixed, 5, 5).project(12);
+        now.blur = Defocus::new((0.1, 5.), 1000, 0.5);
+        old.blur = Defocus::new((0.1, 8.), 1000, 0.5);
+        assert_eq!(check(&now, &old), None);
+        old.blur = Defocus::new((0.1, 5.025), 1000, 0.5);
+        assert_eq!(check(&now, &old), Some(Match::Fixed));
+        // A stop change leaves the focal plane sharp.
+        old.blur = Defocus::new((0.05, 5.), 1000, 0.5);
+        assert_eq!(check(&now, &old), Some(Match::Fixed));
+        now.surfaces[12].distance = 10.;
+        old.surfaces[12] = now.surfaces[12];
+        assert_eq!(check(&now, &old), None);
+        now.surfaces[12] = Surface {
+            object: SKY,
+            distance: f32::INFINITY,
+        };
+        old.surfaces[12] = now.surfaces[12];
+        assert_eq!(check(&now, &old), None);
+        old.blur = now.blur;
+        assert_eq!(check(&now, &old), Some(Match::Fixed));
+    }
+
+    #[test]
+    fn blur_follows_axial_depth_after_reprojection_and_respects_units() {
+        let mut now = observation();
+        let mut old = observation();
+        now.blur = Defocus::new((0.02, 5.), 2000, 0.4);
+        let mm = Defocus::new((20., 5000.), 2000, 0.4);
+        assert!(now.blur.agrees(mm, 4., 4000.));
+        old.blur = now.blur;
+        old.camera.eye = [0., 0., 5.];
+        old.surfaces[12].distance = 10.;
+        let fixed = [Motion::Fixed];
+        let check = |old: &Observation| Reprojection::new(&now, old, &fixed, 5, 5).project(12);
+        assert_eq!(check(&old), None);
+        old.blur = Defocus::new((0.02, 10.), 2000, 0.4);
+        assert_eq!(check(&old), Some(Match::Projected([2., 2.])));
+    }
+
+    #[test]
+    fn blur_accounts_for_moving_depth_even_with_an_unchanged_lens() {
+        let mut now = observation();
+        let mut old = observation();
+        now.blur = Defocus::new((0.1, 5.), 1000, 0.5);
+        old.blur = now.blur;
+        let deeper = [Motion::Transformed(Mat4::from_translation(Vec3::new(0., 0., -5.)))];
+        old.surfaces[12].distance = 10.;
+        let check = |old: &Observation| Reprojection::new(&now, old, &deeper, 5, 5).project(12);
+        assert_eq!(check(&old), None);
+        old.blur = Defocus::new((0.1, 10.), 1000, 0.5);
+        assert_eq!(check(&old), Some(Match::Projected([2., 2.])));
+    }
+
+    #[test]
+    fn focus_at_an_off_axis_surface_uses_axial_depth() {
+        let mut now = observation();
+        let mut old = observation();
+        let fixed = [Motion::Fixed];
+        // At the image corner the distance along the ray is much
+        // greater than the focus setting, but the depth is still 5.
+        let ray = now.camera.ray_dir(0.5, 0.5, 5., 5.);
+        now.surfaces[0].distance = 5. / dot(ray, now.camera.fwd);
+        old.surfaces[0] = now.surfaces[0];
+        now.blur = Defocus::new((0.1, 5.), 1000, 0.5);
+        let check = |old: &Observation| Reprojection::new(&now, old, &fixed, 5, 5).project(0);
+        assert_eq!(check(&old), Some(Match::Fixed));
+        old.blur = Defocus::new((0.1, 9.), 1000, 0.5);
+        assert_eq!(check(&old), None);
+    }
+
+    #[test]
+    fn equal_circular_discs_can_straddle_the_focal_plane() {
+        let a = Defocus::new((0.1, 4.), 1000, 0.5);
+        let b = Defocus::new((0.1, 1. / 0.15), 1000, 0.5);
+        assert!(!a.always_agrees(b));
+        assert!(a.agrees(b, 5., 5.));
+        assert!(!a.agrees(b, 4., 4.));
+        assert!(!a.agrees(b, f32::INFINITY, f32::INFINITY));
+    }
+
+    #[test]
+    fn pure_image_magnification_preserves_projected_disc_size() {
+        let mut now = observation();
+        let mut old = observation();
+        now.camera.half_w = 0.25;
+        now.camera.half_h = 0.25;
+        now.blur = Defocus::new((0.1, 10.), 1000, now.camera.half_w);
+        old.blur = Defocus::new((0.1, 10.), 1000, old.camera.half_w);
+        let fixed = [Motion::Fixed];
+        let check = |a: &Observation, b: &Observation| Reprojection::new(a, b, &fixed, 5, 5).project(12);
+        assert_eq!(check(&now, &old), Some(Match::Projected([2., 2.])));
+        assert_eq!(check(&old, &now), Some(Match::Projected([2., 2.])));
+        old.blur = Defocus::default();
+        assert_eq!(check(&now, &old), None);
+        assert_eq!(check(&old, &now), None);
     }
 
     #[test]

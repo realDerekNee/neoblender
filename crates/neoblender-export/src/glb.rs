@@ -7,6 +7,10 @@ use crate::object_world_matrix;
 
 pub(crate) mod animation;
 mod binary;
+pub(crate) mod camera;
+mod geometry;
+#[cfg(test)]
+mod geometry_tests;
 pub(crate) mod procedural;
 use binary::{BinBuilder, FileParts};
 mod textures;
@@ -17,6 +21,9 @@ const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const GLB_VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
 const CHUNK_BIN: u32 = 0x004E_4942; // "BIN\0"
+
+// Use the same allocation threshold for delivery and file inspection.
+pub(crate) const BIN_BLOCK_MIN: usize = 1 << 20;
 
 const COMP_U16: u32 = 5123;
 const COMP_U32: u32 = 5125;
@@ -49,10 +56,15 @@ pub(crate) fn view_pose(position: [f64; 3], target: [f64; 3], up: [f64; 3]) -> [
     let p = Vec3::from_array(z_to_y(position));
     let t = Vec3::from_array(z_to_y(target));
     let z = (p - t).normalized();
-    let mut x = Vec3::from_array(z_to_y(up)).cross(z).normalized();
-    if x.dot(x) < 1e-8 {
-        x = Vec3::new(1.0, 0.0, 0.0).cross(z).normalized();
+    if z.length_sq() < 1e-8 {
+        return [0., 0., 0., 1.];
     }
+    let mut up = Vec3::from_array(z_to_y(up));
+    if up.length_sq() < 1e-12 || z.dot(up.normalized()).abs() > 0.999 {
+        // The renderer falls back to NeoBlender +Y when looking down a pole.
+        up = if z.z.abs() < 0.999 { -Vec3::Z } else { Vec3::Y };
+    }
+    let x = up.cross(z).normalized();
     let y = z.cross(x).normalized();
     let q = Quat::from_basis(x, y, z);
     [q.x, q.y, q.z, q.w]
@@ -268,7 +280,7 @@ impl TextureWriter {
                 };
                 let idx = match res {
                     Ok((bytes, kind)) => {
-                        let bv = bin.push_view(&bytes, None);
+                        let bv = bin.push_image(bytes);
                         let mime = if kind == "png" { "image/png" } else { "image/jpeg" };
                         let name = Path::new(&map.path)
                             .file_stem()
@@ -619,52 +631,48 @@ fn point_segment_dist_sq(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     (p - proj).length_sq()
 }
 
-fn compute_smooth_skin_weights(mesh: &TriMesh, obj_world_hb: &Mat4, rig: &Rig) -> (Vec<[u16; 4]>, Vec<[f32; 4]>) {
+fn upload_skin(
+    bin: &mut BinBuilder,
+    mesh: &TriMesh,
+    source: Option<&[u32]>,
+    obj_world_hb: &Mat4,
+    rig: &Rig,
+) -> (usize, usize) {
     let n_verts = mesh.positions.len();
     let n_bones = rig.bones.len();
+    let target = Some(TARGET_ARRAY_BUFFER);
 
     if mesh.skin_joints.len() == n_verts && mesh.skin_weights.len() == n_verts && n_bones > 0 {
-        let mut joints = Vec::with_capacity(n_verts);
-        let mut weights = Vec::with_capacity(n_verts);
         let max_j = (n_bones - 1) as u16;
-        for i in 0..n_verts {
-            let j = mesh.skin_joints[i];
-            let w = mesh.skin_weights[i];
-            let jc = [j[0].min(max_j), j[1].min(max_j), j[2].min(max_j), j[3].min(max_j)];
+        let joints = geometry::ordered(&mesh.skin_joints, source).map(|j| j.map(|i| i.min(max_j)));
+        let weights = geometry::ordered(&mesh.skin_weights, source).map(|w| {
             let sum = w[0].max(0.0) + w[1].max(0.0) + w[2].max(0.0) + w[3].max(0.0);
-            let wc = if sum > 1e-6 {
-                [
-                    w[0].max(0.0) / sum,
-                    w[1].max(0.0) / sum,
-                    w[2].max(0.0) / sum,
-                    w[3].max(0.0) / sum,
-                ]
+            if sum > 1e-6 {
+                w.map(|x| x.max(0.0) / sum)
             } else {
                 [1.0, 0.0, 0.0, 0.0]
-            };
-            joints.push(jc);
-            weights.push(wc);
-        }
-        return (joints, weights);
+            }
+        });
+        return (bin.push_u16_vec4(joints, target), bin.floats(weights, target, false));
     }
 
     let rig_inv = rig.origin.to_mat4().inverse().unwrap_or(Mat4::IDENTITY);
     let to_rig = rig_inv.mul(obj_world_hb);
 
-    let mut joints = Vec::with_capacity(n_verts);
-    let mut weights = Vec::with_capacity(n_verts);
-
-    for &pos in &mesh.positions {
+    // Evaluate the smaller of the source and split vertex sets. On a
+    // sharp edge, copies of a source vertex have identical distances.
+    let subset = source.filter(|s| s.len() < n_verts);
+    let positions = geometry::ordered(&mesh.positions, subset);
+    let mut joints = Vec::with_capacity(positions.len());
+    let mut weights = Vec::with_capacity(positions.len());
+    let mut dists = Vec::with_capacity(n_bones);
+    for pos in positions {
         let p_rig = to_rig.transform_point(Vec3::from_array(pos));
-        let mut dists: Vec<(usize, f64)> = rig
-            .bones
-            .iter()
-            .enumerate()
-            .map(|(bi, b)| {
-                let d2 = point_segment_dist_sq(p_rig, Vec3::from_array(b.head), Vec3::from_array(b.tail));
-                (bi, d2)
-            })
-            .collect();
+        dists.clear();
+        dists.extend(rig.bones.iter().enumerate().map(|(bi, b)| {
+            let d2 = point_segment_dist_sq(p_rig, Vec3::from_array(b.head), Vec3::from_array(b.tail));
+            (bi, d2)
+        }));
         dists.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
 
         let mut j = [0u16; 4];
@@ -689,7 +697,10 @@ fn compute_smooth_skin_weights(mesh: &TriMesh, obj_world_hb: &Mat4, rig: &Rig) -
         weights.push(w);
     }
 
-    (joints, weights)
+    let order = if subset.is_some() { None } else { source };
+    let j = bin.push_u16_vec4(geometry::ordered(&joints, order), target);
+    let w = bin.floats(geometry::ordered(&weights, order), target, false);
+    (j, w)
 }
 
 fn mat4_quantized_key(m: &Mat4) -> [i64; 16] {
@@ -718,20 +729,6 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
 // Keep the public default camera export behavior unchanged.
 fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result<FileParts, String> {
     let clip = animation::Plan::new(scene)?;
-    // glTF stores one normal per vertex. Only visible geometry without
-    // authored normals needs split corners. Share the exact same split
-    // mesh between geometry and skin accessors, including instances.
-    let mut split = HashMap::new();
-    for obj in scene.objects.values().filter(|obj| obj.visible) {
-        if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
-            if !mesh.source_normals || mesh.normals.len() != mesh.positions.len() {
-                split
-                    .entry(obj.mesh_id.as_str())
-                    .or_insert_with(|| mesh.with_split_corner_normals().0);
-            }
-        }
-    }
-    let mesh_for = |id: &str| split.get(id).or_else(|| scene.meshes.get(id));
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::default();
     let mut extensions_used = BTreeSet::<String>::new();
@@ -901,7 +898,7 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     }
 
     // 4. Mesh deduplication caches & Skins
-    let mut base_geom_cache: HashMap<String, BaseGeomAccessors> = HashMap::new();
+    let mut base_geom_cache: HashMap<&str, BaseGeomAccessors> = HashMap::new();
     let mut skin_attr_cache: HashMap<(String, String, [i64; 16]), (usize, usize)> = HashMap::new();
     let mut meshes_json: Vec<Value> = Vec::new();
     // Deduplicate glTF mesh entries by (mesh_id, material_idx, optional skin_attr_accessors)
@@ -910,58 +907,16 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     let mut skins_json: Vec<Value> = Vec::new();
     let mut skin_cache: HashMap<(String, [i64; 16]), usize> = HashMap::new();
 
-    // Helper closure-style function to get or upload base geometry accessors (O(V) sharing)
-    let mut get_or_upload_base_geom = |mesh_id: &str, bin: &mut BinBuilder| -> Option<BaseGeomAccessors> {
-        if let Some(&cached) = base_geom_cache.get(mesh_id) {
-            return Some(cached);
-        }
-        let mesh = mesh_for(mesh_id)?;
-        if mesh.positions.is_empty() || mesh.indices.is_empty() {
-            return None;
-        }
-        let temp_mesh_normals;
-        let normals_slice: &[[f64; 3]] = if mesh.normals.len() == mesh.positions.len() {
-            &mesh.normals
-        } else {
-            let mut cloned = mesh.clone();
-            cloned.compute_normals(cloned.smooth_angle_deg.max(30.0));
-            temp_mesh_normals = cloned.normals;
-            &temp_mesh_normals
-        };
-
-        let positions = mesh
-            .positions
-            .iter()
-            .map(|&p| z_to_y(p).map(|x| (x * unit_scale) as f32));
-        let normals = normals_slice.iter().map(|&n| {
-            let v = Vec3::from_array(z_to_y(n)).normalized();
-            if v.length_sq() > 1e-12 {
-                [v.x as f32, v.y as f32, v.z as f32]
-            } else {
-                [0.0, 1.0, 0.0]
+    // Only later smooth skins can need the source vertex order again.
+    // Keep it through the last such instance, even if a rigid one came first.
+    let mut skin_sources = HashMap::<&str, (usize, Option<Vec<u32>>)>::new();
+    if !scene.rigs.is_empty() {
+        for (offset, (_, obj, _)) in ordered_objects.iter().enumerate() {
+            if obj.visible && obj.rig_attach.as_ref().is_some_and(|a| a.bone_name.is_none()) {
+                skin_sources.insert(&obj.mesh_id, (offset, None));
             }
-        });
-        let target = Some(TARGET_ARRAY_BUFFER);
-        let pos_acc = bin.floats(positions, target, true);
-        let norm_acc = bin.floats(normals, target, false);
-        let mut upload_uv = |uvs: &[[f64; 2]]| {
-            (uvs.len() == mesh.positions.len())
-                .then(|| bin.floats(uvs.iter().map(|&uv| uv.map(|x| x as f32)), target, false))
-        };
-        let uv_acc = upload_uv(&mesh.uvs);
-        let uv1_acc = upload_uv(&mesh.extra_uvs);
-        let idx_acc = bin.push_indices(&mesh.indices, mesh.positions.len());
-
-        let accs = BaseGeomAccessors {
-            position: pos_acc,
-            normal: norm_acc,
-            texcoord: uv_acc,
-            texcoord1: uv1_acc,
-            indices: idx_acc,
-        };
-        base_geom_cache.insert(mesh_id.to_string(), accs);
-        Some(accs)
-    };
+        }
+    }
 
     // 5. Allocate object nodes
     let mut obj_node_map = HashMap::with_capacity(ordered_objects.len());
@@ -1036,6 +991,16 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             AttachMode::Standard
         };
 
+        // A skin's joint and weight accessors precede the base geometry.
+        // Resolve the shared split once at the first visible use.
+        let mesh_id = obj.mesh_id.as_str();
+        let mesh = scene
+            .meshes
+            .get(mesh_id)
+            .filter(|m| obj.visible && !m.positions.is_empty() && !m.indices.is_empty());
+        let split = mesh
+            .filter(|_| !base_geom_cache.contains_key(mesh_id))
+            .and_then(|m| m.split_corner_normals(geometry::encode_normal));
         let mut skin_attr_accs: Option<(usize, usize)> = None;
         let mut skin_idx_for_node: Option<usize> = None;
 
@@ -1090,74 +1055,79 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
                 });
                 skin_idx_for_node = Some(skin_idx);
 
-                if obj.visible {
-                    if let Some(mesh) = mesh_for(&obj.mesh_id) {
-                        if !mesh.positions.is_empty() && !mesh.indices.is_empty() {
-                            let rig = &scene.rigs[rig_id];
-                            let attr_key = if mesh.skin_joints.len() == mesh.positions.len()
-                                && mesh.skin_weights.len() == mesh.positions.len()
-                            {
-                                (obj.mesh_id.clone(), rig_id.clone(), [0i64; 16])
-                            } else {
-                                (obj.mesh_id.clone(), rig_id.clone(), mat_key)
-                            };
-                            let accs = *skin_attr_cache.entry(attr_key).or_insert_with(|| {
-                                let (j, w) = compute_smooth_skin_weights(mesh, &obj_world_hb, rig);
-                                let j_acc = bin.push_u16_vec4(&j, Some(TARGET_ARRAY_BUFFER));
-                                let w_acc = bin.floats(w.into_iter(), Some(TARGET_ARRAY_BUFFER), false);
-                                (j_acc, w_acc)
-                            });
-                            skin_attr_accs = Some(accs);
-                        }
-                    }
+                if let Some(mesh) = mesh {
+                    let rig = &scene.rigs[rig_id];
+                    let attr_key = if mesh.skin_joints.len() == mesh.positions.len()
+                        && mesh.skin_weights.len() == mesh.positions.len()
+                    {
+                        (obj.mesh_id.clone(), rig_id.clone(), [0i64; 16])
+                    } else {
+                        (obj.mesh_id.clone(), rig_id.clone(), mat_key)
+                    };
+                    let accs = *skin_attr_cache.entry(attr_key).or_insert_with(|| {
+                        let order = split
+                            .as_ref()
+                            .map(|s| s.source.as_slice())
+                            .or_else(|| skin_sources.get(mesh_id)?.1.as_deref());
+                        upload_skin(&mut bin, mesh, order, &obj_world_hb, rig)
+                    });
+                    skin_attr_accs = Some(accs);
                 }
             }
         }
 
         // Attach mesh primitive (deduplicated O(V)!)
-        if obj.visible {
-            if let Some(base_accs) = get_or_upload_base_geom(&obj.mesh_id, &mut bin) {
-                let mesh_cache_key = (obj.mesh_id.clone(), mat_idx, skin_attr_accs);
-                let gltf_mesh_idx = *gltf_mesh_cache.entry(mesh_cache_key).or_insert_with(|| {
-                    let mut attrs = Map::new();
-                    attrs.insert("POSITION".to_string(), json!(base_accs.position));
-                    attrs.insert("NORMAL".to_string(), json!(base_accs.normal));
-                    if let Some(uv) = base_accs.texcoord {
-                        attrs.insert("TEXCOORD_0".to_string(), json!(uv));
-                    }
-                    if let Some(uv) = base_accs.texcoord1 {
-                        attrs.insert("TEXCOORD_1".to_string(), json!(uv));
-                    }
-                    if let Some((j_acc, w_acc)) = skin_attr_accs {
-                        attrs.insert("JOINTS_0".to_string(), json!(j_acc));
-                        attrs.insert("WEIGHTS_0".to_string(), json!(w_acc));
-                    }
-
-                    let mut prim = Map::new();
-                    prim.insert("attributes".to_string(), Value::Object(attrs));
-                    prim.insert("indices".to_string(), json!(base_accs.indices));
-                    if let Some(mi) = mat_idx {
-                        prim.insert("material".to_string(), json!(mi));
-                    }
-
-                    let idx = meshes_json.len();
-                    let mut entry = json!({
-                        "name": obj.mesh_id,
-                        "primitives": [Value::Object(prim)]
-                    });
-                    if mat_idx.is_some_and(|i| materials_json[i].get("extras").is_some()) {
-                        if let Some(extra) = mesh_for(&obj.mesh_id).and_then(procedural::mesh_extras) {
-                            entry["extras"] = extra;
-                        }
-                    }
-                    meshes_json.push(entry);
-                    idx
-                });
-
-                nodes_json[node_idx].insert("mesh".to_string(), json!(gltf_mesh_idx));
-                if let Some(s_idx) = skin_idx_for_node {
-                    nodes_json[node_idx].insert("skin".to_string(), json!(s_idx));
+        if let Some(mesh) = mesh {
+            let base_accs = *base_geom_cache.entry(mesh_id).or_insert_with(|| {
+                let (base, source) = geometry::upload(&mut bin, mesh, split, unit_scale);
+                if let Some((_, saved)) = skin_sources.get_mut(mesh_id) {
+                    *saved = source;
                 }
+                base
+            });
+            if skin_sources.get(mesh_id).is_some_and(|(last, _)| *last == offset) {
+                skin_sources.remove(mesh_id);
+            }
+            let mesh_cache_key = (obj.mesh_id.clone(), mat_idx, skin_attr_accs);
+            let gltf_mesh_idx = *gltf_mesh_cache.entry(mesh_cache_key).or_insert_with(|| {
+                let mut attrs = Map::new();
+                attrs.insert("POSITION".to_string(), json!(base_accs.position));
+                attrs.insert("NORMAL".to_string(), json!(base_accs.normal));
+                if let Some(uv) = base_accs.texcoord {
+                    attrs.insert("TEXCOORD_0".to_string(), json!(uv));
+                }
+                if let Some(uv) = base_accs.texcoord1 {
+                    attrs.insert("TEXCOORD_1".to_string(), json!(uv));
+                }
+                if let Some((j_acc, w_acc)) = skin_attr_accs {
+                    attrs.insert("JOINTS_0".to_string(), json!(j_acc));
+                    attrs.insert("WEIGHTS_0".to_string(), json!(w_acc));
+                }
+
+                let mut prim = Map::new();
+                prim.insert("attributes".to_string(), Value::Object(attrs));
+                prim.insert("indices".to_string(), json!(base_accs.indices));
+                if let Some(mi) = mat_idx {
+                    prim.insert("material".to_string(), json!(mi));
+                }
+
+                let idx = meshes_json.len();
+                let mut entry = json!({
+                    "name": obj.mesh_id,
+                    "primitives": [Value::Object(prim)]
+                });
+                if mat_idx.is_some_and(|i| materials_json[i].get("extras").is_some()) {
+                    if let Some(extra) = procedural::mesh_extras(mesh) {
+                        entry["extras"] = extra;
+                    }
+                }
+                meshes_json.push(entry);
+                idx
+            });
+
+            nodes_json[node_idx].insert("mesh".to_string(), json!(gltf_mesh_idx));
+            if let Some(s_idx) = skin_idx_for_node {
+                nodes_json[node_idx].insert("skin".to_string(), json!(s_idx));
             }
         }
     }
@@ -1172,8 +1142,6 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             nodes_json[p_node].insert("children".to_string(), json!(ch));
         }
     }
-
-    drop(split);
 
     // 6. Export Animations
     let mut anim_samplers: Vec<Value> = Vec::new();
@@ -1242,81 +1210,42 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
         }));
     }
 
-    // Camera nodes and sampled camera animation. NeoBlender uses a
-    // horizontal sensor; 4:3 is the standard default viewport aspect.
+    // glTF cameras are separate from their nodes. Zoom addresses the
+    // camera definition by index, whereas TRS addresses the node.
     let mut cameras_json = Vec::new();
-    for camera in &scene.cameras {
+    let mut frames = neoblender_kernel::FrameSampler::new(scene);
+    for (camera_index, camera) in scene.cameras.iter().enumerate() {
         let idx = nodes_json.len();
-        let [position, target, lens, focus, fstop] = clip.camera(camera);
-        let has_optics = lens.is_some() || focus.is_some() || fstop.is_some();
-        let mut first;
-        let camera = if has_optics {
-            let mut optics = neoblender_ir::CameraOptics::default();
-            for tr in [lens, focus, fstop].into_iter().flatten() {
-                optics.sample_track(tr, scene.timeline.start_frame as f64);
-            }
-            first = camera.clone();
-            optics.apply(&mut first);
-            &first
-        } else {
-            camera
-        };
-        let sample = |f: f64| {
-            let p = position.and_then(|tr| tr.sample(f)).unwrap_or(camera.position);
-            let t = target.and_then(|tr| tr.sample(f)).unwrap_or(camera.target);
-            (z_to_y(p).map(|v| v * unit_scale), view_pose(p, t, camera.up))
+        let shot = camera::Shot::new(scene, camera, &clip)?;
+        let spec = camera_specs.get(&camera.id).copied();
+        cameras_json.push(shot.definition(&scene.timeline, unit_scale, spec)?);
+        let mut sample = |f| {
+            let (p, q) = shot.pose(scene, &mut frames, f);
+            (z_to_y(p).map(|v| v * unit_scale), q)
         };
         let (p, q) = sample(scene.timeline.start_frame as f64);
         let mut node = Map::new();
         node.insert("name".into(), json!(camera.id));
-        node.insert("camera".into(), json!(cameras_json.len()));
+        node.insert("camera".into(), json!(camera_index));
         write_trs_to_node(&mut node, p, q, [1.0; 3]);
-        let projection = if let Some(&[aspect, near, far]) = camera_specs.get(&camera.id) {
-            if !aspect.is_finite()
-                || aspect < 1.0
-                || !near.is_finite()
-                || near <= 0.0
-                || !far.is_finite()
-                || far <= near
-            {
-                return Err("invalid source camera projection".into());
-            }
-            json!({"aspectRatio":aspect,"yfov":camera.fov_y_rad(aspect),"znear":near,"zfar":far})
-        } else {
-            json!({"yfov":camera.fov_y_rad(4.0/3.0),"znear":0.01,"zfar":1000.0})
-        };
-        let mut definition = json!({"name":camera.id,"type":"perspective","perspective":projection});
-        // Core glTF animates node transforms, not lens parameters. Give
-        // all viewers the first projection and retain editable tracks for
-        // applications which understand NeoBlender camera extras.
-        if has_optics {
-            definition["extras"]["neoblenderOptics"] = json!({
-                "timeline": scene.timeline, "metersPerUnit": unit_scale, "sensorWidthMm": camera.sensor_width_mm,
-                "lensMm": camera.lens_mm, "focusDistance": camera.dof_focus_dist, "fstop": camera.dof_fstop,
-                "tracks": ([lens,focus,fstop].into_iter().flatten().collect::<Vec<_>>()),
-            });
-        }
-        cameras_json.push(definition);
         nodes_json.push(node);
         root_nodes.push(idx);
-        if scene.timeline.is_animated() && (position.is_some() || target.is_some()) {
-            let n = animation::camera_samples(&scene.timeline)?;
-            let mut times = Vec::with_capacity(n);
-            let mut translations = Vec::with_capacity(n);
-            let mut rotations = Vec::with_capacity(n);
-            for f in scene.timeline.start_frame..=scene.timeline.end_frame {
-                let (p, mut q) = sample(f as f64);
+        if shot.moving {
+            let times = shot.pose_times(&clip, &scene.timeline)?;
+            let mut translations = Vec::with_capacity(times.len());
+            let mut rotations = Vec::with_capacity(times.len());
+            for &(_, frame) in &times {
+                let (p, mut q) = sample(frame);
                 if let Some(prev) = rotations.last() {
                     let prev: &[f32; 4] = prev;
                     if (0..4).map(|i| prev[i] as f64 * q[i]).sum::<f64>() < 0.0 {
                         q = q.map(|v| -v);
                     }
                 }
-                times.push(clip.seconds(f as f64)?);
                 translations.push(p.map(|v| v as f32));
                 rotations.push(q.map(|v| v as f32));
             }
-            let time = bin.floats(times.into_iter().map(|t| [t]), None, true);
+            let time = bin.floats(times.into_iter().map(|(t, _)| [t]), None, true);
             let pos = bin.floats(translations.into_iter(), None, false);
             let rot = bin.floats(rotations.into_iter(), None, false);
             for (path, output) in [("translation", pos), ("rotation", rot)] {
@@ -1325,7 +1254,22 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
                 anim_channels.push(json!({"sampler":sampler,"target":{"node":idx,"path":path}}));
             }
         }
+        let aspect = spec.map_or(camera::DEFAULT_ASPECT, |s| s[0]);
+        if let Some(zoom) = shot.zoom(&clip, &scene.timeline, aspect)? {
+            let sampler = anim_samplers.len();
+            let input = bin.floats(zoom.points.iter().map(|p| [p.0]), None, true);
+            let output = bin.floats(zoom.points.into_iter().map(|p| [p.1]), None, false);
+            let interpolation = if zoom.step { "STEP" } else { "LINEAR" };
+            anim_samplers.push(json!({"input":input, "output":output, "interpolation":interpolation}));
+            let pointer = format!("/cameras/{camera_index}/perspective/yfov");
+            anim_channels.push(json!({
+                "sampler": sampler,
+                "target": {"path":"pointer", "extensions":{(camera::POINTER):{"pointer":pointer}}}
+            }));
+            extensions_used.insert(camera::POINTER.into());
+        }
     }
+    drop(frames);
     // KHR_lights_punctual cannot carry finite area emitters or angular sun
     // radii. Approximate area lights by a point source with the same power.
     let mut lights_json = Vec::new();
@@ -1380,7 +1324,6 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     }
 
     // 7. Assemble root glTF JSON
-    bin.align4();
     let mut gltf = Map::new();
     gltf.insert(
         "asset".to_string(),
@@ -1441,22 +1384,26 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             }]),
         );
     }
-    if !bin.accessors.is_empty() {
-        gltf.insert("accessors".to_string(), Value::Array(bin.accessors));
-    }
-    if !bin.buffer_views.is_empty() {
-        gltf.insert("bufferViews".to_string(), Value::Array(bin.buffer_views));
-    }
-    if !bin.data.is_empty() {
-        gltf.insert("buffers".to_string(), json!([{ "byteLength": bin.data.len() }]));
-    }
-
-    FileParts::new(gltf, bin.data)
+    FileParts::new(gltf, bin)
 }
 
 /// Export a NeoBlender `Scene` to a `.glb` file on disk, returning its byte size.
 pub fn export_glb(scene: &Scene, out_path: &Path) -> Result<usize, String> {
     export_glb_with_camera_specs(scene, out_path, &BTreeMap::new())
+}
+
+/// Match an explicit render aspect, including portrait frames. Preserve
+/// the legacy 4:3 projection and adaptive viewport at the default size.
+pub(crate) fn export_glb_with_aspect(scene: &Scene, out_path: &Path, aspect: f64) -> Result<usize, String> {
+    if aspect == camera::DEFAULT_ASPECT {
+        return export_glb(scene, out_path);
+    }
+    let specs = scene
+        .cameras
+        .iter()
+        .map(|c| (c.id.clone(), [aspect, 0.01, 1000.]))
+        .collect();
+    export_glb_with_camera_specs(scene, out_path, &specs)
 }
 
 /// Export GLB with optional source camera projection metadata (aspect, near and far).

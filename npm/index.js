@@ -301,6 +301,93 @@ class Preview {
   get partialPixels() {
     return this._live().partialPixels;
   }
+  get frame() {
+    return this._live().frame;
+  }
+  get canSetFrame() {
+    return this._live().canSetFrame;
+  }
+  setFrame(frame) {
+    const p = this._live();
+    if (!Number.isFinite(frame)) throw new RangeError('frame must be finite');
+    return call(() => p.setFrame(frame));
+  }
+  resize(width, height) {
+    const p = this._live();
+    // The snapshot owns its film budget, including any hidden guide planes.
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
+    return call(() => p.resize(width, height));
+  }
+  get camera() {
+    const v = this._live().camera;
+    return {
+      position: [v[0], v[1], v[2]], target: [v[3], v[4], v[5]], up: [v[6], v[7], v[8]],
+      lens: v[9], sensorWidth: v[10],
+    };
+  }
+  setCamera(update) {
+    const p = this._live();
+    if (update === null) return call(() => p.setCamera());
+    if (typeof update !== 'object' || Array.isArray(update) ||
+        (Object.getPrototypeOf(update) !== Object.prototype && Object.getPrototypeOf(update) !== null)) {
+      throw new TypeError('setCamera requires a camera object or null');
+    }
+    // The getter returns a copy. Patch it in double precision so a partial
+    // edit keeps unmodified subframe coordinates and lens values intact.
+    const values = p.camera;
+    for (const [name, value] of Object.entries(update)) {
+      if (name === 'position' || name === 'target' || name === 'up') {
+        if (!(Array.isArray(value) || value instanceof Float32Array || value instanceof Float64Array) || value.length !== 3) {
+          throw new TypeError(`camera ${name} requires an xyz triple`);
+        }
+        const xyz = [value[0], value[1], value[2]];
+        if (!xyz.every(Number.isFinite)) throw new RangeError(`camera ${name} requires finite coordinates`);
+        values.set(xyz, name === 'position' ? 0 : name === 'target' ? 3 : 6);
+      } else if (name === 'lens' || name === 'sensorWidth') {
+        if (!Number.isFinite(value) || value <= 0) throw new RangeError(`camera ${name} must be finite and positive`);
+        values[name === 'lens' ? 9 : 10] = value;
+      } else {
+        throw new TypeError(`unknown preview camera field: ${name}`);
+      }
+    }
+    return call(() => p.setCamera(values));
+  }
+  get focus() {
+    const value = this._live().focus;
+    return value.length ? { distance: value[0], fstop: value[1] } : null;
+  }
+  focusDistance(x, y) {
+    const p = this._live();
+    uint(x, 'x');
+    uint(y, 'y');
+    return call(() => p.focusDistance(x, y));
+  }
+  focusDistanceAt(u, v) {
+    const p = this._live();
+    if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u > 1 || v < 0 || v > 1) {
+      throw new RangeError('focus coordinates must be finite and in [0, 1]');
+    }
+    return call(() => p.focusDistanceAt(u, v));
+  }
+  setFocus(value) {
+    const p = this._live();
+    if (value === null) return call(() => p.setFocus());
+    if (typeof value !== 'object' || Array.isArray(value) ||
+        !Object.hasOwn(value, 'distance') || !Object.hasOwn(value, 'fstop')) {
+      throw new TypeError('setFocus requires { distance, fstop } or null');
+    }
+    const { distance, fstop } = value;
+    // Match the renderer's positive, normal f32 range. Keep the original
+    // double for computing the lens just as an authored camera would.
+    if (!Number.isFinite(distance) || Math.fround(distance) < 2 ** -126 || !Number.isFinite(Math.fround(distance))) {
+      throw new RangeError('focus distance must be finite, positive and representable as f32');
+    }
+    if (!Number.isFinite(fstop) || fstop < 0.1 || !Number.isFinite(Math.fround(fstop))) {
+      throw new RangeError('fstop must be finite, at least 0.1 and representable as f32');
+    }
+    return call(() => p.setFocus(distance, fstop));
+  }
   step(maxPixels) {
     const p = this._live();
     uint(maxPixels, 'maxPixels', 1);
@@ -497,7 +584,7 @@ export class Scene {
       : this._s.captureLightMix(width, height, samples, frame, maxBounces, seed, denoise, json)));
   }
 
-  /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
+  /** Snapshot the scene. Later scene edits and display changes leave the sample sums intact. */
   createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples, transparent = false, contactShadow } = {}) {
     if (contactShadow !== undefined) throw new RangeError('contactShadow requires renderPathtrace');
     if (transparent !== false) throw new RangeError('transparent requires renderPathtrace');

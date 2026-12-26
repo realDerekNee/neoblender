@@ -460,7 +460,7 @@ fn dispatch_tool(
                             }
                             _ => {
                                 let (info, prepared) =
-                                    crate::export_native(&session.scene, p, pose.as_ref(), bake_materials)?;
+                                    crate::export_native(&session.scene, p, pose.as_ref(), bake_materials, 4. / 3.)?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
                                 // .glb / .obj / .stl / .3mf read back: lines only when the file differs from the scene.
                                 if let Some(rb) =

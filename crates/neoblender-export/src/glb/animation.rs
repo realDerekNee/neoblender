@@ -9,12 +9,16 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-/// Camera targets require a dense translation/rotation pair. Reject a
-/// pathological frame range before allocating or stepping through it.
+pub(super) const MAX_CAMERA_SAMPLES: usize = 1 << 20;
+
+/// Both camera transforms and field of view can require dense sampling.
+/// Reject a pathological range before allocating or stepping through it.
 pub(crate) fn camera_samples(timeline: &Timeline) -> Result<usize, String> {
     let n = timeline.frame_count_u64();
-    if n > 1 << 20 {
-        return Err("GLB camera animation exceeds 1048576 frames. Shorten the timeline".into());
+    if n > MAX_CAMERA_SAMPLES as u64 {
+        return Err(format!(
+            "GLB camera animation exceeds {MAX_CAMERA_SAMPLES} frames. Shorten the timeline"
+        ));
     }
     Ok(n as usize)
 }
@@ -115,7 +119,7 @@ impl<'s> Joints<'s> {
     }
 }
 
-pub(super) struct Plan<'s> {
+pub(crate) struct Plan<'s> {
     pub joints: Joints<'s>,
     joint_starts: HashMap<(&'s str, &'s str), [f64; 3]>,
     pub tracks: Vec<Cow<'s, AnimTrack>>,
@@ -204,6 +208,13 @@ impl<'s> Plan<'s> {
                         _ => unreachable!(),
                     };
                     plan.cameras.entry(id).or_default()[slot] = Some(plan.tracks.len());
+                    // The legacy motion verbs also address the active camera
+                    // as "main". Optical tracks always require the exact id.
+                    if slot < 2 && id == "main" {
+                        if let Some(active) = scene.cameras.first() {
+                            plan.cameras.entry(&active.id).or_default()[slot] = Some(plan.tracks.len());
+                        }
+                    }
                 }
                 AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
                     if let Some(obj) = scene.objects.get(id) {
@@ -249,7 +260,7 @@ impl<'s> Plan<'s> {
         }
     }
 
-    pub fn samples(&self, track: &AnimTrack, rotation: bool) -> Result<Samples, String> {
+    pub(super) fn samples(&self, track: &AnimTrack, rotation: bool) -> Result<Samples, String> {
         let keys = &track.keyframes;
         let end = self.end.unwrap_or_else(|| keys.last().unwrap().frame.max(self.start));
         let step = keys.len() > 1 && keys[..keys.len() - 1].iter().all(|k| matches!(k.easing, Easing::Step));

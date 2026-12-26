@@ -420,7 +420,7 @@ a bounce limit of 12 and no denoising. Set `frame`, `seed`, `maxBounces` and
 pixel. It returns the new total. Values from `rgba()` are top-down RGBA8 bytes.
 The preview keeps linear sums separate from A-Trous, atmosphere, bloom and
 display settings. Reading another exposure or view reuses the resolved image.
-Create another preview for a new frame or a scene edit. The preview takes
+Create another preview when geometry, materials or lighting change. The preview takes
 uniform samples and does not run the liquid pilot passes. Use
 `Scene.renderPathtrace` for a standalone still with its normal sampling policy.
 Tracing is synchronous. Run larger previews in a Web Worker.
@@ -435,6 +435,148 @@ With either option and dimensions of at least 4 × 4, call
 `denoise: false` saves memory by omitting guides, so enabling a filter then
 requires a new preview. The separate `renderPathtrace` method still takes a
 boolean for `denoise`.
+
+#### Scrubbing a camera animation
+
+When `preview.canSetFrame` is true, use `setFrame` to scrub a fractional
+timeline without rebuilding geometry or the BVH. The preview retains the
+active camera's animation and framing bounds even after `scene.free()`.
+
+```js
+const preview = scene.createPreview({ width: 320, height: 192 });
+try {
+  if (preview.canSetFrame) {
+    for (const time of [0, 3.5, 7, 2.25]) {
+      preview.setFrame(time);
+      preview.advance();
+      console.log(preview.frame, preview.rgba().length);
+    }
+  }
+} finally {
+  preview.free();
+}
+```
+
+Each seek restores the selected frame's authored position, target, roll,
+lens, aperture and focus. Seeking to `preview.frame` also clears manual
+camera and focus edits. Resolution and filtering stay in effect. A changed
+view returns `true` and restarts sampling. A hold returns `false` and
+preserves complete and partial passes while updating `preview.frame`.
+
+Static scenes and camera-only animation support seeking, including automatic
+framing of fixed subjects. Object, bone or IK tracks, external blends, HDRI
+files and image maps outside the scene disable seeking. Use
+`scene.createPreview({ frame: time })` for those cases. Unsupported seeks,
+non-finite times and invalid poses such as coincident eye and target throw
+without changing the selected frame or sample progress.
+
+#### Moving the camera
+
+`frame.camera` returns a copy of the current framing, starting with the
+evaluated camera at the chosen frame. For a drag around the Z axis, read
+the position and target and apply each incremental angle in radians.
+
+```js
+function orbit(frame, angle) {
+  const { position: [x, y, z], target: [cx, cy] } = frame.camera;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return frame.setCamera({
+    position: [cx + c * (x - cx) - s * (y - cy), cy + s * (x - cx) + c * (y - cy), z],
+  });
+}
+```
+
+Pass any subset of `position`, `target`, `up`, `lens` and `sensorWidth`.
+Position and target are xyz triples in scene units. Use a nonzero up
+direction and positive lens and sensor measurements in millimeters.
+`frame.setCamera(null)` restores the selected frame's authored framing. Explicit focus
+settings survive framing edits. When the scene specifies only an f-stop,
+focus follows the distance to the target.
+
+The preview reuses its geometry and lighting even after `scene.free()`.
+If the rays change, `setCamera` returns `true` and resets both `samples`
+and `partialPixels`. Finish a new pass before displaying it. Equivalent
+views return `false` and preserve the film. Invalid updates throw and
+leave the previous camera and samples intact.
+
+#### Changing preview resolution
+
+Use a small film while dragging and switch back for refinement. Resizing
+keeps the prepared geometry, camera, focus and denoising settings. With
+guides enabled, you can also defer filtering until the drag ends.
+
+```js
+frame.resize(160, 96);  // at drag start
+frame.setDenoise(false);
+orbit(frame, 0.1);
+frame.advance();
+const draft = frame.rgba();
+frame.resize(640, 384); // on release
+frame.setDenoise('guided');
+frame.advance(4);
+const refined = frame.rgba();
+```
+
+`resize(width, height)` returns `true` when the dimensions change. It
+reprojects the current camera for the new aspect ratio and resets both
+sample counters. Switching back starts a new film at that resolution.
+Auto-framing (`frame="all"`) stays fixed at the selected pose. Identical
+dimensions return `false`. Invalid sizes throw. Both preserve progress.
+Previews with guides require at least 4 × 4 even with filtering switched
+off. Raw previews can shrink to 1 × 1. The film retains buffer capacity
+for reuse until `free()`.
+
+#### Click to focus
+
+Pass integer pixel coordinates in the preview's resolution, measured from
+the top left. Convert CSS coordinates to image pixels first if the canvas
+is scaled. You can pick before the first pass or while a pass is paused.
+
+```js
+function focusAt(frame, x, y) {
+  const distance = frame.focusDistance(x, y);
+  if (distance === undefined) return false;  // sky
+  return frame.setFocus({ distance, fstop: 1.4 });
+}
+```
+
+`focusDistance` casts one ray through the pixel center without lens blur
+or sampling the film. It skips camera-hidden surfaces and fully transparent
+texels. Partially transparent surfaces and glass can be picked. The distance
+is measured along the camera axis in scene units, so a front-facing wall
+has the same focus distance across the image.
+
+Use a positive distance and an f-stop of at least 0.1. Both must fit the
+normal range of a 32-bit float.
+If a worker uses a smaller film while the user drags the camera,
+`frame.focusDistanceAt(u, v)` can pick a thin feature between preview
+pixels. Pass a point in the displayed image with the same framing,
+normalized from `(0, 0)` at the top left to `(1, 1)` at the bottom right.
+For an image filling a canvas with no padding or letterboxing:
+
+```js
+const rect = canvas.getBoundingClientRect();
+const u = (event.clientX - rect.left) / rect.width;
+const v = (event.clientY - rect.top) / rect.height;
+const distance = frame.focusDistanceAt(u, v);
+if (distance !== undefined) frame.setFocus({ distance, fstop: 1.4 });
+```
+
+This casts a single ray without resizing the film or changing sample
+progress. As with `focusDistance`, sky returns `undefined`.
+
+`frame.focus` returns a fresh `{ distance, fstop }` snapshot or `null` for a
+pinhole. Read it after `setFrame` to update aperture and focus controls while
+scrubbing. The distance is in scene units and follows the target when the camera
+has an aperture but no fixed focus distance. Calling `setFocus(frame.focus)`
+locks the current plane even if it does not restart sampling.
+
+`frame.setFocus(null)` disables depth of field. The preview keeps the frame's
+focal length, geometry and denoising mode. When the focus plane or aperture
+changes, `setFocus` returns `true` and resets both `samples` and `partialPixels`
+to zero. Complete a new pass before displaying the image. Equivalent settings
+return `false` and preserve all progress. Invalid settings and out-of-bounds
+pixels throw without changing the film.
 
 #### Pausing a pass
 

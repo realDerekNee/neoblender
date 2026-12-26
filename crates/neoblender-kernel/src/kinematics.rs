@@ -101,7 +101,9 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
         }
     }
 
-    let (cam, camera_optics) = camera_pose(scene, scene.active_camera(), true, frame, &object_aabb, scene_aabb);
+    let (cam, camera_optics) = camera_pose(&scene.animations, scene.active_camera(), true, frame, |ids| {
+        framing_box(scene, &object_aabb, scene_aabb, ids)
+    });
     EvaluatedFrame {
         frame,
         object_world,
@@ -114,18 +116,80 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
     }
 }
 
+/// Owned active-camera animation for a scene whose geometry never moves.
+/// Keeps just the relevant keys and one framing box, independent of mesh count.
+pub struct StaticSceneCamera {
+    camera: Camera,
+    tracks: Vec<AnimTrack>,
+    subject: Aabb,
+}
+
+impl StaticSceneCamera {
+    /// `pose` must have been evaluated from this scene. Any non-camera
+    /// channel, including a hidden parent's transform, bone or IK, rules
+    /// out reusing the same geometry at another time.
+    pub fn new(scene: &Scene, pose: &EvaluatedFrame) -> Option<Self> {
+        if scene.animations.iter().any(|track| !track.channel.is_camera()) {
+            return None;
+        }
+        let mut camera = scene.active_camera();
+        let subject = camera.auto_frame.as_mut().map_or(Aabb::EMPTY, |spec| {
+            let ids = std::mem::take(&mut spec.target_ids);
+            framing_box(scene, &pose.object_aabb, pose.scene_aabb, &ids)
+        });
+        let tracks = scene
+            .animations
+            .iter()
+            .filter(|track| targets_camera(track, &camera.id, true))
+            .cloned()
+            .collect();
+        Some(Self {
+            camera,
+            tracks,
+            subject,
+        })
+    }
+
+    /// Resolve pose, roll and optics at a finite fractional frame. The
+    /// returned camera is a still with no remaining keys or auto-framing.
+    pub fn sample(&self, frame: f64) -> Result<Camera, String> {
+        if !frame.is_finite() {
+            return Err("frame must be finite".into());
+        }
+        // Sample roll in place instead of copying its entire track per seek.
+        let camera = Camera {
+            id: self.camera.id.clone(),
+            up: self.camera.up_at(frame),
+            up_keys: Vec::new(),
+            auto_frame: self.camera.auto_frame.clone(),
+            ..self.camera
+        };
+        let (mut resolved, _) = camera_pose(&self.tracks, camera, true, frame, |_| self.subject);
+        resolved.auto_frame = None;
+        Ok(resolved)
+    }
+}
+
+fn targets_camera(track: &AnimTrack, id: &str, active: bool) -> bool {
+    // Only the older motion verbs use "main" as an alias. Named optical
+    // tracks belong to exactly one camera.
+    track.target_id == id
+        || (active
+            && track.target_id == "main"
+            && matches!(track.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget))
+}
+
 fn camera_pose(
-    scene: &Scene,
+    tracks: &[AnimTrack],
     mut camera: Camera,
     active: bool,
     frame: f64,
-    bounds: &BTreeMap<String, Aabb>,
-    scene_bounds: Aabb,
+    subject: impl FnOnce(&[String]) -> Aabb,
 ) -> (Camera, CameraOptics) {
     let mut positioned = false;
     let mut optics = CameraOptics::default();
-    for track in &scene.animations {
-        if track.target_id != camera.id && !(active && track.target_id == "main") {
+    for track in tracks {
+        if !targets_camera(track, &camera.id, active) {
             continue;
         }
         match track.channel {
@@ -140,14 +204,11 @@ fn camera_pose(
                     camera.target = v;
                 }
             }
-            // Only the older motion verbs use "main" as an alias.
-            // Named optical tracks belong to exactly one camera.
-            _ if track.target_id == camera.id => optics.sample_track(track, frame),
-            _ => {}
+            _ => optics.sample_track(track, frame),
         }
     }
     if !positioned {
-        auto_frame_camera(scene, &mut camera, bounds, scene_bounds);
+        auto_frame_camera(&mut camera, subject);
     }
     // Frame the subject with the authored lens before applying a zoom.
     // Otherwise auto-framing would move the camera to undo the zoom.
@@ -166,8 +227,8 @@ fn apply_trs(t: &mut Transform, channel: &AnimChannel, value: [f64; 3]) {
 
 /// A sequence of read-only samples. The scene cannot be edited while the
 /// evaluator is alive. At most one frame is retained, independent of the
-/// number of keys. A hierarchy, skin or constraint affected by a moving
-/// object always goes through the full solver.
+/// number of keys. Independent leaves can move under fixed ancestors.
+/// Moving parents, skins and constraints use the full solver.
 pub struct FrameSampler<'s> {
     scene: &'s Scene,
     current: Option<EvaluatedFrame>,
@@ -177,6 +238,9 @@ pub struct FrameSampler<'s> {
 
 struct IndependentTracks<'s> {
     fixed: Aabb,
+    // The default camera frames all parts except floors and backdrops.
+    // Cache the static contribution separately from the whole scene.
+    fixed_subject: Option<Aabb>,
     moving: Vec<MovingPart<'s>>,
 }
 
@@ -185,16 +249,25 @@ struct MovingPart<'s> {
     obj: &'s SceneObject,
     mesh: Option<&'s TriMesh>,
     tracks: Vec<&'s AnimTrack>,
+    framed: bool,
 }
 
 impl<'s> IndependentTracks<'s> {
     fn prepare(scene: &'s Scene, first: &EvaluatedFrame) -> Option<Self> {
         // Track order matters when a single channel occurs more than once.
         let mut affected: BTreeMap<&str, Vec<&AnimTrack>> = BTreeMap::new();
+        // With no authored camera, active_camera() defaults to framing all.
+        let active = scene.cameras.first();
+        let mut frame_all = active.is_none_or(|c| c.auto_frame.as_ref().is_some_and(|af| af.target_ids.is_empty()));
         for track in &scene.animations {
             match track.channel {
                 AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
                     affected.entry(&track.target_id).or_default().push(track);
+                }
+                AnimChannel::CameraPos
+                    if track.target_id == "main" || active.is_some_and(|c| c.id == track.target_id) =>
+                {
+                    frame_all = false
                 }
                 _ if track.channel.is_camera() => {}
                 _ => return None,
@@ -203,9 +276,14 @@ impl<'s> IndependentTracks<'s> {
         if affected.is_empty() {
             return Some(Self {
                 fixed: first.scene_aabb,
+                fixed_subject: (frame_all && !scene.animations.is_empty())
+                    .then(|| framing_box(scene, &first.object_aabb, first.scene_aabb, &[])),
                 moving: Vec::new(),
             });
         }
+        // If any animated object has even one child, that child's world
+        // matrix could change without a track of its own. Otherwise every
+        // ancestor of every moving leaf is fixed, including hidden parents.
         if !scene.constraints.is_empty()
             || scene
                 .objects
@@ -214,21 +292,39 @@ impl<'s> IndependentTracks<'s> {
         {
             return None;
         }
-        let fixed = first
-            .object_aabb
-            .iter()
-            .filter(|(id, _)| !affected.contains_key(id.as_str()))
-            .fold(Aabb::EMPTY, |a, (_, b)| a.merge(b));
+        let mut fixed = Aabb::EMPTY;
+        let mut fixed_subject = frame_all.then_some(Aabb::EMPTY);
+        for (id, bb) in &first.object_aabb {
+            if !affected.contains_key(id.as_str()) {
+                fixed = fixed.merge(bb);
+                if let Some(subject) = &mut fixed_subject {
+                    if framing_member(scene, id) {
+                        *subject = subject.merge(bb);
+                    }
+                }
+            }
+        }
         let mut moving = Vec::with_capacity(affected.len());
         for (id, tracks) in affected {
             let obj = scene.objects.get(id)?;
-            if obj.parent.is_some() || obj.rig_attach.is_some() {
+            if obj.rig_attach.is_some() {
                 return None;
             }
             let mesh = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible);
-            moving.push(MovingPart { id, obj, mesh, tracks });
+            let framed = frame_all && framing_member(scene, id);
+            moving.push(MovingPart {
+                id,
+                obj,
+                mesh,
+                tracks,
+                framed,
+            });
         }
-        Some(Self { fixed, moving })
+        Some(Self {
+            fixed,
+            fixed_subject,
+            moving,
+        })
     }
     fn update(&self, scene: &Scene, ev: &mut EvaluatedFrame, f: f64, bounds: &mut RigidBounds<'s>) {
         ev.frame = f;
@@ -236,11 +332,13 @@ impl<'s> IndependentTracks<'s> {
             return;
         }
         ev.scene_aabb = self.fixed;
+        let mut subject = self.fixed_subject;
         for &MovingPart {
             id,
             obj,
             mesh,
             ref tracks,
+            framed,
         } in &self.moving
         {
             let mut t = obj.transform;
@@ -249,12 +347,19 @@ impl<'s> IndependentTracks<'s> {
                     apply_trs(&mut t, &track.channel, v)
                 }
             }
-            let m = t.to_mat4();
+            // The first full sample already resolved the complete parent
+            // chain. Use its matrix directly, preserving shear and winding.
+            let local = t.to_mat4();
+            let parent = obj.parent.as_ref().and_then(|id| ev.object_world.get(id));
+            let m = parent.map_or(local, |p| p.mul(&local));
             *ev.object_world.get_mut(id).unwrap() = m;
             if let Some(mesh) = mesh {
                 let b = bounds.get(&obj.mesh_id, mesh, &m);
                 if b.is_valid() {
                     ev.scene_aabb = ev.scene_aabb.merge(&b);
+                    if let Some(target) = subject.as_mut().filter(|_| framed) {
+                        *target = target.merge(&b);
+                    }
                     if let Some(prev) = ev.object_aabb.get_mut(id) {
                         *prev = b;
                     } else {
@@ -265,7 +370,11 @@ impl<'s> IndependentTracks<'s> {
                 }
             }
         }
-        let (camera, optics) = camera_pose(scene, scene.active_camera(), true, f, &ev.object_aabb, ev.scene_aabb);
+        let (camera, optics) = camera_pose(&scene.animations, scene.active_camera(), true, f, |ids| match subject {
+            Some(bb) if bb.is_valid() => bb,
+            Some(_) => ev.scene_aabb,
+            None => framing_box(scene, &ev.object_aabb, ev.scene_aabb, ids),
+        });
         ev.camera_optics = optics;
         ev.camera_pos = camera.position;
         ev.camera_target = camera.target;
@@ -340,6 +449,12 @@ pub fn sample_timeline_frames(scene: &Scene, count_override: Option<usize>) -> V
     frames
 }
 
+fn framing_member(scene: &Scene, id: &str) -> bool {
+    scene.objects.get(id).is_none_or(|o| {
+        !(o.tags.iter().any(|t| t == "floor" || t == "backdrop") || id.contains("floor") || id.contains("ground"))
+    })
+}
+
 /// The box `cam(frame=...)` frames, from per-object world boxes of an evaluated frame: the listed objects, or with
 /// none listed every visible object except floors and backdrops (tag `floor` / `backdrop`, or `floor` / `ground` in
 /// the id), else the whole scene. Invalid when nothing listed is visible.
@@ -347,16 +462,7 @@ pub fn framing_box(scene: &Scene, object_aabb: &BTreeMap<String, Aabb>, scene_aa
     let mut target_box = Aabb::EMPTY;
     if ids.is_empty() {
         for (id, bb) in object_aabb {
-            let is_floor = scene
-                .objects
-                .get(id)
-                .map(|o| {
-                    o.tags.iter().any(|t| t == "floor" || t == "backdrop")
-                        || id.contains("floor")
-                        || id.contains("ground")
-                })
-                .unwrap_or(false);
-            if !is_floor {
+            if framing_member(scene, id) {
                 target_box = target_box.merge(bb);
             }
         }
@@ -375,9 +481,9 @@ pub fn framing_box(scene: &Scene, object_aabb: &BTreeMap<String, Aabb>, scene_aa
 
 /// `cam(..., frame=...)`: aim the camera at its [`framing_box`] from its azimuth / elevation, at the distance that
 /// gives the requested fill. No change without auto-framing or when nothing framed is visible.
-fn auto_frame_camera(scene: &Scene, cam: &mut Camera, object_aabb: &BTreeMap<String, Aabb>, scene_aabb: Aabb) {
+fn auto_frame_camera(cam: &mut Camera, subject: impl FnOnce(&[String]) -> Aabb) {
     let Some(af) = &cam.auto_frame else { return };
-    let target_box = framing_box(scene, object_aabb, scene_aabb, &af.target_ids);
+    let target_box = subject(&af.target_ids);
     if !target_box.is_valid() {
         return;
     }
@@ -404,7 +510,12 @@ pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option
         return Some(active);
     }
     let cam = scene.cameras.iter().find(|c| Some(c.id.as_str()) == id)?.clone();
-    Some(camera_pose(scene, cam, false, ev.frame, &ev.object_aabb, ev.scene_aabb).0)
+    Some(
+        camera_pose(&scene.animations, cam, false, ev.frame, |ids| {
+            framing_box(scene, &ev.object_aabb, ev.scene_aabb, ids)
+        })
+        .0,
+    )
 }
 
 /// Apply object-level animation constraints (`LookAt`, `CopyLocation`, `CopyRotation`, `LimitLocation`).
@@ -1048,6 +1159,193 @@ mod tests {
                 check(&ev);
             }
         }
+    }
+
+    fn assert_sampling(scene: &Scene, independent: bool) {
+        let check = |sample: &EvaluatedFrame| {
+            let full = evaluate_frame(scene, sample.frame);
+            assert_eq!(sample.object_world, full.object_world);
+            assert_eq!(sample.bone_world, full.bone_world);
+            assert_eq!(sample.object_aabb, full.object_aabb);
+            assert_eq!(sample.scene_aabb, full.scene_aabb);
+            assert_eq!(sample.camera_target, full.camera_target);
+            assert_eq!(sample.camera_pos, full.camera_pos);
+            assert_eq!(sample.camera_optics, full.camera_optics);
+        };
+        let mut sampler = FrameSampler::new(scene);
+        for f in [7.5, 0., 10., 4.25, -2., 5., 5., 12., 7.5] {
+            let sample = sampler.sample(f);
+            assert_eq!(sample.frame, f);
+            check(sample);
+        }
+        // Equivalence alone would miss an accidental return to the full solver.
+        assert_eq!(sampler.plan.get().unwrap().is_some(), independent);
+        for ev in sample_timeline_frames(scene, Some(9)) {
+            check(&ev);
+        }
+    }
+
+    fn leaf_scene() -> Scene {
+        use crate::check::tests::{moved, scene_of};
+        let mut scene = scene_of(vec![
+            ("z_root", TriMesh::default(), moved(3., 7., -4.)),
+            ("y_mount", TriMesh::default(), moved(-1., 4., 2.)),
+            ("a", crate::make_sphere(1., 19, 9), moved(0., 1., 2.)),
+            ("floor", crate::make_box(100., 80., 1.), moved(0., 0., -3.)),
+        ]);
+        scene.timeline.end_frame = 10;
+        let root = scene.objects.get_mut("z_root").unwrap();
+        root.visible = false;
+        root.transform.rotation_deg = [40., 0., 25.];
+        root.transform.scale = [-2., 1., 0.3];
+        let mount = scene.objects.get_mut("y_mount").unwrap();
+        mount.parent = Some("z_root".into());
+        mount.transform.rotation_deg = [10., -15., 33.];
+        scene.objects.get_mut("a").unwrap().parent = Some("y_mount".into());
+        scene
+            .animations
+            .push(motion("a", AnimChannel::Translation, [9., -2., 3.]));
+        scene
+    }
+
+    fn motion(id: &str, channel: AnimChannel, end: [f64; 3]) -> AnimTrack {
+        AnimTrack {
+            target_id: id.into(),
+            channel,
+            keyframes: [(0., [1.; 3]), (10., end)]
+                .map(|(frame, value)| Keyframe {
+                    frame,
+                    value,
+                    easing: Easing::Linear,
+                })
+                .into(),
+        }
+    }
+
+    #[test]
+    fn static_scene_camera_keeps_only_active_tracks_and_named_subject_bounds() {
+        let mut scene = leaf_scene();
+        let pose = evaluate_frame(&scene, 0.);
+        assert!(StaticSceneCamera::new(&scene, &pose).is_none());
+        scene.animations = vec![
+            motion("hero", AnimChannel::CameraLens, [75.; 3]),
+            motion("main", AnimChannel::CameraLens, [30.; 3]),
+            motion("unused", AnimChannel::CameraPos, [2.; 3]),
+        ];
+        let mut hero = Camera::auto_framed_default();
+        hero.id = "hero".into();
+        hero.auto_frame.as_mut().unwrap().target_ids = vec!["floor".into()];
+        scene.cameras = vec![hero];
+        let pose = evaluate_frame(&scene, 0.);
+        let sampler = StaticSceneCamera::new(&scene, &pose).unwrap();
+        assert_eq!(sampler.tracks.len(), 1);
+        let ev = evaluate_frame(&scene, 6.25);
+        let mut expected = camera_at(&scene, &ev, None).unwrap();
+        expected.auto_frame = None;
+        drop(scene);
+        assert_eq!(sampler.sample(6.25).unwrap(), expected);
+        assert!(sampler.sample(f64::NAN).is_err());
+    }
+
+    #[test]
+    fn moving_leaves_reuse_static_worlds_and_refresh_after_edits() {
+        let mut scene = leaf_scene();
+        assert_sampling(&scene, true);
+        let mut b = scene.objects["a"].clone();
+        b.id = "b".into();
+        scene.objects.insert(b.id.clone(), b);
+        scene.animations.extend([
+            motion("a", AnimChannel::RotationDeg, [135., -42., 99.]),
+            motion("b", AnimChannel::Scale, [-1., 2., 0.5]),
+            motion("a", AnimChannel::Translation, [5., 6., 7.]),
+            motion("main", AnimChannel::CameraLens, [80.; 3]),
+        ]);
+        assert_sampling(&scene, true);
+        scene.objects.get_mut("z_root").unwrap().transform.translation[2] = 30.;
+        scene.objects.get_mut("b").unwrap().tags.push("backdrop".into());
+        scene.meshes.get_mut("a").unwrap().positions[0][0] += 17.;
+        assert_sampling(&scene, true);
+        // No eligible subjects left: use the whole scene, including the moving backdrop.
+        scene.objects.get_mut("a").unwrap().visible = false;
+        assert_sampling(&scene, true);
+        let mut camera = Camera::auto_framed_default();
+        camera.auto_frame.as_mut().unwrap().target_ids.push("b".into());
+        scene.cameras.push(camera);
+        assert_sampling(&scene, true);
+    }
+
+    #[test]
+    fn moving_leaves_share_auto_framing_with_fixed_geometry() {
+        let mut scene = leaf_scene();
+        let mut fixed = scene.objects["a"].clone();
+        fixed.id = "fixed".into();
+        fixed.parent = None;
+        fixed.transform.translation = [-50., -70., 5.];
+        scene.objects.insert(fixed.id.clone(), fixed);
+        assert_sampling(&scene, true);
+        let first = evaluate_frame(&scene, 0.);
+        let plan = IndependentTracks::prepare(&scene, &first).unwrap();
+        assert_eq!(plan.fixed_subject, Some(first.object_aabb["fixed"]));
+
+        // A secondary camera's motion must not disable the active camera's cache.
+        let mut camera = Camera::auto_framed_default();
+        camera.id = "hero".into();
+        scene.cameras.push(camera);
+        scene.cameras.push(Camera {
+            id: "other".into(),
+            ..Camera::default()
+        });
+        scene.animations = vec![
+            motion("hero", AnimChannel::CameraLens, [77.; 3]),
+            motion("other", AnimChannel::CameraPos, [10., 10., 5.]),
+        ];
+        assert_sampling(&scene, true);
+        let first = evaluate_frame(&scene, 0.);
+        let plan = IndependentTracks::prepare(&scene, &first).unwrap();
+        assert_eq!(
+            plan.fixed_subject,
+            Some(first.object_aabb["fixed"].merge(&first.object_aabb["a"]))
+        );
+
+        scene
+            .animations
+            .push(motion("main", AnimChannel::CameraPos, [-5., 2., 6.]));
+        assert_sampling(&scene, true);
+        let first = evaluate_frame(&scene, 0.);
+        assert!(IndependentTracks::prepare(&scene, &first)
+            .unwrap()
+            .fixed_subject
+            .is_none());
+    }
+
+    #[test]
+    fn moving_leaves_respect_resolved_links_and_dependent_motion() {
+        let mut scene = leaf_scene();
+        // Raw IR breaks cycles at the cycle members and ignores missing parents.
+        scene.objects.get_mut("z_root").unwrap().parent = Some("y_mount".into());
+        assert_sampling(&scene, true);
+        scene.objects.get_mut("a").unwrap().parent = Some("missing".into());
+        assert_sampling(&scene, true);
+
+        let mut scene = leaf_scene();
+        scene
+            .animations
+            .push(motion("z_root", AnimChannel::RotationDeg, [30., 20., 5.]));
+        assert_sampling(&scene, false);
+        scene.animations.pop();
+        scene.constraints.push(Constraint::CopyLocation {
+            object_id: "floor".into(),
+            target_id: "a".into(),
+            offset: [0.; 3],
+            influence: 0.5,
+        });
+        assert_sampling(&scene, false);
+        scene.constraints.clear();
+        scene.objects.get_mut("a").unwrap().rig_attach = Some(neoblender_ir::RigAttachment {
+            rig_id: "missing".into(),
+            bone_name: None,
+        });
+        assert_sampling(&scene, false);
     }
 
     #[test]

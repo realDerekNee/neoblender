@@ -434,6 +434,7 @@ dependencies = [
  "jpeg-encoder",
  "libc",
  "libm",
+ "memchr",
  "neoblender-bridge",
  "neoblender-dsl",
  "neoblender-export",
@@ -461,12 +462,14 @@ dependencies = [
 name = "neoblender-export"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "base64 0.22.1",
  "crc32fast",
  "flate2",
  "itoa",
  "neoblender-image",
  "neoblender-ir",
+ "neoblender-kernel",
  "rayon",
  "serde",
  "serde_json",

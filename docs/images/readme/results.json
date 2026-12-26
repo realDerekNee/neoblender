@@ -23,10 +23,14 @@
       "zh": "NeoBlender Metal 对 Cycles Metal，Blender 5.3.0"
     },
     "quality": {
-      "en": "same high-sample Cycles reference; noise no higher than Cycles, bias ≤2% (≤3% per channel)",
-      "zh": "同一张高样本 Cycles 参考；噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）"
+      "en": "same high-sample Cycles reference, noise no higher than Cycles and bias ≤2% (≤3% per channel)",
+      "zh": "对照同一张高样本 Cycles 参考图，噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）"
     },
-    "source": "neoblender-renderer/integrated/r14/final2/README-DATA.md; final/readme-scenes.csv",
+    "source": "https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/README-DATA.md",
+    "timing_note": {
+      "en": "Spring used 32 Cycles samples per pixel with adaptive sampling and denoising off. We denoised both sides after timing.",
+      "zh": "Spring 的 Cycles 计时采用固定 32 样本，关闭自适应采样和降噪。计时后对横幅两侧作相同降噪。"
+    },
     "scenes": [
       {
         "id": "monster",
@@ -160,7 +164,7 @@
         "untuned": true,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:13",
-        "reason_en": "slower than Cycles; noise and bias over the limit",
+        "reason_en": "slower, noise and bias over the limit",
         "reason_zh": "慢于 Cycles，噪声和偏差超限",
         "credit_en": "Lone Monk by Carlo Bergonzini / Monorender",
         "credit_zh": "Lone Monk，作者 Carlo Bergonzini / Monorender",
@@ -180,8 +184,8 @@
         "untuned": true,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:14",
-        "reason_en": "did not finish: compositor input not supported",
-        "reason_zh": "未测完：合成输入不支持",
+        "reason_en": "incomplete (unsupported compositor inputs)",
+        "reason_zh": "未完成（部分合成输入不受支持）",
         "credit_en": "Racing Car by Pokedstudio",
         "credit_zh": "Racing Car，作者 Pokedstudio",
         "license": "CC BY-SA",
@@ -200,8 +204,8 @@
         "untuned": true,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:15",
-        "reason_en": "did not finish: AO / bevel nodes not supported",
-        "reason_zh": "未测完：AO／倒角节点不支持",
+        "reason_en": "incomplete (unsupported geometry queries)",
+        "reason_zh": "未完成（部分几何查询不受支持）",
         "credit_en": "Scanlands by Piotr Krynski",
         "credit_zh": "Scanlands，作者 Piotr Krynski",
         "license": "CC BY-SA",
@@ -209,7 +213,7 @@
         "credit_source": "https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/"
       }
     ],
-    "show_failed": false
+    "show_failed": true
   },
   "highlights": {
     "_about": "Single-scene records that passed their lane's equal-quality gate with real timing on the same Mac. Shown after the suite, never instead of it.",

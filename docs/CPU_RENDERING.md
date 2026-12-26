@@ -506,15 +506,23 @@ This is optional and adds work. The filter requires a denoised
 path-traced movie, zero shutter and at least 4 × 4 pixels. It selects
 the CPU on auto and rejects an explicit GPU, `--no-temporal`,
 `--no-denoise` or a positive shutter. For Three.js captures, use it
-with a rigid movie. A clip composed of separately sampled scenes
+with a rigid movie. A [Three.js capture](../interop/three/README.md#zoom-focus-and-shutter)
+can retain its rigid timeline through a perspective zoom, focus pull or
+aperture change. Set `--shutter` and `--motion-steps` to sample fractional
+poses instead of filtering. A clip composed of separately sampled scenes
 cannot guarantee stable object identities.
 
 The one-sided filter leaves the first frame unchanged. The centred
 filter uses the next frame at the start and the preceding frame at
 the end. A self-contained clip of one frame stays unchanged.
 Both match a centre ray against each neighbour's camera and rigid
-object pose, rejecting depth
-disagreements, other objects, off-screen points and skinned surfaces.
+object pose. They reject incompatible depth, other objects, off-screen
+points and skinned surfaces. For depth of field, they also compare the
+blur circles at the matched point. This stops a sharp surface from
+inheriting stale blur after a focus cut. The test uses depth along
+each optical axis, measures both radii in the wider view's pixels and
+allows a change of 1.5 pixels plus half the smaller radius. It uses two
+numbers per observation and reuses the surface map.
 A 3 × 3 neighbourhood tests the projected image against the current one.
 A reflection may be more stable at the original screen coordinates.
 That candidate needs matching object identities and a smaller patch
@@ -635,9 +643,19 @@ timeline(fps=24,start=0,end=47)
 - Studio views, filmstrips and Studio movies render the zoom with a
   pinhole camera. Use path tracing or a progressive preview to see depth
   of field. The Blender bridge writes lens and depth-of-field keyframes.
-  The core GLB projection uses the first playback frame. The exported
-  camera retains the source tracks, clock, scale and sensor width in
-  `extras.neoblenderOptics` for readers that understand them.
+- GLB uses the first playback frame for its core projection. Viewers
+  with `KHR_animation_pointer` support can animate perspective `yfov`.
+  Camera motion and zoom are sampled at frame boundaries and authored
+  keys. Focus and aperture stay in `extras.neoblenderOptics` with the
+  original tracks, clock, scale and sensor width.
+- OpenUSD cameras carry position, orientation, focal length, film gate,
+  focus distance and f-stop. The writer converts the lens and gate from
+  millimetres to tenths of a stage unit. Focus stays in scene units.
+  On each format, use `-W` and `-H` to set the aspect for CLI exports.
+  The Rust `export_with_aspect` variant also accepts an explicit ratio.
+  Legacy entry points use 4:3. Very long, densely sampled camera curves
+  are capped at 1,048,576 samples per stream. Between authored samples
+  a viewer can approximate the original curve, particularly near cuts.
 
 Try [Relay](../examples/09_relay.nb). The three wheels sit at different
 depths. Inspect the stops with `--frame 0`, `--frame 36` and `--frame 71`.
@@ -823,6 +841,15 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   an external image or HDRI bypass this reuse so disk edits stay visible.
   The public frame-by-frame renderer also prepares each call separately.
   Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
+- A sampled [Three.js capture](../interop/three/README.md#multiple-outputs)
+  can have new camera data, exposure and analytic lights every frame.
+  On CPU, `pathtracer::CameraSequence` owns the stage and reuses its
+  acceleration structures across these independent views. Replacing
+  the lights refreshes the full light table, including the selection
+  probabilities for mesh emitters and the world. Each view starts a
+  fresh film. The CLI replaces the stage on any change to objects,
+  material assignments or environment. On-disk images and hardware
+  tracing bypass this optimization.
 - With temporal stability, the CPU movie sampler cycles through four
   seeds. For an exact hold the movie keeps the first matching pre-look
   RGBA images that fit within 32 MiB. That covers all four phases at
@@ -885,16 +912,33 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   geometry trigger a rebuild. Up to 32 MiB of retained data covers the
   positions, permutation, binary nodes and, when space permits, the wide
   traversal tree and dielectric contact tables. The size check uses the
-  actual number of nodes. The binary layout and wide tree share a single
+  actual number of nodes. If full nodes would exceed the budget, the
+  cache can retain four bytes of topology per node and reconstruct
+  the bounds from the verified triangles on a hit. Non-finite inputs
+  skip this compact form. When space permits, the binary and wide trees share a single
   array of triangle vertices and edges, stored in traversal order. Cache
   validation uses the stored permutation to compare fresh input against
   that array. Contact tables take priority when only one of the two fits.
   Their key also checks each face's geometric
   normal, object index and solid dielectric classification. Color or lighting
   edits can reuse the tables. Switching a solid to a thin sheet refreshes
-  contact data. Meshes below 256 triangles, oversized meshes and WebAssembly
-  bypass reuse. Set `NB_CPU_BVH_CACHE=0` to compare with unconditional
-  construction. `NB_DEBUG=1` logs each type of cache hit separately.
+  contact data.
+- When those vertices alone would overflow the budget, the cache can
+  record the input triangles in their original order with lossless
+  references to components of the preceding two faces. Repeated literal
+  values can share a table of exact float bits. A size estimate may skip
+  an unlikely fit. Only the full record can authorize a hit, including
+  the signs of zero. This form rebuilds the wide tree and contact tables
+  from fresh shading records. The 32 MiB limit applies to the retained
+  cache entry. Building or using the tree needs additional working memory.
+- Direct CLI commands with a single traced output skip the initial
+  cache entry. A movie can still reuse its own prepared geometry across
+  frames. Repeated builds with similar input can start retaining entries
+  again, for example when a recording switches materials on an unchanged
+  mesh. Set `NB_CPU_BVH_CACHE=1` to allow retention from the first build
+  or `NB_CPU_BVH_CACHE=0` to disable the native still cache. Meshes below
+  256 triangles, unrepresentable layouts and WebAssembly bypass reuse.
+  `NB_DEBUG=1` logs each type of cache hit separately.
 - A scene without solid transmitting materials only needs zero contact
   flags. For glass scenes the CPU queries the existing binary BVH and
   allocates partner lists only if it finds exact contacts. CUDA and Metal
@@ -959,7 +1003,38 @@ Larger previews retain only the current display result. On the first
 filtered display of a scene with sharp glass or mirrors, the renderer
 marks pixels with fixed specular guides, using one byte per pixel. These
 guides replace the sampled sums in their existing slots and survive later
-passes. The camera and materials in this preview are immutable.
+passes with the same camera.
+
+To reframe this snapshot, copy the evaluated `PreviewCamera` with
+`let mut camera = preview.camera()`, edit `position`, `target`, `up`,
+`lens_mm` or `sensor_width_mm`, then call `preview.set_camera(Some(camera))`.
+`set_camera(None)` restores the selected frame's framing. Both retain explicit
+`set_focus` settings. A camera change reuses the prepared geometry and BVH,
+updates the background, haze and sun projection, and returns `Ok(true)`
+when it clears the film, including any partial pass. Equivalent rays
+preserve all progress. See the [orbit example](../npm/README.md#moving-the-camera).
+
+For camera-only animation, check `preview.can_set_frame()` and use
+`preview.set_frame(12.5)?` to move along the original camera track.
+This replaces manual framing and focus edits, even at the current time.
+The geometry, BVH, resolution and filter stay in place. A hold can update
+`preview.frame()` without discarding any samples. Use `preview.focus()`
+to read back the distance in scene units and the f-number. A pinhole
+returns `None`. Pick an axial distance with `preview.focus_distance(x, y)?`
+for an integer pixel or `preview.focus_distance_at(u, v)?` for a continuous
+point in the image. For the latter, the top left is `(0., 0.)` and the
+bottom right is `(1., 1.)`, even when dragging at reduced resolution.
+Create a new preview when seeking is unavailable or when changing the
+mesh, material or lighting.
+
+Use `preview.resize(width, height)?` to switch from a small interactive
+film to the final resolution. The evaluated camera stays fixed, including
+the original auto-framing decision. A different aspect ratio changes its
+projection. A successful change clears partial and complete samples but
+retains focus, guide capability, display filter and the BVH. Equal sizes
+are a no-op. A film with guides requires both dimensions to be at least
+four pixels, even when the display filter is off. Resizing down keeps
+the film's capacity for the return to full size.
 
 The preview computes background tiles once for the camera. A partial
 pass advances the shared solid background only on its first step.
@@ -992,6 +1067,14 @@ worker bands in image order. Wait for every band before requesting A-Trous
 filtering so the kernel can use neighbors across the boundaries.
 
 ## Studio previews and display output
+
+Quad views and animation sheets render in batches. The renderer estimates
+the temporary cost of transformed geometry, projection and pixel buffers
+to choose how many views can run together within a 256 MiB target. A
+single view may exceed that estimate. Camera moves share world-space
+geometry and a single view can still use multiple workers. A Three.js
+recording uses the full clip for the [nine-frame sheet](../interop/three/README.md#multiple-outputs),
+even when the same command selects a different still or movie range.
 
 For a still or filmstrip, use `--studio-samples 4` to smooth silhouettes,
 small holes, texture edges and reflections. Use `16` for more demanding

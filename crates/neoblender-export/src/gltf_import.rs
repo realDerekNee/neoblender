@@ -21,7 +21,9 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+mod inspection;
 mod motion;
+pub use inspection::{inspect_glb, GlbInspection, InspectedNode};
 pub use motion::{read_back_glb, MotionCheck};
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
@@ -385,6 +387,19 @@ struct Doc<'a> {
     visited: Vec<usize>,
 }
 
+/// Validated dense storage shared by ordinary decoding and inspection.
+/// An absent bufferView means a zero-initialized accessor. Sparse updates
+/// are applied by the full decoder only.
+struct AccessorLayout<'a> {
+    count: usize,
+    ct: u32,
+    csize: usize,
+    ncomp: usize,
+    norm: bool,
+    base: Option<(&'a [u8], usize)>,
+    sparse: Option<&'a Value>,
+}
+
 /// The default scene's node graph: node world matrices (glTF Y-up), mesh instances (node, mesh, skin, world) and
 /// the nodes in traversal order.
 struct Traversal {
@@ -404,6 +419,22 @@ struct Prim {
     uv0: Option<Vec<[f64; 2]>>,
     uv1: Option<Vec<[f64; 2]>>,
     tris: Vec<[u32; 3]>,
+}
+
+trait PrimitiveVisitor {
+    fn visit(&mut self, primitive: Prim);
+
+    /// Inspection can consume ordinary rigid triangles directly. Return
+    /// the number dropped or None to request normal primitive decoding.
+    fn rigid(&mut self, _doc: &Doc<'_>, _node: usize, _prim: &Value, _world: &Mat4) -> Result<Option<usize>, String> {
+        Ok(None)
+    }
+}
+
+impl PrimitiveVisitor for Vec<Prim> {
+    fn visit(&mut self, primitive: Prim) {
+        self.push(primitive);
+    }
 }
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
@@ -590,6 +621,28 @@ pub(crate) fn resolve_relative(base: &Path, decoded: &str) -> Result<PathBuf, St
 }
 
 impl<'a> Doc<'a> {
+    fn new(json: Value, base_dir: Option<&Path>) -> Result<Self, String> {
+        if !json.is_object() {
+            return Err("glTF JSON is not an object".into());
+        }
+        let version = json
+            .get("asset")
+            .and_then(|a| a.get("version"))
+            .and_then(Value::as_str)
+            .unwrap_or("2.0");
+        if !version.starts_with('2') {
+            return Err(format!("glTF {version} is not supported (glTF 2.0 only)"));
+        }
+        Ok(Doc {
+            json,
+            buffers: Vec::new(),
+            base_dir: base_dir.map(Path::to_path_buf),
+            warnings: Warnings::default(),
+            images: HashMap::new(),
+            visited: Vec::new(),
+        })
+    }
+
     fn parse(bytes: &'a [u8], base_dir: Option<&Path>) -> Result<Self, String> {
         let (json, bin): (Value, Option<&'a [u8]>) = if u32_at(bytes, 0) == Some(GLB_MAGIC) {
             let version = u32_at(bytes, 4).ok_or("GLB file too short (< 12 bytes)")?;
@@ -625,25 +678,7 @@ impl<'a> Doc<'a> {
                 serde_json::from_slice(text).map_err(|e| format!("not a .glb container and not glTF JSON ({e})"))?;
             (json, None)
         };
-        if !json.is_object() {
-            return Err("glTF JSON is not an object".into());
-        }
-        let version = json
-            .get("asset")
-            .and_then(|a| a.get("version"))
-            .and_then(Value::as_str)
-            .unwrap_or("2.0");
-        if !version.starts_with('2') {
-            return Err(format!("glTF {version} is not supported (glTF 2.0 only)"));
-        }
-        let mut doc = Doc {
-            json,
-            buffers: Vec::new(),
-            base_dir: base_dir.map(Path::to_path_buf),
-            warnings: Warnings::default(),
-            images: HashMap::new(),
-            visited: Vec::new(),
-        };
+        let mut doc = Self::new(json, base_dir)?;
         let buffers = arr(&doc.json, "buffers");
         for (i, b) in buffers.iter().enumerate() {
             let len = idx(b, "byteLength").unwrap_or(0);
@@ -700,9 +735,7 @@ impl<'a> Doc<'a> {
         Ok((&data[off..end], idx(bv, "byteStride")))
     }
 
-    /// An accessor as flat f64 components (normalized integers mapped to [0,1] / [-1,1]; sparse substitution
-    /// applied), plus its component count per element.
-    fn accessor(&self, acc_idx: usize) -> Result<(Vec<f64>, usize), String> {
+    fn accessor_layout(&self, acc_idx: usize) -> Result<AccessorLayout<'_>, String> {
         let acc = arr(&self.json, "accessors")
             .get(acc_idx)
             .ok_or_else(|| format!("Invalid accessor index {acc_idx}"))?;
@@ -729,6 +762,49 @@ impl<'a> Doc<'a> {
             other => return Err(format!("Unsupported glTF accessor type: {other}")),
         };
         let norm = acc.get("normalized").and_then(Value::as_bool).unwrap_or(false);
+        let elem = csize * ncomp;
+        let base = if let Some(bv) = idx(acc, "bufferView") {
+            let (data, stride) = self.view(bv)?;
+            let stride = stride.unwrap_or(elem).max(elem);
+            let off = idx(acc, "byteOffset").unwrap_or(0);
+            let rows = if count == 0 {
+                &data[..0]
+            } else {
+                let end = (count - 1)
+                    .checked_mul(stride)
+                    .and_then(|x| x.checked_add(off))
+                    .and_then(|x| x.checked_add(elem))
+                    .filter(|&x| x <= data.len())
+                    .ok_or_else(|| format!("Accessor {acc_idx} exceeds its bufferView"))?;
+                &data[off..end]
+            };
+            Some((rows, stride))
+        } else {
+            None
+        };
+        Ok(AccessorLayout {
+            count,
+            ct,
+            csize,
+            ncomp,
+            norm,
+            base,
+            sparse: acc.get("sparse"),
+        })
+    }
+
+    /// An accessor as flat f64 components (normalized integers mapped to [0,1] / [-1,1]; sparse substitution
+    /// applied), plus its component count per element.
+    fn accessor(&self, acc_idx: usize) -> Result<(Vec<f64>, usize), String> {
+        let AccessorLayout {
+            count,
+            ct,
+            csize,
+            ncomp,
+            norm,
+            base,
+            sparse,
+        } = self.accessor_layout(acc_idx)?;
         let elem = csize * ncomp;
         let mut out = vec![0.0f64; count * ncomp];
         let read = |d: &[u8], o: usize| -> f64 {
@@ -769,27 +845,15 @@ impl<'a> Doc<'a> {
                 _ => f32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]) as f64,
             }
         };
-        if let Some(bv) = idx(acc, "bufferView") {
-            let (data, stride) = self.view(bv)?;
-            let stride = stride.unwrap_or(elem).max(elem);
-            let off = idx(acc, "byteOffset").unwrap_or(0);
-            if count > 0 {
-                let last = (count - 1)
-                    .checked_mul(stride)
-                    .and_then(|x| x.checked_add(off))
-                    .and_then(|x| x.checked_add(elem));
-                if last.is_none_or(|l| l > data.len()) {
-                    return Err(format!("Accessor {acc_idx} exceeds its bufferView"));
-                }
-            }
+        if let Some((data, stride)) = base {
             for i in 0..count {
-                let o = off + i * stride;
+                let o = i * stride;
                 for c in 0..ncomp {
                     out[i * ncomp + c] = read(data, o + c * csize);
                 }
             }
         }
-        if let Some(sp) = acc.get("sparse") {
+        if let Some(sp) = sparse {
             let n = idx(sp, "count").unwrap_or(0);
             if n > count {
                 return Err(format!("Accessor {acc_idx}: sparse count exceeds count"));
@@ -980,19 +1044,27 @@ impl<'a> Doc<'a> {
     }
 
     fn primitives(&mut self) -> Result<Vec<Prim>, String> {
+        let mut out = Vec::new();
+        self.visit_primitives(self.traverse(), &mut out)?;
+        Ok(out)
+    }
+
+    /// Importers retain the decoded primitives. Export inspection can
+    /// measure and release each primitive before decoding the next.
+    fn visit_primitives(&mut self, traversal: Traversal, visitor: &mut impl PrimitiveVisitor) -> Result<(), String> {
         let nodes = arr(&self.json, "nodes");
         let meshes = arr(&self.json, "meshes");
         if nodes.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let Traversal {
             worlds,
             instances,
             visited,
-        } = self.traverse();
+        } = traversal;
         self.visited = visited;
         if meshes.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let skins = arr(&self.json, "skins");
         let materials = arr(&self.json, "materials");
@@ -1009,7 +1081,6 @@ impl<'a> Doc<'a> {
         if n_cam > 0 {
             self.warnings.push(format!("{n_cam} camera(s) not imported"));
         }
-        let mut out = Vec::new();
         let (mut skipped_lines, mut bad_tris) = (0usize, 0usize);
         for (ni, mi, skin, world) in instances {
             let mesh = meshes.get(mi).ok_or_else(|| format!("Invalid mesh index {mi}"))?;
@@ -1079,6 +1150,12 @@ impl<'a> Doc<'a> {
                     }
                     continue;
                 };
+                if mode == 4 && skin.is_none() && arr(prim, "targets").is_empty() {
+                    if let Some(dropped) = visitor.rigid(self, ni, prim, &world)? {
+                        bad_tris += dropped;
+                        continue;
+                    }
+                }
                 let mut pos = xyz.get(pos_acc, || self.vec3s(pos_acc))?;
                 if pos.is_empty() {
                     continue;
@@ -1219,7 +1296,7 @@ impl<'a> Doc<'a> {
                     .and_then(|material| {
                         procedural::texture_space(material, mesh, world_normal.map(|m| m.transpose()))
                     });
-                out.push(Prim {
+                visitor.visit(Prim {
                     texture_space,
                     mesh_idx: mi,
                     node_idx: ni,
@@ -1241,7 +1318,7 @@ impl<'a> Doc<'a> {
                 "{bad_tris} triangle(s) with out-of-range indices or non-finite positions dropped"
             ));
         }
-        Ok(out)
+        Ok(())
     }
 
     /// See [`GltfFacts`].
@@ -1383,41 +1460,26 @@ impl<'a> Doc<'a> {
     // Asset: parts + materials
     // -----------------------------------------------------------------------------------------
 
+    /// Move arrays out after geometry decoding, retaining images and
+    /// samplers in the document for texture conversion.
+    fn take_array(&mut self, key: &str) -> Vec<Value> {
+        self.json
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     fn build_asset(mut self, prims: Vec<Prim>) -> Result<ImportedAsset, String> {
-        // Geometry decoding has finished. Take these arrays from the
-        // consumed document, keeping images and samplers for conversion.
-        let mut take = |key: &str| {
-            self.json
-                .get_mut(key)
-                .and_then(Value::as_array_mut)
-                .map(std::mem::take)
-                .unwrap_or_default()
-        };
-        let nodes = take("nodes");
-        let meshes = take("meshes");
-        let materials_json = take("materials");
-        // Material names, unique.
-        let mut used_names = HashMap::new();
-        let mat_names: Vec<String> = materials_json
-            .iter()
-            .enumerate()
-            .map(|(i, m)| {
-                let base = m
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| format!("material_{i}"));
-                unique(base, &mut used_names)
-            })
-            .collect();
+        let nodes = self.take_array("nodes");
+        let meshes = self.take_array("meshes");
+        let mut materials = MaterialTable::new(self.take_array("materials"));
         // Distinct materials per mesh (to decide whether part names carry the material).
         let mut mesh_mats: HashMap<usize, HashSet<Option<usize>>> = HashMap::new();
         for p in &prims {
             mesh_mats.entry(p.mesh_idx).or_default().insert(p.material);
         }
         let mut asset = ImportedAsset::default();
-        let mut mat_map: HashMap<usize, usize> = HashMap::new();
         let mut part_of = HashMap::<(usize, Option<usize>, Option<usize>), usize>::new();
         let mut part_names = HashMap::new();
         // Further instances of a part's (mesh, material), merged once at the end.
@@ -1425,29 +1487,12 @@ impl<'a> Doc<'a> {
         let mut part_tris: Vec<usize> = Vec::new();
         let mut node_tris: HashMap<usize, Vec<(usize, std::ops::Range<usize>)>> = HashMap::new();
         for p in prims {
-            let mat = match p.material {
-                Some(m) if m < materials_json.len() => Some(match mat_map.get(&m) {
-                    Some(&i) => i,
-                    None => {
-                        let converted = self.convert_material(&materials_json[m], &mat_names[m]);
-                        asset.materials.push(converted);
-                        mat_map.insert(m, asset.materials.len() - 1);
-                        asset.materials.len() - 1
-                    }
-                }),
-                Some(m) => {
-                    self.warnings.push(format!(
-                        "primitive references missing material {m}; default material used"
-                    ));
-                    None
-                }
-                None => None,
-            };
+            let mat = materials.resolve(&mut self, p.material);
             let mut mesh = prim_mesh(p.positions, p.normals, p.uv0, p.uv1, p.tris);
             // Distinct node transforms imply distinct procedural coordinates.
             // Ordinary repeated instances can still share one imported part.
             let mut frame_id = None;
-            if let Some(m) = mat.map(|i| &asset.materials[i]) {
+            if let Some(m) = mat.map(|i| &materials.values[i]) {
                 if !matches!(m.procedural, neoblender_ir::ProceduralTex::None)
                     || (m.anisotropic > 0.0 && p.texture_space.is_some())
                 {
@@ -1488,7 +1533,7 @@ impl<'a> Doc<'a> {
                         .map(str::to_string)
                         .unwrap_or_else(|| format!("mesh{}", p.mesh_idx));
                     let several = mesh_mats.get(&p.mesh_idx).is_some_and(|s| s.len() > 1);
-                    let name = match (several, p.material.and_then(|m| mat_names.get(m))) {
+                    let name = match (several, p.material.and_then(|m| materials.names.get(m))) {
                         (true, Some(mn)) => format!("{base}_{mn}"),
                         (true, None) => format!("{base}_default"),
                         _ => base,
@@ -1537,6 +1582,7 @@ impl<'a> Doc<'a> {
                 tris: node_tris.remove(&ni).unwrap_or_default(),
             })
             .collect();
+        asset.materials = materials.values;
         asset.warnings = self.warnings.messages;
         Ok(asset)
     }
@@ -1861,6 +1907,56 @@ fn unique(base: String, used: &mut HashMap<String, usize>) -> String {
     }
 }
 
+/// Assign names in declaration order and slots in first-use order for
+/// both full imports and inspection. Texture decoding uses the same Doc.
+struct MaterialTable {
+    definitions: Vec<Value>,
+    names: Vec<String>,
+    slots: HashMap<usize, usize>,
+    values: Vec<Material>,
+}
+
+impl MaterialTable {
+    fn new(definitions: Vec<Value>) -> Self {
+        // Material names, unique.
+        let mut used_names = HashMap::new();
+        let names = definitions
+            .iter()
+            .enumerate()
+            .map(|(i, m)| {
+                let base = m
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| format!("material_{i}"));
+                unique(base, &mut used_names)
+            })
+            .collect();
+        Self {
+            definitions,
+            names,
+            slots: HashMap::new(),
+            values: Vec::new(),
+        }
+    }
+
+    fn resolve(&mut self, doc: &mut Doc<'_>, id: Option<usize>) -> Option<usize> {
+        let m = id?;
+        let Some(source) = self.definitions.get(m) else {
+            doc.warnings.push(format!(
+                "primitive references missing material {m}; default material used"
+            ));
+            return None;
+        };
+        Some(*self.slots.entry(m).or_insert_with(|| {
+            let slot = self.values.len();
+            self.values.push(doc.convert_material(source, &self.names[m]));
+            slot
+        }))
+    }
+}
+
 /// A primitive as a part mesh: authored normals kept (`source_normals`), or flat normals (glTF's rule for
 /// primitives without `NORMAL`) by giving every triangle its own corners.
 fn prim_mesh(
@@ -1976,6 +2072,42 @@ mod tests {
         out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
         out.extend_from_slice(&b);
         out
+    }
+
+    /// Reconstruct the inspection fields independently from the public
+    /// full import, including node ranges that share one part.
+    fn compare_inspection(bytes: &[u8]) -> GlbInspection {
+        let dir = temp_dir("inspection");
+        let path = dir.join("scene.glb");
+        std::fs::write(&path, bytes).unwrap();
+        let scene = neoblender_ir::Scene::default();
+        let (asset, motion) = read_back_glb(&path, &scene).unwrap();
+        let result = inspect_glb(&path, &scene).unwrap();
+        assert_eq!(result.materials, asset.materials);
+        assert_eq!(result.animation.issues, motion.issues);
+        assert_eq!(result.nodes.len(), asset.nodes.len());
+        for (actual, source) in result.nodes.iter().zip(&asset.nodes) {
+            assert_eq!(actual.name, source.name);
+            assert_eq!(
+                actual.material,
+                source.tris.first().and_then(|(p, _)| asset.parts[*p].material)
+            );
+            let mut bounds = neoblender_ir::Aabb::EMPTY;
+            let mut count = 0;
+            for (p, range) in &source.tris {
+                let mesh = &asset.parts[*p].mesh;
+                for tri in &mesh.indices[range.clone()] {
+                    count += 1;
+                    for &i in tri {
+                        bounds.expand_point(Vec3::from_array(mesh.positions[i as usize]));
+                    }
+                }
+            }
+            assert_eq!(actual.triangles, count);
+            assert_eq!(actual.bounds, bounds, "{}", source.name);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        result
     }
 
     /// Binary buffer builder: appends 4-aligned views and returns their (offset, length).
@@ -2583,6 +2715,7 @@ mod tests {
         // Strided SHORT VEC3 elements are 6 bytes; set byteStride 8 like real quantized files.
         let mut g = gltf;
         g["bufferViews"][pv]["byteStride"] = json!(8);
+        compare_inspection(&glb(&g, &b.0));
         let a = import_gltf_asset_bytes(&glb(&g, &b.0), None).unwrap();
         let p = &a.parts[0].mesh.positions;
         // glTF (x, y, z) -> NeoBlender (x, -z, y). Vertex 1 = (1, 0, 0); vertex 2 = (0, 1, 0) plus the morph
@@ -2659,6 +2792,7 @@ mod tests {
             .objects
             .insert("d".into(), obj("d", "tri", "studio_clay", 10.0, Some("grp"), true));
         let bytes = crate::export_glb_bytes(&scene).unwrap();
+        compare_inspection(&bytes);
         let a = import_gltf_asset_bytes(&bytes, None).unwrap();
         let names: Vec<&str> = a.nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["a", "b", "c", "grp", "d"]);
@@ -2711,7 +2845,231 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// OBJ objects (`o`) become nodes over the material parts.
+    #[test]
+    fn packed_indices_ignore_incomplete_or_nonfinite_faces_and_use_real_positions() {
+        let mut bin = Bin::default();
+        // Prefix and suffix words are outside both accessors. The vertices
+        // far from the origin are unused or belong to discarded triangles.
+        let positions = [
+            [0., 0., 0.],
+            [2., 0., 0.],
+            [0., 4., 0.],
+            [1., 0., 3.],
+            [700., 0., 0.],
+            [f32::NAN, 0., 0.],
+            [0., f32::INFINITY, 0.],
+            [-900., 0., 0.],
+        ];
+        let mut xyz = vec![98.];
+        xyz.extend_from_slice(positions.as_flattened());
+        xyz.push(99.);
+        let p = bin.f32s(&xyz);
+        let indices = [42u32, 4, 2, 5, 0, 1, 2, 1, 2, 3, 6, 4, 0, 4, 1, u32::MAX, 7, 7, 7];
+        let i = bin.view(indices.map(u32::to_le_bytes).as_flattened());
+        let sp = bin.view(&[1]);
+        let delta = bin.f32s(&[20., 0., 0.]);
+        let mut file = json!({
+            "asset":{"version":"2.0"},
+            "nodes":[
+                {"mesh":0,"scale":[-1,1,2],"translation":[10,20,30]},
+                {"mesh":0,"scale":[-1,1,2],"translation":[-1,0,0]}
+            ],
+            "materials":[{"name":"discarded"},{"name":"kept"}],
+            "meshes":[{"primitives":[
+                {"attributes":{"POSITION":0},"indices":1,"material":0},
+                {"attributes":{"POSITION":0},"indices":2,"material":1}
+            ]}],
+            "accessors":[
+                {"bufferView":p,"byteOffset":4,"componentType":5126,"count":8,"type":"VEC3","min":[0,0,0],"max":[1,1,1]},
+                {"bufferView":i,"byteOffset":4,"componentType":5125,"count":3,"type":"SCALAR"},
+                {"bufferView":i,"byteOffset":4,"componentType":5125,"count":17,"type":"SCALAR"}
+            ],
+            "bufferViews":bin.1,"buffers":[{"byteLength":bin.0.len()}]
+        });
+        let actual = compare_inspection(&glb(&file, &bin.0));
+        assert_eq!(actual.materials.len(), 1);
+        assert_eq!(actual.materials[0].name, "kept");
+        assert!(actual.nodes.iter().all(|n| n.triangles == 2 && n.material == Some(0)));
+        assert_eq!(actual.nodes[0].bounds.min.to_array(), [8., -36., 20.]);
+        assert_eq!(actual.nodes[0].bounds.max.to_array(), [10., -30., 24.]);
+        assert_eq!(actual.nodes[1].bounds.min.to_array(), [-3., -6., 0.]);
+
+        // The very same rigid primitive with a sparse override must go
+        // through the general decoder and measure the substituted point.
+        file["accessors"][0]["sparse"] = json!({
+            "count":1,"indices":{"bufferView":sp,"componentType":5121},"values":{"bufferView":delta}
+        });
+        let sparse = compare_inspection(&glb(&file, &bin.0));
+        assert_eq!(sparse.nodes[0].bounds.min.to_array(), [-10., -36., 20.]);
+    }
+
+    #[test]
+    fn inspection_blocks_match_the_full_import_and_reject_broken_views() {
+        let mut b = Bin::default();
+        b.view(&[7, 8, 9]); // a byte of padding before the large view
+        let skip = 4 << 20;
+        let mut positions = vec![55; skip];
+        for p in [0.0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+            positions.extend_from_slice(&p.to_le_bytes());
+        }
+        let pos = b.view(&positions);
+        let ix = b.view(&[0, 0, 1, 0, 2, 0]); // two bytes of padding
+        let time = b.f32s(&[0., 1.]);
+        let motion = b.f32s(&[0., 0., 0., 2., 3., 4.]);
+        let file = json!({
+            "asset":{"version":"2.0"},
+            "scenes":[{"nodes":[0,1]}],
+            "nodes":[{"mesh":0,"name":"a"},{"mesh":0,"name":"b","translation":[10,2,3]}],
+            "materials":[{"name":"clay"}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+            "animations":[{
+                "samplers":[{"input":2,"output":3}],
+                "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]
+            }],
+            "accessors":[
+                {"bufferView":pos,"componentType":5126,"count":3,"type":"VEC3","byteOffset":skip},
+                {"bufferView":ix,"componentType":5123,"count":3,"type":"SCALAR"},
+                {"bufferView":time,"componentType":5126,"count":2,"type":"SCALAR"},
+                {"bufferView":motion,"componentType":5126,"count":2,"type":"VEC3"}
+            ],
+            "bufferViews":b.1,"buffers":[{"byteLength":b.0.len()}]
+        });
+        let bytes = glb(&file, &b.0);
+        let dir = temp_dir("inspection_blocks");
+        let path = dir.join("scene.glb");
+        std::fs::write(&path, &bytes).unwrap();
+        let opened = || {
+            let mut handle = std::fs::File::open(&path).unwrap();
+            inspection::read_blocks(&mut handle, &mut Vec::new(), Some(&dir)).unwrap()
+        };
+        let blocks = opened().unwrap();
+        assert_eq!(blocks.buffers.len(), 3);
+        let original = Doc::parse(&bytes, Some(&dir)).unwrap();
+        for i in 0..b.1.len() {
+            assert!(blocks.view(i).unwrap() == original.view(i).unwrap());
+        }
+        assert_eq!(blocks.accessor(3).unwrap(), original.accessor(3).unwrap());
+        let result = compare_inspection(&bytes);
+        assert_eq!(result.nodes[1].bounds.max.to_array(), [11., -3., 3.]);
+        assert_eq!(result.animation.file_channels, 1);
+
+        let scene = neoblender_ir::Scene::default();
+        let errors = |data: &[u8], segmented: bool| {
+            std::fs::write(&path, data).unwrap();
+            assert_eq!(opened().is_some(), segmented);
+            let full = read_back_glb(&path, &scene).unwrap_err();
+            assert_eq!(inspect_glb(&path, &scene).unwrap_err(), full);
+        };
+        errors(&bytes[..bytes.len() - 1], false);
+        for (pointer, bad, segmented) in [
+            ("/bufferViews/1/byteOffset", json!(u64::MAX), false),
+            ("/bufferViews/2/buffer", json!(1), false),
+            ("/accessors/0/byteOffset", json!(skip + 1), true),
+            ("/accessors/1/count", json!(4), true),
+        ] {
+            let mut malformed = file.clone();
+            *malformed.pointer_mut(pointer).unwrap() = bad;
+            errors(&glb(&malformed, &b.0), segmented);
+        }
+        let mut overlapping = file;
+        overlapping["bufferViews"][0]["byteLength"] = json!(20);
+        let bytes = glb(&overlapping, &b.0);
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(opened().is_none());
+        compare_inspection(&bytes);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn inspection_measures_indexed_geometry_and_preserves_import_errors() {
+        let mut bin = Bin::default();
+        let mut acc = Vec::new();
+        let (p, n, t, t1, ix) = quad(&mut bin, &mut acc, 0.);
+        // The second triangle has a bad index. Its far-away fourth vertex
+        // and the deliberately wrong accessor bounds must both be ignored.
+        bin.0[36..40].copy_from_slice(&90_000f32.to_le_bytes());
+        let last = bin.0.len();
+        bin.0[last - 2..].copy_from_slice(&77u16.to_le_bytes());
+        acc[p]["max"] = json!([1e9, 1e9, 1e9]);
+        let file = json!({
+            "asset":{"version":"2.0"},
+            "scenes":[{"nodes":[0,3,4]}],
+            "nodes":[
+                {"name":"group","children":[1,2],"rotation":[0,0,0.38268343236509,0.92387953251129]},
+                {"mesh":0,"translation":[1,2,3]},
+                {"mesh":0,"translation":[-3,4,7]},
+                {"mesh":0,"scale":[-1,2,1]},
+                {"mesh":0,"matrix":[1,0,0,0.5,0,1,0,0,0,0,1,0,7,0,0,1]}
+            ],
+            "materials":[{"name":"metal"},{"name":"metal"}],
+            "meshes":[{"primitives":[
+                {"attributes":{"POSITION":p,"NORMAL":n,"TEXCOORD_0":t,"TEXCOORD_1":t1},"indices":ix,"material":1},
+                {"attributes":{"POSITION":p},"indices":ix,"material":0}
+            ]}],
+            "accessors":acc,"bufferViews":bin.1,"buffers":[{"byteLength":bin.0.len()}]
+        });
+        let bytes = glb(&file, &bin.0);
+        let result = compare_inspection(&bytes);
+        assert_eq!(result.materials.len(), 2);
+        assert_ne!(result.materials[0].name, result.materials[1].name);
+        assert_eq!(result.nodes[0].triangles, 0);
+        assert!(result.nodes[1..]
+            .iter()
+            .all(|node| node.triangles == 2 && node.material == Some(0)));
+        assert_eq!(result.nodes[3].bounds.min.to_array(), [-1., 0., 0.]);
+        assert_eq!(result.nodes[3].bounds.max.to_array(), [0., 0., 2.]);
+
+        // Mix a packed primitive with the non-indexed fallback in one
+        // node. Both must contribute to the same bounds and slot order.
+        let mut mixed = file.clone();
+        mixed["meshes"][0]["primitives"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("indices");
+        let combined = compare_inspection(&glb(&mixed, &bin.0));
+        assert_eq!(combined.materials, result.materials);
+        assert_eq!(combined.nodes[1].triangles, 2);
+        assert_eq!(combined.nodes[1].bounds, result.nodes[1].bounds);
+
+        let dir = temp_dir("broken-inspection");
+        let path = dir.join("broken.glb");
+        let scene = neoblender_ir::Scene::default();
+        let errors = || {
+            let full = read_back_glb(&path, &scene).unwrap_err();
+            assert_eq!(inspect_glb(&path, &scene).unwrap_err(), full);
+        };
+        errors(); // missing path
+        std::fs::write(&path, &bytes[..bytes.len() - 4]).unwrap();
+        errors();
+        for (pointer, bad) in [
+            ("/nodes/2/mesh", json!(99)),
+            ("/meshes/0/primitives/0/attributes/NORMAL", json!(999)),
+            ("/meshes/0/primitives/0/attributes/TEXCOORD_1", json!(999)),
+            ("/accessors/1/type", json!("VEC2")),
+            ("/accessors/2/type", json!("SCALAR")),
+            ("/accessors/4/count", json!(MAX_ELEMENTS + 1)),
+            ("/bufferViews/0/byteLength", json!(1)),
+            ("/bufferViews/1/byteLength", json!(47)),
+            ("/bufferViews/2/byteLength", json!(31)),
+            ("/bufferViews/3/byteOffset", json!(u64::MAX)),
+            ("/bufferViews/4/byteLength", json!(11)),
+        ] {
+            let mut malformed = file.clone();
+            *malformed.pointer_mut(pointer).unwrap() = bad;
+            std::fs::write(&path, glb(&malformed, &bin.0)).unwrap();
+            errors();
+        }
+        let mut malformed = file.clone();
+        malformed["accessors"][ix]["byteOffset"] = json!(u64::MAX);
+        std::fs::write(&path, glb(&malformed, &bin.0)).unwrap();
+        errors();
+        // Match the decoder's early exit on an empty position stream.
+        malformed["accessors"][p]["count"] = json!(0);
+        let empty = compare_inspection(&glb(&malformed, &bin.0));
+        assert!(empty.nodes.iter().all(|node| node.triangles == 0));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn shared_accessors_remain_local_to_each_pose_and_instance() {
         let mut bin = Bin::default();
@@ -2739,6 +3097,7 @@ mod tests {
             "accessors":acc,"bufferViews":bin.1,"buffers":[{"byteLength":bin.0.len()}]
         });
         let bytes = glb(&doc, &bin.0);
+        compare_inspection(&bytes);
         let result = import_gltf_asset_bytes(&bytes, None).unwrap();
         assert_eq!(result.warnings.len(), 1);
         assert!(result.warnings[0].contains("COLOR_0"));

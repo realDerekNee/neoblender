@@ -27,6 +27,12 @@ impl Targets {
 pub(super) fn primary(ctx: &Ctx, cam: &CpuCam, i: usize) -> (Option<Hit>, Targets) {
     let (x, y) = cam.frame_xy(i);
     let dir = cam.dir(x as f32 + 0.5, y as f32 + 0.5);
+    primary_ray(ctx, cam, dir)
+}
+
+/// Shared pinhole visibility rules for sample classification and focus picks.
+#[inline]
+pub(super) fn primary_ray(ctx: &Ctx, cam: &CpuCam, dir: [f32; 3]) -> (Option<Hit>, Targets) {
     let mut origin = cam.eye;
     let mut flags = Targets::default();
     let mut skip = u32::MAX;
@@ -222,7 +228,7 @@ cam("hero", pos=(0,-3.6,0), target=(0,0,0), lens=42)
         for extra in [0, opts.samples, opts.glass_samples] {
             let mut observed = CpuSamples::still(&ctx, opts.samples, extra);
             let mut direct = CpuSamples::still(&ctx, opts.samples, extra);
-            history.observe(&scene, &frame, &ctx, &rays, &mut observed);
+            history.observe(&scene, &frame, &ctx, &rays, (aperture, focus), &mut observed);
             assert_eq!(
                 observed.observed.is_some(),
                 extra > opts.samples || ctx.mats.iter().any(wants_ideal_guide)

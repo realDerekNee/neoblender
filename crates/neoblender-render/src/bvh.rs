@@ -5,6 +5,7 @@ mod frame_batch;
 pub(crate) mod motion;
 pub(crate) use frame_batch::{FrameBatch, Triangles};
 mod still;
+pub use still::with_single_output;
 pub(crate) use still::CpuBvh;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -92,6 +93,26 @@ pub struct BvhNode {
     pub left_or_first: u32,
     pub aabb_max: [f32; 3],
     pub tri_count: u32,
+}
+
+impl BvhNode {
+    const PLACEHOLDER: Self = Self {
+        aabb_min: [0.; 3],
+        left_or_first: 0,
+        aabb_max: [0.; 3],
+        tri_count: 0,
+    };
+
+    // The optional builder rounds each box outwards exactly once. Neither
+    // SAH nor the bounds of a parent include a child's rounding margin.
+    #[inline]
+    fn pad_core(&mut self) {
+        for a in 0..3 {
+            let e = 4. * f32::EPSILON * self.aabb_min[a].abs().max(self.aabb_max[a].abs()).max(0.001);
+            self.aabb_min[a] -= e;
+            self.aabb_max[a] += e;
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -324,13 +345,7 @@ impl Bvh {
         // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
         // See THIRD_PARTY_NOTICES.md. A binary tree with n primitives has at
         // most 2n - 1 nodes. Share one arena across every parallel subtree.
-        let dummy = BvhNode {
-            aabb_min: [0.0; 3],
-            left_or_first: 0,
-            aabb_max: [0.0; 3],
-            tri_count: 0,
-        };
-        nodes.resize(n * 2 - 1, dummy);
+        nodes.resize(n * 2 - 1, BvhNode::PLACEHOLDER);
         let (root, rest) = nodes.split_first_mut().unwrap();
         let len = 1 + Self::subdivide::<CORE>(root, 0, prims, rest, 1, 0, threshold, plan);
         nodes.truncate(len);
@@ -371,13 +386,7 @@ impl Bvh {
         node.aabb_min = bmin;
         node.aabb_max = bmax;
         if CORE {
-            // Keep the optional builder's conservative rounding margin.
-            // Use unpadded bounds for SAH and leaf order.
-            for a in 0..3 {
-                let e = 4. * f32::EPSILON * bmin[a].abs().max(bmax[a].abs()).max(0.001);
-                node.aabb_min[a] -= e;
-                node.aabb_max[a] += e;
-            }
+            node.pad_core();
         }
 
         if count <= 2 {
@@ -823,12 +832,20 @@ fn flatten_still(
 /// Only the renderer discards unreferenced image bindings. The public
 /// geometry API returns the full editable palette.
 pub(crate) fn render_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    render_pose_tris(scene, frame, true)
+}
+
+pub(crate) fn render_pose_tris(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    parallel_objects: bool,
+) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let active = scene
         .materials
         .values()
         .any(|m| m.maps.is_some())
         .then(|| scene.surface_material_ids());
-    flatten_with_maps(scene, frame, true, active.as_ref())
+    flatten_with_maps(scene, frame, parallel_objects, active.as_ref())
 }
 
 fn flatten_with_maps(
