@@ -5348,6 +5348,8 @@ fn render_pathtrace_traced(
 }
 
 enum FilmPass<'a> {
+    // Only the multi-part Metal caustic pass accumulates independent films.
+    #[cfg(target_os = "macos")]
     Mean(&'a mut FilmMean),
     Pair(&'a mut cpu_temporal::History),
 }
@@ -5613,6 +5615,7 @@ fn try_trace(
     lap("haze+sun", tp);
     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.ms);
     let (accumulator, history) = match pass {
+        #[cfg(target_os = "macos")]
         Some(FilmPass::Mean(mean)) => (Some(mean), None),
         Some(FilmPass::Pair(history)) => (None, Some(history)),
         None => (None, None),
