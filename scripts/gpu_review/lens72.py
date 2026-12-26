@@ -299,8 +299,12 @@ def run(args, report):
         elif args.scene == "visibility":
             wall, hidden, visible = (movie(args, report, ticket, tag, "visibility", 1, 4, (32, 24))
                                      for tag in ("wall", "hidden", "visible"))
-            report["comparison"] = dict(hidden_wall=difference(hidden, wall),
-                                        visible_wall=difference(visible, wall))
+            # Camera-only masking still allows indirect illumination. A
+            # pixel match to the bare wall is not a valid acceptance gate.
+            report["comparison"] = dict(nonblack={key: int(np.any(frame != 0, axis=2).sum())
+                                                 for key, frame in (("wall", wall), ("hidden", hidden),
+                                                                    ("visible", visible))},
+                                        camera_visibility=bool(wall.any() and hidden.any() and not visible.any()))
         elif args.scene == "follow-cut":
             one, two, four = (movie(args, report, ticket, f"{s}-follow-cut", "follow-cut", s, 16)
                               for s in (1, 2, 4))
