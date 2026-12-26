@@ -37,9 +37,8 @@ use neoblender_dsl::SceneSession;
 use neoblender_export::export_by_extension_at;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_pathtrace_with_stats, render_studio_sampled,
-    render_timeline_filmstrip, AnimRenderStats, PathTraceOptions, StudioOptions, StudioSamples, StudioView, VideoMode,
-    VideoOptions, ViewTransform,
+    prepare_scene_for_blender, render_blueprint_svg, render_studio_sampled, render_timeline_filmstrip, AnimRenderStats,
+    PathTraceOptions, StudioOptions, StudioSamples, StudioView, VideoMode, VideoOptions, ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;
@@ -433,6 +432,7 @@ fn eval_argument_error(flag: &str) -> String {
             [
                 "--lint",
                 "--no-denoise",
+                "--transparent",
                 "--mp4-pathtrace",
                 "--no-temporal",
                 "--temporal-filter",
@@ -671,6 +671,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut samples: Option<u32> = None; // default: PREVIEW_SPP for the path tracer, BLENDER_SPP for Cycles/EEVEE
     let mut frame: Option<f64> = None;
     let mut no_denoise = false;
+    let mut transparent = false;
     let mut look = ViewTransform::AgX;
     let mut exposure = 0.0f32;
     let mut look_given = false;
@@ -811,6 +812,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             "--frame" | "-f" if i + 1 < args.len() => {
                 frame = Some(parse_value(&args[i], &args[i + 1])?);
                 i += 2;
+            }
+            "--transparent" => {
+                transparent = true;
+                i += 1;
             }
             "--no-denoise" => {
                 no_denoise = true;
@@ -975,6 +980,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if revert && args.iter().any(|arg| arg == "--mp4-range") {
         return Err("--mp4-range cannot be combined with --revert".into());
     }
+    let background = requests::film_background(
+        transparent,
+        pathtrace_out.is_some() && lightmix_out.is_none() && !revert,
+        &mut device,
+    )?;
     if temporal_filter && (revert || !mp4_pathtrace || mp4_out.is_none()) {
         return Err("--temporal-filter requires --mp4 and --mp4-pathtrace".into());
     }
@@ -1353,19 +1363,20 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             device,
             ..PathTraceOptions::default()
         };
-        let r = neoblender_render::region::render_over(
+        let r = neoblender_render::region::render_over_with_background(
             &session.scene,
             ev,
             &opts,
             region,
             Path::new(p),
             over.as_deref().map(Path::new),
+            background,
         )?;
         let (st, win) = (&r.stats, r.window);
         traced_artifact(
             Path::new(p),
             "pathtrace",
-            serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
+            serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"transparent":transparent,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
                 "region":[region.x, region.y, region.w, region.h],"traced":[win.x, win.y, win.w, win.h],"margin":r.margin,"changed_pixels":r.changed,"over":r.base,"prev":r.prev,"denoise_scale_reused":r.recorded,"warnings":r.warnings}),
             glass_samples,
             explicit_seed,
@@ -1432,15 +1443,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             device,
             ..PathTraceOptions::default()
         };
-        let (img, st) = render_pathtrace_with_stats(&session.scene, ev, &opts);
+        let (img, st) = background.render(&session.scene, ev, &opts)?;
         let encode_start = Instant::now();
         img.save_png(Path::new(p))?;
         // What a later `--region` render over this picture must match (a small file in the cache).
-        neoblender_render::region::remember(&img, &session.scene, ev, &opts, &st);
+        neoblender_render::region::remember_with_background(&img, &session.scene, ev, &opts, &st, background);
         traced_artifact(
             Path::new(p),
             "pathtrace",
-            serde_json::json!({"width":width,"height":height,"requested_spp":samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
+            serde_json::json!({"width":width,"height":height,"requested_spp":samples,"transparent":transparent,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
             glass_samples,
             explicit_seed,
             Some(opts.view),
@@ -1878,6 +1889,7 @@ USAGE:
                              into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure
       --revert               Put back the pixels the last --region render replaced (again: lay them in again)
       --seed N               Fixed CPU sampling seed, 0..4294967295 (same pattern every traced video frame)
+      --transparent          CPU path-traced still with straight alpha. Keeps the world in reflections
       --glass-samples N      CPU total spp on glass, at least --samples (pathtrace, LightMix or traced video)
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint

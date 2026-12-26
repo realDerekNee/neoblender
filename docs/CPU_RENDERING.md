@@ -215,6 +215,41 @@ table with the last render's record before touching the image. A copy of
 the same data is accepted. Switching tables or switching to the analytic
 fit requires a full render. Older records without a profile produce a warning.
 
+## Transparent PNG stills
+
+```sh
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/08_amber.nb --device cpu \
+  --pathtrace out/amber.png --transparent --seed 42 --glass-samples 192 -s 96 -W 720 -H 576 --json
+```
+
+Composite the [Amber camera](../examples/08_amber.nb) over any colour with a
+standard PNG viewer. The file contains straight RGBA. Each camera path
+contributes to coverage when it reaches its first visible surface. Colour
+is averaged over those paths before the view transform. Alpha is the
+fraction of covered paths at the pixel's actual sample count, including
+adaptive sampling and the extra glass budget. The denoiser only edits
+colour. A narrow extension of the foreground and its guides protects the
+edge during filtering. Fully transparent pixels are stored as zero RGBA.
+
+- Direct camera misses are clear. The environment still lights the subject
+  and appears in mirrors and through glass. For a solid glass object use
+  `alpha=1` with transmission. Material alpha below one represents
+  stochastic cutout coverage. A new backdrop cannot change a reflection or
+  bend through the lens of a rendered PNG.
+- A floor that the camera sees is part of the subject. Remove it or hide
+  it from camera rays if you want clear pixels around the product.
+- Use `--transparent` on the full PNG and every `--region` edit. Keep
+  dimensions, sampling, view and denoiser settings consistent. Use
+  `--revert` alone to restore the previous image.
+- This flag selects CPU tracing on auto. Explicit GPU, volume, haze,
+  active bloom and LightMix requests are rejected. Studio previews and
+  movies retain their usual backgrounds. `artifacts[].details.transparent`
+  reports the film mode of a path-traced PNG.
+- In Rust, call `FilmBackground::Transparent.render(&scene, &frame, &opts)`.
+  Use `region::remember_with_background` and `region::render_over_with_background`
+  with that same mode for regional updates. The existing entry points
+  keep the scene background by default.
+
 ## More samples on visible glass
 
 ```sh

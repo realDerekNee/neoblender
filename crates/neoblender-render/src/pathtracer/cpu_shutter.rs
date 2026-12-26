@@ -194,19 +194,7 @@ pub(super) fn render_poses<'f>(
         let (ctx, rays, aperture, focus) = prepared.prepare(scene, pose, opts, true);
         prepare_cpu_tables(ctx);
         transmissive |= ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
-        let cam = CpuCam {
-            w,
-            h,
-            win,
-            eye: rays.eye,
-            fwd: rays.fwd,
-            right: rays.right,
-            up: rays.up,
-            half_w: rays.half_w,
-            half_h: rays.half_h,
-            aperture,
-            focus,
-        };
+        let cam = CpuCam::from_rays(win, &rays, aperture, focus);
         let mode = CpuGuideMode::for_render(ctx, guides);
         let ideal = ideal_guide_samples(&ctx.mats, mode);
         let glass = (opts.glass_samples > spp).then(|| interval(i, steps, opts.glass_samples));

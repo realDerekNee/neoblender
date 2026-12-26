@@ -454,6 +454,17 @@ neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blen
 
 For glass products, see the [CPU sampling comparison](docs/CPU_RENDERING.md#more-samples-on-visible-glass). The extra samples follow directly visible transmissive surfaces. They also work with LightMix, regions and path-traced movies.
 
+### Transparent product still · Amber 35
+
+[![Satin silver camera with a teal lens, orange shutter and transparent background](docs/images/amber.png)](examples/08_amber.nb)
+
+The CPU tracer writes [straight-alpha PNGs](docs/CPU_RENDERING.md#transparent-png-stills). Change the backdrop in a compositor. The glass and chrome keep their studio reflections.
+
+```bash
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/08_amber.nb --device cpu \
+  --pathtrace out/amber.png --transparent --seed 42 --glass-samples 192 -s 96 -W 720 -H 576 --json
+```
+
 ### Motion study · Zephyr
 
 [![Four orange blades turning behind a fixed brass grille](docs/images/zephyr.webp)](examples/07_zephyr.nb)

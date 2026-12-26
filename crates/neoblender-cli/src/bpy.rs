@@ -954,6 +954,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             if native_only || ir.is_some() {
                 return Err(format!("native bpy unsupported: {reason}"));
             }
+            if extra.iter().any(|arg| arg == "--transparent") {
+                return Err(
+                    "--transparent requires native scene capture and is unavailable in the Blender fallback".into(),
+                );
+            }
             if extra.iter().any(|arg| arg == "--glass-samples") {
                 return Err(
                     "--glass-samples requires native scene capture and is unavailable in the Blender fallback".into(),

@@ -423,6 +423,19 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         }
         super::agx::load(table)?;
     }
+    if args.iter().any(|a| a == "--transparent") {
+        let mut device = opt(args, &["--device"])
+            .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
+            .transpose()?
+            .unwrap_or_default();
+        super::requests::film_background(
+            true,
+            opt(args, &["--pathtrace", "--pt"]).is_some()
+                && opt(args, &["--lightmix"]).is_none()
+                && !args.iter().any(|a| a == "--revert"),
+            &mut device,
+        )?;
+    }
     if args.iter().any(|a| a == "--temporal-filter") && (movie.is_none() || rigid.is_none()) {
         return Err("--temporal-filter requires a rigid Three.js clip and --mp4".into());
     }

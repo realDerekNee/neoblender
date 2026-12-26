@@ -38,7 +38,9 @@ pub(crate) mod conductor;
 mod source_settings;
 pub(crate) use source_settings::source;
 mod cpu_emitters;
+mod cpu_film;
 mod cpu_lightmix;
+pub use cpu_film::FilmBackground;
 mod cpu_samples;
 mod cpu_shutter;
 mod cpu_temporal;
@@ -4323,6 +4325,10 @@ fn trace_recorded<const SPLIT: bool>(
     let mut bounce: u32 = 0;
     let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
+    // Used only by the coverage recorder. A pass through cutout alpha does
+    // not claim a pixel. A physical sheet can transmit straight through
+    // while remaining a visible surface, so camera_ray alone isn't enough.
+    let mut covered = false;
     // Ray type of the current segment (ray visibility): camera, then the kind of lobe it left through.
     let mut rtype = neoblender_ir::RayVisibility::CAMERA;
     let mut prev_alpha = false;
@@ -4549,6 +4555,9 @@ fn trace_recorded<const SPLIT: bool>(
         }
 
         let Some(h) = hit else {
+            if !covered && band.clear_background() {
+                break;
+            }
             let (le, w) = if let Some(e) = ctx.lights.env_entry.filter(|_| !camera_ray && mis_pdf > 0.) {
                 let (le, pdf) = ctx.env.eval_pdf(d);
                 (
@@ -4642,6 +4651,7 @@ fn trace_recorded<const SPLIT: bool>(
             }
         }
 
+        covered = true;
         if camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
             raster_depth = Some(path_len * ctx.camera_basis.map_or(1., |b| dot(d, b.0)));
         }
@@ -5009,6 +5019,9 @@ fn trace_recorded<const SPLIT: bool>(
             t * t * (3. - 2. * t)
         };
         out.l = add(scale(out.l, 1. - a), scale(fog.color, a));
+    }
+    if covered {
+        band.covered();
     }
     band.depth(depth);
     out
@@ -6152,6 +6165,22 @@ struct CpuCam {
 }
 
 impl CpuCam {
+    fn from_rays(win: Window, rays: &crate::haze::CameraRays, aperture: f32, focus: f32) -> Self {
+        Self {
+            w: win.film_w,
+            h: win.film_h,
+            win,
+            eye: rays.eye,
+            fwd: rays.fwd,
+            right: rays.right,
+            up: rays.up,
+            half_w: rays.half_w,
+            half_h: rays.half_h,
+            aperture,
+            focus,
+        }
+    }
+
     // One task per scanline leaves most workers idle on short, wide
     // windows. Split those into flat spans. A span may cross
     // a row boundary, so derive the frame coordinates from the pixel index.
@@ -6366,7 +6395,7 @@ fn render_cpu_adaptive(
             for x in 0..rc.len() {
                 let index = chunk * span + x;
                 let p = &px[index];
-                let n = p.count.max(1) as f32;
+                let n = band.color_samples(x, p.count.max(1)) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
                 band.normalize(x, 1.0 / n);
                 if let Some((ra, rn)) = guides.as_mut() {
@@ -6553,10 +6582,13 @@ fn render_cpu_impl<const SPLIT: bool>(
                     }
                     let inv_spp = if end != spp {
                         1.
-                    } else if local == spp {
-                        inv_spp
                     } else {
-                        1. / local as f32
+                        let weight = band.color_samples(px, local);
+                        if weight == spp {
+                            inv_spp
+                        } else {
+                            1. / weight as f32
+                        }
                     };
                     if end == spp {
                         band.normalize(px, inv_spp);

@@ -25,7 +25,7 @@
 
 use crate::bvh::resolve_camera;
 use crate::image::ImageBuffer;
-use crate::pathtracer::{render_pathtrace_with_stats, PathTraceOptions, PathTraceStats, PixelRect, RenderDevice};
+use crate::pathtracer::{FilmBackground, PathTraceOptions, PathTraceStats, PixelRect, RenderDevice};
 use neoblender_ir::{EvaluatedFrame, Scene};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -125,7 +125,7 @@ pub fn margin_for(denoiser: &str, adaptive_checks: u32) -> u32 {
             "oidn-quality" | "oidn-quality-metal" => UNET_PREFILTER_MARGIN,
             _ => UNET_MARGIN,
         });
-    base + adaptive_checks
+    base.saturating_add(adaptive_checks)
 }
 
 /// Convergence checks adaptive sampling makes in a still of `spp` samples (each lets the neighbour rule reach one
@@ -145,7 +145,7 @@ pub(crate) fn adaptive_checks(spp: u32, denoise: bool) -> u32 {
 /// The traced window: `region` grown by `margin`, edges inside the frame snapped outward to the 16-pixel grid.
 pub fn window_for(region: PixelRect, margin: u32, width: u32, height: u32) -> PixelRect {
     let lo = |v: u32| (v.saturating_sub(margin) / ALIGN) * ALIGN;
-    let hi = |v: u32, max: u32| (v + margin).div_ceil(ALIGN).saturating_mul(ALIGN).min(max);
+    let hi = |v: u32, max: u32| v.saturating_add(margin).div_ceil(ALIGN).saturating_mul(ALIGN).min(max);
     let (x0, y0) = (lo(region.x), lo(region.y));
     let (x1, y1) = (hi(region.x + region.w, width), hi(region.y + region.h, height));
     PixelRect {
@@ -201,7 +201,7 @@ pub fn pixel_hash(img: &ImageBuffer) -> u64 {
 }
 
 /// How a picture was rendered, as far as a region render must reproduce it.
-fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions) -> Value {
+fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, background: FilmBackground) -> Value {
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     let aspect = w as f64 / h as f64;
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
@@ -212,6 +212,7 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions) -> V
         "height": h,
         "samples": spp,
         "glass_samples": (opts.glass_samples > spp).then_some(opts.glass_samples),
+        "transparent": (background == FilmBackground::Transparent).then_some(true),
         "max_bounces": opts.max_bounces.max(1),
         "denoise": denoise,
         "view": format!("{:?}", opts.view),
@@ -270,7 +271,19 @@ pub fn remember(
     opts: &PathTraceOptions,
     st: &PathTraceStats,
 ) {
-    let mut rec = settings(scene, frame, opts);
+    remember_with_background(img, scene, frame, opts, st, FilmBackground::Scene);
+}
+
+/// Record the film mode along with the pixel and denoiser settings.
+pub fn remember_with_background(
+    img: &ImageBuffer,
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    st: &PathTraceStats,
+    background: FilmBackground,
+) {
+    let mut rec = settings(scene, frame, opts, background);
     rec["device"] = json!(st.device);
     rec["denoiser"] = json!(st.denoiser);
     rec["denoise_scale"] = json!(st.denoise_scale);
@@ -304,6 +317,7 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("height", "height"),
         ("samples", "samples (-s)"),
         ("glass_samples", "glass samples (--glass-samples)"),
+        ("transparent", "film background (--transparent)"),
         ("max_bounces", "bounce limit"),
         ("denoise", "denoising (--no-denoise)"),
         ("view", "view transform (--look)"),
@@ -423,8 +437,22 @@ pub fn render_over(
     out: &Path,
     over: Option<&Path>,
 ) -> Result<RegionReport, String> {
+    render_over_with_background(scene, frame, opts, region, out, over, FilmBackground::Scene)
+}
+
+/// Like [`render_over`], also matching a transparent or opaque film.
+pub fn render_over_with_background(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    region: PixelRect,
+    out: &Path,
+    over: Option<&Path>,
+    background: FilmBackground,
+) -> Result<RegionReport, String> {
     let (w, h) = (opts.width.max(1), opts.height.max(1));
-    if region.w == 0 || region.h == 0 || region.x + region.w > w || region.y + region.h > h {
+    if region.w == 0 || region.h == 0 || region.w > w.saturating_sub(region.x) || region.h > h.saturating_sub(region.y)
+    {
         return Err(format!("the region {region:?} is not inside the {w}x{h} frame"));
     }
     if scene.environment.bloom.as_ref().is_some_and(|b| b.strength > 0.0) {
@@ -451,7 +479,7 @@ pub fn render_over(
         ));
     }
     let mut warnings = Vec::new();
-    let now = settings(scene, frame, opts);
+    let now = settings(scene, frame, opts, background);
     let record = load_record(pixel_hash(&base));
     let recorded = record.as_ref().is_some_and(|r| !r["denoise_scale"].is_null());
     if let Some(rec) = &record {
@@ -489,7 +517,8 @@ pub fn render_over(
         None if denoise => "metal-nn".into(),
         None => "none".into(),
     };
-    let margin = margin_for(&denoiser, adaptive_checks(opts.samples.max(1), denoise));
+    let border = background.border(scene, denoise);
+    let margin = margin_for(&denoiser, adaptive_checks(opts.samples.max(1), denoise)).saturating_add(border);
     let window = window_for(region, margin, w, h);
     let ropts = PathTraceOptions {
         window: Some(window),
@@ -499,7 +528,7 @@ pub fn render_over(
             .map(|s| s as f32),
         ..opts.clone()
     };
-    let (img, stats) = render_pathtrace_with_stats(scene, frame, &ropts);
+    let (img, stats) = background.render(scene, frame, &ropts)?;
     if let Some(rec) = &record {
         let (last_dev, last_dn) = (
             rec["device"].as_str().unwrap_or(""),
@@ -527,7 +556,7 @@ pub fn render_over(
         }
     }
     let checks = adaptive_checks(opts.samples.max(1), denoise);
-    if margin < margin_for(stats.denoiser, checks) {
+    if margin < margin_for(stats.denoiser, checks).saturating_add(border) {
         // Only without a record: the denoiser was guessed and turned out to see further.
         warnings.push(format!(
             "the region was denoised by {}, which sees further than the {margin} px margin used: a faint seam is possible",
@@ -689,6 +718,15 @@ mod tests {
             w: 77,
             h: 41,
         };
+        assert_eq!(
+            window_for(region, u32::MAX, 800, 600),
+            PixelRect {
+                x: 0,
+                y: 0,
+                w: 800,
+                h: 600
+            }
+        );
         let w = window_for(region, 96, 800, 600);
         assert!(w.x % 16 == 0 && w.y % 16 == 0);
         assert!((w.x + w.w) % 16 == 0 || w.x + w.w == 800);

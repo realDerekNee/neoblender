@@ -1,0 +1,41 @@
+# Amber 35. Test satin metal, dark lacquer, inset optics and a fine focus scale.
+units("m")
+env("solid", color=#cbd9ef, strength=0.24)
+
+body = box(2.68,.90,1.34) | bevel(.114,sel="all",segs=6) | move(0,0,.73) | mat("matte_black", base_color=#191e27, roughness=.33, metallic=.41)
+upper = box(2.68,.91,.30) | bevel(.061,sel="all",segs=5) | move(0,0,1.38) | mat("matte_white",base_color=#d9d5ce, metallic=.86, roughness=.24)
+lower = box(2.68,.91,.17) | bevel(.058,sel="all",segs=4) | move(0,0,.085) | mat("matte_white",base_color=#cec9c4, metallic=.9, roughness=.29)
+grip = box(.64,.29,1.067) | bevel(.127,sel="all",segs=5) | move(-.995,-.441,.691) | mat("matte_black",base_color=#0d1319,roughness=.42)
+ribs = box(.016,.042,.936) | bevel(.007,segs=2) | array_linear(13,offset=(.032,0,0)) | move(-1.17,-.58,.69) | mat("matte_black", base_color=#292b32,roughness=.40)
+
+# Lens and front plate.
+bayonet = cyl(.642,.105,segs=96) | bevel(.011,segs=2) | rot(90,0,0) | move(.14,-.49,.763) | mat("matte_white",base_color=#bbb9b2,roughness=.21,metallic=.90)
+barrel = cyl(.607,.48,segs=96) | bevel(.018,segs=3) | rot(90,0,0) | move(.14,-.77,.763) | mat("matte_black",base_color=#171b21,metallic=.57,roughness=.27)
+focus = cyl(.633,.194,segs=96) | bevel(.012,segs=3) | rot(90,0,0) | move(.14,-.77,.763) | mat("matte_black",base_color=#252830,roughness=.33,metallic=.72)
+edge = torus(.604,.014,segs=96,minor_segs=10) | rot(90,0,0) | move(.14,-.91,.763) | mat("car_paint",base_color=#ff5011,roughness=.25)
+rim = torus(.576,.03,segs=112,minor_segs=12) | rot(90,0,0) | move(.14,-1.011,.763) | mat("matte_black",base_color=#22272e,roughness=.33,metallic=.76)
+bezel = torus(.446,.018,segs=112,minor_segs=10) | rot(90,0,0) | move(.14,-1.013,.763) | mat("gold",roughness=.22)
+glass = sphere(.424,segs=84,rings=46) | move(.14,-.76,.763) | mat("clear_glass",color=#3abbbd,alpha=1,ior=1.61,roughness=.014,transmission=.96)
+element = sphere(.315,segs=64,rings=36) | move(.14,-.824,.763) | mat("matte_white",base_color=#031f31,metallic=.76,roughness=.11)
+dot = cyl(.069,.024,segs=40) | rot(90,0,0) | move(.995,-.457,1.053) | mat("car_paint",base_color=#ff3a07,roughness=.2)
+finder = box(.53,.04,.217) | bevel(.018,segs=3) | move(.922,-.457,1.379) | mat("matte_black",base_color=#0e1418,roughness=.32)
+finder_lens = box(.314,.04,.138) | bevel(.017,segs=3) | move(.969,-.465,1.379) | mat("glossy_ceramic",base_color=#11303a,metallic=.49,roughness=.095)
+meter = cyl(.061,.026,segs=36) | rot(90,0,0) | move(-.718,-.455,1.377) | mat("matte_black",base_color=#08121b,roughness=.2)
+
+# Top controls.
+shoe = box(.44,.44,.053) | bevel(.021,segs=2) | move(.09,.039,1.552) | mat("matte_black",base_color=#282d33,metallic=.72,roughness=.4)
+dial = cyl(.27,.142,segs=64) | bevel(.012,segs=2) | move(.909,.04,1.594) | mat("matte_black",base_color=#252830,metallic=.7,roughness=.37)
+dial_top = cyl(.243,.019,segs=64) | bevel(.004,segs=2) | move(.909,.04,1.669) | mat("matte_white",base_color=#c6c3be,metallic=.90,roughness=.24)
+shutter = cyl(.197,.103,segs=64) | bevel(.01,segs=3) | move(-.949,-.159,1.57) | mat("matte_black",base_color=#161b21,roughness=.30)
+button = cyl(.142,.055,segs=64) | bevel(.018,segs=3) | move(-.949,-.159,1.643) | mat("car_paint",base_color=#fb4d16,roughness=.25)
+# Concentric knurling. Position each tooth before spinning it around its local axis.
+knurl = cyl(.009,.148,segs=8) | rot(90,0,0) | move(.632,0,0) | array_radial(96,axis="y") | move(.14,-.77,.763) | mat("matte_black",base_color=#383d47,metallic=.66,roughness=.31)
+teeth = cyl(.009,.073,segs=8) | move(.269,0,0) | array_radial(64,axis="z") | move(.909,.04,1.594) | mat("matte_black",base_color=#353734,metallic=.67,roughness=.27)
+markers = box(.006,.048,.004) | move(0,.192,0) | array_radial(24,axis="z") | move(.909,.04,1.678) | mat("matte_black")
+index_mark = box(.019,.042,.005) | move(0,-.19,0) | move(.909,.04,1.68) | mat("car_paint",base_color=#f45d24)
+lip = torus(.374,.012,segs=96,minor_segs=12) | rot(90,0,0) | move(.14,-1.026,.763) | mat("matte_black",base_color=#545960,metallic=.84,roughness=.22)
+
+light_area("key",pos=(-3.4,-3.6,4.3),target=(0,0,.84),size=(3.2,2.6),energy=325,color=#fff6de)
+light_area("fill",pos=(3.7,-2.8,2.65),target=(0,0,.77),size=(1.4,3.3),energy=130,color=#c7ddff)
+light_area("rim",pos=(.81,2.2,4.2),target=(0,0,1.08),size=(4,.81),energy=440,color=#fff3e4)
+cam("still",pos=(3.07,-6.3,3.12),target=(.16,-.21,.755),lens=67.5)

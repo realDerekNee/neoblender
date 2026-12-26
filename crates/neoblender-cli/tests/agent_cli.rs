@@ -2438,3 +2438,109 @@ fn arm_motion_matches_between_cli_and_mcp() {
     assert_eq!(std::fs::read(cli).unwrap(), std::fs::read(mcp).unwrap());
     std::fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn transparent_pathtrace_preserves_alpha_regions_and_rejects_mixed_films() {
+    let root = std::env::temp_dir().join(format!("nb-cutout-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let path = root.join("plate.png");
+    let script = root.join("part.nb");
+    let draw = |x: f32| {
+        std::fs::write(
+            &script,
+            format!(
+                r#"
+env("studio_softbox",strength=.8)
+orb = sphere(.6,24,12) | move({x},0,0) | mat("chrome")
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
+"#
+            ),
+        )
+        .unwrap();
+    };
+    let render = |extra: &[&str], ok: bool| {
+        let mut cmd = Command::new(CLI);
+        cmd.current_dir(&root)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_OIDN_DEVICE", "cpu")
+            .env("NB_ADAPTIVE", "0")
+            .env("NB_CACHE_DIR", root.join("cache"));
+        run_cli(
+            &mut cmd,
+            &[
+                &[
+                    "eval",
+                    "part.nb",
+                    "-W",
+                    "96",
+                    "-H",
+                    "64",
+                    "-s",
+                    "8",
+                    "--no-denoise",
+                    "--json",
+                ][..],
+                extra,
+            ]
+            .concat(),
+            ok,
+        )
+    };
+    let read = |name: &str| {
+        neoblender_render::decode_reference(&std::fs::read(root.join(name)).unwrap())
+            .unwrap()
+            .rgba
+    };
+    let plate = ["--pt", "plate.png", "--transparent"];
+    let replace = ["--region", "8,8,80,48"];
+    draw(0.);
+    let info = render(&plate, true);
+    let d = &info["artifacts"][0]["details"];
+    assert_eq!(d["transparent"], true);
+    assert_eq!(d["device"], "cpu");
+    let before = read("plate.png");
+    assert!(before.chunks_exact(4).any(|p| p[3] == 255));
+    assert!(before.chunks_exact(4).any(|p| p[3] > 0 && p[3] < 255));
+    assert_eq!(&before[..4], &[0; 4]);
+    let original = std::fs::read(&path).unwrap();
+    for extra in [
+        vec!["--pt", "plate.png", "--region", "8,8,80,48"],
+        vec!["--pt", "plate.png", "--transparent", "--device", "gpu"],
+        vec!["--pt", "plate.png", "--transparent", "--lightmix", "mix.exr"],
+        vec!["--pt", "plate.png", "--transparent", "--revert"],
+        vec!["--transparent", "--render", "other.png"],
+    ] {
+        let fail = render(&extra, false);
+        assert!(fail.to_string().contains("transparent"), "{fail}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+    assert!(!root.join("mix.exr").exists());
+    assert!(!root.join("other.png").exists());
+    draw(0.32);
+    let patch = render(&[&plate[..], &replace].concat(), true);
+    assert_eq!(patch["artifacts"][0]["details"]["transparent"], true);
+    let after = read("plate.png");
+    assert_ne!(after, before);
+    render(&["--transparent", "--pt", "full.png"], true);
+    assert_eq!(after, read("full.png"));
+    render(&["--revert", "--pt", "plate.png"], true);
+    assert_eq!(before, read("plate.png"));
+    render(&["--pt", "opaque.png"], true);
+    assert!(read("opaque.png").chunks_exact(4).all(|p| p[3] == 255));
+    let fail = render(
+        &[
+            "--transparent",
+            "--pt",
+            "plate.png",
+            "--over",
+            "opaque.png",
+            "--region",
+            "8,8,80,48",
+        ],
+        false,
+    );
+    assert!(fail.to_string().contains("transparent"));
+    assert_eq!(before, read("plate.png"));
+    std::fs::remove_dir_all(root).unwrap();
+}
