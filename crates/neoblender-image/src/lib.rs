@@ -120,11 +120,12 @@ fn decode_jpeg(bytes: &[u8], max_texels: u64) -> Result<Image, String> {
                 rgba.extend_from_slice(&[p[0], p[0], p[0], 255])
             }
         }
-        // Adobe CMYK JPEGs store inverted ink values; jpeg-decoder returns them as decoded.
+        // jpeg-decoder has already undone Adobe's inverted storage.
+        // CMYK32 contains ink coverage, so zero black means full light.
         jpeg_decoder::PixelFormat::CMYK32 => {
             for p in data.chunks_exact(4) {
-                let k = p[3] as u32;
-                let c = |x: u8| (x as u32 * k / 255) as u8;
+                let light = u32::from(255 - p[3]);
+                let c = |ink: u8| (u32::from(255 - ink) * light / 255) as u8;
                 rgba.extend_from_slice(&[c(p[0]), c(p[1]), c(p[2]), 255])
             }
         }
@@ -248,6 +249,24 @@ impl ImageExt for Image {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn adobe_cmyk_red_with_no_black_ink_stays_red() {
+        // One 1x1 Adobe CMYK JPEG. Quantization by 8 and DC differences
+        // +127, -127, -127, +127 give inverted samples 255, 1, 1, 255.
+        let mut jpg = b"\xff\xd8\xff\xee\x00\x0eAdobe\x00\x64\x00\x00\x00\x00\x00".to_vec();
+        jpg.extend_from_slice(b"\xff\xdb\x00\x43\x00");
+        jpg.extend([8; 64]);
+        jpg.extend_from_slice(b"\xff\xc0\x00\x14\x08\x00\x01\x00\x01\x04C\x11\x00M\x11\x00Y\x11\x00K\x11\x00");
+        jpg.extend_from_slice(b"\xff\xc4\x00\x26");
+        for (table, symbol) in [(0, 7), (16, 0)] {
+            jpg.extend([table, 1]);
+            jpg.extend([0; 15]);
+            jpg.push(symbol);
+        }
+        jpg.extend_from_slice(b"\xff\xda\x00\x0e\x04C\x00M\x00Y\x00K\x00\x00\x3f\x00\x7f\x00\x00\x0f\xef\xff\xd9");
+        assert_eq!(decode_image(&jpg).unwrap().rgba, [255, 1, 1, 255]);
+    }
 
     #[test]
     fn rgba_png_round_trip_and_size_budget() {
