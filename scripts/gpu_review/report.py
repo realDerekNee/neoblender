@@ -19,8 +19,12 @@ NAMES = {"spring": "Spring", "junk-shop": "Junk Shop", "classroom": "Classroom",
          "racing-car": "Racing car", "scanlands": "Scanlands", "speaker_light": "Speaker"}
 PRODUCT_CAPS = {"phone_dark": 256, "perfume_glass": 128, "speaker_light": 128}
 ROLES = ("cycles", "main", "candidate")
-STATES = {"stopped": "未通过 · 已中止", "incomplete": "未完成", "diagnostic": "仅诊断", "blocked": "无法测量"}
+STATES = {"stopped": "未通过 · 已中止", "incomplete": "未完成", "diagnostic": "仅诊断", "blocked": "无法测量",
+          "visual_only": "仅图像诊断"}
 BLOCKED = "该接口不支持本次自适应与引导降噪组合"
+# Same original evidence as production_visual.py. The report reader requires only Pillow.
+CLASSROOM_INCIDENT = "1986ce7853409853a2f62c53f8b94a4fe4b616aa497e5265969265da5a45a39d"
+CLASSROOM_PACKAGE = "ad0b976109a1b6d58cdd0ccf7b02b1c9cefa131d22f3e48fe488f68f64b48c38"
 
 
 def load(path):
@@ -84,6 +88,104 @@ def sha256(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
+def checked_file(path, expected):
+    if path.resolve() != path or not path.is_file() or not expected or sha256(path) != expected:
+        raise ValueError(f"changed Classroom evidence: {path.name}")
+
+
+def classroom_lease(source, label, tag):
+    folder = source / "tickets" / label
+    path = folder / "lease.json"
+    if not path.is_file() or path.resolve() != path:
+        raise ValueError("missing Classroom lease")
+    lease = load(path)
+    if lease["ticket"] != label or lease["limit_s"] != 570 or len(lease["commands"]) > 1:
+        raise ValueError("unexpected Classroom ticket")
+    if not lease["commands"]:
+        if lease["valid"] or lease.get("error") != "busy before first command":
+            raise ValueError("missing Classroom command")
+        return lease, None
+    cmd, = lease["commands"]
+    if cmd["log"] != tag + ".log":
+        raise ValueError("wrong Classroom worker")
+    checked_file(folder / cmd["log"], lease["files"].get(cmd["log"]))
+    if lease["valid"] and (cmd["rc"] != 0 or lease["device"] or lease["events"] or lease["competitors"]
+                           or lease.get("watchdog") or not 0 < lease["held"] < 570):
+        raise ValueError("inconsistent Classroom worker exit")
+    return lease, cmd
+
+
+def classroom_visual(work, source, target, doc):
+    """Normalize the one-off production triplet, never read its clocks as benchmark samples."""
+    prior = work / "classroom-full"
+    package = work / "package-fea703ff/checks.json"
+    checked_file(package, CLASSROOM_PACKAGE)
+    ci = load(package)
+    pins = doc["contested_sha256"]
+    if hashlib.sha256(json.dumps(pins, sort_keys=True, allow_nan=False).encode()).hexdigest() != CLASSROOM_INCIDENT:
+        raise ValueError("unrecognized Classroom incident")
+    for name, sha in pins.items():
+        checked_file(prior / name, sha)
+    old = load(prior / "summary.json")
+    arms = doc["arms"]
+    same = ("scene", "cap", "source", "inputs", "target", "saved_camera", "reference", "binaries",
+            "blender_sha256", "oidn_sha256")
+    if (source != work / "classroom-visual" or doc["scene"] != "classroom" or doc["target"] != target
+            or doc["visual_only"] is not True or doc["timing_valid"] is not False
+            or doc["status"] not in ("stopped", "visual_only") or "rounds" in doc or "rows" in doc
+            or any(doc[k] != old[k] for k in same) or ci["status"] != "package_verified"
+            or doc["revisions"] != ci["revisions"] or not arms or set(arms) != set(ROLES[:len(arms)])
+            or doc["binaries"] != {role: ci["files"][role + "/production"] for role in ROLES[1:]}):
+        raise ValueError("wrong Classroom visual scene, build or role")
+    seed, = target["seeds"]
+    cy = arms["cycles"]
+    if (cy["status"] != "visual_only" or cy["timing_valid"] is not False
+            or any(cy[ext + "_sha256"] != pins["round-1/cycles/frame." + ext] for ext in ("png", "rgb"))):
+        raise ValueError("wrong original Classroom film")
+    arms = {k: arms[k] for k in ROLES if k in arms}
+    arms["cycles"] = dict(cy, ticket="classroom-000-1-cycles", reason="ffmpeg contention")
+    if len(arms) > 1:
+        export, _ = classroom_lease(source, "classroom-000-export", "export")
+        captured = doc["capture"]["sha256"]
+        checked_file(source / "scene.json", captured["scene.json"])
+        if (not export["valid"] or doc["capture"]["saved_view"] != old["capture"]["saved_view"]
+                or {**captured, "scene.json": doc["rebased_scene_sha256"]} != old["capture"]["sha256"]):
+            raise ValueError("changed Classroom capture")
+    finished = True
+    for role in ROLES[1:]:
+        label = f"classroom-000-1-{role}"
+        if role not in arms:
+            if (source / "tickets" / label).exists():
+                raise ValueError("unreported Classroom attempt")
+            finished = False
+            continue
+        arm = arms[role]
+        if (not finished or arm["ticket"] != label or arm["timing_valid"] is not False
+                or arm["status"] not in ("incomplete", "visual_only")):
+            raise ValueError("unexpected Classroom arm")
+        lease, cmd = classroom_lease(source, label, role)
+        if cmd:
+            program, request = cmd["argv"]
+            expected = dict(name="classroom", out=arm["request"]["out"], tag=role + "-1", height=target["res"][1],
+                            profile="scene", capture_linear=True, spp=96, seed=seed, ref=False, runs=1, chunks=1)
+            if (Path(program).parts[-4:] != (ci["run"], "metal-pair", role, "production")
+                    or json.loads(request) != expected or arm["request"] != expected):
+                raise ValueError("wrong Classroom production binary or request")
+            pair = HERE.parents[2] / "neo-gpu-integration/.integrate" / ci["run"] / "metal-pair"
+            if pair.is_dir():
+                checked_file(pair / role / "production", doc["binaries"][role])
+        finished = arm["status"] == "visual_only"
+        if finished:
+            if not lease["valid"] or not arm.get("preview_sha256"):
+                raise ValueError("unverified Classroom production arm")
+            checked_file(source / "round-1" / role / "frame.rgb", arm["rgb_sha256"])
+    if doc["status"] == "visual_only" or any(a.get("png_sha256") for k, a in arms.items() if k != "cycles"):
+        display, _ = classroom_lease(source, "classroom-000-1-display", "display")
+        if not finished or not display["valid"] or not all(a.get("png_sha256") for a in arms.values()):
+            raise ValueError("unverified Classroom display")
+    return dict(doc, rounds=[dict(seed=seed, order=list(arms), arms=arms)])
+
+
 def ticket_evidence(work, source, scene, role, arm, doc):
     """Keep failed tickets out of scores even if a worker finished writing a PNG."""
     ticket = arm.get("ticket")
@@ -92,7 +194,7 @@ def ticket_evidence(work, source, scene, role, arm, doc):
         record["reason"] = ("外部 ffmpeg 干扰，计时无效" if arm.get("reason") == "ffmpeg contention"
                             else "未通过计时检查")
         if doc.get("visual_only"):
-            source = work / scene
+            source = work / ("classroom-full" if scene == "classroom" else scene)
     if not ticket:
         return record
     path = source / "tickets" / ticket / "lease.json"
@@ -107,7 +209,9 @@ def ticket_evidence(work, source, scene, role, arm, doc):
     if lease.get("ticket") != ticket:
         raise ValueError("wrong lease identity")
     record["receipt"] = "work/" + str(path.relative_to(work))
-    if lease.get("device") or lease.get("events"):
+    if lease.get("watchdog") and not lease.get("events"):
+        record["reason"] = f'整票超时，持锁 {lease["held"]:.2f} 秒，已预留退出时间'
+    elif lease.get("device") or lease.get("events"):
         record["reason"] = "设备报错，已停止"
     elif lease.get("competitors"):
         kinds = {p for _, p in lease["competitors"]}
@@ -127,6 +231,10 @@ def ticket_evidence(work, source, scene, role, arm, doc):
             hit = re.search(r"^NB_REVIEW_LIMIT ms=(\d+(?:\.\d+)?)\b", text, re.M)
             if hit and float(hit[1]) >= 100:
                 record["reason"] = f"单条 Metal 命令 {float(hit[1]):,.2f} ms，达到 100 ms 限值，已停止"
+                break
+            tile = re.search(r"Metal trace tile (\d+) out of budget ([\d.]+) ms", text)
+            if tile and float(tile[2]) > 20:
+                record["reason"] = f"追踪块 {tile[1]} 用时 {float(tile[2]):.2f} ms，超过 20 ms 限值，已停止"
                 break
             texture = re.search(r"texture command out of budget (\d+(?:\.\d+)?) ms", text)
             if texture and float(texture[1]) > 12:
@@ -198,6 +306,8 @@ def selected_films(source, scene, doc, target, notes, meta):
     index = notes.get("round", 1)
     if type(index) is not int or index < 1 or index > (2 if projects else len(seeds)):
         raise ValueError(f"{scene}: invalid round")
+    if scene == "classroom" and doc.get("visual_only") and index != 1:
+        raise ValueError("Classroom visual pass only covers the first round")
     seed = notes.get("seed", seeds[0 if projects else index-1])
     if type(seed) is not int or seed not in seeds:
         raise ValueError(f"{scene}: unregistered seed")
@@ -228,6 +338,21 @@ def selected_films(source, scene, doc, target, notes, meta):
                 continue
             dest = folder / role
             saved = arm.get("png_sha256")
+            if scene == "classroom" and doc.get("visual_only"):
+                options = []
+                if saved:
+                    options.append((dest / "frame.png", saved, role != "cycles",
+                                    view + (" · Cycles 原票末帧" if role == "cycles" else " · 补拍单帧")))
+                if arm.get("status") == "visual_only" and arm.get("preview_sha256"):
+                    options.append((dest / "first-AgX.png", arm["preview_sha256"], False, "原生 AgX，视图未对齐"))
+                img = film(source, options, target["res"])
+                if role == "cycles" and "source" not in img:
+                    prior = source.parent / "classroom-full"
+                    img = film(prior, [(prior / "round-1/cycles/frame.png", saved, False,
+                                        view + " · Cycles 原票末帧")], target["res"])
+                    img["from_original"] = True
+                meta["images"][role] = img
+                continue
             options = [(dest / "frame.png", saved, valid, view + " · 末帧")]
             if role == "candidate" and not valid:
                 for i in (1, 0):
@@ -267,11 +392,13 @@ def annotate_images(work, scene, doc, notes, meta):
             if role == "cycles" and doc.get("visual_only"):
                 # A candidate-only diagnostic copied the contested original.
                 # Only attribute the earlier file when the pinned digest agrees.
-                path = work / scene / image["source"]
+                path = work / ("classroom-full" if scene == "classroom" else scene) / image["source"]
                 expected = doc.get("contested_sha256", {}).get(image["source"])
                 if (path.is_file() and path.resolve() == path and expected == image["sha256"]
                         and sha256(path) == expected):
                     image["original"] = "work/" + str(path.relative_to(work))
+                    if image.get("from_original"):
+                        image["origin"] = image["original"]
             if report.get("reason"):
                 image["caption"] += " · " + report["reason"]
             elif image["verified"] and (doc.get("visual_only") or doc.get("status") in ("stopped", "incomplete")):
@@ -298,6 +425,10 @@ def describe(folder, scene, title, target, notes):
     if (source / "summary.json").is_symlink():
         raise ValueError(f"{scene}: unexpected summary link")
     doc = load(source / "summary.json")
+    if doc and ("arms" in doc or source == folder / "classroom-visual"):
+        if scene != "classroom":
+            raise ValueError("unexpected production visual summary")
+        doc = classroom_visual(folder, source, target, doc)
     check_registration(scene, target, doc, source)
     state = STATES.get(doc.get("status"), "未测")
     if notes.get("state") and notes["state"] != state and not (doc and notes["state"] == "未测"):
@@ -324,6 +455,9 @@ def describe(folder, scene, title, target, notes):
                 arm = row["arms"].get(role, {})
                 entry["status"][role] = arm.get("status", "unmeasured")
                 proof = entry["evidence"][role] = ticket_evidence(folder, source, scene, role, arm, doc)
+                if scene == "classroom" and doc.get("visual_only") and arm.get("status") == "visual_only":
+                    entry["status"][role] = "visual"
+                    continue
                 if proof.get("reason") or arm.get("timing_valid") is False:
                     entry["status"][role] = "incomplete"
                     continue
@@ -406,7 +540,8 @@ def make(root):
             caption = labels[role]
             if "source" in img:
                 filename = name + "-" + role + ".png"
-                link_image(source / img["source"], out / filename)
+                base = work / "classroom-full" if img.get("from_original") else source
+                link_image(base / img["source"], out / filename)
                 img["file"] = filename
                 caption += " · " + esc(img["caption"])
                 origin = esc(img.get("original", img["origin"]))
@@ -442,7 +577,7 @@ def make(root):
                 missing = s["missing"].get(role) if n == s["shown_round"] else None
                 if proof.get("reason"):
                     status = "未通过，计时无效"
-                elif visual:
+                elif visual or row.get("status", {}).get(role) == "visual":
                     status = "仅图像诊断，未计时"
                 elif v and (s["visual_only"] or s["status"] in ("stopped", "incomplete")):
                     status = "单项已完成，仅诊断"

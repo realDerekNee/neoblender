@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -278,6 +279,106 @@ class ScoreRows(unittest.TestCase):
         self.assertIn("纹理命令 12.70 ms", self.build("monster")["missing"]["main"])
         log.write_text("NB_REVIEW_LIMIT ms=200 status=4")
         self.assertEqual(self.build("monster")["missing"]["main"], "运行票据未通过检查")
+
+    def classroom_fixture(self, stopped):
+        prior, src = self.work / "classroom-full", self.work / "classroom-visual"
+
+        def store(path, value):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(value))
+            return report.sha256(path)
+
+        def lease(root, label, tag, argv, valid=True):
+            folder = root / "tickets" / label
+            folder.mkdir(parents=True)
+            log = folder / (tag + ".log")
+            log.write_text("ok" if valid else "texture command out of budget 12.6959 ms")
+            cy = tag == "cycles"
+            return store(folder / "lease.json", dict(ticket=label, limit_s=570, held=3, valid=valid,
+                         device=False, events=[], competitors=[[88, "ffmpeg"]] if cy else [],
+                         files={log.name: report.sha256(log)},
+                         commands=[dict(rc=0 if valid or cy else 1, log=log.name, argv=argv)]))
+
+        target = report.load(report.HERE / "scenes.json")["classroom"]
+        package = dict(run="test-run", status="package_verified", revisions={"main": "a", "candidate": "b"},
+                       files={"main/production": "main-sha", "candidate/production": "candidate-sha"})
+        pin = store(self.work / "package-fea703ff/checks.json", package)
+        old = dict(scene="classroom", cap=96, target=target, source="classroom.blend", inputs={}, saved_camera={},
+                   binaries=dict(main="main-sha", candidate="candidate-sha"), reference={}, blender_sha256="blend",
+                   oidn_sha256="oidn", capture=dict(saved_view="Standard", sha256={"scene.json": "old-scene"}))
+        store(prior / "summary.json", old)
+        lease(prior, "classroom-000-1-cycles", "cycles", [], False)
+        frame = "round-1/cycles/frame.png"
+        sha = self.png(prior / frame)
+        rgb = store(prior / "round-1/cycles/frame.rgb", "cycles-rgb")
+        pins = {str(p.relative_to(prior)): report.sha256(p) for p in prior.rglob("*") if p.is_file()}
+        seal = hashlib.sha256(json.dumps(pins, sort_keys=True).encode()).hexdigest()
+        for key, value in (("CLASSROOM_PACKAGE", pin), ("CLASSROOM_INCIDENT", seal)):
+            replacement = patch.object(report, key, value)
+            replacement.start()
+            self.addCleanup(replacement.stop)
+        arms = dict(cycles=dict(status="visual_only", timing_valid=False, png_sha256=sha, rgb_sha256=rgb))
+        if not stopped:
+            self.png(src / frame)
+        lease(src, "classroom-000-export", "export", [])
+        scene = store(src / "scene.json", "new-scene")
+        doc = dict(old, visual_only=True, timing_valid=False, arms=arms, revisions=package["revisions"],
+                   contested_sha256=pins, status="stopped" if stopped else "visual_only",
+                   capture=dict(saved_view="Standard", sha256={"scene.json": scene}), rebased_scene_sha256="old-scene")
+        for role in ("main", "candidate"):
+            label = "classroom-000-1-" + role
+            request = dict(name="classroom", out="scratch/input", tag=role + "-1", height=1080, profile="scene",
+                           capture_linear=True, spp=96, seed=17431, ref=False, runs=1, chunks=1)
+            lease(src, label, role, [f"/test-run/metal-pair/{role}/production", json.dumps(request)], not stopped)
+            arm = arms[role] = dict(status="incomplete", ticket=label, timing_valid=False, request=request)
+            dest = src / "round-1" / role
+            if stopped:
+                doc["error"] = "worker failed"
+                self.png(dest / "first-AgX.png")  # no digest, must not be shown
+                break
+            arm.update(status="visual_only", png_sha256=self.png(dest / "frame.png"),
+                       preview_sha256=self.png(dest / "first-AgX.png"), rgb_sha256=store(dest / "frame.rgb", role))
+        if not stopped:
+            lease(src, "classroom-000-1-display", "display", [])
+        store(src / "summary.json", doc)
+        store(self.root / "review.json", dict(classroom=dict(path=src.name, round=1)))
+        return src, doc
+
+    def test_classroom_stop_preserves_only_original_cycles(self):
+        src, doc = self.classroom_fixture(True)
+        scene = self.build("classroom")
+        self.assertFalse(any(scene["times"].values()))
+        self.assertEqual(scene["images"]["cycles"]["original"], "work/classroom-full/round-1/cycles/frame.png")
+        self.assertIn("ffmpeg", scene["images"]["cycles"]["caption"])
+        self.assertIn("纹理命令 12.70 ms", scene["missing"]["main"])
+        self.assertIn("未启动", scene["missing"]["candidate"])
+        self.assertFalse((self.out / "classroom-main.png").exists())
+        with (self.out / "scores.csv").open(encoding="utf-8-sig") as f:
+            rows = [r for r in csv.DictReader(f) if r["场景"] == "Classroom"]
+        self.assertEqual(len(rows), 3)
+        self.assertFalse(any(r[k] for r in rows for k in ("首帧 ms", "热帧中位 ms", "进程总耗时 ms")))
+        self.assertIn("classroom-full", rows[0]["票据"])
+        self.assertIn("classroom-visual", rows[1]["日志"])
+        (src / "tickets/classroom-000-1-main/main.log").write_text("different")
+        with self.assertRaisesRegex(ValueError, "changed Classroom evidence"):
+            self.build("classroom")
+
+    def test_classroom_visual_checks_build_and_png(self):
+        src, doc = self.classroom_fixture(False)
+        scene = self.build("classroom")
+        self.assertFalse(any(scene["times"].values()))
+        self.assertTrue(scene["images"]["main"]["verified"])
+        self.assertIn("Standard", scene["images"]["candidate"]["caption"])
+        doc["binaries"]["main"] = "changed"
+        (src / "summary.json").write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError, "build"):
+            self.build("classroom")
+        doc["binaries"]["main"] = "main-sha"
+        doc["arms"]["candidate"]["png_sha256"] = "bad"
+        doc["arms"]["candidate"]["preview_sha256"] = "bad"
+        (src / "summary.json").write_text(json.dumps(doc))
+        scene = report.describe(self.work, "classroom", "Classroom", doc["target"], {"path": src.name})
+        self.assertIn("哈希不符", scene["missing"]["candidate"])
 
 
 if __name__ == "__main__":

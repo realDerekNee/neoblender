@@ -157,13 +157,13 @@ def prepare_reference(ctx, original, job, context, host):
     return record
 
 
-def detail_panel(folder, reference, boxes):
+def detail_panel(folder, reference, boxes, roles=("reference", "cycles", "main", "candidate")):
     focus = [b for b in boxes if b[0] in ("Bottle interior", "Right rim", "Reflection")]
     check(len(focus) == 3, "missing manual inspection crops")
     col = max(2*b[3] for b in focus) + 8
-    panel = Image.new("RGB", (col * 4, sum(2*b[4]+28 for b in focus)), "#141821")
+    panel = Image.new("RGB", (col * len(roles), sum(2*b[4]+28 for b in focus)), "#141821")
     draw = ImageDraw.Draw(panel)
-    for i, name in enumerate(("reference", "cycles", "main", "candidate")):
+    for i, name in enumerate(roles):
         with Image.open(reference if i == 0 else folder / (name + ".png")) as im:
             top = 0
             for title, x, y, w, h in focus:
