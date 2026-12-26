@@ -1867,6 +1867,9 @@ struct Lobe {
     tint_t: [f32; 3],
     weight: [f32; 3],
     sw: f32,
+    /// Directional and mean residual energy for the incident ray that
+    /// built this closure. Sampling and both MIS evaluations share it.
+    incident_loss: (f32, f32),
     albedo: [f32; 3],
     /// Principled anisotropy: (tangent, alpha along it, alpha across it); `alpha` is unused then.
     aniso: Option<([f32; 3], f32, f32)>,
@@ -1903,6 +1906,7 @@ const EMPTY_LOBE: Lobe = Lobe {
     tint_t: [1.0; 3],
     weight: [0.0; 3],
     sw: 0.0,
+    incident_loss: (0., 0.),
     albedo: [0.0; 3],
     aniso: None,
 };
@@ -1995,10 +1999,10 @@ fn build_closure_for_ray(
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
         let ca = cr * cr;
         let f0 = f0_from_ior(COAT_IOR);
-        let albedo = if reciprocal {
-            layer_reflection(ca, mu, COAT_IOR)
+        let (albedo, incident_loss) = if reciprocal {
+            layer_energy(ca, mu, COAT_IOR)
         } else {
-            lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR))
+            (lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR)), (0., 0.))
         };
         let em = if reciprocal {
             [1.; 3]
@@ -2008,6 +2012,7 @@ fn build_closure_for_ray(
         let cw = scale(w, coat_w);
         c.push(Lobe {
             kind: LobeKind::Coat,
+            incident_loss,
             n: sn,
             alpha: blur_alpha(ca),
             intrinsic: ca,
@@ -2061,6 +2066,11 @@ fn build_closure_for_ray(
         ];
         c.push(Lobe {
             kind: LobeKind::Metal,
+            incident_loss: if reciprocal && alpha0 > 1e-4 {
+                missing_energy(t.e(alpha0, mu))
+            } else {
+                (0., 0.)
+            },
             n: sn,
             alpha: blur_alpha(alpha0),
             intrinsic: alpha0,
@@ -2100,6 +2110,11 @@ fn build_closure_for_ray(
         let alb = refl + (1.0 - refl) * avg(tint_t);
         c.push(Lobe {
             kind: LobeKind::Glass,
+            incident_loss: if reciprocal && alpha0 > 1e-4 && eta != 1. {
+                crate::microfacet::glass_reflection_loss(alpha0, mu, eta)
+            } else {
+                (0., 0.)
+            },
             n: sn,
             alpha: blur_alpha(alpha0),
             intrinsic: alpha0,
@@ -2127,11 +2142,11 @@ fn build_closure_for_ray(
         // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
         // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
         // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
-        let layer = if reciprocal {
-            layer_reflection(alpha0, mu, ior)
+        let (layer, incident_loss) = if reciprocal {
+            layer_energy(alpha0, mu, ior)
         } else {
             let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
-            lerp(f0, 1.0, s) * em[0] * t.e(alpha0, mu).0
+            (lerp(f0, 1.0, s) * em[0] * t.e(alpha0, mu).0, (0., 0.))
         };
         // Specular sampling uses the unoccluded proposal. Its albedo
         // and the remaining diffuse budget use the escaping fraction.
@@ -2144,6 +2159,7 @@ fn build_closure_for_ray(
         };
         c.push(Lobe {
             kind: LobeKind::Spec,
+            incident_loss,
             n: sn,
             alpha: blur_alpha(alpha0),
             intrinsic: alpha0,
@@ -2174,6 +2190,7 @@ fn build_closure_for_ray(
             f0: [0.0; 3],
             tint_t: [1.0; 3],
             weight: dw,
+            incident_loss: (0., 0.),
             sw: avg(dw),
             albedo: dw,
             aniso: None,
@@ -2331,18 +2348,36 @@ fn multi_tint(f: f32, e_avg: f32) -> f32 {
     f * f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
 }
 
+#[inline]
 pub(crate) fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
+    layer_energy(alpha, mu, eta).0
+}
+
+#[inline]
+fn missing_energy((e, ea): (f32, f32)) -> (f32, f32) {
+    ((1. - e).max(0.), (1. - ea).max(0.))
+}
+
+// The same GGX lookup supplies the layer reflectance and the residual
+// used to sample its multiple-scattering lobe.
+#[inline]
+fn layer_energy(alpha: f32, mu: f32, eta: f32) -> (f32, (f32, f32)) {
     // A delta mirror escapes with its exact Fresnel mass. The first
     // roughness row of the GGX table still represents a finite lobe.
     if alpha == 0. {
-        return fresnel_dielectric(mu, eta).0;
+        return (fresnel_dielectric(mu, eta).0, (0., 0.));
     }
     let t = tables();
     let (e, ea) = t.e(alpha, mu);
     let s = t.s_ior(alpha, mu, eta.max(1. / eta));
     let single = lerp(f0_from_ior(eta), 1., s);
     let multi = multi_tint(fresnel_dielectric_fss(eta), ea);
-    lerp(multi, single, e).clamp(0., 1.)
+    let loss = if alpha > 1e-4 {
+        missing_energy((e, ea))
+    } else {
+        (0., 0.)
+    };
+    (lerp(multi, single, e).clamp(0., 1.), loss)
 }
 
 // For fixed nonzero roughness both single-scatter tables are piecewise
@@ -2423,7 +2458,7 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
     } else {
         tables().e(l.intrinsic, mu)
     };
-    ((1. - e).max(0.), (1. - ea).max(0.))
+    missing_energy((e, ea))
 }
 
 // Use the exterior direction to normalise transmission in *both* transport
@@ -2448,7 +2483,7 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     if !c.reciprocal {
         return (f, pdf);
     }
-    let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
+    let (di, da) = l.incident_loss;
     // Mixture probability identical to sample_closure. On transmission
     // only the VNDF proposal has support. Its value includes glass_gain.
     let p = di.min(0.9);
@@ -2457,8 +2492,7 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     if l.kind == LobeKind::Metal && l.aniso.is_none() {
         if !trans && mu > 0. && l.intrinsic > 1e-4 {
             pdf += p * mu * FRAC_1_PI;
-            let x = conductor::gain(l.intrinsic, dot(l.n, wi), l.f0);
-            let y = conductor::gain(l.intrinsic, mu, l.f0);
+            let [x, y] = conductor::gains(l.intrinsic, [dot(l.n, wi), mu], l.f0);
             f = mul(f, mul(x, y));
         }
     } else if trans && l.kind == LobeKind::Glass && l.eta != 1. {
@@ -2794,12 +2828,7 @@ fn sample_closure(
         None => make_frame(l.n),
     };
     let mut u = u;
-    let (loss, _) = if c.reciprocal {
-        residual_energy(l, dot(l.n, wi).max(0.))
-    } else {
-        (0., 0.)
-    };
-    let prob = loss.min(0.9);
+    let prob = l.incident_loss.0.min(0.9);
     let (wo, label) = match l.kind {
         _ if u[1] < prob => {
             let wo = to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n);
