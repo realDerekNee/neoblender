@@ -1,0 +1,74 @@
+#!/bin/bash
+# Temporary PR 72 only. The same arm64 compiler, profile, deployment
+# target and command guard are used for both checkouts.
+set -euo pipefail
+root="$PWD"
+pair="$RUNNER_TEMP/metal-pair"
+mkdir -p "$pair"
+export MACOSX_DEPLOYMENT_TARGET=14.0
+if [[ -d /Applications/Xcode_16.4.app ]]; then
+    export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+fi
+if ! xcrun --no-cache -sdk macosx metal --version; then
+    unset DEVELOPER_DIR
+    xcodebuild -downloadComponent MetalToolchain
+    xcrun --no-cache -sdk macosx metal --version
+fi
+test "$(uname -m)" = arm64
+xcrun -sdk macosx clang -std=gnu11 -O2 -fobjc-arc -fblocks -c .github/scripts/review-metal.m -o "$RUNNER_TEMP/guard.o"
+export CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-C link-arg=$RUNNER_TEMP/guard.o -C link-arg=-framework -C link-arg=Metal -C link-arg=-framework -C link-arg=Foundation"
+args=(--release --locked --target aarch64-apple-darwin -p neoblender-cli -p neoblender-render
+      --features neoblender-render/huge-scenes,neoblender-render/bench-linear
+      --bin neoblender --example gpu_bench --example instanced --example production)
+{
+    echo "$GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT"
+    rustc -Vv
+    xcodebuild -version
+    xcrun --no-cache -sdk macosx metal --version
+    xcrun -sdk macosx --show-sdk-version
+    echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET"
+    echo "cargo build ${args[*]}"
+    shasum -a 256 .github/scripts/review-metal.m
+} | tee "$pair/toolchain.txt"
+for side in candidate main; do
+    cd "$root/.integrate/$side"
+    out="$pair/$side"
+    mkdir -p "$out/shaders"
+    git rev-parse HEAD > "$out/revision"
+    if [[ "$side" == candidate ]]; then
+        export NB_STILL_BUILD_KEY="$(shasum -a 256 "$pair/toolchain.txt" | cut -d' ' -f1)"
+        cp crates/neoblender-render/src/metal_pt/still.defines "$out/shaders/"
+    else
+        unset NB_STILL_BUILD_KEY
+    fi
+    # The Studio skips the whole scene on an incomplete shutter. Apply the same
+    # no-retry guard in both disposable checkouts and include the exact patch.
+    python3 - <<'PYTHON'
+from pathlib import Path
+p = Path("crates/neoblender-render/src/metal_pt.rs")
+src = p.read_text()
+match = 'Err(TraceFailure::Incomplete(e)) if attempt == 0 => {'
+assert src.count(match) == 1
+p.write_text(src.replace(match, match.replace("if attempt == 0", 'if attempt == 0 && std::env::var_os("NB_BENCH_STOP_ON_RESET").is_none()')))
+PYTHON
+    git diff > "$out/no-retry.patch"
+    cargo build "${args[@]}"
+    dir=target/aarch64-apple-darwin/release
+    cp "$dir/neoblender" "$dir/examples/"{instanced,production,gpu_bench} "$out/"
+    for file in "$dir"/build/neoblender-render-*/out/*.metallib; do
+        test "$(head -c 4 "$file")" = MTLB
+        cp "$file" "$out/shaders/"
+    done
+    test -s "$out/shaders/metal_pt.metallib"
+    test -s "$out/shaders/metal_post.metallib"
+    sh bench/first_frame/build_mesh.sh
+    sh bench/huge/build_planes.sh
+    cp target/release/libnb{mesh,planes}.dylib "$out/"
+    file "$out/neoblender"
+done
+cd "$pair"
+find candidate main -type f | LC_ALL=C sort | xargs shasum -a 256 > SHA256SUMS
+shasum -a 256 toolchain.txt >> SHA256SUMS
+cat SHA256SUMS
+COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/metal-pair.tar.gz" candidate main toolchain.txt SHA256SUMS
+shasum -a 256 "$RUNNER_TEMP/metal-pair.tar.gz"

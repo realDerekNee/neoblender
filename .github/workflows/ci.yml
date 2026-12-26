@@ -103,6 +103,34 @@ jobs:
           cargo test --release -p neoblender-render metal_pt::shutter_tests
           cargo check -p neoblender-render --features huge-scenes,bench-oidn-commands --examples
 
+      # TEMPORARY PR 72. Remove the entire block and both review-metal scripts before merge.
+      - name: Check out the two exact revisions for Studio
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 72
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .integrate/main
+          persist-credentials: false
+      - name: Check out the candidate without a synthetic merge
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 72
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: .integrate/candidate
+          persist-credentials: false
+      - name: Build both native Mac packages with the same Metal toolchain
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 72
+        run: bash .github/scripts/review-metal.sh
+      - name: Save temporary Studio comparison artifacts
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 72
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: studio-metal-pair
+          path: ${{ runner.temp }}/metal-pair.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+
   test-linux:
     name: Core tests & CLI (Linux x86_64)
     runs-on: ubuntu-latest
