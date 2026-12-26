@@ -100,6 +100,7 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
                 return Err("glass_samples requires pathtrace mode".into());
             }
             let mut device = neoblender_render::RenderDevice::default();
+            let seed = requests::request_seed(args, mode == "pathtrace", &mut device)?;
             let glass_samples = requests::glass_budget(requested, samples, "glass_samples", &mut device)?;
             let png = if mode == "pathtrace" {
                 let denoise = requests::flag(args, "denoise", true)?;
@@ -112,6 +113,7 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
                         height: h,
                         samples,
                         glass_samples,
+                        seed,
                         device,
                         denoise,
                         ..Default::default()
@@ -257,6 +259,12 @@ mod tests {
         )
         .unwrap();
         for args in [
+            json!({"seed":0}),
+            json!({"mode":"pathtrace","seed":null}),
+            json!({"mode":"pathtrace","seed":-1}),
+            json!({"mode":"pathtrace","seed":false}),
+            json!({"mode":"pathtrace","seed":123.5}),
+            json!({"mode":"pathtrace","seed":4294967296u64}),
             json!({"glass_samples":3}),
             json!({"mode":"pathtrace","samples":4,"glass_samples":3}),
             json!({"mode":"pathtrace","samples":1,"glass_samples":false}),
@@ -267,6 +275,14 @@ mod tests {
             json!({"width":56,"height":42,"mode":"pathtrace","samples":1,"glass_samples":5,"denoise":false});
         let focused = post(&mut s, "/render", &query).unwrap();
         assert_eq!(focused.1, "image/png");
+        query["seed"] = json!(42);
+        assert!(focused.2 == post(&mut s, "/render", &query).unwrap().2);
+        query["seed"] = json!(0);
+        let first = post(&mut s, "/render", &query).unwrap().2;
+        assert!(focused.2 != first);
+        query["seed"] = json!(u32::MAX);
+        assert!(first != post(&mut s, "/render", &query).unwrap().2);
+        query.as_object_mut().unwrap().remove("seed");
         query.as_object_mut().unwrap().remove("glass_samples");
         assert!(focused.2 != post(&mut s, "/render", &query).unwrap().2);
     }

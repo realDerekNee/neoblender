@@ -31,6 +31,28 @@ pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
         .transpose()
 }
 
+/// Unlike sample counts, zero is a valid seed. Parse the JSON value
+/// before converting so negative and out-of-range seeds cannot wrap.
+pub(crate) fn request_seed(
+    args: &Value,
+    tracing: bool,
+    device: &mut neoblender_render::RenderDevice,
+) -> Result<u64, String> {
+    let explicit = args
+        .get("seed")
+        .map(|value| {
+            value
+                .as_u64()
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or("seed must be an unsigned 32-bit integer")
+        })
+        .transpose()?;
+    if explicit.is_some() && !tracing {
+        return Err("seed requires CPU path tracing".into());
+    }
+    sampling_seed(explicit, device)
+}
+
 /// Explicit CPU sample patterns apply to stills, captures and video.
 pub(crate) fn sampling_seed(
     explicit: Option<u32>,

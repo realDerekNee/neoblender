@@ -253,7 +253,7 @@ with a higher count is an error in the CLI and MCP.
   or on HTTP `/render` in `pathtrace` mode. Rust callers using a complete
   `PathTraceOptions` literal should add `glass_samples: 0` or use
   `..Default::default()`. Exhaustive matches on `VideoSampling` should
-  handle `CpuGlass(u32)`.
+  handle `CpuGlass(u32)` and `CpuSeeded { seed, glass_samples }`.
 
 On the included turntable scene the bottle improved at similar total cost.
 The wider base lost detail compared with 16 uniform samples. Use a higher
@@ -304,6 +304,13 @@ image. JSON reports an explicit seed under `artifacts[].details.seed`.
 A LightMix file carries the actual seed, including the still default.
 A seed alone cannot match images across different render backends,
 denoisers, colour tables or intentionally animated grain.
+
+For MCP, pass `seed` to `nb_render` in `pathtrace` or `relight` mode.
+For HTTP, pass it to `/render` in `pathtrace` mode. Both accept JSON
+integers in the same range. Changing the pattern on a relight request
+creates a new capture. Leave it unchanged to edit gains without retracing.
+The Web and Node APIs accept `seed` in both `renderPathtrace` and
+`captureLightMix`, and the Node CLI accepts `--seed` on a path trace.
 
 For one test of the command above, compare frames 0 through 60 with
 independent 512-sample stills of the same shot. Use CPU OIDN, the same

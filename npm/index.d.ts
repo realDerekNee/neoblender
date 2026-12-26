@@ -126,8 +126,11 @@ export interface LightMixDisplayOptions extends DisplayOptions {
 export function openLightMix(bytes: Uint8Array): LightMix;
 
 export interface LightMix {
-  /** glassSamples is present only when the capture used a larger total on glass. */
-  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples'>> & Pick<PathtraceOptions, 'glassSamples'>>;
+  /** glassSamples is present for larger glass budgets. Native seeds outside
+   *  the JS sampling range are returned as exact decimal strings in seed64. */
+  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples' | 'seed'>> &
+    Pick<PathtraceOptions, 'glassSamples'> &
+    ({ seed: number; seed64?: never } | { seed?: never; seed64: string })>;
   /** Original layered capture and display settings, without preview edits. */
   exr(options?: { compression?: 'none' | 'zip' }): Uint8Array;
   /** Includes world and emissive, plus up to eight groups of active lights. */
@@ -145,6 +148,8 @@ export interface PathtraceOptions {
   samples?: number;
   /** Total samples on directly visible glass. Must be at least samples. */
   glassSamples?: number;
+  /** CPU sample pattern, 0 through 4294967295. Default 42. */
+  seed?: number;
   frame?: number;
   denoise?: boolean;
   look?: DisplayLook;
@@ -158,6 +163,8 @@ export interface PathtraceResult {
     denoiser: string;
     /** Present when an AgX or AgX Punchy display transform was applied. */
     agx_profile?: string;
+    /** Present for an explicitly selected sample pattern. */
+    seed?: number;
     /** Both counts are present only when the glass budget exceeds the base. */
     requested_spp?: number;
     requested_glass_spp?: number;

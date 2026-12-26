@@ -78,10 +78,11 @@ guided.setDenoise(false);
 guided.setDenoise('guided');
 if (guided.samples !== 2 || !Buffer.from(pixels).equals(Buffer.from(guided.rgba()))) throw new Error('filter changed film');
 guided.free();
-const mix = s.captureLightMix({ width: 32, height: 20, samples: 2, glassSamples: 5 });
+const mix = s.captureLightMix({ width: 32, height: 20, samples: 2, glassSamples: 5, seed: 0 });
 if (!mix.groups.includes('world') || mix.layer('world').length !== 1920 ||
     mix.rgba({ gains: { world: 0 } }).length !== 2560) throw new Error('light groups missing');
 const loaded = openLightMix(mix.exr({ compression: 'zip' }));
+if (loaded.settings.seed !== 0) throw new Error('lost capture seed');
 if (loaded.settings.glassSamples !== 5 || loaded.settings.samples !== 2) throw new Error('lost glass budgets');
 if (!Buffer.from(loaded.png()).equals(Buffer.from(mix.png()))) throw new Error('lost LightMix capture');
 const base = loaded.png();

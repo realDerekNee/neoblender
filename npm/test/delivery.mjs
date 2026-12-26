@@ -146,6 +146,9 @@ try {
   }
   for (const args of [['-W', '9px'], ['-H', '-1'], ['-s', '1.2'], ['--frame', 'NaN'], ['--exposure', '1e80'],
     ['--studio-samples', '4'], ['--studio-samples', '8', '--render', join(dir, 'bad.png')],
+    ['--seed'], ['--seed', '42'], ['--pt', join(dir, 'bad.png'), '--seed', '-1'],
+    ['--pt', join(dir, 'bad.png'), '--seed', '4e3'], ['--pt', join(dir, 'bad.png'), '--seed', '4294967296'],
+    ['--pt', join(dir, 'bad.png'), '--seed', '0', '--seed', '9'],
     ['--glass-samples'], ['--glass-samples', '24'], ['--glass-samples', '0', '--pt', join(dir, 'bad.png')],
     ['--pt', join(dir, 'bad.png'), '--glass-samples', '7', '-s', '8'],
     ['--pt', join(dir, 'bad.png'), '--glass-samples', '4294967296'],
@@ -173,6 +176,18 @@ try {
   const direct = await evaluate(script, { glb: false, width: 51, height: 31, pathtrace: { samples: 2, glassSamples: 7 } });
   assert.deepEqual(readFileSync(focused), Buffer.from(direct.pathtrace.png));
   await assert.rejects(evaluate(script, { glassSamples: 7 }), /inside the pathtrace/);
+  await assert.rejects(evaluate(script, { seed: 42 }), /inside the pathtrace/);
+  for (const seed of [0, 4294967295]) {
+    const shotPath = join(dir, 'seed.png');
+    const cliSeed = spawnSync(process.execPath, [cli, 'eval', '-', '--pathtrace', shotPath, '--json',
+      '--seed', String(seed), '--glass-samples', '7', '-s', '2', '-W', '51', '-H', '31'], { input: script, encoding: 'utf8' });
+    assert.equal(cliSeed.status, 0, cliSeed.stderr);
+    assert.equal(JSON.parse(cliSeed.stdout).pathtrace.seed, seed);
+    const shot = await evaluate(script, { glb: false, width: 51, height: 31, pathtrace: { samples: 2, glassSamples: 7, seed } });
+    assert.equal(shot.pathtrace.stats.seed, seed);
+    assert.deepEqual(readFileSync(shotPath), Buffer.from(shot.pathtrace.png));
+    assert.notDeepEqual(shot.pathtrace.png, direct.pathtrace.png);
+  }
   // Preflight the table and its path before writing any output.
   const lut = join(dir, 'base.cube');
   const cube = 'LUT_3D_SIZE 2\n' + '0 1 0\n'.repeat(8);
