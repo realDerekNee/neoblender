@@ -2,7 +2,9 @@
 //! reflections and refractions. Only an uncovered primary sample sees clear film.
 use super::*;
 use cpu_lightmix::{Layers, Record};
+mod contact;
 mod tiles;
+pub use contact::ContactShadow;
 use tiles::Tiles;
 
 /// How direct camera rays that miss every visible surface appear in a still.
@@ -13,9 +15,24 @@ pub enum FilmBackground {
     Scene,
     /// CPU coverage from the path samples. RGB is unassociated with alpha.
     Transparent,
+    /// Transparent CPU film with a virtual receiver for ambient contact shadows.
+    Contact(ContactShadow),
 }
 
 impl FilmBackground {
+    /// Both cut-out modes use straight alpha.
+    pub fn is_transparent(self) -> bool {
+        !matches!(self, Self::Scene)
+    }
+
+    /// Optional contact shadow settings on a cut-out.
+    pub fn contact_shadow(self) -> Option<ContactShadow> {
+        match self {
+            Self::Contact(shadow) => Some(shadow),
+            _ => None,
+        }
+    }
+
     /// Render a still, optionally with a transparent background. Transparent
     /// film keeps glass as a surface and uses the world behind it. A single
     /// coverage channel cannot describe depth-dependent volumes or a glow
@@ -28,7 +45,7 @@ impl FilmBackground {
     ) -> Result<(ImageBuffer, PathTraceStats), String> {
         match self {
             Self::Scene => Ok(render_pathtrace_with_stats(scene, frame, opts)),
-            Self::Transparent => transparent(scene, frame, opts),
+            Self::Transparent | Self::Contact(_) => transparent(scene, frame, opts, self.contact_shadow()),
         }
     }
 }
@@ -151,7 +168,7 @@ const BORDER: u32 = 12;
 
 impl FilmBackground {
     pub(crate) fn border(self, scene: &Scene, denoise: bool) -> u32 {
-        if self == Self::Transparent && (denoise || scene.environment.look.as_ref().is_some_and(|l| l.chromatic > 0.)) {
+        if self.is_transparent() && (denoise || scene.environment.look.as_ref().is_some_and(|l| l.chromatic > 0.)) {
             BORDER
         } else {
             0
@@ -199,6 +216,7 @@ fn transparent(
     scene: &Scene,
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
+    contact: Option<ContactShadow>,
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
     if opts.device == RenderDevice::Gpu {
         return Err("transparent film requires CPU tracing".into());
@@ -238,6 +256,10 @@ fn transparent(
     if FilmBackground::Transparent.border(scene, denoise) > 0 {
         extend(&mut film.counts, win.w as usize, &mut color, &mut albedo, &mut normal);
     }
+    let contact = contact.filter(|c| c.opacity > 0.);
+    if let Some(c) = contact {
+        c.trace(&ctx, &cam, seed, spp, &mut film.counts);
+    }
     let trace_ms = t.elapsed().as_secs_f64() * 1e3;
     let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
     let result = finish_render(
@@ -257,7 +279,13 @@ fn transparent(
         None,
         None,
     );
-    let (mut img, stats) = apply_still_look(scene, opts, result);
+    let (mut img, mut stats) = apply_still_look(scene, opts, result);
+    if let Some(c) = contact {
+        let t = Instant::now();
+        c.composite(&mut img, &film.counts, spp, denoise);
+        stats.trace_ms += t.elapsed().as_secs_f64() * 1e3;
+        return Ok((img, stats));
+    }
     for (pixel, alpha) in img.rgba.chunks_exact_mut(4).zip(film.counts) {
         if alpha as u8 == 0 {
             pixel.fill(0);

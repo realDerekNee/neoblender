@@ -20,6 +20,37 @@ impl Tiles {
     }
 
     pub(super) fn build(tree: &Bvh, cam: &CpuCam) -> Option<Self> {
+        Self::project(tree, cam, None)
+    }
+
+    // Both filter passes take their values from the same immutable
+    // estimates. If the two-pixel halo contains only zeros, both
+    // filtered values are exactly zero, regardless of the guide.
+    pub(super) fn shadow_filter(film: &[u32], width: usize) -> Self {
+        let height = film.len() / width;
+        let cols = width.div_ceil(TILE);
+        let rows = height.div_ceil(TILE);
+        let mut coverage = vec![0i16; cols * rows];
+        for (i, occupied) in coverage.iter_mut().enumerate() {
+            let (x, y) = (i % cols * TILE, i / cols * TILE);
+            let left = x.saturating_sub(2);
+            let right = (x + TILE + 2).min(width);
+            let mut scan = y.saturating_sub(2)..(y + TILE + 2).min(height);
+            *occupied =
+                i16::from(scan.any(|row| film[row * width + left..row * width + right].iter().any(|&p| p > 255)));
+        }
+        Self {
+            pixels_per_row: width,
+            tiles_per_row: cols,
+            coverage,
+        }
+    }
+
+    pub(super) fn contact(tree: &Bvh, cam: &CpuCam, receiver: super::ContactShadow) -> Option<Self> {
+        Self::project(tree, cam, Some(receiver))
+    }
+
+    fn project(tree: &Bvh, cam: &CpuCam, receiver: Option<super::ContactShadow>) -> Option<Self> {
         // Pinhole rays all share an origin. A lens needs a different bound.
         let projection = Projection::new(cam)?;
         let w = cam.win.w as usize;
@@ -36,7 +67,13 @@ impl Tiles {
             let mut stack = vec![(0, 0)];
             while let Some((i, depth)) = stack.pop() {
                 let node = &tree.nodes[i];
-                let [x0, y0, x1, y1] = projection.rect(node)?;
+                let [x0, y0, x1, y1] = match receiver {
+                    Some(plane) => {
+                        let Some(bounds) = plane.footprint(node) else { continue };
+                        projection.rect(&bounds)?
+                    }
+                    None => projection.rect(node)?,
+                };
                 if x0 >= x1 || y0 >= y1 {
                     continue;
                 }

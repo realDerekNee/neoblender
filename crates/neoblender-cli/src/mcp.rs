@@ -6,7 +6,7 @@ use neoblender_dsl::EditorSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_studio, render_studio_sampled, render_timeline_filmstrip,
-    FilmBackground, PathTraceOptions, StudioOptions, StudioView,
+    PathTraceOptions, StudioOptions, StudioView,
 };
 
 /// Width / height of MCP's previews and renders when the call gives no size (512 x 512): what lint frames for.
@@ -285,6 +285,15 @@ pub fn tool_schemas() -> Value {
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" },
                     "transparent": { "type": "boolean", "description": "CPU pathtrace RGBA, including region edits" },
+                    "contact_shadow": {
+                        "type": "object", "description": "Ambient contact under a transparent still. World XY plane.",
+                        "properties": {
+                            "z": {"type":"number"},
+                            "radius": {"type":"number","exclusiveMinimum":0},
+                            "opacity": {"type":"number","minimum":0,"maximum":1}
+                        },
+                        "required":["z","radius","opacity"],"additionalProperties":false
+                    },
                     "region": { "type": "array", "description": "Pathtrace [x,y,w,h] into existing out" }
                 },
                 "required": ["mode"]
@@ -681,8 +690,11 @@ fn dispatch_tool(
             if args.get("seed").is_some() {
                 sampling.push_str(&format!(", seed {seed}"));
             }
-            if background == FilmBackground::Transparent {
+            if background.is_transparent() {
                 sampling.push_str(", transparent");
+                if let Some(shadow) = background.contact_shadow() {
+                    sampling.push_str(&format!(", contact shadow {}", json!(shadow)));
+                }
             }
             let out_path = args.get("out").and_then(|v| v.as_str());
 
@@ -1110,11 +1122,27 @@ cam("front",pos=(0,-5,0),target=(0,0,0),lens=42)"#)})
                 .unwrap()
         };
         let before = png(&mut s);
+        let mut contact = args.clone();
+        contact["contact_shadow"] = json!({"z":-0.55,"radius":0.8,"opacity":0.73});
+        let response = call(&mut s, "nb_render", contact.clone()).unwrap();
+        assert!(response[0]["text"].as_str().unwrap().contains("contact shadow"));
+        let shaded = base64::engine::general_purpose::STANDARD
+            .decode(response[1]["data"].as_str().unwrap())
+            .unwrap();
+        assert!(shaded != before);
         let dir = std::env::temp_dir().join(format!("nb-mcp-film-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let path = dir.join("plate.png");
         let mut save = args.clone();
         save["out"] = json!(path);
+        contact["out"] = json!(path);
+        call(&mut s, "nb_render", contact.clone()).unwrap();
+        assert!(std::fs::read(&path).unwrap() == shaded);
+        for opacity in [2., 1.00000001, -1e-90] {
+            contact["contact_shadow"]["opacity"] = json!(opacity);
+            assert!(call(&mut s, "nb_render", contact.clone()).is_err());
+            assert!(std::fs::read(&path).unwrap() == shaded);
+        }
         call(&mut s, "nb_render", save.clone()).unwrap();
         assert!(std::fs::read(&path).unwrap() == before);
         for edit in [

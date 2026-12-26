@@ -954,6 +954,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             if native_only || ir.is_some() {
                 return Err(format!("native bpy unsupported: {reason}"));
             }
+            if extra.iter().any(|arg| arg == "--contact-shadow") {
+                return Err("--contact-shadow requires native scene capture".into());
+            }
             if extra.iter().any(|arg| arg == "--transparent") {
                 return Err(
                     "--transparent requires native scene capture and is unavailable in the Blender fallback".into(),

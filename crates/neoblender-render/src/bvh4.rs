@@ -377,6 +377,8 @@ impl Bvh4 {
 
     /// Shadow-ray transmittance: product of `pass(tri)` over every triangle crossed before `t_max`
     /// (0 as soon as an opaque one is hit), skipping `skip`/`skip2`.
+    /// A material returning `None` is invisible to shadow rays and
+    /// consumes no transparency budget. Even `Some(1.)` is a crossing.
     #[inline]
     pub(crate) fn transmittance(
         &self,
@@ -387,7 +389,7 @@ impl Bvh4 {
         skip: u32,
         skip2: u32,
         max_crossings: u32,
-        pass: impl Fn(u32, Option<[f32; 2]>) -> f32,
+        pass: impl Fn(u32, Option<[f32; 2]>) -> Option<f32>,
     ) -> f32 {
         #[cfg(test)]
         if !self.fast {
@@ -406,7 +408,7 @@ impl Bvh4 {
         skip: u32,
         skip2: u32,
         max_crossings: u32,
-        pass: impl Fn(u32, Option<[f32; 2]>) -> f32,
+        pass: impl Fn(u32, Option<[f32; 2]>) -> Option<f32>,
     ) -> f32 {
         if self.nodes.is_empty() {
             return 1.0;
@@ -433,15 +435,15 @@ impl Bvh4 {
                         // On the optimized path only near-origin hits need a
                         // material lookup to distinguish a transparent
                         // crossing from opaque self-shadowing.
-                        let may_pass = FAST || pass(idx, None) > 0.;
+                        let may_pass = FAST || pass(idx, None).unwrap_or(1.) > 0.;
                         // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
                         // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
                         let tmin = if may_pass { -1e-6 } else { 1e-5 };
                         if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
-                            if FAST && t < 1e-5 && pass(idx, None) <= 0. {
+                            if FAST && t < 1e-5 && pass(idx, None).unwrap_or(1.) <= 0. {
                                 continue;
                             }
-                            let p = pass(idx, Some([u, v]));
+                            let Some(p) = pass(idx, Some([u, v])) else { continue };
                             if p <= 0.0 {
                                 return 0.0;
                             }
@@ -564,10 +566,10 @@ mod tests {
                 _ => panic!("mismatch at ray {k}: {a:?} vs {e:?}"),
             }
             // transmittance with everything opaque == visibility of the closest hit
-            let vis = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 8, |_, _| 0.0);
+            let vis = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 8, |_, _| Some(0.0));
             assert_eq!(vis == 0.0, e.is_some());
             // all half-transparent: 0.5^crossings
-            let tr = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 64, |_, _| 0.5);
+            let tr = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 64, |_, _| Some(0.5));
             let cnt = b
                 .tris
                 .iter()
@@ -645,7 +647,7 @@ mod tests {
                 assert_eq!(tree.intersect(o, d, 1e-5, limit).map(|p| p.t), expected);
                 assert_eq!(tree.occluded(o, d, 1e-5, limit), expected.is_some());
                 assert_eq!(wide.intersect(o, d, inv, limit, u32::MAX).map(|p| p.0), expected);
-                let shadow = wide.transmittance(o, d, inv, limit, u32::MAX, u32::MAX, 8, |_, _| 0.);
+                let shadow = wide.transmittance(o, d, inv, limit, u32::MAX, u32::MAX, 8, |_, _| Some(0.));
                 assert_eq!(shadow == 0., expected.is_some());
             }
         }
@@ -673,10 +675,12 @@ mod tests {
             assert_eq!(near, wide.intersect_impl::<true>(o, d, inv, limit, skip));
             let skip2 = near.map_or(u32::MAX, |p| p.3);
             let pass = |i: u32, uv: Option<[f32; 2]>| {
-                if i % 5 == 0 {
-                    0.
+                if i % 11 == 0 {
+                    None
+                } else if i % 5 == 0 {
+                    Some(0.)
                 } else {
-                    uv.map_or(1., |[u, v]| 0.15 + 0.7 * (u + v))
+                    Some(uv.map_or(1., |[u, v]| 0.15 + 0.7 * (u + v)))
                 }
             };
             let a = wide.transmittance_impl::<false>(o, d, inv, limit, skip, skip2, k % 9, pass);
@@ -711,9 +715,9 @@ mod tests {
                             |_, uv| {
                                 if let Some(coords) = uv {
                                     assert_eq!(coords, [0.25, 0.25]);
-                                    sampled
+                                    Some(sampled)
                                 } else {
-                                    coarse
+                                    Some(coarse)
                                 }
                             },
                         )
@@ -801,7 +805,7 @@ mod tests {
                             );
                             assert_eq!(wide.intersect(o, d, inv, end, u32::MAX), expected);
                             assert_eq!(wide.intersect_impl::<false>(o, d, inv, end, u32::MAX), expected);
-                            let shadow = wide.transmittance(o, d, inv, end, u32::MAX, u32::MAX, 8, |_, _| 0.5);
+                            let shadow = wide.transmittance(o, d, inv, end, u32::MAX, u32::MAX, 8, |_, _| Some(0.5));
                             assert_eq!(shadow, if blocked { 0.5 } else { 1. });
                         }
                     }
@@ -836,7 +840,7 @@ mod tests {
         );
         let pass = tree.transmittance([0.25, 0.25, 1.], d, inv, 2., u32::MAX, u32::MAX, 1, |_, uv| {
             assert_eq!(uv, Some([0.25, 0.25]));
-            0.25
+            Some(0.25)
         });
         assert_eq!(pass, 0.25);
     }
@@ -862,7 +866,7 @@ mod tests {
                     assert!(b.occluded(o, d, 1e-5, 2. * scale));
                     assert!(wide.intersect(o, d, inv, 2. * scale, u32::MAX).is_some());
                     assert_eq!(
-                        wide.transmittance(o, d, inv, 2. * scale, u32::MAX, u32::MAX, 8, |_, _| 0.),
+                        wide.transmittance(o, d, inv, 2. * scale, u32::MAX, u32::MAX, 8, |_, _| Some(0.)),
                         0.
                     );
                     assert!(!b.occluded(o, d, 1e-5, 0.5 * scale));
@@ -931,7 +935,9 @@ mod tests {
                         let start = std::time::Instant::now();
                         let shadows: Vec<_> = rays
                             .iter()
-                            .map(|&(o, d, inv)| wide.transmittance(o, d, inv, 15., u32::MAX, u32::MAX, 8, |_, _| 0.))
+                            .map(|&(o, d, inv)| {
+                                wide.transmittance(o, d, inv, 15., u32::MAX, u32::MAX, 8, |_, _| Some(0.))
+                            })
                             .collect();
                         let shadow = start.elapsed().as_secs_f64() * 1e3;
                         let result = (nearest, shadows);

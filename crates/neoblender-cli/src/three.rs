@@ -423,13 +423,16 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         }
         super::agx::load(table)?;
     }
-    if args.iter().any(|a| a == "--transparent") {
+    let contact = super::requests::contact_arg(args)?;
+    let transparent = args.iter().any(|a| a == "--transparent");
+    if transparent || contact.is_some() {
         let mut device = opt(args, &["--device"])
             .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
             .transpose()?
             .unwrap_or_default();
         super::requests::film_background(
-            true,
+            transparent,
+            contact,
             opt(args, &["--pathtrace", "--pt"]).is_some()
                 && opt(args, &["--lightmix"]).is_none()
                 && !args.iter().any(|a| a == "--revert"),

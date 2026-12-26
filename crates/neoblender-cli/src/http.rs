@@ -257,7 +257,20 @@ cam("front",pos=(.3,-3.7,.2),target=(0,0,0),lens=42)"#;
         assert!(result.2 == img.encode_png());
         assert!(img.rgba.chunks_exact(4).any(|px| px[3] == 0));
         assert!(img.rgba.chunks_exact(4).any(|px| px[3] == 255));
+        let mut contact = args.clone();
+        contact["contact_shadow"] = json!({"z":-0.75, "radius":0.9, "opacity":0.65});
+        let shaded = post(&mut s, "/render", &contact).unwrap();
+        let film = FilmBackground::Contact(neoblender_render::ContactShadow::new(-0.75, 0.9, 0.65).unwrap());
+        assert!(shaded.2 == film.render(&s.scene, &frame, &opts).unwrap().0.encode_png());
+        assert!(shaded.2 != result.2);
         let invalid = [
+            json!({"contact_shadow":null}),
+            json!({"contact_shadow":[0,1,1]}),
+            json!({"contact_shadow":{"z":0,"radius":1}}),
+            json!({"contact_shadow":{"z":0,"radius":0,"opacity":1}}),
+            json!({"contact_shadow":{"z":0,"radius":"1","opacity":1}}),
+            json!({"contact_shadow":{"z":0,"radius":1,"opacity":1,"other":false}}),
+            json!({"contact_shadow":{"z":0,"radius":1,"opacity":1},"transparent":false}),
             json!({"transparent":"true"}),
             json!({"transparent":null}),
             json!({"transparent":1}),

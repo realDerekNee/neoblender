@@ -2561,6 +2561,7 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
         vec!["--pt", "plate.png", "--transparent", "--lightmix", "mix.exr"],
         vec!["--pt", "plate.png", "--transparent", "--revert"],
         vec!["--transparent", "--render", "other.png"],
+        vec!["--contact-shadow", "-.6,.4,.8", "--pt", "plate.png"],
     ] {
         let fail = render(&extra, false);
         assert!(fail.to_string().contains("transparent"), "{fail}");
@@ -2593,5 +2594,59 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
     );
     assert!(fail.to_string().contains("transparent"));
     assert_eq!(before, read("plate.png"));
+    for invalid in [
+        &["--contact-shadow"][..],
+        &["--contact-shadow", "0,-1,.5"],
+        &["--contact-shadow", "0,.5"],
+        &["--contact-shadow", "-.6,.5,1,0"],
+        &["--contact-shadow", "NaN,2,.5"],
+        &["--contact-shadow", "0,1,2"],
+        &["--contact-shadow", "0,1,1.00000001"],
+        &["--contact-shadow", "0,1,-1e-90"],
+        &["--contact-shadow", "0,1e-90,1"],
+        &["--contact-shadow", "0,1,1", "--contact-shadow", "0,1,1"],
+    ] {
+        let failed = render(&[&plate[..], invalid].concat(), false);
+        assert!(failed.to_string().contains("--contact-shadow"), "{failed}");
+        assert_eq!(before, read("plate.png"));
+    }
+    // The virtual receiver is close enough to the sphere to contribute
+    // to the uncovered silhouette without reaching the frame boundary.
+    std::fs::write(
+        &script,
+        r#"
+orb = sphere(.45,24,12) | move(0,0,.46) | mat("chrome")
+cam("hero",pos=(.4,-5,2.7),target=(0,0,.45),lens=42)
+"#,
+    )
+    .unwrap();
+    let shade = ["--contact-shadow", "0,.32,.75"];
+    let args = [&plate[..], &shade].concat();
+    let full = render(&args, true);
+    let details = &full["artifacts"][0]["details"];
+    assert_eq!(details["contact_shadow"]["opacity"], 0.75);
+    let shaded = read("plate.png");
+    render(&["--transparent", "--pt", "bare.png"], true);
+    assert_ne!(shaded, read("bare.png"));
+    for shadow in [
+        &[][..],
+        &["--contact-shadow", "0,.32,.76"],
+        &["--contact-shadow", "0,.31,.75"],
+        &["--contact-shadow", ".1,.32,.75"],
+    ] {
+        let failed = render(&[&plate[..], shadow, &replace].concat(), false);
+        assert!(failed.to_string().contains("--contact-shadow"), "{failed}");
+        assert_eq!(shaded, read("plate.png"));
+    }
+    let moved = std::fs::read_to_string(&script)
+        .unwrap()
+        .replace("move(0,0,", "move(.27,0,");
+    std::fs::write(&script, moved).unwrap();
+    render(&[&args[..], &replace].concat(), true);
+    render(&[&["--pt", "full.png", "--transparent"][..], &shade].concat(), true);
+    assert_ne!(read("plate.png"), shaded);
+    assert_eq!(read("plate.png"), read("full.png"));
+    render(&["--revert", "--pt", "plate.png"], true);
+    assert_eq!(read("plate.png"), shaded);
     std::fs::remove_dir_all(root).unwrap();
 }

@@ -40,7 +40,7 @@ pub(crate) use source_settings::source;
 mod cpu_emitters;
 mod cpu_film;
 mod cpu_lightmix;
-pub use cpu_film::FilmBackground;
+pub use cpu_film::{ContactShadow, FilmBackground};
 mod cpu_samples;
 mod cpu_shutter;
 mod cpu_temporal;
@@ -654,7 +654,7 @@ fn shadow(
     max_transparent: u32,
 ) -> f32 {
     let Some((tris, mats)) = materials else {
-        return bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, 0, |_, _| 0.);
+        return bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, 0, |_, _| Some(0.));
     };
     bvh.transmittance(
         o,
@@ -668,9 +668,9 @@ fn shadow(
             let t = &tris[i as usize];
             let m = &mats[t.mat_idx as usize];
             if m.m.ray_hidden & neoblender_ir::RayVisibility::SHADOW != 0 {
-                return 1.0;
+                return None;
             }
-            m.alpha_pass(t, uv)
+            Some(m.alpha_pass(t, uv))
         },
     )
 }
@@ -3950,7 +3950,27 @@ mod guide_tests {
         }
         mats[0].m.ray_hidden = neoblender_ir::RayVisibility::SHADOW;
         assert!(!opaque(&mats));
+        let through = |m: &[MatInfo]| {
+            shadow(
+                &wide,
+                Some((&bvh.tris, m)),
+                [0., 0., -1.],
+                dir,
+                3.,
+                u32::MAX,
+                u32::MAX,
+                0,
+                0,
+            )
+        };
+        assert_eq!(
+            through(&mats),
+            1.,
+            "shadow-hidden surfaces cannot exhaust a zero budget"
+        );
         mats[0].m.ray_hidden = 0;
+        mats[0].transparency = 1.;
+        assert_eq!(through(&mats), 0., "visible null surfaces still count");
         mats[0].transparency = 0.001;
         assert!(!opaque(&mats));
     }

@@ -10,14 +10,71 @@ pub(crate) fn flag(args: &Value, key: &str, default: bool) -> Result<bool, Strin
     }
 }
 
+pub(crate) fn contact_arg(args: &[String]) -> Result<Option<neoblender_render::ContactShadow>, String> {
+    let mut positions = args
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.as_str() == "--contact-shadow");
+    let Some((i, _)) = positions.next() else {
+        return Ok(None);
+    };
+    let expected = "--contact-shadow expects one z,radius,opacity triple";
+    if positions.next().is_some() {
+        return Err(expected.into());
+    }
+    let mut values = args.get(i + 1).ok_or(expected)?.split(',');
+    let mut number = || {
+        values
+            .next()
+            .ok_or(expected)?
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| expected)
+    };
+    let (z, radius, opacity) = (number()?, number()?, number()?);
+    if values.next().is_some() {
+        return Err(expected.into());
+    }
+    contact_settings(z, radius, opacity)
+        .map(Some)
+        .map_err(|e| format!("--contact-shadow: {e}"))
+}
+
+fn contact_settings(z: f64, radius: f64, opacity: f64) -> Result<neoblender_render::ContactShadow, String> {
+    // Reject out-of-range input before narrowing, including values that
+    // round to exactly one or negative zero in single precision.
+    if !(0.0..=1.0).contains(&opacity) {
+        return Err("opacity must be in 0..=1".into());
+    }
+    neoblender_render::ContactShadow::new(z as f32, radius as f32, opacity as f32)
+}
+
+fn contact_option(value: &Value) -> Result<neoblender_render::ContactShadow, String> {
+    let fields = value
+        .as_object()
+        .filter(|obj| obj.len() == 3)
+        .ok_or("contact_shadow expects an object with z, radius and opacity")?;
+    let number = |key: &str| {
+        fields
+            .get(key)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("contact_shadow.{key} must be a number"))
+    };
+    contact_settings(number("z")?, number("radius")?, number("opacity")?).map_err(|e| format!("contact_shadow: {e}"))
+}
+
 /// Transparent coverage is sampled by the native CPU still renderer.
 pub(crate) fn film_background(
     transparent: bool,
+    contact: Option<neoblender_render::ContactShadow>,
     pathtrace: bool,
     device: &mut neoblender_render::RenderDevice,
 ) -> Result<neoblender_render::FilmBackground, String> {
     use neoblender_render::{FilmBackground, RenderDevice};
     if !transparent {
+        if contact.is_some() {
+            return Err("contact_shadow (--contact-shadow) requires transparent film (--transparent)".into());
+        }
         return Ok(FilmBackground::Scene);
     }
     if !pathtrace {
@@ -29,7 +86,7 @@ pub(crate) fn film_background(
         return Err("transparent film requires CPU tracing with --device cpu or auto".into());
     }
     *device = RenderDevice::Cpu;
-    Ok(FilmBackground::Transparent)
+    Ok(contact.map_or(FilmBackground::Transparent, FilmBackground::Contact))
 }
 
 /// Shared by the stateful JSON frontends. Validate before any render,
@@ -89,7 +146,8 @@ pub(crate) fn render_options(
     if transparent && mode != "pathtrace" {
         return Err("transparent requires pathtrace mode".into());
     }
-    let background = film_background(transparent, mode == "pathtrace", &mut device)?;
+    let contact = args.get("contact_shadow").map(contact_option).transpose()?;
+    let background = film_background(transparent, contact, mode == "pathtrace", &mut device)?;
     let seed = request_seed(args, matches!(mode, "pathtrace" | "relight"), &mut device)?;
     let requested_glass = number(args, "glass_samples")?;
     if requested_glass.is_some() && !matches!(mode, "pathtrace" | "relight") {
