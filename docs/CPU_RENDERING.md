@@ -217,6 +217,24 @@ fractional frame evaluator for object,
 skeletal and camera motion. Without it, only camera position and target
 are interpolated towards the next available frame. Object poses stay fixed.
 
+## Delivering an MP4 or GIF
+
+Studio, CPU path tracing and per-frame Three.js captures share the same
+FFmpeg writer. Set `NB_VIDEO_RGB=1` to keep display RGB bytes in a
+lossless H.264 MP4. This works for odd dimensions as well. The usual
+YUV 4:2:0 output pads odd dimensions to the next even value for playback
+compatibility. GIF output still uses a palette.
+
+The writer reserves a hidden file beside the destination. Only after
+all frames and FFmpeg finish successfully does it rename the result
+into place. Allow enough space for both the previous and new movies.
+Normal errors remove the temporary file. A force quit or power loss can
+leave a `.nb-video-*.part.*` file. An existing link to a writable file
+is followed. Read-only files, dangling links and special files are
+rejected. Replacing a file changes its inode. Other hard links still
+point to the previous data. This applies to the native movie only. It
+does not roll back other artifacts already written by the same command.
+
 ## Scenes with many lights
 
 The CPU tracer and WebAssembly viewer cull indirect ray intersections with

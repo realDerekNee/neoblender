@@ -118,6 +118,11 @@ export and is null for other modes. `static_reuse_frames` counts replays of
 matching sample seeds at a stationary pose. Compare the same command with
 `NB_ANIM_STATIC_REUSE=0` to disable replays while preserving the seed cycle.
 
+For a lossless Studio or sampled Three.js comparison, also set
+`NB_VIDEO_RGB=1`. The default MP4 encoder uses YUV 4:2:0. Compare decoded
+RGB at identical timestamps. File hashes can change with container
+metadata or fast-start layout.
+
 ## 5. Metal animation
 
 Explicit `eval --mp4-pathtrace -s N` uses the full count in the standard

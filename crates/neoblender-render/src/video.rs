@@ -1,6 +1,8 @@
 use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer, PendingAnimFrame, RenderDevice};
 mod encoder;
 mod holds;
+mod movie_file;
+pub use encoder::encode_rgba_video;
 mod studio_clip;
 use neoblender_ir::{EvaluatedFrame, Scene};
 use std::io::Write;
@@ -563,7 +565,7 @@ fn render_clip(
         )
         && !crate::pathtracer::denoise_disabled_by_env()
         && neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("temporal");
-    let rgb = path_traced && neoblender_ir::envvar::var("VIDEO_RGB").map_or(stills || temporal, |v| v == "1");
+    let rgb = path_traced && (stills || temporal);
 
     #[cfg(target_os = "macos")]
     let shot = match mode {
@@ -598,8 +600,15 @@ fn render_clip(
     if (stills || temporal) && (shot.is_some() || transport.is_some()) {
         return Err("select only one of NB_VIDEO_DENOISE, NB_ANIM_SHOT or NB_ANIM_TRANSPORT".into());
     }
-    let (encoder, mut stdin) =
-        encoder::Encoder::start(scene, (width, height), mode, input.count, is_gif, rgb, out_path)?;
+    let (encoder, mut stdin) = encoder::Encoder::start(
+        scene.timeline.fps,
+        (width, height),
+        mode,
+        input.count,
+        is_gif,
+        rgb,
+        out_path,
+    )?;
 
     let mut anim_stats = AnimRenderStats::default();
     let write_res: Result<(), String> = match mode {
