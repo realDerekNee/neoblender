@@ -1,0 +1,27 @@
+name: PR 72 exact three-light proportions
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['prefix72/**', '.github/workflows/prefix72.yml']
+permissions:
+  contents: read
+jobs:
+  lights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Extract the surface wavefront ordinary light selector
+        run: python3 lamps72/check.py
+      - name: Reference control using a wider prefix on the CPU
+        run: |
+          sed 's/float upper=0.f;/double upper=0.;/' lamps72/actual.cpp > lamps72/wide.cpp
+          sed 's/actual.cpp/wide.cpp/' prefix72/prefix.cpp > prefix72/wide.cpp
+          c++ -std=c++20 -O2 -ffp-contract=off prefix72/wide.cpp -o prefix72/wide
+          prefix72/wide
+      - name: Check all positive intervals against exact integer counts
+        run: |
+          c++ -std=c++20 -O2 -ffp-contract=off prefix72/prefix.cpp -o prefix72/actual
+          prefix72/actual
