@@ -3616,6 +3616,8 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
 // radiance paths. Deterministic alpha and Fresnel branches retain coherent
 // contours. No light sampling, Russian roulette, or indirect glossy blur.
 fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> ([f32; 3], [f32; 3]) {
+    use neoblender_ir::RayVisibility;
+
     struct Branch {
         o: [f32; 3],
         d: [f32; 3],
@@ -3623,6 +3625,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
         skip: u32,
         contact: Option<u32>,
         step: u32,
+        ray: u32,
         path_len: f32,
     }
     let mut alb = [0.0f32; 3];
@@ -3634,6 +3637,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
     let mut skip = u32::MAX;
     let mut contact: Option<u32> = None;
     let mut step = 0u32;
+    let mut ray = RayVisibility::CAMERA;
     let mut path_len = 0.;
     let mut hit = first;
     let mut have_hit = true;
@@ -3648,10 +3652,10 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
         }
         let mut pop = false;
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
-        if step > 0 {
+        if ray != RayVisibility::CAMERA {
             let mut t_lt = t_geo;
             let mut hit_le: Option<[f32; 3]> = None;
-            for l in ctx.lights.analytic.iter().filter(|l| l.glossy) {
+            for l in ctx.lights.analytic.iter().filter(|l| l.hidden & ray == 0) {
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(tl) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if tl < t_lt {
@@ -3670,7 +3674,12 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
             }
         }
         if !pop && (hit.is_none() || step >= 12) {
-            alb = add(alb, mul(tp, ctx.env.eval(d).map(|v| v.min(4.0))));
+            let le = if ray == RayVisibility::CAMERA {
+                ctx.camera_radiance(d)
+            } else {
+                ctx.env.eval(d)
+            };
+            alb = add(alb, mul(tp, le.map(|v| v.min(4.0))));
             pop = true;
         }
         if !pop {
@@ -3684,7 +3693,13 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                 add(o, scale(d, h.t))
             };
             path_len += h.t;
-            let a_pass = mi.alpha_pass(tri, Some([h.u, h.v])).clamp(0.0, 1.0);
+            // Null events preserve the incoming ray type even after a
+            // sheet or a cutout has advanced the origin and path length.
+            let a_pass = if mi.m.ray_hidden & ray != 0 {
+                1.
+            } else {
+                mi.alpha_pass(tri, Some([h.u, h.v])).clamp(0.0, 1.0)
+            };
             let a_surf = 1.0 - a_pass;
             if a_pass > 1e-4 {
                 let pass_tp = scale(tp, a_pass);
@@ -3705,6 +3720,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                         skip: h.tri,
                         contact: pass_contact,
                         step: step + 1,
+                        ray,
                         path_len,
                     });
                 }
@@ -3808,12 +3824,14 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                                     skip: if use_exact { h.tri } else { u32::MAX },
                                     contact: use_exact.then_some(h.tri),
                                     step: step + 1,
+                                    ray: RayVisibility::GLOSSY,
                                     path_len,
                                 });
                             }
                             if maxc(t_tp) >= 0.015 {
                                 o = if use_exact { p } else { offset_origin(p, ng, refr) };
                                 d = refr;
+                                ray = RayVisibility::TRANSMISSION;
                                 tp = t_tp;
                                 skip = if use_exact { h.tri } else { u32::MAX };
                                 contact = use_exact.then_some(h.tri);
@@ -3825,6 +3843,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                         } else if maxc(next_tp) >= 0.015 {
                             o = if use_exact { p } else { offset_origin(p, ng, refl) };
                             d = refl;
+                            ray = RayVisibility::GLOSSY;
                             tp = next_tp;
                             skip = if use_exact { h.tri } else { u32::MAX };
                             contact = use_exact.then_some(h.tri);
@@ -3837,6 +3856,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                     } else if maxc(next_tp) >= 0.015 {
                         o = if use_exact { p } else { offset_origin(p, ng, refl) };
                         d = refl;
+                        ray = RayVisibility::GLOSSY;
                         tp = next_tp;
                         skip = if use_exact { h.tri } else { u32::MAX };
                         contact = use_exact.then_some(h.tri);
@@ -3857,6 +3877,7 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
                 skip = b.skip;
                 contact = b.contact;
                 step = b.step;
+                ray = b.ray;
                 path_len = b.path_len;
                 have_hit = false;
             } else {
@@ -4321,6 +4342,37 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
     }
 
     #[test]
+    fn camera_hidden_mirror_does_not_replace_wall_guides() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(
+                r#"
+env("solid",color=#000000,strength=0)
+wall=box(10,.1,10) | mat("matte_white")
+cover=box(10,.1,10) | move(0,-2,0) | mat("mirror",roughness=.01)
+ray_visibility("cover",camera=false)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+"#,
+                true,
+            )
+            .unwrap();
+        let scene = &session.scene;
+        let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+        let opts = PathTraceOptions {
+            width: 9,
+            height: 9,
+            device: RenderDevice::Cpu,
+            samples: 2,
+            denoise: false,
+            ..Default::default()
+        };
+        let film = crate::render_hdr_grouped(scene, &frame, &opts, &Default::default()).unwrap();
+        let i = film.raw.len() / 2;
+        assert!(film.albedo[i][0] > 0.5, "{:?}", film.albedo[i]);
+        assert!(film.normal[i][1] < -0.9, "{:?}", film.normal[i]);
+    }
+
+    #[test]
     fn ideal_glass_and_mirror_guide_hit_rough_surface() {
         fn tri(z: f32, x: f32, r: f32, mat: u32, normal: [f32; 3]) -> PackedTri {
             PackedTri {
@@ -4381,7 +4433,7 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
             // `cpu_tris()` uses the BVH's reordered triangles, as with scene renders.
             let bvh = Bvh::build(tris);
             let lights = build_lights(&scene, &bvh.tris, 2.0, &mats, &env);
-            let ctx = Ctx {
+            let mut ctx = Ctx {
                 tris: Vec::new(),
                 cpu_bvh: OnceLock::from(crate::bvh::CpuBvh::from(bvh)),
                 bvh4: OnceLock::new(),
@@ -4417,6 +4469,14 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
             let (alb, nrm) = specular_guide(&ctx, o, d, first);
             assert!(alb[0] > 0.65 && alb[1] < 0.2, "glass={glass}: {alb:?}");
             assert!(nrm[2] * if glass { 1.0 } else { -1.0 } > 0.8, "glass={glass}: {nrm:?}");
+
+            ctx.mats[1].m.ray_hidden = if glass {
+                neoblender_ir::RayVisibility::TRANSMISSION
+            } else {
+                neoblender_ir::RayVisibility::GLOSSY
+            };
+            let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
+            assert_eq!(specular_guide(&ctx, o, d, first), ([0.; 3], [0.; 3]));
         }
     }
 }
