@@ -1,5 +1,10 @@
 # First picture trial
 
+See [the second visual trial](round2/README.md) for the 768 px retest with
+separate CI builds, six unseen-set authors and revised lighting and filtering.
+
+## Round one
+
 This measures an agent using only SKILL.md and llms.txt. The Chinese requests
 are data, split by scene family (follow-ups stay with the original).
 
@@ -92,6 +97,6 @@ hourglasses, but no scene or follow-up is reused across the split.
 Same [jar](../../crates/neoblender-cli/tests/fixtures/first_picture.nb) and
 binary. The left uses the legacy shot default. The right adds
 `aspect="1:1", color=(0.25,0.30,0.38), key=-0.45`. Vertical coverage
-increased from 42% to 74%. The CLI regression test checks whether the built
-branch produces the same CPU PNG with its automatic settings as with this
-explicit recipe. No rebuilt program was used to score the guides.
+increased from 42% to 74%. This was the initial CLI test recipe. Round two changed the default sweep
+and restored full power. No rebuilt program was used to score the guides
+in round one.
