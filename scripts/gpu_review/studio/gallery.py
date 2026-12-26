@@ -24,6 +24,8 @@ def page(root):
         ok = all(r[k]['ok'] for k in ('cycles','candidate'))
         state = ('通过' if r['score'] else ('未过' if r['score'] is False else ('缺独立参考' if r['status']=='captured' else '未验收'))) if ok else (
             '未完成' if r['status'] != 'pending' else '未采图')
+        if r['status'] in ('busy_before_launch','waiting_outside_fifo'):
+            state = '候选未领票'
         css = 'good' if ok and r['score'] else 'bad'
         name = r['name']
         rev = r['revision'] or '—'
@@ -79,6 +81,14 @@ def page(root):
         movie='<h2>拉焦 · 逐帧检查</h2><p>'+html.escape(notes.get('motion',''))+'</p><a href="focus.png" target="_blank"><img src="focus.png" alt="拉焦逐帧比较"></a>'
     elif notes.get('motion'):
         movie='<h2>拉焦</h2><p>'+html.escape(notes['motion'])+'</p>'
+    chart = root/'BLAS/compare.svg'
+    if chart.is_file():
+        shutil.copyfile(chart, out/'compare.svg')
+        movie += ('<h2>相同网格，不同负载</h2>'
+                  '<p>对照使用相同字节、偏移和程序。两张首票出现外部客户端同窗提交，触限即停。'
+                  '换到低负载窗口，两组共 68 条命令完成。以下只用于诊断，不计入成片成绩。</p>'
+                  '<a href="compare.svg" target="_blank" rel="noopener">'
+                  '<img style="width:100%;height:auto;background:white" src="compare.svg" alt="两组相同网格的 13 对命令时长"></a>')
     version = json.loads((root/'package.json').read_text())['revisions']['candidate'][:8]
     body=Path(__file__).with_name('gallery.html').read_text()
     for k,s in {'NAV':''.join(nav),'PANELS':''.join(panels),'ROWS':''.join(scores),'MOVIE':movie,

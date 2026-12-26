@@ -52,6 +52,8 @@ def scene(root, key):
                res=target.get('res',[1280,720]), seed=r.get('seed'), cap=m.get('cap'), error=m.get('error'),
                boxes=r.get('boxes', []), crops=r.get('crops', []), transport=m.get('transport',{}),
                score=m.get('quality'), tickets=evidence(path), linear_pass=r.get('linear_pass'))
+    if (path/'busy.json').is_file() and not list((path/'tickets').glob('*-candidate')) and (m.get('error') or '').endswith('no ticket requested'):
+        row['status'] = 'busy_before_launch'
     row['revision'] = (m.get('revision') or m.get('revisions',{}).get('candidate',''))[:8]
     for side in ('cycles','candidate'):
         a = roles.get(side,{})
