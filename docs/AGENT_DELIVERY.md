@@ -81,6 +81,11 @@ Unix files are compared by device and inode, including hard links. New
 paths are resolved relative to the closest existing directory. On macOS
 and Windows, avoid names that differ only in letter case.
 
+Use a file name for each output. A directory in a file slot (even the
+last PNG in a batch) or a file required as another output's parent is a
+conflict. For example, `--out product.glb --render product.glb/shot.png`
+cannot produce both files. Sibling outputs can share a new folder.
+
 The native CLI also checks the OBJ material library, region backup,
 explicit JSON scene and native bpy paths, and the files in a relight
 batch. A collision returns `error.code = "OUTPUT_CONFLICT"` in both

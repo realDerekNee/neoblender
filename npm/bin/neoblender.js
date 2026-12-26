@@ -41,9 +41,17 @@ mesh import via load(), neoblender mcp / serve / inspect / blender.`;
 
 // Resolve existing links and compare device/inode pairs. For a new file,
 // resolve its closest existing ancestor before appending the missing names.
-function fileKey(path) {
+function fileKey(path, parents) {
   const stat = (p) => statSync(p, { bigint: true, throwIfNoEntry: false });
-  const id = (s) => (s && s.ino !== 0n ? `file:${s.dev}:${s.ino}` : null);
+  const name = (p) => 'name:' + (process.platform === 'darwin' || process.platform === 'win32' ? p.toLowerCase() : p);
+  const id = (s) => {
+    if (s?.isDirectory()) throw new NeoBlenderError(`path conflict: ${path} is a directory`, 'eval');
+    return s && s.ino !== 0n ? `file:${s.dev}:${s.ino}` : null;
+  };
+  if (!path || ['.', '..'].includes(basename(path)) || path.endsWith('/') ||
+      (process.platform === 'win32' && path.endsWith('\\'))) {
+    throw new NeoBlenderError(`path conflict: expected a file name for ${path}`, 'eval');
+  }
   const found = id(stat(path));
   if (found) return found;
   const tail = [];
@@ -55,26 +63,47 @@ function fileKey(path) {
     head = parent;
   }
   let full = realpathSync.native(head);
+  let info = stat(full);
   for (const part of tail.reverse()) {
+    // Even a prefix later removed by ".." may have to be created.
+    if (!info) parents.add(name(full));
+    else if (!info.isDirectory()) throw new NeoBlenderError(`path conflict: ${full} is not a directory`, 'eval');
     full = join(full, part);
-    // A ".." after a missing directory can expose a second symlink.
     if (lstatSync(full, { throwIfNoEntry: false })) full = realpathSync.native(full);
+    info = stat(full);
   }
-  const normalized = id(stat(full));
-  if (normalized) return normalized;
-  return 'name:' + (process.platform === 'darwin' || process.platform === 'win32' ? full.toLowerCase() : full);
+  return id(info) || name(full);
 }
 
 function checkDestinations(source, paths) {
   const names = new Map();
-  if (source !== null && source !== '-') names.set(fileKey(source), 'input ' + source);
-  for (const path of paths) {
-    if (path === null) continue;
-    const key = fileKey(path);
-    if (names.has(key)) {
-      throw new NeoBlenderError(`path conflict: output ${path} and ${names.get(key)} refer to the same file`, 'eval');
+  const directories = new Set();
+  function add(path, label) {
+    const parents = new Set();
+    let key;
+    try {
+      key = fileKey(path, parents);
+    } catch (e) {
+      if (e.code !== 'ENOTDIR') throw e;
+      throw new NeoBlenderError(`path conflict: a parent of ${path} is not a directory`, 'eval');
     }
-    names.set(key, 'output ' + path);
+    if (names.has(key)) {
+      throw new NeoBlenderError(`path conflict: ${label} ${path} and ${names.get(key)} refer to the same file`, 'eval');
+    }
+    for (const dir of parents) {
+      if (names.has(dir)) {
+        throw new NeoBlenderError(`path conflict: ${path} needs ${names.get(dir)} to be a directory`, 'eval');
+      }
+      directories.add(dir);
+    }
+    if (directories.has(key)) {
+      throw new NeoBlenderError(`path conflict: ${path} is also required as a directory`, 'eval');
+    }
+    names.set(key, label + ' ' + path);
+  }
+  if (source !== null && source !== '-') add(source, 'input');
+  for (const path of paths) {
+    if (path !== null) add(path, 'output');
   }
 }
 

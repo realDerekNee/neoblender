@@ -38,9 +38,16 @@ grep -q 'path conflict' issue
 cmp scene.hb "$root/examples/02_studio_product_turntable.nb"
 if npx --offline neoblender eval scene.hb --out untouched.glb --render current/new/a.png --filmstrip new/a.png 2>issue; then exit 1; fi
 grep -q 'path conflict' issue
+mkdir folder.png
+if npx --offline neoblender eval scene.hb --out untouched.glb --render folder.png 2>issue; then exit 1; fi
+grep -q 'path conflict' issue
+if npx --offline neoblender eval scene.hb --out untouched.glb --render current/untouched.glb/a.png 2>issue; then exit 1; fi
+grep -q 'path conflict' issue
+if npx --offline neoblender eval scene.hb --out new/a.glb --render new 2>issue; then exit 1; fi
+grep -q 'path conflict' issue
 test ! -e untouched.glb
 test ! -e new
-echo "input and output aliases rejected: ok"
+echo "input, output and directory conflicts rejected: ok"
 
 printf '%s\n' 'part=cube(1)|mat("oak",tex="wood",scale=3)' > oak.nb
 npx --offline neoblender eval oak.nb --out compact.glb >/dev/null
