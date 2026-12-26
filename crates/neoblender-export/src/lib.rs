@@ -242,6 +242,83 @@ mod tests {
     }
 
     #[test]
+    fn memory_images_pack_identically_in_serial_and_parallel() {
+        use neoblender_ir::{ImageMap, MaterialMaps};
+        let mut scene = Scene::new();
+        scene.meshes.insert("cube".into(), make_unit_cube());
+        let image = |path: &str, srgb: bool| ImageMap {
+            path: path.into(),
+            srgb,
+            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            wrap_s: 33071,
+            wrap_t: 33071,
+            flip_y: false,
+            channel: 0,
+            uv_set: 0,
+            nearest: false,
+        };
+        for name in ["color", "orm", "normal"] {
+            let data = (0..256 * 128)
+                .flat_map(|i| match name {
+                    "color" => [i as u8, (i >> 8) as u8, 33, 255],
+                    "orm" => [255, (i % 90) as u8, 255, 255],
+                    _ => [128, 128, 255, 255],
+                })
+                .collect();
+            scene.images.insert(name, 256, 128, data).unwrap();
+        }
+        for id in ["first", "second"] {
+            let mut mat = Material::preset("gold");
+            mat.maps = Some(MaterialMaps {
+                base_color: Some(image("color", true)),
+                roughness: Some(image("orm", false)),
+                metallic: Some(image("orm", false)),
+                ao: Some(image("orm", false)),
+                normal: Some(image("normal", false)),
+                normal_scale: [1., -1.],
+                ..Default::default()
+            });
+            scene.materials.insert(id.into(), mat);
+            scene.objects.insert(
+                id.into(),
+                SceneObject {
+                    id: id.into(),
+                    mesh_id: "cube".into(),
+                    material_id: id.into(),
+                    transform: Transform::default(),
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        let export = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| export_glb_bytes(&scene).unwrap())
+        };
+        let serial = export(1);
+        assert_eq!(serial, export(4));
+        let (doc, bin) = parse_glb_json_and_bin(&serial);
+        let images = doc["images"].as_array().unwrap();
+        assert_eq!(images.len(), 3);
+        for image in images {
+            let view = &doc["bufferViews"][image["bufferView"].as_u64().unwrap() as usize];
+            let start = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let end = start + view["byteLength"].as_u64().unwrap() as usize;
+            let decoded = neoblender_image::decode_image(&bin[start..end]).unwrap();
+            assert_eq!(
+                decoded.rgba,
+                scene.images.get(image["name"].as_str().unwrap()).unwrap().rgba
+            );
+        }
+    }
+
+    #[test]
     fn glb_keeps_drawable_styles_and_transform_parents_only() {
         let mut scene = Scene::new();
         scene.meshes.insert("cube".into(), make_unit_cube());

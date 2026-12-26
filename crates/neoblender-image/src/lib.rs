@@ -1,5 +1,6 @@
 //! Shared PNG/JPEG decoding and texture filtering. Renderers and exporters
 //! must agree on channel order, wrap modes and linearizing before interpolation.
+mod texture_png;
 use neoblender_ir::ImageMap;
 use std::sync::OnceLock;
 
@@ -238,16 +239,7 @@ impl ImageExt for Image {
         {
             return Err("invalid RGBA8 dimensions".into());
         }
-        let mut bytes = Vec::new();
-        {
-            let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
-            encoder.set_color(png::ColorType::Rgba);
-            encoder.set_depth(png::BitDepth::Eight);
-            let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
-            writer.write_image_data(&self.rgba).map_err(|e| e.to_string())?;
-            writer.finish().map_err(|e| e.to_string())?;
-        }
-        Ok(bytes)
+        texture_png::encode(self)
     }
 }
 
