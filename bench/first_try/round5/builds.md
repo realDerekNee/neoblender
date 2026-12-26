@@ -31,3 +31,24 @@ The [post-freeze compatibility job](https://github.com/realDerekNee/neoblender/a
 | combined | 17935062108 | 8b2db53c656955e081c1a5ec02f433c91f35297aac6a44c408d34af3c46cb0bf | 50cd19d79bb7f0e652c842bfce2ee23fba0639876a5a72a25ae48a22d34adbfc |
 
 The fixture inventory was read from c37b3588 and the same additional controls were used. The three changed inputs are examples/optics/{amber,relay,zephyr}-motion.nb. Unpack latest-inputs.tar.gz, then use `python3 replay.py compat ./upstream/neoblender upstream output` and `python3 replay.py compat ./combined/neoblender combined output`. In compat/combined.tsv the old and new columns mean upstream and combined. This is a compatibility check only. It neither changes the U baseline nor adds another scored experiment.
+
+## Hash color diagnostic on #75
+
+[8cfe69cc](https://github.com/realDerekNee/neoblender/commit/8cfe69ccf6e8c0a0188f5082b99f785f29602cb9) changes only lexer diagnostics and their regression tests relative to 09258587. No rescoring. The original argument-proof.tsv is the frozen result before this change.
+
+[Four original errors and the single-line reproduction](color-repair.tsv) were replayed with `eval FILE --lint --json --device cpu`. Each file matched its old.nb in U-inputs.tar.gz and its SHA-256 in inputs.tsv. The old one-line input failed at EOF. Each longer input failed on the following line. The repaired diagnostic points at the first bad hash in the unchanged input. For each failing statement, the two suggestions were extracted and executed separately on that statement. The first replaces the color argument and the second replaces the material call. Invalid names with a hash remain errors.
+
+[The head build](https://github.com/realDerekNee/neoblender/actions/runs/52009147167) passed all five tests in first_picture, including comments before, after and between arguments. [The separate paired build](https://github.com/realDerekNee/neoblender/actions/runs/52009284269) checked the exact virtual merge tree before compiling. No merge was performed.
+
+| Compared CLI inputs | Archived inputs | PNG bytes equal | Changed pixels |
+|---|---|---:|---:|
+| 09258587 vs 8cfe69cc | compat-inputs.tar.gz | [67/67](compat/colorfix.tsv) | 0 |
+| main 1314b2ce vs main with #75 (tree 79f324a93073c0700314b686cdad31a6a5e63959) | latest-inputs.tar.gz | [67/67](compat/colorpair.tsv) | 0 |
+
+The first set also matched the original ad525418 PNG bytes. Rows of each table include the SHA-256 of the common PNG file. For replay use the retained and combined modes in replay.py respectively with each corresponding binary, writing separate output directories. Compare corresponding PNG files within each pair. The two sets have different baselines.
+
+| Revision or tree | GitHub artifact | CLI SHA-256 |
+|---|---|---|
+| 8cfe69cc | 17936278460 | 9d84de69c422f81906d2276683b52dd16066d83529aeebb84f2e0f346526db9b |
+| 1314b2ce | 17936641695 | 32a91d0d7e95b6cfd3559204df0d7a18e625ab7e3d81ff0749a4f007635befa6 |
+| 79f324a9 | 17936143080 | e137e9095b68dead25a14d3ce30176bce9e87e89d84c16d3a0e948fb8e541bc7 |
