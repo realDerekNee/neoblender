@@ -997,6 +997,37 @@ impl Preview {
         self.inner.partial_pixels()
     }
 
+    /// Evaluated position, target and up triples, then lens and sensor width (mm).
+    #[wasm_bindgen(getter)]
+    pub fn camera(&self) -> Vec<f64> {
+        let camera = self.inner.camera();
+        let mut values = Vec::with_capacity(11);
+        values.extend(camera.position);
+        values.extend(camera.target);
+        values.extend(camera.up);
+        values.extend([camera.lens_mm, camera.sensor_width_mm]);
+        values
+    }
+
+    /// Update the camera on this snapshot. Omit the array to restore framing.
+    #[wasm_bindgen(js_name = setCamera)]
+    pub fn set_camera(&mut self, values: Option<Vec<f64>>) -> Result<bool, JsError> {
+        let camera = match values.as_deref() {
+            None => None,
+            Some(&[x, y, z, tx, ty, tz, ux, uy, uz, lens_mm, sensor_width_mm]) => {
+                Some(neoblender_render::PreviewCamera {
+                    position: [x, y, z],
+                    target: [tx, ty, tz],
+                    up: [ux, uy, uz],
+                    lens_mm,
+                    sensor_width_mm,
+                })
+            }
+            _ => return Err(JsError::new("setCamera needs 11 camera values")),
+        };
+        self.inner.set_camera(camera).map_err(|e| JsError::new(&e))
+    }
+
     /// Axial distance in scene units at a top-left-origin pixel, or undefined for sky.
     #[wasm_bindgen(js_name = focusDistance)]
     pub fn focus_distance(&self, x: u32, y: u32) -> Result<Option<f32>, JsError> {

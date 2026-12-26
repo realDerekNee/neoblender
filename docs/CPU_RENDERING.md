@@ -971,7 +971,17 @@ Larger previews retain only the current display result. On the first
 filtered display of a scene with sharp glass or mirrors, the renderer
 marks pixels with fixed specular guides, using one byte per pixel. These
 guides replace the sampled sums in their existing slots and survive later
-passes. The camera and materials in this preview are immutable.
+passes with the same camera.
+
+To reframe this snapshot, copy the evaluated `PreviewCamera` with
+`let mut camera = preview.camera()`, edit `position`, `target`, `up`,
+`lens_mm` or `sensor_width_mm`, then call `preview.set_camera(Some(camera))`.
+`set_camera(None)` restores the initial framing. Both retain explicit
+`set_focus` settings. A camera change reuses the prepared geometry and BVH,
+updates the background, haze and sun projection, and returns `Ok(true)`
+when it clears the film, including any partial pass. Equivalent rays
+preserve all progress. Create a new preview for a different time, mesh,
+material or light. See the [orbit example](../npm/README.md#moving-the-camera).
 
 The preview computes background tiles once for the camera. A partial
 pass advances the shared solid background only on its first step.

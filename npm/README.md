@@ -420,7 +420,7 @@ a bounce limit of 12 and no denoising. Set `frame`, `seed`, `maxBounces` and
 pixel. It returns the new total. Values from `rgba()` are top-down RGBA8 bytes.
 The preview keeps linear sums separate from A-Trous, atmosphere, bloom and
 display settings. Reading another exposure or view reuses the resolved image.
-Create another preview for a new frame or a scene edit. The preview takes
+Create another preview when time, geometry, materials or lighting change. The preview takes
 uniform samples and does not run the liquid pilot passes. Use
 `Scene.renderPathtrace` for a standalone still with its normal sampling policy.
 Tracing is synchronous. Run larger previews in a Web Worker.
@@ -435,6 +435,35 @@ With either option and dimensions of at least 4 × 4, call
 `denoise: false` saves memory by omitting guides, so enabling a filter then
 requires a new preview. The separate `renderPathtrace` method still takes a
 boolean for `denoise`.
+
+#### Moving the camera
+
+`frame.camera` returns a copy of the current framing, starting with the
+evaluated camera at the chosen frame. For a drag around the Z axis, read
+the position and target and apply each incremental angle in radians.
+
+```js
+function orbit(frame, angle) {
+  const { position: [x, y, z], target: [cx, cy] } = frame.camera;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return frame.setCamera({
+    position: [cx + c * (x - cx) - s * (y - cy), cy + s * (x - cx) + c * (y - cy), z],
+  });
+}
+```
+
+Pass any subset of `position`, `target`, `up`, `lens` and `sensorWidth`.
+Position and target are xyz triples in scene units. Use a nonzero up
+direction and positive lens and sensor measurements in millimeters.
+`frame.setCamera(null)` restores the original framing. Explicit focus
+settings survive framing edits. When the scene specifies only an f-stop,
+focus follows the distance to the target.
+
+The preview reuses its geometry and lighting even after `scene.free()`.
+If the rays change, `setCamera` returns `true` and resets both `samples`
+and `partialPixels`. Finish a new pass before displaying it. Equivalent
+views return `false` and preserve the film. Invalid updates throw and
+leave the previous camera and samples intact.
 
 #### Click to focus
 

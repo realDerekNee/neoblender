@@ -146,6 +146,40 @@ try {
   at.advance(3);
   assert.deepEqual(at.png(), target);
 
+  // The getter returns a copy of the evaluated camera. Neither the scene
+  // nor any subsequent material, geometry or time edits drive this film.
+  const original = { position: [0, -2, 0], target: [0, 0, 0], up: [0, 0, 1], lens: 52, sensorWidth: 36 };
+  assert.deepEqual(at.camera, original);
+  at.camera.position[0] = 3;
+  assert.deepEqual(at.camera, original);
+  optics.eval('part=sphere(.8) | mat("gold")', { frame: 16 });
+  optics.free();
+  at.step(45);
+  for (const invalid of [undefined, false, [], { frame: 1 }, { lens: 0 }, { sensorWidth: Infinity },
+    { lens: '35' }, { position: [1, 2] }, { up: [0, 0, 0] }, { target: [0, NaN, 0] },
+    { up: [0, 0, 1, 2] }, { position: [Number.MAX_VALUE, 0, 0] }, { lens: 16, position: original.target }]) {
+    assert.throws(() => at.setCamera(invalid));
+    assert.deepEqual(at.camera, original);
+  }
+  assert.equal(at.setCamera({ up: [0, 0, 2] }), false);
+  assert.equal(at.setCamera(null), false);
+  assert.equal(at.samples, 4);
+  assert.equal(at.partialPixels, 45);
+  assert.equal(at.setCamera({ position: Float32Array.of(1, -2, 0.25), target: [0, 0, 0.1], lens: 43.5 }), true);
+  assert.equal(at.samples, 0);
+  assert.equal(at.partialPixels, 0);
+  assert.throws(() => at.rgba(), /advance/);
+  const side = subject.replace('pos=(0,-2,0),target=(0,0,0)', 'pos=(1,-2,.25),target=(0,0,.1)');
+  fixed.eval(side + '43.5,dof_focus=1.125,dof_fstop=1.125)');
+  at.step(17);
+  at.advance(4);
+  assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
+  assert.equal(at.setCamera(null), true);
+  assert.deepEqual(at.camera, original);
+  at.advance(4);
+  assert.deepEqual(at.png(), target);
+  fixed.eval(subject + '52,dof_focus=1.125,dof_fstop=1.125)');
+
   const distance = at.focusDistance(32, 17);
   assert.ok(Math.abs(distance - 1.8) < 1e-5);
   assert.equal(at.focusDistance(0, 0), undefined);
@@ -186,6 +220,13 @@ try {
   assert.equal(at.samples, 4);
   fixed.eval(subject + '52)');
   assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
+  // Doubling the sensor width on a pinhole has the same projection
+  // as halving the lens. This edit must preserve the pinhole override.
+  assert.equal(at.setCamera({ sensorWidth: 72 }), true);
+  assert.equal(at.camera.lens, 52);
+  fixed.eval(subject + '26)');
+  at.advance(4);
+  assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
 } finally {
   at?.free();
   fixed.free();
@@ -193,6 +234,8 @@ try {
 }
 assert.throws(() => at.focusDistance(0, 0), /freed/);
 assert.throws(() => at.setFocus(null), /freed/);
+assert.throws(() => at.camera, /freed/);
+assert.throws(() => at.setCamera(null), /freed/);
 
 // A masked texture can expose the sky. Picks use the snapshotted maps
 // even after the scene has been edited and freed.
@@ -225,4 +268,4 @@ assert.throws(() => scene.createPreview(size), /freed/);
 assert.equal(snapshot.advance(2), 3);
 assert.deepEqual(snapshot.png(), expected);
 snapshot.free();
-console.log('Preview snapshots, focus changes and progressive PNG comparisons passed');
+console.log('Preview snapshots, camera and focus changes, and progressive PNG comparisons passed');
