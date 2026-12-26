@@ -439,6 +439,21 @@ neoblender eval examples/02_studio_product_turntable.nb --device cpu \
 neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
 ```
 
+### 动画示例 · Zephyr
+
+[![橙色扇叶在固定的黄铜网罩后方转动](docs/images/zephyr.webp)](examples/07_zephyr.nb)
+
+[Zephyr 风扇](examples/07_zephyr.nb)的四片叶片挂在同一转轴下，镜头独立环绕。快门持续 0.8 帧。MP4 取第 0 至 59 帧，GLB 保留第 60 帧的闭合关键帧，循环时长 2.5 秒。
+
+```bash
+mkdir -p out
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/07_zephyr.nb --device cpu \
+  --out out/zephyr.glb --mp4 out/zephyr.mp4 --mp4-range 0:59 --mp4-pathtrace \
+  --shutter 0.8 --motion-steps 16 -s 32 -W 640 -H 384 --look agx-punchy --json
+```
+
+上面的命令用于预览。这里展示的动画由 1280 × 768 的母版缩小，每像素采样 128 次，每帧曝光取 64 个姿态。详见 [CPU 运动模糊](docs/CPU_RENDERING.md#motion-blur-in-cpu-movies)。
+
 ## 架构
 
 ```mermaid

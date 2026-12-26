@@ -228,3 +228,38 @@ fn malformed_motion_reports_the_offending_argument_and_rolls_back() {
         assert_eq!(serde_json::to_vec(&s.scene).unwrap(), before);
     }
 }
+
+#[test]
+fn zephyr_closes_the_camera_and_rotor_after_four_turns() {
+    use neoblender_kernel::evaluate_frame;
+    let mut s = SceneSession::new();
+    s.eval_script(include_str!("../../../examples/07_zephyr.nb"), true)
+        .unwrap();
+    let scene = &s.scene;
+    assert_eq!(scene.timeline.fps, 24.);
+    assert_eq!((scene.timeline.start_frame, scene.timeline.end_frame), (0, 60));
+    let rotor = scene
+        .animations
+        .iter()
+        .find(|t| t.target_id == "spindle" && t.channel == AnimChannel::RotationDeg)
+        .unwrap();
+    let first = evaluate_frame(scene, 0.);
+    let last = evaluate_frame(scene, 60.);
+    for time in [0., 0.5, 15., 30., 45., 59.75, 60.] {
+        assert!((rotor.sample(time).unwrap()[1] - (19. + 24. * time)).abs() < 1e-8);
+        assert_eq!(
+            first.object_world["wire"],
+            evaluate_frame(scene, time).object_world["wire"]
+        );
+    }
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-8;
+    assert!(first.camera_pos.iter().zip(last.camera_pos).all(|(&a, b)| near(a, b)));
+    let blade = |frame: &neoblender_ir::EvaluatedFrame| frame.object_world["vanes"].cols;
+    assert!(blade(&first)
+        .into_iter()
+        .flatten()
+        .zip(blade(&last).into_iter().flatten())
+        .all(|(a, b)| near(a, b)));
+    assert_ne!(blade(&first), blade(&evaluate_frame(scene, 0.5)));
+    assert_ne!(first.camera_pos, evaluate_frame(scene, 30.).camera_pos);
+}
