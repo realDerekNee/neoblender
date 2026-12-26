@@ -1,0 +1,289 @@
+attempt	base	branch	frame	passed	observed
+1	crystal1	branch3	1.0	1	surfaces intersect
+1	crystal1	branch3	2.0	1	surfaces intersect
+1	crystal1	branch3	3.0	1	surfaces intersect
+1	crystal1	branch3	4.0	1	surfaces intersect
+1	crystal1	branch3	5.0	1	surfaces intersect
+1	crystal1	branch3	6.0	1	surfaces intersect
+1	crystal1	branch3	7.0	1	surfaces intersect
+1	crystal1	branch3	8.0	1	surfaces intersect
+1	crystal1	branch3	9.0	1	surfaces intersect
+1	crystal1	branch3	10.0	1	surfaces intersect
+1	crystal1	branch3	11.0	1	surfaces intersect
+1	crystal1	branch3	12.0	1	surfaces intersect
+1	crystal1	branch3	13.0	1	surfaces intersect
+1	crystal1	branch3	14.0	1	surfaces intersect
+1	crystal1	branch3	15.0	1	surfaces intersect
+1	crystal1	branch3	16.0	1	surfaces intersect
+1	crystal1	branch3	17.0	1	surfaces intersect
+1	crystal1	branch3	18.0	1	surfaces intersect
+1	crystal1	branch3	19.0	1	surfaces intersect
+1	crystal1	branch3	20.0	1	surfaces intersect
+1	crystal1	branch3	21.0	1	surfaces intersect
+1	crystal1	branch3	22.0	1	surfaces intersect
+1	crystal1	branch3	23.0	1	surfaces intersect
+1	crystal1	branch3	24.0	1	surfaces intersect
+1	crystal1	branch259	1.0	1	surfaces intersect
+1	crystal1	branch259	2.0	1	surfaces intersect
+1	crystal1	branch259	3.0	1	surfaces intersect
+1	crystal1	branch259	4.0	1	surfaces intersect
+1	crystal1	branch259	5.0	1	surfaces intersect
+1	crystal1	branch259	6.0	1	surfaces intersect
+1	crystal1	branch259	7.0	1	surfaces intersect
+1	crystal1	branch259	8.0	0	7.07 mm apart
+1	crystal1	branch259	9.0	0	70.69 mm apart
+1	crystal1	branch259	10.0	0	0.1358 m apart
+1	crystal1	branch259	11.0	0	0.2018 m apart
+1	crystal1	branch259	12.0	0	0.2685 m apart
+1	crystal1	branch259	13.0	0	0.2994 m apart
+1	crystal1	branch259	14.0	0	0.3305 m apart
+1	crystal1	branch259	15.0	0	0.3616 m apart
+1	crystal1	branch259	16.0	0	0.3927 m apart
+1	crystal1	branch259	17.0	0	0.4238 m apart
+1	crystal1	branch259	18.0	0	0.4550 m apart
+1	crystal1	branch259	19.0	0	0.4862 m apart
+1	crystal1	branch259	20.0	0	0.5174 m apart
+1	crystal1	branch259	21.0	0	0.5486 m apart
+1	crystal1	branch259	22.0	0	0.5798 m apart
+1	crystal1	branch259	23.0	0	0.6110 m apart
+1	crystal1	branch259	24.0	0	0.6422 m apart
+1	crystal1	branch515	1.0	1	surfaces intersect
+1	crystal1	branch515	2.0	1	surfaces intersect
+1	crystal1	branch515	3.0	1	surfaces intersect
+1	crystal1	branch515	4.0	1	surfaces intersect
+1	crystal1	branch515	5.0	1	surfaces intersect
+1	crystal1	branch515	6.0	1	surfaces intersect
+1	crystal1	branch515	7.0	1	surfaces intersect
+1	crystal1	branch515	8.0	0	7.07 mm apart
+1	crystal1	branch515	9.0	0	70.69 mm apart
+1	crystal1	branch515	10.0	0	0.1358 m apart
+1	crystal1	branch515	11.0	0	0.2018 m apart
+1	crystal1	branch515	12.0	0	0.2685 m apart
+1	crystal1	branch515	13.0	0	0.2994 m apart
+1	crystal1	branch515	14.0	0	0.3305 m apart
+1	crystal1	branch515	15.0	0	0.3616 m apart
+1	crystal1	branch515	16.0	0	0.3927 m apart
+1	crystal1	branch515	17.0	0	0.4238 m apart
+1	crystal1	branch515	18.0	0	0.4550 m apart
+1	crystal1	branch515	19.0	0	0.4862 m apart
+1	crystal1	branch515	20.0	0	0.5174 m apart
+1	crystal1	branch515	21.0	0	0.5486 m apart
+1	crystal1	branch515	22.0	0	0.5798 m apart
+1	crystal1	branch515	23.0	0	0.6110 m apart
+1	crystal1	branch515	24.0	0	0.6422 m apart
+1	crystal1	branch771	1.0	1	surfaces intersect
+1	crystal1	branch771	2.0	1	surfaces intersect
+1	crystal1	branch771	3.0	1	surfaces intersect
+1	crystal1	branch771	4.0	1	surfaces intersect
+1	crystal1	branch771	5.0	1	surfaces intersect
+1	crystal1	branch771	6.0	1	surfaces intersect
+1	crystal1	branch771	7.0	1	surfaces intersect
+1	crystal1	branch771	8.0	1	surfaces intersect
+1	crystal1	branch771	9.0	1	surfaces intersect
+1	crystal1	branch771	10.0	1	surfaces intersect
+1	crystal1	branch771	11.0	1	surfaces intersect
+1	crystal1	branch771	12.0	1	surfaces intersect
+1	crystal1	branch771	13.0	1	surfaces intersect
+1	crystal1	branch771	14.0	1	surfaces intersect
+1	crystal1	branch771	15.0	1	surfaces intersect
+1	crystal1	branch771	16.0	1	surfaces intersect
+1	crystal1	branch771	17.0	1	surfaces intersect
+1	crystal1	branch771	18.0	1	surfaces intersect
+1	crystal1	branch771	19.0	1	surfaces intersect
+1	crystal1	branch771	20.0	1	surfaces intersect
+1	crystal1	branch771	21.0	1	surfaces intersect
+1	crystal1	branch771	22.0	1	surfaces intersect
+1	crystal1	branch771	23.0	1	surfaces intersect
+1	crystal1	branch771	24.0	1	surfaces intersect
+1	crystal1	branch1027	1.0	1	surfaces intersect
+1	crystal1	branch1027	2.0	1	surfaces intersect
+1	crystal1	branch1027	3.0	1	surfaces intersect
+1	crystal1	branch1027	4.0	1	surfaces intersect
+1	crystal1	branch1027	5.0	1	surfaces intersect
+1	crystal1	branch1027	6.0	1	surfaces intersect
+1	crystal1	branch1027	7.0	1	surfaces intersect
+1	crystal1	branch1027	8.0	0	7.07 mm apart
+1	crystal1	branch1027	9.0	0	70.69 mm apart
+1	crystal1	branch1027	10.0	0	0.1358 m apart
+1	crystal1	branch1027	11.0	0	0.2018 m apart
+1	crystal1	branch1027	12.0	0	0.2685 m apart
+1	crystal1	branch1027	13.0	0	0.2994 m apart
+1	crystal1	branch1027	14.0	0	0.3305 m apart
+1	crystal1	branch1027	15.0	0	0.3616 m apart
+1	crystal1	branch1027	16.0	0	0.3927 m apart
+1	crystal1	branch1027	17.0	0	0.4238 m apart
+1	crystal1	branch1027	18.0	0	0.4550 m apart
+1	crystal1	branch1027	19.0	0	0.4862 m apart
+1	crystal1	branch1027	20.0	0	0.5174 m apart
+1	crystal1	branch1027	21.0	0	0.5486 m apart
+1	crystal1	branch1027	22.0	0	0.5798 m apart
+1	crystal1	branch1027	23.0	0	0.6110 m apart
+1	crystal1	branch1027	24.0	0	0.6422 m apart
+1	crystal1	branch1283	1.0	1	surfaces intersect
+1	crystal1	branch1283	2.0	1	surfaces intersect
+1	crystal1	branch1283	3.0	1	surfaces intersect
+1	crystal1	branch1283	4.0	1	surfaces intersect
+1	crystal1	branch1283	5.0	1	surfaces intersect
+1	crystal1	branch1283	6.0	1	surfaces intersect
+1	crystal1	branch1283	7.0	1	surfaces intersect
+1	crystal1	branch1283	8.0	0	7.07 mm apart
+1	crystal1	branch1283	9.0	0	70.69 mm apart
+1	crystal1	branch1283	10.0	0	0.1358 m apart
+1	crystal1	branch1283	11.0	0	0.2018 m apart
+1	crystal1	branch1283	12.0	0	0.2685 m apart
+1	crystal1	branch1283	13.0	0	0.2994 m apart
+1	crystal1	branch1283	14.0	0	0.3305 m apart
+1	crystal1	branch1283	15.0	0	0.3616 m apart
+1	crystal1	branch1283	16.0	0	0.3927 m apart
+1	crystal1	branch1283	17.0	0	0.4238 m apart
+1	crystal1	branch1283	18.0	0	0.4550 m apart
+1	crystal1	branch1283	19.0	0	0.4862 m apart
+1	crystal1	branch1283	20.0	0	0.5174 m apart
+1	crystal1	branch1283	21.0	0	0.5486 m apart
+1	crystal1	branch1283	22.0	0	0.5798 m apart
+1	crystal1	branch1283	23.0	0	0.6110 m apart
+1	crystal1	branch1283	24.0	0	0.6422 m apart
+2	crystal1	arm0part0	1.0	1	surfaces intersect
+2	crystal1	arm0part0	2.0	1	surfaces intersect
+2	crystal1	arm0part0	3.0	1	surfaces intersect
+2	crystal1	arm0part0	4.0	1	surfaces intersect
+2	crystal1	arm0part0	5.0	1	surfaces intersect
+2	crystal1	arm0part0	6.0	1	surfaces intersect
+2	crystal1	arm0part0	7.0	1	surfaces intersect
+2	crystal1	arm0part0	8.0	1	surfaces intersect
+2	crystal1	arm0part0	9.0	1	surfaces intersect
+2	crystal1	arm0part0	10.0	1	surfaces intersect
+2	crystal1	arm0part0	11.0	1	surfaces intersect
+2	crystal1	arm0part0	12.0	1	surfaces intersect
+2	crystal1	arm0part0	13.0	1	surfaces intersect
+2	crystal1	arm0part0	14.0	1	surfaces intersect
+2	crystal1	arm0part0	15.0	1	surfaces intersect
+2	crystal1	arm0part0	16.0	1	surfaces intersect
+2	crystal1	arm0part0	17.0	1	surfaces intersect
+2	crystal1	arm0part0	18.0	1	surfaces intersect
+2	crystal1	arm0part0	19.0	1	surfaces intersect
+2	crystal1	arm0part0	20.0	1	surfaces intersect
+2	crystal1	arm0part0	21.0	1	surfaces intersect
+2	crystal1	arm0part0	22.0	1	surfaces intersect
+2	crystal1	arm0part0	23.0	1	surfaces intersect
+2	crystal1	arm0part0	24.0	1	surfaces intersect
+2	crystal1	arm1part0	1.0	1	surfaces intersect
+2	crystal1	arm1part0	2.0	1	surfaces intersect
+2	crystal1	arm1part0	3.0	1	surfaces intersect
+2	crystal1	arm1part0	4.0	1	surfaces intersect
+2	crystal1	arm1part0	5.0	1	surfaces intersect
+2	crystal1	arm1part0	6.0	1	surfaces intersect
+2	crystal1	arm1part0	7.0	1	surfaces intersect
+2	crystal1	arm1part0	8.0	1	surfaces intersect
+2	crystal1	arm1part0	9.0	1	surfaces intersect
+2	crystal1	arm1part0	10.0	1	surfaces intersect
+2	crystal1	arm1part0	11.0	1	surfaces intersect
+2	crystal1	arm1part0	12.0	1	surfaces intersect
+2	crystal1	arm1part0	13.0	1	surfaces intersect
+2	crystal1	arm1part0	14.0	1	surfaces intersect
+2	crystal1	arm1part0	15.0	1	surfaces intersect
+2	crystal1	arm1part0	16.0	1	surfaces intersect
+2	crystal1	arm1part0	17.0	1	surfaces intersect
+2	crystal1	arm1part0	18.0	1	surfaces intersect
+2	crystal1	arm1part0	19.0	1	surfaces intersect
+2	crystal1	arm1part0	20.0	1	surfaces intersect
+2	crystal1	arm1part0	21.0	1	surfaces intersect
+2	crystal1	arm1part0	22.0	1	surfaces intersect
+2	crystal1	arm1part0	23.0	1	surfaces intersect
+2	crystal1	arm1part0	24.0	1	surfaces intersect
+2	crystal1	arm2part0	1.0	1	surfaces intersect
+2	crystal1	arm2part0	2.0	1	surfaces intersect
+2	crystal1	arm2part0	3.0	1	surfaces intersect
+2	crystal1	arm2part0	4.0	1	surfaces intersect
+2	crystal1	arm2part0	5.0	1	surfaces intersect
+2	crystal1	arm2part0	6.0	1	surfaces intersect
+2	crystal1	arm2part0	7.0	1	surfaces intersect
+2	crystal1	arm2part0	8.0	1	surfaces intersect
+2	crystal1	arm2part0	9.0	1	surfaces intersect
+2	crystal1	arm2part0	10.0	1	surfaces intersect
+2	crystal1	arm2part0	11.0	1	surfaces intersect
+2	crystal1	arm2part0	12.0	1	surfaces intersect
+2	crystal1	arm2part0	13.0	1	surfaces intersect
+2	crystal1	arm2part0	14.0	1	surfaces intersect
+2	crystal1	arm2part0	15.0	1	surfaces intersect
+2	crystal1	arm2part0	16.0	1	surfaces intersect
+2	crystal1	arm2part0	17.0	1	surfaces intersect
+2	crystal1	arm2part0	18.0	1	surfaces intersect
+2	crystal1	arm2part0	19.0	1	surfaces intersect
+2	crystal1	arm2part0	20.0	1	surfaces intersect
+2	crystal1	arm2part0	21.0	1	surfaces intersect
+2	crystal1	arm2part0	22.0	1	surfaces intersect
+2	crystal1	arm2part0	23.0	1	surfaces intersect
+2	crystal1	arm2part0	24.0	1	surfaces intersect
+2	crystal1	arm3part0	1.0	1	surfaces intersect
+2	crystal1	arm3part0	2.0	1	surfaces intersect
+2	crystal1	arm3part0	3.0	1	surfaces intersect
+2	crystal1	arm3part0	4.0	1	surfaces intersect
+2	crystal1	arm3part0	5.0	1	surfaces intersect
+2	crystal1	arm3part0	6.0	1	surfaces intersect
+2	crystal1	arm3part0	7.0	1	surfaces intersect
+2	crystal1	arm3part0	8.0	1	surfaces intersect
+2	crystal1	arm3part0	9.0	1	surfaces intersect
+2	crystal1	arm3part0	10.0	1	surfaces intersect
+2	crystal1	arm3part0	11.0	1	surfaces intersect
+2	crystal1	arm3part0	12.0	1	surfaces intersect
+2	crystal1	arm3part0	13.0	1	surfaces intersect
+2	crystal1	arm3part0	14.0	1	surfaces intersect
+2	crystal1	arm3part0	15.0	1	surfaces intersect
+2	crystal1	arm3part0	16.0	1	surfaces intersect
+2	crystal1	arm3part0	17.0	1	surfaces intersect
+2	crystal1	arm3part0	18.0	1	surfaces intersect
+2	crystal1	arm3part0	19.0	1	surfaces intersect
+2	crystal1	arm3part0	20.0	1	surfaces intersect
+2	crystal1	arm3part0	21.0	1	surfaces intersect
+2	crystal1	arm3part0	22.0	1	surfaces intersect
+2	crystal1	arm3part0	23.0	1	surfaces intersect
+2	crystal1	arm3part0	24.0	1	surfaces intersect
+2	crystal1	arm4part0	1.0	1	surfaces intersect
+2	crystal1	arm4part0	2.0	1	surfaces intersect
+2	crystal1	arm4part0	3.0	1	surfaces intersect
+2	crystal1	arm4part0	4.0	1	surfaces intersect
+2	crystal1	arm4part0	5.0	1	surfaces intersect
+2	crystal1	arm4part0	6.0	1	surfaces intersect
+2	crystal1	arm4part0	7.0	1	surfaces intersect
+2	crystal1	arm4part0	8.0	1	surfaces intersect
+2	crystal1	arm4part0	9.0	1	surfaces intersect
+2	crystal1	arm4part0	10.0	1	surfaces intersect
+2	crystal1	arm4part0	11.0	1	surfaces intersect
+2	crystal1	arm4part0	12.0	1	surfaces intersect
+2	crystal1	arm4part0	13.0	1	surfaces intersect
+2	crystal1	arm4part0	14.0	1	surfaces intersect
+2	crystal1	arm4part0	15.0	1	surfaces intersect
+2	crystal1	arm4part0	16.0	1	surfaces intersect
+2	crystal1	arm4part0	17.0	1	surfaces intersect
+2	crystal1	arm4part0	18.0	1	surfaces intersect
+2	crystal1	arm4part0	19.0	1	surfaces intersect
+2	crystal1	arm4part0	20.0	1	surfaces intersect
+2	crystal1	arm4part0	21.0	1	surfaces intersect
+2	crystal1	arm4part0	22.0	1	surfaces intersect
+2	crystal1	arm4part0	23.0	1	surfaces intersect
+2	crystal1	arm4part0	24.0	1	surfaces intersect
+2	crystal1	arm5part0	1.0	1	surfaces intersect
+2	crystal1	arm5part0	2.0	1	surfaces intersect
+2	crystal1	arm5part0	3.0	1	surfaces intersect
+2	crystal1	arm5part0	4.0	1	surfaces intersect
+2	crystal1	arm5part0	5.0	1	surfaces intersect
+2	crystal1	arm5part0	6.0	1	surfaces intersect
+2	crystal1	arm5part0	7.0	1	surfaces intersect
+2	crystal1	arm5part0	8.0	1	surfaces intersect
+2	crystal1	arm5part0	9.0	1	surfaces intersect
+2	crystal1	arm5part0	10.0	1	surfaces intersect
+2	crystal1	arm5part0	11.0	1	surfaces intersect
+2	crystal1	arm5part0	12.0	1	surfaces intersect
+2	crystal1	arm5part0	13.0	1	surfaces intersect
+2	crystal1	arm5part0	14.0	1	surfaces intersect
+2	crystal1	arm5part0	15.0	1	surfaces intersect
+2	crystal1	arm5part0	16.0	1	surfaces intersect
+2	crystal1	arm5part0	17.0	1	surfaces intersect
+2	crystal1	arm5part0	18.0	1	surfaces intersect
+2	crystal1	arm5part0	19.0	1	surfaces intersect
+2	crystal1	arm5part0	20.0	1	surfaces intersect
+2	crystal1	arm5part0	21.0	1	surfaces intersect
+2	crystal1	arm5part0	22.0	1	surfaces intersect
+2	crystal1	arm5part0	23.0	1	surfaces intersect
+2	crystal1	arm5part0	24.0	1	surfaces intersect

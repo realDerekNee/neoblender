@@ -98,6 +98,11 @@ def check(row, **values):
 
 def ledger(folder, cases):
     runs = defaultdict(list)
+    frozen = index(folder, "initial", ("author", "id"), {
+        (g, k)
+        for k, case in cases.items()
+        for g in AUTHORS[folder.name][MAIN.index(k if k in MAIN else case.parent) // 7]
+    })
     for a in rows(folder, "attempts"):
         k, arm = a["id"], a["arm"]
         require(k in cases and arm in ARMS, f"unexpected submission {k}/{arm}")
@@ -105,6 +110,8 @@ def ledger(folder, cases):
         block = MAIN.index(k if k in MAIN else case.parent) // 7
         author = AUTHORS[folder.name][block][ARMS.index(arm)]
         seq = runs[k, arm]
+        if not seq:
+            check(a, sha256=frozen[author, k]["sha256"])
         kind = "initial" if not seq else ("repair" if seq[-1]["ran"] == "0" else "edit")
         frames, total = int(a["frames"]), 7 if case.category == "motion" else 1
         require(0 <= frames <= total, f"{k}/{arm}: invalid frame count")
@@ -115,6 +122,9 @@ def ledger(folder, cases):
         require(re.fullmatch("[0-9a-f]{64}", a["sha256"]), f"{k}/{arm}: invalid scene digest")
         # Failed attempts include an extra log slot for the frame that stopped the run.
         require(len(a["rgb_sha256"].split(",")) == frames + int(not ran), f"{k}/{arm}: frame log length")
+        digests = a["rgb_sha256"].split(",")
+        require(all(re.fullmatch("[0-9a-f]{64}", d) for d in digests[:frames])
+                and (ran or not digests[-1]), f"{k}/{arm}: invalid RGB digest")
         require(not a["error"] or not ran, f"{k}/{arm}: error on successful attempt")
         seq.append(a)
     require(set(runs) == {(k, arm) for k in cases for arm in ARMS}, "incomplete submission ledger")
