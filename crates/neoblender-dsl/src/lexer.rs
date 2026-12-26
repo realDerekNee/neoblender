@@ -50,6 +50,54 @@ pub(crate) fn hex_color(hex: &str) -> Option<[f32; 3]> {
     Some(rgb)
 }
 
+/// Disambiguate a hash in a value slot from a line or trailing comment.
+/// Scan the whole word so e.g. #copper and #abcdefg cannot pass as hex prefixes.
+fn hash_value<'a>(tokens: &'a [Token], tail: &[char]) -> Option<(&'a str, usize)> {
+    let mut prev = tokens
+        .iter()
+        .rev()
+        .map(|t| &t.kind)
+        .filter(|k| !matches!(k, TokenKind::Newline));
+    let key = match prev.next()? {
+        TokenKind::Equals => match prev.next()? {
+            TokenKind::Ident(key) => Some(key.as_str()),
+            _ => None,
+        },
+        TokenKind::Comma | TokenKind::LParen | TokenKind::LBracket => None,
+        _ => return None,
+    };
+    let len = tail
+        .iter()
+        .take_while(|c| !c.is_whitespace() && !matches!(c, ',' | ')' | ']' | ';' | '|' | '#' | '/'))
+        .count();
+    let mut rest = tail[len..]
+        .iter()
+        .copied()
+        .skip_while(|c| matches!(c, ' ' | '\t' | '\r'));
+    let boundary = rest.next();
+    let hex = matches!(len, 3 | 6) && tail[..len].iter().all(char::is_ascii_hexdigit);
+    // Only diagnose an unnamed #word with an explicit argument delimiter,
+    // as in mat(#walnut). Leave comments after '(' or ',' alone.
+    if key.is_none() && !hex && !matches!(boundary, Some(',' | ')' | ']')) {
+        return None;
+    }
+    match boundary {
+        Some('\n') if key.is_none() || !hex => {
+            // A lone #note before the next argument or after '=' is a comment.
+            // Keep a standalone value if the call closes on the following line.
+            if !matches!(
+                rest.find(|c| !c.is_whitespace()),
+                None | Some(',' | ')' | ']' | ';' | '|')
+            ) {
+                return None;
+            }
+        }
+        None | Some(',' | ')' | ']' | '\n' | ';' | '|' | '#' | '/') => {}
+        _ => return None,
+    }
+    Some((key.unwrap_or("color"), len))
+}
+
 pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
     let chars: Vec<char> = src.chars().collect();
     let n = chars.len();
@@ -90,41 +138,32 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 }
             }
             '#' => {
-                // Keep #abc comments (including trailing comments). Only take
-                // shorthand where a value can start, followed by a delimiter.
-                let digits = chars[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
-                let end = i + 1 + digits;
-                let value = matches!(
-                    tokens
-                        .iter()
-                        .rev()
-                        .map(|t| &t.kind)
-                        .find(|kind| !matches!(kind, TokenKind::Newline)),
-                    Some(TokenKind::Equals | TokenKind::Comma | TokenKind::LParen | TokenKind::LBracket)
-                );
-                let boundary = matches!(
-                    chars[end..].iter().find(|&&c| !matches!(c, ' ' | '\t' | '\r')),
-                    None | Some(',' | ')' | ']' | '\n' | ';' | '|')
-                );
-                let full = digits == 6 && !chars.get(end).is_some_and(char::is_ascii_alphanumeric);
-                if full || (value && boundary && digits == 3) {
-                    let hex: String = chars[i + 1..end].iter().collect();
-                    tokens.push(Token {
-                        kind: TokenKind::HexColor(hex_color(&hex).expect("validated hex digits")),
-                        line,
-                        col,
-                    });
-                    col += end - i;
-                    i = end;
-                } else if value && boundary && digits > 0 {
-                    return Err(format!(
-                        "L{line}:C{col}: invalid color, use #rgb or #rrggbb (e.g. #37a8e1), with alpha= separately"
-                    ));
-                } else {
+                let Some((key, len)) = hash_value(&tokens, &chars[i + 1..]) else {
                     while i < n && chars[i] != '\n' {
                         i += 1;
                     }
-                }
+                    continue;
+                };
+                let word: String = chars[i + 1..i + 1 + len].iter().collect();
+                let color = hex_color(&word).ok_or_else(|| {
+                    let preset = if neoblender_ir::Material::is_preset(&word) {
+                        word.to_ascii_lowercase()
+                    } else {
+                        "walnut".into()
+                    };
+                    format!(
+                        "L{line}:C{col}: invalid color {key}=#{word}. Use #rgb or #rrggbb (3 or 6 hex digits), \
+                         e.g. {key}=#37a8e1, with alpha= separately. For a material preset, drop the # \
+                         and replace the material call with mat(\"{preset}\")"
+                    )
+                })?;
+                tokens.push(Token {
+                    kind: TokenKind::HexColor(color),
+                    line,
+                    col,
+                });
+                col += len + 1;
+                i += len + 1;
             }
             '(' => {
                 tokens.push(Token {
