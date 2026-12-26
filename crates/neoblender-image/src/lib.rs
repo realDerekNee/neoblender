@@ -99,6 +99,19 @@ fn decode_jpeg(bytes: &[u8], max_texels: u64) -> Result<Image, String> {
     if w as u64 * h as u64 > max_texels {
         return Err(format!("JPEG too large ({w}x{h})"));
     }
+    let precision = if info.coding_process == jpeg_decoder::CodingProcess::Lossless {
+        let (bits, shift) = lossless_parameters(bytes).ok_or("JPEG: invalid lossless scan header")?;
+        // jpeg-decoder 0.3.2 predicts from already shifted neighbors for
+        // nonzero point transforms. Refuse the scan before decoding it.
+        if shift != 0 {
+            return Err(format!(
+                "JPEG: unsupported lossless point transform {shift}. Export the texture as PNG or JPEG with point transform 0"
+            ));
+        }
+        Some(bits)
+    } else {
+        None
+    };
     decoder.set_max_decoding_buffer_size(max_texels as usize * 4);
     let data = decoder.decode().map_err(|e| format!("JPEG: {e}"))?;
     let n = w as usize * h as usize;
@@ -117,7 +130,9 @@ fn decode_jpeg(bytes: &[u8], max_texels: u64) -> Result<Image, String> {
         // jpeg-decoder returns right-aligned native-endian samples for
         // lossless grayscale at any precision between 9 and 16 bits.
         jpeg_decoder::PixelFormat::L16 => {
-            let bits = lossless_precision(bytes).ok_or("JPEG: missing lossless sample precision")?;
+            let bits = precision
+                .filter(|n| (9..=16).contains(n))
+                .ok_or("JPEG: invalid lossless sample precision")?;
             for p in data.chunks_exact(2) {
                 let v = (u16::from_ne_bytes([p[0], p[1]]) >> (bits - 8)) as u8;
                 rgba.extend_from_slice(&[v, v, v, 255])
@@ -143,10 +158,11 @@ fn decode_jpeg(bytes: &[u8], max_texels: u64) -> Result<Image, String> {
     })
 }
 
-// ImageInfo exposes L16 but not the original precision. Read it from
-// SOF3, skipping length-delimited segments (including nested thumbnails).
-fn lossless_precision(bytes: &[u8]) -> Option<u8> {
+// Read precision and point transform from SOF3 and the first SOS,
+// skipping length-delimited segments (including nested thumbnails).
+fn lossless_parameters(bytes: &[u8]) -> Option<(u8, u8)> {
     let mut data = bytes.strip_prefix(&[0xff, 0xd8])?;
+    let mut precision = None;
     loop {
         data = data.strip_prefix(&[0xff])?;
         while data.first() == Some(&0xff) {
@@ -154,11 +170,16 @@ fn lossless_precision(bytes: &[u8]) -> Option<u8> {
         }
         let (&marker, rest) = data.split_first()?;
         match marker {
-            0xc3 => return rest.get(2).copied().filter(|n| (9..=16).contains(n)),
-            0xda | 0xd9 => return None,
+            0xd9 => return None,
             0x01 | 0xd0..=0xd7 => data = rest,
             _ => {
                 let len = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?) as usize;
+                let payload = rest.get(2..len)?;
+                if marker == 0xc3 {
+                    precision = payload.first().copied();
+                } else if marker == 0xda {
+                    return Some((precision?, *payload.last()? & 15));
+                }
                 data = rest.get(len..)?;
             }
         }
@@ -291,6 +312,20 @@ mod tests {
         }
         jpg.extend_from_slice(b"\xff\xda\x00\x0e\x04C\x00M\x00Y\x00K\x00\x00\x3f\x00\x7f\x00\x00\x0f\xef\xff\xd9");
         assert_eq!(decode_image(&jpg).unwrap().rgba, [255, 1, 1, 255]);
+    }
+
+    #[test]
+    fn nonzero_lossless_point_transform_cannot_silently_change_a_uniform_texture() {
+        // Two identical 8-bit grey samples encoded as zero differences.
+        // With Pt=1 the decoder used to return [128, 0] instead of [128, 128].
+        let mut jpg = b"\xff\xd8\xff\xc3\x00\x0b\x08\x00\x01\x00\x02\x01\x01\x11\x00\xff\xc4\x00\x14\x00\x01".to_vec();
+        jpg.extend([0; 16]);
+        jpg.extend_from_slice(b"\xff\xda\x00\x08\x01\x01\x00\x01\x00\x01\x3f\xff\xd9");
+        let err = decode_image(&jpg).err().unwrap();
+        assert!(err.contains("point transform 1") && err.contains("PNG"), "{err}");
+        let pt = jpg.len() - 4;
+        jpg[pt] = 0;
+        assert_eq!(decode_image(&jpg).unwrap().rgba, [128, 128, 128, 255].repeat(2));
     }
 
     #[test]
