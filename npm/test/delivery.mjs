@@ -178,12 +178,12 @@ try {
 
   // Native eval inherits shot()'s view and exposure unless independently
   // overridden. Use an explicit grade as a reference on this same engine.
-  const graded = 'x=cube(1)\nshot("hero_dark",subject=x,view="standard",exposure=-4)';
+  const gradedSource = 'x=cube(1)\nshot("hero_dark",subject=x,view="standard",exposure=-4)';
   const size = { width: 32, height: 20, samples: 1, denoise: false };
   const shotScene = new Scene();
   let snapshot, mix;
   try {
-    shotScene.eval(graded);
+    shotScene.eval(gradedSource);
     const trace = overrides => shotScene.renderPathtrace({ ...size, ...overrides }).png;
     const reference = trace({ look: 'standard', exposure: -4 });
     const reset = trace({ look: 'agx', exposure: 0 });
@@ -193,7 +193,7 @@ try {
     assert.deepEqual(trace({ look: 'agx' }), trace({ look: 'agx', exposure: -4 }));
     const outPng = join(dir, 'graded.png');
     const node = spawnSync(process.execPath, [cli, 'eval', '-', '--pt', outPng,
-      '-s', '1', '-W', '32', '-H', '20', '--no-denoise', '--json'], { input: graded, encoding: 'utf8' });
+      '-s', '1', '-W', '32', '-H', '20', '--no-denoise', '--json'], { input: gradedSource, encoding: 'utf8' });
     assert.equal(node.status, 0, node.stderr);
     assert.equal(JSON.parse(node.stdout).pathtrace.look, 'standard');
     assert.deepEqual(readFileSync(outPng), Buffer.from(reference));
