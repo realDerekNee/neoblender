@@ -89,3 +89,11 @@ contact through camera changes. Tests on deliberately displaced, lifted and
 detached objects failed as intended. This [unscored library repair](examples/S16-repair.webp)
 keeps the camera and lowers the seat from 1.48 m to 0.38 m above the gallery.
 Neither this repair nor guide changes affect the table above.
+
+In the scored candidate, geometric review skipped 13 of 100 candidate frame
+records. Twelve were overdraw skips on S05 and S08. S04 also exceeded the
+combined vertex and triangle cap. The separate [0fd11418 build](https://github.com/realDerekNee/neoblender/actions/runs/51975890060)
+charges scanline spans and accounts for the memory needed by posed vertices
+independently of borrowed triangle indices. The original masks and votes
+above remain frozen. These are diagnostic limits, independent of the
+path tracer. Check the PR for the post-trial replay results.
