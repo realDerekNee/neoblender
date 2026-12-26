@@ -41,6 +41,20 @@ class ProjectStills(unittest.TestCase):
         self.assertFalse(stop["ticket_requested"])
         self.assertNotIn("ticket", stop)
 
+    def test_first_launch_requires_no_previous_candidate_ticket(self):
+        q = object.__new__(s.UnissuedQueue)
+        q.out = self.root
+        (self.root / "tickets/spring-000-1-candidate").mkdir()
+        with self.assertRaisesRegex(ValueError, "already claimed"):
+            q.opening()
+
+    def test_first_launch_keeps_six_consecutive_quiet_reads(self):
+        sample = iter([1, 2, 3, 4, 5, 26, 24, 24, 24, 24, 24, 24])
+        with patch.object(s.time, "sleep") as sleep, patch.object(s.p, "check_space"):
+            values = s.before_native(self.root, sample.__next__, interval=.25, maximum=25)
+        self.assertEqual(len(values), 12)
+        self.assertEqual(sleep.call_count, 11)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

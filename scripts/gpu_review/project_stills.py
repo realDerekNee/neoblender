@@ -81,7 +81,7 @@ class SingleWorker:
         return log
 
 
-def before_native(out, sample, seconds=570):
+def before_native(out, sample, seconds=570, *, interval=1.0, maximum=35):
     """Look for a low-load opening outside the lease. Never hold a place while waiting."""
     start = time.monotonic()
     samples = []
@@ -90,10 +90,11 @@ def before_native(out, sample, seconds=570):
         value = sample()
         check(0 <= value <= 100, "invalid GPU load")
         samples.append(value)
-        if len(samples) >= 6 and max(samples[-6:]) <= 35:
+        if len(samples) >= 6 and max(samples[-6:]) <= maximum:
             return samples
-        time.sleep(1)
-    write(out / "busy.json", dict(load_pct=samples, ticket_requested=False))
+        time.sleep(interval)
+    receipt = out / ("busy.json" if not (out / "busy.json").exists() else "busy-unissued.json")
+    write(receipt, dict(load_pct=samples, ticket_requested=False))
     raise TimeoutError("no quiet GPU window before candidate, no ticket requested")
 
 
@@ -103,6 +104,11 @@ def load_percent():
 
 
 class SceneQueue(p.CheckedQueue):
+    # An unissued arm already has its own capture record. One passive
+    # admission check is enough, followed by the same in-lease check.
+    def opening(self):
+        return before_native(self.out, load_percent)
+
     @contextmanager
     def take(self, label):
         visual = self.report["phase"] == "capture"
@@ -110,7 +116,7 @@ class SceneQueue(p.CheckedQueue):
         if observe:
             # Cycles and scene export may have taken minutes. Recheck the
             # desktop now, before requesting a new place in the FIFO.
-            self.report["pre_candidate_load_pct"] = before_native(self.out, load_percent)
+            self.report["pre_candidate_load_pct"] = self.opening()
         done = False
         try:
             with super().take(label) as t:
@@ -132,6 +138,20 @@ class SceneQueue(p.CheckedQueue):
         check(meta["ticket"] == label and meta["files"][cmd["log"]] == digest(t.path / cmd["log"]),
               "inconsistent ticket log")
         self.report["tickets"][label] = dict(sha256=digest(path), contested=contested)
+
+
+class UnissuedQueue(SceneQueue):
+    """A first launch only. Check a full set of fresh samples before taking the FIFO."""
+    def opening(self):
+        check(not list((self.out / "tickets").glob("*-candidate*")), "candidate already claimed")
+        check(data(self.out / "busy.json")["ticket_requested"] is False, "missing passive receipt")
+        lease = p.studio_fifo(self.context)
+        return before_native(self.out, lambda: 100 if lease.competitors() else load_percent(),
+                             seconds=3000, interval=.25, maximum=25)
+
+    def __init__(self, context, out):
+        super().__init__(context, out)
+        self.context = context
 
 
 def stopped(out, exc):
