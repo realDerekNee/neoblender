@@ -5705,7 +5705,7 @@ fn try_trace(
                 // Keep the shared BVH build in the trace timings. Warm
                 // the wide tree before the first parallel centre query.
                 let _ = ctx.bvh4();
-                observation_ms = history.observe(scene, frame, ctx, &post_rays, &mut samples);
+                observation_ms = history.observe(scene, frame, ctx, &post_rays, (aperture, focus), &mut samples);
             }
             render_cpu(
                 ctx,
