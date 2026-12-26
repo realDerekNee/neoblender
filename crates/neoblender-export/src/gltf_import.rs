@@ -621,6 +621,28 @@ pub(crate) fn resolve_relative(base: &Path, decoded: &str) -> Result<PathBuf, St
 }
 
 impl<'a> Doc<'a> {
+    fn new(json: Value, base_dir: Option<&Path>) -> Result<Self, String> {
+        if !json.is_object() {
+            return Err("glTF JSON is not an object".into());
+        }
+        let version = json
+            .get("asset")
+            .and_then(|a| a.get("version"))
+            .and_then(Value::as_str)
+            .unwrap_or("2.0");
+        if !version.starts_with('2') {
+            return Err(format!("glTF {version} is not supported (glTF 2.0 only)"));
+        }
+        Ok(Doc {
+            json,
+            buffers: Vec::new(),
+            base_dir: base_dir.map(Path::to_path_buf),
+            warnings: Warnings::default(),
+            images: HashMap::new(),
+            visited: Vec::new(),
+        })
+    }
+
     fn parse(bytes: &'a [u8], base_dir: Option<&Path>) -> Result<Self, String> {
         let (json, bin): (Value, Option<&'a [u8]>) = if u32_at(bytes, 0) == Some(GLB_MAGIC) {
             let version = u32_at(bytes, 4).ok_or("GLB file too short (< 12 bytes)")?;
@@ -656,25 +678,7 @@ impl<'a> Doc<'a> {
                 serde_json::from_slice(text).map_err(|e| format!("not a .glb container and not glTF JSON ({e})"))?;
             (json, None)
         };
-        if !json.is_object() {
-            return Err("glTF JSON is not an object".into());
-        }
-        let version = json
-            .get("asset")
-            .and_then(|a| a.get("version"))
-            .and_then(Value::as_str)
-            .unwrap_or("2.0");
-        if !version.starts_with('2') {
-            return Err(format!("glTF {version} is not supported (glTF 2.0 only)"));
-        }
-        let mut doc = Doc {
-            json,
-            buffers: Vec::new(),
-            base_dir: base_dir.map(Path::to_path_buf),
-            warnings: Warnings::default(),
-            images: HashMap::new(),
-            visited: Vec::new(),
-        };
+        let mut doc = Self::new(json, base_dir)?;
         let buffers = arr(&doc.json, "buffers");
         for (i, b) in buffers.iter().enumerate() {
             let len = idx(b, "byteLength").unwrap_or(0);
@@ -2897,6 +2901,83 @@ mod tests {
         });
         let sparse = compare_inspection(&glb(&file, &bin.0));
         assert_eq!(sparse.nodes[0].bounds.min.to_array(), [-10., -36., 20.]);
+    }
+
+    #[test]
+    fn inspection_blocks_match_the_full_import_and_reject_broken_views() {
+        let mut b = Bin::default();
+        b.view(&[7, 8, 9]); // a byte of padding before the large view
+        let skip = 4 << 20;
+        let mut positions = vec![55; skip];
+        for p in [0.0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+            positions.extend_from_slice(&p.to_le_bytes());
+        }
+        let pos = b.view(&positions);
+        let ix = b.view(&[0, 0, 1, 0, 2, 0]); // two bytes of padding
+        let time = b.f32s(&[0., 1.]);
+        let motion = b.f32s(&[0., 0., 0., 2., 3., 4.]);
+        let file = json!({
+            "asset":{"version":"2.0"},
+            "scenes":[{"nodes":[0,1]}],
+            "nodes":[{"mesh":0,"name":"a"},{"mesh":0,"name":"b","translation":[10,2,3]}],
+            "materials":[{"name":"clay"}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],
+            "animations":[{
+                "samplers":[{"input":2,"output":3}],
+                "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}]
+            }],
+            "accessors":[
+                {"bufferView":pos,"componentType":5126,"count":3,"type":"VEC3","byteOffset":skip},
+                {"bufferView":ix,"componentType":5123,"count":3,"type":"SCALAR"},
+                {"bufferView":time,"componentType":5126,"count":2,"type":"SCALAR"},
+                {"bufferView":motion,"componentType":5126,"count":2,"type":"VEC3"}
+            ],
+            "bufferViews":b.1,"buffers":[{"byteLength":b.0.len()}]
+        });
+        let bytes = glb(&file, &b.0);
+        let dir = temp_dir("inspection_blocks");
+        let path = dir.join("scene.glb");
+        std::fs::write(&path, &bytes).unwrap();
+        let opened = || {
+            let mut handle = std::fs::File::open(&path).unwrap();
+            inspection::read_blocks(&mut handle, &mut Vec::new(), Some(&dir)).unwrap()
+        };
+        let blocks = opened().unwrap();
+        assert_eq!(blocks.buffers.len(), 3);
+        let original = Doc::parse(&bytes, Some(&dir)).unwrap();
+        for i in 0..b.1.len() {
+            assert!(blocks.view(i).unwrap() == original.view(i).unwrap());
+        }
+        assert_eq!(blocks.accessor(3).unwrap(), original.accessor(3).unwrap());
+        let result = compare_inspection(&bytes);
+        assert_eq!(result.nodes[1].bounds.max.to_array(), [11., -3., 3.]);
+        assert_eq!(result.animation.file_channels, 1);
+
+        let scene = neoblender_ir::Scene::default();
+        let errors = |data: &[u8], segmented: bool| {
+            std::fs::write(&path, data).unwrap();
+            assert_eq!(opened().is_some(), segmented);
+            let full = read_back_glb(&path, &scene).unwrap_err();
+            assert_eq!(inspect_glb(&path, &scene).unwrap_err(), full);
+        };
+        errors(&bytes[..bytes.len() - 1], false);
+        for (pointer, bad, segmented) in [
+            ("/bufferViews/1/byteOffset", json!(u64::MAX), false),
+            ("/bufferViews/2/buffer", json!(1), false),
+            ("/accessors/0/byteOffset", json!(skip + 1), true),
+            ("/accessors/1/count", json!(4), true),
+        ] {
+            let mut malformed = file.clone();
+            *malformed.pointer_mut(pointer).unwrap() = bad;
+            errors(&glb(&malformed, &b.0), segmented);
+        }
+        let mut overlapping = file;
+        overlapping["bufferViews"][0]["byteLength"] = json!(20);
+        let bytes = glb(&overlapping, &b.0);
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(opened().is_none());
+        compare_inspection(&bytes);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
