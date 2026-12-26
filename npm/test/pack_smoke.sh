@@ -59,7 +59,7 @@ echo "portable GLB maps and bounds: ok"
 
 cat > use.mjs <<'EOF'
 import { readFileSync } from 'node:fs';
-import { createTracer, evaluate, init, openLightMix, resolveSums, Scene, NeoBlenderError } from 'neoblender';
+import { agxProfile, setAgxLut, createTracer, evaluate, init, openLightMix, resolveSums, Scene, NeoBlenderError } from 'neoblender';
 const src = readFileSync('scene.hb', 'utf8');
 const r = await evaluate(src, { lint: true, glb: true, render: 'quad', svg: true, width: 160, height: 120 });
 if (!(r.glb.length > 0 && r.render.length > 0 && r.svg.length > 0 && r.lint)) throw new Error('evaluate output missing');
@@ -84,6 +84,10 @@ if (!mix.groups.includes('world') || mix.layer('world').length !== 1920 ||
 const loaded = openLightMix(mix.exr({ compression: 'zip' }));
 if (loaded.settings.glassSamples !== 5 || loaded.settings.samples !== 2) throw new Error('lost glass budgets');
 if (!Buffer.from(loaded.png()).equals(Buffer.from(mix.png()))) throw new Error('lost LightMix capture');
+const base = loaded.png();
+const id = setAgxLut('LUT_3D_SIZE 2\n' + '1 0 0\n'.repeat(8));
+if (agxProfile() !== id || Buffer.from(base).equals(Buffer.from(loaded.png()))) throw new Error('AgX table missing');
+if (setAgxLut(null) !== 'analytic' || !Buffer.from(base).equals(Buffer.from(loaded.png()))) throw new Error('AgX reset failed');
 loaded.free();
 mix.free();
 const viewer = createTracer();

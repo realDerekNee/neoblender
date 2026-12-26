@@ -71,7 +71,11 @@ pub(super) fn parse(text: &str) -> Result<AgxLut, String> {
     if n == 0 || count != data.len() {
         return Err("missing or incomplete AgX .cube table".into());
     }
-    Ok(AgxLut { n, data })
+    Ok(AgxLut {
+        n,
+        data,
+        profile: Default::default(),
+    })
 }
 
 #[cfg(test)]

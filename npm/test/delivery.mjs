@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { evaluate, init, Scene } from '../index.js';
+import { evaluate, init, Scene, setAgxLut } from '../index.js';
 
 const plate = 'plate = cube(1) | ground()\nknob = cube(0.1) | on(plate)\nexpect("touch", knob, plate)';
 const gap = 'knob = knob | move(0,0,0.002)';
@@ -169,10 +169,39 @@ try {
     '--glass-samples', '7', '-s', '2', '-W', '51', '-H', '31'], { input: script, encoding: 'utf8' });
   assert.equal(glass.status, 0, glass.stderr);
   const report = JSON.parse(glass.stdout);
-  assert.deepEqual(report.pathtrace, { requested_spp: 2, requested_glass_spp: 7 });
+  assert.deepEqual(report.pathtrace, { requested_spp: 2, requested_glass_spp: 7, look: 'agx', agx_profile: 'analytic' });
   const direct = await evaluate(script, { glb: false, width: 51, height: 31, pathtrace: { samples: 2, glassSamples: 7 } });
   assert.deepEqual(readFileSync(focused), Buffer.from(direct.pathtrace.png));
   await assert.rejects(evaluate(script, { glassSamples: 7 }), /inside the pathtrace/);
+  // Preflight the table and its path before writing any output.
+  const lut = join(dir, 'base.cube');
+  const cube = 'LUT_3D_SIZE 2\n' + '0 1 0\n'.repeat(8);
+  const paint = (...args) => spawnSync(process.execPath,
+    [cli, 'eval', '-', '--out', out, '--json', '-W', '51', '-H', '31', '-s', '2', ...args],
+    { input: script, encoding: 'utf8' });
+  for (const [src, args, code] of [
+    [cube, ['--agx-lut', lut], 'ARGUMENT'],
+    [cube, ['--pt', focused, '--agx-lut'], 'ARGUMENT'],
+    [cube, ['--pt', focused, '--agx-lut', dir], 'ARGUMENT'],
+    [cube, ['--pt', focused, '--look', 'standard', '--agx-lut', lut], 'ARGUMENT'],
+    [cube, ['--pt', lut, '--agx-lut', lut], 'OUTPUT_CONFLICT'],
+    ['LUT_3D_SIZE 2\n', ['--pt', focused, '--agx-lut', lut], 'EVAL'],
+  ]) {
+    writeFileSync(lut, src);
+    const failed = paint(...args);
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.equal(JSON.parse(failed.stdout).error.code, code);
+    assert.equal(readFileSync(lut, 'utf8'), src);
+    assert.equal(readFileSync(out, 'utf8'), 'kept');
+    assert.deepEqual(readFileSync(focused), Buffer.from(direct.pathtrace.png));
+  }
+  writeFileSync(lut, cube);
+  const green = paint('--pt', focused, '--agx-lut', lut, '--look', 'agx-punchy');
+  assert.equal(green.status, 0, green.stderr);
+  assert.equal(JSON.parse(green.stdout).pathtrace.agx_profile, setAgxLut(cube));
+  const graded = await evaluate(script, { glb: false, width: 51, height: 31, pathtrace: { samples: 2, look: 'agx-punchy' } });
+  assert.deepEqual(readFileSync(focused), Buffer.from(graded.pathtrace.png));
+  setAgxLut(null);
   const ok = run(plate);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).expect.passed, 1);

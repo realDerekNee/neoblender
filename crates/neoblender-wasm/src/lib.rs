@@ -279,8 +279,7 @@ pub mod core {
         ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
             use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
             let glass_samples = super::glass_budget(samples, glass_samples)?;
-            let view = ViewTransform::from_str_loose(look)
-                .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", look))?;
+            let view = ViewTransform::from_str_loose(look).ok_or_else(|| format!("unknown view transform '{look}'"))?;
             let scene = &self.session.scene;
             let ev = self.session.evaluate_frame(self.frame_or_start(frame));
             let opts = PathTraceOptions {
@@ -335,8 +334,33 @@ pub fn features() -> String {
     let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg", "images"];
     if cfg!(feature = "pathtrace") {
         f.extend(["pathtrace", "glass-samples"]);
+        if cfg!(target_arch = "wasm32") {
+            f.push("agx-lut");
+        }
     }
     serde_json::to_string(&f).unwrap_or_default()
+}
+
+/// Change the display table without mutating the stored linear film.
+#[cfg(all(feature = "pathtrace", target_arch = "wasm32"))]
+#[wasm_bindgen(js_name = setAgxLut)]
+pub fn set_agx_lut(source: &[u8]) -> Result<String, JsError> {
+    neoblender_render::tonemap::set_agx_lut(Some(source)).map_err(|e| JsError::new(&e))?;
+    Ok(agx_profile())
+}
+
+#[cfg(all(feature = "pathtrace", target_arch = "wasm32"))]
+#[wasm_bindgen(js_name = clearAgxLut)]
+pub fn clear_agx_lut() -> Result<String, JsError> {
+    neoblender_render::tonemap::set_agx_lut(None).map_err(|e| JsError::new(&e))?;
+    Ok(agx_profile())
+}
+
+#[cfg(all(feature = "pathtrace", target_arch = "wasm32"))]
+#[wasm_bindgen(js_name = agxProfile)]
+pub fn agx_profile() -> String {
+    neoblender_render::tonemap::agx_profile(neoblender_render::ViewTransform::AgX)
+        .expect("AgX always has a display profile")
 }
 
 #[cfg(feature = "pathtrace")]

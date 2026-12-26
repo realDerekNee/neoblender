@@ -7,7 +7,7 @@ The build script prints the actual WebAssembly size before and after gzip compre
 
 Output is the same as the native `hb` CLI: the `.glb`, studio and filmstrip PNGs are byte-identical to
 `hb` built with `--features portable-math` (see "Determinism" below); path-traced PNGs too when the
-native run uses the same denoiser and tone map (`HB_OIDN=0 HB_AGX_ANALYTIC=1`).
+native run uses the same denoiser and tone map (e.g. `NB_DENOISER=atrous NB_AGX_ANALYTIC=1`).
 
 ## CLI
 
@@ -192,6 +192,45 @@ scene and snapshots. A live set can contain 256 names, 128 MiB in total,
 at most 16,777,216 pixels per image or combined GLB map. Older snapshots
 can hold additional memory. Both builds support image bindings and GLB export.
 Rendering examples require the `pathtrace` feature.
+
+## Matching AgX across machines
+
+The full WebAssembly build uses an analytic AgX fit by default. If you
+have a local AgX Base sRGB table, use the same one here and with native
+`NB_AGX_LUT`. No table is bundled or downloaded.
+
+```js
+import { init, features, agxProfile, setAgxLut } from 'neoblender';
+await init();
+if (features().includes('agx-lut')) {
+  // file is a File from a browser picker. Node can pass readFileSync(path).
+  const id = setAgxLut(new Uint8Array(await file.arrayBuffer()));
+  console.log(id, agxProfile()); // compare with doctor --json → environment.agx_profile
+  const image = mix.png({ look: 'agx-punchy' }); // reuses the existing LightMix frame
+  setAgxLut(null); // return to analytic AgX
+}
+```
+
+The API accepts a string or UTF-8 bytes of a 3D `.cube` on the unit input
+domain, 2–129 samples per axis, up to 64 MiB. Choose an **AgX Base** table
+for the renderer's log-encoded input. A creative grading LUT for display
+RGB expects different input. Errors leave the previous table in place.
+
+The setting applies to future `agx` and `agx-punchy` displays in **all
+sessions of this worker**, including existing previews and opened LightMix
+captures. It does not change accumulated samples, EXR data, `standard`
+or `agx-three`. When combining workers, configure the worker that converts
+the final film to display pixels. The returned ID identifies decoded
+RGB values, so comments and file names can differ.
+
+```sh
+npx --offline neoblender eval scene.nb --pathtrace out.png --look agx \
+  --agx-lut ./AgX_Base_sRGB.cube --json
+```
+
+For the Node CLI, the file must load successfully before any export.
+The JSON report includes `pathtrace.agx_profile`. The JS API reports the
+same value in `renderPathtrace(...).stats.agx_profile`.
 
 ## More samples on visible glass
 
@@ -417,7 +456,7 @@ Everything that needs threads, `dlopen`, subprocesses, sockets or the filesystem
 - `.blend` output, Cycles / EEVEE renders, `neoblender inspect` (persistent Blender daemon over a Unix socket)
 - MP4 / GIF video (ffmpeg subprocess)
 - OIDN denoising (dlopen of Blender's library): the path tracer uses the built-in A-Trous filter
-- Blender's exact AgX LUT (read from Blender.app): the analytic AgX fit is used
+- Automatic discovery of Blender's AgX data. You can [supply a local table](#matching-agx-across-machines).
 - `load("mesh.glb")` and `.obj` / `.stl` / `.3mf` / `.usda` export (file-based APIs); `.glb` export works
 - `neoblender mcp`, `neoblender serve`
 - A single WebAssembly instance runs on one thread. Split row bands between workers for parallel rendering.
@@ -432,7 +471,8 @@ to this package on the example exports and Studio previews in `npm test`.
 Use `../target/release/neoblender` or pass `--hb <path>`. Path tracing also
 depends on the selected denoiser and view transform. For comparisons with
 the browser, use CPU tracing with `NB_DENOISER=atrous NB_AGX_ANALYTIC=1`
-or turn off denoising on both sides and choose `standard`. Some path-traced
+or the same [AgX Base table](#matching-agx-across-machines) and A-Trous.
+You can also disable denoising on both sides and choose `standard`. Some path-traced
 pixels can still differ due to native vector math and floating-point rounding.
 
 ## Building from source

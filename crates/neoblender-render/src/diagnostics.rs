@@ -72,7 +72,7 @@ pub fn diagnostics(warm: bool) -> Value {
                 .into(),
         );
     }
-    let agx = crate::tonemap::agx_lut().is_some();
+    let agx = crate::tonemap::agx_is_exact();
     if !agx {
         notes.push(
             "Using analytic AgX. For a table, unset NB_AGX_ANALYTIC and point NB_AGX_LUT to AgX_Base_sRGB.cube.".into(),
