@@ -7806,6 +7806,9 @@ pub struct AnimRenderStats {
     /// Additional independently traced CPU observations before an aligned
     /// cut. Included in CPU time, excluded from delivered frame counts.
     pub cpu_preroll_frames: usize,
+    /// Additional independently traced observation after an aligned cut
+    /// in centred mode. It is never written to the movie.
+    pub cpu_postroll_frames: usize,
     /// Non-incremental GPU frames lack the animation session's device timestamps.
     pub single_frame_gpu_ms: f64,
     pub single_frame_gpu_frames: usize,
@@ -8778,12 +8781,20 @@ impl AnimSequenceRenderer {
         )));
     }
 
-    pub(crate) fn resolve_cpu_observation(&mut self, frame: PendingAnimFrame) -> PendingAnimFrame {
+    pub(crate) fn resolve_cpu_observation(
+        &mut self,
+        frame: Option<PendingAnimFrame>,
+        centered: bool,
+    ) -> Option<PendingAnimFrame> {
         let Some(history) = self.cpu_history.as_deref_mut() else {
             return frame;
         };
         let start = Instant::now();
-        let result = history.resolve(frame);
+        let result = if centered {
+            history.centered(frame)
+        } else {
+            Some(history.resolve(frame?))
+        };
         self.stats.temporal_ms = history.ms;
         self.stats.temporal_history_pixels = history.changed;
         self.stats.temporal_min_history_pixels = history.min_changed.unwrap_or(0);

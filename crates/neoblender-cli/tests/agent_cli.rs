@@ -503,34 +503,39 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             );
             assert_eq!(details["frames"], 2);
         }
-        let mut cli = Command::new(CLI);
-        cli.current_dir(&dir)
-            .env("NEOBLENDER_DAEMON", "0")
-            .env("NB_DEVICE", "cpu")
-            .env("NB_DISABLE_METAL", "1")
-            .env("NB_DENOISER", "atrous");
-        let saved = std::fs::read(dir.join("movie.mp4")).unwrap();
-        let filtered = run_cli(
-            &mut cli,
-            &[
-                "render",
-                "clip.json",
-                "--mp4",
-                "movie.mp4",
-                "--temporal-filter",
-                "--device",
-                "cpu",
-                "-s",
-                "2",
-                "--json",
-            ],
-            exposure == 0.,
-        );
-        if exposure == 0. {
-            assert_eq!(filtered["artifacts"][0]["details"]["temporal_filter"], "cpu-reproject");
-        } else {
-            assert!(filtered["error"]["message"].as_str().unwrap().contains("rigid"));
-            assert_eq!(saved, std::fs::read(dir.join("movie.mp4")).unwrap());
+        for (flag, kind) in [
+            ("--temporal-filter", "cpu-reproject"),
+            ("--temporal-filter=centered", "cpu-centered"),
+        ] {
+            let mut cli = Command::new(CLI);
+            cli.current_dir(&dir)
+                .env("NEOBLENDER_DAEMON", "0")
+                .env("NB_DEVICE", "cpu")
+                .env("NB_DISABLE_METAL", "1")
+                .env("NB_DENOISER", "atrous");
+            let saved = std::fs::read(dir.join("movie.mp4")).unwrap();
+            let filtered = run_cli(
+                &mut cli,
+                &[
+                    "render",
+                    "clip.json",
+                    "--mp4",
+                    "movie.mp4",
+                    flag,
+                    "--device",
+                    "cpu",
+                    "-s",
+                    "2",
+                    "--json",
+                ],
+                exposure == 0.,
+            );
+            if exposure == 0. {
+                assert_eq!(filtered["artifacts"][0]["details"]["temporal_filter"], kind);
+            } else {
+                assert!(filtered["error"]["message"].as_str().unwrap().contains("rigid"));
+                assert_eq!(saved, std::fs::read(dir.join("movie.mp4")).unwrap());
+            }
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -835,63 +840,91 @@ look(grain=.15)
         let args = [&base[..], pattern].concat();
         run(&args, true, true);
         let raw = decode_rgb_movie(&movie);
-        let paired = [&args[..], &["--temporal-filter"]].concat();
-        let j = run(&paired, true, true);
-        let info = &j["artifacts"][0]["details"];
-        assert_eq!(info["temporal_filter"], "cpu-reproject");
-        assert_eq!(info["static_reuse_frames"], hits, "{j}");
-        assert_eq!(info["cpu_preroll_frames"], 0);
-        assert!(info["temporal_ms"].as_f64().unwrap() > 0.);
-        assert!(info["temporal_history_pixels"].as_u64().unwrap() > 0);
-        let full = decode_rgb_movie(&movie);
-        let stride = 64 * 48 * 3;
-        assert_eq!(full.len(), stride * 17);
-        assert!(full[..stride] == raw[..stride]);
-        assert!(full != raw);
-        assert!(full[..stride] != full[4 * stride..5 * stride]);
-        run(&paired, false, true);
-        assert!(decode_rgb_movie(&movie) == full);
-        for (span, start, count) in [
-            ("120:124", 0, 5),
-            ("123:133", 3, 11),
-            ("127:127", 7, 1),
-            ("136:136", 16, 1),
+        let mut past = None;
+        for (flag, kind, centered) in [
+            ("--temporal-filter", "cpu-reproject", false),
+            ("--temporal-filter=centered", "cpu-centered", true),
         ] {
-            let cut = run(&[&paired[..], &["--mp4-range", span]].concat(), true, true);
-            let info = &cut["artifacts"][0]["details"];
-            assert_eq!(info["cpu_preroll_frames"], usize::from(start > 0));
-            assert_eq!(info["cpu_frames"], count);
-            assert!(
-                decode_rgb_movie(&movie) == full[start * stride..(start + count) * stride],
-                "{span}"
-            );
+            let paired = [&args[..], &[flag]].concat();
+            let j = run(&paired, true, true);
+            let info = &j["artifacts"][0]["details"];
+            assert_eq!(info["temporal_filter"], kind);
+            assert_eq!(info["static_reuse_frames"], hits, "{j}");
+            assert_eq!(info["cpu_preroll_frames"], 0);
+            assert!(info["temporal_ms"].as_f64().unwrap() > 0.);
+            assert!(info["temporal_history_pixels"].as_u64().unwrap() > 0);
+            let full = decode_rgb_movie(&movie);
+            let stride = 64 * 48 * 3;
+            assert_eq!(full.len(), stride * 17);
+            if centered {
+                assert_eq!(info["cpu_postroll_frames"], 0);
+                let one: &Vec<u8> = past.as_ref().unwrap();
+                assert!(one[16 * stride..] == full[16 * stride..]);
+                assert!(full != *one);
+            } else {
+                assert!(full[..stride] == raw[..stride]);
+                past = Some(full.clone());
+            }
+            assert!(full != raw);
+            assert!(full[..stride] != full[4 * stride..5 * stride]);
+            run(&paired, false, true);
+            assert!(decode_rgb_movie(&movie) == full);
+            for (span, start, count) in [
+                ("120:120", 0, 1),
+                ("120:124", 0, 5),
+                ("126:127", 6, 2),
+                ("123:133", 3, 11),
+                ("127:127", 7, 1),
+                ("136:136", 16, 1),
+            ] {
+                let cut = run(&[&paired[..], &["--mp4-range", span]].concat(), true, true);
+                let info = &cut["artifacts"][0]["details"];
+                assert_eq!(info["cpu_preroll_frames"], usize::from(start > 0));
+                if centered {
+                    assert_eq!(info["cpu_postroll_frames"], usize::from(start + count < 17));
+                }
+                assert_eq!(info["frames"], count);
+                assert_eq!(info["cpu_frames"], count);
+                assert_eq!(
+                    info["cpu_traced_frames"].as_u64().unwrap() + info["static_reuse_frames"].as_u64().unwrap(),
+                    count as u64
+                );
+                assert!(
+                    decode_rgb_movie(&movie) == full[start * stride..(start + count) * stride],
+                    "{span}"
+                );
+            }
         }
     }
     std::fs::write(&movie, b"old clip").unwrap();
     let still = dir.join("still.png");
     std::fs::write(&still, b"keep").unwrap();
-    for flags in [
-        &["--no-temporal"][..],
-        &["--no-denoise"],
-        &["--shutter", "0.2"],
-        &["--device", "gpu"],
-        &["-W", "2"],
-    ] {
-        let error = run(
-            &[&base[..3], &["--temporal-filter", "--pt", "still.png"], flags].concat(),
-            true,
-            false,
-        );
-        assert!(
-            error["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("--temporal-filter"),
-            "{error}"
-        );
+    for flag in ["--temporal-filter", "--temporal-filter=centered"] {
+        for flags in [
+            &["--no-temporal"][..],
+            &["--no-denoise"],
+            &["--shutter", "0.2"],
+            &["--device", "gpu"],
+            &["-W", "2"],
+        ] {
+            let error = run(&[&base[..3], &[flag, "--pt", "still.png"], flags].concat(), true, false);
+            assert!(
+                error["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("--temporal-filter"),
+                "{error}"
+            );
+        }
+        run(&["--mp4", "clip.mp4", flag], true, false);
+        run(&["--pt", "still.png", flag], true, false);
     }
-    run(&["--mp4", "clip.mp4", "--temporal-filter"], true, false);
-    run(&["--pt", "still.png", "--temporal-filter"], true, false);
+    run(
+        &[&base[..], &["--temporal-filter", "--temporal-filter=centered"]].concat(),
+        true,
+        false,
+    );
+    run(&[&base[..], &["--temporal-filter=unknown"]].concat(), true, false);
     assert_eq!(std::fs::read(&movie).unwrap(), b"old clip");
     assert_eq!(std::fs::read(&still).unwrap(), b"keep");
     std::fs::remove_dir_all(dir).unwrap();

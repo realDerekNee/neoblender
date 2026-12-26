@@ -436,7 +436,17 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
             &mut device,
         )?;
     }
-    if args.iter().any(|a| a == "--temporal-filter") && (movie.is_none() || rigid.is_none()) {
+    if args
+        .iter()
+        .any(|a| a.starts_with("--temporal-filter=") && a != "--temporal-filter=centered")
+    {
+        return Err("expected --temporal-filter or --temporal-filter=centered".into());
+    }
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--temporal-filter" | "--temporal-filter=centered"))
+        && (movie.is_none() || rigid.is_none())
+    {
         return Err("--temporal-filter requires a rigid Three.js clip and --mp4".into());
     }
     if movie.is_some() && opt(args, &["--seed"]).is_some() && args.iter().any(|a| a == "--no-temporal") {
@@ -467,7 +477,12 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
                     movie_args.extend([flags[0].into(), value.into()]);
                 }
             }
-            for flag in ["--no-denoise", "--no-temporal", "--temporal-filter"] {
+            for flag in [
+                "--no-denoise",
+                "--no-temporal",
+                "--temporal-filter",
+                "--temporal-filter=centered",
+            ] {
                 if args.iter().any(|a| a == flag) {
                     movie_args.push(flag.into());
                 }
@@ -486,7 +501,7 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         match args[j].as_str() {
             "--glass-samples" | "--seed" if movie_only => j += 2,
             "--mp4" | "--mp4-range" | "--agx-lut" => j += 2,
-            "--mp4-pathtrace" | "--temporal-filter" => j += 1,
+            "--mp4-pathtrace" | "--temporal-filter" | "--temporal-filter=centered" => j += 1,
             "--to" => {
                 let target = args.get(j + 1).ok_or("missing --to target")?;
                 if !["blend", "glb"].contains(&target.as_str()) {

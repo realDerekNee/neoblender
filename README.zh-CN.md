@@ -431,6 +431,11 @@ neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product
 neoblender eval examples/02_studio_product_turntable.nb --device cpu \
   --pathtrace out/glass.png --glass-samples 24 -s 12 -W 640 -H 480 --json
 
+# CPU 在零快门时可用前后两帧降低闪烁。输出会延迟一帧。
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --mp4 out/steady.mp4 --mp4-pathtrace --temporal-filter=centered \
+  --glass-samples 24 -s 12 -W 640 -H 480 --json
+
 # 路径追踪视频，快门持续半帧。CPU 每像素的 16 次采样分给 4 个姿态，每个姿态 4 次。
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
   --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
