@@ -1,10 +1,11 @@
-// Minimal PNG decoder (8-bit RGBA / RGB, non-interlaced) for comparing renders pixel by pixel.
+// Minimal PNG decoder (8-bit RGBA / RGB / indexed, non-interlaced) for comparing renders pixel by pixel.
 import { inflateSync } from 'node:zlib';
 
 export function decodePng(buf) {
   const b = Buffer.from(buf);
   let off = 8, width = 0, height = 0, ctype = 0;
   const idat = [];
+  let palette, alpha;
   while (off < b.length) {
     const len = b.readUInt32BE(off);
     const type = b.toString('latin1', off + 4, off + 8);
@@ -13,10 +14,12 @@ export function decodePng(buf) {
       width = data.readUInt32BE(0); height = data.readUInt32BE(4);
       if (data[8] !== 8 || data[12] !== 0) throw new Error('unsupported PNG');
       ctype = data[9];
-    } else if (type === 'IDAT') idat.push(data);
+    } else if (type === 'PLTE') palette = data;
+    else if (type === 'tRNS') alpha = data;
+    else if (type === 'IDAT') idat.push(data);
     off += 12 + len;
   }
-  const bpp = ctype === 6 ? 4 : ctype === 2 ? 3 : 0;
+  const bpp = ctype === 6 ? 4 : ctype === 2 ? 3 : ctype === 3 && palette ? 1 : 0;
   if (!bpp) throw new Error('unsupported PNG color type ' + ctype);
   const raw = inflateSync(Buffer.concat(idat));
   const stride = width * bpp;
@@ -35,6 +38,13 @@ export function decodePng(buf) {
       line[x] = v & 255;
     }
     for (let x = 0; x < width; x++) {
+      if (ctype === 3) {
+        const i = line[x], at = (y * width + x) * 4;
+        if (3 * i + 3 > palette.length) throw new Error('invalid palette index');
+        for (let k = 0; k < 3; k++) out[at + k] = palette[3 * i + k];
+        out[at + 3] = alpha?.[i] ?? 255;
+        continue;
+      }
       for (let k = 0; k < bpp; k++) out[(y * width + x) * 4 + k] = line[x * bpp + k];
       if (bpp === 3) out[(y * width + x) * 4 + 3] = 255;
     }

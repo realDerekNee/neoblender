@@ -43,6 +43,58 @@ fn direct(kind: Packing, first: Option<&ImageMap>, second: Option<&ImageMap>) ->
 }
 
 impl TextureWriter {
+    // Encode independent atlas layers together, then append them to the
+    // GLB in the same deterministic order as the serial path. One material
+    // at a time, with at most 32 MiB of input in flight. Packed pairs and
+    // external files still go through their ordinary paths.
+    pub(super) fn prepare_images(&mut self, maps: &neoblender_ir::MaterialMaps) {
+        use rayon::prelude::*;
+        if cfg!(target_arch = "wasm32") {
+            return;
+        }
+        let base = maps
+            .base_color
+            .as_ref()
+            .filter(|m| direct(Packing::BaseAlpha, Some(m), maps.alpha.as_ref()));
+        let orm = maps
+            .roughness
+            .as_ref()
+            .filter(|m| direct(Packing::RoughMetal, Some(m), maps.metallic.as_ref()));
+        let mut inputs: Vec<(&str, &Image)> = Vec::new();
+        let mut bytes = 0;
+        for map in [
+            base,
+            orm,
+            maps.normal.as_ref(),
+            maps.ao.as_ref(),
+            maps.emissive.as_ref().filter(|_| !maps.unlit),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let Some(image) = self.sources.get(&map.path) else {
+                continue;
+            };
+            let n = image.rgba.len();
+            if n < 65536
+                || bytes + n > 32 << 20
+                || self.image_of.contains_key(&map.path)
+                || inputs.iter().any(|(path, _)| *path == map.path)
+            {
+                continue;
+            }
+            bytes += n;
+            inputs.push((&map.path, image));
+        }
+        if inputs.len() > 1 && rayon::current_num_threads() > 1 {
+            let encoded = inputs
+                .into_par_iter()
+                .map(|(path, image)| (path.to_owned(), image.encode_png()))
+                .collect::<Vec<_>>();
+            self.ready.extend(encoded);
+        }
+    }
+
     pub(super) fn combined(
         &mut self,
         bin: &mut BinBuilder,

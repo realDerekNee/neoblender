@@ -232,6 +232,7 @@ struct BaseGeomAccessors {
 #[derive(Default)]
 struct TextureWriter {
     sources: neoblender_ir::SceneImages,
+    ready: HashMap<String, Result<Vec<u8>, String>>,
     error: Option<String>,
     images: Vec<Value>,
     samplers: Vec<Value>,
@@ -256,7 +257,10 @@ impl TextureWriter {
             None => {
                 let res = if let Some(image) = self.sources.get(&map.path) {
                     use neoblender_image::ImageExt;
-                    image.encode_png().map(|b| (b, "png"))
+                    self.ready
+                        .remove(&map.path)
+                        .unwrap_or_else(|| image.encode_png())
+                        .map(|b| (b, "png"))
                 } else {
                     std::fs::read(&map.path)
                         .map_err(|e| e.to_string())
@@ -421,6 +425,7 @@ fn build_material_json(
 
     // Image maps: embedded PNG / JPEG textures.
     if let Some(mp) = maps {
+        tex.prepare_images(mp);
         let pbr = m
             .get_mut("pbrMetallicRoughness")
             .and_then(Value::as_object_mut)
