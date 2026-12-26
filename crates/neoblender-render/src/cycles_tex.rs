@@ -256,6 +256,19 @@ fn octave<const N: usize>(points: [[f32; 3]; N], fscale: f32) -> [f32; N] {
     }
     let (center, _) = lattice(scaled[0]);
     let hashes = corner_hashes(center);
+    // With NEON, checking the whole footprint once lets all three
+    // interpolations reuse the vector gradient selectors. Scalar WASM
+    // benefits from the point-by-point path below even on a shared cell.
+    #[cfg(target_arch = "aarch64")]
+    {
+        let input = scaled.map(lattice);
+        if input.iter().all(|&(cell, _)| cell == center) {
+            return input.map(|(_, frac)| {
+                let r = interpolate(hashes, frac);
+                0.9820 * if r.is_finite() { r } else { 0.0 }
+            });
+        }
+    }
     scaled.map(|p| {
         let (cell, frac) = lattice(p);
         let h = if cell == center { hashes } else { corner_hashes(cell) };
@@ -828,6 +841,27 @@ mod tests {
                     let got = fbm(points, detail, 0.56, 1.97, norm, Filter::new(0.)).map(f32::to_bits);
                     assert_eq!(got, want);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn common_bump_cells_preserve_each_coordinate_and_axis() {
+        // Same-cell triples are the usual case at low octaves. At higher
+        // scales only one tangent may leave the cell, in either direction.
+        let mut state = 27u32;
+        let mut axis = || {
+            state = hash_uint3(state, 13, 5);
+            state as f32 / u32::MAX as f32 * 8. - 4.
+        };
+        for _ in 0..4096 {
+            let p = [axis(), axis(), axis()];
+            let dx = [p[0] + 0.0002, p[1] - 0.0007, p[2] + 0.0004];
+            let dy = [p[0] - 0.0006, p[1] + 0.0003, p[2] - 0.0005];
+            for scale in [1., 16., 128., 1024.] {
+                let points = [p, dx, dy];
+                let single = points.map(|q| snoise_3d(q.map(|x| scale * x)).to_bits());
+                assert_eq!(octave(points, scale).map(f32::to_bits), single);
             }
         }
     }
