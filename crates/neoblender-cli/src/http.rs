@@ -95,6 +95,7 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
             let studio_samples = requests::studio_samples(args, mode != "pathtrace")?;
             let (background, opts) = requests::render_options(&session.scene, args, mode, (w, h))?;
             let png = if mode == "pathtrace" {
+                let _core = neoblender_render::studio_render_scope(&session.scene);
                 let ev = session.evaluate_frame(frame.unwrap_or(session.scene.timeline.start_frame as f64));
                 let (img, _) = background.render(&session.scene, &ev, &opts)?;
                 img.encode_png()

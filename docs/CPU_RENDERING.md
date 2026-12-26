@@ -594,6 +594,15 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
 
 ## What is reused
 
+- The CLI and the two stateful APIs choose the renderer for each request.
+  A scene with a studio grade uses the alternate core for non-metre
+  units or if a visible mesh has local bounds beyond ±20 units. Only
+  referenced meshes are inspected, once each. An explicit
+  `NB_RENDER_CORE=0` or `1` overrides this choice. The automatic selection
+  stays on the calling thread and ends with the request. Replacing a
+  millimetre shot with a metre-scale model no longer changes the latter's
+  renderer. In Rust, retain the guard from `studio_render_scope(&scene)`
+  for the duration of rendering when you want the same selection.
 - A CPU movie keeps at most one prepared scene across frames. It checks
   every object and bone transform before reuse. A pan or lens change
   updates the camera rays, projected background and pixel footprint.

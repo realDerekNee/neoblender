@@ -117,28 +117,6 @@ pub fn parse_presets(list: &str) -> Result<Vec<String>, String> {
         .collect()
 }
 
-/// The classic path is the default. Only studio shots at large coordinates (millimetre or centimetre units, or
-/// anything more than 20 units from the origin) render on the speed kernel (`NB_RENDER_CORE`), which alone fixes their
-/// Metal streaks. Metre-scale shots stay classic: at equal quality the kernel was no faster there (eq6) and it hung on
-/// two 8192-spp references. A value the caller set wins either way (`NB_RENDER_CORE=1` opts in to the kernel).
-pub fn prefer_core_for(scene: &neoblender_ir::Scene) {
-    if scene.environment.grade.is_none() || neoblender_ir::envvar::var_os("RENDER_CORE").is_some() {
-        return;
-    }
-    let far = scene.meshes.iter().any(|(id, m)| {
-        let used = scene.objects.values().any(|o| o.visible && &o.mesh_id == id);
-        used && m.aabb().is_valid() && {
-            let b = m.aabb();
-            [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
-                .iter()
-                .any(|v| v.abs() > 20.0)
-        }
-    });
-    if scene.units != neoblender_ir::Units::Meters || far {
-        std::env::set_var("NB_RENDER_CORE", "1");
-    }
-}
-
 /// One trace, every light balance (`neoblender_kernel::shot::balances`): the scene captured once by light group,
 /// then relit per balance and laid out in a grid with the labels under each picture. `capture` is the script
 /// evaluated with [`SceneSession::set_shot_capture`] (every light of each shot on at its preset power, dormant ones

@@ -1215,7 +1215,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if table.is_some() && shots_out.is_none() && !agx::applies(look) {
         return Err("--agx-lut requires the agx or agx-punchy view".into());
     }
-    studio_shots::prefer_core_for(&session.scene);
+    let _core = neoblender_render::studio_render_scope(&session.scene);
     // The scene's pinned clamp / glossy filter, before any render reads the integrator switches.
     neoblender_render::apply_render_settings(&session.scene);
     for out_str in &outs {
