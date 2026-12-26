@@ -303,9 +303,10 @@ class ScoreRows(unittest.TestCase):
         package = dict(run="test-run", status="package_verified", revisions={"main": "a", "candidate": "b"},
                        files={"main/production": "main-sha", "candidate/production": "candidate-sha"})
         pin = store(self.work / "package-fea703ff/checks.json", package)
+        old_sha = store(prior / "scene.json", dict(environment=dict(hdri_path="old/world.hdr")))
         old = dict(scene="classroom", cap=96, target=target, source="classroom.blend", inputs={}, saved_camera={},
                    binaries=dict(main="main-sha", candidate="candidate-sha"), reference={}, blender_sha256="blend",
-                   oidn_sha256="oidn", capture=dict(saved_view="Standard", sha256={"scene.json": "old-scene"}))
+                   oidn_sha256="oidn", capture=dict(saved_view="Standard", sha256={"scene.json": old_sha}))
         store(prior / "summary.json", old)
         lease(prior, "classroom-000-1-cycles", "cycles", [], False)
         frame = "round-1/cycles/frame.png"
@@ -321,10 +322,10 @@ class ScoreRows(unittest.TestCase):
         if not stopped:
             self.png(src / frame)
         lease(src, "classroom-000-export", "export", [])
-        scene = store(src / "scene.json", "new-scene")
+        scene = store(src / "scene.json", dict(environment=dict(hdri_path="new/world.hdr")))
         doc = dict(old, visual_only=True, timing_valid=False, arms=arms, revisions=package["revisions"],
                    contested_sha256=pins, status="stopped" if stopped else "visual_only",
-                   capture=dict(saved_view="Standard", sha256={"scene.json": scene}), rebased_scene_sha256="old-scene")
+                   capture=dict(saved_view="Standard", sha256={"scene.json": scene}), rebased_scene_sha256=old_sha)
         for role in ("main", "candidate"):
             label = "classroom-000-1-" + role
             request = dict(name="classroom", out="scratch/input", tag=role + "-1", height=1080, profile="scene",
@@ -379,6 +380,12 @@ class ScoreRows(unittest.TestCase):
         (src / "summary.json").write_text(json.dumps(doc))
         scene = report.describe(self.work, "classroom", "Classroom", doc["target"], {"path": src.name})
         self.assertIn("哈希不符", scene["missing"]["candidate"])
+        path = src / "scene.json"
+        path.write_text(json.dumps(dict(environment=dict(hdri_path="new/world.hdr"), moved=True)))
+        doc["capture"]["sha256"]["scene.json"] = report.sha256(path)
+        (src / "summary.json").write_text(json.dumps(doc))
+        with self.assertRaisesRegex(ValueError, "changed Classroom capture"):
+            self.build("classroom")
 
 
 if __name__ == "__main__":

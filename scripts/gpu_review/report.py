@@ -148,7 +148,13 @@ def classroom_visual(work, source, target, doc):
         export, _ = classroom_lease(source, "classroom-000-export", "export")
         captured = doc["capture"]["sha256"]
         checked_file(source / "scene.json", captured["scene.json"])
+        # The temporary export folder changes. Rebase only the HDR path,
+        # exactly as production_visual.verify_capture did before the run.
+        before, after = prior / "scene.json", source / "scene.json"
+        old_hdr, new_hdr = (json.dumps(load(p)["environment"]["hdri_path"]).encode() for p in (before, after))
+        raw = after.read_bytes()
         if (not export["valid"] or doc["capture"]["saved_view"] != old["capture"]["saved_view"]
+                or raw.count(new_hdr) != 1 or raw.replace(new_hdr, old_hdr) != before.read_bytes()
                 or {**captured, "scene.json": doc["rebased_scene_sha256"]} != old["capture"]["sha256"]):
             raise ValueError("changed Classroom capture")
     finished = True
@@ -173,6 +179,8 @@ def classroom_visual(work, source, target, doc):
                 raise ValueError("wrong Classroom production binary or request")
             pair = HERE.parents[2] / "neo-gpu-integration/.integrate" / ci["run"] / "metal-pair"
             if pair.is_dir():
+                if Path(program) != pair / role / "production":
+                    raise ValueError("different Classroom production path")
                 checked_file(pair / role / "production", doc["binaries"][role])
         finished = arm["status"] == "visual_only"
         if finished:
@@ -181,7 +189,8 @@ def classroom_visual(work, source, target, doc):
             checked_file(source / "round-1" / role / "frame.rgb", arm["rgb_sha256"])
     if doc["status"] == "visual_only" or any(a.get("png_sha256") for k, a in arms.items() if k != "cycles"):
         display, _ = classroom_lease(source, "classroom-000-1-display", "display")
-        if not finished or not display["valid"] or not all(a.get("png_sha256") for a in arms.values()):
+        if (not finished or not display["valid"]
+                or (doc["status"] == "visual_only" and not all(a.get("png_sha256") for a in arms.values()))):
             raise ValueError("unverified Classroom display")
     return dict(doc, rounds=[dict(seed=seed, order=list(arms), arms=arms)])
 
@@ -428,7 +437,10 @@ def describe(folder, scene, title, target, notes):
     if doc and ("arms" in doc or source == folder / "classroom-visual"):
         if scene != "classroom":
             raise ValueError("unexpected production visual summary")
-        doc = classroom_visual(folder, source, target, doc)
+        try:
+            doc = classroom_visual(folder, source, target, doc)
+        except (KeyError, TypeError, IndexError) as exc:
+            raise ValueError("incomplete Classroom visual record") from exc
     check_registration(scene, target, doc, source)
     state = STATES.get(doc.get("status"), "未测")
     if notes.get("state") and notes["state"] != state and not (doc and notes["state"] == "未测"):
