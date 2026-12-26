@@ -21,6 +21,7 @@ mod site;
 mod snapshot;
 mod tracks;
 mod transaction;
+mod weather;
 use placement::Support;
 
 #[derive(Debug, Clone)]
@@ -2468,6 +2469,7 @@ impl SceneSession {
                 Ok(Value::Unit)
             }
             "look" => self.look(&a),
+            "weather" => self.weather(&a),
             "env" => {
                 let preset_s = a.str_or(0, "preset", "studio_softbox")?;
                 let preset = match preset_s.to_ascii_lowercase().as_str() {
@@ -3545,6 +3547,7 @@ impl SceneSession {
                     "pivot",
                     "tree",
                     "shrub",
+                    "weather",
                     "ridge",
                     "paving",
                     "curb",

@@ -281,6 +281,8 @@ fn panel_basis(center: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3]) {
     (c, u, v)
 }
 
+mod weather;
+
 /// Evaluate analytical HDR studio / sky environment radiance along world-space direction `dir` (Z-up).
 pub fn eval_environment(env: &Environment, dir: Vec3) -> [f32; 3] {
     let d_vec = dir.normalized();
@@ -419,6 +421,9 @@ pub fn eval_environment(env: &Environment, dir: Vec3) -> [f32; 3] {
             col[2] += p3 * 3.4;
 
             col
+        }
+        EnvPreset::Dawn | EnvPreset::Noon | EnvPreset::CloudBank | EnvPreset::Moonlit => {
+            weather::radiance(env.preset, d)
         }
         EnvPreset::Solid => env.bg_color,
         // Cheap stand-in for the studio rasterizer only: the path tracer and the .blend bake the physical sky
