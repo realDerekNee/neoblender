@@ -1,5 +1,40 @@
 # GPU review on the shared Studio
 
+## PR 72 Studio run with prebuilt workers
+
+Use the paired GitHub Actions artifact from the same macOS job. The two
+release builds must contain the same review-only command monitor. Compare
+the archive hash against the upload job log before extracting it. Check
+the base and head hashes against the PR event, independently of the archive.
+No Cargo or Xcode invocation is needed on the Studio.
+
+```sh
+python3 -B scripts/gpu_review/verify_ci.py --artifacts "$PAIR" --run "$CI_RUN" \
+  --main "$BASE_SHA" --candidate "$HEAD_SHA" --out "$BATCH/probe" --probe
+```
+
+The probe uses the installed FIFO and a separate glass fixture. It checks
+the native arm64 signatures, instrumented binaries, library manifest,
+embedded compiler key, actual device, completed command counts and GPU
+backend on each worker. The main probe uses the generic shader. The
+candidate probe tests the preamble for the product scenes. The renderer
+can still build pipelines for other specializations at runtime.
+
+Start with [the project checks](projects.md) and [native products](products.md).
+Use [the motion checks](motion.md) for the two short lens sequences.
+Every hardware call takes a fresh ticket under the same FIFO. Abort below
+4 GB free or at the lease deadline and skip any scene that has already
+experienced a GPU error. Keep the two shorter serial trace limits and the
+100 ms per-command check enabled. Commands already submitted to Metal
+cannot be withdrawn. The monitor observes buffers inside Neo workers.
+It cannot report the duration of individual Blender commands.
+
+Use `python3 -B scripts/gpu_review/report.py "$BATCH"` to inspect a
+single batch. Store scene directories in `work/` under their registered
+names. `review.json` supplies human findings, preferred zoom centers,
+version labels and optional scene-directory overrides. The page and CSV
+are generated in `review/` using original images and actual worker results.
+
 ## Ten README scenes, offline inventory
 
 Run `python3 -B scripts/gpu_review/inventory.py` with Python 3.11 or newer.
@@ -33,7 +68,7 @@ absolute bias at most 2% overall and 3% per channel. Perfume needs 200%
 nearest-neighbor inspection of the dark interior, right edge and reflection.
 Publish no ratio for missing, failed or unsupported rows.
 
-## Separate diagnostic runner for native stills
+## Earlier source-build diagnostic for native stills
 
 Use Python 3.11+ with NumPy, Pillow and SciPy. The offline check reads only
 the six product inputs from the Studio's R22 archive and the corresponding

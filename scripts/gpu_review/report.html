@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NeoBlender · Metal 实机评审</title>
+<style>
+*{box-sizing:border-box}html{background:#101114;color:#eee;font:15px/1.6 system-ui,-apple-system,sans-serif;scroll-padding-top:28px}
+body{max-width:1480px;margin:auto;padding:32px clamp(15px,4vw,70px) 80px}
+header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #3a3c41;padding-bottom:14px}
+header b,small,figcaption,.tools,summary{font-size:13px;letter-spacing:.02em}a,summary,.tools button{color:#a6e8d5;cursor:pointer}
+a{text-decoration:none}a:hover{text-decoration:underline}h1{font-size:clamp(27px,4vw,50px);letter-spacing:-.04em;line-height:1.08;margin:.85em 0 .4em}h2{font-size:24px;line-height:1.25;font-weight:560;margin:0}
+p{color:#c3c7ce;max-width:75em}small,.tools span,h2 span{color:#949aa7}h2 span{font-size:14px;font-variant-numeric:tabular-nums;margin-right:.6em}
+nav,details,.tools,.rail{margin:15px 0}nav{display:flex;gap:20px;flex-wrap:wrap}section{padding:32px 0 22px;border-top:1px solid #393c41}
+.title,.tools{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}.title{justify-content:space-between;margin-bottom:18px}
+.strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+figure{margin:0;min-width:0}.frame{aspect-ratio:1.65;background:#090a0c;position:relative;overflow:hidden;display:grid;place-items:center}
+figure img{width:100%;height:100%;object-fit:contain;position:absolute;cursor:zoom-in}.empty{font-size:13px;color:#787d88;text-align:center}
+figcaption{text-align:center;padding-top:6px;color:#bcc2ce}.tools button{background:none;font-size:13px;border:1px solid #44534f;padding:6px 14px;border-radius:5px}
+.zoom .frame img{width:var(--w);height:var(--h);left:calc(var(--x) * (100% - var(--w)));top:calc(var(--y) * (100% - var(--h)));image-rendering:pixelated;cursor:crosshair}
+.motion{display:block;width:100%;max-width:1200px;height:auto;margin:18px auto}
+.rail{overflow-x:auto}table{width:100%;border-collapse:collapse;font:14px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+th,td{padding:9px 15px;border-bottom:1px solid #2c3034;text-align:right}th{font-weight:500}tr :first-child{text-align:left;padding-left:0}thead{color:#959da6}tbody tr:hover{background:#181b20}
+@media(max-width:680px){.strip{grid-template-columns:1fr}.frame{max-height:55vh}.title{gap:5px}th,td{padding:8px 9px}section{padding:22px 0}header{align-items:flex-start;flex-direction:column}}
+</style>
+<header><b>NEOBLENDER　 /　 METAL</b><small>{{versions}}</small></header>
+<h1>十景实机对照</h1><p>{{intro}}</p>
+<nav><a href="#spring">十景并排图 ↓</a><a href="#speaker_light">音箱接触阴影</a><a href="#zoom">镜头推拉</a><a href="#focus">拉焦</a><a href="scores.csv" download>下载成绩表</a><a href="data.json" download>逐轮数据</a></nav>
+<div class="rail"><table id="scores"><thead><tr><th>场景</th><th>Cycles 5.3 · 秒</th><th>main · 秒</th><th>候选 · 秒</th><th>画质与证据</th></tr></thead><tbody>{{scores}}</tbody></table></div>
+<p>表中为热帧耗时中位数。每个进程先跑一帧，再计两次热帧。进程总耗时另计启动与输出。横线表示未取得可核验数据。没有通过同画质检查的场景不计算加速比。</p>
+<p>基准采用独立的高样本 Cycles 线性图。每个种子的残差噪声须不高于同期 Cycles，整图能量偏差不超过 2%，任一色通道偏差不超过 3%。香水还要检查瓶内暗部、右缘与倒影。音箱为十景外的单独回归。</p>
+{{panels}}
+<script>
+for(const section of document.querySelectorAll('section:has(.strip)')){
+ const images=[...section.querySelectorAll('.frame img')],button=section.querySelector('button')
+ if(!images.length){section.querySelector('.tools').hidden=true;section.querySelector('.tools').style.display='none';continue}
+ function sync(e){
+   const box=e.currentTarget.parentElement.getBoundingClientRect()
+   section.style.setProperty('--x',Math.max(0,Math.min(1,(e.clientX-box.left)/box.width)))
+   section.style.setProperty('--y',Math.max(0,Math.min(1,(e.clientY-box.top)/box.height)))
+ }
+ function toggle(){
+   const on=section.classList.toggle('zoom')
+   button.textContent=on?'恢复全图':'放大至 200%'
+   for(const im of images){im.style.setProperty('--w',2*im.naturalWidth+'px');im.style.setProperty('--h',2*im.naturalHeight+'px')}
+ }
+ button.onclick=toggle
+ for(const im of images){im.onpointermove=e=>{if(section.classList.contains('zoom'))sync(e)};im.onclick=e=>{if(!section.classList.contains('zoom'))sync(e);toggle()}}
+}
+</script>
+</html>

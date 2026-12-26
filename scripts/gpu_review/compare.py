@@ -210,7 +210,7 @@ def compare(ctx, images, metrics, left, right):
     return dict(passed=linear and not bad, linear=linear, failed_crops=bad)
 
 
-def measure(ctx, ref, binaries, folder, index, seed):
+def measure(ctx, ref, binaries, folder, index, seed, *, process_guard=None):
     import oidn_commands
     ctx.temp = ctx.out = folder / str(seed)
     ctx.temp.mkdir()
@@ -228,6 +228,8 @@ def measure(ctx, ref, binaries, folder, index, seed):
                                   rt=cy["transport"]["rt"], denoiser=cy["sampling"]["denoiser"],
                                   sampling=cy["sampling"], adaptive_checks=None)
         for role in order:
+            if process_guard is not None:
+                ctx.env["NB_CACHE_DIR"] = str(folder / "cache" / role)
             if role == "main":
                 films[role], hashes[role], clocks[role], peaks[role], receipts[role] = main_film(
                     ctx, t, binaries[role], seed)
@@ -242,10 +244,20 @@ def measure(ctx, ref, binaries, folder, index, seed):
                 check(peaks[role] < 100 and "NB_OIDN_LIMIT " not in (t.path / "native.log").read_text(),
                       "candidate Metal command out of budget")
                 tag = "native"
-            peaks[role + "_trace"] = serial_receipt((t.path / (tag + ".log")).read_text())
+            log = (t.path / (tag + ".log")).read_text()
+            if process_guard is not None:
+                evidence = process_guard(log, cy["transport"]["devices"])
+                receipts[role].update(process_guard=evidence, devices=[evidence["device"]])
+                peaks[role + "_process"] = evidence["peak_ms"]
+            peaks[role + "_trace"] = serial_receipt(log)
     oidn = oidn_commands.collect(t.path, t.meta)
-    check(oidn and not oidn["issues"] and not oidn["over"], "invalid OIDN receipt")
-    peaks["candidate_oidn"] = oidn["peak"]["ms"]
+    # Matched CI builds can carry a whole-process guard instead of the
+    # optional OIDN probe. Its peak cannot stand in for a filter-only peak.
+    if process_guard is not None and "NB_OIDN_COMMANDS" not in (t.path / "native.log").read_text():
+        peaks["candidate_oidn"] = None
+    else:
+        check(oidn and not oidn["issues"] and not oidn["over"], "invalid OIDN receipt")
+        peaks["candidate_oidn"] = oidn["peak"]["ms"]
     with ctx.queue.take(label + "-display") as display:
         ctx.display(display, "display", list(films.items()))
     metrics = {k: score(read(path, ctx.shape, hashes[k]), ctx.ref) for k, path in films.items()}
