@@ -3,9 +3,11 @@
 
 ## First picture
 Use the native .nb DSL, metres, +Z up and −Y front. See SKILL.md for complete object, interior and hinge examples.
-- Objects: bevel, rotate then place. For a group start with `shot("hero_light", subject="all", aspect="1:1", angle=(24,16), fill=0.84)`. Match the output ratio. For pale or reflective parts try `color=#8995a5, key=-0.45` on the shot. Use packshot for white backgrounds.
-- Rooms or motion: fixed camera, area key and soft fill. Check clearances and the entire path. Parent moving details to an empty at the pivot. Negative Y rotation raises +X. Sample the middle too.
-- Run `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 384 -H 384 -s 8`. Inspect warnings, framing and the actual PNG. Check silhouette, supports, visible details and highlights. On follow-ups keep unrelated choices fixed.
+- Start with bright neutral daylight. Reserve dark styling for requests that call for it. Bevel, rotate then place. Try `shot("hero_light", subject="all", angle=(24,16), fill=0.84)` with automatic framing, power and backdrop. Use packshot for pure white.
+- Buildings need depth, supports, window reveals, joints, railings and a little site context. Check the camera-facing side and roof slope. For rooms use a broad key and soft fill. Fixed-position lights take `energy=` in watts.
+- Motion needs a fixed support and a visible pivot or guide. Parent moving details to an empty. Negative Y rotation raises +X. Verify start, middle, end and the clearance between parts.
+- Run `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 768 -H 768 -s 8`. Inspect warnings and open the PNG. Check silhouette, contact, clearances and highlights.
+- Once the picture is correct, make a separate detail pass. Add functional features at real scale, finish edges and connections, render again and inspect the whole frame. Preserve unrelated details on edits.
 - CLI shots use the evaluation size, HTTP uses the eval size and MCP assumes square. Explicit aspect wins. Reissue the shot to change framing for a different output.
 
 ## MCP Tools (5 fused tools, ~1370 schema tokens)

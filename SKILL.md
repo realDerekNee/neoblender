@@ -9,18 +9,36 @@ Prefer the compact DSL. Trusted `import bpy` scripts: `neoblender bpy script.py 
 
 ## First picture
 
+Default to bright, clean daylight with a clear focal point and readable shadows.
+Use low-key lighting only for an explicit mood or night brief.
 Before writing, list the visible cues that distinguish the requested subject, the
-part that must stay unobstructed and what must stay fixed across edits. Design
-at thumbnail size. Put secondary details at least two pixels wide. Spend the
+part that must stay unobstructed and what must stay fixed across edits. Check the silhouette
+at thumbnail size. At the delivery size, leave at least two pixels for small details. Spend the
 geometry budget on the silhouette, connections, seams and support shadows.
 Use metres, +Z up, +X right, front faces toward −Y. Name parts for later edits.
 
 Save one example below as `scene.nb` and run
-`neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 384 -H 384 -s 8`.
+`neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 768 -H 768 -s 8`.
 Read `warnings`, `lint.report.framing` (including `hint`) and **open the PNG**.
 An empty warning list can still mean an invisible feature, a mirrored slope or
 white highlights erasing edges. Judge the intended silhouette, contact points,
 material separation and any cropped edges before increasing samples.
+
+### Finish the design after the first correct picture
+
+1. Start with the parts that give the object its identity. Give large surfaces
+   thickness and believable transitions. Offset trim and inlays to prevent
+   flicker. Space highlights, shadows and one strong accent across the frame.
+2. **After the first correct render, do a separate detail pass.** Inspect the
+   largest plain area, an exposed edge and a connection. Add the few real
+   features you'd see there at this distance. A dial needs ticks and a pointer,
+   a closure needs both halves of its catch, a roof needs fascia and a soffit.
+   Group fine details around the focal point. Leave nearby quiet space.
+3. Render again and open the entire frame at delivery size. Look across all
+   four corners, then at the focal point. Do the details read? Can you still
+   see the requested openings, contacts, expressions and motion? Remove
+   distractions. On a targeted edit preserve the original finish and layout.
+   Compare start, middle and end again after adding moving details.
 
 ### Objects, characters and assemblies
 
@@ -29,21 +47,22 @@ units("m")
 base = cyl(0.085,0.025,segs=64) | bevel(0.004,segs=4) | ground() | mat("walnut")
 body = sphere(0.065,segs=64) | scale(1,1,1.25) | on(base) | mat("white_ceramic")
 band = torus(0.065,0.003) | move(0,0,0.106) | mat("polished_gold")
-shot("hero_light", subject="all", aspect="1:1", angle=(24,16), fill=0.84, color=#8995a5, key=-0.45)
+shot("hero_light", subject="all", angle=(24,16), fill=0.84)
 ```
 
 - Use one `shot` for the whole group. Include handles, feet, outlying hardware
   and shadows. `subject=body` frames only that object. Use `subject="all"` or
-  list every important part. Match `aspect` to the output, including on older
-  binaries (they assume 16:9). CLI shots now default to the evaluation size,
+  list every important part. Let `shot` match the output. Use explicit
+  `aspect` on older binaries (they assume 16:9). CLI shots default to the evaluation size,
   HTTP to the eval size and MCP to square. A later render keeps that camera.
 - Aim for 70–85% coverage on the limiting axis, with breathing room on all
   sides. Start near frontal for faces, 20–30° across for depth, 35–60° up for
   holes or layered parts. Separate the layers in screen space. For cutaways
   expose a section of the shell so the internals can actually be seen.
-- For pale ceramics or bright machined surfaces use the muted sweep above.
-  Current `hero_light` automatically darkens its sweep and eases the lights
-  for pale subjects when no color was given. For a required pure white field
+- Keep the `hero_light` background and power automatic for a bright neutral
+  studio. Pale subjects get a pearl-grey sweep at full lighting power. Match
+  the background to the brief when a color is requested. Check for washed-out
+  edges and a visible contact shadow. For a required pure white field
   use `packshot`, a slightly darker off-white body and distinct edge bevels.
   On dark subjects keep a readable lit edge. For colored glass use a thin
   wall with a visible interior, a dark edge reflection and a tinted insert.
@@ -51,8 +70,8 @@ shot("hero_light", subject="all", aspect="1:1", angle=(24,16), fill=0.84, color=
 - For characters use soft shapes (`sphere(0.1) | scale(1.25,0.8,1)`), a readable
   pose and a few contrasting features. Separate limbs from the body in
   silhouette. For hard surfaces bevel before rotating or placing. Vary
-  roughness between parts. For gentle wood use `tex="wood", color=#b98960,
-  color2=#a87b56, bump=0`. Current builds support `amount=0.15` to reduce
+  roughness between parts. Wood runs along local X. Build boards along X before rotating.
+  For fine grain try `mat("oak")`. Use `amount=0.15` with `tex=` to reduce
   wood, marble, noise or checker color contrast. Older builds ignore this
   control so specify nearby colors for portability.
 - For "warmer" change only `balance="warm"` on the same shot. For a lower
@@ -62,22 +81,36 @@ shot("hero_light", subject="all", aspect="1:1", angle=(24,16), fill=0.84, color=
 
 ### Rooms and buildings
 
+Show what carries the weight. Give openings deep reveals, visible returns,
+frames and sills. Continue construction onto the side facing the camera.
+Use three scales of detail. Set the large roof and wall volumes first, then
+bays, overhangs, landings and rails, then a few joints, posts, caps or
+staggered courses with narrow mortar gaps. Place steps against a threshold.
+Include site clues at human scale, such as a path edge or sparse planting.
+Keep the main entrance and elevation clear. A small amount of ground and
+sky should frame the building. Check the direction of each slope in profile.
+
 Use a fixed camera, practical lights and a large area source. A starting
 point for a metre-scale interior follows. Keep the camera side open.
 Extend walls and floor beyond the view, including reflections. Tag only
 deliberate scenery with `tag("backdrop")` so lint can isolate the subject.
 
 ```nb
-floor = box(9,9,0.08) | move(0,0,-0.04) | mat("concrete",color=#baa798)
-wall = box(9,0.1,5) | move(0,1.5,2.5) | mat("matte_plastic",color=#dad2c4) | tag("backdrop")
+floor = box(9,9,0.08) | move(0,0,-0.04) | mat("concrete",color=#dfd6c9)
+wall = box(9,0.1,5) | move(0,1.5,2.5) | mat("matte_plastic",color=#f5f3ee) | tag("backdrop")
 plinth = box(1.4,0.75,0.6) | bevel(0.025,segs=3) | ground() | mat("walnut")
 vase = sphere(0.3) | scale(1,1,1.4) | on(plinth) | mat("glossy_ceramic",color=#227472)
-env("studio_softbox", strength=0.45)
-light_area("window",pos=(-2,-2,3),target=(0,0,0.8),size=(2,2.2),energy=110,color=#fff1dc)
-light_area("fill",pos=(2,-2.5,2),target=(0,0,0.8),size=(1.7,1.7),energy=30,color=#eaf3ff)
+env("studio_softbox", strength=0.85)
+light_area("window",pos=(-2,-2,3),target=(0,0,0.8),size=(2,2.2),energy=145,color=#fff7ef)
+light_area("fill",pos=(2,-2.5,2),target=(0,0,0.8),size=(1.7,1.7),energy=50,color=#f1f7ff)
 cam("hero",pos=(1.3,-3.7,1.55),target=(0,0,0.8),lens=53)
 ```
 
+For a light with `pos=` use `energy=` in watts. Reserve `irradiance=` for
+effect placement. Doubling the entire set's dimensions, light sizes and
+distances needs four times the watts. Check whites under a neutral fill first.
+When a wall looks dingy, bring broad light into the room from the camera
+side or open the side away from view. Keep directional shadows under ledges.
 For night keep a cool ambient fill and a warmer pool of light near each
 fixture. Pair a visible emissive surface with an actual light. For exteriors
 use `env("sky")` with a directional sun, a foreground scale cue, reveals
@@ -102,6 +135,13 @@ light_area("key",pos=(-1,-2,2),target=(0,0,0.7),size=(1,1),energy=55)
 cam("hero",pos=(0.65,-3,1.2),target=(0,0,0.7),lens=65)
 ```
 
+Choose an angle where the travel crosses the picture, with a clear gap
+between moving and fixed parts. Build the mechanism before the decoration.
+Show the axis with a pin, bearing or guide, give the support a foot, and
+place an asymmetric detail on the moving part so its rotation reads.
+Design the halfway pose too. Check the fixed contact, the moving tip and
+each clearance there. Close any accidental gap at the stop. For staged
+motion key separate time intervals with a visible hold between actions.
 Keep the camera fixed on the entire travel envelope. For a 36 mm sensor,
 distance ≈ lens_mm × max(projected width, projected height × aspect) /
 (36 × desired fill), plus depth clearance. Check the start, maximum excursion
@@ -116,7 +156,7 @@ For a preset comparison add `--shots looks.png`. For a finished still use
 
 1. One call gives lint, a sheet of every preset on your model (`--shots`, about 0.3 s; MCP
    `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
-   argument, then render the final (128 spp; MCP `quality: "final"`). One draft is usually enough.
+   argument, then render the final (128 spp; MCP `quality: "final"`). Do the detail pass before final delivery.
    MCP relight without re-tracing: `nb_render` `mode: "relight"`, `gains` = light id (shot_key, world,
    emissive, ...) to a non-negative multiplier or [r, g, b]. Use `device: "cpu"` for the CPU.
    The same session can change gains, `look` and `exposure` on a captured frame. Up to eight active
