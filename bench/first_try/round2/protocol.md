@@ -63,3 +63,14 @@ smooth regions, not a sharpness metric. Check surrounding edges separately.
 Use seed 17 for all 8 spp images with OIDN and adaptive sampling disabled.
 The wooden table and stairs are qualitative comparisons. They have a
 different material in the new implementation.
+
+### Supplement to the development check
+
+Before rendering any candidate dev draft, a separate spot check re-rendered
+the prior 22 misses at 768 with the baseline binary. A new reviewer passed
+11. To separate that resolution and rater change from progress, re-render
+all 60 original first submissions at 768 and show each development reviewer
+both images, randomly swapped per request. Rate each side under the same
+rubric. Use the resulting new-side scores for the gate. Keep the historical
+38/60 self-rating and the spot check distinct from this paired result.
+The new first drafts were frozen before the spot check.
