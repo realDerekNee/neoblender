@@ -297,7 +297,8 @@ impl GpuShutter {
 
     fn steps_at(&self, frame: f64) -> Result<usize, String> {
         let first = self.cuts.partition_point(|&t| t <= frame);
-        let end = self.cuts.partition_point(|&t| t < frame + self.duration);
+        let close = shutter_boundary(frame, self.duration, 1, 1);
+        let end = self.cuts.partition_point(|&t| t < close);
         if first >= end {
             return Ok(self.steps);
         }
@@ -326,7 +327,15 @@ fn shutter_boundary(frame: f64, shutter: f64, i: usize, steps: usize) -> f64 {
     // This makes 0.3 / 3 land on the actual 0.1 key, without treating
     // nearby authored keys as equivalent by an arbitrary epsilon.
     const UNITS: f64 = 1_000_000_000_000.;
-    frame + ((shutter * UNITS).round() * i as f64) / (UNITS * steps as f64)
+    let numerator = (shutter * UNITS).round() * i as f64;
+    let denominator = UNITS * steps as f64;
+    let estimate = frame + numerator / denominator;
+    // Correct the extra rounding from adding the integer frame. For
+    // example 1 + 0.14 rounds above the key parsed as 1.14. Compute the
+    // division residual with a single rounding, without scaling a large
+    // absolute frame or merging distinct nearby keys by tolerance.
+    let residual = (frame - estimate).mul_add(denominator, numerator);
+    estimate + residual / denominator
 }
 
 /// Validate the selected timeline before writing any companion outputs.
@@ -1794,6 +1803,45 @@ mod tests {
         };
         for cut in [0.100001, 0.1_f64.next_up()] {
             assert!(GpuShutter::new(&lens_cut_scene(cut), 16, options).steps_at(0.).is_err());
+        }
+    }
+
+    #[test]
+    fn integer_frame_offsets_preserve_half_open_decimal_cuts() {
+        for (frame, cut) in [
+            (0., 0.14),
+            (1., 1.14),
+            (2., 2.14),
+            (10., 10.14),
+            (1_000_000., 1_000_000.14),
+        ] {
+            let mut scene = lens_cut_scene(cut);
+            scene.animations[0].keyframes[0].frame = frame;
+            let sample = |t| neoblender_kernel::evaluate_frame(&scene, t);
+            for (shutter, count) in [(0.14, 1), (0.28, 2), (0.42, 3)] {
+                let options = VideoOptions {
+                    shutter,
+                    motion_steps: 1,
+                    ..Default::default()
+                };
+                let plan = GpuShutter::new(&scene, 16, options);
+                assert_eq!(plan.steps_at(frame), Ok(count));
+                let (ends, starts) = gpu_shutter_poses(frame, plan.duration, count, &sample);
+                assert_eq!(ends[0].frame, cut.next_down());
+                for (i, (start, end)) in starts.iter().zip(ends).enumerate() {
+                    let expected = Some(if i == 0 { 24. } else { 96. });
+                    assert_eq!(start.camera_optics.lens_mm, expected);
+                    assert_eq!(end.camera_optics.lens_mm, expected);
+                }
+            }
+        }
+        let options = VideoOptions {
+            shutter: 0.28,
+            motion_steps: 1,
+            ..Default::default()
+        };
+        for cut in [1.140001, 1.14_f64.next_up()] {
+            assert!(GpuShutter::new(&lens_cut_scene(cut), 16, options).steps_at(1.).is_err());
         }
     }
 
