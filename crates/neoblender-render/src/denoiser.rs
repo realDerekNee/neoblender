@@ -151,7 +151,7 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
 mod contours;
 mod paired;
 
-pub(crate) const CONTOUR_REVISION: u32 = 1;
+pub(crate) const CONTOUR_REVISION: u32 = 2;
 
 // B3-spline 5-tap separable kernel weights
 const KERNEL: [f32; 5] = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0];

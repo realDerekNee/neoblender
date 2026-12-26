@@ -100,7 +100,7 @@ impl Strip<'_> {
             && (self.depth.is_empty() || (self.depth[i] - self.depth[j]).abs() < 0.05 * self.depth[i].max(0.05))
     }
 
-    fn resolve(&self, i: usize, out: &mut Rgb) {
+    fn resolve(&self, i: usize, out: &mut Rgb, focus: f32) {
         let w = self.width;
         let p = self.pixels;
         let center = p[i];
@@ -141,6 +141,8 @@ impl Strip<'_> {
         let radius = (0.25 + 0.06 * shape) * (1. + slope * slope).sqrt() + flat;
         let falloff = 0.25 / (radius * radius);
 
+        let mut excess = 0.;
+        let mut support = 0.;
         let mut sum = [0.; 3];
         let mut transverse = [0.; 3];
         let mut source = [0.; 3];
@@ -183,8 +185,16 @@ impl Strip<'_> {
                     continue;
                 }
                 let score = difference(j, k) + 0.35 * (1. - shape) * (difference(i, j) + difference(i, k));
-                let agreement = 1. + score * (0.017 + 0.2 * shape) + 0.8 * geometry(j, k);
-                let weight = kernel / ((1. + falloff * (f as f32 - s).powi(2)) * agreement).powi(2);
+                let surface = geometry(j, k);
+                let distance = 1. + falloff * (f as f32 - s).powi(2);
+                // Test for a highlight brighter than BOTH tangent neighbors.
+                // Decide support from the guides, before a bright sample
+                // can reject its own darker neighbors on the color test.
+                let pair = kernel / (distance * (1. + surface)).powi(2);
+                excess += pair * (center.light - p[j].light.max(p[k].light)).max(0.);
+                support += pair;
+                let agreement = 1. + score * (0.017 + 0.2 * shape) + 0.8 * surface;
+                let weight = kernel / (distance * agreement).powi(2);
                 variation += weight * (2. * center.light - p[j].light - p[k].light).abs();
                 add(j, weight);
                 add(k, weight);
@@ -213,15 +223,20 @@ impl Strip<'_> {
         // Only restore raw coverage where the paired samples agree. Limit
         // transverse contrast recovery to a fraction of the local range.
         let trust = self.raw * coherence * (1. - anchor / mass) * (0.75 + 0.25 * shape) * material * (1. - flat);
-        let strength = self.strength * gate * (variation / (variation + 0.01 * mass * hi)).max(1. - 0.75 * material);
+        let strength =
+            focus * self.strength * gate * (variation / (variation + 0.01 * mass * hi)).max(1. - 0.75 * material);
         let detail = (0.25 + 0.13 * material) * coherence * contrast / (contrast + 0.11);
-        let bound = 0.55 * (hi - lo);
+        let bound = hi - lo;
+        // Limit unsupported peaks only on coherent bends. A printed
+        // stroke or a reflection on flat glass has no normal gradient.
+        let spike = (excess / (support.max(0.55) * center.light) - 0.13).clamp(0., 0.6);
+        let retain = 1. - 0.95 * shape * coherence * spike;
         for c in 0..3 {
             let base = center.root[c];
             let mean = base + (0.9 + 0.1 * coherence) * (sum[c] / mass - base);
             let correction = trust * ((source[c] / raw_mass).sqrt() - mean)
                 + detail * ((sum[c] - transverse[c]) / mass).clamp(-0.14 * mean, 0.5 * mean);
-            let value = base + strength * (mean - base + correction).clamp(-bound, bound);
+            let value = base + strength * ((mean + correction) * retain - base).clamp(-bound, bound);
             if value.is_finite() {
                 out[c] = value.max(0.).powi(2);
             }
@@ -268,10 +283,17 @@ pub(super) fn apply(planes: &Planes<'_>, spp: u32, radius: &[u8], image: &mut [R
             .enumerate()
             .for_each(|(row, dst)| {
                 for (x, out) in dst.iter_mut().enumerate().take(w - BORDER).skip(BORDER) {
-                    // Signed eighths of a pixel. Leave the defocus kernel's
-                    // footprint (>1.25 px) and the no-hit sentinel untouched.
-                    if radius.is_empty() || radius[(y + row) * w + x].abs_diff(127) <= 10 {
-                        strip.resolve((row + BORDER) * w + x, out);
+                    // Signed eighths of a pixel. The aperture kernel reaches
+                    // full strength near 2.7 px. Overlap its ramp to avoid
+                    // leaving lightly defocused highlights unprotected.
+                    let r = if radius.is_empty() {
+                        0
+                    } else {
+                        radius[(y + row) * w + x].abs_diff(127)
+                    };
+                    if r < 22 {
+                        let focus = (22 - r).min(9) as f32 / 9.;
+                        strip.resolve((row + BORDER) * w + x, out, focus);
                     }
                 }
             });
@@ -318,6 +340,25 @@ mod tests {
     }
 
     #[test]
+    fn a_short_glint_on_a_bevel_is_not_a_continuous_stripe() {
+        let w = 29;
+        let mut b = image(w, 17);
+        for y in 0..17 {
+            let angle = 0.36 * (y as f32 - 8.).clamp(-2., 2.);
+            b.normal[y * w..(y + 1) * w].fill([0., angle.sin(), angle.cos()]);
+        }
+        let edge = 8 * w;
+        b.color[edge..edge + w].fill([0.36, 0.14, 0.04]);
+        b.color[edge + 14..edge + 16].fill([2.6, 1.1, 0.06]);
+        let mut out = b.color.clone();
+        apply(&b.planes(), 16, &[], &mut out);
+        assert!(out[edge + 14][0] < 1.65);
+        assert!(out[edge + 14][0] > out[edge + 11][0]);
+        assert!(out[edge + 10][0] > 0.32);
+        assert!(out[edge + 14 + w][0] < 0.08);
+    }
+
+    #[test]
     fn a_crop_matches_the_whole_image_even_across_an_uneven_strip_boundary() {
         let (w, h) = (29, 91);
         let mut b = image(w, h);
@@ -343,12 +384,12 @@ mod tests {
         let mut expected = b.color.clone();
         apply(&b.planes(), 16, &[], &mut expected);
         assert_ne!(b.color, expected);
-        for code in [0, 116, 117, 127, 137, 138, 255] {
+        for code in [0, 105, 114, 117, 127, 137, 140, 149, 255] {
             let mut out = b.color.clone();
             apply(&b.planes(), 16, &vec![code; 441], &mut out);
             assert_eq!(
                 &out,
-                if (117..=137).contains(&code) {
+                if (114..=140).contains(&code) {
                     &expected
                 } else {
                     &b.color
@@ -356,6 +397,14 @@ mod tests {
             );
         }
         let mut out = b.color.clone();
+        let mut last = f32::MAX;
+        for r in 13..=22 {
+            out.copy_from_slice(&b.color);
+            apply(&b.planes(), 16, &vec![127 + r; 441], &mut out);
+            let delta = distance2(out[220], b.color[220]);
+            assert!(delta < last);
+            last = delta;
+        }
         apply(&b.planes(), 16, &[127; 3], &mut out);
         assert_eq!(out, b.color);
         b.normal.fill([0.; 3]);
