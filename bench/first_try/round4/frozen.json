@@ -1,0 +1,18 @@
+{
+  "old": {
+    "program": "5b630723c8e0dbd804bbb1ae947754927d8f0c4e",
+    "hashes": {
+      "SKILL.md": "a20625088db8f0e364b739fda7be108836a1c0f7acd9b3a41c4db188740ad251",
+      "llms.txt": "769426f3ad07973447e3756bb92d9e8134cbd46b8fc134cdf8f2dbad2dbfe952"
+    },
+    "cli": "26e0913e08a321ba3e1e16f57c9bbdeb24513a412d0762cbc8e3952364df5306"
+  },
+  "new": {
+    "program": "6cb85c9c3c236cf4543f4b03b76a1a04f03c9892",
+    "hashes": {
+      "SKILL.md": "73344aa08b29732e2faee6d96dd20cc86393660ad618aa9de3edddc968b025bb",
+      "llms.txt": "5667cf749c80486792a7f91a8b9a92e989b31a7ca83a115979c95874ef38f5a1"
+    },
+    "cli": "e3f9c4b3da1f3b1968e20864fb0dced8257c27a6774b745e6c6d67c7dff33455"
+  }
+}
