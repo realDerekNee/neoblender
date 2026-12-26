@@ -1,4 +1,39 @@
-# Interleaved Metal stills on the shared Studio
+# GPU review on the shared Studio
+
+## Ten README scenes, offline inventory
+
+Run `python3 -B scripts/gpu_review/inventory.py` with Python 3.11 or newer.
+It streams the registered files from R22-inputs.zip without extracting them,
+checks SHA-256 for the inputs, v2 linear pairs and reference metadata,
+and compares the controls recorded in both sources. The JSON retains ten
+rows, including missing and mismatched inputs. Exit 1 means at least one
+row has an issue. No archived timings enter the output. A clean inventory
+does not establish reference convergence, device parity or speed.
+
+[scenes.json](scenes.json) freezes the [R14 procedure](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/METHOD.md)
+camera, resolution and controls from the corresponding
+`final2/final/huge/*/cycles/result.json` and `stills/*/cycles/record.json`.
+Bounce order is total, glossy, diffuse, transmission, volume and transparent.
+The last three controls are direct clamp, indirect clamp and glossy filter.
+Null means unknown and requires a live check. The first group is Spring,
+Junk Shop, Classroom, Monster and Phone. Retain Perfume and the four remaining
+projects regardless of failures. Preserve the original frame and aspect.
+
+For the next hardware run measure all three engines afresh on the same GPU
+with active adaptive sampling and denoising. Audit actual settings, pose,
+optics, project compositing, color management and device before comparing.
+Keep first frames separate, alternate main and candidate, and take medians
+over repeats. Include rendering, denoising and compositing for all three.
+Record start-to-exit time separately. Never infer actual SPP from a ceiling.
+Compare each linear RGB frame X to the same independent high-sample Cycles R.
+[score](../../bench/integrated/equal_noise.py) uses
+`100 * sqrt(mean_channel(var_xy(X-R)) / mean(R**2))`.
+Require residual noise no higher than concurrent Cycles on every seed,
+absolute bias at most 2% overall and 3% per channel. Perfume needs 200%
+nearest-neighbor inspection of the dark interior, right edge and reflection.
+Publish no ratio for missing, failed or unsupported rows.
+
+## Separate diagnostic runner for native stills
 
 Use Python 3.11+ with NumPy, Pillow and SciPy. The offline check reads only
 the six product inputs from the Studio's R22 archive and the corresponding
@@ -41,10 +76,18 @@ spans only. Main and Cycles lack full OIDN command telemetry. A GPU failure,
 missing receipt or timeout ends that scene, without replay. Inspect the
 affected ticket logs and `lease.json` for incomplete scenes.
 
-`summary.json` lists raw frame times, warm medians, linear errors and failing
-crops per seed. Speedups use the median of paired warm-time ratios. They
-require every seed and all three quality gates. Candidate must match or
-improve on main and both must meet the timed Cycles quality level under the
-unified energy, residual noise and regional RMSE/edge checks, plus linear
-NRMSE. Review the PNGs for detail. This covers speaker, phone and perfume
-stills only. It does not certify animation, instanced scenes or a release.
+`summary.json` lists raw clocks, first-frame and warm medians, per-process
+wall time for the three-frame worker including startup and output, and
+display conversion separately. Missing phase times and actual SPP are null.
+The candidate supplies per-frame sampling histograms. Main must show its
+first adaptive check on every frame. The 32-sample speaker fixture stops
+before that check is possible and is recorded as blocked without a lease.
+This makes a partial run return nonzero.
+
+These diagnostics use the unified suite. In particular its 1080p perfume
+fixture cannot substitute for the README's 720p three-seed review.
+In addition to the linear gates, inspect regional errors and edges against
+main and Cycles. Even with all numerical checks green the status remains
+pending review. The runner cannot verify identical physical GPU IDs,
+camera poses or compositor inputs across backends. It emits no automatic
+speedups and does not measure the eight project scenes.

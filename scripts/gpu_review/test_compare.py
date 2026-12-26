@@ -1,8 +1,10 @@
 import unittest
 from unittest.mock import patch
 from pathlib import Path
+from types import SimpleNamespace
 
-from compare import MINIMUM, build, serial_receipt, summary
+from compare import (ENGINES, MINIMUM, build, main_checks, neo_receipt, preflight,
+                     process_ms, sequence, serial_receipt, summary)
 
 
 class GuardTests(unittest.TestCase):
@@ -21,13 +23,50 @@ class GuardTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 serial_receipt(line * 2 + invalid)
 
-    def test_missing_seed_or_failed_gate_withholds_speedup(self):
-        rows = [dict(seed=i, warm_ms=dict(cycles=80, main=50, candidate=25),
+    def test_adaptive_preflight_and_detail_review(self):
+        jobs = {job["id"]: job for job in sequence()["development"]}
+        self.assertEqual(preflight(jobs["speaker_light"])["status"], "blocked")
+        self.assertEqual(preflight(dict(jobs["speaker_light"], cycles=80))["status"], "blocked")
+        phone = preflight(jobs["phone_dark"])
+        self.assertLess(phone["pilot"], phone["cap"])
+        self.assertEqual(phone["pilot"], 80)
+        self.assertIn("manual detail inspection at 200%", preflight(jobs["perfume_glass"])["review_required"])
+
+    def test_main_needs_first_check_in_every_frame(self):
+        first = "hb: adaptive after   80 spp:  98.4% of pixels still active\n"
+        later = first.replace("80 spp", "96 spp")
+        end = "nb: trace tiles=5\n"
+        frame = first + later + end
+        self.assertEqual(main_checks(frame * 3, 80)[2]["active_pct"], 98.4)
+        with self.assertRaisesRegex(ValueError, "first adaptive"):
+            main_checks(first + frame + later + end + frame, 80)
+
+    def test_worker_wall_time_excludes_queue_wait(self):
+        def ticket(tags):
+            return SimpleNamespace(meta=dict(queued=0, commands=[
+                dict(log=t + ".log", start=100, end=103) for t in tags]))
+        self.assertEqual(process_ms(ticket(["cycles", "native", "main"]), ticket(["display"])),
+                         dict(cycles=3000, main=3000, candidate=3000, display=3000))
+
+    def test_phase_receipts_do_not_guess_missing_samples(self):
+        result = dict(device="metal", denoiser="oidn-quality-metal", first_trace_ms=32)
+        row = neo_receipt(result, dict(trace=[8, 9]), dict(samples=256), None, [])
+        self.assertEqual(row["trace_ms"], [32, 8, 9])
+        for field in ("denoise_ms", "devices", "actual_mean_spp"):
+            self.assertIsNone(row[field])
+
+    def test_no_automatic_speed_claim_even_when_all_checks_succeed(self):
+        rows = [dict(seed=i, raw_ms={k: [100 + i, 20, 30] for k in ENGINES},
+                     warm_ms={k: 25 for k in ENGINES}, process_ms={k: 200 for k in (*ENGINES, "display")},
                      gates=dict(candidate_vs_main=dict(passed=True))) for i in [3, 5]]
-        self.assertEqual(summary(rows, [3, 5])["speedup"]["main"], 2)
+        result = summary(rows, [3, 5])
+        self.assertEqual(result["status"], "pending_review")
+        self.assertNotIn("speedup", result)
+        self.assertEqual(result["first_frame_median_ms"]["main"], 104)
+        self.assertEqual(result["warm_median_ms"]["main"], 25)
         self.assertEqual(summary(rows, [3, 5, 7]), {"status": "incomplete"})
         rows[-1]["gates"]["candidate_vs_main"]["passed"] = False
-        self.assertEqual(summary(rows, [3, 5]), {"status": "quality_failed"})
+        self.assertEqual(summary(rows, [3, 5])["status"], "quality_failed")
 
 
 if __name__ == "__main__":

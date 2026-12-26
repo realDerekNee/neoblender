@@ -24,8 +24,11 @@ from scene_profile import require_effective
 import reference_cache
 import still_build
 import volume_camera
+from cycles_policy import DEFAULT_THRESHOLD
+from release_policy import camera_parameters
 
 SCENES = ("speaker_light", "phone_dark", "perfume_glass")
+ENGINES = ("cycles", "main", "candidate")
 MINIMUM = 25_000_000_000
 PACED = dict(NB_CORE_PACED="1", NB_CORE_TRACE_PATHS="65536", NB_CORE_BANDS="bounded",
              NB_BENCH_STOP_ON_RESET="1", NB_GUIDE_BOUNDED="1")
@@ -103,6 +106,64 @@ def serial_receipt(log):
     return max(float(row[2]) for row in rows)
 
 
+def preflight(job):
+    cap = job["cycles"]
+    policy = dict(use_adaptive_sampling=True, adaptive_threshold=DEFAULT_THRESHOLD,
+                  adaptive_min_samples=0, samples=cap)
+    _, minimum, pilot, _ = camera_parameters(policy, cap)
+    review = ["camera projection and pose", "compositing", "physical GPU identity"]
+    if job.get("visual_review"):
+        review.append(f"manual detail inspection at {100 * job['zoom']}%")
+    entry = dict(rows=[], seeds=job["seeds"], cap=cap, threshold=DEFAULT_THRESHOLD,
+                 minimum=minimum, pilot=pilot, review_required=review, status="incomplete")
+    if pilot >= cap:
+        entry.update(status="blocked", error="sample cap reached before adaptive stopping is possible")
+    return entry
+
+
+def main_checks(log, first):
+    # Each trace summary closes exactly one frame. Counting matches across
+    # the process would let a duplicate in one frame hide a missing check.
+    frames = re.split(r"^nb: trace tiles=", log, flags=re.M)
+    check(len(frames) == 4, "missing main trace frame")
+    checks = []
+    for frame in frames[:3]:
+        steps = re.findall(r"^hb: adaptive after\s+(\d+) spp:\s+([\d.]+)% of pixels still active$", frame, re.M)
+        check(steps and int(steps[0][0]) == first, "missing main first adaptive check")
+        checks.append(dict(first_spp=first, active_pct=float(steps[0][1]), checks=len(steps)))
+    return checks
+
+
+def neo_receipt(result, hot, sampling, means, checks):
+    def phases(key):
+        first = result.get("first_" + key + "_ms")
+        rest = hot.get(key)
+        if first is None or rest is None:
+            return None
+        check(len(rest) == 2 and all(np.isfinite(x) and x >= 0 for x in [first, *rest]),
+              "invalid Neo phase clocks")
+        return [first, *rest]
+
+    return dict(trace_ms=phases("trace"), denoise_ms=phases("denoise"),
+                backend=result["device"], devices=None, denoiser=result["denoiser"],
+                sampling=sampling, actual_mean_spp=means, adaptive_checks=checks)
+
+
+def process_ms(*tickets):
+    # One worker process covers all three frames. Keep display conversion
+    # separate and exclude queue wait and the post-lease diagnostics.
+    result = {}
+    for ticket in tickets:
+        for cmd in ticket.meta["commands"]:
+            tag = Path(cmd["log"]).stem
+            role = "candidate" if tag == "native" else tag
+            elapsed = (cmd["end"] - cmd["start"]) * 1000
+            check(role not in result and np.isfinite(elapsed) and elapsed > 0, "invalid worker clocks")
+            result[role] = elapsed
+    check(set(result) == {*ENGINES, "display"}, "missing worker clocks")
+    return result
+
+
 def main_film(ctx, ticket, binary, seed):
     cap, flags = volume_camera.request(ctx.w, ctx.h, ctx.cfg["saved"], sampling=ctx.sampling)
     # Main predates the unified camera. Use its own adaptive sampler at the same UI threshold.
@@ -124,7 +185,11 @@ def main_film(ctx, ticket, binary, seed):
     peak = max(map(float, spans + guides + builds))
     check(0 < peak < 100, "main Metal command out of budget")
     path = dest / f"{ctx.source.stem}_{cap}spp.f32"
-    return path, digest(path), [row["first_ms"], *hot["ms"]], peak
+    _, _, first, _ = camera_parameters(ctx.sampling, cap)
+    checks = main_checks(log, first)
+    # Percentages are rounded. They are evidence of checks, not sample counts.
+    receipt = neo_receipt(row, hot, ctx.sampling, None, checks)
+    return path, digest(path), [row["first_ms"], *hot["ms"]], peak, receipt
 
 
 class CandidateTicket:
@@ -154,17 +219,25 @@ def measure(ctx, ref, binaries, folder, index, seed):
     cap = ctx.job["cycles"]
     order = ("main", "candidate") if index % 2 == 0 else ("candidate", "main")
     label = f"{ctx.label}-{seed}"
-    clocks, films, hashes, peaks = {}, {}, {}, {}
+    clocks, films, hashes, peaks, receipts = {}, {}, {}, {}, {}
     with ctx.queue.take(label) as t:
         _, cy, films["cycles"] = ctx.cycles(t, (seed, cap, 0, cap), False)
         clocks["cycles"], hashes["cycles"] = cy["ms"], cy["rgb_sha256"]
+        receipts["cycles"] = dict(trace_ms=None, denoise_ms=None, actual_mean_spp=None,
+                                  backend=cy["transport"]["backend"], devices=cy["transport"]["devices"],
+                                  rt=cy["transport"]["rt"], denoiser=cy["sampling"]["denoiser"],
+                                  sampling=cy["sampling"], adaptive_checks=None)
         for role in order:
             if role == "main":
-                films[role], hashes[role], clocks[role], peaks[role] = main_film(ctx, t, binaries[role], seed)
+                films[role], hashes[role], clocks[role], peaks[role], receipts[role] = main_film(
+                    ctx, t, binaries[role], seed)
                 tag = "main"
             else:
                 dest = CandidateTicket(t, binaries[role])
-                films[role], hashes[role], clocks[role], _, info = ctx.native(dest, seed)
+                films[role], hashes[role], clocks[role], means, info = ctx.native(dest, seed)
+                receipts[role] = neo_receipt(info["result"], info["hot"], info["sampling"],
+                                             means["Combined"], None)
+                receipts[role]["camera_log"] = f"tickets/{label}/native.json"
                 peaks[role] = info["max_command_ms"]
                 check(peaks[role] < 100 and "NB_OIDN_LIMIT " not in (t.path / "native.log").read_text(),
                       "candidate Metal command out of budget")
@@ -181,18 +254,21 @@ def measure(ctx, ref, binaries, folder, index, seed):
     images = {k: np.array(Image.open(p)) for k, p in pngs.items()}
     gates = {a + "_vs_" + b: compare(ctx, images, metrics, a, b) for a, b in
              (("candidate", "main"), ("candidate", "cycles"), ("main", "cycles"))}
-    return dict(seed=seed, order=order, raw_ms=clocks, warm_ms={k: warm(v) for k, v in clocks.items()},
+    return dict(seed=seed, order=("cycles", *order), raw_ms=clocks, warm_ms={k: warm(v) for k, v in clocks.items()},
+                process_ms=process_ms(t, display), receipts=receipts,
                 peak_ms=peaks, images=hashes, linear=metrics, gates=gates)
 
 
 def summary(rows, seeds):
-    if [r["seed"] for r in rows] != seeds:
+    if not rows or [r["seed"] for r in rows] != seeds:
         return {"status": "incomplete"}
-    if not all(item["passed"] for r in rows for item in r["gates"].values()):
-        return {"status": "quality_failed"}
-    times = [r["warm_ms"] for r in rows]
-    return dict(status="passed", speedup={k: median(t[k] / t["candidate"] for t in times)
-                                          for k in ("main", "cycles")})
+    # Even a complete set of numerical gates cannot certify camera, compositor
+    # or physical device parity. Report clocks only, never a speed claim.
+    passed = all(item["passed"] for r in rows for item in r["gates"].values())
+    return dict(status="pending_review" if passed else "quality_failed",
+                first_frame_median_ms={k: median(r["raw_ms"][k][0] for r in rows) for k in ENGINES},
+                warm_median_ms={k: median(r["warm_ms"][k] for r in rows) for k in ENGINES},
+                process_median_ms={k: median(r["process_ms"][k] for r in rows) for k in (*ENGINES, "display")})
 
 
 def main():
@@ -209,7 +285,7 @@ def main():
             inputs(jobs[name], opt.context)
             ctx = Frame(jobs[name], 0, ROOT, ROOT, None, run.EXE, ROOT)
             ref = reference(ctx, opt.context, None)
-            print(name, ref.key, len(ctx.boxes), "crops verified")
+            print(name, ref.key, len(ctx.boxes), "crops verified", preflight(jobs[name]).get("error", ""))
         return
     if not opt.main_tree:
         p.error("--measure needs --main-tree")
@@ -220,6 +296,11 @@ def main():
     subprocess.run(["git", "merge-base", "--is-ancestor", refs["main"], refs["candidate"]],
                    cwd=ROOT, check=True)
     out.mkdir(parents=True)
+    scenes = {name: preflight(jobs[name]) for name in SCENES}
+    results = dict(revisions=refs, scenes=scenes)
+    write(out / "summary.json", results)
+    if all(entry["status"] == "blocked" for entry in scenes.values()):
+        return 1
     machine = run.machine_info(run.EXE)
     binaries = {k: build(v, out / k, k == "candidate") for k, v in trees.items()}
     hashes = {k: digest(v) for k, v in binaries.items()}
@@ -227,11 +308,13 @@ def main():
     assets = out / "inputs"
     (assets / "native").mkdir(parents=True)
     queue = leases.Queue(out, minimum=MINIMUM)
-    results = dict(revisions=refs, host=machine, binaries=hashes, scenes={})
-    for name in SCENES:
+    results.update(host=machine, binaries=hashes)
+    for name, entry in scenes.items():
         job, folder = jobs[name], out / name
+        if entry["status"] == "blocked":
+            print(name, "blocked", entry["error"], flush=True)
+            continue
         folder.mkdir()
-        entry = results["scenes"][name] = dict(rows=[], seeds=job["seeds"], status="incomplete")
         try:
             inputs(job, opt.context, assets)
             ctx = Frame(job, 0, folder, folder, queue, run.EXE, assets)
@@ -245,8 +328,8 @@ def main():
         except Exception as e:
             entry.update(status="incomplete", error=f"{type(e).__name__}: {e}")
         write(out / "summary.json", results)
-        print(name, entry["status"], entry.get("speedup", entry.get("error", "")), flush=True)
-    return int(any(v["status"] != "passed" for v in results["scenes"].values()))
+        print(name, entry["status"], entry.get("error", ""), flush=True)
+    return int(any(v["status"] != "pending_review" for v in results["scenes"].values()))
 
 
 if __name__ == "__main__":
