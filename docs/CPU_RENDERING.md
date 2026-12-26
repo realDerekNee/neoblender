@@ -462,6 +462,13 @@ The moving triangles still win equal-depth ties if they appeared earlier
 in the original draw order. Lighting, ambient occlusion and shadows are
 resolved for the current pose. Alpha compositing uses the full draw order.
 
+Studio video reads at most 16 poses ahead. It estimates how many complete
+raster jobs can overlap separately from the number of lightweight poses
+and output images it can stage. Dense clips can therefore keep a single
+raster job in flight while sharing geometry across adjacent poses. The
+working-set estimates guide scheduling. One very large view can exceed
+the estimate. Frames still reach the encoder in source order.
+
 For filmstrips and Studio movies with several distinct views at the same
 resolution, the eight ambient occlusion offsets can share two rotation
 seeds per pixel. This uses up to 16 MiB per sequence. Depth is sampled

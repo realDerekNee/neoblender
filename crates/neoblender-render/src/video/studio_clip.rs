@@ -37,22 +37,41 @@ pub fn render_studio_video<F: Borrow<EvaluatedFrame> + Sync>(
     encoder.finish(stdin, result, stats)
 }
 
-// Size the outer parallelism for a typical projected scene. This is an
-// estimate, not a memory ceiling: clipping and binning depend on the view,
-// and the working set for even a single frame can be larger.
-fn batch_size(scene: &Scene, width: u32, height: u32) -> usize {
+// Bound lookahead separately from concurrent raster jobs. A batch holds
+// lightweight poses and output images. World and screen triangles are
+// needed only by active jobs, and fixed chunks may serve the whole batch.
+// These are estimates: even one view may exceed the nominal working set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Window {
+    poses: usize,
+    parallel: usize,
+}
+
+fn window(scene: &Scene, width: u32, height: u32) -> Window {
     let triangles = scene
         .objects
         .values()
         .filter(|o| o.visible)
         .filter_map(|o| scene.meshes.get(&o.mesh_id))
         .fold(0usize, |s, m| s.saturating_add(m.indices.len()));
-    let footprint = (width as usize)
-        .saturating_mul(height as usize)
+    let bones = scene
+        .rigs
+        .values()
+        .fold(0usize, |sum, rig| sum.saturating_add(rig.bones.len()));
+    let pose = scene
+        .objects
+        .len()
+        .saturating_mul(640)
+        .saturating_add(bones.saturating_mul(448));
+    let pixels = (width as usize).saturating_mul(height as usize);
+    let staged = pixels.saturating_mul(4).saturating_add(pose);
+    let render = pixels
         .saturating_mul(64)
-        .saturating_add(triangles.saturating_mul(400))
-        .saturating_add(scene.objects.len().saturating_mul(640));
-    ((384 << 20) / footprint.max(1)).clamp(1, 16)
+        .saturating_add(pose)
+        .saturating_add(triangles.saturating_mul(400));
+    let parallel = ((384 << 20) / render.max(1)).clamp(1, 16);
+    let poses = ((64 << 20) / staged.max(1)).clamp(parallel, 16);
+    Window { poses, parallel }
 }
 
 fn same_geometry(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
@@ -80,7 +99,7 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
         show_labels: false,
         ssao: true,
     };
-    let limit = batch_size(scene, width, height);
+    let Window { poses: limit, parallel } = window(scene, width, height);
     let mut previous: Option<(F, ImageBuffer)> = None;
     let mut geometry = None;
     let mut contacts = std::sync::OnceLock::new();
@@ -158,51 +177,64 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
                 &resources,
             ))
         });
-        let mut images: Vec<_> = runs
-            .par_iter()
-            .enumerate()
-            .map(|(slot, &(i, _))| {
-                let frame = batch[i].borrow();
-                let separate = std::sync::OnceLock::new();
-                let shadow = if same_supports { &contacts } else { &separate };
-                if let Some((tris, materials)) = &geometry {
-                    render_prepared(
-                        scene,
-                        frame,
-                        &opts,
-                        &Triangles::borrowed(tris),
-                        None,
-                        materials,
-                        &resources,
-                        shadow,
-                    )
-                } else if let Some(parts) = &partial {
-                    let (tris, materials) = parts.geometry(slot);
-                    render_prepared(
-                        scene,
-                        frame,
-                        &opts,
-                        &tris,
-                        cache.as_ref(),
-                        materials,
-                        &resources,
-                        shadow,
-                    )
-                } else {
-                    let (tris, materials, _) = render_tris(scene, frame);
-                    render_prepared(
-                        scene,
-                        frame,
-                        &opts,
-                        &Triangles::borrowed(&tris),
-                        None,
-                        &materials,
-                        &resources,
-                        shadow,
-                    )
-                }
-            })
-            .collect();
+        let render_one = |(slot, &(i, _)): (usize, &(usize, usize))| {
+            let frame = batch[i].borrow();
+            let separate = std::sync::OnceLock::new();
+            let shadow = if same_supports { &contacts } else { &separate };
+            if let Some((tris, materials)) = &geometry {
+                render_prepared(
+                    scene,
+                    frame,
+                    &opts,
+                    &Triangles::borrowed(tris),
+                    None,
+                    materials,
+                    &resources,
+                    shadow,
+                )
+            } else if let Some(parts) = &partial {
+                let (tris, materials) = parts.geometry(slot);
+                render_prepared(
+                    scene,
+                    frame,
+                    &opts,
+                    &tris,
+                    cache.as_ref(),
+                    materials,
+                    &resources,
+                    shadow,
+                )
+            } else {
+                let (tris, materials, _) = render_tris(scene, frame);
+                render_prepared(
+                    scene,
+                    frame,
+                    &opts,
+                    &Triangles::borrowed(&tris),
+                    None,
+                    &materials,
+                    &resources,
+                    shadow,
+                )
+            }
+        };
+        // Keep the normal parallel iterator for small batches. When the
+        // lookahead is larger, schedule adjacent runs in bounded groups.
+        // Each view can still parallelize its projection and raster passes.
+        let mut images: Vec<_> = if runs.len() <= parallel {
+            runs.par_iter().enumerate().map(render_one).collect()
+        } else {
+            let mut images = Vec::with_capacity(runs.len());
+            for (group, chunk) in runs.chunks(parallel).enumerate() {
+                images.par_extend(
+                    chunk
+                        .par_iter()
+                        .enumerate()
+                        .map(|(i, run)| render_one((group * parallel + i, run))),
+                );
+            }
+            images
+        };
         stats.render_cpu_ms += render.elapsed().as_secs_f64() * 1e3;
 
         let write = std::time::Instant::now();
@@ -347,10 +379,33 @@ mod tests {
     }
 
     #[test]
+    fn dense_poses_can_be_prefetched_without_overlapping_full_rasters() {
+        let mut scene =
+            load("a=cube(.2)\nb=sphere(.5,128,96)\nanim(a,0..12,move=(1,0,0))\ncam(\"c\",pos=(0,-4,0),target=(0,0,0))");
+        let sphere = scene.objects["b"].clone();
+        for i in 1..32 {
+            scene.objects.insert(format!("part{i}"), sphere.clone());
+        }
+        let small = window(&scene, 320, 192);
+        assert_eq!(small, Window { poses: 16, parallel: 1 });
+        let big = window(&scene, 3840, 2160);
+        assert!(big.poses <= 2);
+        assert_eq!(big.parallel, 1);
+        let huge = window(&scene, u32::MAX, u32::MAX);
+        assert_eq!(huge, Window { poses: 1, parallel: 1 });
+    }
+
+    #[test]
     fn renderer_stops_consuming_the_iterator_on_write_error_and_sizes_batches() {
         let scene = load("a=cube(.5)");
-        assert_eq!(batch_size(&scene, 7680, 4320), 1);
-        assert_eq!(batch_size(&scene, 48, 32), 16);
+        assert_eq!(window(&scene, 7680, 4320), Window { poses: 1, parallel: 1 });
+        assert_eq!(
+            window(&scene, 48, 32),
+            Window {
+                poses: 16,
+                parallel: 16
+            }
+        );
         let n = std::cell::Cell::new(0);
         let fixed = evaluate_frame(&scene, 0.);
         let frames = std::iter::from_fn(|| {
