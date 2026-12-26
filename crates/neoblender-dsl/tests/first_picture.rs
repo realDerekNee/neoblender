@@ -1,5 +1,5 @@
 //! Authoring regressions that do not require a render device.
-use neoblender_dsl::SceneSession;
+use neoblender_dsl::{EditorSession, SceneSession};
 
 #[test]
 fn css_colors_and_comments_are_unambiguous() {
@@ -56,4 +56,42 @@ fn area_light_error_gives_a_working_fix_in_the_right_units() {
         .0;
     assert!(example.contains("energy="));
     s.eval_script(example, true).unwrap();
+}
+#[test]
+fn shot_uses_the_picture_ratio_and_keeps_explicit_art_direction() {
+    let mut s = EditorSession::new();
+    let scene = "a=box(0.1,0.1,1)\nshot(\"hero_light\", angle=(0,0)";
+    for ratio in [1.0, 4.0 / 5.0, 16.0 / 9.0] {
+        s.set_shot_aspect(ratio);
+        s.eval_script(&format!("{scene})"), true).unwrap();
+        let f = s.lint(false, ratio).framing.unwrap();
+        assert!((f.coverage_y - 0.82).abs() < 0.02, "{f:?}");
+        assert!(f.clipped_objects.is_empty());
+    }
+    s.set_shot_aspect(1.0);
+    s.eval_script(&format!("{scene},aspect=\"16:9\")"), true).unwrap();
+    let f = s.lint(false, 1.0).framing.unwrap();
+    assert!(f.coverage_y < 0.5);
+    assert!(f.hint.unwrap().contains("1:1"));
+    assert!(s.eval_script(&format!("{scene},aspect=0)"), true).is_err());
+}
+
+#[test]
+fn framing_check_agrees_with_square_picture_but_can_target_another_format() {
+    let mut s = SceneSession::new();
+    s.set_shot_aspect(1.0);
+    s.eval_script(
+        r#"
+a=box(0.1,0.1,1)
+shot("hero_light",angle=(0,0))
+expect("in_frame",a)
+"#,
+        true,
+    )
+    .unwrap();
+    assert!(s.verify_expectations(None).unwrap().all_passed());
+    s.eval_script("expect(\"in_frame\",a,aspect=16/9)", false).unwrap();
+    assert!(!s.verify_expectations(None).unwrap().all_passed());
+    let report = s.lint(false, 0.8);
+    assert!(report.feedback_text().contains("FRAMING TIP"));
 }

@@ -126,11 +126,17 @@ impl SceneSession {
                 ));
             }
             let aspect = match a.kw.get("aspect") {
-                None => 16.0 / 9.0,
+                None => self.shot_aspect,
                 Some(Value::String(s)) => parse_aspect(s).ok_or_else(|| {
                     format!("shot: aspect=\"{s}\": use a ratio such as \"16:9\", \"4:5\", \"1:1\" or \"2.39:1\"")
                 })?,
-                Some(v) => v.as_f64("aspect")?,
+                Some(v) => {
+                    let ratio = v.as_f64("aspect")?;
+                    if !(0.2..=5.0).contains(&ratio) {
+                        return Err("shot: aspect must be width / height in 0.2..5, e.g. 4/5".into());
+                    }
+                    ratio
+                }
             };
             framing = Some(ShotFraming {
                 azimuth_deg: ang[0],

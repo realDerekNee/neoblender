@@ -76,6 +76,7 @@ pub fn contact_sheet(
     for (i, p) in presets.iter().enumerate() {
         let t = std::time::Instant::now();
         let mut s = session.clone();
+        s.set_shot_aspect(cell_w as f64 / cell_h as f64);
         s.eval_script(&format!("shot(\"{p}\", subject={subject_arg})"), false)
             .map_err(|e| format!("shot \"{p}\": {e}"))?;
         let (view, exposure) = display_settings(&s.scene, None, None)?;

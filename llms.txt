@@ -11,7 +11,10 @@
 ## Studio shots
 - `shot("hero_dark"|"hero_light"|"float_light"|"glass_dark"|"cinematic", subject=obj)`: backdrop, studio lights, long-lens camera, look and grade designed together and scaled to the subject; `--shots sheet.png` / `nb_render` `mode: "shots"` compares the presets in one call; `--quality draft|final`.
 
+- CLI `shot` without `aspect=` fits the requested image. Pin `aspect="16:9"` for the old framing.
+
 ## Verified editing
+- `| tag("must_see:handle")` requests a still visibility estimate and blocker names. Check crop and masking notes separately.
 - `on(base)` follows subsequent support edits in the same session. Pass `follow=false` for one-shot placement.
 - Use `require_expect: true` on `nb_eval` (CLI `eval --require-expect`) to reject missing or failing checks before export. Rejected MCP edits roll back.
 - Native DSL GLB exports bake IK to rotations. Read-back checks animation keys as well as geometry. Eligible .blend solids preserve verified Boolean modifiers. See SKILL.md for limits.

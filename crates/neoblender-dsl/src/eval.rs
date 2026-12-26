@@ -314,6 +314,7 @@ pub struct SceneSession {
     /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
     /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
     shot_capture: bool,
+    shot_aspect: f64,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -403,6 +404,7 @@ impl SceneSession {
             sky_sun: None,
             sky_line: 0,
             shot_capture: false,
+            shot_aspect: DEFAULT_FRAME_ASPECT,
         }
     }
 
@@ -411,6 +413,16 @@ impl SceneSession {
     /// balance's gains on that capture.
     pub fn set_shot_capture(&mut self, on: bool) {
         self.shot_capture = on;
+    }
+
+    /// Default width/height for subsequently declared shots, including after a reset.
+    /// A script's explicit aspect always wins. Existing shots keep their authored camera.
+    pub fn set_shot_aspect(&mut self, ratio: f64) {
+        self.shot_aspect = if ratio.is_finite() && ratio > 0.0 {
+            ratio
+        } else {
+            DEFAULT_FRAME_ASPECT
+        };
     }
 
     /// The shots of the scene, in call order.
@@ -566,6 +578,24 @@ impl SceneSession {
         measured: Option<&SceneObservation>,
     ) -> LintReport {
         let mut report = analyze_frame_lint_measured(&self.scene, ev, check_temporal, aspect, measured);
+        if let Some(frame) = &mut report.framing {
+            for light in &self.managed_lights {
+                let ManagedLight::Shot { spec, .. } = light else {
+                    continue;
+                };
+                let Some(f) = &spec.framing else { continue };
+                if spec.camera != frame.camera_id {
+                    continue;
+                }
+                let clipped = !frame.clipped_objects.is_empty() || !frame.behind_camera.is_empty();
+                if clipped || (frame.aspect / f.aspect - 1.0).abs() > 0.01 {
+                    frame.hint = Some(format!(
+                        "shot framed for {}, output {}. For a full view use subject=\"all\", aspect=\"{}\", fill=0.82 on shot(). Keep the crop for a close-up.",
+                        aspect_label(f.aspect), aspect_label(frame.aspect), aspect_label(frame.aspect)
+                    ));
+                }
+            }
+        }
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {
@@ -661,6 +691,7 @@ impl SceneSession {
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_observation = self.last_observation.clone();
             fresh.shot_capture = self.shot_capture;
+            fresh.shot_aspect = self.shot_aspect;
             fresh.scene.images = self.scene.images.clone();
             std::mem::replace(self, fresh)
         } else {
@@ -2187,7 +2218,7 @@ impl SceneSession {
                 ExpectSpec::Check { a, profile }
             }
             ExpectKind::InFrame => {
-                let aspect = num("aspect")?.unwrap_or(DEFAULT_FRAME_ASPECT);
+                let aspect = num("aspect")?.unwrap_or(self.shot_aspect);
                 if aspect <= 0.0 {
                     return Err(format!("{label}: aspect must be > 0 (width / height)"));
                 }
