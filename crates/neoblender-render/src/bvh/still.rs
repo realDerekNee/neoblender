@@ -89,7 +89,7 @@ impl CpuBvh {
             }
             return wide;
         }
-        let mut wide = Bvh4::with_vertices(&self.tree, layout.core, layout.positions.clone());
+        let mut wide = Bvh4::with_vertices(&self.tree, layout.positions.clone());
         if wide.index_bytes() > layout.budget - used {
             wide.trim_nodes();
         }
