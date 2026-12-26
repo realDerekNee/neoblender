@@ -343,6 +343,8 @@ impl Capture {
             "mp4",
             serde_json::json!({"frames":count,"frame_range":[first,last],"width":w,"height":h,"requested_spp":samples,"ms":t.elapsed().as_secs_f64()*1000.0}),
             glass_samples,
+            // Without an override the recording may select a different look per frame.
+            opt(args, &["--look", "--view-transform"]).and_then(ViewTransform::from_str_loose),
         );
         if !super::json_mode() {
             println!(

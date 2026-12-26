@@ -76,11 +76,25 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
         });
     }
 }
-/// Keep sampling settings together in the artifact details. Leave the
-/// original schema untouched when every pixel has the same budget.
-fn traced_artifact(path: &Path, kind: &str, mut details: serde_json::Value, glass_samples: u32) {
+/// Include the sampling budget and actual display profile on traced artifacts.
+fn traced_artifact(
+    path: &Path,
+    kind: &str,
+    mut details: serde_json::Value,
+    glass_samples: u32,
+    view: Option<ViewTransform>,
+) {
+    if !json_mode() {
+        return;
+    }
     if glass_samples > 0 {
         details["requested_glass_spp"] = serde_json::json!(glass_samples);
+    }
+    if let Some(view) = view {
+        details["look"] = serde_json::json!(view.name());
+        if let Some(profile) = neoblender_render::tonemap::agx_profile(view) {
+            details["agx_profile"] = serde_json::json!(profile);
+        }
     }
     artifact(path, kind, details);
 }
@@ -1268,6 +1282,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
                 "region":[region.x, region.y, region.w, region.h],"traced":[win.x, win.y, win.w, win.h],"margin":r.margin,"changed_pixels":r.changed,"over":r.base,"prev":r.prev,"denoise_scale_reused":r.recorded,"warnings":r.warnings}),
             glass_samples,
+            Some(opts.view),
         );
         if !json_out {
             for w in &r.warnings {
@@ -1338,6 +1353,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             "pathtrace",
             serde_json::json!({"width":width,"height":height,"requested_spp":samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
             glass_samples,
+            Some(opts.view),
         );
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
@@ -1429,6 +1445,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             "lights",
             serde_json::json!({"cells": list, "cell": [cw, ch], "spp": spp, "capture_ms": capture_ms, "ms": t.elapsed().as_secs_f64() * 1000.0}),
             glass_samples,
+            Some(opts.view),
         );
         if !json_out {
             let names: Vec<&str> = cells.iter().map(|c| c.balance).collect();
@@ -1497,6 +1514,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 "mp4",
                 details,
                 if mp4_pathtrace { glass_samples } else { 0 },
+                mp4_pathtrace.then_some(look),
             );
         } else {
             println!(
@@ -1698,14 +1716,7 @@ fn cmd_doctor(args: &[String]) -> Result<(), String> {
             s(&v["blender"]["error"])
         }
     );
-    println!(
-        "AgX LUT     : {}",
-        if v["agx_lut"] == true {
-            "Blender's"
-        } else {
-            "analytic fit"
-        }
-    );
+    println!("AgX profile : {}", s(&v["agx_profile"]));
     println!("cache       : {}", s(&v["cache_dir"]));
     println!("adaptive    : {}", s(&v["adaptive_sampling"]["default"]));
     for n in v["notes"].as_array().into_iter().flatten() {

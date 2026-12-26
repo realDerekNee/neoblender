@@ -27,6 +27,9 @@ fn cli(exe: &Path, dir: &Path, cwd: &Path, args: &[&str], env: &[(&str, &str)], 
         .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if env.iter().any(|(k, _)| *k == "NB_AGX_LUT") {
+        cmd.env_remove("NB_AGX_ANALYTIC").env_remove("HB_AGX_ANALYTIC");
+    }
     for (k, v) in env {
         cmd.env(k, v);
     }
@@ -62,12 +65,15 @@ struct Daemon<'a> {
 }
 impl<'a> Daemon<'a> {
     fn start(exe: &'a Path, dir: &Path) -> Self {
+        Self::start_with_env(exe, dir, &[])
+    }
+    fn start_with_env(exe: &'a Path, dir: &Path, env: &[(&str, &str)]) -> Self {
         let out = cli(
             exe,
             dir,
             &std::env::temp_dir(),
             &["daemon", "start", "--idle-timeout", "120", "--json"],
-            &[],
+            env,
             None,
         );
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
@@ -110,6 +116,65 @@ fn json_of(out: &Output) -> Value {
         serde_json::from_slice(&out.stdout).unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stdout)));
     untimed(&mut v);
     v
+}
+
+#[test]
+fn changed_agx_override_cannot_reuse_a_warm_display_transform() {
+    let exe = Path::new(CLI);
+    let d = scratch("lut");
+    let sock = d.join("s");
+    let lut = d.join("grade.cube");
+    let set = |rgb: &str| {
+        std::fs::write(&lut, format!("LUT_3D_SIZE 2\n{}", format!("{rgb}\n").repeat(8))).unwrap();
+    };
+    let opts = [
+        ("NB_AGX_LUT", lut.to_str().unwrap()),
+        ("NB_DISABLE_METAL", "1"),
+        ("NB_OIDN_DEVICE", "cpu"),
+        ("NB_CACHE_DIR", d.to_str().unwrap()),
+        ("NB_DEVICE", "cpu"),
+    ];
+    set("1 0 0");
+    let warm = Daemon::start_with_env(exe, &sock, &opts);
+    let draw = || {
+        let result = cli(
+            exe,
+            &sock,
+            &d,
+            &[
+                "eval",
+                "-",
+                "--pathtrace",
+                "test.png",
+                "-W",
+                "36",
+                "-H",
+                "24",
+                "-s",
+                "1",
+                "--no-denoise",
+                "--device",
+                "cpu",
+                "--look",
+                "agx",
+                "--json",
+            ],
+            &opts,
+            Some(SCENE),
+        );
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        let file = std::fs::read(d.join("test.png")).unwrap();
+        let image = neoblender_render::decode_reference(&file).unwrap();
+        image.rgba[..3].to_vec()
+    };
+    assert_eq!(draw(), [255, 0, 0]);
+    let count = served(exe, &sock);
+    assert!(count > 0, "the first render must use the warmed table");
+    set("0 1 0");
+    assert_eq!(draw(), [0, 255, 0]);
+    assert_eq!(served(exe, &sock), count);
+    drop(warm);
+    std::fs::remove_dir_all(d).unwrap();
 }
 
 #[test]

@@ -398,6 +398,7 @@ mod imp {
         };
         let req = json!({
             "proto": PROTO, "op": "run", "build": id, "argv": args, "cwd": cwd, "env": env, "umask": umask as u32,
+            "agx_stamp": neoblender_render::tonemap::agx_daemon_stamp()?,
         });
         Some(req.to_string().into_bytes())
     }
@@ -756,9 +757,10 @@ mod imp {
                 .collect();
             let id = id.to_owned();
             let info = info.clone();
+            let agx_stamp = neoblender_render::tonemap::agx_daemon_stamp();
             std::thread::Builder::new()
                 .name("daemon-accept".into())
-                .spawn(move || accept_loop(listener, shared, tx, &id, &base, &info))
+                .spawn(move || accept_loop(listener, shared, tx, &id, &base, &info, agx_stamp))
                 .map_err(|e| e.to_string())?;
         }
         {
@@ -857,6 +859,7 @@ mod imp {
         id: &str,
         base: &HashMap<String, String>,
         info: &Value,
+        agx_stamp: Option<u64>,
     ) {
         for conn in listener.incoming() {
             let Ok(sock) = conn else { continue };
@@ -901,6 +904,8 @@ mod imp {
                         Some("missing descriptors".into())
                     } else if !sandbox_compatible(&sock) {
                         Some("caller is sandboxed".into())
+                    } else if agx_stamp.is_none() || req["agx_stamp"].as_u64() != agx_stamp {
+                        Some("explicit AgX table changed".into())
                     } else {
                         env_mismatch(&req["env"], base)
                     };

@@ -164,6 +164,32 @@ including the last partial span. Adaptive convergence still uses neighbors
 within the requested rectangle. Liquid pilot passes and the optional
 `NB_GLASS_SPLIT` diagnostic retain their row-based history.
 
+## Choosing an AgX display table
+
+On native builds, set `NB_AGX_LUT` to an absolute path to your local
+`AgX_Base_sRGB.cube`. This table takes precedence over automatic discovery.
+If the specified file is missing or invalid the renderer warns and uses
+analytic AgX. Set `NB_AGX_ANALYTIC=1` to force that fit. The Standard
+transform and scene-linear EXR channels are independent of this setting.
+
+The loader accepts a 3D cube on the unit input domain with 2–129 grid
+points per axis, finite RGB triples and at most 64 MiB of source text.
+The decoded cache is checked against the source version, size and CRC.
+Switching files or replacing an override invalidates its cached values.
+The old unversioned float cache is ignored. A daemon with an outdated
+explicit table declines the request, so the CLI runs it in process.
+An explicit override is checked by content, even if its file size and
+modification time are unchanged. Use an absolute path for daemon reuse.
+Restart a long-lived process after changing an automatically discovered
+installation. Run `neoblender doctor --json` and compare
+`environment.agx_profile` across machines. This identifies the decoded
+table or analytic fit without exposing the file path.
+
+For AgX and AgX Punchy stills, `--region` compares the decoded display
+table with the last render's record before touching the image. A copy of
+the same data is accepted. Switching tables or switching to the analytic
+fit requires a full render. Older records without a profile produce a warning.
+
 ## More samples on visible glass
 
 ```sh

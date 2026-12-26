@@ -1744,6 +1744,79 @@ fn lightmix_capture_batch_and_reopen_without_the_scene() {
 }
 
 #[test]
+fn cpu_agx_region_checks_the_decoded_table_before_writing() {
+    let d = std::env::temp_dir().join(format!("nb-region-lut-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let lut = d.join("primary.cube");
+    let copy = d.join("copy.cube");
+    let output = d.join("out.png");
+    let cube = |rgb: &str| format!("LUT_3D_SIZE 2\n{}", format!("{rgb}\n").repeat(8));
+    let red = cube("1 0 0");
+    std::fs::write(&lut, &red).unwrap();
+    std::fs::write(&copy, format!("# another path\n{red}")).unwrap();
+    std::fs::write(
+        d.join("scene.nb"),
+        "a = sphere(0.4)\ncam(\"c\", pos=(0,-3,1), target=(0,0,0))\n",
+    )
+    .unwrap();
+    let render = |path: &Path, look: &str, patch: bool, success| {
+        let mut args = vec![
+            "eval",
+            "scene.nb",
+            "--pathtrace",
+            "out.png",
+            "-W",
+            "36",
+            "-H",
+            "24",
+            "-s",
+            "2",
+            "--look",
+            look,
+            "--device",
+            "cpu",
+            "--no-denoise",
+            "--json",
+        ];
+        if patch {
+            args.extend(["--region", "1,2,12,14"]);
+        }
+        run_cli(
+            Command::new(CLI)
+                .current_dir(&d)
+                .env("NEOBLENDER_DAEMON", "0")
+                .env("NB_CACHE_DIR", d.join("cache"))
+                .env_remove("NB_AGX_ANALYTIC")
+                .env_remove("HB_AGX_ANALYTIC")
+                .env("NB_AGX_LUT", path),
+            &args,
+            success,
+        )
+    };
+    let original = render(&lut, "agx", false, true);
+    let profile = &original["artifacts"][0]["details"]["agx_profile"];
+    assert!(profile.as_str().unwrap().starts_with("cube-2-"));
+    let base = std::fs::read(&output).unwrap();
+    std::fs::write(&lut, cube("0 0 1")).unwrap();
+    let rejected = render(&lut, "agx", true, false);
+    assert!(rejected["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("AgX display table"));
+    assert!(!d.join("out.png.region-prev.png").exists());
+    assert_eq!(std::fs::read(&output).unwrap(), base);
+    let same = render(&copy, "agx", true, true);
+    assert_eq!(&same["artifacts"][0]["details"]["agx_profile"], profile);
+    assert_eq!(std::fs::read(&output).unwrap(), base);
+    render(&copy, "standard", false, true);
+    let standard = std::fs::read(&output).unwrap();
+    render(&lut, "standard", true, true);
+    assert_eq!(std::fs::read(&output).unwrap(), standard);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn region_render_lays_into_the_last_render_and_reverts() {
     let d = std::env::temp_dir().join(format!("nb-region-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
