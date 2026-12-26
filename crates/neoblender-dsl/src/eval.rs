@@ -191,19 +191,8 @@ impl Value {
                 v[1].as_f64(ctx)? as f32,
                 v[2].as_f64(ctx)? as f32,
             ]),
-            Value::String(s) if s.starts_with('#') && s.len() == 7 => {
-                let r = u8::from_str_radix(&s[1..3], 16).unwrap_or(255) as f32 / 255.0;
-                let g = u8::from_str_radix(&s[3..5], 16).unwrap_or(255) as f32 / 255.0;
-                let b = u8::from_str_radix(&s[5..7], 16).unwrap_or(255) as f32 / 255.0;
-                let to_lin = |c: f32| {
-                    if c <= 0.04045 {
-                        c / 12.92
-                    } else {
-                        ((c + 0.055) / 1.055).powf(2.4)
-                    }
-                };
-                Ok([to_lin(r), to_lin(g), to_lin(b)])
-            }
+            Value::String(s) if s.starts_with('#') => crate::lexer::hex_color(&s[1..])
+                .ok_or_else(|| format!("{ctx}: invalid color {s:?}, use #rgb or #rrggbb (e.g. #37a8e1)")),
             _ => Err(format!(
                 "{}: expected #rrggbb or (r,g,b) color, got {}",
                 ctx,
@@ -1399,8 +1388,13 @@ impl SceneSession {
                 .iter()
                 .find(|k| a.kw.contains_key(**k))
             {
+                let repair = if *k == "irradiance" && call == "light_area" {
+                    ". For a fixed position use energy= in watts, e.g. light_area(\"key\", pos=(2,-2,3), target=(0,0,0), size=(2,2), energy=100). Irradiance at the target is in W/m^2"
+                } else {
+                    ""
+                };
                 return Err(format!(
-                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=)"
+                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=){repair}"
                 ));
             }
             return Ok(None);

@@ -324,6 +324,51 @@ impl SceneSession {
 
     pub(super) fn material_binding(&mut self, a: &EvalArgs, keep_alias: bool) -> Result<String, String> {
         let preset_name = a.str_or(0, "name", "studio_clay")?;
+        // Unknown map slots already get a dedicated error in Pictures::bind.
+        // Preserve existing scenes that used extra metadata, but surface dropped edits.
+        const FIELDS: &[&str] = &[
+            "name",
+            "color",
+            "base_color",
+            "metallic",
+            "roughness",
+            "anisotropy",
+            "anisotropic",
+            "ior",
+            "transmission_weight",
+            "transmission",
+            "coat_weight",
+            "clearcoat",
+            "coat_roughness",
+            "clearcoat_roughness",
+            "bump",
+            "emission_color",
+            "emission",
+            "emission_strength",
+            "alpha",
+            "tex",
+            "scale",
+            "color2",
+            "amount",
+            "image",
+            "normal_scale",
+            "ao_strength",
+            "alpha_cutoff",
+            "alpha_mode",
+            "wrap",
+            "flip_y",
+            "project",
+        ];
+        if let Some(k) =
+            a.kw.keys()
+                .filter(|k| !k.ends_with("_map") && !FIELDS.contains(&k.as_str()))
+                .min()
+        {
+            self.warn(format!(
+                "material: {}. Ignored. Try mat(\"matte_plastic\", color=#347b82, roughness=0.4)",
+                unknown_with_hint("argument", k, FIELDS)
+            ));
+        }
         let source = self.resources.material(preset_name.clone());
         let mut mat = self
             .scene
@@ -420,7 +465,26 @@ impl SceneSession {
                     scale: sc,
                     amount: a.f64_or(99, "amount", 0.05)?.clamp(0.0, 0.5) as f32,
                 },
-                _ => ProceduralTex::None,
+                "none" => ProceduralTex::None,
+                _ => {
+                    let available = &[
+                        "noise",
+                        "checker",
+                        "wood",
+                        "wood_grain",
+                        "marble",
+                        "brushed",
+                        "brushed_metal",
+                        "grain",
+                        "frost",
+                        "none",
+                    ];
+                    self.warn(format!(
+                        "material: {}. Texture disabled. Use tex=\"wood\" or tex=\"none\"",
+                        unknown_with_hint("texture", &tname, available)
+                    ));
+                    ProceduralTex::None
+                }
             };
             customized = true;
         } else if let Some(sc_v) = a.kw.get("scale") {

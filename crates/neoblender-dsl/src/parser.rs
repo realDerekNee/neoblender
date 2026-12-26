@@ -129,11 +129,38 @@ impl Parser {
                         ))
                     }
                 };
-                let args = if matches!(self.peek().kind, TokenKind::LParen) {
+                let mut args = if matches!(self.peek().kind, TokenKind::LParen) {
                     self.parse_arg_list()?
                 } else {
                     Vec::new()
                 };
+                // Desugar a literal before either primitive caching or regular evaluation.
+                // A quoted name can refer to a user-defined material, even if it starts with '#'.
+                if matches!(op_name.as_str(), "mat" | "material")
+                    && matches!(
+                        args.first(),
+                        Some(Arg {
+                            name: None,
+                            value: Expr::Color(_)
+                        })
+                    )
+                {
+                    if args.len() > 1
+                        && args[1..]
+                            .iter()
+                            .any(|a| matches!(a.name.as_deref(), None | Some("color" | "base_color" | "name")))
+                    {
+                        return Err(r#"material: use mat(#347b82) or mat("gold", color=#347b82)"#.into());
+                    }
+                    args[0].name = Some("color".into());
+                    args.insert(
+                        0,
+                        Arg {
+                            name: None,
+                            value: Expr::String("matte_plastic".into()),
+                        },
+                    );
+                }
                 lhs = Expr::Pipe {
                     lhs: Box::new(lhs),
                     op_name,
