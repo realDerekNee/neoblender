@@ -122,7 +122,7 @@ impl Pictures {
             }
         }
 
-        if has("base_color_map") && !has("base_color") && !has("color") {
+        if has("base_color_map") && !has("base_color") && !has("color") && !has("tint") {
             mat.base_color = [1.0; 3];
         }
         if has("emission_map") {

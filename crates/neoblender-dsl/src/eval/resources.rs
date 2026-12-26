@@ -3,6 +3,26 @@ use super::{images, unknown_with_hint, EvalArgs, Expr, MeshPart, SceneSession, V
 use neoblender_ir::{Material, ProceduralTex, TriMesh, Vec3};
 use std::collections::HashMap;
 
+fn secondary_color(texture: &mut ProceduralTex) -> Option<&mut [f32; 3]> {
+    match texture {
+        ProceduralTex::Noise { color2, .. }
+        | ProceduralTex::Checker { color2, .. }
+        | ProceduralTex::WoodGrain { color2, .. }
+        | ProceduralTex::Marble { color2, .. } => Some(color2),
+        _ => None,
+    }
+}
+
+/// Keep the texture's per-channel contrast when tinting a preset or a shot copy.
+pub(super) fn tint_material(mat: &mut Material, color: [f32; 3]) {
+    if let Some(second) = secondary_color(&mut mat.procedural) {
+        for i in 0..3 {
+            second[i] = (color[i] * second[i] / mat.base_color[i].max(1e-4)).clamp(0.0, 1.0);
+        }
+    }
+    mat.base_color = color;
+}
+
 fn pure(expr: &Expr) -> bool {
     match expr {
         Expr::Number(_) | Expr::Bool(_) | Expr::String(_) | Expr::Ident(_) | Expr::Color(_) => true,
@@ -330,6 +350,7 @@ impl SceneSession {
             "name",
             "color",
             "base_color",
+            "tint",
             "metallic",
             "roughness",
             "anisotropy",
@@ -378,7 +399,20 @@ impl SceneSession {
             .unwrap_or_else(|| Material::preset(&preset_name));
 
         let mut customized = false;
-        if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")) {
+        // Legacy color= only changes the primary channel. Do not silently recolor existing scenes.
+        if let Some(v) = a.kw.get("tint") {
+            if ["color", "base_color", "tex", "color2"]
+                .iter()
+                .any(|k| a.kw.contains_key(*k))
+            {
+                return Err(r#"material: tint= keeps the preset palette. Use mat("oak", tint=#966442) without color=, color2= or tex="#.into());
+            }
+            if !Material::is_preset(&source) || mat != Material::preset(&source) {
+                return Err("material: tint= needs a built-in preset. For custom materials use color=.".into());
+            }
+            tint_material(&mut mat, v.as_color("tint")?);
+            customized = true;
+        } else if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")) {
             mat.base_color = v.as_color("color")?;
             customized = true;
         }

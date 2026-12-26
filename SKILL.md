@@ -82,7 +82,7 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
    `optical_glass`, `matte_glass` (etched phone back, opaque), `opal_glass` (frosted white bottle),
    `black_glass` (screen, piano black), `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`,
-   `knit_fabric`, `leather`; any takes `color=`.
+   `knit_fabric`, `leather`; any takes `color=`. To recolor both tones of a built-in preset together use `mat("knit_fabric", tint=#227472)`. Existing `color=` changes only the base.
    Pictures: `material(..., image="art.svg")` (SVG text and shapes, or PNG/JPEG) lights up on an
    emitting material, else is printed. UVs follow the part: thin parts flat across the face (upright as
    seen from -y), round parts around z centred on -y (`project="flat"|"wrap"`).
