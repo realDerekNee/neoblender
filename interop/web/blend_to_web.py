@@ -2129,7 +2129,14 @@ def cam_record(cam):
         fov_x = 2 * math.atan(sw / 2 / d.lens)
         fov_y = 2 * math.atan(math.tan(fov_x / 2) / aspect)
     focus = None
+    fstop = None
     if d.dof.use_dof:
+        # Only NeoBlender-authored camera data uses an effective Cycles
+        # aperture for non-metre scenes. Other .blend files stay literal.
+        fstop = d.dof.aperture_fstop
+        scale = d.get("neoblender_aperture_scale")
+        if isinstance(scale, (int, float)) and math.isfinite(scale) and scale > 0:
+            fstop /= scale
         focus = d.dof.focus_distance
         if d.dof.focus_object:
             focus = (d.dof.focus_object.matrix_world.translation - pos).length
@@ -2139,7 +2146,7 @@ def cam_record(cam):
         "up": [round(v, 5) for v in up],
         "fov_y_deg": round(math.degrees(fov_y), 4),
         "lens_mm": d.lens,
-        "fstop": d.dof.aperture_fstop if d.dof.use_dof else None,
+        "fstop": fstop,
         "focus": focus,
         # Orthographic cameras: the viewer and the path tracer stand far back with a long lens.
         "ortho_scale": d.ortho_scale if d.type == "ORTHO" else None,

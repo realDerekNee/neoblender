@@ -5,9 +5,12 @@
 use super::{max3, min3, Bvh, BvhNode, PackedTri};
 use crate::bvh4::{Bvh4, TriV};
 use crate::contact_pair::{self, ContactPairs};
+use neoblender_ir::{EvaluatedFrame, Material, Scene};
 use std::sync::{Arc, Mutex};
 
+mod instances;
 mod predicted;
+use instances::{Assembly, Instanced, Source};
 use predicted::Predicted;
 
 // With at most four triangles per leaf a layout needs at least N/2 - 1
@@ -17,10 +20,10 @@ const MIN_BYTES_PER_TRI: usize = size_of::<TriV>() + size_of::<u32>() + size_of:
 // Include the strong and weak counters of up to five retained Arc allocations.
 const CAP: usize = (32 << 20) - 10 * size_of::<usize>();
 const OVERHEAD: usize = size_of::<Layout>() + size_of::<Vec<TriV>>();
-// Indices inside the actual tree must fit, including both children
-// of each inner node. A balanced tree with nontrivial leaves can fit
-// many more faces than the worst-case two nodes per face.
-const MAX_PREDICTED: usize = PackedNode::INDEX_MASK as usize + 1;
+// Keep the existing input limit. Even with singleton leaves every child
+// index in the resulting 2N - 1 nodes fits the wider packed node field.
+const MAX_PREDICTED: usize = 1 << 21;
+const _: () = assert!(2 * MAX_PREDICTED - 1 <= PackedNode::INDEX_MASK as usize + 1);
 
 const fn max_direct(cap: usize) -> usize {
     (cap + size_of::<PackedNode>()).saturating_sub(OVERHEAD) / MIN_BYTES_PER_TRI
@@ -79,7 +82,7 @@ impl Nodes {
     }
 }
 
-// 21 bits for a triangle or node index, then three bits for
+// 22 bits for a triangle or node index, then three bits for
 // the leaf size (zero is an inner node). The builder scans primitives
 // before splitting them. Merging in tree order can change which signed
 // zero survives an equal min/max, so retain those six signs explicitly.
@@ -87,7 +90,7 @@ impl Nodes {
 struct PackedNode(u32);
 
 impl PackedNode {
-    const INDEX_BITS: usize = 21;
+    const INDEX_BITS: usize = 22;
     const INDEX_MASK: u32 = (1 << Self::INDEX_BITS) - 1;
     const SIGN_SHIFT: usize = Self::INDEX_BITS + 3;
     const HAS_ZERO: u32 = 1 << (Self::SIGN_SHIFT + 6);
@@ -348,12 +351,13 @@ impl Layout {
     }
 }
 
-// Only one layout is retained. Predicted inputs are not a traversal array,
-// so they never accompany the live tree or retain derived tables.
+// Only one layout is retained. Neither compact input format is a traversal
+// array, so neither accompanies the live tree or retains derived tables.
 #[derive(Clone)]
 enum Snapshot {
     Direct(Arc<Layout>),
     Predicted(Arc<Predicted>),
+    Instanced(Arc<Instanced>),
 }
 
 struct Cache {
@@ -369,7 +373,23 @@ impl Cache {
         }
     }
 
+    // Drop a mismatched compact layout before building the next large tree,
+    // without evicting a newer snapshot published by a concurrent render.
+    fn clear_if(&self, stale: impl FnOnce(&Snapshot) -> bool) {
+        if let Ok(mut entry) = self.last.lock() {
+            if entry.as_ref().is_some_and(stale) {
+                *entry = None;
+            }
+        }
+    }
+
+    #[cfg(test)]
     fn build(&self, raw: Vec<PackedTri>, core: bool) -> (CpuBvh, bool) {
+        self.build_from(raw, core, None)
+    }
+
+    fn build_from(&self, raw: Vec<PackedTri>, core: bool, source: Option<Source<'_>>) -> (CpuBvh, bool) {
+        let assembly = source.and_then(|src| Assembly::read(src, raw.len(), self.cap));
         // A snapshot keeps the slow comparison and build outside the lock.
         let previous = self.last.lock().ok().and_then(|entry| entry.clone());
         match previous {
@@ -388,12 +408,13 @@ impl Cache {
                 if plan.matches(&raw, core) {
                     return (plan.restore(raw).into(), true);
                 }
-                // Release the old stream before building another large tree.
-                if let Ok(mut entry) = self.last.lock() {
-                    if matches!(entry.as_ref(), Some(Snapshot::Predicted(p)) if Arc::ptr_eq(p, &plan)) {
-                        *entry = None;
-                    }
+                self.clear_if(|s| matches!(s, Snapshot::Predicted(p) if Arc::ptr_eq(p, &plan)));
+            }
+            Some(Snapshot::Instanced(plan)) => {
+                if assembly.as_ref().is_some_and(|a| plan.matches(a, raw.len(), core)) {
+                    return (plan.restore(raw).into(), true);
                 }
+                self.clear_if(|s| matches!(s, Snapshot::Instanced(p) if Arc::ptr_eq(p, &plan)));
             }
             None => {}
         }
@@ -402,22 +423,29 @@ impl Cache {
         } else {
             Predicted::estimate(&raw, self.cap)
         };
-        let mut order = estimate.map(|_| Vec::with_capacity(raw.len()));
+        let mut order = (estimate.is_some() || assembly.is_some()).then(|| Vec::with_capacity(raw.len()));
         let tree = if core {
             Bvh::build_impl::<true>(raw, order.as_mut())
         } else {
             Bvh::build_impl::<false>(raw, order.as_mut())
         };
-        let (Some(order), Some(estimate)) = (order, estimate) else {
+        let Some(mut order) = order else {
             return (tree.into(), false);
         };
         // Actual splits may cross the direct limit even below max_direct.
         // Always prefer traversal-ready positions when they fit.
         let minimum = geometry_bytes(tree.tris.len(), order.capacity()) + tree.nodes.len() * size_of::<PackedNode>();
         if minimum > self.cap {
-            if let Some(plan) = Predicted::try_capture(&tree, order, core, self.cap, estimate) {
+            let snapshot = assembly
+                .and_then(|a| a.capture(&tree, &mut order, core, self.cap))
+                .map(|p| Snapshot::Instanced(Arc::new(p)))
+                .or_else(|| {
+                    Predicted::try_capture(&tree, order, core, self.cap, estimate?)
+                        .map(|p| Snapshot::Predicted(Arc::new(p)))
+                });
+            if let Some(snapshot) = snapshot {
                 if let Ok(mut entry) = self.last.lock() {
-                    *entry = Some(Snapshot::Predicted(Arc::new(plan)));
+                    *entry = Some(snapshot);
                 }
             }
             return (tree.into(), false);
@@ -504,12 +532,24 @@ fn keep_layout(raw: &[PackedTri]) -> bool {
 }
 
 impl Bvh {
+    /// Bind the proof to the exact call that produced these triangles. A
+    /// caller with an arbitrary packed array can only use the raw checks.
+    pub(crate) fn build_scene_still(scene: &Scene, frame: &EvaluatedFrame) -> (CpuBvh, Vec<Material>, Vec<String>) {
+        let (raw, materials, ids) = super::render_tris(scene, frame);
+        let cpu = Self::build_still_from(raw, Some((scene, frame, &ids)));
+        (cpu, materials, ids)
+    }
+
     pub(crate) fn build_still(raw: Vec<PackedTri>) -> CpuBvh {
+        Self::build_still_from(raw, None)
+    }
+
+    fn build_still_from(raw: Vec<PackedTri>, source: Option<Source<'_>>) -> CpuBvh {
         static CACHE: Cache = Cache::new(CAP);
         if !keep_layout(&raw) {
             return Self::build(raw).into();
         }
-        let (built, reused) = CACHE.build(raw, crate::renderer_core_enabled());
+        let (built, reused) = CACHE.build_from(raw, crate::renderer_core_enabled(), source);
         if reused && neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!("nb: reused CPU BVH layout for {} triangles", built.tree.tris.len());
         }
@@ -587,7 +627,7 @@ mod tests {
         built
     }
 
-    fn assert_same_tree(tree: &Bvh, expected: &Bvh) {
+    pub(super) fn assert_same_tree(tree: &Bvh, expected: &Bvh) {
         assert!(tree.tris == expected.tris);
         let bits = |t: &PackedTri| [t.v0, t.e1, t.e2].map(|v| v.map(f32::to_bits));
         for (a, b) in tree.tris.iter().zip(&expected.tris) {
@@ -918,7 +958,8 @@ mod tests {
     fn packed_zero_signs_round_trip_independently() {
         for signs in 0..64 {
             let mut leaf = BvhNode {
-                tri_count: 1,
+                left_or_first: PackedNode::INDEX_MASK,
+                tri_count: 4,
                 ..BvhNode::PLACEHOLDER
             };
             for (i, v) in leaf.aabb_min.iter_mut().chain(&mut leaf.aabb_max).enumerate() {
@@ -926,6 +967,11 @@ mod tests {
                     *v = -0.;
                 }
             }
+            let code = PackedNode::encode(&leaf).unwrap();
+            assert_eq!(code.0 & PackedNode::INDEX_MASK, leaf.left_or_first);
+            assert_eq!((code.0 >> PackedNode::INDEX_BITS) & 7, leaf.tri_count);
+            leaf.left_or_first = 0;
+            leaf.tri_count = 1;
             let code = PackedNode::encode(&leaf).unwrap();
             let got = PackedNode::expand(&[code], &[PackedTri::default()], false)[0];
             assert_eq!(leaf.aabb_min.map(f32::to_bits), got.aabb_min.map(f32::to_bits));

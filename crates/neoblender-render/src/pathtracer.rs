@@ -5002,10 +5002,12 @@ fn trace_recorded<const SPLIT: bool>(
                 continue;
             }
         }
-
+        // Only accepted camera hits contribute a lens footprint. Resolve
+        // it after all null-surface continuations, before recording coverage.
         if !covered && camera_ray {
             band.primary(path_len, d);
         }
+
         covered = true;
         if band.coverage_only() {
             break;
@@ -5625,10 +5627,7 @@ fn prepare_still_with_motion(
     let aspect = w as f64 / h as f64;
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
-        let (bvh, materials, obj_ids) = prepared_geometry.unwrap_or_else(|| {
-            let (raw, materials, ids) = render_tris(scene, frame);
-            (Bvh::build_still(raw), materials, ids)
-        });
+        let (bvh, materials, obj_ids) = prepared_geometry.unwrap_or_else(|| Bvh::build_scene_still(scene, frame));
         let radius = if let Some(root) = bvh.tree().nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
         } else {
