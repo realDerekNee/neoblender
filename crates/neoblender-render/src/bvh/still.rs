@@ -779,8 +779,8 @@ mod tests {
         }
         for core in [false, true] {
             let sphere = neoblender_kernel::make_sphere(0.45, 48, 24);
-            let mut spheres = Vec::with_capacity(1_609_632);
-            for i in 0..729 {
+            let mut spheres = Vec::with_capacity(1_854_720);
+            for i in 0..840 {
                 for tri in &sphere.indices {
                     spheres.push(face(tri.map(|index| {
                         let [x, y, z] = sphere.positions[index as usize];
@@ -788,7 +788,7 @@ mod tests {
                     })));
                 }
             }
-            assert_eq!(spheres.len(), 1_609_632);
+            assert_eq!(spheres.len(), 1_854_720);
             compare(spheres, core);
 
             let p = |x: u32, y: u32| {

@@ -7,6 +7,10 @@ use crate::bvh::reorder_in_place;
 use std::collections::HashMap;
 
 type Tags = [u8; 3];
+// The builder's input index is bounded by the same limit as a leaf.
+// Three bytes keep the original permutation without retaining unused bits.
+type InputIndex = [u8; 3];
+const _: () = assert!(super::MAX_PREDICTED <= 1 << 24);
 
 // Each component is +0, the previous triangle's corresponding component
 // with edges exchanged, the one two triangles back, or a literal u32.
@@ -51,7 +55,7 @@ fn encode<'a>(
 
 pub(super) struct Predicted {
     core: bool,
-    order: Box<[u32]>,
+    order: Box<[InputIndex]>,
     nodes: Box<[PackedNode]>,
     tags: Box<[Tags]>,
     // A direct stream for most scenes. For large repeated meshes with
@@ -65,7 +69,7 @@ impl Predicted {
     pub(super) fn estimate(raw: &[PackedTri], cap: usize) -> Option<usize> {
         // Reject nearly incompressible input cheaply. A sample can only
         // skip a capture, never authorize a hit. Even the smallest topology
-        // and permutation need 6 bytes/face on top of the three tags.
+        // and permutation need 5 bytes/face on top of the three tags.
         let sample = raw
             .chunks(raw.len().div_ceil(16).max(1))
             .flat_map(|c| c.iter().take(128));
@@ -85,14 +89,14 @@ impl Predicted {
         let n = raw.len() as u64;
         // Even indexed literals need two bytes each. Do not try to
         // allocate a permutation for an unlikely fit.
-        if faces == 0 || words > 8 * faces || (9 * faces + 2 * words) * n > cap as u64 * faces {
+        if faces == 0 || words > 8 * faces || (8 * faces + 2 * words) * n > cap as u64 * faces {
             return None;
         }
         Some((words * n).div_ceil(faces) as usize)
     }
 
     fn fixed_bytes(faces: usize, nodes: usize) -> usize {
-        size_of::<Self>() + faces * (size_of::<u32>() + size_of::<Tags>()) + nodes * size_of::<PackedNode>()
+        size_of::<Self>() + faces * (size_of::<InputIndex>() + size_of::<Tags>()) + nodes * size_of::<PackedNode>()
     }
 
     pub(super) fn try_capture(tree: &Bvh, order: Vec<u32>, core: bool, cap: usize, estimate: usize) -> Option<Self> {
@@ -194,7 +198,13 @@ impl Predicted {
         drop(recent);
         Some(Self {
             core,
-            order: order.into_boxed_slice(),
+            order: order
+                .into_iter()
+                .map(|src| {
+                    let [a, b, c, _] = src.to_le_bytes();
+                    [a, b, c]
+                })
+                .collect(),
             tags: tags.into_boxed_slice(),
             words: words.into_boxed_slice(),
             indices: indices.into_boxed_slice(),
@@ -236,7 +246,13 @@ impl Predicted {
     pub(super) fn restore(&self, mut tris: Vec<PackedTri>) -> Bvh {
         // Mutate only the new shading records after complete validation.
         // A scratch permutation avoids a second million-face triangle array.
-        reorder_in_place(&mut tris, &mut self.order.to_vec());
+        let mut order: Vec<_> = self
+            .order
+            .iter()
+            .map(|&[a, b, c]| u32::from_le_bytes([a, b, c, 0]))
+            .collect();
+        reorder_in_place(&mut tris, &mut order);
+        drop(order);
         let nodes = PackedNode::expand(&self.nodes, &tris, self.core);
         Bvh { nodes, tris }
     }
