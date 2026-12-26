@@ -1,0 +1,21 @@
+# Studio capture for PR 72
+
+This runner uses a disposable candidate worktree. Keep the product tree, this benchmark branch, and the output directory separate. Set `RUNNER_TEMP` to an absolute private scratch directory on the checkout volume with a clean detached candidate checkout under `trees/candidate`. Confirm free space with `df -k` before building. Run `bash scripts/gpu_review/studio/build.sh` on macOS arm64 with an existing offline Cargo cache and Metal toolchain. It checks space during the build and stops below 25 GB. The linked command observer requires ray tracing, aborts a worker at 100 ms and records command labels where available. The checkout receives the included no-retry edit. The artifacts include the exact change, source revision, build flags and hashes.
+
+Verify the manifest via `verify_ci.verify_package(..., candidate_only=True)` with the full expected revision and the build ID in toolchain.txt. Check the compiled shader defines against the checkout. Write the returned metadata to package.json in the batch root and put all scene folders under its work directory.
+
+On the Studio, use the existing lease implementation. Work on one scene at a time. Stop and retain a failed scene, including an invalid or incomplete command. Never resume into the same output. The per-ticket budget is 570 s with a 4 GB free-space floor. Cycles is an external process, so only Neo uses the linked command observer. If a successful image ticket overlaps ffmpeg it can be marked visual only. A contested ticket can never supply a time.
+
+From this worktree, with the benchmark Python environment active and `pair` and `batch` set to absolute paths, each line below requests a separate comparison. Do not run them in parallel.
+
+```sh
+python -B scripts/gpu_review/project_stills.py --scene spring --phase capture --artifacts "$pair" --batch "$batch/work"
+python -B scripts/gpu_review/product_stills.py --scene phone_dark --phase capture --artifacts "$pair" --batch "$batch/work"
+python -B scripts/gpu_review/focus_stills.py --phase capture --artifacts "$pair" --batch "$batch/work"
+```
+
+Use the project runner for monster, classroom, junk-shop, barcelona-pavilion, lone-monk, racing-car and scanlands. Use the product runner for perfume_glass and speaker. The latter writes speaker_light. Only after the denoised focus pull passes the capture checks can the focus runner use the adaptive phase. First-frame sample counts cannot establish early stopping on other frames.
+
+Keep the quality and speed decisions separate. A missing hash, unverified image, missing reference, unqualified registration or failed quality check is ineligible for a ratio. Never substitute another revision's clock or the acquisition ticket. Only schedule a separate timing phase after the five priority scenes pass visual and numerical gates.
+
+Run `python -B scripts/gpu_review/studio/gallery.py "$batch"` to build the offline viewer, the scores CSV and the diagnostic ledger. It reads summary files, original command and lease logs, and an optional notes.json with a caption, per-scene text and optional named display windows. Display windows do not change the quality gate. Source frames must pass the stored PNG checksums. The viewer uses lossless WebP and verifies decoded RGB bytes. Do not publish raw projects or machine logs with the viewer.

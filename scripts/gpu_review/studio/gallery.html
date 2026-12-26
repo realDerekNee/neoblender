@@ -1,0 +1,42 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NeoBlender ／ Studio 成片核验</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101316;color:#ecf0f2;font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-variant-numeric:tabular-nums}main{width:min(1540px,95%);margin:0 auto 64px}header,.line,.tools,nav,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{padding:20px 0;border-bottom:1px solid #353b42}header b{font-size:17px}header a,.row a{margin-left:auto}a,.good{color:#7cd8cc}small,.line span,figcaption,output{font:13px ui-monospace,monospace;color:#a9b8c3}h1{font-weight:580;font-size:clamp(24px,3vw,40px);margin:24px 0 0;line-height:1.2}p{margin:10px 0 18px;color:#b5c0ca;max-width:90em}p:empty{display:none}nav{gap:5px}button{border-radius:6px;background:#242a30;padding:7px 12px;border:1px solid transparent;font:inherit;color:#cbd4dc;cursor:pointer}button.active{background:#a4e1d7;color:#101616}button:hover{border-color:#7cd8cc}section{display:none}section.active{display:block}.line{margin:22px 0 10px}.line strong{font-size:21px}.line .bad,.bad{color:#efbb84}.line .good{color:#7cd8cc}.pair,.crops{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}figure{margin:0;position:relative}figcaption{position:absolute;top:9px;left:9px;padding:7px 10px;background:#121417dc;color:#fff;border-radius:4px;pointer-events:none}.film{background:#191e23;border-radius:6px;overflow:hidden}.missing{height:100%;min-height:80px;display:grid;place-items:center;color:#87909a;background:repeating-linear-gradient(135deg,#1a2025,#1a2025 10px,#1b2126 10px,#1b2126 11px)}img{display:block;width:100%;height:auto}.tools{margin:15px 0 9px;gap:7px}.tools button{font-size:13px;padding:5px 9px}.crops>div{overflow:auto;background:#1a1f25;border-radius:4px;display:flex}.crops canvas{margin:auto;display:block;flex:none;image-rendering:pixelated}.row{margin-top:24px}.row h2{margin:0}.scroll{overflow:auto}table{width:100%;white-space:nowrap;border-collapse:collapse;text-align:right;font:13px ui-monospace,monospace}th,td{border-bottom:1px solid #303840;padding:11px 9px}th{color:#adbfca;font-weight:500;background:#1b2025}td:first-child,th:first-child{text-align:left}td button{background:none;padding:0;color:#d7e2ea;text-decoration:underline;text-underline-offset:4px}tr.active td{background:#1d2c2d}details{padding:17px 0;max-width:1000px}summary{cursor:pointer}footer{font-size:12px;color:#82919b;border-top:1px solid #303840;padding:15px 0} @media(max-width:700px){.pair{grid-template-columns:1fr}.line{margin-top:15px}button{font-size:13px;padding:6px 8px}header small{display:none}p{font-size:14px}.tools{gap:5px}}
+</style><main>
+<header><b>NeoBlender</b><small>PR 72　/　@@REV@@　/　APPLE M5 MAX</small><a href="https://github.com/realDerekNee/neoblender/pull/72">GitHub 草稿 ↗</a></header>
+<h1>同一机位，逐景看成片</h1><p>@@CAPTION@@</p>
+<nav>@@NAV@@</nav>@@PANELS@@
+<div class="row"><h2>画质核验</h2><a href="scores.csv" download>下载成绩表 ↓</a></div>
+<p>双列数值按 Cycles / Neo 排列。点击场景切换对照，点成片查看原尺寸。局部按图像像素取样，左右同步滚动。</p>
+<div class="scroll"><table><thead><tr><th>场景</th><th>版本</th><th>分辨率</th><th>完整图</th><th>噪声残差</th><th>归一化误差</th><th>Neo 能量偏差</th><th>最大通道偏差</th><th>画质</th></tr></thead><tbody>@@ROWS@@</tbody></table></div>
+<details open><summary>怎样判定</summary>
+<p>两边按原工程匹配相机、光程、合成和色彩管理，开启自适应采样与降噪。使用同一份独立高采样 Cycles 线性参考计算误差。噪声仅扣除每通道的全局均值差，保留局部误差。两边整图能量偏差绝对值不超过 2%，单通道不超过 3%，Neo 噪声和归一化误差均不高于当轮 Cycles，且预先指定的局部均通过，才标记通过。</p>
+<p>前十景按原清单保留。Speaker 另列，检查接触阴影。空位表示没有可核验的本轮成片。“—” 表示缺失或不适用。采图票的用时不作速度对比。</p></details>
+@@MOVIE@@<footer>Blender 5.3.0 · 02f0899d78e3　／　Metal RT　／　每票 570 秒　／　Neo 单条命令须低于 100 ms</footer>
+</main><script>
+const all=(s,p=document)=>Array.from(p.querySelectorAll(s))
+function paint(s){
+ const b=s.querySelector('[data-box].active');if(!b)return
+ const [x,y,w,h]=b.dataset.box.split(',').map(Number),z=s.querySelector('.scale').classList.contains('active')?2:1
+ s.querySelector('output').textContent='x '+x+'　y '+y+'　'+w+' × '+h+' · '+(z*100)+'%'
+ all('.film',s).forEach((f,i)=>{let img=f.querySelector('img'),c=all('.crops>div',s)[i].querySelector('canvas')
+ if(!c||!img||!img.naturalWidth)return
+ c.width=w;c.height=h;c.style.width=w*z+'px';c.style.height=h*z+'px'
+ c.getContext('2d').drawImage(img,x,y,w,h,0,0,w,h)
+ })
+}
+function show(k){
+ const s=document.getElementById(k);if(!s||s.tagName!='SECTION')return
+ all('section').forEach(x=>x.classList.toggle('active',x===s))
+ all('[data-id]').forEach(x=>x.classList.toggle('active',x.dataset.id===k))
+ paint(s)
+}
+all('section').forEach(s=>{
+ all('[data-box]',s).forEach(b=>b.onclick=()=>{all('[data-box]',s).forEach(x=>x.classList.toggle('active',x===b));paint(s)})
+ const scale=s.querySelector('.scale');if(scale)scale.onclick=()=>{scale.classList.toggle('active');paint(s)}
+ all('img',s).forEach(i=>i.onload=()=>paint(s))
+ const crops=all('.crops>div',s);crops.forEach((d,i)=>d.onscroll=()=>{if(crops[1-i].querySelector('canvas')) {crops[1-i].scrollLeft=d.scrollLeft;crops[1-i].scrollTop=d.scrollTop}})
+})
+all('button[data-id]').forEach(b=>b.onclick=()=>{show(b.dataset.id);location.hash=b.dataset.id;document.querySelector('nav').scrollIntoView()})
+window.addEventListener('hashchange',()=>show(location.hash.slice(1)))
+show(location.hash.slice(1)||document.querySelector('section.active').id)
+</script></html>
