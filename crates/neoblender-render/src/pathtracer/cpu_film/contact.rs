@@ -53,8 +53,9 @@ impl ContactShadow {
 
     fn trace_pixels(self, ctx: &Ctx, cam: &CpuCam, seed: u32, spp: u32, film: &mut [u32], tiles: Option<&Tiles>) {
         let count = spp.max(16);
-        let bvh = ctx.bvh4();
-        let materials = ctx.shadow_materials();
+        let trace = CpuTrace::new(ctx);
+        let bvh = trace.bvh;
+        let materials = trace.shadow;
         film.par_iter_mut().enumerate().for_each(|(i, packed)| {
             let alpha = *packed & 255;
             *packed = alpha;
@@ -71,7 +72,7 @@ impl ContactShadow {
                     // camera miss. Reuse the same lens and cut-out events.
                     let mut hit = Visibility(false);
                     trace_recorded::<false>(
-                        ctx,
+                        &trace,
                         eye,
                         ray,
                         &mut sampler,
