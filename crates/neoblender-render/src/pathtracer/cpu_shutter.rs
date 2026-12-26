@@ -22,13 +22,14 @@ fn include(mean: &mut Vec<[f32; 3]>, plane: Vec<[f32; 3]>, step: u32) {
     }
 }
 
-// Only the movie renderers hold the same immutable
-// Scene for the entire sequence. Public frame-by-frame callers can change
-// materials or meshes between calls and never opt into this cache.
+// Movie renderers keep the same assets and environment across poses.
+// CameraSequence can replace analytic lights between independent stills.
+// Public callers with mutable meshes or materials never opt into this cache.
 #[derive(Default)]
 pub(super) struct Prepared {
     last: Option<(EvaluatedFrame, bool, Ctx<'static>)>,
     motion: Option<crate::bvh::motion::Motion>,
+    lights_dirty: bool,
     #[cfg(test)]
     builds: usize,
 }
@@ -95,11 +96,11 @@ impl Prepared {
     ) -> (&mut Ctx<'static>, crate::haze::CameraRays, f32, f32) {
         let (w, h) = (opts.width.max(1), opts.height.max(1));
         let pose = next.as_ref();
-        let (rays, aperture, focus) = if self
+        let reuse = self
             .last
             .as_ref()
-            .is_some_and(|(prev, maps, _)| *maps == sample_maps && same_geometry(prev, pose))
-        {
+            .is_some_and(|(prev, maps, _)| *maps == sample_maps && same_geometry(prev, pose));
+        let (rays, aperture, focus) = if reuse {
             still_camera(scene, pose, w as f64 / h as f64)
         } else {
             let previous = self.last.take();
@@ -117,6 +118,20 @@ impl Prepared {
             (rays, aperture, focus)
         };
         let (_, _, ctx) = self.last.as_mut().unwrap();
+        if reuse && self.lights_dirty {
+            // Use the same final triangle order and radius as prepare_still_with_motion.
+            // Even a single lamp changes the selection probabilities of mesh
+            // emitters and the environment. Rebuild the complete light table.
+            let tree = ctx.cpu_tree().tree();
+            let radius = tree
+                .nodes
+                .first()
+                .map_or(5.0, |r| 0.5 * len(sub(r.aabb_max, r.aabb_min)).max(1.0));
+            let lights = build_light_table(scene, &tree.tris, radius, &ctx.mats, &ctx.env, sample_maps);
+            ctx.transport.flat_lights = u32::from(lights.flat_lights);
+            ctx.lights = lights;
+        }
+        self.lights_dirty = false;
         ctx.pixel_spread = 2. * rays.half_h / h as f32;
         ctx.camera_basis = Some((rays.fwd, rays.right, rays.up, rays.half_w, rays.half_h));
         (ctx, rays, aperture, focus)
@@ -125,7 +140,7 @@ impl Prepared {
 
 /// Render a sequence of independent stills with exact per-view camera
 /// data and display settings. No film, denoiser history or jitter is shared.
-/// The scene is owned, keeping meshes, materials and lights immutable for
+/// The scene is owned, keeping meshes, materials and the environment immutable for
 /// the lifetime of a prepared CPU context.
 pub struct CameraSequence {
     scene: Scene,
@@ -145,7 +160,7 @@ impl CameraSequence {
         }
     }
 
-    /// The stage, including the camera list supplied by the last render.
+    /// The stage, including the latest lights and cameras.
     pub fn scene(&self) -> &Scene {
         &self.scene
     }
@@ -153,6 +168,16 @@ impl CameraSequence {
     /// Release the render context and return the stage for another output.
     pub fn into_scene(self) -> Scene {
         self.scene
+    }
+
+    /// Replace all analytic lights, including their order. An empty list
+    /// leaves only mesh emitters and the environment. Defer rebuilding the
+    /// light table until the next pose's geometry is known.
+    pub fn set_lights(&mut self, lights: Vec<neoblender_ir::Light>) {
+        if let Some(prepared) = &mut self.prepared {
+            prepared.lights_dirty = true;
+        }
+        self.scene.lights = lights;
     }
 
     /// Replace the cameras, evaluate this frame and return the same result as
@@ -403,6 +428,93 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
     }
 
     #[test]
+    fn sampled_lights_match_fresh_stills_and_keep_the_geometry() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(
+                r#"
+env("studio_softbox", strength=.2)
+target = box(1.5,.5,1.2) | mat("clay")
+bulb = cube(.2) | mat("emissive_cyan", emission_strength=1) | move(-1,0,.5)
+light_area("key", pos=(2,-4,5), energy=400)
+cam("c", pos=(0,-4,1), target=(0,0,0), lens=38)
+timeline(fps=24, frames=4)
+anim(target, 0..4, to_pos=(.35,0,0), ease="linear")
+"#,
+                true,
+            )
+            .unwrap();
+        let mut stage = session.scene;
+        let area = stage.lights[0].clone();
+        let point = neoblender_ir::Light {
+            id: "fill".into(),
+            kind: LightKind::Point {
+                position: [-1., -2., 1.],
+                radius: 0.1,
+            },
+            color: [1., 0.1, 0.2],
+            energy: 220.,
+        };
+        let mut moved = point.clone();
+        moved.kind = LightKind::Point {
+            position: [1.5, -1., 0.],
+            radius: 0.2,
+        };
+        moved.color = [0., 0.3, 1.];
+        let mut off = moved.clone();
+        off.energy = 0.;
+        let sun = neoblender_ir::Light {
+            id: "sun".into(),
+            kind: LightKind::Sun {
+                direction: [0., 1., -0.2],
+                angle_deg: 2.,
+            },
+            color: [1.; 3],
+            energy: 2.,
+        };
+        let mut opts = options(3);
+        opts.seed = 73;
+        let mut sequence = CameraSequence::new(stage.clone(), opts.clone());
+        assert_eq!(
+            sequence.prepared.is_some(),
+            neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() != Ok("0")
+        );
+        let states = [
+            (0., vec![]),
+            (0., vec![point]),
+            (0., vec![moved]),
+            (0., vec![off]),
+            (0., vec![area.clone(), sun.clone()]),
+            (0., vec![sun.clone(), area]),
+            (4., vec![]),
+            (4., vec![sun]),
+        ];
+        let mut unlit = Vec::new();
+        for (i, (time, lights)) in states.into_iter().enumerate() {
+            stage.lights = lights;
+            sequence.set_lights(stage.lights.clone());
+            let fresh = render_pathtrace(&stage, &evaluate_frame(&stage, time), &opts);
+            let (got, _) = sequence.render(time, stage.cameras.clone(), opts.view, opts.exposure);
+            assert!(got.rgba == fresh.rgba, "lighting mismatch at sample {i}");
+            assert_eq!(sequence.scene().lights, stage.lights);
+            if i == 0 {
+                unlit = got.rgba;
+            } else if i == 1 {
+                assert!(unlit != got.rgba);
+            }
+            if let Some(prepared) = &sequence.prepared {
+                assert_eq!(prepared.builds, if time == 0. { 1 } else { 2 });
+                let (_, _, ctx) = prepared.last.as_ref().unwrap();
+                let n = stage.lights.iter().filter(|l| l.energy > 0.).count();
+                assert_eq!(ctx.lights.analytic.len(), n);
+                assert_eq!(ctx.lights.mesh_entry, Some(n + ctx.lights.env_entry.is_some() as usize));
+                assert_eq!(ctx.transport.flat_lights, u32::from(ctx.lights.flat_lights));
+            }
+        }
+        assert_eq!(sequence.into_scene().lights, stage.lights);
+    }
+
+    #[test]
     fn clip_reuse_excludes_file_dependencies() {
         let mut scene = scene();
         let poses = [evaluate_frame(&scene, 0.), evaluate_frame(&scene, 0.)];
@@ -421,10 +533,14 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
             nearest: false,
         });
         assert!(Prepared::for_movie(&scene, &poses).is_none());
+        let mut sequence = CameraSequence::new(scene.clone(), options(1));
+        sequence.set_lights(Vec::new());
+        assert!(sequence.prepared.is_none());
         scene.images.insert("plate.png", 1, 1, vec![255; 4]).unwrap();
         assert!(Prepared::for_movie(&scene, &poses).is_some());
         scene.environment.hdri_path = Some("environment.hdr".into());
         assert!(Prepared::for_movie(&scene, &poses).is_none());
+        assert!(CameraSequence::new(scene, options(1)).prepared.is_none());
     }
 
     #[test]
