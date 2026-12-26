@@ -387,6 +387,19 @@ struct Doc<'a> {
     visited: Vec<usize>,
 }
 
+/// Validated dense storage shared by ordinary decoding and inspection.
+/// An absent bufferView means a zero-initialized accessor. Sparse updates
+/// are applied by the full decoder only.
+struct AccessorLayout<'a> {
+    count: usize,
+    ct: u32,
+    csize: usize,
+    ncomp: usize,
+    norm: bool,
+    base: Option<(&'a [u8], usize)>,
+    sparse: Option<&'a Value>,
+}
+
 /// The default scene's node graph: node world matrices (glTF Y-up), mesh instances (node, mesh, skin, world) and
 /// the nodes in traversal order.
 struct Traversal {
@@ -406,6 +419,22 @@ struct Prim {
     uv0: Option<Vec<[f64; 2]>>,
     uv1: Option<Vec<[f64; 2]>>,
     tris: Vec<[u32; 3]>,
+}
+
+trait PrimitiveVisitor {
+    fn visit(&mut self, primitive: Prim);
+
+    /// Inspection can consume ordinary rigid triangles directly. Return
+    /// the number dropped or None to request normal primitive decoding.
+    fn rigid(&mut self, _doc: &Doc<'_>, _node: usize, _prim: &Value, _world: &Mat4) -> Result<Option<usize>, String> {
+        Ok(None)
+    }
+}
+
+impl PrimitiveVisitor for Vec<Prim> {
+    fn visit(&mut self, primitive: Prim) {
+        self.push(primitive);
+    }
 }
 
 fn u32_at(b: &[u8], o: usize) -> Option<u32> {
@@ -702,9 +731,7 @@ impl<'a> Doc<'a> {
         Ok((&data[off..end], idx(bv, "byteStride")))
     }
 
-    /// An accessor as flat f64 components (normalized integers mapped to [0,1] / [-1,1]; sparse substitution
-    /// applied), plus its component count per element.
-    fn accessor(&self, acc_idx: usize) -> Result<(Vec<f64>, usize), String> {
+    fn accessor_layout(&self, acc_idx: usize) -> Result<AccessorLayout<'_>, String> {
         let acc = arr(&self.json, "accessors")
             .get(acc_idx)
             .ok_or_else(|| format!("Invalid accessor index {acc_idx}"))?;
@@ -731,6 +758,49 @@ impl<'a> Doc<'a> {
             other => return Err(format!("Unsupported glTF accessor type: {other}")),
         };
         let norm = acc.get("normalized").and_then(Value::as_bool).unwrap_or(false);
+        let elem = csize * ncomp;
+        let base = if let Some(bv) = idx(acc, "bufferView") {
+            let (data, stride) = self.view(bv)?;
+            let stride = stride.unwrap_or(elem).max(elem);
+            let off = idx(acc, "byteOffset").unwrap_or(0);
+            let rows = if count == 0 {
+                &data[..0]
+            } else {
+                let end = (count - 1)
+                    .checked_mul(stride)
+                    .and_then(|x| x.checked_add(off))
+                    .and_then(|x| x.checked_add(elem))
+                    .filter(|&x| x <= data.len())
+                    .ok_or_else(|| format!("Accessor {acc_idx} exceeds its bufferView"))?;
+                &data[off..end]
+            };
+            Some((rows, stride))
+        } else {
+            None
+        };
+        Ok(AccessorLayout {
+            count,
+            ct,
+            csize,
+            ncomp,
+            norm,
+            base,
+            sparse: acc.get("sparse"),
+        })
+    }
+
+    /// An accessor as flat f64 components (normalized integers mapped to [0,1] / [-1,1]; sparse substitution
+    /// applied), plus its component count per element.
+    fn accessor(&self, acc_idx: usize) -> Result<(Vec<f64>, usize), String> {
+        let AccessorLayout {
+            count,
+            ct,
+            csize,
+            ncomp,
+            norm,
+            base,
+            sparse,
+        } = self.accessor_layout(acc_idx)?;
         let elem = csize * ncomp;
         let mut out = vec![0.0f64; count * ncomp];
         let read = |d: &[u8], o: usize| -> f64 {
@@ -771,27 +841,15 @@ impl<'a> Doc<'a> {
                 _ => f32::from_le_bytes([d[o], d[o + 1], d[o + 2], d[o + 3]]) as f64,
             }
         };
-        if let Some(bv) = idx(acc, "bufferView") {
-            let (data, stride) = self.view(bv)?;
-            let stride = stride.unwrap_or(elem).max(elem);
-            let off = idx(acc, "byteOffset").unwrap_or(0);
-            if count > 0 {
-                let last = (count - 1)
-                    .checked_mul(stride)
-                    .and_then(|x| x.checked_add(off))
-                    .and_then(|x| x.checked_add(elem));
-                if last.is_none_or(|l| l > data.len()) {
-                    return Err(format!("Accessor {acc_idx} exceeds its bufferView"));
-                }
-            }
+        if let Some((data, stride)) = base {
             for i in 0..count {
-                let o = off + i * stride;
+                let o = i * stride;
                 for c in 0..ncomp {
                     out[i * ncomp + c] = read(data, o + c * csize);
                 }
             }
         }
-        if let Some(sp) = acc.get("sparse") {
+        if let Some(sp) = sparse {
             let n = idx(sp, "count").unwrap_or(0);
             if n > count {
                 return Err(format!("Accessor {acc_idx}: sparse count exceeds count"));
@@ -983,13 +1041,13 @@ impl<'a> Doc<'a> {
 
     fn primitives(&mut self) -> Result<Vec<Prim>, String> {
         let mut out = Vec::new();
-        self.visit_primitives(self.traverse(), |p| out.push(p))?;
+        self.visit_primitives(self.traverse(), &mut out)?;
         Ok(out)
     }
 
     /// Importers retain the decoded primitives. Export inspection can
     /// measure and release each primitive before decoding the next.
-    fn visit_primitives(&mut self, traversal: Traversal, mut visit: impl FnMut(Prim)) -> Result<(), String> {
+    fn visit_primitives(&mut self, traversal: Traversal, visitor: &mut impl PrimitiveVisitor) -> Result<(), String> {
         let nodes = arr(&self.json, "nodes");
         let meshes = arr(&self.json, "meshes");
         if nodes.is_empty() {
@@ -1088,6 +1146,12 @@ impl<'a> Doc<'a> {
                     }
                     continue;
                 };
+                if mode == 4 && skin.is_none() && arr(prim, "targets").is_empty() {
+                    if let Some(dropped) = visitor.rigid(self, ni, prim, &world)? {
+                        bad_tris += dropped;
+                        continue;
+                    }
+                }
                 let mut pos = xyz.get(pos_acc, || self.vec3s(pos_acc))?;
                 if pos.is_empty() {
                     continue;
@@ -1228,7 +1292,7 @@ impl<'a> Doc<'a> {
                     .and_then(|material| {
                         procedural::texture_space(material, mesh, world_normal.map(|m| m.transpose()))
                     });
-                visit(Prim {
+                visitor.visit(Prim {
                     texture_space,
                     mesh_idx: mi,
                     node_idx: ni,
@@ -2778,10 +2842,68 @@ mod tests {
     }
 
     #[test]
+    fn packed_indices_ignore_incomplete_or_nonfinite_faces_and_use_real_positions() {
+        let mut bin = Bin::default();
+        // Prefix and suffix words are outside both accessors. The vertices
+        // far from the origin are unused or belong to discarded triangles.
+        let positions = [
+            [0., 0., 0.],
+            [2., 0., 0.],
+            [0., 4., 0.],
+            [1., 0., 3.],
+            [700., 0., 0.],
+            [f32::NAN, 0., 0.],
+            [0., f32::INFINITY, 0.],
+            [-900., 0., 0.],
+        ];
+        let mut xyz = vec![98.];
+        xyz.extend_from_slice(positions.as_flattened());
+        xyz.push(99.);
+        let p = bin.f32s(&xyz);
+        let indices = [42u32, 4, 2, 5, 0, 1, 2, 1, 2, 3, 6, 4, 0, 4, 1, u32::MAX, 7, 7, 7];
+        let i = bin.view(indices.map(u32::to_le_bytes).as_flattened());
+        let sp = bin.view(&[1]);
+        let delta = bin.f32s(&[20., 0., 0.]);
+        let mut file = json!({
+            "asset":{"version":"2.0"},
+            "nodes":[
+                {"mesh":0,"scale":[-1,1,2],"translation":[10,20,30]},
+                {"mesh":0,"scale":[-1,1,2],"translation":[-1,0,0]}
+            ],
+            "materials":[{"name":"discarded"},{"name":"kept"}],
+            "meshes":[{"primitives":[
+                {"attributes":{"POSITION":0},"indices":1,"material":0},
+                {"attributes":{"POSITION":0},"indices":2,"material":1}
+            ]}],
+            "accessors":[
+                {"bufferView":p,"byteOffset":4,"componentType":5126,"count":8,"type":"VEC3","min":[0,0,0],"max":[1,1,1]},
+                {"bufferView":i,"byteOffset":4,"componentType":5125,"count":3,"type":"SCALAR"},
+                {"bufferView":i,"byteOffset":4,"componentType":5125,"count":17,"type":"SCALAR"}
+            ],
+            "bufferViews":bin.1,"buffers":[{"byteLength":bin.0.len()}]
+        });
+        let actual = compare_inspection(&glb(&file, &bin.0));
+        assert_eq!(actual.materials.len(), 1);
+        assert_eq!(actual.materials[0].name, "kept");
+        assert!(actual.nodes.iter().all(|n| n.triangles == 2 && n.material == Some(0)));
+        assert_eq!(actual.nodes[0].bounds.min.to_array(), [8., -36., 20.]);
+        assert_eq!(actual.nodes[0].bounds.max.to_array(), [10., -30., 24.]);
+        assert_eq!(actual.nodes[1].bounds.min.to_array(), [-3., -6., 0.]);
+
+        // The very same rigid primitive with a sparse override must go
+        // through the general decoder and measure the substituted point.
+        file["accessors"][0]["sparse"] = json!({
+            "count":1,"indices":{"bufferView":sp,"componentType":5121},"values":{"bufferView":delta}
+        });
+        let sparse = compare_inspection(&glb(&file, &bin.0));
+        assert_eq!(sparse.nodes[0].bounds.min.to_array(), [-10., -36., 20.]);
+    }
+
+    #[test]
     fn inspection_measures_indexed_geometry_and_preserves_import_errors() {
         let mut bin = Bin::default();
         let mut acc = Vec::new();
-        let (p, n, t, _, ix) = quad(&mut bin, &mut acc, 0.);
+        let (p, n, t, t1, ix) = quad(&mut bin, &mut acc, 0.);
         // The second triangle has a bad index. Its far-away fourth vertex
         // and the deliberately wrong accessor bounds must both be ignored.
         bin.0[36..40].copy_from_slice(&90_000f32.to_le_bytes());
@@ -2800,7 +2922,7 @@ mod tests {
             ],
             "materials":[{"name":"metal"},{"name":"metal"}],
             "meshes":[{"primitives":[
-                {"attributes":{"POSITION":p,"NORMAL":n,"TEXCOORD_0":t},"indices":ix,"material":1},
+                {"attributes":{"POSITION":p,"NORMAL":n,"TEXCOORD_0":t,"TEXCOORD_1":t1},"indices":ix,"material":1},
                 {"attributes":{"POSITION":p},"indices":ix,"material":0}
             ]}],
             "accessors":acc,"bufferViews":bin.1,"buffers":[{"byteLength":bin.0.len()}]
@@ -2816,6 +2938,18 @@ mod tests {
         assert_eq!(result.nodes[3].bounds.min.to_array(), [-1., 0., 0.]);
         assert_eq!(result.nodes[3].bounds.max.to_array(), [0., 0., 2.]);
 
+        // Mix a packed primitive with the non-indexed fallback in one
+        // node. Both must contribute to the same bounds and slot order.
+        let mut mixed = file.clone();
+        mixed["meshes"][0]["primitives"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("indices");
+        let combined = compare_inspection(&glb(&mixed, &bin.0));
+        assert_eq!(combined.materials, result.materials);
+        assert_eq!(combined.nodes[1].triangles, 2);
+        assert_eq!(combined.nodes[1].bounds, result.nodes[1].bounds);
+
         let dir = temp_dir("broken-inspection");
         let path = dir.join("broken.glb");
         let scene = neoblender_ir::Scene::default();
@@ -2829,13 +2963,29 @@ mod tests {
         for (pointer, bad) in [
             ("/nodes/2/mesh", json!(99)),
             ("/meshes/0/primitives/0/attributes/NORMAL", json!(999)),
+            ("/meshes/0/primitives/0/attributes/TEXCOORD_1", json!(999)),
+            ("/accessors/1/type", json!("VEC2")),
+            ("/accessors/2/type", json!("SCALAR")),
+            ("/accessors/4/count", json!(MAX_ELEMENTS + 1)),
             ("/bufferViews/0/byteLength", json!(1)),
+            ("/bufferViews/1/byteLength", json!(47)),
+            ("/bufferViews/2/byteLength", json!(31)),
+            ("/bufferViews/3/byteOffset", json!(u64::MAX)),
+            ("/bufferViews/4/byteLength", json!(11)),
         ] {
             let mut malformed = file.clone();
             *malformed.pointer_mut(pointer).unwrap() = bad;
             std::fs::write(&path, glb(&malformed, &bin.0)).unwrap();
             errors();
         }
+        let mut malformed = file.clone();
+        malformed["accessors"][ix]["byteOffset"] = json!(u64::MAX);
+        std::fs::write(&path, glb(&malformed, &bin.0)).unwrap();
+        errors();
+        // Match the decoder's early exit on an empty position stream.
+        malformed["accessors"][p]["count"] = json!(0);
+        let empty = compare_inspection(&glb(&malformed, &bin.0));
+        assert!(empty.nodes.iter().all(|node| node.triangles == 0));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
