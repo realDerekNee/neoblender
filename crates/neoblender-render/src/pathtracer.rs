@@ -4770,9 +4770,6 @@ fn trace_recorded<const SPLIT: bool>(
             break;
         };
 
-        if camera_ray {
-            depth = h.t.min(65000.);
-        }
         let tri = &trace.tris[h.tri as usize];
         let mi = &ctx.mats[tri.mat_idx as usize];
         let contact_flag = trace.pairs.flags[h.tri as usize];
@@ -4822,6 +4819,12 @@ fn trace_recorded<const SPLIT: bool>(
             }
         }
 
+        // Depth is the distance from the camera to the first accepted
+        // surface. Null layers move the origin, and a physical thin sheet
+        // can continue straight through while still covering the pixel.
+        if camera_ray && !covered {
+            depth = path_len.min(65000.);
+        }
         covered = true;
         if band.coverage_only() {
             break;
