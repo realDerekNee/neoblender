@@ -1130,9 +1130,12 @@ fn eval_with_sheet(
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
     let mut script_src: Option<String> = None;
-    let (mut summary, _) = if let Some(scene) = ir {
+    let mut summary = if let Some(scene) = ir {
+        // This pass consumes a complete IR and has no subsequent edit.
+        // A persistent observation would also fingerprint every attribute
+        // and retain the animation tracks to diff the next revision.
         session.scene = scene;
-        session.observe_delta()
+        neoblender_ir::SceneSummary::from_scene(&session.scene)
     } else {
         let src = match script_path.as_deref() {
             None | Some("-") => {
@@ -1147,7 +1150,7 @@ fn eval_with_sheet(
 
         let r = session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?;
         script_src = Some(src);
-        r
+        r.0
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let movie = movie_plan(&session.scene.timeline, args)?;
