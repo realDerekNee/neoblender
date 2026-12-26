@@ -507,8 +507,13 @@ The one-sided filter leaves the first frame unchanged. The centred
 filter uses the next frame at the start and the preceding frame at
 the end. A self-contained clip of one frame stays unchanged.
 Both match a centre ray against each neighbour's camera and rigid
-object pose, rejecting depth
-disagreements, other objects, off-screen points and skinned surfaces.
+object pose. They reject incompatible depth, other objects, off-screen
+points and skinned surfaces. For depth of field, they also compare the
+blur circles at the matched point. This stops a sharp surface from
+inheriting stale blur after a focus cut. The test uses depth along
+each optical axis, measures both radii in the wider view's pixels and
+allows a change of 1.5 pixels plus half the smaller radius. It uses two
+numbers per observation and reuses the surface map.
 A 3 × 3 neighbourhood tests the projected image against the current one.
 A reflection may be more stable at the original screen coordinates.
 That candidate needs matching object identities and a smaller patch
