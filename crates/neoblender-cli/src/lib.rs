@@ -308,16 +308,15 @@ fn run(args: &[String]) -> Result<(), String> {
             let path = args
                 .get(2)
                 .ok_or("usage: neoblender render scene.json [eval options]")?;
-            let value: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let input = std::fs::read(path).map_err(|e| e.to_string())?;
+            let capture = three::is_capture(&input)?;
             destinations::scene(Some(path), &args[3..], None)?;
-            if three::is_capture(&value) {
-                three::render_capture(value, &args[3..])
+            if capture {
+                three::render_capture(input, &args[3..])
             } else {
-                cmd_eval_scene(
-                    &args[3..],
-                    Some(serde_json::from_value(value).map_err(|e| e.to_string())?),
-                )
+                let scene = serde_json::from_slice(&input).map_err(|e| e.to_string())?;
+                drop(input);
+                cmd_eval_scene(&args[3..], Some(scene))
             }
         }
         "relight" => relight::run(&args[2..]),
