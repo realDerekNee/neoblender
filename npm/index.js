@@ -357,8 +357,9 @@ class LightMix {
 }
 
 class Preview {
-  constructor(inner) {
+  constructor(inner, grade) {
     this._preview = inner;
+    this._grade = grade;
   }
   _live() {
     if (!this._preview) throw new Error('Preview has been freed');
@@ -385,11 +386,11 @@ class Preview {
     const mode = previewFilter(denoise);
     call(() => p.setFilter(mode));
   }
-  rgba({ look = 'agx', exposure = 0 } = {}) {
+  rgba({ look = this._grade.look, exposure = this._grade.exposure } = {}) {
     const p = this._live();
     return call(() => p.rgba(String(look), +exposure));
   }
-  png({ look = 'agx', exposure = 0 } = {}) {
+  png({ look = this._grade.look, exposure = this._grade.exposure } = {}) {
     const p = this._live();
     return call(() => p.png(String(look), +exposure));
   }
@@ -496,11 +497,20 @@ export class Scene {
     return call(() => this._s.blueprintSvg(frame));
   }
 
+  // Read from the live scene so incremental edits and rollbacks take
+  // effect. Older engines have no grade accessors and use AgX at 0 EV.
+  _display({ look = this._s.displayLook?.() ?? 'agx', exposure = this._s.displayExposure?.() ?? 0 } = {}) {
+    if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
+      throw new RangeError('exposure must be finite in f32');
+    }
+    return { look, exposure };
+  }
+
   /**
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, contactShadow, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, contactShadow, frame, denoise = true, look, exposure } = {}) {
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
@@ -521,9 +531,7 @@ export class Scene {
       }
     }
     if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for renderPathtrace');
-    if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
-      throw new RangeError('exposure must be finite in f32');
-    }
+    ({ look, exposure } = this._display({ look, exposure }));
     const t0 = performance.now();
     const png = call(() => {
       const args = [width, height, samples, frame, denoise, String(look), exposure];
@@ -580,7 +588,8 @@ export class Scene {
     uint(seed, 'seed');
     frameNumber(frame);
     const mode = previewFilter(denoise);
-    const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')));
+    const grade = this._display();
+    const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')), grade);
     try {
       if (mode === 'guided') preview.setDenoise('guided');
       return preview;

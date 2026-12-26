@@ -133,7 +133,7 @@ function cmdEval(args) {
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
   let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples, seed, contactShadow;
-  let noDenoise = false, transparent = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
+  let noDenoise = false, transparent = false, look, exposure, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
     const n = Number(v);
@@ -260,9 +260,6 @@ function cmdEval(args) {
 
   if (lutPath !== null) {
     if (!ptOut) throw new RangeError('--agx-lut requires --pathtrace');
-    if (!['agx', 'agx-punchy', 'agx_punchy', 'punchy'].includes(look.toLowerCase())) {
-      throw new RangeError('--agx-lut requires the agx or agx-punchy view');
-    }
     const file = statSync(lutPath, { throwIfNoEntry: false });
     if (!file?.isFile() || file.size > 64 * 1024 * 1024) {
       throw new RangeError('--agx-lut expects a regular .cube file up to 64 MiB');
@@ -285,6 +282,12 @@ function cmdEval(args) {
   const tEval = performance.now();
   const r = scene.eval(src, { requireExpect, frame });
   const evalMs = performance.now() - tEval;
+  if (ptOut) {
+    ({ look, exposure } = scene._display({ look, exposure }));
+    if (lutPath !== null && !['agx', 'agx-punchy', 'agx_punchy', 'punchy'].includes(look.toLowerCase())) {
+      throw new RangeError('--agx-lut requires the agx or agx-punchy view');
+    }
+  }
 
   const lint = doLint ? scene.lint({ width, height, frame }) : undefined;
   if (!json && lint) console.log(lint.cliText);
