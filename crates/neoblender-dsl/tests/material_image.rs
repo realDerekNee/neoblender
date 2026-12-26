@@ -19,6 +19,36 @@ fn eval(src: &str) -> SceneSession {
 }
 
 #[test]
+fn identical_svg_labels_follow_their_own_relative_images_and_replacements() {
+    let dir = std::env::temp_dir().join(format!("nb-img-linked-{}", std::process::id()));
+    let render = |folder: &str, red: u8| {
+        let root = dir.join(folder);
+        std::fs::create_dir_all(&root).unwrap();
+        let label = root.join("label.svg");
+        std::fs::write(&label, r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="50" height="1"><image xlink:href="side.png" width="50" height="1" preserveAspectRatio="none"/></svg>"#).unwrap();
+        let mut tile = resvg::tiny_skia::Pixmap::new(1, 1).unwrap();
+        tile.data_mut().copy_from_slice(&[red, 0, 0, 255]);
+        tile.save_png(root.join("side.png")).unwrap();
+        let name = label.to_string_lossy().replace('\\', "/");
+        let s = eval(&format!(r#"a=cube(1)|mat("paper",image="{name}")"#));
+        let maps = s.scene.materials[&s.scene.objects["a"].material_id]
+            .maps
+            .as_ref()
+            .unwrap();
+        let path = &maps.base_color.as_ref().unwrap().path;
+        let image = neoblender_image::load_image_file(path).unwrap();
+        let center = ((image.height / 2 * image.width + image.width / 2) * 4) as usize;
+        assert_eq!(&image.rgba[center..center + 4], &[red, 0, 0, 255]);
+        path.clone()
+    };
+    let first = render("a", 0);
+    assert_ne!(render("b", 255), first);
+    assert_ne!(render("a", 128), first);
+    assert_eq!(render("a", 0), first);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_screen_lights_up_and_a_label_is_printed() {
     let dir = std::env::temp_dir().join(format!("nb-img-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

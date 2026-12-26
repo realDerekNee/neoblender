@@ -231,8 +231,13 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     bytes.hash(&mut h);
     SVG_PIXELS.hash(&mut h);
     let dir = std::env::temp_dir().join("neoblender-svg");
-    let out: PathBuf = dir.join(format!("{:016x}.png", h.finish()));
-    if out.is_file() {
+    // The same SVG bytes may resolve a different image in another
+    // directory or after an in-place edit. Keep the pre-parse fast path
+    // for standalone shapes and text. Include actual raster pixels when
+    // a reference is possible (also for gzip-compressed SVG data).
+    let referenced = bytes.starts_with(&[0x1f, 0x8b]) || bytes.windows(4).any(|s| s == b"href");
+    let mut out: PathBuf = dir.join(format!("{:016x}.png", h.finish()));
+    if !referenced && out.is_file() {
         return Ok(out.to_string_lossy().into_owned());
     }
     let mut opt = resvg::usvg::Options::default();
@@ -260,6 +265,13 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
+    if referenced {
+        pixmap.data().hash(&mut h);
+        out = dir.join(format!("{:016x}.png", h.finish()));
+        if out.is_file() {
+            return Ok(out.to_string_lossy().into_owned());
+        }
+    }
     std::fs::create_dir_all(&dir).map_err(|e| format!("material(image=): {e}"))?;
     // A private temp name, then a rename: two evaluations rasterising the same SVG never see half a file.
     let tmp = out.with_extension(format!(
