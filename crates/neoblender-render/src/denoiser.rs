@@ -326,7 +326,11 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
             0.28
         };
         let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
-        let sigma_z = 0.08f32 * (step as f32).sqrt();
+        // Keep the depth tolerance of the third guided scale. Doubling
+        // the spatial footprint must not mix a distant background into a
+        // foreground sample with the same normal and paint.
+        let depth_step = if GUIDED { step.min(4) } else { step };
+        let sigma_z = 0.08f32 * (depth_step as f32).sqrt();
 
         let src = &ping;
         // Neighbors are clamped independently at the image boundaries.
