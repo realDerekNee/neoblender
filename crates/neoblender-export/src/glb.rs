@@ -22,6 +22,9 @@ const GLB_VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
 const CHUNK_BIN: u32 = 0x004E_4942; // "BIN\0"
 
+// Use the same allocation threshold for delivery and file inspection.
+pub(crate) const BIN_BLOCK_MIN: usize = 1 << 20;
+
 const COMP_U16: u32 = 5123;
 const COMP_U32: u32 = 5125;
 const COMP_F32: u32 = 5126;

@@ -25,17 +25,12 @@ pub struct MotionCheck {
 /// checks NeoBlender's own sampler conventions, not arbitrary third-party glTF.
 pub fn read_back_glb(path: &Path, scene: &Scene) -> Result<(ImportedAsset, MotionCheck), String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let (mut doc, motion) = checked_doc(&bytes, path.parent(), scene)?;
+    let (mut doc, motion) = checked_doc(Doc::parse(&bytes, path.parent())?, scene)?;
     let prims = doc.primitives()?;
     Ok((doc.build_asset(prims)?, motion))
 }
 
-pub(super) fn checked_doc<'a>(
-    bytes: &'a [u8],
-    dir: Option<&Path>,
-    scene: &Scene,
-) -> Result<(Doc<'a>, MotionCheck), String> {
-    let mut doc = Doc::parse(bytes, dir)?;
+pub(super) fn checked_doc<'a>(mut doc: Doc<'a>, scene: &Scene) -> Result<(Doc<'a>, MotionCheck), String> {
     doc.check_extensions()?;
     let motion = verify(&doc, scene);
     Ok((doc, motion))
