@@ -8691,6 +8691,33 @@ mod uniform_shutter_tests {
     }
 }
 
+// A caller-supplied exposure can consist of just one evaluated pose.
+// Match cpu_shutter::render_poses when the sample budget covers one pose.
+fn single_exposure_pose<'a>(
+    frame: &'a EvaluatedFrame,
+    poses: &'a [EvaluatedFrame],
+    samples: u32,
+) -> &'a EvaluatedFrame {
+    if !poses.is_empty() && (poses.len() == 1 || samples <= 1) {
+        &poses[poses.len() / 2]
+    } else {
+        frame
+    }
+}
+
+#[test]
+fn single_exposure_uses_the_supplied_pose_on_both_backends() {
+    let frame = EvaluatedFrame::default();
+    let poses = [0.25, 0.5, 0.75].map(|frame| EvaluatedFrame {
+        frame,
+        ..Default::default()
+    });
+    assert_eq!(single_exposure_pose(&frame, &poses[..1], 16).frame, 0.25);
+    assert_eq!(single_exposure_pose(&frame, &poses, 1).frame, 0.5);
+    assert!(std::ptr::eq(single_exposure_pose(&frame, &poses, 3), &frame));
+    assert!(std::ptr::eq(single_exposure_pose(&frame, &[], 1), &frame));
+}
+
 impl AnimSequenceRenderer {
     pub fn new(
         scene: &Scene,
@@ -8998,6 +9025,7 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         frame_index: usize,
     ) -> ImageBuffer {
+        let frame = single_exposure_pose(frame, shutter_subframes, self.samples);
         let pending = self.trace_frame(scene, frame, next_frame_for_cam_blur, shutter_subframes, frame_index);
         self.finish_sync(pending, false).unwrap_or_else(|error| {
             eprintln!("nb: animation frame {frame_index} failed ({error}), invalidating temporal history");
