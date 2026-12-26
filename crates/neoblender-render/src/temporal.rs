@@ -41,6 +41,32 @@ impl CameraFrame {
     }
 }
 
+/// Retain projection history across camera movement, but never reuse a
+/// different blur footprint at a focus or aperture cut.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+#[derive(Default)]
+pub(crate) struct LensHistory(Option<[f32; 2]>);
+
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+impl LensHistory {
+    pub(crate) fn changed(&mut self, [radius, focus]: [f32; 2]) -> bool {
+        let key = [radius, if radius > 0. { focus } else { 0. }];
+        self.0.replace(key).is_some_and(|previous| previous != key)
+    }
+}
+
+#[test]
+fn focus_cuts_invalidate_only_active_depth_of_field() {
+    let mut lens = LensHistory::default();
+    assert!(!lens.changed([0., 1.]));
+    assert!(!lens.changed([0., 3.]));
+    assert!(lens.changed([0.2, 3.]));
+    assert!(!lens.changed([0.2, 3.]));
+    assert!(lens.changed([0.2, 9.]));
+    assert!(lens.changed([0.3, 9.]));
+    assert!(lens.changed([0., 9.]));
+}
+
 /// SVGF-style temporal reprojection filter with 3x3 neighborhood variance clamping.
 pub struct TemporalFilter {
     w: usize,
@@ -178,6 +204,11 @@ impl TemporalFilter {
             prev_depth: Vec::new(),
             prev_cam: None,
         }
+    }
+
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
+    pub(crate) fn reset_history(&mut self) {
+        self.prev_cam = None;
     }
 
     /// Filter the current linear HDR frame using reprojected history from the previous frame.

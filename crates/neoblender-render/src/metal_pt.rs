@@ -929,6 +929,15 @@ impl Params {
         self.fwd1[3] = end.focus;
     }
 
+    // Reprojection can map the centre ray, but not the old pixel footprint
+    // or the old circle of confusion. A lens edit needs fresh radiance.
+    fn same_optics(&self, previous: &Self) -> bool {
+        self.half_w == previous.half_w
+            && self.half_h == previous.half_h
+            && self.aperture == previous.aperture
+            && (self.aperture == 0. || self.focus == previous.focus)
+    }
+
     /// Only local, non-nested single scattering has a static distance model.
     /// Procedural fields and all other transport use the general implementation.
     fn single_fog_mode(&self) -> u32 {
@@ -9900,7 +9909,7 @@ impl GpuAnimSession {
                 self.history = Some(AnimHistory::new(dev, npx, self.b_triv.length())?);
             }
             let hist = self.history.as_ref().unwrap();
-            let has_prev = hist.params.is_some();
+            let has_prev = hist.params.as_ref().is_some_and(|old| params.same_optics(old));
             let (base, refine, refine_glass, cap) = if let Some(((base, extra), _)) = guarded {
                 (base, extra, extra, 0)
             } else {
@@ -12080,6 +12089,28 @@ mod shutter_tests {
         assert_eq!(p.fwd1, [0., 0., -1., 2.5]);
         assert_eq!(p.right1, [1., 0., 0., 0.6]);
         assert_eq!(p.up1, [0., 1., 0., 0.4]);
+    }
+
+    #[test]
+    fn gpu_matches_cpu_shutter_lens_changes_require_fresh_radiance() {
+        let p = Params {
+            half_w: 0.6,
+            half_h: 0.4,
+            aperture: 0.025,
+            focus: 2.5,
+            ..Default::default()
+        };
+        assert!(p.same_optics(&Params { eye: [1.; 4], ..p }));
+        for changed in [
+            Params { half_w: 0.3, ..p },
+            Params { half_h: 0.2, ..p },
+            Params { aperture: 0., ..p },
+            Params { focus: 5., ..p },
+        ] {
+            assert!(!p.same_optics(&changed));
+        }
+        let pinhole = Params { aperture: 0., ..p };
+        assert!(pinhole.same_optics(&Params { focus: 5., ..pinhole }));
     }
 
     #[test]

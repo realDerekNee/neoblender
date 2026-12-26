@@ -36,7 +36,7 @@ typedef struct NbParams {
     float fog_color_density[4];
     float adaptive_threshold;
     uint32_t adaptive_min_spp, has_cam_motion, pad_a1;
-    // End-of-shutter xyz bases, w = half_w, half_h, aperture and focus respectively.
+    // End-of-shutter xyz bases, w = aperture, focus, half_w and half_h respectively.
     float eye1[4], fwd1[4], right1[4], up1[4];
     // Captured three.js scenes (docs/PBR_PARITY.md rounds 8-9; read only by the extended kernels, fc_ext):
     float camera_bg[4];        // camera-ray miss colour, w = 1 when set (independent of the lighting environment)

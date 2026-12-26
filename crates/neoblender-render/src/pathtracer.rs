@@ -8173,13 +8173,18 @@ fn gpu_camera_uses_the_evaluated_lens_focus_and_aperture() {
     }
 }
 
+// The ordered writer may be several frames behind the tracer. Carry the
+// actual thin-lens state with each result, including cached static frames.
+#[cfg(any(target_os = "macos", feature = "cuda"))]
+type PostCamera = (crate::temporal::CameraFrame, [f32; 2]);
+
 /// Frame-owned output or in-flight GPU leases. The ordered writer waits for
 /// completion before reading and never shares a writable accumulator.
 pub(crate) enum PendingAnimFrame {
     Ready(ImageBuffer),
     CpuHold(std::sync::Arc<ImageBuffer>),
     #[cfg(target_os = "macos")]
-    Gpu(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame),
+    Gpu(crate::metal_pt::PendingGpuFrame, PostCamera),
     #[cfg(target_os = "macos")]
     GpuRgba(Box<crate::metal_pt::DeferredRgbaFrame>),
     #[cfg(target_os = "macos")]
@@ -8188,10 +8193,10 @@ pub(crate) enum PendingAnimFrame {
         phase: usize,
         // First use owns a GPU result. A subsequent equal state/seed uses
         // the cached radiance/AOV, not the prior display-converted image.
-        source: Option<(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame)>,
+        source: Option<(crate::metal_pt::PendingGpuFrame, PostCamera)>,
     },
     #[cfg(feature = "cuda")]
-    Cuda(crate::cuda_pt::AnimFrameGpu, crate::temporal::CameraFrame),
+    Cuda(crate::cuda_pt::AnimFrameGpu, PostCamera),
 }
 
 /// Serial, ordered history and display conversion, independent of the incremental tracer.
@@ -8206,11 +8211,13 @@ pub(crate) struct AnimPostprocess {
     #[cfg(target_os = "macos")]
     static_epoch: Option<usize>,
     #[cfg(target_os = "macos")]
-    static_cache: [Option<(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame)>; 4],
+    static_cache: [Option<(crate::metal_pt::AnimFrameGpu, PostCamera)>; 4],
     #[cfg(any(target_os = "macos", feature = "cuda"))]
     width: u32,
     #[cfg(any(target_os = "macos", feature = "cuda"))]
     height: u32,
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
+    lens: crate::temporal::LensHistory,
     pub(crate) temporal_ms: f64,
     pub(crate) tone_ms: f64,
 }
@@ -8220,6 +8227,8 @@ impl AnimPostprocess {
         Self {
             #[cfg(any(target_os = "macos", feature = "cuda"))]
             display: (ViewTransform::AgX, 0.),
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
+            lens: Default::default(),
             #[cfg(any(target_os = "macos", feature = "cuda"))]
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
@@ -8274,18 +8283,15 @@ impl AnimPostprocess {
                 Ok(self.finish_gpu(frame, cam))
             }
             #[cfg(feature = "cuda")]
-            PendingAnimFrame::Cuda(frame_out, cam_main) => Ok(self.finish_cuda(frame_out, cam_main)),
+            PendingAnimFrame::Cuda(frame_out, camera) => Ok(self.finish_cuda(frame_out, camera)),
         }
     }
 
     #[cfg(target_os = "macos")]
-    fn finish_gpu(
-        &mut self,
-        frame_out: crate::metal_pt::AnimFrameGpu,
-        cam_main: crate::temporal::CameraFrame,
-    ) -> ImageBuffer {
+    fn finish_gpu(&mut self, frame_out: crate::metal_pt::AnimFrameGpu, (cam_main, lens): PostCamera) -> ImageBuffer {
         if let Some(post) = &mut self.metal_post {
             let start = Instant::now();
+            post.prepare_lens(lens);
             match post.render(&frame_out, cam_main) {
                 Ok(image) => {
                     self.tone_ms += start.elapsed().as_secs_f64() * 1e3;
@@ -8298,6 +8304,9 @@ impl AnimPostprocess {
             }
         }
         let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+            if self.lens.changed(lens) {
+                tf.reset_history();
+            }
             let ttf = Instant::now();
             let filtered = tf.filter_frame(
                 &cam_main,
@@ -8319,11 +8328,7 @@ impl AnimPostprocess {
 
     /// Temporal filtering (optional) and the AgX display transform of an NVIDIA frame (same as `finish_gpu`).
     #[cfg(feature = "cuda")]
-    fn finish_cuda(
-        &mut self,
-        frame_out: crate::cuda_pt::AnimFrameGpu,
-        cam_main: crate::temporal::CameraFrame,
-    ) -> ImageBuffer {
+    fn finish_cuda(&mut self, frame_out: crate::cuda_pt::AnimFrameGpu, (cam_main, lens): PostCamera) -> ImageBuffer {
         if let Some(rgba) = frame_out.rgba {
             // Temporal filter and display transform already ran on the GPU.
             return ImageBuffer {
@@ -8333,6 +8338,9 @@ impl AnimPostprocess {
             };
         }
         let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+            if self.lens.changed(lens) {
+                tf.reset_history();
+            }
             let ttf = Instant::now();
             let filtered = tf.filter_frame(
                 &cam_main,
@@ -8973,9 +8981,10 @@ impl AnimSequenceRenderer {
                 // Accumulator leases are unique even with two geometry slots. Post
                 // buffers ping-pong in presentation order on the same command queue.
                 let zc = if pt_c1.is_none() {
-                    self.zero_copy_post
-                        .as_mut()
-                        .map(|p| (p, cam_main, self.temporal_enabled, frame_index))
+                    self.zero_copy_post.as_mut().map(|p| {
+                        p.prepare_lens([ap_main, foc_main]);
+                        (p, cam_main, self.temporal_enabled, frame_index)
+                    })
                 } else {
                     None
                 };
@@ -9034,7 +9043,7 @@ impl AnimSequenceRenderer {
                 self.stats.frames_rendered += 1;
                 return match frame_out {
                     crate::metal_pt::PendingGpuFrame::Rgba(rgba) => PendingAnimFrame::GpuRgba(rgba),
-                    other => PendingAnimFrame::Gpu(other, cam_main),
+                    other => PendingAnimFrame::Gpu(other, (cam_main, [ap_main, foc_main])),
                 };
             }
             // A failed submission may already have advanced the sample or display history.
@@ -9278,7 +9287,7 @@ impl AnimSequenceRenderer {
         }
         let frame_out = result_gpu?;
         self.stats.frames_rendered += 1;
-        Some(PendingAnimFrame::Cuda(frame_out, cam_main))
+        Some(PendingAnimFrame::Cuda(frame_out, (cam_main, [ap_main, foc_main])))
     }
 }
 

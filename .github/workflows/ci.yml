@@ -99,6 +99,8 @@ jobs:
           cargo test --release -p neoblender-render metal_nn::tests -- --show-output
           cargo test --release -p neoblender-render metal_budget::tests
           cargo test --release -p neoblender-render camera_sampling::
+          cargo test --release -p neoblender-render metal_pt::offline::tests
+          cargo test --release -p neoblender-render metal_pt::shutter_tests
           cargo check -p neoblender-render --features huge-scenes,bench-linear --examples
 
   test-linux:

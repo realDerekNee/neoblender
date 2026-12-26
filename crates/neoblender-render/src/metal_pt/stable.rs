@@ -79,6 +79,7 @@ impl State {
             || p.width != p.film_w
             || p.height != p.film_h
             || p.aperture != 0.
+            || !p.same_optics(prev)
             || p.sample_start < self.prefix
         {
             return Ok(());

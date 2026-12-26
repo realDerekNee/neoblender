@@ -58,6 +58,7 @@ pub(crate) struct MetalPost {
     out: Buffer,
     rgba: Buffer,
     prev_cam: Option<CameraFrame>,
+    lens: crate::temporal::LensHistory,
 }
 // Metal command queues/buffers use thread-safe reference counting. The ordered
 // postprocess worker owns this state, with synchronous completion before reuse.
@@ -98,6 +99,12 @@ fn load_post_library(dev: &ProtocolObject<dyn MTLDevice>) -> Result<Retained<Pro
 }
 
 impl MetalPost {
+    pub(crate) fn prepare_lens(&mut self, lens: [f32; 2]) {
+        if self.lens.changed(lens) {
+            self.prev_cam = None;
+        }
+    }
+
     pub(crate) fn new(width: u32, height: u32) -> Result<Self, String> {
         let (n, data, gamut, logs) = crate::tonemap::agx_gpu_lut().ok_or("exact AgX LUT unavailable")?;
         let (dev, _) = device_queue()?;
@@ -139,6 +146,7 @@ impl MetalPost {
             out: mk(npx * 12)?,
             rgba: mk(npx * 4)?,
             prev_cam: None,
+            lens: Default::default(),
         })
     }
     /// Unsupported transforms fall back to the shared CPU display function.

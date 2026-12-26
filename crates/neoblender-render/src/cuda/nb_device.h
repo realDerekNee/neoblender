@@ -1695,8 +1695,22 @@ NB_INLINE float filter_offset(float u) {
 // Use the same shutter time for the camera basis, field of view and thin lens.
 // Interpolate the extents before scaling the pixel so a static lens stays bit-identical.
 NB_INLINE float4 shutter_optics(const NbParams &p, float t) {
-    return make_float4(p.half_w + t * (p.eye1[3] - p.half_w), p.half_h + t * (p.fwd1[3] - p.half_h),
-                       p.aperture + t * (p.right1[3] - p.aperture), p.focus + t * (p.up1[3] - p.focus));
+    const float end_w = p.right1[3], end_h = p.up1[3], end_radius = p.eye1[3];
+    // Focal length is proportional to the inverse frustum slope.
+    float w = p.half_w, h = p.half_h, r = p.aperture;
+    if (w != end_w || h != end_h) {
+        w = 1.0f / ((1.0f - t) / w + t / end_w);
+        h = 1.0f / ((1.0f - t) / h + t / end_h);
+    }
+    if (r != end_radius) {
+        if (r > 0.0f && end_radius > 0.0f) {
+            float stop = (1.0f - t) / (p.half_w * r) + t / (end_w * end_radius);
+            r = 1.0f / (w * stop);
+        } else {
+            r += t * (end_radius - r);
+        }
+    }
+    return make_float4(w, h, r, p.focus + t * (p.fwd1[3] - p.focus));
 }
 
 // Primary ray for (frame pixel, sample), identical to the Metal `render` kernel.

@@ -5924,8 +5924,19 @@ inline float4 shutter_optics(constant Params &P, float t) {
     float2 start = float2(P.half_w, P.half_h);
     float2 end = float2(P.right1.w, P.up1.w);
     float2 half_size = all(start == end) ? start : 1.f / mix(1.f / start, 1.f / end, t);
-    float2 lens = mix(float2(P.aperture, P.focus), float2(P.eye1.w, P.fwd1.w), t);
-    return float4(half_size, lens);
+    float radius = P.aperture;
+    if (radius != P.eye1.w) {
+        if (radius > 0.f && P.eye1.w > 0.f) {
+            // The timeline interpolates the f-stop, not the pupil radius.
+            // Up to a fixed sensor scale, f-stop = 1 / (half_w * radius).
+            float stop = mix(1.f / (start.x * radius), 1.f / (end.x * P.eye1.w), t);
+            radius = 1.f / (half_size.x * stop);
+        } else {
+            // A pinhole has no finite f-stop.
+            radius = mix(radius, P.eye1.w, t);
+        }
+    }
+    return float4(half_size, radius, mix(P.focus, P.fwd1.w, t));
 }
 
 // The auxiliary pass runs after color accumulation and before denoising, only
