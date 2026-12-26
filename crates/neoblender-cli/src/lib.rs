@@ -1176,7 +1176,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if do_lint {
         // Framing for the picture this command renders (-W / -H, default 800 x 600).
         let lint = session.lint_at(current(), true, width as f64 / height.max(1) as f64);
-        let ltxt = lint.to_compact_text();
+        let ltxt = lint.feedback_text();
         report_field(
             "lint",
             serde_json::json!({"clean": lint.is_clean(), "text": ltxt, "report":lint}),

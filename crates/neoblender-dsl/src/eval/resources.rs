@@ -368,19 +368,24 @@ impl SceneSession {
                 unknown_with_hint("argument", k, FIELDS)
             ));
         }
-        let color = match a.pos.first() {
-            Some(Value::Color(_)) => a.pos.first(),
-            Some(Value::String(s)) if s.starts_with('#') => a.pos.first(),
-            _ => None,
-        };
-        let preset_name = if color.is_some() {
+        // Normalize the shorthand before texture binding so an explicit tint
+        // is preserved when a base color map supplies the rest of the color.
+        if let Some(v) = a
+            .pos
+            .first()
+            .filter(|v| matches!(v, Value::Color(_)) || matches!(v, Value::String(s) if s.starts_with('#')))
+        {
             if a.kw.contains_key("color") || a.kw.contains_key("base_color") || a.kw.contains_key("name") {
                 return Err("material: give one color, e.g. mat(#347b82) or mat(\"gold\", color=#347b82)".into());
             }
-            "matte_plastic".to_owned()
-        } else {
-            a.str_or(0, "name", "studio_clay")?
-        };
+            let mut normalized = EvalArgs {
+                pos: vec![Value::String("matte_plastic".into())],
+                kw: a.kw.clone(),
+            };
+            normalized.kw.insert("color".into(), v.clone());
+            return self.material_binding(&normalized, keep_alias);
+        }
+        let preset_name = a.str_or(0, "name", "studio_clay")?;
         let source = self.resources.material(preset_name.clone());
         let mut mat = self
             .scene
@@ -390,7 +395,7 @@ impl SceneSession {
             .unwrap_or_else(|| Material::preset(&preset_name));
 
         let mut customized = false;
-        if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")).or(color) {
+        if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")) {
             mat.base_color = v.as_color("color")?;
             customized = true;
         }
@@ -446,7 +451,7 @@ impl SceneSession {
         if let Some(tv) = a.kw.get("tex") {
             let tname = tv.as_str("tex")?;
             let sc = a.f64_or(99, "scale", 4.0)? as f32;
-            let c2 =
+            let mut c2 =
                 a.kw.get("color2")
                     .map(|v| v.as_color("color2"))
                     .transpose()?
@@ -455,7 +460,19 @@ impl SceneSession {
                         mat.base_color[1] * 0.45,
                         mat.base_color[2] * 0.45,
                     ]);
-            mat.procedural = match tname.to_ascii_lowercase().as_str() {
+            let texture = tname.to_ascii_lowercase();
+            if matches!(texture.as_str(), "wood" | "wood_grain" | "marble" | "noise" | "checker") {
+                if let Some(value) = a.kw.get("amount") {
+                    let amount = value.as_f64("amount")?;
+                    if !(0.0..=1.0).contains(&amount) {
+                        return Err("material: amount=0..1 controls texture color contrast. Try amount=0.15, bump=0 for subtle grain".into());
+                    }
+                    for (channel, base) in c2.iter_mut().zip(mat.base_color) {
+                        *channel = base + (*channel - base) * amount as f32;
+                    }
+                }
+            }
+            mat.procedural = match texture.as_str() {
                 "noise" => ProceduralTex::Noise {
                     scale: sc,
                     detail: 4.0,

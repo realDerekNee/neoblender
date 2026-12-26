@@ -99,6 +99,24 @@ impl LintReport {
         !non_wt && !inter && !clipped && self.temporal_issues.is_empty() && self.warnings.is_empty()
     }
 
+    /// Include a nonblocking composition tip alongside the ordinary diagnostics.
+    /// Keep the clean flag and compact output stable for constraint-only consumers.
+    pub fn feedback_text(&self) -> String {
+        let mut text = self.to_compact_text();
+        if let Some(f) = &self.framing {
+            if f.clipped_objects.is_empty() && f.behind_camera.is_empty() {
+                if let Some(tip) = &f.hint {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str("FRAMING TIP: ");
+                    text.push_str(tip);
+                }
+            }
+        }
+        text
+    }
+
     /// Zero-noise compact representation: empty string when completely clean!
     pub fn to_compact_text(&self) -> String {
         if self.is_clean() {

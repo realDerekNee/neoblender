@@ -78,3 +78,66 @@ fn pale_sweep_is_conditional() {
     assert!(run("matte_white", "\"packshot\"").0[0] > 0.8);
     assert!(run("matte_black", "\"hero_light\"").0[0] > 0.8);
 }
+
+#[test]
+fn multiline_tints_survive_texture_binding_and_restyle() {
+    let mut s = SceneSession::new();
+    s.scene.images.insert("ink", 1, 2, vec![99; 8]).unwrap();
+    s.eval_script(
+        r#"
+a = cube(1) | mat(
+  #f00,
+  base_color_map="ink"
+)
+b = cube(1) | mat("matte_black")
+shot("hero_light",subject=b)
+restyle(id="b",color=#fff)
+"#,
+        true,
+    )
+    .unwrap();
+    assert_eq!(
+        s.scene.materials[&s.scene.objects["a"].material_id].base_color,
+        [1.0, 0.0, 0.0]
+    );
+    assert!(s.warnings().is_empty(), "{:?}", s.warnings());
+    let sweep = s.scene.materials["shot_backdrop"].base_color;
+    assert!(sweep[0] < 0.4);
+    s.eval_script("", false).unwrap();
+    assert_eq!(s.scene.materials["shot_backdrop"].base_color, sweep);
+}
+
+#[test]
+fn wood_amount_changes_only_the_requested_color_contrast() {
+    let mut s = SceneSession::new();
+    s.eval_script(r#"a=cube(1)|mat(color=#ffffff,tex="wood",amount=0.2)"#, true)
+        .unwrap();
+    let mat = &s.scene.materials[&s.scene.objects["a"].material_id];
+    let neoblender_ir::ProceduralTex::WoodGrain { color2, .. } = &mat.procedural else {
+        panic!("lost wood")
+    };
+    assert!((color2[0] - 0.89).abs() < 1e-5);
+    assert!(s
+        .eval_script(r#"set_material(a,"walnut",tex="wood",amount=2)"#, false)
+        .is_err());
+}
+
+#[test]
+fn framing_check_agrees_with_square_picture_but_can_target_another_format() {
+    let mut s = SceneSession::new();
+    s.set_shot_aspect(1.0);
+    s.eval_script(
+        r#"
+a=box(0.1,0.1,1)
+shot("hero_light",angle=(0,0))
+expect("in_frame",a)
+"#,
+        true,
+    )
+    .unwrap();
+    assert!(s.verify_expectations(None).unwrap().all_passed());
+    s.eval_script("expect(\"in_frame\",a,aspect=16/9)", false).unwrap();
+    assert!(!s.verify_expectations(None).unwrap().all_passed());
+    let report = s.lint(false, 0.8);
+    assert!(report.feedback_text().contains("FRAMING TIP"));
+}

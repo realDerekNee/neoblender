@@ -77,7 +77,7 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
                 None => session.lint(true, aspect),
             };
             let mut resp = json!({"ok": true, "summary": edit.summary, "diff": edit.diff,
-                "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text(), "warnings": session.warnings()});
+                "lint_clean": lint.is_clean(), "lint_text": lint.feedback_text(), "warnings": session.warnings()});
             if let Some(ev) = &edit.pose {
                 resp["frame"] = json!(ev.frame);
             }

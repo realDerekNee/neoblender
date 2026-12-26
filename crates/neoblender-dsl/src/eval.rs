@@ -704,8 +704,7 @@ impl SceneSession {
         }
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
         if let Err(e) = self
-            .resolve_managed_lights()
-            .and_then(|()| self.apply_restyles())
+            .settle_styling()
             .and_then(|()| self.settle_sun_and_sky())
             .and_then(|()| self.settle_expectations(declared_before))
             .and_then(|()| check(self))
@@ -806,7 +805,24 @@ impl SceneSession {
     /// Poses (and with `irradiance=` / `key=`, powers) every managed light from the finished scene: subject boxes and
     /// the camera at the timeline's start frame. Their lights already sit in `scene.lights` (placeholders from the
     /// call); each is the last light with its id.
-    /// Applies the script's restyle(id, ...) calls on the finished scene (after the shots made their copies).
+    // An ordinary shot needs the final surface colors for automatic contrast.
+    // Generated copies and the backdrop still have to be styled after creation.
+    fn settle_styling(&mut self) -> Result<(), String> {
+        let late = self.restyles.is_empty()
+            || self.managed_lights.iter().any(|m| {
+                matches!(m, ManagedLight::Shot { spec, .. } if spec.copies > 1 ||
+                self.restyles.iter().any(|(id, _)| *id == spec.backdrop_id()))
+            });
+        if late {
+            self.resolve_managed_lights()?;
+            self.apply_restyles()
+        } else {
+            self.apply_restyles()?;
+            self.resolve_managed_lights()
+        }
+    }
+
+    /// Apply per-object overrides, including any generated copies.
     fn apply_restyles(&mut self) -> Result<(), String> {
         for (id, kw) in self.restyles.clone() {
             let Some(mat) = self.scene.objects.get(&id).map(|o| o.material_id.clone()) else {
@@ -2213,7 +2229,7 @@ impl SceneSession {
                 ExpectSpec::Check { a, profile }
             }
             ExpectKind::InFrame => {
-                let aspect = num("aspect")?.unwrap_or(DEFAULT_FRAME_ASPECT);
+                let aspect = num("aspect")?.unwrap_or(self.shot_aspect);
                 if aspect <= 0.0 {
                     return Err(format!("{label}: aspect must be > 0 (width / height)"));
                 }
@@ -3370,12 +3386,14 @@ impl SceneSession {
                 // restyle("back__shot1", coat_roughness=0.035): this object only gets a copy of its material with these
                 // material() keywords, applied after the shots, so a line-up copy can differ from the others.
                 let id = a.str_or(0, "id", "")?;
-                if a.kw.is_empty() {
+                let mut kw = a.kw;
+                kw.remove("id");
+                if kw.is_empty() {
                     return Err(format!(
                         "restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"
                     ));
                 }
-                self.restyles.push((id, a.kw.clone()));
+                self.restyles.push((id, kw));
                 Ok(Value::Unit)
             }
             "render_settings" => {

@@ -95,7 +95,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 let digits = chars[i + 1..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
                 let end = i + 1 + digits;
                 let value = matches!(
-                    tokens.last().map(|t| &t.kind),
+                    tokens
+                        .iter()
+                        .rev()
+                        .map(|t| &t.kind)
+                        .find(|kind| !matches!(kind, TokenKind::Newline)),
                     Some(TokenKind::Equals | TokenKind::Comma | TokenKind::LParen | TokenKind::LBracket)
                 );
                 let boundary = matches!(
