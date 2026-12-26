@@ -1,7 +1,7 @@
 //! The BIN chunk is a sequence of owned blocks. Only the in-memory API
 //! needs one contiguous allocation for the header, JSON and binary.
 use super::{
-    sanitize_f32, Mat4, CHUNK_BIN, CHUNK_JSON, COMP_F32, COMP_U16, COMP_U32, GLB_MAGIC, GLB_VERSION,
+    sanitize_f32, Mat4, BIN_BLOCK_MIN, CHUNK_BIN, CHUNK_JSON, COMP_F32, COMP_U16, COMP_U32, GLB_MAGIC, GLB_VERSION,
     TARGET_ARRAY_BUFFER, TARGET_ELEMENT_ARRAY_BUFFER,
 };
 use serde_json::{json, Map, Value};
@@ -10,8 +10,6 @@ use std::{
     collections::HashMap,
     io::{self, Write},
 };
-
-const BLOCK_MIN: usize = 1 << 20;
 
 enum Block {
     Bytes(Vec<u8>),
@@ -150,7 +148,7 @@ impl BinBuilder {
         // Avoid growing a large allocation just for another attribute
         // or its final padding. A single stream never spans two blocks.
         let bytes = bytes.next_multiple_of(4);
-        if self.data.len() >= BLOCK_MIN && bytes > self.data.capacity() - self.data.len() {
+        if self.data.len() >= BIN_BLOCK_MIN && bytes > self.data.capacity() - self.data.len() {
             self.seal();
         }
         self.data.reserve(bytes);
@@ -185,7 +183,7 @@ impl BinBuilder {
             Block::Bytes(v) => v.capacity() - v.len() > v.len() / 4,
             Block::Indices(v) => v.capacity() - v.len() > v.len() / 4,
         };
-        if len < BLOCK_MIN || sparse {
+        if len < BIN_BLOCK_MIN || sparse {
             return self.push_view(block.bytes(), target);
         }
         self.align4();
@@ -393,7 +391,7 @@ mod tests {
         append(times.map(f32::to_le_bytes).as_flattened());
         let shared = bin.floats(times.into_iter().map(|v| [v]), None, true);
 
-        let image = vec![17; BLOCK_MIN + 1];
+        let image = vec![17; BIN_BLOCK_MIN + 1];
         append(&image);
         let image_ptr = image.as_ptr();
         bin.push_image(image);
@@ -401,7 +399,7 @@ mod tests {
         append(&[0, 0, 1, 0, 0x02, 0x01]);
         bin.push_indices(Cow::Owned(vec![[0, 1, 258]]), 259);
 
-        let count = BLOCK_MIN.div_ceil(12);
+        let count = BIN_BLOCK_MIN.div_ceil(12);
         let normals = vec![[0.0f32, 1.0, -0.0].map(f32::to_le_bytes); count];
         append(normals.as_flattened().as_flattened());
         let normal_ptr = normals.as_ptr().cast::<u8>();
@@ -446,7 +444,7 @@ mod tests {
     #[test]
     fn excess_corner_capacity_is_released_before_file_delivery() {
         let mut bin = BinBuilder::default();
-        let n = BLOCK_MIN.div_ceil(12);
+        let n = BIN_BLOCK_MIN.div_ceil(12);
         let mut normals = Vec::with_capacity(n * 6);
         normals.resize(n, [[0; 4]; 3]);
         bin.encoded_normals(normals);
