@@ -257,19 +257,21 @@ impl Grid {
             resources.prepare(cell_w, cell_h);
         }
         let shared_contact = OnceLock::new();
+        let cache = partial
+            .as_ref()
+            .filter(|_| views[1..].iter().all(|v| v.cam == views[0].cam))
+            .map(|parts| ProjectionCache::prepare(parts, scene, &views[0].cam, cell_w, cell_h, &resources));
         let render = |slot: usize| {
             let Cell { pose: i, view, cam, .. } = views[slot];
             let fr = &frames[i];
             let owned;
-            let updated;
             let (tris, materials) = if let Some((t, m, _)) = &shared {
-                (t.as_slice(), m.as_slice())
+                (Triangles::borrowed(t), m.as_slice())
             } else if let Some(parts) = &partial {
-                updated = parts.geometry(slot);
-                (updated.0.as_ref(), updated.1)
+                parts.geometry(slot)
             } else {
                 owned = render_tris(scene, fr);
-                (owned.0.as_slice(), owned.1.as_slice())
+                (Triangles::borrowed(&owned.0), owned.1.as_slice())
             };
             let opts = StudioOptions {
                 width: cell_w,
@@ -284,7 +286,8 @@ impl Grid {
             render_single_view(
                 scene,
                 fr,
-                tris,
+                &tris,
+                cache.as_ref(),
                 materials,
                 &global_aabb,
                 &cam,

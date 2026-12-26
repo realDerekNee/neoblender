@@ -137,7 +137,8 @@ mod tests {
             render_single_view(
                 &Scene::default(),
                 &EvaluatedFrame::default(),
-                tris,
+                &crate::bvh::Triangles::borrowed(tris),
+                None,
                 &[Material::default()],
                 bounds,
                 &cam,

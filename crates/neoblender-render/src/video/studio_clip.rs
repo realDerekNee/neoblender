@@ -1,9 +1,10 @@
 //! Ordered, bounded studio video rendering. Only adjacent identical
 //! exposures may share pixels. A moving camera can still share geometry.
 use super::{encoder, same_radiance_state, AnimRenderStats, EvaluatedFrame, Scene, VideoMode};
-use crate::bvh::{render_tris, FrameBatch};
+use crate::bvh::{render_tris, FrameBatch, Triangles};
 #[cfg(test)]
 use crate::studio::render_studio;
+use crate::studio::ProjectionCache;
 use crate::studio::{render_prepared, StudioOptions, StudioResources, StudioView};
 use crate::ImageBuffer;
 use rayon::prelude::*;
@@ -137,6 +138,26 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
         } else {
             FrameBatch::prepare(scene, runs.iter().map(|&(i, _)| batch[i].borrow()))
         };
+        let cache = partial.as_ref().and_then(|parts| {
+            let first = batch[runs[0].0].borrow();
+            if !runs.iter().all(|&(i, _)| {
+                let view = batch[i].borrow();
+                view.camera_pos == first.camera_pos && view.camera_target == first.camera_target
+            }) {
+                return None;
+            }
+            let bounds = crate::bvh::resolve_scene_aabb(scene, first);
+            let aspect = width.max(2) as f64 / height.max(2) as f64;
+            let (cam, _) = crate::studio::build_view_camera(scene, first, opts.view, &bounds, aspect, None);
+            Some(ProjectionCache::prepare(
+                parts,
+                scene,
+                &cam,
+                width.max(2),
+                height.max(2),
+                &resources,
+            ))
+        });
         let mut images: Vec<_> = runs
             .par_iter()
             .enumerate()
@@ -145,13 +166,40 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
                 let separate = std::sync::OnceLock::new();
                 let shadow = if same_supports { &contacts } else { &separate };
                 if let Some((tris, materials)) = &geometry {
-                    render_prepared(scene, frame, &opts, tris, materials, &resources, shadow)
+                    render_prepared(
+                        scene,
+                        frame,
+                        &opts,
+                        &Triangles::borrowed(tris),
+                        None,
+                        materials,
+                        &resources,
+                        shadow,
+                    )
                 } else if let Some(parts) = &partial {
                     let (tris, materials) = parts.geometry(slot);
-                    render_prepared(scene, frame, &opts, &tris, materials, &resources, shadow)
+                    render_prepared(
+                        scene,
+                        frame,
+                        &opts,
+                        &tris,
+                        cache.as_ref(),
+                        materials,
+                        &resources,
+                        shadow,
+                    )
                 } else {
                     let (tris, materials, _) = render_tris(scene, frame);
-                    render_prepared(scene, frame, &opts, &tris, &materials, &resources, shadow)
+                    render_prepared(
+                        scene,
+                        frame,
+                        &opts,
+                        &Triangles::borrowed(&tris),
+                        None,
+                        &materials,
+                        &resources,
+                        shadow,
+                    )
                 }
             })
             .collect();

@@ -2,6 +2,7 @@
 //! actual triangles toward the ground from the key light, attenuate with
 //! height, then soften the footprint at several world-space scales.
 use super::{materials::Bindings, Aabb, EvaluatedFrame, GroundShadows, LightKind, Material, PackedTri, Scene, Vec3};
+use crate::bvh::Triangles;
 use neoblender_ir::RayVisibility;
 
 const SIDE: usize = 144;
@@ -25,7 +26,7 @@ impl Contact {
         scene: &Scene,
         frame: &EvaluatedFrame,
         bounds: &Aabb,
-        tris: &[PackedTri],
+        tris: &Triangles<'_>,
         materials: &[Material],
         bindings: &Bindings,
     ) -> Self {
@@ -65,17 +66,12 @@ impl Contact {
             {
                 // A thin AABB alone can be a shallow ramp. Check the actual
                 // upward faces, with the pose and winding used by the rasterizer.
-                let first = tris.partition_point(|tri| (tri.obj_idx as usize) < index);
-                if tris[first..]
-                    .iter()
-                    .take_while(|tri| tri.obj_idx as usize == index)
-                    .any(|tri| {
-                        tri.geo_n[2] > 0.99999
-                            && (tri.v0[2] as f64 - b.max.z).abs() <= tolerance
-                            && tri.e1[2].abs() as f64 <= tolerance
-                            && tri.e2[2].abs() as f64 <= tolerance
-                    })
-                {
+                if tris.object(index).any(|tri| {
+                    tri.geo_n[2] > 0.99999
+                        && (tri.v0[2] as f64 - b.max.z).abs() <= tolerance
+                        && tri.e1[2].abs() as f64 <= tolerance
+                        && tri.e2[2].abs() as f64 <= tolerance
+                }) {
                     floors.push((index, b.max.z));
                 }
             }
@@ -98,7 +94,7 @@ impl Contact {
                 .filter(|(idx, b)| !receivers[*idx] && b.max.z >= z - tolerance)
                 .fold(Aabb::EMPTY, |a, (_, b)| a.merge(b))
         };
-        let shadow = if tris.is_empty() || scene.objects.is_empty() || !subject.is_valid() {
+        let shadow = if tris.len() == 0 || scene.objects.is_empty() || !subject.is_valid() {
             Shadow::Empty
         } else if let Some(map) = Footprint::build(scene, &subject, tris, materials, bindings, z, &receivers) {
             Shadow::Map(map)
@@ -156,7 +152,7 @@ impl Footprint {
     fn build(
         scene: &Scene,
         bounds: &Aabb,
-        tris: &[PackedTri],
+        tris: &Triangles<'_>,
         materials: &[Material],
         bindings: &Bindings,
         z: f64,
@@ -177,7 +173,7 @@ impl Footprint {
         let origin = [center.x as f32 + slope[0] * h, center.y as f32 + slope[1] * h];
         let mut mask = vec![0u16; SIDE * SIDE];
         let mut budget = MAX_SAMPLES;
-        for tri in tris {
+        for tri in tris.iter() {
             if !receivers.is_empty() && receivers[tri.obj_idx as usize] {
                 continue;
             }
@@ -313,7 +309,7 @@ mod tests {
             scene,
             &frame,
             &bounds,
-            &tris,
+            &Triangles::borrowed(&tris),
             &materials,
             &Bindings::load(scene, &materials),
         )
@@ -403,7 +399,7 @@ mod tests {
             ..Default::default()
         };
         let factor = |tri| {
-            Footprint::build(&scene, &bounds, &[tri], &mats, &bindings, 0., &[])
+            Footprint::build(&scene, &bounds, &Triangles::borrowed(&[tri]), &mats, &bindings, 0., &[])
                 .unwrap()
                 .factor(0.25, 0.25)
         };

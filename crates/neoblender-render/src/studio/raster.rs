@@ -15,7 +15,12 @@ pub(super) struct Tile<'a> {
 
 impl Tile<'_> {
     #[inline(always)]
-    pub fn draw(&mut self, st: &ScreenTri, tri_u32: u32, mut store: impl FnMut(&mut GPixel, GPixel, usize)) {
+    pub fn draw<const MERGE: bool>(
+        &mut self,
+        st: &ScreenTri,
+        tri_u32: u32,
+        mut store: impl FnMut(&mut GPixel, GPixel, usize),
+    ) {
         let &mut Self {
             ref mut band,
             x0,
@@ -73,7 +78,11 @@ impl Tile<'_> {
                     let l2 = (1.0 - l0 - l1).max(0.0);
                     let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
                     let slot = &mut band[ly + px];
-                    if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
+                    // The normal pass is already in triangle order. A
+                    // prefilled static surface may have been drawn later in
+                    // that order, so resolve exact ties by primitive ID.
+                    if z >= 0.0 && z <= 1.0 && (z < slot.z_ndc || (MERGE && z == slot.z_ndc && tri_u32 < slot.tri_idx))
+                    {
                         let iw0 = l0 * st.inv_w[0];
                         let iw1 = l1 * st.inv_w[1];
                         let iw2 = l2 * st.inv_w[2];
