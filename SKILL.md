@@ -74,7 +74,7 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    bottom; colors go on the copies' main material), `cinematic` (warm key, cold rim, film look).
 3. Arguments: `angle=(az, elev)` (az 0 = camera in front on -y, positive swings it toward +x: model the
    product facing -y; raise elev to look into open products), `fill=` (subject size in the
-   frame; above 1 crops the bottom), `aspect="4:5"` (omit to fit the CLI output ratio, set `"16:9"` to preserve the old crop), `lens=`, `side="left"`, `key=` (stops),
+   frame; above 1 crops the bottom), `aspect="4:5"`, `lens=`, `side="left"`, `key=` (stops),
    `color=` (backdrop), `backdrop="cyc"|"floor"|"none"`, `fstop=`, `look="cinema"|"none"`, `view=`,
    `exposure=`, `cam="mine"`, `subject=[a, b]`, `balance=` (see `--lights`).
 4. Studio materials (measured metals): `anodized_aluminum`, `space_gray_aluminum` (matte, bead-blasted),
@@ -82,7 +82,7 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
    `optical_glass`, `matte_glass` (etched phone back, opaque), `opal_glass` (frosted white bottle),
    `black_glass` (screen, piano black), `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`,
-   `knit_fabric`, `leather`; any takes `color=`. To recolor both tones of a built-in preset together use `mat("knit_fabric", tint=#227472)`. Existing `color=` changes only the base.
+   `knit_fabric`, `leather`; any takes `color=`.
    Pictures: `material(..., image="art.svg")` (SVG text and shapes, or PNG/JPEG) lights up on an
    emitting material, else is printed. UVs follow the part: thin parts flat across the face (upright as
    seen from -y), round parts around z centred on -y (`project="flat"|"wrap"`).
@@ -278,14 +278,11 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 When the person you work for wants to watch you build, set `NEOBLENDER_LIVE=share` on the process that runs NeoBlender (the MCP server, `neoblender serve`, or your CLI calls). It opens a room on neoblender.flowith.io and prints `NeoBlender live: anyone with this link can watch: https://neoblender.flowith.io/r/…` on stderr; over MCP your first tool answer also carries the link, and `serve` reports it in `GET /health`. Give them that link. CLI calls from the same folder reuse their room for 12 hours, so one link follows the task. Anyone with the link can watch (nobody can edit), also after you have finished: a room keeps the session for 30 days after its last call. Every call, the scene, the previews you are shown and the stills you render (path trace, Cycles, EEVEE, also when saved to a file) are sent there, so only turn it on when they want it. Your tool answers are unchanged. Big scenes stream fine (meshes travel once); a single mesh of about 10 M triangles or more is shown to watchers as its outline, and a room keeps the first 384 MB of a session: if NeoBlender prints either, tell the user and offer an export (`--out scene.glb`) for the full model.
 
 ## Declared Expectations (`expect`)
-Use `| tag("must_see:handle")` on a detail the client must recognize. Give small details separate labels. Inspect `lint.report.composition` at each relevant frame. The mask estimates how much of each **in-frame** silhouette survives opaque blockers and flags cropping separately. Read notes for skipped masks or labels (limit 24). A suggested still camera is optional. Check the image for glass, small parts and readability. `edge_ok` and `clay_ok` tags acknowledge intentional set edges and clay.
-
 Lint knows nothing about your brief (a bolt 4 mm over its hole is lint-clean). State fits, sizes and framing as `expect(kind, ...)` lines, checked after the whole script (at the timeline start or `frame=`); a failure reports what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm)`, without stopping the build (`--json`: `expect.failed`, `expect.results[].measured`).
 
 For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: true` to MCP `nb_eval`. At least one check must exist and all must pass. Failure skips all requested outputs and returns CLI error code `EXPECT` or an MCP tool error. The rejected MCP edit rolls back, including on reset. Lint and post-export read-back are separate diagnostics. Inspect `artifacts[].readback.clean` and `findings` too.
-- Optional checks use world units. `expect("offset", pin, lock, axis="y", min=0, max=0.02)` checks pin minus lock along world Y, independent of the camera. Select `anchor=` and `reference=` from center, top, bottom or origin. `expect("supported", cushion, deck, tol=0.002)` checks flat support. `expect("connected", arm, pin, tol=0.001, frame=0, through=24)` accepts contact or overlap. `expect("straight", root, hinge, tip, plane="xz", anchor="origin", tol=0.001)` checks the middle point on the segment. Ranges test each integer pose, up to 256, not continuous motion or collision safety.
 - Two objects: `expect("touch", a, b)` (gap and overlap <= `tol`) · `expect("gap", a, b, min=0.002, max=0.01)` (`min` defaults to 0; negative allows overlap) · `expect("apart", a, b)` · `expect("inside", a, b)` (in b's solid, or within its bounds without crossing it: cavity, container)
-- One object: `expect("size", a, x=1.2, z=0.14)` (world bounds) · `expect("pos", a, z=0, anchor="bottom")` (`center` default, `bottom`, `top`) · `expect("watertight", a)` · `expect("check", a, profile="print")` (no ERROR; without `a`: whole scene) · `expect("in_frame", a, cam="hero")` (every vertex; active camera, CLI picture aspect by default) · `expect("material", a, "gold")`
+- One object: `expect("size", a, x=1.2, z=0.14)` (world bounds) · `expect("pos", a, z=0, anchor="bottom")` (`center` default, `bottom`, `top`) · `expect("watertight", a)` · `expect("check", a, profile="print")` (no ERROR; without `a`: whole scene) · `expect("in_frame", a, cam="hero")` (every vertex; active camera, `aspect=16/9` by default) · `expect("material", a, "gold")`
 - Scene: `expect("count", 4, "bolt_*", tag="hw")` (visible objects)
 - Objects: variables, ids (`"bolt_1_0"`) or `*` patterns (`"bolt_*"`, all must pass); `_helpers` are not objects; a misspelled name is a DSL error. Lengths in scene units, `tol=` default 0.1 mm, `frame=` on every kind. MCP: `nb_eval` appends failing ones after every call (they persist across incremental calls until `reset`); `nb_observe` `mode: "expect"` lists all (`frame` moves those without their own).
 

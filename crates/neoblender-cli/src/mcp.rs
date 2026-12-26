@@ -370,7 +370,6 @@ fn dispatch_tool(
                     return Err("bake_materials requires a GLB in out".into());
                 }
             }
-            session.set_shot_aspect(MCP_PICTURE_ASPECT);
             let crate::requests::Edit {
                 pose,
                 summary,
@@ -405,7 +404,7 @@ fn dispatch_tool(
             if do_lint {
                 // Framing for MCP's own pictures (previews and renders default to 512 x 512).
                 let lint = session.lint_at(current(), true, MCP_PICTURE_ASPECT);
-                let ltxt = lint.feedback_text();
+                let ltxt = lint.to_compact_text();
                 if !ltxt.is_empty() {
                     text.push_str("\nLINT:\n");
                     text.push_str(&ltxt);
@@ -547,7 +546,7 @@ fn dispatch_tool(
                 "lint" => {
                     let ev = session.evaluate_frame(frame.unwrap_or(session.scene.timeline.start_frame as f64));
                     let lint = session.lint_at(&ev, true, MCP_PICTURE_ASPECT);
-                    let t = lint.feedback_text();
+                    let t = lint.to_compact_text();
                     if t.is_empty() {
                         "LINT: CLEAN (0 issues)".into()
                     } else {

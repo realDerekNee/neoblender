@@ -28,10 +28,6 @@ pub enum ExpectKind {
     InFrame,
     Count,
     Material,
-    Offset,
-    Supported,
-    Connected,
-    Straight,
 }
 
 impl ExpectKind {
@@ -48,10 +44,6 @@ impl ExpectKind {
         "in_frame",
         "count",
         "material",
-        "offset",
-        "supported",
-        "connected",
-        "straight",
     ];
 
     pub fn parse(s: &str) -> Option<Self> {
@@ -67,10 +59,6 @@ impl ExpectKind {
             "in_frame" => Self::InFrame,
             "count" => Self::Count,
             "material" => Self::Material,
-            "straight" => Self::Straight,
-            "connected" => Self::Connected,
-            "supported" => Self::Supported,
-            "offset" => Self::Offset,
             _ => return None,
         })
     }
@@ -88,23 +76,11 @@ impl ExpectKind {
             Self::InFrame => "in_frame",
             Self::Count => "count",
             Self::Material => "material",
-            Self::Straight => "straight",
-            Self::Connected => "connected",
-            Self::Supported => "supported",
-            Self::Offset => "offset",
         }
     }
 }
 
-/// Axis in world space for a relative placement or the normal of a projection plane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RelationAxis {
-    X,
-    Y,
-    Z,
-}
-
-/// A point of an object's world bounds or its posed local origin.
+/// The point of an object's world bounding box that `pos` compares.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Anchor {
     #[default]
@@ -113,8 +89,6 @@ pub enum Anchor {
     Bottom,
     /// Top-center.
     Top,
-    /// Local zero transformed by the object hierarchy. Also works with empty nodes.
-    Origin,
 }
 
 impl Anchor {
@@ -123,7 +97,6 @@ impl Anchor {
             "center" | "centre" => Self::Center,
             "bottom" => Self::Bottom,
             "top" => Self::Top,
-            "origin" => Self::Origin,
             _ => return None,
         })
     }
@@ -133,7 +106,6 @@ impl Anchor {
             Self::Center => "center",
             Self::Bottom => "bottom",
             Self::Top => "top",
-            Self::Origin => "origin",
         }
     }
 }
@@ -156,30 +128,6 @@ pub enum ExpectSpec {
     Apart { a: String, b: String, tol: Option<f64> },
     /// `a` inside `b`'s solid, or within `b`'s bounds without crossing its surface (a cavity, a container).
     Inside { a: String, b: String, tol: Option<f64> },
-    /// Signed distance along a world axis from b's reference point to a's anchor.
-    Offset {
-        a: String,
-        b: String,
-        axis: RelationAxis,
-        anchor: Anchor,
-        reference: Anchor,
-        min: Option<f64>,
-        max: Option<f64>,
-        tol: Option<f64>,
-    },
-    /// Horizontal support: a rests on the top of b.
-    Supported { a: String, b: String, tol: Option<f64> },
-    /// Solid parts meeting or overlapping, allowing an insertion joint.
-    Connected { a: String, b: String, tol: Option<f64> },
-    /// b lies on segment a-c, optionally ignoring depth along the plane normal.
-    Straight {
-        a: String,
-        b: String,
-        c: String,
-        plane_normal: Option<RelationAxis>,
-        anchor: Anchor,
-        tol: Option<f64>,
-    },
     /// World bounding-box size per axis.
     Size {
         a: String,
@@ -237,10 +185,6 @@ impl Expectation {
             ExpectSpec::InFrame { .. } => ExpectKind::InFrame,
             ExpectSpec::Count { .. } => ExpectKind::Count,
             ExpectSpec::Material { .. } => ExpectKind::Material,
-            ExpectSpec::Straight { .. } => ExpectKind::Straight,
-            ExpectSpec::Connected { .. } => ExpectKind::Connected,
-            ExpectSpec::Supported { .. } => ExpectKind::Supported,
-            ExpectSpec::Offset { .. } => ExpectKind::Offset,
         }
     }
 
@@ -250,11 +194,7 @@ impl Expectation {
             ExpectSpec::Touch { a, b, .. }
             | ExpectSpec::Gap { a, b, .. }
             | ExpectSpec::Apart { a, b, .. }
-            | ExpectSpec::Inside { a, b, .. }
-            | ExpectSpec::Supported { a, b, .. }
-            | ExpectSpec::Connected { a, b, .. }
-            | ExpectSpec::Offset { a, b, .. } => vec![a, b],
-            ExpectSpec::Straight { a, b, c, .. } => vec![a, b, c],
+            | ExpectSpec::Inside { a, b, .. } => vec![a, b],
             ExpectSpec::Size { a, .. }
             | ExpectSpec::Pos { a, .. }
             | ExpectSpec::Watertight { a }
@@ -355,19 +295,11 @@ impl ExpectReport {
     }
 
     fn text(&self, all: bool) -> String {
-        let multiple_frames = self.results.windows(2).any(|r| r[0].frame != r[1].frame);
         let mut lines: Vec<String> = self
             .results
             .iter()
             .filter(|r| all || !r.pass)
-            .map(|r| {
-                let s = r.to_compact_text();
-                if multiple_frames {
-                    format!("{s} [frame {}]", r.frame)
-                } else {
-                    s
-                }
-            })
+            .map(|r| r.to_compact_text())
             .collect();
         lines.push(if self.failed == 0 {
             format!("EXPECT: all {} passed", self.total)

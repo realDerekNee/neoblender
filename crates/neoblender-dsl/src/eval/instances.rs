@@ -80,16 +80,7 @@ impl SceneSession {
             drop(proto.mesh);
             proto.parts.into_iter().zip(subs).collect::<Vec<_>>()
         } else {
-            let mut mat = self.resources.material(material.unwrap_or(proto.material_id));
-            // Preserve the old clay appearance for an unknown override but
-            // do not register the typo as a valid named material.
-            if !self.scene.materials.contains_key(&mat) && !Material::is_preset(&mat) {
-                self.warn(format!(
-                    "inst: {}. Using studio_clay. Define the material or fix mat=.",
-                    super::unknown_with_hint("material preset", &mat, Material::PRESET_NAMES)
-                ));
-                mat = "studio_clay".into();
-            }
+            let mat = self.resources.material(material.unwrap_or(proto.material_id));
             vec![((String::new(), mat), proto.mesh)]
         };
         let mut shared = Vec::with_capacity(parts.len());

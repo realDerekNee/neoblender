@@ -1,6 +1,0 @@
-units("m")
-pot = cyl(0.075,0.195,segs=80) | bevel(0.009,segs=4) | ground() | mat("white_ceramic")
-cap = cyl(0.074,0.032,segs=80) | bevel(0.005,segs=4) | on(pot) | mat("matte_white")
-rim = torus(0.074,0.002) | move(0,0,0.195) | mat("polished_gold")
-stud = sphere(0.017) | scale(1,1,0.75) | on(cap) | mat("walnut")
-shot("hero_light")

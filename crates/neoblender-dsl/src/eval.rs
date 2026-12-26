@@ -314,7 +314,6 @@ pub struct SceneSession {
     /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
     /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
     shot_capture: bool,
-    shot_aspect: f64,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -404,7 +403,6 @@ impl SceneSession {
             sky_sun: None,
             sky_line: 0,
             shot_capture: false,
-            shot_aspect: DEFAULT_FRAME_ASPECT,
         }
     }
 
@@ -413,16 +411,6 @@ impl SceneSession {
     /// balance's gains on that capture.
     pub fn set_shot_capture(&mut self, on: bool) {
         self.shot_capture = on;
-    }
-
-    /// Default width/height for subsequently declared shots, including after a reset.
-    /// A script's explicit aspect always wins. Existing shots keep their authored camera.
-    pub fn set_shot_aspect(&mut self, ratio: f64) {
-        self.shot_aspect = if ratio.is_finite() && ratio > 0.0 {
-            ratio
-        } else {
-            DEFAULT_FRAME_ASPECT
-        };
     }
 
     /// The shots of the scene, in call order.
@@ -578,24 +566,6 @@ impl SceneSession {
         measured: Option<&SceneObservation>,
     ) -> LintReport {
         let mut report = analyze_frame_lint_measured(&self.scene, ev, check_temporal, aspect, measured);
-        if let Some(frame) = &mut report.framing {
-            for light in &self.managed_lights {
-                let ManagedLight::Shot { spec, .. } = light else {
-                    continue;
-                };
-                let Some(f) = &spec.framing else { continue };
-                if spec.camera != frame.camera_id {
-                    continue;
-                }
-                let clipped = !frame.clipped_objects.is_empty() || !frame.behind_camera.is_empty();
-                if clipped || (frame.aspect / f.aspect - 1.0).abs() > 0.01 {
-                    frame.hint = Some(format!(
-                        "shot framed for {}, output {}. For a full view use subject=\"all\", aspect=\"{}\", fill=0.82 on shot(). Keep the crop for a close-up.",
-                        aspect_label(f.aspect), aspect_label(frame.aspect), aspect_label(frame.aspect)
-                    ));
-                }
-            }
-        }
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {
@@ -691,7 +661,6 @@ impl SceneSession {
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_observation = self.last_observation.clone();
             fresh.shot_capture = self.shot_capture;
-            fresh.shot_aspect = self.shot_aspect;
             fresh.scene.images = self.scene.images.clone();
             std::mem::replace(self, fresh)
         } else {
@@ -2076,18 +2045,6 @@ impl SceneSession {
             ),
             ExpectKind::Apart => ("expect(\"apart\", a, b, tol=)", 2..=2, &["tol", "frame"]),
             ExpectKind::Inside => ("expect(\"inside\", a, b, tol=)", 2..=2, &["tol", "frame"]),
-            ExpectKind::Offset => (
-                "expect(\"offset\", a, b, axis=, anchor=, reference=, min=, max=, tol=)",
-                2..=2,
-                &["axis", "anchor", "reference", "min", "max", "tol", "frame"],
-            ),
-            ExpectKind::Supported => ("expect(\"supported\", a, base, tol=)", 2..=2, &["tol", "frame"]),
-            ExpectKind::Connected => ("expect(\"connected\", a, b, tol=)", 2..=2, &["tol", "frame"]),
-            ExpectKind::Straight => (
-                "expect(\"straight\", start, middle, end, plane=, anchor=, tol=)",
-                3..=3,
-                &["plane", "anchor", "tol", "frame"],
-            ),
             ExpectKind::Size => (
                 "expect(\"size\", a, x=, y=, z=, tol=)",
                 1..=1,
@@ -2125,21 +2082,10 @@ impl SceneSession {
                 rest.len()
             ));
         }
-        let can_span = matches!(
-            kind,
-            ExpectKind::Touch
-                | ExpectKind::Gap
-                | ExpectKind::Apart
-                | ExpectKind::Inside
-                | ExpectKind::Offset
-                | ExpectKind::Supported
-                | ExpectKind::Connected
-                | ExpectKind::Straight
-        );
         let mut kw: HashMap<&str, Value> = HashMap::new();
         for a in raw {
             if let Some(k) = a.name.as_deref() {
-                if !allowed.contains(&k) && !(k == "through" && can_span) {
+                if !allowed.contains(&k) {
                     return Err(format!(
                         "{}; usage: {usage} (frame= works for every kind)",
                         unknown_with_hint(&format!("{label} argument"), k, allowed)
@@ -2163,38 +2109,6 @@ impl SceneSession {
             }
         };
         let frame = num("frame")?;
-        // Expand bounded intervals into the ordinary pose scheduler. Explicit
-        // frames survive MCP updates and share sampled poses and pair queries.
-        let span = if let Some(end) = num("through")? {
-            let start = frame.ok_or_else(|| format!("{label}: through= needs a starting frame="))?;
-            if start.fract() != 0.
-                || end.fract() != 0.
-                || start < i32::MIN as f64
-                || end > i32::MAX as f64
-                || start > end
-                || end - start >= 256.
-            {
-                return Err(format!(
-                    "{label}: use ordered whole frames, at most 256 per range. Split longer runs."
-                ));
-            }
-            let n = (end - start) as usize + 1;
-            if self.expectations.len().saturating_add(n) > 4096 {
-                return Err(format!(
-                    "{label}: too many scheduled checks. Split the review into smaller batches."
-                ));
-            }
-            Some((start, n))
-        } else {
-            None
-        };
-        let anchor = |key: &str| -> Result<Anchor, String> {
-            let Some(value) = kw.get(key) else {
-                return Ok(Anchor::default());
-            };
-            let s = value.as_str(key)?;
-            Anchor::parse(&s).ok_or_else(|| format!("{label}: unknown {key} '{s}' (use center, bottom, top or origin)"))
-        };
         let tol = num("tol")?;
         if tol.is_some_and(|t| t < 0.0) {
             return Err(format!("{label}: tol must be >= 0"));
@@ -2207,13 +2121,7 @@ impl SceneSession {
             return Err(format!("{label}: sizes must be >= 0"));
         }
         let spec = match kind {
-            ExpectKind::Touch
-            | ExpectKind::Gap
-            | ExpectKind::Apart
-            | ExpectKind::Inside
-            | ExpectKind::Supported
-            | ExpectKind::Connected
-            | ExpectKind::Offset => {
+            ExpectKind::Touch | ExpectKind::Gap | ExpectKind::Apart | ExpectKind::Inside => {
                 let (a, b) = (self.expect_subject(rest[0])?, self.expect_subject(rest[1])?);
                 if a == b && !a.contains('*') {
                     return Err(format!("{label} needs two different objects (got '{a}' twice)"));
@@ -2221,35 +2129,6 @@ impl SceneSession {
                 match kind {
                     ExpectKind::Touch => ExpectSpec::Touch { a, b, tol },
                     ExpectKind::Apart => ExpectSpec::Apart { a, b, tol },
-                    ExpectKind::Supported => ExpectSpec::Supported { a, b, tol },
-                    ExpectKind::Connected => ExpectSpec::Connected { a, b, tol },
-                    ExpectKind::Offset => {
-                        let axis = match kw.get("axis").map(|v| v.as_str("axis")).transpose()?.as_deref() {
-                            Some("x") => RelationAxis::X,
-                            Some("y") => RelationAxis::Y,
-                            Some("z") => RelationAxis::Z,
-                            _ => return Err(format!("{label}: set axis to 'x', 'y' or 'z'")),
-                        };
-                        let (min, max) = (num("min")?, num("max")?);
-                        if min.is_none() && max.is_none() {
-                            return Err(format!(
-                                "{label} needs min= and/or max= for the signed offset of a minus b"
-                            ));
-                        }
-                        if min.zip(max).is_some_and(|(lo, hi)| lo > hi) {
-                            return Err(format!("{label}: min cannot exceed max"));
-                        }
-                        ExpectSpec::Offset {
-                            a,
-                            b,
-                            axis,
-                            anchor: anchor("anchor")?,
-                            reference: anchor("reference")?,
-                            min,
-                            max,
-                            tol,
-                        }
-                    }
                     ExpectKind::Inside => ExpectSpec::Inside { a, b, tol },
                     _ => {
                         let (min, max) = (num("min")?, num("max")?);
@@ -2276,32 +2155,19 @@ impl SceneSession {
                 want: xyz,
                 tol,
             },
-            ExpectKind::Pos => ExpectSpec::Pos {
-                a: self.expect_subject(rest[0])?,
-                want: xyz,
-                anchor: anchor("anchor")?,
-                tol,
-            },
-            ExpectKind::Straight => {
-                let a = self.expect_subject(rest[0])?;
-                let b = self.expect_subject(rest[1])?;
-                let c = self.expect_subject(rest[2])?;
-                if a == b || b == c || a == c || [&a, &b, &c].iter().any(|s| s.contains('*')) {
-                    return Err(format!("{label} needs three different named objects without wildcards"));
-                }
-                let plane_normal = match kw.get("plane").map(|v| v.as_str("plane")).transpose()?.as_deref() {
-                    None | Some("xyz") => None,
-                    Some("xy") => Some(RelationAxis::Z),
-                    Some("xz") => Some(RelationAxis::Y),
-                    Some("yz") => Some(RelationAxis::X),
-                    _ => return Err(format!("{label}: use plane 'xy', 'xz', 'yz' or 'xyz'")),
+            ExpectKind::Pos => {
+                let anchor = match kw.get("anchor") {
+                    None => Anchor::default(),
+                    Some(v) => {
+                        let s = v.as_str("anchor")?;
+                        Anchor::parse(&s)
+                            .ok_or_else(|| format!("{label}: unknown anchor '{s}' (use center, bottom or top)"))?
+                    }
                 };
-                ExpectSpec::Straight {
-                    a,
-                    b,
-                    c,
-                    plane_normal,
-                    anchor: anchor("anchor")?,
+                ExpectSpec::Pos {
+                    a: self.expect_subject(rest[0])?,
+                    want: xyz,
+                    anchor,
                     tol,
                 }
             }
@@ -2321,7 +2187,7 @@ impl SceneSession {
                 ExpectSpec::Check { a, profile }
             }
             ExpectKind::InFrame => {
-                let aspect = num("aspect")?.unwrap_or(self.shot_aspect);
+                let aspect = num("aspect")?.unwrap_or(DEFAULT_FRAME_ASPECT);
                 if aspect <= 0.0 {
                     return Err(format!("{label}: aspect must be > 0 (width / height)"));
                 }
@@ -2350,15 +2216,7 @@ impl SceneSession {
                 name: self.eval_expr(rest[1])?.as_str(&format!("{label} name"))?,
             },
         };
-        if let Some((start, n)) = span {
-            self.expectations.extend((0..n).map(|i| Expectation {
-                line,
-                frame: Some(start + i as f64),
-                spec: spec.clone(),
-            }));
-        } else {
-            self.expectations.push(Expectation { line, frame, spec });
-        }
+        self.expectations.push(Expectation { line, frame, spec });
         Ok(Value::Unit)
     }
 
