@@ -60,7 +60,8 @@ shot("hero_light", subject="all", angle=(24,16), fill=0.84)
   holes or layered parts. Separate the layers in screen space. For cutaways
   expose a section of the shell so the internals can actually be seen.
 - Keep the `hero_light` background and power automatic for a bright neutral
-  studio. Pale subjects get a pearl-grey sweep at full lighting power. Match
+  studio. A bare `shot()` selects this setup. Pale subjects get a pearl-grey
+  sweep at full lighting power. Match
   the background to the brief when a color is requested. Check for washed-out
   edges and a visible contact shadow. For a required pure white field
   use `packshot`, a slightly darker off-white body and distinct edge bevels.
@@ -112,12 +113,24 @@ distances needs four times the watts. Check whites under a neutral fill first.
 When a wall looks dingy, bring broad light into the room from the camera
 side or open the side away from view. Keep directional shadows under ledges.
 For night keep a cool ambient fill and a warmer pool of light near each
-fixture. Pair a visible emissive surface with an actual light. For exteriors
-use `env("sky")` with a directional sun, a foreground scale cue, reveals
-around windows and shadow gaps between building layers. Check the horizon
-and avoid framing the distant scenery instead of the building.
+fixture. Pair a visible emissive surface with an actual light.
+
+For daylight exteriors with a manually directed sun, try
+`light_sun("sun",dir=(-0.54,0.84,-1.1),energy=3.2)` and
+`env("sky",turbidity=2.4,strength=3.5)`. Look for detail under the eaves
+and a light sky. In a dim elevation, raise sky fill first. If the relief
+looks flat, reduce the fill or angle the sun across the facade. Check the
+horizon and frame the building. A distant ridge needs a broken silhouette
+and lighter color with distance. Avoid repeated shiny spheres for landscape
+elements. Vary heights and cluster matte foliage around a branching trunk.
+Leave foreground paving and paths running out of frame.
 
 ### Motion and inclined parts
+
+On clean explanatory shots, give the mechanism a bright neutral field.
+Extend a matte floor and back wall well outside the frame and light both.
+Keep junctions away from moving edges. Give the active parts a color accent
+against a quieter base, with contrasting pins, washers and end stops.
 
 Build the moving parts relative to a pivot, with static supports outside its
 hierarchy. Transform order matters. Rotate first, then translate. A bar along

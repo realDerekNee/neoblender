@@ -4,7 +4,7 @@
 ## First picture
 Use the native .nb DSL, metres, +Z up and −Y front. See SKILL.md for complete object, interior and hinge examples.
 - Start with bright neutral daylight. Reserve dark styling for requests that call for it. Bevel, rotate then place. Try `shot("hero_light", subject="all", angle=(24,16), fill=0.84)` with automatic framing, power and backdrop. Use packshot for pure white.
-- Buildings need depth, supports, window reveals, joints, railings and a little site context. Check the camera-facing side and roof slope. For rooms use a broad key and soft fill. Fixed-position lights take `energy=` in watts.
+- Buildings need depth, supports, window reveals, joints, railings and a little site context. Check the camera-facing side and roof slope. For daylight try a manual sun at energy 3.2 with `env("sky",strength=3.5)`. For rooms use a broad key and soft fill. Fixed-position lights take `energy=` in watts.
 - Motion needs a fixed support and a visible pivot or guide. Parent moving details to an empty. Negative Y rotation raises +X. Verify start, middle, end and the clearance between parts.
 - Run `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 768 -H 768 -s 8`. Inspect warnings and open the PNG. Check silhouette, contact, clearances and highlights.
 - Once the picture is correct, make a separate detail pass. Add functional features at real scale, finish edges and connections, render again and inspect the whole frame. Preserve unrelated details on edits.
@@ -13,7 +13,7 @@ Use the native .nb DSL, metres, +Z up and −Y front. See SKILL.md for complete 
 ## MCP Tools (5 fused tools, ~1370 schema tokens)
 - `nb_eval`: Execute NeoBlender DSL (modeling + materials + lighting + animation + rigs), run zero-noise spatial/topology/temporal lint and the script's declared `expect(...)` checks (failures report what was measured; `nb_observe` `mode: "expect"` lists all), render preview/filmstrip, and export .glb/.blend/.usda/.3mf/.stl/.obj/.svg in 1 turn.
 - `nb_observe`: Delta-first scene summary, single-part topology/contact/framing inspection, export check (`mode: "check"`, `profile`: general / game / print, `device`: web / mobile / pc budgets) exact measurement (`mode: "measure"`: distance/overlap of `a`+`b`, bounds of `a`, ray hit) and reference comparison (`mode: "compare"`: silhouette vs a photo or drawing, IoU and the farthest gaps as 3D moves).
-- `nb_render`: Render studio 4-view quad, 3x3 animation filmstrip with motion trails, built-in Cycles-matched PBR path tracer (Metal GPU hardware ray tracing, CPU fallback) + OIDN's denoising network (Metal compute kernels for GPU previews, Intel OIDN otherwise; A-Trous fallback), Blender Cycles/EEVEE GPU still, or MP4 animation video.
+- `nb_render`: Render studio 4-view quad, 3x3 animation filmstrip with motion trails, built-in Cycles-matched PBR path tracer (Metal GPU hardware ray tracing, CPU fallback) + OIDN's denoising network (Metal compute kernels for GPU previews, Intel OIDN otherwise, guided fallback on native CPU stills up to 16 spp, A-Trous above that), Blender Cycles/EEVEE GPU still, or MP4 animation video.
 - `nb_blend`: Bidirectional native .blend bridge (inspect existing .blend -> compact semantic summary, compile current scene -> native .blend, or run guarded bpy escape hatch).
 - `nb_tx`: Named session snapshots and transaction controls (`snapshot`, `rollback`, `list`, `reset`).
 
