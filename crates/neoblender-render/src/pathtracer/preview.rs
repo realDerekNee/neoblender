@@ -54,6 +54,14 @@ pub struct CpuPreview {
 }
 
 impl CpuPreview {
+    fn pixel_count(width: u32, height: u32) -> Result<usize, String> {
+        let count = u64::from(width) * u64::from(height);
+        if count == 0 || count > (isize::MAX as u64 / 36).min(u32::MAX as u64 / 4) {
+            return Err("invalid preview dimensions".into());
+        }
+        Ok(count as usize)
+    }
+
     /// Snapshot the geometry, lighting and camera of `frame`. Scene edits
     /// after this call cannot change the film. No pixels are traced yet.
     pub fn new(
@@ -65,10 +73,7 @@ impl CpuPreview {
         seed: u32,
         denoise: bool,
     ) -> Result<Self, String> {
-        let count = u64::from(width) * u64::from(height);
-        if count == 0 || count > (isize::MAX as u64 / 36).min(u32::MAX as u64 / 4) {
-            return Err("invalid preview dimensions".into());
-        }
+        let count = Self::pixel_count(width, height)?;
         let denoise = denoise && width >= 4 && height >= 4;
         let opts = PathTraceOptions {
             width,
@@ -117,8 +122,8 @@ impl CpuPreview {
                 PreviewFilter::Off
             },
             ideal,
-            color: vec![[0.; 3]; count as usize],
-            guides: CpuGuidePlanes::new(count as usize, mode),
+            color: vec![[0.; 3]; count],
+            guides: CpuGuidePlanes::new(count, mode),
             fixed: Vec::new(),
             partial: 0,
             resolved: [None, None, None],
@@ -136,6 +141,38 @@ impl CpuPreview {
         self.camera
     }
 
+    /// Change the film resolution while keeping the evaluated scene, camera
+    /// and focus. Auto-framing is not run again. Films with guides need at
+    /// least 4x4. Only a successful size change discards sample progress.
+    pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, String> {
+        if (width, height) == (self.cam.w, self.cam.h) {
+            return Ok(false);
+        }
+        let count = Self::pixel_count(width, height)?;
+        if self.opts.denoise && (width < 4 || height < 4) {
+            return Err("a preview with denoising guides needs dimensions of at least 4x4".into());
+        }
+        // Use the web preview's working-set limit even for native resizes.
+        let bytes_per_pixel = if self.opts.denoise { 96 } else { 24 };
+        if count > u32::MAX as usize / bytes_per_pixel {
+            return Err("requested preview resolution exceeds the resize limit".into());
+        }
+        // Reserve before changing any lengths, camera state or sample sums.
+        // Retain capacity when switching down for a drag and back up at rest.
+        let extra = count.saturating_sub(self.color.len());
+        let grow = |plane: &mut Vec<[f32; 3]>| {
+            plane
+                .try_reserve_exact(extra)
+                .map_err(|_| "not enough memory to resize the preview")
+        };
+        grow(&mut self.color)?;
+        if self.opts.denoise {
+            grow(&mut self.guides.albedo)?;
+            grow(&mut self.guides.normal)?;
+        }
+        self.reframe(self.camera, Window::full(width, height))
+    }
+
     /// Reframe the same evaluated geometry, materials, lights and time.
     /// `None` restores the original framing. Explicit [Self::set_focus] edits
     /// remain in effect. Returns true if the film had to restart.
@@ -144,6 +181,10 @@ impl CpuPreview {
         if camera == self.camera {
             return Ok(false);
         }
+        self.reframe(camera, self.cam.win)
+    }
+
+    fn reframe(&mut self, camera: PreviewCamera, win: Window) -> Result<bool, String> {
         let eye = Vec3::from_array(camera.position);
         let target = Vec3::from_array(camera.target);
         let up = Vec3::from_array(camera.up);
@@ -179,18 +220,20 @@ impl CpuPreview {
         } else {
             up.normalized()
         };
-        let aspect = self.cam.w as f64 / self.cam.h as f64;
+        let aspect = win.film_w as f64 / win.film_h as f64;
         let (rays, aperture, focus) = project_camera(eye, target, up, &optics, self.units, aspect);
         if !aperture.is_finite() || !focus.is_finite() {
             return Err("camera depth of field exceeds the renderer's range".into());
         }
-        let cam = CpuCam::from_rays(self.cam.win, &rays, aperture, focus);
+        let cam = CpuCam::from_rays(win, &rays, aperture, focus);
         // Keep even a change invisible to f32 rays (e.g. a more distant
         // target on the same line) so the next orbit uses the new pivot.
         self.camera = camera;
         if self.cam == cam {
             return Ok(false);
         }
+        self.opts.width = cam.w;
+        self.opts.height = cam.h;
         self.ctx.pixel_spread = 2. * rays.half_h / cam.h as f32;
         self.ctx.camera_basis = Some((rays.fwd, rays.right, rays.up, rays.half_w, rays.half_h));
         self.post = self
@@ -248,9 +291,16 @@ impl CpuPreview {
     fn reset_film(&mut self) {
         self.resolved = [None, None, None];
         self.world = cpu_film::WorldTiles::new(&self.ctx, &self.cam, self.mode);
-        self.color.fill([0.; 3]);
-        self.guides.albedo.fill([0.; 3]);
-        self.guides.normal.fill([0.; 3]);
+        let count = self.cam.w as usize * self.cam.h as usize;
+        let zero = |plane: &mut Vec<[f32; 3]>| {
+            plane.clear();
+            plane.resize(count, [0.; 3]);
+        };
+        zero(&mut self.color);
+        if self.opts.denoise {
+            zero(&mut self.guides.albedo);
+            zero(&mut self.guides.normal);
+        }
         self.fixed.clear();
         self.partial = 0;
         self.opts.samples = 0;
@@ -496,6 +546,109 @@ impl CpuPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resize_reprojects_the_edited_frame_and_matches_fresh_filters() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r#"orb=sphere(.5,16,10) | mat("clear_glass",roughness=.01)
+lamp=box(.3,.2,.6) | move(.68,.4,0) | mat("emissive_cyan")
+cam("view",pos=(0,-4,1),target=(0,0,0),lens=42)
+look("cinema")"#,
+            true,
+        )
+        .unwrap();
+        s.scene.environment.haze = Some(neoblender_ir::Haze {
+            visibility: 14.,
+            height: 3.,
+            fog_visibility: 8.,
+            fog_height: 0.2,
+        });
+        s.scene.environment.bloom = Some(neoblender_ir::BloomSettings {
+            threshold: 0.4,
+            strength: 0.6,
+            radius: 0.5,
+        });
+        let frame = neoblender_kernel::evaluate_frame(&s.scene, 0.);
+        let make = |w, h| CpuPreview::new(&s.scene, &frame, w, h, 5, 21, true).unwrap();
+        let mut p = make(53, 31);
+        let original = p.camera();
+        let side = PreviewCamera {
+            position: [2., -3., 0.5],
+            lens_mm: 58.,
+            ..original
+        };
+        let tris = p.ctx.cpu_tris().as_ptr();
+        let edit = |p: &mut CpuPreview| {
+            p.set_camera(Some(side)).unwrap();
+            p.set_focus(Some((2.85, 0.7))).unwrap();
+            p.set_filter(PreviewFilter::Guided).unwrap();
+        };
+        let image = |p: &mut CpuPreview| p.image(ViewTransform::AgX, 0.).unwrap().rgba;
+        edit(&mut p);
+        p.advance(2).unwrap();
+        image(&mut p);
+        for (w, h) in [(17, 11), (11, 17), (73, 47), (53, 31)] {
+            if !p.ideal.is_empty() {
+                assert!(p.fixed.contains(&true));
+            }
+            p.step(25).unwrap();
+            assert!(p.resize(w, h).unwrap());
+            assert_eq!(p.ctx.cpu_tris().as_ptr(), tris);
+            assert_eq!((p.opts.width, p.opts.height, p.camera()), (w, h, side));
+            assert_eq!(
+                (p.samples(), p.partial_pixels(), p.filter),
+                (0, 0, PreviewFilter::Guided)
+            );
+            assert!(p.fixed.is_empty() && p.resolved.iter().all(Option::is_none));
+            assert!(p.image(ViewTransform::AgX, 0.).is_err());
+            let mut reference = make(w, h);
+            edit(&mut reference);
+            assert!(p.cam == reference.cam);
+            assert_eq!(p.focus_distance(w / 2, h / 2), reference.focus_distance(w / 2, h / 2));
+            p.step(19).unwrap();
+            p.advance(2).unwrap();
+            reference.advance(2).unwrap();
+            assert!(p.color == reference.color);
+            for filter in [PreviewFilter::Off, PreviewFilter::Atrous, PreviewFilter::Guided] {
+                p.set_filter(filter).unwrap();
+                reference.set_filter(filter).unwrap();
+                assert!(image(&mut p) == image(&mut reference));
+            }
+        }
+        assert!(p.set_camera(None).unwrap());
+        assert_eq!(p.camera(), original);
+        assert!(!p.set_focus(Some((2.85, 0.7))).unwrap());
+    }
+
+    #[test]
+    fn rejected_resize_preserves_progress_and_raw_resizing_freezes_auto_framing() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script("part=box(1,1,1)", true).unwrap();
+        let frame = neoblender_kernel::evaluate_frame(&s.scene, 0.);
+        let make = |guides| CpuPreview::new(&s.scene, &frame, 27, 13, 3, 5, guides).unwrap();
+        let (mut p, mut reference) = (make(true), make(true));
+        p.set_filter(PreviewFilter::Off).unwrap();
+        p.advance(1).unwrap();
+        p.step(31).unwrap();
+        assert!(!p.resize(27, 13).unwrap());
+        for (w, h) in [(0, 4), (3, 4), (4, 3), (7000, 7000), (u32::MAX, u32::MAX)] {
+            assert!(p.resize(w, h).is_err());
+            assert_eq!((p.samples(), p.partial_pixels()), (1, 31));
+        }
+        p.advance(2).unwrap();
+        reference.advance(3).unwrap();
+        assert!(p.color == reference.color && p.guides.normal == reference.guides.normal);
+        let mut raw = make(false);
+        let camera = raw.camera();
+        assert!(raw.resize(1, 1).unwrap());
+        assert_eq!(raw.step(1).unwrap(), 0);
+        assert_eq!(raw.image(ViewTransform::Standard, 0.).unwrap().rgba.len(), 4);
+        assert!(raw.resize(13, 27).unwrap());
+        assert_eq!(raw.camera(), camera);
+        assert!(raw.guides.albedo.is_empty() && raw.guides.normal.is_empty());
+        assert!(raw.set_filter(PreviewFilter::Guided).is_err());
+    }
 
     #[test]
     fn camera_edits_reuse_geometry_and_match_rebuilt_background_haze_and_dof() {

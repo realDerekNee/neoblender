@@ -3,6 +3,10 @@ import type { PreviewCamera, Scene } from '../index.js';
 
 declare const scene: Scene;
 const preview = scene.createPreview({ denoise: 'guided' });
+const resized: boolean = preview.resize(320, 192);
+if (resized) preview.advance();
+// @ts-expect-error Both dimensions are required.
+preview.resize(320);
 const original: PreviewCamera = preview.camera;
 const changed: boolean = preview.setCamera({ position: [0, -3, 1], target: Float64Array.of(0, 0, 0.2), lens: 42 });
 if (changed) preview.setCamera(original);
