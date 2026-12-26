@@ -57,7 +57,10 @@ fn invalid_scene_indices_fail_before_summary_or_output() {
         for command in ["render", "check"] {
             let result = run(&[command, path.to_str().unwrap(), "--json"], false);
             let error = result["error"]["message"].as_str().unwrap();
-            assert!(error.contains("panel") && error.contains("vertex index 3"), "{error}");
+            assert!(
+                error.contains("invalid mesh panel: face 0 references vertex 3, expected 0..3"),
+                "{error}"
+            );
             assert!(result["artifacts"].as_array().unwrap().is_empty());
         }
     }

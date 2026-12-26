@@ -14,27 +14,50 @@ export function attachCameraControls(OrbitControls, camera, element, center) {
   const orbit = camera.clone(false);
   const ray = orbit.position.clone();
   const offset = center.clone();
-  const up = orbit.up.clone().set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
-  const right = orbit.position.clone().set(1, 0, 0).applyQuaternion(camera.quaternion);
-  if (Math.abs(orbit.up.dot(right)) > 1e-7 || orbit.up.dot(up) <= 1e-7) orbit.up.copy(up);
-  const controls = new OrbitControls(orbit, element);
+  const lastPosition = camera.position.clone(), lastRotation = camera.quaternion.clone();
+  // OrbitControls caches its up axis at construction. Express each animated
+  // pose in that same coordinate system and rotate edits back to parent space.
+  const basis = camera.quaternion.clone().identity();
+  const savedBasis = basis.clone(), savedRotation = orbit.quaternion.clone();
+  class CameraControls extends OrbitControls {
+    saveState() {
+      super.saveState();
+      savedBasis.copy(basis);
+      savedRotation.copy(orbit.quaternion);
+    }
+    reset() {
+      // reset() dispatches change before its first lookAt().
+      basis.copy(savedBasis);
+      orbit.quaternion.copy(savedRotation);
+      super.reset();
+    }
+  }
+  const controls = new CameraControls(orbit, element);
 
   function align() {
-    orbit.position.copy(camera.position);
-    orbit.quaternion.copy(camera.quaternion);
+    lastPosition.copy(camera.position);
+    lastRotation.copy(camera.quaternion);
+    const up = orbit.up.clone().set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+    const right = orbit.position.clone().set(1, 0, 0).applyQuaternion(camera.quaternion);
+    const rolled = Math.abs(orbit.up.dot(right)) > 1e-7 || orbit.up.dot(up) <= 1e-7;
+    basis.setFromUnitVectors(orbit.up, rolled ? up : orbit.up);
+    const inverse = basis.clone().invert();
+    orbit.position.copy(camera.position).applyQuaternion(inverse);
+    orbit.quaternion.multiplyQuaternions(inverse, camera.quaternion);
     orbit.updateMatrixWorld();
     ray.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
     offset.copy(center);
     camera.parent?.worldToLocal(offset);
     offset.sub(camera.position);
     const depth = offset.dot(ray);
-    controls.target.copy(camera.position).addScaledVector(ray, depth > 0 ? depth : Math.max(offset.length(), 0.001));
+    const distance = depth > 0 ? depth : Math.max(offset.length(), 0.001);
+    controls.target.copy(orbit.position).addScaledVector(ray.applyQuaternion(inverse), distance);
   }
   align();
   controls.saveState();
   controls.addEventListener('start', () => {
     // The animation or a resize may have moved the camera since the last drag.
-    if (!camera.position.equals(orbit.position) || !camera.quaternion.equals(orbit.quaternion)) align();
+    if (!camera.position.equals(lastPosition) || !camera.quaternion.equals(lastRotation)) align();
     if (camera.isPerspectiveCamera) {
       orbit.fov = camera.fov;
       orbit.aspect = camera.aspect;
@@ -43,8 +66,10 @@ export function attachCameraControls(OrbitControls, camera, element, center) {
     orbit.updateProjectionMatrix();
   });
   controls.addEventListener('change', () => {
-    camera.position.copy(orbit.position);
-    camera.quaternion.copy(orbit.quaternion);
+    camera.position.copy(orbit.position).applyQuaternion(basis);
+    camera.quaternion.multiplyQuaternions(basis, orbit.quaternion);
+    lastPosition.copy(camera.position);
+    lastRotation.copy(camera.quaternion);
     if (camera.zoom !== orbit.zoom) {
       camera.zoom = orbit.zoom;
       camera.updateProjectionMatrix();
