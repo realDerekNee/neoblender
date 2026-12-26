@@ -838,7 +838,10 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
                 local_head_gltf[1] * unit_scale,
                 local_head_gltf[2] * unit_scale,
             ];
-            write_trs_to_node(&mut nodes_json[b_node], t, [0.0, 0.0, 0.0, 1.0], [1.0, 1.0, 1.0]);
+            // A viewer can display the clip start without running animation.
+            // Keep the inverse bind and rigid child offsets in the rest pose.
+            let rotation = clip.joint_rotation(rig_id, &bone.name);
+            write_trs_to_node(&mut nodes_json[b_node], t, rotation, [1.0; 3]);
             local_mats[bi] = Mat4::from_translation(Vec3::from_array(t));
         }
 
@@ -1194,8 +1197,9 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             bin.floats(values.map(|v| scale_z_to_y(v).map(|x| x as f32)), None, false)
         } else {
             let mut prev_q: Option<[f64; 4]> = None;
+            let rotation = clip.joints.for_track(track);
             let rotations = values.map(|v| {
-                let mut q = quat_z_to_y(Quat::from_euler_xyz_deg(v));
+                let mut q = rotation.gltf(v);
                 if let Some(pq) = prev_q {
                     let dot = pq[0] * q[0] + pq[1] * q[1] + pq[2] * q[2] + pq[3] * q[3];
                     if dot < 0.0 {

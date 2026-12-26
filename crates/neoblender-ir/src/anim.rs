@@ -342,6 +342,16 @@ impl AnimTrack {
     }
 }
 
+/// Apply the same component limits in evaluation and export. DSL input
+/// is checked up front. Invalid axes in raw IR are left unconstrained.
+pub fn apply_axis_limits(values: &mut [f64], lo: &[f64; 3], hi: &[f64; 3]) {
+    for ((v, &low), &high) in values.iter_mut().zip(lo).zip(hi) {
+        if low.is_finite() && high.is_finite() && low <= high {
+            *v = v.clamp(low, high);
+        }
+    }
+}
+
 fn default_aim_axis() -> [f64; 3] {
     [0.0, 1.0, 0.0]
 }

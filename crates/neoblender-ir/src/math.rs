@@ -217,6 +217,16 @@ impl Quat {
         w: 1.0,
     };
 
+    /// For a unit quaternion this is the inverse rotation.
+    pub fn conjugate(self) -> Self {
+        Self {
+            x: -self.x,
+            y: -self.y,
+            z: -self.z,
+            w: self.w,
+        }
+    }
+
     pub fn from_axis_angle(axis: Vec3, angle_rad: f64) -> Self {
         let a = axis.normalized();
         let half = angle_rad * 0.5;
