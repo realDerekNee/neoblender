@@ -6330,6 +6330,12 @@ fn render_cpu_adaptive(
                     if !act[x] {
                         continue;
                     }
+                    if band.empty(x) {
+                        // Retain exactly the convergence behaviour of zero
+                        // radiance paths, including the neighbour test.
+                        p.count = stop;
+                        continue;
+                    }
                     let index = chunk * span + x;
                     let (fx, fy) = cam.frame_xy(index);
                     // Continue the same Sobol prefix on the last pass. All
@@ -6546,6 +6552,9 @@ fn render_cpu_impl<const SPLIT: bool>(
             .for_each(|(chunk, (((rc, mut guides), history_row), mut band))| {
                 let mut split_row = split_rows.as_ref().map(|rows| rows[chunk].lock().unwrap());
                 for px in 0..rc.len() {
+                    if band.empty(px) {
+                        continue;
+                    }
                     let index = chunk * span + px;
                     let (fx, fy) = cam.frame_xy(index);
                     let mut sc = rc[px];

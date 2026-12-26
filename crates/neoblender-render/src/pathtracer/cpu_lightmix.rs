@@ -11,6 +11,11 @@ pub(super) enum Emitter {
 }
 
 pub(super) trait Record {
+    // Transparent film can prove the primary footprint is clear. Other
+    // estimators must still evaluate camera misses and world lighting.
+    fn empty(&self, _index: usize) -> bool {
+        false
+    }
     fn pixel(&mut self, _index: usize) {}
     fn contribution(&mut self, _source: Emitter, _rgb: [f32; 3]) {}
     fn depth(&mut self, _distance: f32) {}
