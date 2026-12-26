@@ -57,6 +57,32 @@ The temporal filter needs zero shutter. GLB zoom playback needs
 remains available without it. USDA includes focal length, f-stop and
 focus distance samples.
 
+The bundled `neoblender three export` viewer plays vertical field-of-view
+tracks in both raw and meshopt-compressed GLB files. Compression remaps the
+camera index and keeps the first projection as the fallback. Three.js r185
+skips these channels by default. For a custom Three.js viewer, copy
+`camera-zoom.mjs` alongside the application and bind it before the first
+mixer action.
+
+```js
+import {bindCameraZoom} from './camera-zoom.mjs';
+
+const gltf = await loader.loadAsync('./scene.glb');
+const updateProjection = await bindCameraZoom(THREE, gltf);
+const mixer = new THREE.AnimationMixer(gltf.scene);
+mixer.clipAction(gltf.animations[0]).play();
+// In the animation loop, or after mixer.setTime(t) when seeking
+mixer.update(deltaSeconds);
+updateProjection();
+renderer.render(gltf.scene, camera);
+```
+
+The helper handles LINEAR and STEP `/cameras/{index}/perspective/yfov`
+channels in the active scene. It updates every instance of each camera.
+The packer rejects other pointer targets to prevent losing their binding.
+The WebGL viewer uses a pinhole projection. GLB focus and aperture metadata
+remain available to applications that implement depth of field.
+
 Changing the sensor, camera identity or presence of a depth-of-field
 field requires individual snapshots. Such clips support zero-shutter
 video and selected-frame GLB/USD export. The renderer rejects a
