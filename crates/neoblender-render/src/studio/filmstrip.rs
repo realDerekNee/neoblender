@@ -319,10 +319,25 @@ impl Grid {
             && views[1..]
                 .iter()
                 .all(|v| v.view == views[0].view && v.cam == views[0].cam);
+        // Charge a shared pose only for its projections. For a partial
+        // batch a changed triangle count may still require a full fallback.
+        let batch = if hold {
+            concurrent_views(0, 0, cell_w, cell_h)
+        } else if let Some((tris, _, _)) = &shared {
+            concurrent_views(0, tris.len(), cell_w, cell_h)
+        } else {
+            let faces = scene
+                .objects
+                .values()
+                .filter(|o| o.visible)
+                .filter_map(|o| scene.meshes.get(&o.mesh_id))
+                .fold(0usize, |n, m| n.saturating_add(m.indices.len()));
+            concurrent_views(faces, faces, cell_w, cell_h)
+        };
         let mut resources = StudioResources::with_samples(samples);
         if !hold && views.len() >= 3 {
             resources.prepare(cell_w, cell_h);
-            resources.views = views.len();
+            resources.views = views.len().min(batch);
         }
         let shared_contact = OnceLock::new();
         let cache = partial
@@ -366,16 +381,17 @@ impl Grid {
             )
         };
         let still = hold.then(|| render(0));
-        let rendered_cells: Vec<(usize, ImageBuffer)> = views
-            .par_iter()
-            .enumerate()
-            .map(|(cell_idx, &spec)| {
+        let mut sheet = self.background();
+        render_views(
+            views.len(),
+            batch,
+            |cell_idx| {
                 let Cell {
                     pose: frame_idx,
                     cam,
                     time,
                     ..
-                } = spec;
+                } = views[cell_idx];
                 let mut img = still.clone().unwrap_or_else(|| render(cell_idx));
 
                 // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
@@ -408,14 +424,10 @@ impl Grid {
 
                 self.badge(&mut img, time);
 
-                (cell_idx, img)
-            })
-            .collect();
-
-        let mut sheet = self.background();
-        for (cell_idx, cell_img) in rendered_cells {
-            self.place(&mut sheet, cell_idx, &cell_img);
-        }
+                img
+            },
+            |i, img| self.place(&mut sheet, i, img),
+        );
         self.separators(&mut sheet);
         sheet
     }

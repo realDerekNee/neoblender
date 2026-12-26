@@ -1609,6 +1609,38 @@ fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
     img.draw_circle(cx, cy, 2.2, [225, 232, 242, 240]);
 }
 
+// Keep the live views of a contact sheet within a working-set estimate.
+// A moving mesh may need both its own world-space faces and its own
+// projection. Camera-only grids share the world-space geometry. Each
+// active view can still use all workers for its chunks and row bands.
+fn concurrent_views(world: usize, projected: usize, width: u32, height: u32) -> usize {
+    let pixels = (width as usize).saturating_mul(height as usize);
+    let bytes = world
+        .saturating_mul(size_of::<PackedTri>())
+        .saturating_add(projected.saturating_mul(size_of::<ScreenTri>()))
+        .saturating_add(pixels.saturating_mul(64));
+    ((256 << 20) / bytes.max(1)).clamp(1, 16)
+}
+
+fn render_views(
+    count: usize,
+    batch: usize,
+    render: impl Fn(usize) -> ImageBuffer + Sync,
+    mut place: impl FnMut(usize, &ImageBuffer),
+) {
+    for start in (0..count).step_by(batch) {
+        let end = (start + batch).min(count);
+        if start + 1 == end {
+            place(start, &render(start));
+        } else {
+            let views: Vec<_> = (start..end).into_par_iter().map(&render).collect();
+            for (i, view) in views.iter().enumerate() {
+                place(start + i, view);
+            }
+        }
+    }
+}
+
 /// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
 pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
     render_studio_sampled(scene, frame, opts, StudioSamples::One)
@@ -1668,10 +1700,13 @@ pub(crate) fn render_prepared(
             (qw, qh, rw, rh, br_view),
         ];
 
-        // Render all 4 views in parallel
-        let quads: Vec<(u32, u32, ImageBuffer)> = specs
-            .into_par_iter()
-            .map(|(ox, oy, vw, vh, view)| {
+        let mut out = ImageBuffer::new(w, h, [16, 19, 25, 255]);
+        let batch = concurrent_views(0, tris.len(), rw, rh);
+        render_views(
+            specs.len(),
+            batch,
+            |index| {
+                let (_, _, vw, vh, view) = specs[index];
                 let aspect = vw as f64 / vh.max(1) as f64;
                 let (cam, label) = build_view_camera(scene, frame, view, &scene_aabb, aspect, None);
                 let sub_opts = StudioOptions {
@@ -1683,7 +1718,7 @@ pub(crate) fn render_prepared(
                     show_labels: opts.show_labels,
                     ssao: opts.ssao,
                 };
-                let buf = render_single_view(
+                render_single_view(
                     scene,
                     frame,
                     tris,
@@ -1695,15 +1730,13 @@ pub(crate) fn render_prepared(
                     &sub_opts,
                     resources,
                     contact,
-                );
-                (ox, oy, buf)
-            })
-            .collect();
-
-        let mut out = ImageBuffer::new(w, h, [16, 19, 25, 255]);
-        for (ox, oy, buf) in quads {
-            out.blit(&buf, ox, oy);
-        }
+                )
+            },
+            |index, buf| {
+                let (ox, oy, ..) = specs[index];
+                out.blit(buf, ox, oy);
+            },
+        );
 
         // Crisp hairline dividers between quadrants
         let div = [58, 68, 86, 255];
@@ -1732,6 +1765,38 @@ pub(crate) fn render_prepared(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_sheets_bound_live_views_and_keep_cell_order() {
+        let faces = 1_036_800;
+        let independent = concurrent_views(faces, faces, 288, 180);
+        let cameras = concurrent_views(0, faces, 288, 180);
+        assert_eq!(independent, 1);
+        assert!(cameras > independent && cameras < 9);
+        assert!(concurrent_views(5000, 5000, 288, 180) >= 9);
+        assert_eq!(concurrent_views(usize::MAX, usize::MAX, u32::MAX, u32::MAX), 1);
+        for limit in [independent, cameras, 4, 16] {
+            let live = std::sync::atomic::AtomicUsize::new(0);
+            let mut placed = 0;
+            use std::sync::atomic::Ordering::SeqCst;
+            render_views(
+                9,
+                limit,
+                |i| {
+                    assert!(live.fetch_add(1, SeqCst) < limit);
+                    ImageBuffer::new(2, 2, [i as u8; 4])
+                },
+                |slot, view| {
+                    assert_eq!(slot, placed);
+                    assert_eq!(view.rgba[0], slot as u8);
+                    live.fetch_sub(1, SeqCst);
+                    placed += 1;
+                },
+            );
+            assert_eq!(placed, 9);
+            assert_eq!(live.into_inner(), 0);
+        }
+    }
 
     #[test]
     fn angular_lookup_matches_direct_offsets_at_every_radius() {
