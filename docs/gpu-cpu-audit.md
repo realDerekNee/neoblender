@@ -62,6 +62,21 @@ shading formula to select between the two tips here.
   resolution as the CPU still. The evaluated lens, focus and f-stop
   are checked in `gpu_camera_uses_the_evaluated_lens_focus_and_aperture`.
 
+## GPU feature coverage
+
+| Native path-traced request with explicit GPU | Behavior |
+| --- | --- |
+| Transparent film or contact matte | The API returns an error before tracing. Automatic selection still uses CPU coverage. |
+| Glass-only sample budget | Above the base count, use CPU or auto. An equal count is uniform. This is independent of GPU adaptive sampling. |
+| Fixed seed | Pass all 32 bits to native stills, regions and video. Disable video raw history substitution. Reject experimental samplers, seeded LightMix and seeded imported Three.js movies. |
+| Motion blur | Allocate no more poses than paths and span the requested interval. With only endpoint cameras, interpolate optics and pose while geometry stays fixed. |
+| Lens animation | Metal and CUDA interpolate focal length, aperture and focus within the shutter. Reset display history on depth-of-field cuts. |
+| Temporal filtering | Keep native video stabilization. The explicit CPU reproject and centered filters reject GPU requests. |
+
+The device-specific behavior above describes source paths. A green build on a
+host without ray-tracing hardware cannot certify device behavior. In particular,
+the CUDA stub does not compile or execute the OptiX device programs.
+
 ## Acceptance criterion
 
 Use default settings within each backend and compare decoded RGBA for
@@ -76,3 +91,18 @@ versions to a fresh Blender 5.3 Cycles render of the same camera,
 materials and lighting with adaptive sampling and denoising enabled.
 Check full-frame error and the affected region separately. Keep the main
 behavior while that comparison is missing or inconclusive.
+
+A PR with `[pixel-check]` in its title runs
+[`bench/default_pixels.mjs`](../bench/default_pixels.mjs) in the Linux and
+WebAssembly jobs. The harness renders six 160 x 96 scenes per backend, using
+the shipping sampler and denoiser defaults. It also compares Web Studio previews.
+To repeat the comparison with two existing release builds, run the following
+from the candidate root.
+
+```sh
+node bench/default_pixels.mjs cpu /path/to/base
+node bench/default_pixels.mjs web /path/to/base
+```
+
+For the separate, hardware-dependent three-way timing and quality test,
+see [Interleaved Metal stills](../scripts/gpu_review/README.md).

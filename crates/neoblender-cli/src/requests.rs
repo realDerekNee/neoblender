@@ -213,20 +213,20 @@ pub(crate) fn request_seed(
 }
 
 /// Auto preserves the CPU sample pattern. An explicitly selected GPU
-/// receives the seed directly for stills, including zero.
+/// receives the native path tracing seed directly, including zero.
 pub(crate) fn sampling_seed(
     explicit: Option<u32>,
     device: &mut neoblender_render::RenderDevice,
-    gpu_still: bool,
+    gpu_native: bool,
 ) -> Result<u64, String> {
     let Some(seed) = explicit else {
         return Ok(neoblender_render::PathTraceOptions::default().seed);
     };
     if *device == neoblender_render::RenderDevice::Gpu {
-        if gpu_still {
+        if gpu_native {
             return Ok(u64::from(seed));
         }
-        return Err("seed requires CPU tracing for video and LightMix".into());
+        return Err("seed requires CPU tracing for LightMix, light groups and imported Three.js movies".into());
     }
     *device = neoblender_render::RenderDevice::Cpu;
     Ok(u64::from(seed))
@@ -326,7 +326,7 @@ pub(crate) fn evaluate(session: &mut EditorSession, args: &Value, reset_default:
 }
 
 #[test]
-fn explicit_gpu_seed_is_preserved_only_on_stills() {
+fn explicit_gpu_seed_is_preserved_on_json_pathtraces() {
     use neoblender_render::RenderDevice;
     for seed in [0, 1, u32::MAX] {
         let args = serde_json::json!({"seed":seed});

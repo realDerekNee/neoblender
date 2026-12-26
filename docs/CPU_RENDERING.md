@@ -457,8 +457,12 @@ or ray visibility with zero shutter) uses the still seed throughout.
 
 The flag also applies to `--pathtrace`, `--lightmix` and `--lights`.
 It selects CPU tracing with `--device auto`. Explicit `--device gpu`
-supports fixed seeds for path-traced stills and region updates. Seeded
-video, LightMix and light groups require CPU tracing.
+supports fixed seeds for path-traced stills, region updates and native
+path-traced video. For a fixed GPU video seed the raw sample sequence
+restarts on every frame, with display filtering still available. This
+mode rejects experimental shot and transport modes, stable-prefix reuse,
+and the separate temporal sampler. Seeded LightMix, light groups and
+imported Three.js movies require CPU tracing.
 Use the same seed for a region update and its original
 image. JSON reports an explicit seed under `artifacts[].details.seed`.
 A LightMix file carries the actual seed, including the still default.

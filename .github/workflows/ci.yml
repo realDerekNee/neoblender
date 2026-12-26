@@ -101,7 +101,7 @@ jobs:
           cargo test --release -p neoblender-render camera_sampling::
           cargo test --release -p neoblender-render metal_pt::offline::tests
           cargo test --release -p neoblender-render metal_pt::shutter_tests
-          cargo check -p neoblender-render --features huge-scenes,bench-linear --examples
+          cargo check -p neoblender-render --features huge-scenes,bench-oidn-commands --examples
 
   test-linux:
     name: Core tests & CLI (Linux x86_64)

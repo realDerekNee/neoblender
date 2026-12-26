@@ -1055,8 +1055,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
         }
     }
-    let gpu_still = pathtrace_out.is_some() && lights_out.is_none() && lightmix_out.is_none() && !mp4_pathtrace;
-    let seed = requests::sampling_seed(explicit_seed, &mut device, gpu_still)?;
+    let gpu_native = (pathtrace_out.is_some() || mp4_pathtrace) && lights_out.is_none() && lightmix_out.is_none();
+    let seed = requests::sampling_seed(explicit_seed, &mut device, gpu_native)?;
     if glass_samples.is_some() && !trace_requested {
         return Err("--glass-samples requires --pathtrace, --lightmix, --lights or --mp4-pathtrace".into());
     }
@@ -1604,7 +1604,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             if let Some(policy) = filter {
                 sampling = policy;
             } else if let Some(seed) = explicit_seed {
-                sampling = VideoSampling::CpuSeeded { seed, glass_samples };
+                sampling = if device == neoblender_render::RenderDevice::Gpu {
+                    VideoSampling::GpuSeeded(seed)
+                } else {
+                    VideoSampling::CpuSeeded { seed, glass_samples }
+                };
             } else if glass_samples > 0 {
                 sampling = VideoSampling::CpuGlass(glass_samples);
             }
@@ -1913,7 +1917,7 @@ USAGE:
       --region x,y,w,h       Re-render only this rectangle (pixels, or fractions like 0.25,0.2,0.5,0.4) and lay it
                              into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure
       --revert               Put back the pixels the last --region render replaced (again: lay them in again)
-      --seed N               Fixed seed, 0..4294967295 (GPU for stills only, auto uses CPU)
+      --seed N               Fixed seed, 0..4294967295 (native GPU stills and video, auto uses CPU)
       --transparent          CPU path-traced still with straight alpha. Keeps the world in reflections
       --contact-shadow <z,radius,opacity>  Add ambient contact to --transparent on a horizontal plane
       --glass-samples N      CPU total spp on glass, at least --samples (pathtrace, LightMix or traced video)

@@ -124,7 +124,7 @@ pub(crate) fn render_stills<F: std::borrow::Borrow<EvaluatedFrame>>(
     frames.into_iter().try_for_each(|frame| {
         let frame = frame.borrow();
         let start = std::time::Instant::now();
-        let (image, st) = crate::render_pathtrace_with_stats(scene, frame, opts);
+        let (image, st) = crate::FilmBackground::Scene.render(scene, frame, opts)?;
         let ms = start.elapsed().as_secs_f64() * 1e3;
         anim_stats.frames_rendered += 1;
         anim_stats.denoiser = st.denoiser;
@@ -326,6 +326,9 @@ pub fn render_video_mp4_with_display(
 pub enum VideoSampling {
     Full,
     Preview,
+    /// Use this seed on every native GPU frame. Keep display history
+    /// independent of the raw sample sequence and reject CPU fallback.
+    GpuSeeded(u32),
     /// Trace glass pixels on the CPU at this total SPP over the whole shutter.
     CpuGlass(u32),
     /// Reuse the same sample pattern at each timeline position on the
@@ -363,7 +366,7 @@ impl VideoSampling {
 
     fn seed(self) -> Option<u32> {
         match self {
-            Self::CpuSeeded { seed, .. } => Some(seed),
+            Self::CpuSeeded { seed, .. } | Self::GpuSeeded(seed) => Some(seed),
             Self::CpuReproject { seed, .. } | Self::CpuCentered { seed, .. } => seed,
             _ => None,
         }
@@ -390,11 +393,28 @@ impl VideoSampling {
         options: VideoOptions,
         device: RenderDevice,
     ) -> Result<(), String> {
+        if matches!(self, Self::GpuSeeded(_)) {
+            if device != RenderDevice::Gpu || !matches!(mode, VideoMode::PathTrace { .. }) {
+                return Err("GpuSeeded requires explicit GPU video path tracing".into());
+            }
+            if !options.temporal_stability {
+                return Err("--seed cannot be combined with --no-temporal".into());
+            }
+            if neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("temporal")
+                || ["ANIM_TRANSPORT", "ANIM_SHOT", "ANIM_STABLE_SPP"]
+                    .iter()
+                    .any(|key| neoblender_ir::envvar::var_os(key).is_some())
+            {
+                return Err("--seed requires the native video sampler, without experimental history modes".into());
+            }
+        }
         if !self.filtered() {
             if device == RenderDevice::Gpu {
                 match self {
                     Self::CpuGlass(_) => return Err("--glass-samples requires CPU video tracing".into()),
-                    Self::CpuSeeded { .. } => return Err("--seed requires CPU video tracing".into()),
+                    Self::CpuSeeded { .. } => {
+                        return Err("--seed with CpuSeeded requires CPU tracing. Use GpuSeeded for GPU video.".into())
+                    }
                     _ => {}
                 }
             }
@@ -416,6 +436,11 @@ impl VideoSampling {
     }
 
     fn reuse(self, setting: Option<&str>) -> bool {
+        // Metal raw history switches to seed 42 and advances a Sobol offset.
+        // It cannot represent a fixed sample sequence, even if forced by env.
+        if matches!(self, Self::GpuSeeded(_)) {
+            return false;
+        }
         match setting {
             Some(value) => value == "1",
             None => self == Self::Preview,
@@ -828,6 +853,14 @@ fn render_clip(
             .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
             renderer.glass_samples = sampling.glass_samples();
             renderer.locked_seed = sampling.seed();
+            let strict_seed = matches!(sampling, VideoSampling::GpuSeeded(_));
+            if strict_seed && !renderer.stats.used_gpu {
+                return encoder.finish(
+                    stdin,
+                    Err("no compatible GPU session for seeded video".into()),
+                    anim_stats,
+                );
+            }
             renderer.prepare_cpu_movie(scene, frames);
             if paired {
                 renderer.enable_cpu_reprojection();
@@ -1034,6 +1067,13 @@ fn render_clip(
                             sample_index,
                         ))
                     };
+                    if strict_seed && renderer.stats.cpu_frames > 0 {
+                        drop(tx);
+                        writer
+                            .join()
+                            .map_err(|_| "video writer thread panicked".to_string())??;
+                        return Err(format!("seeded GPU video lost its device at frame {i}"));
+                    }
                     if tune && (renderer.stats.cpu_frames > 0 || renderer.stats.single_frame_gpu_frames > 0) {
                         // The incremental Metal session cannot resume. Discard
                         // partial counts so fallback frames never look dual.
@@ -1179,6 +1219,27 @@ mod tests {
                 .unwrap_err();
             assert!(err.contains(flag), "{err}");
             assert_eq!(sampling.device(RenderDevice::Auto), RenderDevice::Cpu);
+        }
+    }
+
+    #[test]
+    fn gpu_seed_keeps_the_requested_sequence_even_with_forced_raw_reuse() {
+        for seed in [0, 31, u32::MAX] {
+            let sampling = VideoSampling::GpuSeeded(seed);
+            assert_eq!(sampling.seed(), Some(seed));
+            assert_eq!(sampling.device(RenderDevice::Gpu), RenderDevice::Gpu);
+            assert_eq!(sampling.glass_samples(), 0);
+            assert!(!sampling.reuse(Some("1")));
+            let mode = VideoMode::PathTrace {
+                samples: 12,
+                denoise: true,
+            };
+            assert!(sampling
+                .validate_filter(16, 16, mode, VideoOptions::default(), RenderDevice::Cpu)
+                .is_err());
+            assert!(sampling
+                .validate_filter(16, 16, mode, VideoOptions::default(), RenderDevice::Gpu)
+                .is_ok());
         }
     }
 
