@@ -660,6 +660,9 @@ pub fn render_video_mp4_with_sampling(
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
     sampling.validate_filter(width, height, mode, vopts, device)?;
+    if matches!(mode, VideoMode::PathTrace { .. }) {
+        crate::pathtracer::validate_gpu_visibility(scene, device)?;
+    }
     render_clip(
         scene,
         FrameSource {
@@ -791,6 +794,9 @@ pub fn render_timeline_mp4_with_sampling(
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
     sampling.validate_filter(width, height, mode, vopts, device)?;
+    if matches!(mode, VideoMode::PathTrace { .. }) {
+        crate::pathtracer::validate_gpu_visibility(scene, device)?;
+    }
     let VideoRange {
         frames: range,
         first_index,

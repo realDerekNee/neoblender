@@ -3202,13 +3202,51 @@ impl<'a> CpuTrace<'a> {
     }
 }
 
+const CUDA_VISIBILITY_ERROR: &str = "CUDA does not support ray_visibility masks. Use CPU or Metal.";
+
+/// Check the explicit GPU path before exporting a companion asset, evaluating
+/// the timeline or opening an encoder. Auto can still fall back to the CPU.
+pub fn validate_gpu_visibility(scene: &Scene, device: RenderDevice) -> Result<(), String> {
+    check_gpu_visibility(scene, device, || {
+        // Follow gpu_device_name's Metal-first selection on dual-backend builds.
+        #[cfg(all(feature = "cuda", target_os = "macos"))]
+        if crate::metal_pt::device_name().is_some() {
+            return false;
+        }
+        #[cfg(feature = "cuda")]
+        {
+            crate::cuda_pt::device_name().is_some()
+        }
+        #[cfg(not(feature = "cuda"))]
+        {
+            false
+        }
+    })
+}
+
+fn check_gpu_visibility(
+    scene: &Scene,
+    device: RenderDevice,
+    cuda_selected: impl FnOnce() -> bool,
+) -> Result<(), String> {
+    // Native scene documents may already carry per-material masks. DSL
+    // object and analytic light masks live in the visibility table instead.
+    if device == RenderDevice::Gpu
+        && (scene.ray_visibility.values().any(|v| !v.is_all()) || scene.materials.values().any(|m| m.ray_hidden != 0))
+        && cuda_selected()
+    {
+        return Err(CUDA_VISIBILITY_ERROR.into());
+    }
+    Ok(())
+}
+
 impl Ctx<'_> {
     // The NVIDIA material and analytic light records currently have no ray
     // masks. Mesh emitters carry the same masks as their source materials.
     #[cfg(any(feature = "cuda", test))]
     pub(crate) fn validate_cuda_visibility(&self) -> Result<(), String> {
         if self.mats.iter().any(|m| m.m.ray_hidden != 0) || self.lights.analytic.iter().any(|l| l.hidden != 0) {
-            return Err("CUDA does not support ray_visibility masks. Use CPU or Metal.".into());
+            return Err(CUDA_VISIBILITY_ERROR.into());
         }
         Ok(())
     }
@@ -4048,9 +4086,16 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
             let scene = &session.scene;
             let frame = neoblender_kernel::evaluate_frame(scene, 0.);
             let (ctx, ..) = prepare_still(scene, &frame, &PathTraceOptions::default(), false, false, |_, _| {});
-            ctx.validate_cuda_visibility()
+            let upload = ctx.validate_cuda_visibility();
+            assert_eq!(check_gpu_visibility(scene, RenderDevice::Gpu, || true), upload);
+            check_gpu_visibility(scene, RenderDevice::Gpu, || false).unwrap();
+            for device in [RenderDevice::Auto, RenderDevice::Cpu] {
+                check_gpu_visibility(scene, device, || panic!("unexpected GPU probe")).unwrap();
+            }
+            upload
         };
         validate("").unwrap();
+        validate(r#"ray_visibility("cover",camera=true)"#).unwrap();
         for mask in [
             r#"ray_visibility("cover",camera=false)"#,
             r#"ray_visibility("cover",shadow=false)"#,
@@ -4058,6 +4103,15 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
         ] {
             assert!(validate(mask).unwrap_err().contains("ray_visibility"));
         }
+
+        let mut scene = Scene::default();
+        scene.ray_visibility.insert("cover".into(), Default::default());
+        check_gpu_visibility(&scene, RenderDevice::Gpu, || panic!("all rays visible")).unwrap();
+        scene.materials.entry("cover".into()).or_default().ray_hidden = neoblender_ir::RayVisibility::SHADOW;
+        assert_eq!(
+            check_gpu_visibility(&scene, RenderDevice::Gpu, || true).unwrap_err(),
+            CUDA_VISIBILITY_ERROR
+        );
     }
 
     #[test]
@@ -5730,6 +5784,9 @@ fn try_trace(
     };
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
+    }
+    if require_gpu {
+        validate_gpu_visibility(scene, RenderDevice::Gpu)?;
     }
     let mut fresh;
     let (ctx, post_rays, aperture, focus) = if let Some(movie) = cpu_movie {

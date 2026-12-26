@@ -545,6 +545,81 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
 
 const NO_VIDEO_GPU: &str = "no GPU backend available for path-traced video";
 
+#[test]
+fn cuda_visibility_checks_precede_still_and_movie_exports() {
+    let dir = std::env::temp_dir().join(format!("nb-cuda-visibility-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let command = || {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DISABLE_METAL", "1")
+            .env("CUDA_VISIBLE_DEVICES", "-1")
+            .env("NB_CACHE_DIR", dir.join("cache"))
+            .env_remove("NB_DEVICE")
+            .env_remove("HB_DEVICE");
+        cli
+    };
+    // No physical GPU. A CUDA stub that acknowledges initialization must
+    // reject the scene itself. Ordinary builds must keep the no-device error.
+    let doctor = run_cli(&mut command(), &["doctor", "--json"], true);
+    let cuda = doctor["environment"]["gpu"]["backend"] == "optix";
+    for mask in [
+        r#"ray_visibility("cover",camera=false)"#,
+        r#"ray_visibility("cover",shadow=false)"#,
+        r#"ray_visibility("key",glossy=false)"#,
+    ] {
+        let script = format!(
+            r#"timeline(fps=24,frames=2)
+cover=box(1,1,1)
+light_area("key",pos=(0,-3,3),target=(0,0,0),size=(1,1),energy=50)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+{mask}
+"#
+        );
+        std::fs::write(dir.join("scene.nb"), script).unwrap();
+        for movie in [false, true] {
+            let mut cli = command();
+            cli.args(["eval", "scene.nb", "--out", "kept.glb", "--device", "gpu"])
+                .args(["-s", "2", "-W", "32", "-H", "24", "--no-denoise"]);
+            let missing = if movie {
+                cli.args([
+                    "--mp4-pathtrace",
+                    "--mp4",
+                    "x.gif",
+                    "--mp4-range",
+                    "0:0",
+                    "--shutter",
+                    "0.5",
+                ]);
+                NO_VIDEO_GPU
+            } else {
+                cli.args(["--pathtrace", "x.png"]);
+                "no GPU backend available for path-traced still"
+            };
+            let files = ["kept.glb", "x.png", "x.gif"];
+            for name in files {
+                std::fs::write(dir.join(name), name.as_bytes()).unwrap();
+            }
+            let result = run_cli(&mut cli, &["--json"], false);
+            let expected = if cuda {
+                "CUDA does not support ray_visibility"
+            } else {
+                missing
+            };
+            assert!(
+                result["error"]["message"].as_str().unwrap().contains(expected),
+                "{result}"
+            );
+            assert_eq!(result["artifacts"], serde_json::json!([]), "{result}");
+            for name in files {
+                assert_eq!(std::fs::read(dir.join(name)).unwrap(), name.as_bytes(), "{result}");
+            }
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn assert_still_preflight_rejected(dir: &Path, args: &[&str], chroma_region: bool) {
     let files = [
         "kept.glb",
