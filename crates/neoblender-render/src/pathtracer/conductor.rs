@@ -89,19 +89,46 @@ pub(crate) fn data() -> &'static [f32] {
     })
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn gain(alpha: f32, mu: f32, color: [f32; 3]) -> [f32; 3] {
-    let table = data();
+    gains(alpha, [mu], color)[0]
+}
+
+// Both legs of s(i) s(o) use the same roughness and tint. Build their
+// interpolation coordinates once, keeping the order of each sum unchanged.
+#[inline]
+pub(super) fn gains<const N: usize>(alpha: f32, mus: [f32; N], color: [f32; 3]) -> [[f32; 3]; N] {
+    let table = data().first_chunk::<{ RES * RES * RES }>().unwrap();
     let (r0, r1, tr) = lerp_idx(alpha.sqrt());
-    let (y0, y1, ty) = lerp_idx(mu.max(0.).sqrt());
-    color.map(|f| {
-        let (z0, z1, tz) = lerp_idx(f.sqrt());
-        let mut value = 0.;
-        for (r, wr) in [(r0, 1. - tr), (r1, tr)] {
-            for (y, wy) in [(y0, 1. - ty), (y1, ty)] {
-                let base = (r * RES + y) * RES;
-                value += wr * wy * ((1. - tz) * table[base + z0] + tz * table[base + z1]);
+    let tint = color.map(|f| lerp_idx(f.sqrt()));
+    mus.map(|mu| {
+        let (y0, y1, ty) = lerp_idx(mu.max(0.).sqrt());
+        tint.map(|(z0, z1, tz)| {
+            let mut value = 0.;
+            for (r, wr) in [(r0, 1. - tr), (r1, tr)] {
+                for (y, wy) in [(y0, 1. - ty), (y1, ty)] {
+                    let base = (r * RES + y) * RES;
+                    value += wr * wy * ((1. - tz) * table[base + z0] + tz * table[base + z1]);
+                }
+            }
+            value
+        })
+    })
+}
+
+#[test]
+fn paired_correction_matches_both_single_queries() {
+    let angles = [-0.1, 0., 0.00001, 0.4, 0.93, 1., 1.001];
+    for color in [[0.; 3], [1.; 3], [0.83, 0.62, 0.21], [0.0001, 0.5, 1.]] {
+        for alpha in [0., 0.0001, 0.36, 0.85, 1.] {
+            for &i in &angles {
+                for &o in &angles {
+                    assert_eq!(
+                        gains(alpha, [i, o], color),
+                        [gain(alpha, i, color), gain(alpha, o, color)]
+                    );
+                }
             }
         }
-        value
-    })
+    }
 }

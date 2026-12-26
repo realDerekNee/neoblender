@@ -71,6 +71,58 @@ fn only_glass_transmits_in_a_layered_material() {
 }
 
 #[test]
+fn incident_loss_matches_integrals_after_normal_adjustment_and_blur() {
+    for rough in [0., 0.009, 0.01, 0.011, 0.25, 0.85, 1.] {
+        for ior in [0.75, 1., 1.6, 2.4] {
+            let m = Material {
+                metallic: 0.25,
+                transmission: 0.35,
+                clearcoat: 0.5,
+                clearcoat_roughness: rough,
+                roughness: rough,
+                ior,
+                ..Material::default()
+            };
+            let mat = MatInfo {
+                m,
+                emission: [0.; 3],
+                transparency: 0.,
+                bump: None,
+                has_proc: false,
+                maps: None,
+            };
+            for mu in [0.001, 0.15, 0.5, 1.] {
+                let wi = direction(mu, 0.);
+                for back in [false, true] {
+                    let c = build_closure(
+                        &mat,
+                        [0.7; 3],
+                        rough,
+                        mat.m.metallic,
+                        [0.; 3],
+                        normalize([-0.4, 0.2, 1.]),
+                        [0., 0., 1.],
+                        wi,
+                        back,
+                        0.45,
+                        None,
+                    );
+                    assert!(!c.lobes.is_empty());
+                    for l in &c.lobes {
+                        let expected = if c.reciprocal {
+                            residual_energy(l, dot(l.n, wi).max(0.))
+                        } else {
+                            (0., 0.)
+                        };
+                        assert_eq!(l.incident_loss, expected, "rough={rough} ior={ior} mu={mu} back={back}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn glossy_filter_keeps_intrinsic_layer_energy() {
     let mat = Material {
         metallic: 0.35,
@@ -305,7 +357,7 @@ fn physics_rough_glass_splits_recovered_power() {
         assert!(l.kind == LobeKind::Glass);
         // Reverse both directions and the surface normal. For radiance
         // transport reciprocity includes a factor eta^2 on transmission.
-        let back = Lobe {
+        let mut back = Lobe {
             eta: 1. / eta,
             n: neg(l.n),
             ..l
@@ -314,6 +366,8 @@ fn physics_rough_glass_splits_recovered_power() {
         for i in 1..=1024 {
             let wo = neg(direction(radical_inverse(i, 2), 2. * PI * radical_inverse(i, 3)));
             let (f, _) = compensated_lobe(&c, &l, wi, wo, true);
+            // The reversed closure has a different incident ray.
+            back.incident_loss = residual_energy(&back, dot(back.n, wo).max(0.));
             let (g, _) = compensated_lobe(&c, &back, wo, wi, true);
             for (x, y) in f.into_iter().zip(g) {
                 let x = x / -wo[2];
