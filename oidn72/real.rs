@@ -39,6 +39,16 @@ mod review_cpu_oidn72 {
                 let compare=|d:&mut Device|unsafe{run(d,false,key,&c,Some(&a),Some(&n),None)}.unwrap();
                 let left=compare(&mut full);
                 let right=compare(&mut tiled);
+                let exposure=scale.unwrap_or_else(||crate::denoiser::oidn_autoexposure(w,h,&c));
+                let mut manual_key=key; manual_key.6=Some(exposure.to_bits());
+                let manual=unsafe {run(&mut full,false,manual_key,&c,Some(&a),Some(&n),None)}.unwrap();
+                let repeat=compare(&mut tiled);
+                let cold=compare(&mut cpu("metal"));
+                let neq=|im:&Vec<[f32;3]>|right.iter().zip(im).filter(|(p,q)|p!=q).count();
+                eprintln!("control {w}x{h} {case} scale={exposure:?} vs full at same scale={} vs repeat={} vs fresh={}",neq(&manual),neq(&repeat),neq(&cold));
+                assert_eq!(neq(&manual),0);
+                assert_eq!(neq(&repeat),0);
+                assert_eq!(neq(&cold),0);
                 let mut count=[0usize;2];
                 let mut peak=[0f32;2];
                 let mut sum=[0f64;2];

@@ -29,6 +29,7 @@ jobs:
           asset=oidn-2.5.0.x86_64.linux.tar.gz
           read -r url digest < <(jq -r --arg name "$asset" '.assets[] | select(.name == $name) | [.browser_download_url,.digest] | @tsv' release.json)
           [[ "$url" == https://github.com/* && "$digest" == sha256:* ]]
+          [[ "$digest" == sha256:254a8355856f8cd433edb7dd832b5fb02e7157d073f7d22e331ce06533fb491f ]]
           curl --proto '=https' -fsSL --retry 2 "$url" -o oidn.tar.gz
           echo "${digest#sha256:}  oidn.tar.gz" | sha256sum --check
           mkdir deps
