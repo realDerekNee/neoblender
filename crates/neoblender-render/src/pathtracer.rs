@@ -5582,6 +5582,13 @@ fn try_trace(
     if device == RenderDevice::Gpu {
         eprintln!("hb: GPU path tracer needs macOS + Metal or an NVIDIA build (--features cuda); using CPU");
     }
+    let (accumulator, history) = match pass {
+        #[cfg(target_os = "macos")]
+        Some(FilmPass::Mean(mean)) => (Some(mean), None),
+        Some(FilmPass::Pair(history)) => (None, Some(history)),
+        None => (None, None),
+    };
+    let mut observation_ms = 0.;
     let (color, albedo, normal) = match gpu_out {
         Some(g) => g,
         None if require_gpu => return Err("GPU tracing failed".into()),
@@ -5597,10 +5604,18 @@ fn try_trace(
                 ctx.lights = build_lights(scene, &bvh.tree().tris, radius, &ctx.mats, &ctx.env);
                 let _ = ctx.cpu_bvh.set(bvh);
             }
+            let mut samples = CpuSamples::still(ctx, spp, opts.glass_samples);
+            if let Some(history) = history {
+                debug_assert!(opts.window.is_none());
+                // Keep the shared BVH build in the trace timings. Warm
+                // the wide tree before the first parallel centre query.
+                let _ = ctx.bvh4();
+                observation_ms = history.observe(scene, frame, ctx, &post_rays, &mut samples);
+            }
             render_cpu(
                 ctx,
                 win,
-                CpuSamples::still(ctx, spp, opts.glass_samples),
+                samples,
                 seed,
                 eye_f,
                 fwd_f,
@@ -5632,13 +5647,7 @@ fn try_trace(
         None
     };
     lap("haze+sun", tp);
-    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.ms);
-    let (accumulator, history) = match pass {
-        #[cfg(target_os = "macos")]
-        Some(FilmPass::Mean(mean)) => (Some(mean), None),
-        Some(FilmPass::Pair(history)) => (None, Some(history)),
-        None => (None, None),
-    };
+    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.ms) - observation_ms;
     let (img, mut st) = finish_render(
         opts,
         win,
@@ -5656,9 +5665,6 @@ fn try_trace(
         post.as_ref(),
         accumulator,
     );
-    if let Some(history) = history {
-        history.observe(scene, frame, ctx, &post_rays);
-    }
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
     }
@@ -6272,11 +6278,17 @@ fn cpu_ideal_guide(
     py: usize,
     samples: &[[f32; 4]],
     n: f32,
+    observed: Option<cpu_samples::Targets>,
 ) -> Option<([f32; 3], [f32; 3])> {
-    let dir = cam.dir(px as f32 + 0.5, py as f32 + 0.5);
-    let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX)?;
-    let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
-    if !wants_ideal_guide(mi) {
+    let selected = match observed {
+        Some(targets) => targets.guide(),
+        None => {
+            let dir = cam.dir(px as f32 + 0.5, py as f32 + 0.5);
+            let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX)?;
+            wants_ideal_guide(&ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize])
+        }
+    };
+    if !selected {
         return None;
     }
     let mut sa = [0.0f32; 3];
@@ -6300,7 +6312,7 @@ fn cpu_ideal_guide(
 fn render_cpu_adaptive(
     ctx: &Ctx,
     cam: &CpuCam,
-    samples: CpuSamples,
+    mut samples: CpuSamples,
     seed: u32,
     mode: CpuGuideMode,
     ideal: &[[f32; 4]],
@@ -6320,7 +6332,7 @@ fn render_cpu_adaptive(
     // state. This also avoids allocating either plane for raw renders.
     let mut planes = CpuGuidePlanes::new(wu * hu, mode);
     let spp = samples.base.end;
-    let glass = samples.adaptive_mask(ctx, cam);
+    samples.prepare_adaptive(ctx, cam);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
     let mut done = 0u32;
@@ -6346,9 +6358,10 @@ fn render_cpu_adaptive(
                     let (fx, fy) = cam.frame_xy(index);
                     // Continue the same Sobol prefix on the last pass. All
                     // pixels still participate in the usual neighbor checks.
-                    let stop = match &glass {
-                        Some((mask, n)) if stop == spp && mask[index] => *n,
-                        _ => stop,
+                    let stop = if stop == spp {
+                        samples.extra(index).unwrap_or(stop)
+                    } else {
+                        stop
                     };
                     band.pixel(x);
                     for si in done..stop {
@@ -6383,7 +6396,7 @@ fn render_cpu_adaptive(
                 .collect();
             let conv = crate::adaptive::dilate(wu, hu, &own);
             for (i, (act, conv)) in active.iter_mut().zip(conv).enumerate() {
-                *act &= !conv || glass.as_ref().is_some_and(|(mask, _)| mask[i]);
+                *act &= !conv || samples.extra(i).is_some();
             }
             let n_active = active.iter().filter(|&&x| x).count();
             if neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -6415,7 +6428,7 @@ fn render_cpu_adaptive(
                 if let Some((ra, rn)) = guides.as_mut() {
                     if !ideal.is_empty() {
                         let (fx, fy) = cam.frame_xy(index);
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, n) {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, n, samples.targets(index)) {
                             ra[x] = ga;
                             rn[x] = gn;
                         }
@@ -6569,7 +6582,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                     let (mut sa, mut sn) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     band.pixel(px);
                     let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
-                    let range = samples.at(ctx, cam, fx, fy);
+                    let (range, targets) = samples.at(ctx, cam, index);
                     let local = range.end - range.start;
                     let finish = if end == spp { local } else { end.min(local) };
                     for si in start..finish {
@@ -6592,7 +6605,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                         }
                     }
                     if end == spp && !ideal.is_empty() {
-                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, local as f32) {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, fx, fy, ideal, local as f32, targets) {
                             sa = ga;
                             sn = gn;
                         }

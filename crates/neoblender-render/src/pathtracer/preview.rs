@@ -228,7 +228,7 @@ impl CpuPreview {
             .enumerate()
             .map(|(idx, (a, n))| {
                 let (x, y) = cam.frame_xy(idx);
-                if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x, y, ideal, ideal.len() as f32) {
+                if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x, y, ideal, ideal.len() as f32, None) {
                     *a = ga;
                     *n = gn;
                     true
@@ -414,7 +414,7 @@ mod tests {
             };
             for idx in 0..b.color.len() {
                 let (x, y) = fresh.cam.frame_xy(idx);
-                if let Some((a, n)) = cpu_ideal_guide(&fresh.ctx, &fresh.cam, x, y, &fresh.ideal, spp as f32) {
+                if let Some((a, n)) = cpu_ideal_guide(&fresh.ctx, &fresh.cam, x, y, &fresh.ideal, spp as f32, None) {
                     b.albedo[idx] = a;
                     b.normal[idx] = n;
                 }

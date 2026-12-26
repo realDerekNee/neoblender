@@ -435,6 +435,12 @@ are limited to eight display levels per channel before film grain.
 The pinhole estimate is approximate around thin, transparent and
 out-of-focus edges. Inspect fast reflections and animated textures.
 
+The filter shares its centre ray with glass sample selection and the
+smooth specular guide. A camera-hidden surface may select the guide
+even when the visible surface behind it sets the sampling budget.
+These decisions cost one temporary byte per pixel when needed.
+Randomised lens, path and guide rays keep their own sample sequences.
+
 Only the preceding spatially denoised image and surface data survive
 between frames (12 bytes per pixel plus object poses). The filter uses
 short bands of scratch memory. It never feeds its blend into the next

@@ -5,35 +5,57 @@
 use super::{add, intersect, scale, CpuCam, Ctx, Hit};
 use std::ops::Range;
 
-fn sees_glass(ctx: &Ctx, cam: &CpuCam, x: usize, y: usize) -> bool {
-    let dir = cam.dir(x as f32 + 0.5, y as f32 + 0.5);
-    first_visible(ctx, cam.eye, dir).is_some_and(|hit| {
-        let tri = &ctx.cpu_tris()[hit.tri as usize];
-        ctx.mats[tri.mat_idx as usize].m.transmission > 1e-4
-    })
+/// A smooth specular guide uses the first geometric hit. The glass
+/// budget and motion match use the first camera-visible one. Keep both
+/// decisions from a single walk, including when a cutout hides the glass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(super) struct Targets(u8);
+
+impl Targets {
+    const GLASS: u8 = 1;
+    const GUIDE: u8 = 2;
+
+    fn glass(self) -> bool {
+        self.0 & Self::GLASS != 0
+    }
+    pub fn guide(self) -> bool {
+        self.0 & Self::GUIDE != 0
+    }
 }
 
 #[inline]
-pub(super) fn first_visible(ctx: &Ctx, mut origin: [f32; 3], dir: [f32; 3]) -> Option<Hit> {
+pub(super) fn primary(ctx: &Ctx, cam: &CpuCam, i: usize) -> (Option<Hit>, Targets) {
+    let (x, y) = cam.frame_xy(i);
+    let dir = cam.dir(x as f32 + 0.5, y as f32 + 0.5);
+    let mut origin = cam.eye;
+    let mut flags = Targets::default();
     let mut skip = u32::MAX;
     let mut distance = 0.;
-    for _ in 0..=ctx.transport.transparent {
-        let mut hit = intersect(ctx.bvh4(), origin, dir, f32::INFINITY, skip)?;
+    for layer in 0..=ctx.transport.transparent {
+        let Some(mut hit) = intersect(ctx.bvh4(), origin, dir, f32::INFINITY, skip) else {
+            break;
+        };
         let tri = &ctx.cpu_tris()[hit.tri as usize];
         let material = &ctx.mats[tri.mat_idx as usize];
-        // Honor camera visibility and fully cut-out texels. A partial
-        // alpha layer is the first visible surface, with no random draw.
+        if layer == 0 && super::wants_ideal_guide(material) {
+            flags.0 |= Targets::GUIDE;
+        }
+        // A partial alpha layer is the first visible surface, with no
+        // random draw. Skip camera-hidden and fully cut-out texels.
         if material.m.ray_hidden & neoblender_ir::RayVisibility::CAMERA == 0
             && material.alpha_pass(tri, Some([hit.u, hit.v])) < 1.
         {
+            if material.m.transmission > 1e-4 {
+                flags.0 |= Targets::GLASS;
+            }
             hit.t += distance;
-            return Some(hit);
+            return (Some(hit), flags);
         }
         skip = hit.tri;
         distance += hit.t;
         origin = add(origin, scale(dir, hit.t));
     }
-    None
+    (None, flags)
 }
 
 /// For each shutter stratum the two ranges are slices of two independent
@@ -41,6 +63,8 @@ pub(super) fn first_visible(ctx: &Ctx, mut origin: [f32; 3], dir: [f32; 3]) -> O
 pub(super) struct CpuSamples {
     pub base: Range<u32>,
     glass: Option<Range<u32>>,
+    // Window-local decisions from temporal or adaptive sampling.
+    observed: Option<Vec<Targets>>,
 }
 
 impl CpuSamples {
@@ -50,32 +74,54 @@ impl CpuSamples {
 
     pub fn new(ctx: &Ctx, base: Range<u32>, glass: Option<Range<u32>>) -> Self {
         let glass = glass.filter(|r| *r != base && ctx.mats.iter().any(|m| m.m.transmission > 1e-4));
-        Self { base, glass }
+        Self {
+            base,
+            glass,
+            observed: None,
+        }
+    }
+
+    /// Retain one byte per pixel when a later pass needs centre hits.
+    pub fn observe(&mut self, ctx: &Ctx, pixels: usize) -> Option<&mut [Targets]> {
+        if self.glass.is_none() && !ctx.mats.iter().any(super::wants_ideal_guide) {
+            return None;
+        }
+        Some(self.observed.insert(vec![Targets::default(); pixels]))
     }
 
     #[inline]
-    pub fn at(&self, ctx: &Ctx, cam: &CpuCam, x: usize, y: usize) -> Range<u32> {
+    pub fn at(&self, ctx: &Ctx, cam: &CpuCam, i: usize) -> (Range<u32>, Option<Targets>) {
+        let targets = self.observed.as_ref().map(|v| v[i]);
         if let Some(glass) = &self.glass {
-            if sees_glass(ctx, cam, x, y) {
-                return glass.clone();
-            }
+            let t = targets.unwrap_or_else(|| primary(ctx, cam, i).1);
+            let range = if t.glass() { glass } else { &self.base };
+            return (range.clone(), Some(t));
         }
-        self.base.clone()
+        (self.base.clone(), targets)
     }
 
-    /// Adaptive checks can retire background pixels early. Selected pixels
-    /// keep the requested deterministic sequence, even at a noisy edge.
-    pub fn adaptive_mask(&self, ctx: &Ctx, cam: &CpuCam) -> Option<(Vec<bool>, u32)> {
+    // Adaptive checks need to know which pixels must stay active. Keep
+    // the same selection for guide generation after the final pass.
+    pub fn prepare_adaptive(&mut self, ctx: &Ctx, cam: &CpuCam) {
         use rayon::prelude::*;
+        if self.glass.is_some() && self.observed.is_none() {
+            self.observed = Some(
+                (0..cam.win.w as usize * cam.win.h as usize)
+                    .into_par_iter()
+                    .map(|i| primary(ctx, cam, i).1)
+                    .collect(),
+            );
+        }
+    }
+
+    #[inline]
+    pub fn extra(&self, i: usize) -> Option<u32> {
         let target = self.glass.as_ref()?.end;
-        let mask = (0..cam.win.w as usize * cam.win.h as usize)
-            .into_par_iter()
-            .map(|i| {
-                let (x, y) = cam.frame_xy(i);
-                self.at(ctx, cam, x, y).end == target
-            })
-            .collect();
-        Some((mask, target))
+        self.observed.as_ref()?[i].glass().then_some(target)
+    }
+
+    pub fn targets(&self, i: usize) -> Option<Targets> {
+        self.observed.as_ref().map(|v| v[i])
     }
 }
 
@@ -163,6 +209,58 @@ cam("hero", pos=(0,-3.6,0), target=(0,0,0), lens=42)
     }
 
     #[test]
+    fn temporal_visibility_matches_direct_and_adaptive_glass_budgets() {
+        let scene = fixture();
+        let frame = evaluate_frame(&scene, 0.);
+        let opts = options(9, 17);
+        let (ctx, rays, aperture, focus) = prepare_still(&scene, &frame, &opts, true, true, |_, _| {});
+        let win = Window::full(opts.width, opts.height);
+        let cam = CpuCam::from_rays(win, &rays, aperture, focus);
+        let (width, height) = (opts.width as usize, opts.height as usize);
+        let mut history = cpu_temporal::History::new(width, height);
+
+        for extra in [0, opts.samples, opts.glass_samples] {
+            let mut observed = CpuSamples::still(&ctx, opts.samples, extra);
+            let mut direct = CpuSamples::still(&ctx, opts.samples, extra);
+            history.observe(&scene, &frame, &ctx, &rays, &mut observed);
+            assert_eq!(
+                observed.observed.is_some(),
+                extra > opts.samples || ctx.mats.iter().any(wants_ideal_guide)
+            );
+            let mut selected = 0;
+            for y in 0..height {
+                for x in 0..width {
+                    let i = y * width + x;
+                    let (range, selection) = observed.at(&ctx, &cam, i);
+                    assert_eq!(range, direct.at(&ctx, &cam, i).0);
+                    if let Some(flags) = selection {
+                        let dir = cam.dir(x as f32 + 0.5, y as f32 + 0.5);
+                        let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX);
+                        assert_eq!(
+                            flags.guide(),
+                            center.is_some_and(|h| wants_ideal_guide(
+                                &ctx.mats[ctx.cpu_tris()[h.tri as usize].mat_idx as usize]
+                            ))
+                        );
+                    }
+                    selected += usize::from(range.end > opts.samples);
+                }
+            }
+            if extra > opts.samples {
+                assert!((1..width * height).contains(&selected));
+            }
+            observed.prepare_adaptive(&ctx, &cam);
+            direct.prepare_adaptive(&ctx, &cam);
+            for i in 0..width * height {
+                assert_eq!(observed.extra(i), direct.extra(i));
+                if extra <= opts.samples {
+                    assert_eq!(observed.extra(i), None);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn adaptive_does_not_retire_a_glass_pixel_before_its_requested_sample() {
         let scene = fixture();
         let frame = evaluate_frame(&scene, 0.);
@@ -209,6 +307,54 @@ cam("hero", pos=(0,-3.6,0), target=(0,0,0), lens=42)
             }
         }
         assert_eq!(count, 49);
+    }
+
+    #[test]
+    fn guide_uses_first_geometry_and_budget_uses_visible_layer() {
+        for (front, back, guide, glass) in [
+            ("matte_white", "clear_glass", false, true),
+            ("clear_glass", "matte_white", true, false),
+            ("clear_glass", "clear_glass", true, true),
+            ("matte_white", "matte_white", false, false),
+        ] {
+            let mut s = neoblender_dsl::SceneSession::new();
+            s.eval_script(
+                &format!(r#"cover=box(6,.1,6) | move(0,-1.5,0) | mat("{front}",roughness=.01)"#),
+                true,
+            )
+            .unwrap();
+            let id = s.scene.objects.keys().next().unwrap().clone();
+            s.eval_script(
+                &format!(
+                    r#"
+pane=box(6,.12,6) | mat("{back}",roughness=.01)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=40)
+"#
+                ),
+                false,
+            )
+            .unwrap();
+            s.scene.ray_visibility.insert(
+                id,
+                neoblender_ir::RayVisibility {
+                    camera: false,
+                    ..Default::default()
+                },
+            );
+            let frame = evaluate_frame(&s.scene, 0.);
+            let opts = options(3, 7);
+            let (ctx, rays, aperture, focus) = prepare_still(&s.scene, &frame, &opts, true, true, |_, _| {});
+            let cam = CpuCam::from_rays(Window::full(opts.width, opts.height), &rays, aperture, focus);
+            let i = (opts.width * opts.height / 2) as usize;
+            let (hit, flags) = primary(&ctx, &cam, i);
+            assert!((hit.unwrap().t - 3.94).abs() < 1e-4);
+            assert_eq!((flags.guide(), flags.glass()), (guide, glass));
+            let (x, y) = cam.frame_xy(i);
+            let sample = [[0.0, 0.0, 0.5, 0.5]];
+            let expected = cpu_ideal_guide(&ctx, &cam, x, y, &sample, 3., None);
+            assert_eq!(expected.is_some(), guide);
+            assert_eq!(cpu_ideal_guide(&ctx, &cam, x, y, &sample, 3., Some(flags)), expected);
+        }
     }
 
     #[test]
