@@ -219,7 +219,11 @@ struct GpuShutter {
 impl GpuShutter {
     fn new(scene: &Scene, samples: u32, options: VideoOptions) -> Self {
         use neoblender_ir::{AnimChannel, Easing};
-        let duration = f64::from(options.shutter.clamp(0., 1.));
+        // The public shutter is f32 but timeline keys are f64. Promote its
+        // shortest round-tripping decimal (e.g. 0.6), not the binary tail
+        // (0.6000000238…). Use this same duration for actual GPU poses.
+        let width = options.shutter.clamp(0., 1.);
+        let duration = width.to_string().parse::<f64>().unwrap_or(f64::from(width));
         let limit = samples.clamp(1, 16) as usize;
         let steps = (options.motion_steps as usize).clamp(1, limit);
         let mut cuts = Vec::new();
@@ -244,6 +248,39 @@ impl GpuShutter {
                         && (a.value[0] != b.value[0] || vector && a.value != b.value)
                     {
                         cuts.push(b.frame);
+                    }
+                }
+            }
+            // Without an authored camera position, cam(frame=...) derives
+            // both endpoints from subject bounds. Geometry, however, is
+            // fixed within a GPU interval. Split at subject jumps as well.
+            if !seen.contains(&AnimChannel::CameraPos) {
+                if let Some(spec) = scene.active_camera().auto_frame {
+                    let mut subjects = std::collections::HashSet::new();
+                    for target in &spec.target_ids {
+                        let mut parent = Some(target.as_str());
+                        while let Some(name) = parent {
+                            if !subjects.insert(name) {
+                                break;
+                            }
+                            parent = scene.objects.get(name).and_then(|o| o.parent.as_deref());
+                        }
+                    }
+                    // A constrained or rigged subject may follow an indirect
+                    // target, so consider the entire transform graph then.
+                    let indirect = subjects.is_empty() || !scene.rigs.is_empty() || !scene.constraints.is_empty();
+                    for track in &scene.animations {
+                        if track.channel.is_camera() || !(indirect || subjects.contains(track.target_id.as_str())) {
+                            continue;
+                        }
+                        for pair in track.keyframes.windows(2) {
+                            if matches!(pair[0].easing, Easing::Step)
+                                && pair[1].frame.is_finite()
+                                && pair[0].value != pair[1].value
+                            {
+                                cuts.push(pair[1].frame);
+                            }
+                        }
                     }
                 }
             }
@@ -870,9 +907,11 @@ fn render_clip(
     // A caller supplying discrete poses without an evaluator defines its
     // own camera interpolation, independent of the scene's keyframes.
     let mut camera_steps = Vec::new();
+    let mut camera_duration = f64::from(vopts.shutter.clamp(0., 1.));
     if eval_at.is_some() && device != RenderDevice::Cpu && vopts.shutter > 1e-4 {
         let plan = GpuShutter::new(scene, samples, vopts);
         if !plan.cuts.is_empty() {
+            camera_duration = plan.duration;
             for frame in frames {
                 match plan.steps_at(frame.frame) {
                     Ok(count) => camera_steps.push(count),
@@ -1224,7 +1263,7 @@ fn render_clip(
                         if !cpu_shutter && shutter > 1e-4 {
                             if let Some(ev_fn) = eval_at {
                                 let steps = camera_steps.get(i).copied().unwrap_or(m_steps);
-                                let (mut ends, subs) = gpu_shutter_poses(fr.frame, shutter, steps, ev_fn);
+                                let (mut ends, subs) = gpu_shutter_poses(fr.frame, camera_duration, steps, ev_fn);
                                 let end = ends.pop();
                                 renderer.shutter_camera_ends = ends;
                                 (end, subs)
@@ -1681,6 +1720,61 @@ mod tests {
                 assert_eq!(start.camera_optics.lens_mm, Some(lens));
                 assert_eq!(end.camera_optics.lens_mm, Some(lens));
             }
+        }
+    }
+
+    #[test]
+    fn decimal_exposures_use_the_same_cut_grid_for_planning_and_sampling() {
+        for (shutter, cut, expected) in [(0.1, 0.1, 1), (0.6, 0.3, 2), (0.8, 0.4, 2)] {
+            let scene = lens_cut_scene(cut);
+            let options = VideoOptions {
+                shutter,
+                motion_steps: 1,
+                ..Default::default()
+            };
+            let plan = GpuShutter::new(&scene, 16, options);
+            let steps = plan.steps_at(0.).unwrap();
+            assert_eq!(steps, expected);
+            let sample = |t| neoblender_kernel::evaluate_frame(&scene, t);
+            let (ends, starts) = gpu_shutter_poses(0., plan.duration, steps, &sample);
+            for (i, (start, end)) in starts.iter().zip(ends).enumerate() {
+                let lens = Some(if i == 0 { 24. } else { 96. });
+                assert_eq!(start.camera_optics.lens_mm, lens);
+                assert_eq!(end.camera_optics.lens_mm, lens);
+            }
+        }
+    }
+
+    #[test]
+    fn followed_subject_steps_move_the_camera_and_geometry_together() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(
+                r#"a=cube(1)
+anim(a,0..0.5,from_pos=(-3,0,0),to_pos=(3,0,0),ease="step")
+cam("hero",frame=a,angle=(0,0),lens=36)"#,
+                true,
+            )
+            .unwrap();
+        let scene = &session.scene;
+        let plan = GpuShutter::new(
+            scene,
+            16,
+            VideoOptions {
+                shutter: 1.,
+                motion_steps: 1,
+                ..Default::default()
+            },
+        );
+        let steps = plan.steps_at(0.).unwrap();
+        assert_eq!(steps, 2);
+        let sample = |t| neoblender_kernel::evaluate_frame(scene, t);
+        let (ends, starts) = gpu_shutter_poses(0., plan.duration, steps, &sample);
+        for (i, (start, end)) in starts.iter().zip(ends).enumerate() {
+            let x = if i == 0 { -3. } else { 3. };
+            assert_eq!(start.scene_aabb.center().x, x);
+            assert_eq!(start.camera_pos[0], x);
+            assert_eq!(end.camera_pos[0], x);
         }
     }
 

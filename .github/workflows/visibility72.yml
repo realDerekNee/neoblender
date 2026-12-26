@@ -1,0 +1,34 @@
+name: PR 72 visibility and file preservation
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['visibility72/**', '.github/workflows/visibility72.yml']
+permissions:
+  contents: read
+jobs:
+  visibility:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      NB_CUDA_STUB: '1'
+      NB_DISABLE_METAL: '1'
+      NEOBLENDER_DAEMON: '0'
+      RAYON_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Attach CPU-only tests and acknowledge only stub initialization
+        run: |
+          python3 visibility72/attach.py
+          git diff -- crates/neoblender-render/src/cuda_pt.rs
+      - name: Check both animation builders and the CUDA rejection
+        run: cargo test --locked -p neoblender-render --features cuda --lib review72_visibility -- --nocapture --test-threads=1
+      - name: Verify actual GLB bytes on CLI failure
+        if: always()
+        run: |
+          cargo build --locked -p neoblender-cli --features cuda --bin neoblender
+          python3 visibility72/cli.py

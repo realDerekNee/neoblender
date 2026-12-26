@@ -1,4 +1,4 @@
-"""Append diagnostic tests to a disposable checkout only."""
+"""Replay the optics controls after the Step and decimal shutter fixes."""
 from pathlib import Path
 
 src = Path('crates/neoblender-render/src')
