@@ -286,10 +286,17 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
 - A CPU movie keeps at most one prepared scene across frames. It checks
   every object and bone transform before reuse. A pan or lens change
   updates the camera rays, projected background and pixel footprint.
-  Each output frame still traces its own samples. Clips that reference
+  Clips that reference
   an external image or HDRI bypass this reuse so disk edits stay visible.
   The public frame-by-frame renderer also prepares each call separately.
   Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
+- With temporal stability, the CPU movie sampler cycles through four
+  seeds. For an exact hold, the movie keeps up to four pre-look RGBA
+  images (32 MiB total, up to 2,097,152 pixels). It compares all sampled
+  object, bone and camera data, including camera roll. The writer still
+  applies grain per frame. Positive shutter on an animated clip, disk
+  images, AOV dumps, separate still rendering and `--no-temporal` skip
+  this cache. Set `NB_ANIM_STATIC_REUSE=0` to disable it independently.
 - For a native CPU movie with at least three frames and 32,768 to
   1,048,576 faces, the standard builder also checks for sparse motion.
   If the first change in the initial poses moves at most one eighth of the faces and

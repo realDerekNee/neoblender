@@ -520,6 +520,8 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
         })),
         "cpu_frames": st.cpu_frames, "single_frame_gpu_frames": st.single_frame_gpu_frames,
         "static_reuse_frames": st.static_reuse_frames,
+        "cpu_traced_frames": (spp.is_some() && st.cpu_frames == st.frames_rendered)
+            .then(|| st.cpu_frames.saturating_sub(st.static_reuse_frames)),
         "studio_rasterized_frames": matches!(mode, VideoMode::Studio).then(|| st.cpu_frames.saturating_sub(st.static_reuse_frames)),
         "moving_glass_adaptive_frames": st.moving_glass_adaptive_frames,
         "moving_glass_full_frames": st.moving_glass_full_frames,
