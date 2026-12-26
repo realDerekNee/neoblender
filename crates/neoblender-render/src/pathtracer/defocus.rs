@@ -7,6 +7,9 @@ use super::{
 use rayon::prelude::*;
 use std::ops::Range;
 
+mod joint;
+mod pilot;
+
 #[derive(Default)]
 pub(super) struct Film {
     pub(super) radius: Vec<u8>,
@@ -256,14 +259,15 @@ impl Filter<'_> {
                     let axial = if step == 1 || step == w { 1. } else { 0.55 };
                     let weight = axial * strength / (range * range);
                     sum += weight;
-                    for c in 0..3 {
-                        total[c] += (a[c] + b[c]) * weight;
-                    }
+                    total[0] += (a[0] + b[0]) * weight;
+                    total[1] += (a[1] + b[1]) * weight;
+                    total[2] += (a[2] + b[2]) * weight;
                 }
                 // Leave isolated marks unchanged as all pair weights vanish.
                 if sum > 0. {
                     let mix = 0.75 * blend / (sum + 0.06);
-                    *out = std::array::from_fn(|c| v[c] + mix * (0.5 * total[c] - v[c] * sum));
+                    let f = |c: usize| v[c] + mix * (0.5 * total[c] - v[c] * sum);
+                    *out = [f(0), f(1), f(2)];
                 }
             }
         });
@@ -307,12 +311,23 @@ pub(super) fn prepare(
         kernels: std::array::from_fn(|i| Kernel::new(i, noise, false)),
         precision: 1. / (noise * noise),
     };
+    // Cap both the pilot's row window and the longer joint scanline.
+    let streamed = cfg!(target_arch = "wasm32") && width.max(radius.len() / width) <= 8192;
+    if streamed {
+        pilot::apply(&filter, color, albedo, normal);
+    }
     let mut scratch = vec![[0.; 3]; radius.len()];
-    for data in [&mut *color, &mut *albedo, &mut *normal] {
-        filter.apply::<false>(data, &mut scratch, &[], &[]);
+    if !streamed {
+        for data in [&mut *color, &mut *albedo, &mut *normal] {
+            filter.apply::<false>(data, &mut scratch, &[], &[]);
+        }
     }
     filter.kernels = std::array::from_fn(|i| Kernel::new(i, noise, true));
-    filter.apply::<true>(color, &mut scratch, albedo, normal);
+    if streamed {
+        joint::apply(&filter, color, albedo, normal);
+    } else {
+        filter.apply::<true>(color, &mut scratch, albedo, normal);
+    }
     // Colour and albedo are divided in the next stage. Apply the same
     // reconstruction to both, without modifying the signed normal plane.
     filter.along_edges(color, &mut scratch);
