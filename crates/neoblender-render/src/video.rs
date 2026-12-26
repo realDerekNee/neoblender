@@ -477,6 +477,7 @@ pub fn render_video_mp4_with_sampling(
             )
             .with_display(view, exposure)
             .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
+            renderer.prepare_cpu_movie(scene, frames);
             // Auto also uses the CPU fallback if no incremental GPU session was created.
             let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene

@@ -5006,7 +5006,7 @@ pub fn render_pathtrace_gpu_only(
             for k in 0..parts {
                 pass.seed = opts.seed.wrapping_add(u64::from(k) * 1009);
                 eprintln!("caustic-part: {} of {} seed={}", k + 1, parts, pass.seed);
-                let (im, mut st) = try_trace(scene, frame, &pass, true, Some(&mut accumulator))?;
+                let (im, mut st) = try_trace(scene, frame, &pass, true, Some(&mut accumulator), None)?;
                 if st.device != "metal" || st.denoiser != "oidn-quality-metal" || accumulator.count != k + 1 {
                     return Err("independent studio parts require successful Metal and OIDN quality".into());
                 }
@@ -5022,7 +5022,7 @@ pub fn render_pathtrace_gpu_only(
             }
         }
     }
-    try_trace(scene, frame, opts, true, None).map(|result| apply_still_look(scene, opts, result))
+    try_trace(scene, frame, opts, true, None, None).map(|result| apply_still_look(scene, opts, result))
 }
 
 /// Equal-weight, independent, denoised scene-linear films. The last
@@ -5284,7 +5284,7 @@ fn render_pathtrace_traced(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
-    try_trace(scene, frame, opts, false, None).expect("CPU fallback always enabled")
+    try_trace(scene, frame, opts, false, None, None).expect("CPU fallback always enabled")
 }
 
 fn try_trace(
@@ -5293,6 +5293,7 @@ fn try_trace(
     opts: &PathTraceOptions,
     require_gpu: bool,
     accumulator: Option<&mut FilmMean>,
+    cpu_movie: Option<&mut cpu_shutter::Prepared>,
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
     let t0 = Instant::now();
     let w = opts.width.max(1);
@@ -5311,14 +5312,21 @@ fn try_trace(
     if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
         return Err("no compatible GPU path tracer for this scene".into());
     }
-    let (mut ctx, post_rays, aperture, focus) = prepare_still(
-        scene,
-        frame,
-        opts,
-        device == RenderDevice::Cpu || !gpu_backend_available(),
-        device == RenderDevice::Cpu,
-        lap,
-    );
+    let mut fresh;
+    let (ctx, post_rays, aperture, focus) = if let Some(movie) = cpu_movie {
+        movie.prepare(scene, frame, opts, device == RenderDevice::Cpu)
+    } else {
+        let (built, rays, aperture, focus) = prepare_still(
+            scene,
+            frame,
+            opts,
+            device == RenderDevice::Cpu || !gpu_backend_available(),
+            device == RenderDevice::Cpu,
+            lap,
+        );
+        fresh = built;
+        (&mut fresh, rays, aperture, focus)
+    };
     let crate::haze::CameraRays {
         eye: eye_f,
         fwd: fwd_f,
@@ -5378,7 +5386,7 @@ fn try_trace(
             .then(|| crate::oidn::prepare_glass_plan(w as usize, h as usize));
         let outputs = crate::metal_pt::StillOutputs::new(denoise, nn);
         match crate::metal_pt::render(
-            &ctx,
+            ctx,
             &cam,
             win,
             spp,
@@ -5426,7 +5434,7 @@ fn try_trace(
         };
         let gpu_denoise = denoise && cuda_gpu_denoise();
         match crate::cuda_pt::render(
-            &ctx,
+            ctx,
             &cam,
             win,
             spp,
@@ -5499,7 +5507,7 @@ fn try_trace(
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
-                &ctx,
+                ctx,
                 win,
                 spp,
                 seed,
@@ -7899,6 +7907,7 @@ pub struct AnimSequenceRenderer {
     temporal_enabled: bool,
     display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
+    cpu_movie: Option<Box<cpu_shutter::Prepared>>,
     width: u32,
     height: u32,
     samples: u32,
@@ -8167,6 +8176,7 @@ impl AnimSequenceRenderer {
             temporal_enabled: temporal_stability,
             display: (ViewTransform::AgX, 0.),
             postprocess,
+            cpu_movie: None,
             width: w,
             height: h,
             samples: samples.max(1),
@@ -8262,6 +8272,7 @@ impl AnimSequenceRenderer {
                     exposure: self.display.1,
                     ..Default::default()
                 },
+                None,
             );
             self.stats.render_cpu_ms += start.elapsed().as_secs_f64() * 1e3;
             self.stats.cpu_frames += 1;
@@ -8575,7 +8586,8 @@ impl AnimSequenceRenderer {
         };
         let start = Instant::now();
         // The video writer applies the look once, including per-frame grain.
-        let (image, profile) = cpu_shutter::render(scene, frame, shutter_subframes, &opts);
+        let (image, profile) =
+            cpu_shutter::render(scene, frame, shutter_subframes, &opts, self.cpu_movie.as_deref_mut());
         self.stats.denoiser = profile.denoiser;
         let ms = start.elapsed().as_secs_f64() * 1e3;
         if profile.device == "cpu" {
