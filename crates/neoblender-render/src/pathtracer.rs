@@ -5782,7 +5782,11 @@ fn try_trace(
         volume_focus,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
-        Some(FilmState { lens, accumulator }),
+        Some(FilmState {
+            lens,
+            accumulator,
+            shutter: Vec::new(),
+        }),
     );
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
@@ -7001,12 +7005,13 @@ struct PreDenoised {
 /// Optional data available to a display filter in addition to the raw planes.
 enum FilterInput {
     Ready(PreDenoised),
-    Aperture(Vec<u8>),
+    Guides { aperture: Vec<u8>, shutter: Vec<u8> },
 }
 
 #[derive(Default)]
 struct FilmState<'a> {
     lens: defocus::Film,
+    shutter: Vec<u8>,
     accumulator: Option<&'a mut FilmMean>,
 }
 
@@ -7598,12 +7603,16 @@ fn finish_hdr(
         }
         out.unwrap_or_else(|| {
             let (mut color, mut albedo, mut normal) = (color, albedo, normal);
-            let radius = if let Some(FilterInput::Aperture(radius)) = filter_input {
-                defocus::prepare(wu, spp, &radius, color.to_mut(), albedo.to_mut(), normal.to_mut());
-                radius
-            } else {
-                Vec::new()
-            };
+            let mut radius = Vec::new();
+            if let Some(FilterInput::Guides { aperture, shutter }) = filter_input {
+                if choice == Denoiser::Guided && !shutter.is_empty() {
+                    cpu_shutter::coverage::prepare(wu, spp, &aperture, shutter, color.to_mut(), &albedo, &normal);
+                }
+                if !aperture.is_empty() {
+                    defocus::prepare(wu, spp, &aperture, color.to_mut(), albedo.to_mut(), normal.to_mut());
+                    radius = aperture;
+                }
+            }
             let bufs = crate::denoiser::Planes {
                 width: w,
                 height: h,
@@ -7687,10 +7696,17 @@ fn finish_render(
     } else {
         std::borrow::Cow::Owned(std::mem::take(&mut noisy))
     };
-    let FilmState { lens, accumulator } = state.unwrap_or_default();
-    let filter_input = pre_denoised
-        .map(FilterInput::Ready)
-        .or_else(|| (!lens.radius.is_empty()).then_some(FilterInput::Aperture(lens.radius)));
+    let FilmState {
+        lens,
+        shutter,
+        accumulator,
+    } = state.unwrap_or_default();
+    let filter_input = pre_denoised.map(FilterInput::Ready).or_else(|| {
+        (!lens.radius.is_empty() || !shutter.is_empty()).then_some(FilterInput::Guides {
+            aperture: lens.radius,
+            shutter,
+        })
+    });
     let (mut final_hdr, mut stats) = finish_hdr(
         Output::Still,
         opts,

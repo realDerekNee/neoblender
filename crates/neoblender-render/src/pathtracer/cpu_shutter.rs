@@ -3,6 +3,8 @@
 use super::*;
 use std::borrow::Cow;
 
+pub(super) mod coverage;
+
 fn interval(step: u32, steps: u32, spp: u32) -> std::ops::Range<u32> {
     let boundary = |k: u32| (k as u64 * spp as u64 / steps as u64) as u32;
     boundary(step)..boundary(step + 1)
@@ -271,6 +273,7 @@ pub(super) fn render_poses<'f>(
     let prepared = cache.unwrap_or(&mut local);
     let mut lens = defocus::Film::default();
     let mut current = defocus::Film::default();
+    let mut opening = coverage::Opening::default();
     for i in 0..steps {
         // Public callers may supply more poses than samples. Cover the
         // entire exposure instead of silently dropping the final poses.
@@ -305,8 +308,18 @@ pub(super) fn render_poses<'f>(
         include(&mut color, c, i);
         include(&mut albedo, a, i);
         include(&mut normal, n, i);
+        // Keep one compact snapshot only for multi-pose guided renders.
+        if steps >= 4
+            && i + 1 == steps / 2
+            && guides
+            && opts.denoise
+            && Output::Still.filter(false, spp, win.film_npx(), transmissive) == Denoiser::Guided
+        {
+            opening = coverage::Opening::capture(&albedo, &normal);
+        }
     }
     drop(local);
+    let shutter = opening.mask(steps, win.w as usize, &albedo, &normal);
     finish_render(
         opts,
         win,
@@ -324,6 +337,7 @@ pub(super) fn render_poses<'f>(
         None,
         Some(FilmState {
             lens,
+            shutter,
             accumulator: None,
         }),
     )
