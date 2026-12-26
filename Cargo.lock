@@ -511,6 +511,8 @@ dependencies = [
  "dispatch2",
  "flate2",
  "libc",
+ "memchr",
+ "miniz_oxide 0.9.1",
  "neoblender-dsl",
  "neoblender-image",
  "neoblender-ir",

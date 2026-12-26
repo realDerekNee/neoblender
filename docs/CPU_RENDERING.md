@@ -230,6 +230,13 @@ reapplies the patch. A failed image rename restores the prior undo file.
 Use a single writer for each output across processes. The two renames
 are separate operations and a power failure may interrupt them.
 
+NeoBlender writes a standard RGBA PNG with independently compressed
+bands of up to 64 rows. Region edits and undo can decode these in
+parallel and recompress only the affected bands. This path verifies
+block boundaries, row filters and checksums. Other layouts and ambiguous
+boundaries use the regular image decoder and a complete PNG encode.
+The renderer still reads the whole image to verify the pixel hash.
+
 ## Transparent PNG stills
 
 ```sh

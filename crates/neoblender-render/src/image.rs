@@ -1,6 +1,12 @@
 use flate2::{Compress, Compression, FlushCompress, Status};
 use rayon::prelude::*;
+use std::ops::Range;
 use std::path::Path;
+
+mod bands;
+pub(crate) use bands::PngBands;
+
+const ROWS_PER_CHUNK: usize = 64;
 
 /// RGBA8 image buffer with row-major pixel storage (top-left origin).
 #[derive(Debug, Clone)]
@@ -284,11 +290,49 @@ impl ImageBuffer {
     /// combined). Chunking does not depend on the thread count, so the bytes are the same on any machine,
     /// with or without threads (wasm). ~5x faster than one stream at 800x600, ~1% larger.
     pub fn encode_png(&self) -> Vec<u8> {
-        const ROWS_PER_CHUNK: usize = 64;
+        let n = (self.height as usize).div_ceil(ROWS_PER_CHUNK).max(1);
+        let parts = self.deflate_rows(0..n);
+        let deflated: usize = parts.iter().map(|p| p.0.len()).sum();
+        let mut out = Vec::with_capacity(deflated + 6 + 57);
+        // PNG Signature
+        out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        // IHDR
+        let mut ihdr = [0u8; 13];
+        ihdr[0..4].copy_from_slice(&self.width.to_be_bytes());
+        ihdr[4..8].copy_from_slice(&self.height.to_be_bytes());
+        ihdr[8] = 8; // bit depth
+        ihdr[9] = 6; // color type: RGBA
+        ihdr[10] = 0; // compression: deflate
+        ihdr[11] = 0; // filter: adaptive
+        ihdr[12] = 0; // interlace: none
+        write_png_chunk(&mut out, b"IHDR", &ihdr);
+
+        // Stream the pre-sized IDAT body straight into the PNG, releasing
+        // each deflated chunk as we go. Hash type + body, excluding length.
+        out.extend_from_slice(&((deflated + 6) as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(b"IDAT");
+        out.extend_from_slice(&[0x78, 0x01]); // zlib header
+        let mut adler = 1u32;
+        for (bytes, a, len) in parts {
+            out.extend_from_slice(&bytes);
+            adler = adler32_combine(adler, a, len);
+        }
+        out.extend_from_slice(&adler.to_be_bytes());
+        let crc = crc32fast::hash(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+
+        // IEND
+        write_png_chunk(&mut out, b"IEND", &[]);
+
+        out
+    }
+
+    fn deflate_rows(&self, indices: Range<usize>) -> Vec<(Vec<u8>, u32, usize)> {
         let row_bytes = (self.width as usize) * 4;
         let height = self.height as usize;
-        let n_chunks = height.div_ceil(ROWS_PER_CHUNK).max(1);
-        let parts: Vec<(Vec<u8>, u32, usize)> = (0..n_chunks)
+        indices
             .into_par_iter()
             .map(|ci| {
                 let y0 = ci * ROWS_PER_CHUNK;
@@ -336,42 +380,7 @@ impl ImageBuffer {
                 }
                 (out, adler2::adler32_slice(&raw), raw.len())
             })
-            .collect();
-        let deflated: usize = parts.iter().map(|p| p.0.len()).sum();
-        let mut out = Vec::with_capacity(deflated + 6 + 57);
-        // PNG Signature
-        out.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
-
-        // IHDR
-        let mut ihdr = [0u8; 13];
-        ihdr[0..4].copy_from_slice(&self.width.to_be_bytes());
-        ihdr[4..8].copy_from_slice(&self.height.to_be_bytes());
-        ihdr[8] = 8; // bit depth
-        ihdr[9] = 6; // color type: RGBA
-        ihdr[10] = 0; // compression: deflate
-        ihdr[11] = 0; // filter: adaptive
-        ihdr[12] = 0; // interlace: none
-        write_png_chunk(&mut out, b"IHDR", &ihdr);
-
-        // Stream the pre-sized IDAT body straight into the PNG, releasing
-        // each deflated chunk as we go. Hash type + body, excluding length.
-        out.extend_from_slice(&((deflated + 6) as u32).to_be_bytes());
-        let start = out.len();
-        out.extend_from_slice(b"IDAT");
-        out.extend_from_slice(&[0x78, 0x01]); // zlib header
-        let mut adler = 1u32;
-        for (bytes, a, len) in parts {
-            out.extend_from_slice(&bytes);
-            adler = adler32_combine(adler, a, len);
-        }
-        out.extend_from_slice(&adler.to_be_bytes());
-        let crc = crc32fast::hash(&out[start..]);
-        out.extend_from_slice(&crc.to_be_bytes());
-
-        // IEND
-        write_png_chunk(&mut out, b"IEND", &[]);
-
-        out
+            .collect()
     }
 
     /// Encode and write PNG to `path`, creating missing parent directories if needed.

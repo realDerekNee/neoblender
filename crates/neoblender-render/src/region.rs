@@ -24,7 +24,7 @@
 //! window, which can leave a faint seam.
 
 use crate::bvh::resolve_camera;
-use crate::image::ImageBuffer;
+use crate::image::{ImageBuffer, PngBands};
 use crate::pathtracer::{FilmBackground, PathTraceOptions, PathTraceStats, PixelRect, RenderDevice};
 use neoblender_ir::{EvaluatedFrame, Scene};
 use serde_json::{json, Value};
@@ -368,9 +368,37 @@ pub fn prev_path(out: &Path) -> PathBuf {
     out.with_file_name(name)
 }
 
-fn read_image(path: &Path) -> Result<ImageBuffer, String> {
+fn read_image(path: &Path, area: PixelRect) -> Result<(ImageBuffer, Option<PngBands>), String> {
     let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    decode_image(&bytes, path)
+    match PngBands::decode(bytes) {
+        Ok((image, bands)) => Ok((image, bands.untouched(area.y, area.h))),
+        Err(bytes) => Ok((decode_image(&bytes, path)?, None)),
+    }
+}
+
+// Use exactly the same pixel swap and PNG writer for an edit, undo and
+// redo. Release large patches before encoding the completed frame.
+fn swap_region(
+    out: &Path,
+    mut image: ImageBuffer,
+    bands: Option<PngBands>,
+    original_hash: u64,
+    region: PixelRect,
+    patch: ImageBuffer,
+) -> Result<(u64, usize), String> {
+    let previous = crop(&image, region);
+    let changed = composite(&mut image, &patch, region);
+    drop(patch);
+    let (hash, rows) = if changed == 0 {
+        (original_hash, 0..0)
+    } else {
+        (pixel_hash(&image), region.y as usize..(region.y + region.h) as usize)
+    };
+    let text = format!("{} {} {} {} {hash:016x}", region.x, region.y, region.w, region.h);
+    let undo = png_with_text(&previous, PREV_KEY, &text);
+    drop(previous);
+    files::write_pair(out, undo, || image.encode_with_bands(bands, rows))?;
+    Ok((hash, changed))
 }
 
 fn decode_image(bytes: &[u8], path: &Path) -> Result<ImageBuffer, String> {
@@ -384,7 +412,7 @@ fn decode_image(bytes: &[u8], path: &Path) -> Result<ImageBuffer, String> {
 
 /// PNG bytes of `img` with a `tEXt` chunk (`key`, `text`) after the header.
 fn png_with_text(img: &ImageBuffer, key: &str, text: &str) -> Vec<u8> {
-    let png = img.encode_png();
+    let mut png = img.encode_png();
     let mut data = key.as_bytes().to_vec();
     data.push(0);
     data.extend_from_slice(text.as_bytes());
@@ -397,10 +425,12 @@ fn png_with_text(img: &ImageBuffer, key: &str, text: &str) -> Vec<u8> {
     chunk.extend_from_slice(&crc.finalize().to_be_bytes());
     // signature (8) + IHDR (4 + 4 + 13 + 4)
     let at = 33;
-    let mut out = png[..at].to_vec();
-    out.extend_from_slice(&chunk);
-    out.extend_from_slice(&png[at..]);
-    out
+    let len = png.len();
+    png.reserve_exact(chunk.len());
+    png.resize(len + chunk.len(), 0);
+    png.copy_within(at..len, at + chunk.len());
+    png[at..at + chunk.len()].copy_from_slice(&chunk);
+    png
 }
 
 /// The `tEXt` value of `key` in PNG bytes.
@@ -469,7 +499,7 @@ pub fn render_over_with_background(
             base_path.display()
         ));
     }
-    let mut base = read_image(base_path)?;
+    let (base, bands) = read_image(base_path, region)?;
     if (base.width, base.height) != (w, h) {
         return Err(format!(
             "{} is {}x{} but this render is {w}x{h}: use the same -W/-H as the last render, or render the full frame",
@@ -480,7 +510,8 @@ pub fn render_over_with_background(
     }
     let mut warnings = Vec::new();
     let now = settings(scene, frame, opts, background);
-    let record = load_record(pixel_hash(&base));
+    let original_hash = pixel_hash(&base);
+    let record = load_record(original_hash);
     let recorded = record.as_ref().is_some_and(|r| !r["denoise_scale"].is_null());
     if let Some(rec) = &record {
         let diff = setting_mismatches(rec, &now);
@@ -575,16 +606,9 @@ pub fn render_over_with_background(
         ..region
     };
     let patch = crop(&img, inner);
-    let old = crop(&base, region);
-    let changed = composite(&mut base, &patch, region);
-    let composite_hash = pixel_hash(&base);
+    drop(img);
+    let (composite_hash, changed) = swap_region(out, base, bands, original_hash, region, patch)?;
     let prev = prev_path(out);
-    // Both files go to temporary names first and are renamed only once both are written.
-    let prev_text = format!(
-        "{} {} {} {} {composite_hash:016x}",
-        region.x, region.y, region.w, region.h
-    );
-    files::write_pair(out, png_with_text(&old, PREV_KEY, &prev_text), || base.encode_png())?;
     // The composite is a render with the same settings and frame-wide denoiser scale as the last one.
     let rec = record.unwrap_or_else(|| {
         let mut r = now.clone();
@@ -628,7 +652,7 @@ pub fn revert(out: &Path) -> Result<PixelRect, String> {
         w: n[2],
         h: n[3],
     };
-    let mut cur = read_image(out)?;
+    let (cur, bands) = read_image(out, region)?;
     if pixel_hash(&cur) != hash {
         return Err(format!(
             "{} changed since the region render (rendered again or edited): nothing to revert",
@@ -643,11 +667,7 @@ pub fn revert(out: &Path) -> Result<PixelRect, String> {
     {
         return Err(format!("{} does not fit {}", prev.display(), out.display()));
     }
-    let taken = crop(&cur, region);
-    composite(&mut cur, &old, region);
-    let new_hash = pixel_hash(&cur);
-    let text = format!("{} {} {} {} {new_hash:016x}", region.x, region.y, region.w, region.h);
-    files::write_pair(out, png_with_text(&taken, PREV_KEY, &text), || cur.encode_png())?;
+    let (new_hash, _) = swap_region(out, cur, bands, hash, region, old)?;
     // Region renders can continue from the reverted image: it carries the record of the image it was.
     if let Some(rec) = load_record(hash) {
         save_record(new_hash, &rec);
