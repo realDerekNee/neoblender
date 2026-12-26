@@ -61,3 +61,12 @@ completed controls and records any unstarted arms explicitly.
 
 `probe_plot.py BLAS_DIR` produces a standalone SVG from the verified
 commands.csv. The two panels compare matched command prefixes only.
+
+Run `python -B scripts/gpu_review/studio/command_windows.py "$batch/work-0123abcd"`
+offline to align first-capture candidate logs with the observer in the same batch.
+The resulting windows.json records the original command ordinals, the device
+utilization reading nearest the midpoint and observed non-worker submissions.
+The guard records clocks for the first five commands, commands lasting at least
+10 ms and failures. Ordinals may therefore have gaps. A submission in the same
+time window does not prove preemption. IORegistry can also miss submissions.
+An empty list does not imply an idle device. Keep the original logs private.

@@ -31,6 +31,15 @@ def page(root):
         rev = r['revision'] or '—'
         active = 'active' if key==selected else ''
         nav.append(f'<button data-id="{key}" class="{active}">{name}</button>')
+        stops = [t for t in r['tickets'] if t['name'].endswith('-candidate') and t['limit_ms']]
+        failure = ''
+        if stops:
+            t = stops[0]
+            last = t['last']
+            if last and float(last[2]) == t['limit_ms'][0]:
+                stage = ('底层建树' if last[1].startswith('instanced-blas-') else
+                         '路径追踪' if last[1].startswith('wf spp ') else '命令触限')
+                failure = f'{stage} · #{int(last[0])} · {float(last[2]):.3f} ms'
         ids, images = [], []
         for side,title in [('cycles','Cycles 5.3'),('candidate','NeoBlender · Metal ' + rev)]:
             src = root / r['batch'] / key / 'capture/round-1' / side / 'frame.png'
@@ -46,7 +55,8 @@ def page(root):
                 img=f'<a href="{fn}" target="_blank" rel="noopener"><img src="{fn}" alt="{name} {title}" width="{w}" height="{h}"></a>'
                 ids.append(True)
             else:
-                img='<div class="missing">无已验收成片</div>'
+                detail = f'<strong>{failure}</strong><br>' if side == 'candidate' and failure else ''
+                img=f'<div class="missing"><div style="text-align:center">{detail}无已验收成片</div></div>'
                 ids.append(False)
             images.append(f'<figure><figcaption>{title}</figcaption><div class="film" style="aspect-ratio:{w}/{h}">{img}</div></figure>')
         a,b = r['cycles']['linear'],r['candidate']['linear']
@@ -73,7 +83,7 @@ def page(root):
             canvases=''.join('<div><canvas></canvas></div>' if side else '<div class="missing">无对应局部</div>' for side in ids)
             zoom=f'<div class="tools"><b>100% 局部</b>{"".join(controls)}<button class="scale">200%</button><output></output></div><div class="crops">{canvases}</div>'
         panels.append(f'<section id="{key}" class="{active}"><div class="line"><strong>{name}</strong><span>{w} × {h}</span><span class="{css}">{state}</span></div><div class="pair">{"".join(images)}</div><p>{issue}</p>{zoom}</section>')
-        scores.append(f"""<tr data-id="{key}" class="{active}"><td><button data-id="{key}">{name}</button></td><td>{rev}</td><td>{w} × {h}</td><td>{flag(ids[0])} / {flag(ids[1])}</td><td>{pair('noise_pct')}</td><td>{pair('nrmse_pct')}</td><td>{val(b.get('bias_pct'))}</td><td>{val(b.get('worst_pct'))}</td><td class="{css}">{state}</td></tr>""")
+        scores.append(f"""<tr data-id="{key}" class="{active}"><td><button data-id="{key}">{name}</button></td><td>{rev}</td><td>{w} × {h}</td><td>{flag(ids[0])} / {flag(ids[1])}</td><td>{pair('noise_pct')}</td><td>{pair('nrmse_pct')}</td><td>{val(b.get('bias_pct'))}</td><td>{val(b.get('worst_pct'))}</td><td class="{css}">{state}</td><td>{failure or '—'}</td></tr>""")
     focus=root/'work/focus/capture/review.png'
     movie=''
     if focus.is_file():
