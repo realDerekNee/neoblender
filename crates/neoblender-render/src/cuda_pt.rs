@@ -1507,6 +1507,7 @@ pub(crate) fn render(
     display: Option<(crate::tonemap::ViewTransform, f32)>,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
+    ctx.validate_cuda_visibility()?;
     if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
         return Err("local volumes and volume bounces require CPU or Metal".into());
     }
@@ -1782,6 +1783,7 @@ pub(crate) struct GpuAnimSession {
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+        ctx.validate_cuda_visibility()?;
         if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
             return Err("local volumes and volume bounces require CPU or Metal".into());
         }

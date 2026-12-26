@@ -2339,8 +2339,11 @@ inline float3 rect_radiance(LightG l, float distance) {
 }
 // Off-axis film shift changes the ray slope, not the thin-lens focal plane.
 // Blender's near clip applies only to primary rays, after sampling the lens.
+inline float primary_clip_distance(constant Params &P, float3 d) {
+    return P.eye.w > 0.f ? P.eye.w / max(dot(P.fwd.xyz,d), 1.e-6f) : 0.f;
+}
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
-    return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
+    return P.eye.w>0.f ? o + d*primary_clip_distance(P,d) : o;
 }
 struct LightSample { float reference_ratio; float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
 
@@ -4311,7 +4314,6 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         device const MatG &m = c.mats[fiber?P.curves.y:tri.mat];
         float3 p = surface_point(c, o, d, h.t, h.tri, h.u, h.v);
         bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
-        if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
         float3 wi = -d;
         float3 gn = tri.gn.xyz;
@@ -4420,6 +4422,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        // Split continuations close the guides and retain the front branch's depth.
+        if (st.camera_ray && st.aov_open) st.prim_depth = min(primary_clip_distance(P, d) + st.path_len, 65000.0f);
         if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
         float3 base = m.base.xyz;
         float rough = m.base.w;
@@ -6269,7 +6273,6 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
             if (camera_ray) {
-                outs[pid].nrm.w = half(min(wh.x, 65000.0f));
                 // Both modes keep L.w positive for valid samples. They
                 // are mutually exclusive. Count primary glass for focus,
                 // or matte primary receivers in the diffuse experiment.
@@ -6307,6 +6310,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
             }
 
+            if (camera_ray) outs[pid].nrm.w = half(min(primary_clip_distance(P, d) + mis_distance + wh.x, 65000.0f));
             float3 base = m.base.xyz;
             float rough = m.base.w;
             if (m.proc != 0u) {
