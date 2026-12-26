@@ -206,13 +206,13 @@ const SAH_BINS: usize = 12;
 // scan runs from right to left and accepts only strict improvements, so
 // the boundary just before the next occupied bin wins every such tie.
 #[inline]
-fn axis_split(bins: &[Bin; SAH_BINS], parent_area: f32, mut best: f32) -> Option<(f32, usize)> {
+fn axis_split(bins: &[Bin; SAH_BINS], mut occupied: u32, parent_area: f32, mut best: f32) -> Option<(f32, usize)> {
     let mut candidates = arrayvec::ArrayVec::<(u32, u32, f32), { SAH_BINS - 1 }>::new();
     let mut left = Bin::EMPTY;
-    for (i, bin) in bins.iter().enumerate() {
-        if bin.count == 0 {
-            continue;
-        }
+    while occupied != 0 {
+        let i = occupied.trailing_zeros() as usize;
+        occupied &= occupied - 1;
+        let bin = &bins[i];
         if left.count != 0 {
             candidates.push((i as u32, left.count, half_area(left.bmin, left.bmax)));
         }
@@ -450,15 +450,23 @@ impl Bvh {
                 continue;
             }
             let bins = &mut all[axis];
+            let mut occupied = 0u32;
             if !fused {
                 let scale = (SAH_BINS as f32) / extent;
                 for p in prims.iter() {
                     let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
                     bins[b].grow(p.bmin, p.bmax);
+                    occupied |= 1 << b;
+                }
+            } else {
+                // Large nodes are usually dense, so compute the mask after
+                // binning to keep extra work out of the primitive loop.
+                for (i, b) in bins.iter().enumerate() {
+                    occupied |= ((b.count > 0) as u32) << i;
                 }
             }
 
-            if let Some((cost, split)) = axis_split(bins, parent_area, best_cost) {
+            if let Some((cost, split)) = axis_split(bins, occupied, parent_area, best_cost) {
                 best_cost = cost;
                 best_axis = axis;
                 best_split_pos = cmin[axis] + extent * (split as f32 / SAH_BINS as f32);
@@ -1941,8 +1949,8 @@ fn occupied_sah_splits_match_all_twelve_bin_layouts() {
                 }
             }
         }
-        assert_eq!(axis_split(&bins, 7., f32::INFINITY), expected, "mask={mask}");
-        assert_eq!(axis_split(&bins, 7., best), None, "axis tie mask={mask}");
+        assert_eq!(axis_split(&bins, mask, 7., f32::INFINITY), expected, "mask={mask}");
+        assert_eq!(axis_split(&bins, mask, 7., best), None, "axis tie mask={mask}");
     }
 }
 
