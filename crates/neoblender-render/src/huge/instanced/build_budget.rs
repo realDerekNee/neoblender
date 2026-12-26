@@ -23,6 +23,61 @@ pub(super) fn upload_rows(row: usize) -> Result<usize> {
         .ok_or_else(|| "texture row exceeds upload budget".into())
 }
 
+/// Relative limits for work that has not been encoded yet. The geometry,
+/// sample lanes and row addresses remain fixed throughout a render.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Throttle {
+    shift: u32,
+    fast: u8,
+}
+
+impl Throttle {
+    pub fn reduce(&mut self) {
+        self.shift = (self.shift + 1).min(31);
+        self.fast = 0;
+    }
+
+    // A stall in preparation must not force single-row, single-stage
+    // submissions for an entire film. Restore one level only after 32
+    // cheap completions. The original per-command limits still apply.
+    pub fn recover(&mut self, ms: f64) {
+        if !self.active() || ms > 6. {
+            self.fast = 0;
+            return;
+        }
+        self.fast += 1;
+        if self.fast == 32 {
+            self.shift -= 1;
+            self.fast = 0;
+        }
+    }
+
+    pub fn active(self) -> bool {
+        self.shift != 0
+    }
+
+    pub fn flush(self, batch: Batch) -> bool {
+        self.active() && batch.builds != 0
+    }
+
+    pub fn rows(self, requested: u32) -> u32 {
+        (requested >> self.shift).max(1)
+    }
+
+    pub fn strip_rows(self, pitch: usize, height: usize) -> Result<usize> {
+        Ok((upload_rows(pitch)?.min(height) >> self.shift).max(1))
+    }
+
+    pub fn stages(self, dense: bool) -> usize {
+        match (dense, self.shift) {
+            (false, 0) => usize::MAX,
+            (false, 1) | (true, 0) => 4,
+            (false, 2) | (true, 1) => 2,
+            _ => 1,
+        }
+    }
+}
+
 /// Streamed equivalent of Atlas::read_span. Validate the floats as they
 /// arrive, then consume the packed file padding and verify exact EOF.
 pub(super) fn read_strip(
@@ -171,6 +226,75 @@ mod tests {
             stride,
             channel: 22,
             mat: 4,
+        }
+    }
+
+    #[test]
+    fn slow_commands_shrink_subsequent_work_without_repartitioning_assets() {
+        let mut limit = Throttle::default();
+        let mut load = Batch::default();
+        assert!(!load.push(shape(1024, 0), 64).unwrap());
+        assert!(!limit.flush(load));
+        assert_eq!(limit.rows(7), 7);
+        assert_eq!(limit.strip_rows(1024, 12).unwrap(), 12);
+        assert_eq!(limit.stages(true), 4);
+        limit.reduce();
+        assert!(limit.flush(load));
+        assert!(!limit.flush(Batch::default()));
+        assert_eq!(limit.rows(7), 3);
+        assert_eq!(limit.strip_rows(1024, 12).unwrap(), 6);
+        assert_eq!(limit.stages(true), 2);
+        assert_eq!(limit.stages(false), 4);
+        for _ in 0..40 {
+            limit.reduce();
+        }
+        assert_eq!(limit.rows(7), 1);
+        assert_eq!(limit.stages(false), 1);
+        assert_eq!(limit.strip_rows(UPLOAD, 19).unwrap(), 1);
+        assert!(limit.strip_rows(UPLOAD + 1, 1).is_err());
+        let plan = Meshes::new(&[shape(8193, 0)]).unwrap();
+        assert_eq!(plan.shapes.iter().map(|s| s.count).collect::<Vec<_>>(), [8192, 1]);
+        assert!(!Batch::default().push(plan.shapes[0], SCRATCH).unwrap());
+    }
+
+    #[test]
+    fn recovery_requires_a_sustained_run_and_never_exceeds_the_requested_budget() {
+        let mut t = Throttle::default();
+        t.reduce();
+        t.reduce();
+        for _ in 0..31 {
+            t.recover(1.);
+        }
+        t.recover(7.);
+        for _ in 0..31 {
+            t.recover(1.);
+        }
+        assert_eq!(t.rows(128), 32);
+        t.recover(1.);
+        assert_eq!(t.rows(128), 64);
+        for _ in 0..256 {
+            t.recover(1.);
+        }
+        assert!(!t.active());
+        assert_eq!(t.rows(128), 128);
+    }
+
+    #[test]
+    fn pressure_mid_upload_keeps_every_row_and_the_original_staging_bound() {
+        for (pitch, height) in [(1924, 317), (16384 * 16, 1671)] {
+            let mut limit = Throttle::default();
+            let mut y = 0;
+            let mut spans = Vec::new();
+            while y < height {
+                let n = limit.strip_rows(pitch, height).unwrap().min(height - y);
+                assert!(n > 0 && n * pitch <= UPLOAD);
+                spans.extend(y..y + n);
+                y += n;
+                if y <= 3 * (UPLOAD / pitch) {
+                    limit.reduce();
+                }
+            }
+            assert!(spans.into_iter().eq(0..height));
         }
     }
 

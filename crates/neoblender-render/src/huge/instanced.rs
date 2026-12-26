@@ -1323,6 +1323,8 @@ fn render_inner<'scope>(
     // updates and each stage of a split submission. A phase subtotal
     // can span more than one command and is not a latency bound.
     let metal_commands = std::cell::Cell::new((0_u64, 0.0_f64, true));
+    let pressure = std::cell::RefCell::new(crate::metal_budget::Pressure::default());
+    let throttle = std::cell::Cell::new(build_budget::Throttle::default());
     // A pipelined band is committed before retirement. Count it once at
     // the same completion fence as serial bands, without submitting twice.
     let retire = |cb: &ProtocolObject<dyn MTLCommandBuffer>| -> Result<[f64; 2]> {
@@ -1334,13 +1336,17 @@ fn render_inner<'scope>(
             crate::oidn::commands::install(cb);
         }
         let ms = (times[1] - times[0]) * 1000.;
-        if times[0] <= 0. || !ms.is_finite() || ms <= 0. || ms >= crate::metal_budget::LIMIT_MS {
-            return Err(format!(
-                "instanced Metal command #{}{} outside budget: {ms:.6} ms",
-                count + 1,
-                location()
-            ));
+        let mut next = throttle.get();
+        if pressure
+            .borrow_mut()
+            .observe(times, crate::metal_budget::LIMIT_MS)
+            .map_err(|e| format!("instanced Metal command #{}{}: {e}", count + 1, location()))?
+        {
+            next.reduce();
+        } else {
+            next.recover(ms);
         }
+        throttle.set(next);
         metal_commands.set((
             count + 1,
             max_ms.max(ms),
@@ -1436,6 +1442,12 @@ fn render_inner<'scope>(
         desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[geo])));
         desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
         let sizes = d.accelerationStructureSizesWithDescriptor(&desc);
+        // Retain the exact BLAS slices and their indices. After pressure
+        // retire each remaining build separately, never replaying a slice.
+        if throttle.get().flush(load) {
+            submit(&mut batch, load, &mut blas, &mut peak)?;
+            load = build_budget::Batch::default();
+        }
         let prior = load;
         if load.push(*s, sizes.buildScratchBufferSize)? {
             submit(&mut batch, prior, &mut blas, &mut peak)?;
@@ -1559,7 +1571,8 @@ fn render_inner<'scope>(
             let mut cb = queue.commandBuffer().ok_or("texture command")?;
             let mut blit = cb.blitCommandEncoder().ok_or("texture blit")?;
             let mut offset = 0;
-            for t in group {
+            let mut textures = group.into_iter().peekable();
+            while let Some(t) = textures.next() {
                 let desc = MTLTextureDescriptor::new();
                 desc.setTextureType(MTLTextureType::Type2D);
                 desc.setPixelFormat(if t.packed {
@@ -1575,10 +1588,12 @@ fn render_inner<'scope>(
                 desc.setUsage(MTLTextureUsage::ShaderRead);
                 let texture = d.newTextureWithDescriptor(&desc).ok_or("node texture")?;
                 let row = t.width * if t.packed { 4 } else { 16 };
-                // A single large image occupies its own group. Split the
-                // upload on whole rows, keeping staging alive to the fence.
-                let rows = build_budget::upload_rows(row)?;
-                for y in (0..t.height).step_by(rows) {
+                // Recheck the limit after each fence. A streamed image
+                // refills offset zero, a resident one advances within its
+                // original staging span, including across a new command.
+                let mut y = 0;
+                while y < t.height {
+                    let rows = throttle.get().strip_rows(row, t.height)?;
                     let height = rows.min(t.height - y);
                     if let Some(file) = stream.as_mut() {
                         // The preceding strip has retired before we reuse the
@@ -1592,7 +1607,7 @@ fn render_inner<'scope>(
                     unsafe {
                         blit.copyFromBuffer_sourceOffset_sourceBytesPerRow_sourceBytesPerImage_sourceSize_toTexture_destinationSlice_destinationLevel_destinationOrigin(
                             &staging,
-                            offset,
+                            if stream.is_some() { 0 } else { offset + y * row },
                             row,
                             row * height,
                             MTLSize { width: t.width, height, depth: 1 },
@@ -1602,13 +1617,15 @@ fn render_inner<'scope>(
                             MTLOrigin { x: 0, y, z: 0 },
                         );
                     }
-                    if y + height < t.height {
+                    let flush = y + height < t.height || (throttle.get().active() && textures.peek().is_some());
+                    if flush {
                         blit.endEncoding();
                         cb.setLabel(Some(&NSString::from_str(&format!("instanced-texture-{batch}-row{y}"))));
                         complete(&cb)?;
                         cb = queue.commandBuffer().ok_or("texture command")?;
                         blit = cb.blitCommandEncoder().ok_or("texture blit")?;
                     }
+                    y += height;
                 }
                 offset += t.bytes();
                 node_textures.push(texture);
@@ -1976,11 +1993,15 @@ fn render_inner<'scope>(
             // bands of a group. Commit the next band before waiting on the
             // previous one, so the GPU never idles while this thread wakes,
             // reads counts and encodes. Sizing lags by one measured band.
-            let overlap =
+            let mut overlap =
                 wave && !deferred && !split && !profile && !debug_interval && !dense_scene && continuations.is_some();
             let mut inflight: Option<(Obj<dyn MTLCommandBuffer>, u32, u32, usize, u32, usize)> = None;
             let mut sequence = 0usize;
             loop {
+                // A second band may already be on the queue when we
+                // observe pressure. Retire that slot before switching to
+                // serial dispatch, without advancing either cursor again.
+                overlap &= !throttle.get().active();
                 let more = next_row < dispatch_rows || next_shadow < h;
                 if !more && inflight.is_none() {
                     break;
@@ -1988,7 +2009,7 @@ fn render_inner<'scope>(
                 // (first row, height, phase, pixels, counter slot, GPU ms)
                 let mut finished = None;
                 let mut retired = None;
-                if more {
+                if more && (overlap || inflight.is_none()) {
                     let phase = usize::from(next_row == dispatch_rows);
                     let (first_row, height, pixels) = {
                         let (cursor, end, scheduler) = if phase == 0 {
@@ -2007,6 +2028,9 @@ fn render_inner<'scope>(
                         } else {
                             wanted
                         };
+                        // Diagnostic replay indexes one complete ray bank.
+                        // Production kernels address each row absolutely.
+                        let wanted = if profile { wanted } else { throttle.get().rows(wanted) };
                         let (height, pixels) = if widths.is_empty() || phase != 0 {
                             let count = wanted.min(rows);
                             (count, w * count)
@@ -2088,6 +2112,9 @@ fn render_inner<'scope>(
                                     };
                                     e.dispatchThreads_threadsPerThreadgroup(simd, simd);
                                     e.endEncoding();
+                                    if throttle.get().stages(dense_scene) == 1 {
+                                        boundary(&mut cb, "queue_length", stage)?;
+                                    }
                                     let e = cb.computeCommandEncoder().ok_or("reorder")?;
                                     e.setComputePipelineState(sort);
                                     unsafe {
@@ -2106,7 +2133,7 @@ fn render_inner<'scope>(
                                 );
                                     }
                                     e.endEncoding();
-                                    if split {
+                                    if split || throttle.get().stages(dense_scene) == 1 {
                                         boundary(&mut cb, "order", stage)?;
                                     }
                                 }
@@ -2231,8 +2258,11 @@ fn render_inner<'scope>(
                                 }
                                 enc.endEncoding();
                                 let more_stages = stage + 1 < steps;
+                                let limit = throttle.get();
                                 if (more_stages || has_film)
-                                    && (split || (dense_scene && (!more_stages || stage % 4 == 3)))
+                                    && (split
+                                        || (stage + 1).is_multiple_of(limit.stages(dense_scene))
+                                        || (!more_stages && (dense_scene || limit.active())))
                                 {
                                     boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
                                 }
@@ -2241,7 +2271,7 @@ fn render_inner<'scope>(
                             // Reconstruct exactly once from the complete sample group.
                             if let (true, Some((weights, accumulated, kernel))) = (last, &reconstruction) {
                                 let params = [w, h, sample, spp, seed, nlights, 0, 0, 0];
-                                let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                                let mut enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
                                 enc.setComputePipelineState(kernel);
                                 unsafe {
                                     enc.setBytes_length_atIndex(
@@ -2285,6 +2315,21 @@ fn render_inner<'scope>(
                                 );
                                 if let Some((map, half, filter, plan)) = &estimate {
                                     if plan.check(sample + group) {
+                                        // The mask needs the full reconstructed frame.
+                                        // Under pressure fence it before the filter
+                                        // and restore the latter's batch binding.
+                                        if throttle.get().active() {
+                                            enc.endEncoding();
+                                            boundary(&mut cb, "reconstruct", steps)?;
+                                            enc = cb.computeCommandEncoder().ok_or("camera filter")?;
+                                            unsafe {
+                                                enc.setBytes_length_atIndex(
+                                                    NonNull::from(&params).cast(),
+                                                    std::mem::size_of_val(&params),
+                                                    1,
+                                                );
+                                            }
+                                        }
                                         enc.setComputePipelineState(filter);
                                         unsafe {
                                             enc.setBuffer_offset_atIndex(Some(half), 0, 14);
@@ -2329,7 +2374,7 @@ fn render_inner<'scope>(
                                 enc.endEncoding();
                             }
                             peak = peak.max(d.currentAllocatedSize());
-                            let end_name = if has_film && (split || dense_scene) {
+                            let end_name = if has_film && (split || dense_scene || throttle.get().active()) {
                                 "film"
                             } else if phase == 1 {
                                 "visibility"
@@ -2393,7 +2438,16 @@ fn render_inner<'scope>(
                     retired = inflight.take();
                 }
                 if let Some((cb, first_row, height, phase, pixels, slot)) = retired {
-                    let span = retire(&cb)?;
+                    let span = retire(&cb).map_err(|error| {
+                        // A hard stop cannot cancel a buffer already on the
+                        // queue. Fence it before releasing shared storage.
+                        if let Some((queued, ..)) = inflight.take() {
+                            if let Err(other) = retire(&queued) {
+                                return format!("{error}, queued band also failed: {other}");
+                            }
+                        }
+                        error
+                    })?;
                     let ms = (span[1] - span[0]) * 1000.;
                     // SAFETY: only the retired band writes this slot. The
                     // following band uses the other one until its own fence.
