@@ -39,7 +39,8 @@ pub use lightmix::{light_group_names, parse_light_gains, render_hdr, render_hdr_
 #[cfg(target_os = "macos")]
 mod camera_sampling;
 pub mod look;
-#[cfg(target_os = "macos")]
+#[cfg(any(test, target_os = "macos"))]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod metal_budget;
 #[cfg(target_os = "macos")]
 mod metal_nn;

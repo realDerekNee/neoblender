@@ -7,6 +7,60 @@
 pub(crate) const SERIAL_PATHS: usize = 1 << 16;
 pub(crate) const LIMIT_MS: f64 = 100.0;
 
+// Project stop threshold after a completed interval, not a Metal watchdog.
+// Rationale and measured counterexamples: docs/metal-command-pressure.md.
+pub(crate) const HARD_MS: f64 = 250.0;
+
+/// Keep one instance per submission stream. Check command status first.
+/// Work sizing remains local to each path so this never increases a cap.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Pressure {
+    consecutive: u8,
+}
+
+impl Pressure {
+    pub(crate) fn observe(&mut self, [start, end]: [f64; 2], soft_ms: f64) -> Result<bool, String> {
+        if !start.is_finite() || start <= 0. || !end.is_finite() || end <= start {
+            return Err(format!("invalid Metal command timestamps [{start}, {end}]"));
+        }
+        self.observe_ms((end - start) * 1e3, soft_ms)
+    }
+
+    pub(crate) fn observe_ms(&mut self, ms: f64, soft_ms: f64) -> Result<bool, String> {
+        let Some(pause) = self.step(ms, soft_ms)? else {
+            return Ok(false);
+        };
+        eprintln!(
+            "Metal command slow: {ms:.6} ms, target {soft_ms} ms, streak {}, yield {pause} ms",
+            self.consecutive
+        );
+        if pause != 0 {
+            std::thread::sleep(std::time::Duration::from_millis(pause));
+        }
+        Ok(true)
+    }
+
+    // None: ordinary completion. Some(0): reduce work without sleeping.
+    fn step(&mut self, ms: f64, soft_ms: f64) -> Result<Option<u64>, String> {
+        if !ms.is_finite() || ms <= 0. {
+            return Err(format!("invalid Metal command duration {ms} ms"));
+        }
+        if ms >= HARD_MS {
+            return Err(format!("Metal command took {ms:.6} ms (safety stop at {HARD_MS} ms). Close other GPU-intensive apps and try again."));
+        }
+        if ms < soft_ms.min(LIMIT_MS) {
+            self.consecutive = 0;
+            return Ok(None);
+        }
+        self.consecutive = self.consecutive.saturating_add(1);
+        match self.consecutive {
+            1 | 2 => Ok(Some(0)),
+            n @ 3..=7 => Ok(Some((16 << (n - 3)).min(250))),
+            n => Err(format!("GPU is busy ({n} consecutive slow Metal commands, last {ms:.6} ms). Close other GPU-intensive apps and try again.")),
+        }
+    }
+}
+
 pub(crate) struct Budget {
     cap: usize,
     goal: f64,
@@ -198,6 +252,71 @@ impl Bands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_completion_keeps_the_remaining_work_but_uses_smaller_groups() {
+        for (goal, elapsed) in [(LIMIT_MS, 193.86), (20., 27.), (12., 15.)] {
+            let mut pressure = Pressure::default();
+            let mut work = Budget::guarded(65536, true);
+            let mut done = 0;
+            let mut sizes = vec![];
+            while done < 131072 {
+                let n = work.paths(1).min(131072 - done);
+                let ms = if done == 0 { elapsed } else { 2. };
+                let slow = pressure.observe([1., 1. + ms / 1000.], goal).unwrap();
+                assert_eq!(slow, done == 0);
+                work.observe(n, ms);
+                done += n;
+                sizes.push(n);
+            }
+            assert_eq!(sizes, [65536, 32768, 32768]);
+        }
+    }
+
+    #[test]
+    fn bad_receipts_stop_before_any_more_submissions() {
+        for bad in [
+            Err("device removed".to_owned()),
+            Err("command failed".to_owned()),
+            Ok([0., 1.]),
+            Ok([1., 1.]),
+            Ok([1., 0.9]),
+            Ok([1., f64::NAN]),
+            Ok([f64::INFINITY, f64::INFINITY]),
+            Ok([1., 1.25]),
+            Ok([1., 1.5]),
+        ] {
+            let mut pressure = Pressure::default();
+            let mut issued = 0;
+            let result: Result<(), String> =
+                [Ok([1., 1.11]), bad, Ok([2., 2.001])]
+                    .into_iter()
+                    .try_for_each(|receipt| {
+                        issued += 1;
+                        pressure.observe(receipt?, LIMIT_MS).map(|_| ())
+                    });
+            assert!(result.is_err());
+            assert_eq!(issued, 2);
+        }
+    }
+
+    #[test]
+    fn pressure_yields_then_recovers_or_stops_without_sleeping_in_tests() {
+        let mut p = Pressure::default();
+        assert_eq!(p.step(99., 100.).unwrap(), None);
+        assert_eq!(p.step(100., 100.).unwrap(), Some(0));
+        assert_eq!(p.step(125., 100.).unwrap(), Some(0));
+        assert_eq!(p.step(125., 100.).unwrap(), Some(16));
+        assert_eq!(p.step(125., 100.).unwrap(), Some(32));
+        assert_eq!(p.step(4., 100.).unwrap(), None);
+        for ms in [0, 0, 16, 32, 64, 128, 250] {
+            assert_eq!(p.step(120., 100.).unwrap(), Some(ms));
+        }
+        assert!(p.step(120., 100.).unwrap_err().contains("GPU is busy"));
+        for ms in [f64::NAN, f64::INFINITY, -1., 0., 250., 500.] {
+            assert!(Pressure::default().step(ms, 12.).is_err());
+        }
+    }
 
     #[test]
     fn only_costly_waves_grow_to_the_new_measured_budget() {
