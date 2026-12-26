@@ -1272,12 +1272,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 mesh_scene.lights.clear();
                 if !include_cameras_glb {
                     mesh_scene.cameras.clear();
-                    mesh_scene.animations.retain(|track| {
-                        !matches!(
-                            track.channel,
-                            neoblender_ir::AnimChannel::CameraPos | neoblender_ir::AnimChannel::CameraTarget
-                        )
-                    });
+                    mesh_scene.animations.retain(|track| !track.channel.is_camera());
                 }
                 if let Some(n) = bake_materials {
                     mesh_scene =

@@ -102,7 +102,11 @@ impl Default for Easing {
 
 impl Easing {
     pub fn from_name(name: &str) -> Self {
-        match name.to_ascii_lowercase().as_str() {
+        Self::try_from_name(name).unwrap_or_default()
+    }
+
+    pub fn try_from_name(name: &str) -> Option<Self> {
+        Some(match name.to_ascii_lowercase().as_str() {
             "linear" => Self::Linear,
             "ease_in" | "in" => Self::EaseIn,
             "ease_out" | "out" => Self::EaseOut,
@@ -122,8 +126,8 @@ impl Easing {
             "step" | "constant" => Self::Step,
             "catmull_rom" | "spline" | "hermite" => Self::CatmullRom,
             "slerp" | "quat" => Self::Slerp,
-            _ => Self::CubicInOut,
-        }
+            _ => return None,
+        })
     }
 
     pub fn eval(&self, raw_t: f64) -> f64 {
@@ -218,6 +222,11 @@ pub enum AnimChannel {
     Scale,
     CameraPos,
     CameraTarget,
+    /// Focal length in millimetres, focus distance in scene units
+    /// and dimensionless f-number. Each uses the first component.
+    CameraLens,
+    CameraFocus,
+    CameraFstop,
     BoneRotDeg {
         bone: String,
     },
@@ -228,6 +237,15 @@ pub enum AnimChannel {
         #[serde(default, skip_serializing_if = "is_zero")]
         chain: u32,
     },
+}
+
+impl AnimChannel {
+    pub fn is_camera(&self) -> bool {
+        matches!(
+            self,
+            Self::CameraPos | Self::CameraTarget | Self::CameraLens | Self::CameraFocus | Self::CameraFstop
+        )
+    }
 }
 
 fn is_zero(v: &u32) -> bool {
@@ -452,6 +470,45 @@ pub struct Rig {
 /// Bone delta transform, head and tail in world space by (rig, bone).
 pub type BoneTransforms = BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>;
 
+/// Animated lens settings at one frame. Leave unkeyed fields unset
+/// so edits to the camera's static values still take effect.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CameraOptics {
+    pub lens_mm: Option<f64>,
+    pub focus_distance: Option<f64>,
+    pub fstop: Option<f64>,
+}
+
+impl CameraOptics {
+    /// Scalar tracks use the first keyframe component. Ignore invalid
+    /// imported samples rather than producing a degenerate projection.
+    pub fn sample_track(&mut self, track: &AnimTrack, frame: f64) {
+        let slot = match track.channel {
+            AnimChannel::CameraLens => &mut self.lens_mm,
+            AnimChannel::CameraFocus => &mut self.focus_distance,
+            AnimChannel::CameraFstop => &mut self.fstop,
+            _ => return,
+        };
+        if let Some([value, _, _]) = track.sample(frame) {
+            if value > 0. && value.is_finite() {
+                *slot = Some(value);
+            }
+        }
+    }
+
+    pub fn apply(&self, camera: &mut crate::Camera) {
+        if let Some(value) = self.lens_mm {
+            camera.lens_mm = value;
+        }
+        if let Some(value) = self.focus_distance {
+            camera.dof_focus_dist = Some(value);
+        }
+        if let Some(value) = self.fstop {
+            camera.dof_fstop = Some(value);
+        }
+    }
+}
+
 /// Snapshot of evaluated world-space state at a given animation frame.
 #[derive(Debug, Clone, Default)]
 pub struct EvaluatedFrame {
@@ -461,5 +518,6 @@ pub struct EvaluatedFrame {
     pub bone_world: BoneTransforms,
     pub camera_pos: [f64; 3],
     pub camera_target: [f64; 3],
+    pub camera_optics: CameraOptics,
     pub scene_aabb: Aabb,
 }

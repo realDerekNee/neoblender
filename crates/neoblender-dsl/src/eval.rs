@@ -2947,6 +2947,7 @@ impl SceneSession {
 
             // === Animation Verbs ===
             "anim" => self.animate_object(&a, raw_args.len()),
+            "anim_cam" => self.animate_camera(&a, raw_args.len()),
             "turntable" => {
                 let target_id = a.str_or(0, "target", "")?;
                 let (f0, f1) = a
@@ -3410,6 +3411,7 @@ impl SceneSession {
                     "look",
                     "cam",
                     "anim",
+                    "anim_cam",
                     "turntable",
                     "orbit_cam",
                     "dolly_cam",

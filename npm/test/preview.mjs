@@ -124,6 +124,33 @@ for (const denoise of [false, true, 'guided']) {
   assert.throws(() => sliced.partialPixels, /freed/);
 }
 
+// Compare a subframe to an independently authored, fixed lens. Changing
+// all three numbers must reach Studio (projection) and both tracer paths.
+const optics = new Scene();
+const fixed = new Scene();
+const subject = `env("solid",color=#131722,strength=.3)
+b = box(.55,.4,.5) | mat("emissive_cyan",emission_strength=1)
+cam("hero",pos=(0,-2,0),target=(0,0,0),lens=`;
+let at;
+try {
+  optics.eval(subject + '27)\nanim_cam("hero",0..4,lens=(32,64),focus=(.5,1.5),fstop=(.5,1.5),ease="linear")');
+  fixed.eval(subject + '52,dof_focus=1.125,dof_fstop=1.125)');
+  const opts = { width: 53, height: 35, frame: 2.5, samples: 4, denoise: false };
+  const studio = { ...opts, view: 'camera' };
+  assert.deepEqual(optics.renderStudio(studio), fixed.renderStudio(studio));
+  assert.notDeepEqual(optics.renderStudio({ ...studio, frame: 0 }), fixed.renderStudio(studio));
+  const target = fixed.renderPathtrace(opts).png;
+  assert.deepEqual(optics.renderPathtrace(opts).png, target);
+  at = optics.createPreview(opts);
+  at.advance(1);
+  at.advance(3);
+  assert.deepEqual(at.png(), target);
+} finally {
+  at?.free();
+  fixed.free();
+  optics.free();
+}
+
 const snapshot = scene.createPreview(size);
 assert.throws(() => snapshot.setDenoise('guided'), /denoising enabled/);
 const expected = scene.renderPathtrace({ ...size, denoise: false, samples: 3 }).png;

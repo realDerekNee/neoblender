@@ -1247,7 +1247,20 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     let mut cameras_json = Vec::new();
     for camera in &scene.cameras {
         let idx = nodes_json.len();
-        let [position, target] = clip.camera(camera);
+        let [position, target, lens, focus, fstop] = clip.camera(camera);
+        let has_optics = lens.is_some() || focus.is_some() || fstop.is_some();
+        let mut first;
+        let camera = if has_optics {
+            let mut optics = neoblender_ir::CameraOptics::default();
+            for tr in [lens, focus, fstop].into_iter().flatten() {
+                optics.sample_track(tr, scene.timeline.start_frame as f64);
+            }
+            first = camera.clone();
+            optics.apply(&mut first);
+            &first
+        } else {
+            camera
+        };
         let sample = |f: f64| {
             let p = position.and_then(|tr| tr.sample(f)).unwrap_or(camera.position);
             let t = target.and_then(|tr| tr.sample(f)).unwrap_or(camera.target);
@@ -1272,7 +1285,18 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
         } else {
             json!({"yfov":camera.fov_y_rad(4.0/3.0),"znear":0.01,"zfar":1000.0})
         };
-        cameras_json.push(json!({"name":camera.id,"type":"perspective","perspective":projection}));
+        let mut definition = json!({"name":camera.id,"type":"perspective","perspective":projection});
+        // Core glTF animates node transforms, not lens parameters. Give
+        // all viewers the first projection and retain editable tracks for
+        // applications which understand NeoBlender camera extras.
+        if has_optics {
+            definition["extras"]["neoblenderOptics"] = json!({
+                "timeline": scene.timeline, "metersPerUnit": unit_scale, "sensorWidthMm": camera.sensor_width_mm,
+                "lensMm": camera.lens_mm, "focusDistance": camera.dof_focus_dist, "fstop": camera.dof_fstop,
+                "tracks": ([lens,focus,fstop].into_iter().flatten().collect::<Vec<_>>()),
+            });
+        }
+        cameras_json.push(definition);
         nodes_json.push(node);
         root_nodes.push(idx);
         if scene.timeline.is_animated() && (position.is_some() || target.is_some()) {

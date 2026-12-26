@@ -345,6 +345,10 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
     Use `anim(b, frame=12, to_pos=(1,0,0))` for a single target value.
     Editing a span replaces its interior keys on that channel. Adjacent legs
     share the previous endpoint. Other channels keep their keys.
+- `anim_cam("hero",0..48,lens=(35,60),focus=(2,4),fstop=(1.4,2.8),ease="smooth")`
+  - Define the camera first. Use any subset of these channels. Give a positive number or a pair of absolute endpoints. A single key takes one number, e.g. `anim_cam("hero",frame=20.5,lens=48)`.
+  - Lens is in mm, focus in scene units along the viewing axis, fstop at least 0.1. For focus, enable depth of field with `cam(...,dof_fstop=...)` or an animated `fstop`. With no focus value the target distance is used.
+  - Combine with camera motion. Keys hold outside their span. Use `linear`, `smooth`, `cubic_in_out` (default) or `step`. Studio shows zoom. Use path tracing to see blur. See [Relay](examples/09_relay.nb).
 - `anim(obj, 0..60, move=(0,0,1), rot=(0,0,180), scale=(1.2,1.2,1.2), ease="cubic_in_out")`
   - `move=` and `rot=` are offsets from the object's **rest** transform or the explicit `from_pos=` and `from_rot=`. Use `to_pos=`, `to_rot=` (Euler degrees) and `to_scale=` for absolute endpoints. `scale=` also sets the end scale. Choose one endpoint per channel.
   - For a continuous turn followed by a stop, use `anim(b,0..24,from_rot=(0,0,30),to_rot=(0,0,390),ease="linear")`. A single key such as `anim(b,frame=24,to_scale=0)` can collapse the part. Define the object before using `anim`. Misspelled channels, missing endpoints and conflicting options are errors.

@@ -279,6 +279,17 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
         };
         let mut pose = evaluate_frame(&scene, 0.);
         let sharp = evaluate(&pose, 1);
+        pose.camera_optics.lens_mm = Some(85.);
+        let tele = evaluate(&pose, 1);
+        assert_ne!(tele, sharp);
+        pose.camera_optics.fstop = Some(0.5);
+        pose.camera_optics.focus_distance = Some(0.75);
+        let defocused = evaluate(&pose, 1);
+        assert_ne!(defocused, tele);
+        pose.camera_optics.focus_distance = Some(6.);
+        assert_ne!(evaluate(&pose, 1), defocused);
+        pose.camera_optics = Default::default();
+        assert_eq!(evaluate(&pose, 1), sharp);
         pose.camera_pos[0] += 1.8;
         pose.camera_target[0] += 1.8;
         assert_ne!(evaluate(&pose, 1), sharp);

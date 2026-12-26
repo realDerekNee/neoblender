@@ -682,7 +682,8 @@ fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> P
 /// Which objects the active camera clips or has behind it at `frame`, for a picture of `aspect` (width / height;
 /// anything not positive and finite counts as 16 / 9).
 pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> CameraFramingReport {
-    let cam = scene.active_camera();
+    let mut cam = scene.active_camera();
+    frame.camera_optics.apply(&mut cam);
     let eye = Vec3::from_array(frame.camera_pos);
     let target = Vec3::from_array(frame.camera_target);
     let up = Vec3::from_array(cam.up_at(frame.frame));

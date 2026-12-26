@@ -1,7 +1,7 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
-    apply_axis_limits as apply_limits, Aabb, AnimChannel, AnimTrack, Camera, Constraint, EvaluatedFrame, Mat4,
-    MeshPose, Quat, Rig, Scene, SceneObject, SceneObservation, Transform, TriMesh, Vec3,
+    apply_axis_limits as apply_limits, Aabb, AnimChannel, AnimTrack, Camera, CameraOptics, Constraint, EvaluatedFrame,
+    Mat4, MeshPose, Quat, Rig, Scene, SceneObject, SceneObservation, Transform, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -38,7 +38,11 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
                 let t = trs_override.entry(id).or_insert(obj.transform);
                 apply_trs(t, &track.channel, val);
             }
-            AnimChannel::CameraPos | AnimChannel::CameraTarget => {}
+            AnimChannel::CameraPos
+            | AnimChannel::CameraTarget
+            | AnimChannel::CameraLens
+            | AnimChannel::CameraFocus
+            | AnimChannel::CameraFstop => {}
             AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. } => rigs.add(track),
         }
     }
@@ -97,7 +101,7 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
         }
     }
 
-    let cam = active_pose(scene, frame, &object_aabb, scene_aabb);
+    let (cam, camera_optics) = camera_pose(scene, scene.active_camera(), true, frame, &object_aabb, scene_aabb);
     EvaluatedFrame {
         frame,
         object_world,
@@ -105,15 +109,23 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
         bone_world,
         camera_pos: cam.position,
         camera_target: cam.target,
+        camera_optics,
         scene_aabb,
     }
 }
 
-fn active_pose(scene: &Scene, frame: f64, bounds: &BTreeMap<String, Aabb>, scene_bounds: Aabb) -> Camera {
-    let mut camera = scene.active_camera();
+fn camera_pose(
+    scene: &Scene,
+    mut camera: Camera,
+    active: bool,
+    frame: f64,
+    bounds: &BTreeMap<String, Aabb>,
+    scene_bounds: Aabb,
+) -> (Camera, CameraOptics) {
     let mut positioned = false;
+    let mut optics = CameraOptics::default();
     for track in &scene.animations {
-        if track.target_id != camera.id && track.target_id != "main" {
+        if track.target_id != camera.id && !(active && track.target_id == "main") {
             continue;
         }
         match track.channel {
@@ -128,14 +140,19 @@ fn active_pose(scene: &Scene, frame: f64, bounds: &BTreeMap<String, Aabb>, scene
                     camera.target = v;
                 }
             }
+            // Only the older motion verbs use "main" as an alias.
+            // Named optical tracks belong to exactly one camera.
+            _ if track.target_id == camera.id => optics.sample_track(track, frame),
             _ => {}
         }
     }
     if !positioned {
         auto_frame_camera(scene, &mut camera, bounds, scene_bounds);
     }
-
-    camera
+    // Frame the subject with the authored lens before applying a zoom.
+    // Otherwise auto-framing would move the camera to undo the zoom.
+    optics.apply(&mut camera);
+    (camera, optics)
 }
 
 fn apply_trs(t: &mut Transform, channel: &AnimChannel, value: [f64; 3]) {
@@ -179,7 +196,7 @@ impl<'s> IndependentTracks<'s> {
                 AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
                     affected.entry(&track.target_id).or_default().push(track);
                 }
-                AnimChannel::CameraPos | AnimChannel::CameraTarget => {}
+                _ if track.channel.is_camera() => {}
                 _ => return None,
             }
         }
@@ -248,7 +265,8 @@ impl<'s> IndependentTracks<'s> {
                 }
             }
         }
-        let camera = active_pose(scene, f, &ev.object_aabb, ev.scene_aabb);
+        let (camera, optics) = camera_pose(scene, scene.active_camera(), true, f, &ev.object_aabb, ev.scene_aabb);
+        ev.camera_optics = optics;
         ev.camera_pos = camera.position;
         ev.camera_target = camera.target;
     }
@@ -378,35 +396,15 @@ fn auto_frame_camera(scene: &Scene, cam: &mut Camera, object_aabb: &BTreeMap<Str
 /// Camera `id` (or the active camera for `None`) with its animated or auto-framed position and target at the
 /// evaluated frame. [`evaluate_frame`] resolves only the active camera; this does the same for any camera.
 pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option<Camera> {
-    let active = scene.active_camera();
+    let mut active = scene.active_camera();
     if id.is_none_or(|id| id == active.id) {
-        let mut cam = active;
-        cam.position = ev.camera_pos;
-        cam.target = ev.camera_target;
-        return Some(cam);
+        active.position = ev.camera_pos;
+        active.target = ev.camera_target;
+        ev.camera_optics.apply(&mut active);
+        return Some(active);
     }
-    let mut cam = scene.cameras.iter().find(|c| Some(c.id.as_str()) == id)?.clone();
-    let mut animated = false;
-    for track in scene.animations.iter().filter(|t| t.target_id == cam.id) {
-        match track.channel {
-            AnimChannel::CameraPos => {
-                animated = true;
-                if let Some(v) = track.sample(ev.frame) {
-                    cam.position = v;
-                }
-            }
-            AnimChannel::CameraTarget => {
-                if let Some(v) = track.sample(ev.frame) {
-                    cam.target = v;
-                }
-            }
-            _ => {}
-        }
-    }
-    if !animated {
-        auto_frame_camera(scene, &mut cam, &ev.object_aabb, ev.scene_aabb);
-    }
-    Some(cam)
+    let cam = scene.cameras.iter().find(|c| Some(c.id.as_str()) == id)?.clone();
+    Some(camera_pose(scene, cam, false, ev.frame, &ev.object_aabb, ev.scene_aabb).0)
 }
 
 /// Apply object-level animation constraints (`LookAt`, `CopyLocation`, `CopyRotation`, `LimitLocation`).

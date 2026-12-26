@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import bpy
 from mathutils import Vector
-from compiler import _build_camera
+from compiler import _build_camera, _build_animations
 
 scene = bpy.context.scene
 small = (Vector((-1, -1, -1)), Vector((1, 1, 1)))
@@ -20,3 +20,28 @@ assert cam.data.clip_end > 3550.0
 cam = _build_camera(scene, {"id": "explicit", "position": [0, -2750, 0], "clip_start": 5.0, "clip_end": 3500.0}, {}, large)
 assert cam.data.clip_start == 5.0 and cam.data.clip_end == 3500.0
 print("camera clipping regression: small defaults, large bounds, explicit planes OK")
+
+# Animate lens data on one specific camera, independent of the active one.
+spec = {"id": "macro", "position": [0, -3, 0], "target": [0, 0, 0], "dof_focus_dist": .021}
+macro = _build_camera(scene, spec, {}, animate_dof=True)
+assert macro.data.dof.use_dof
+assert abs(macro.data.dof.focus_distance - .021) < 1e-6
+untouched = cam.data.lens
+tracks = [
+    {"target_id": "macro", "channel": {"kind": kind}, "keyframes": [
+        {"frame": f, "value": [v] * 3, "easing": {"type": "linear"}}
+        for f, v in [(3, end), (1, start)]
+    ]}
+    for kind, start, end in [
+        ("camera_lens", 35, 75),
+        ("camera_focus", .016, .032),
+        ("camera_fstop", 1, 4),
+    ]
+]
+_build_animations(scene, tracks, {}, {"macro": macro, "explicit": cam}, {macro.name: spec}, {}, {})
+scene.frame_set(2)
+assert abs(macro.data.lens - 55.) < 1e-5
+assert abs(macro.data.dof.focus_distance - .024) < 1e-6
+assert abs(macro.data.dof.aperture_fstop - 2.5) < 1e-5
+assert cam.data.lens == untouched and not cam.data.dof.use_dof
+print("camera animation regression passed")

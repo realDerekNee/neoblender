@@ -168,7 +168,9 @@ fn write_frames<F: Borrow<EvaluatedFrame> + Sync>(
             let first = batch[runs[0].0].borrow();
             if !runs.iter().all(|&(i, _)| {
                 let view = batch[i].borrow();
-                view.camera_pos == first.camera_pos && view.camera_target == first.camera_target
+                view.camera_pos == first.camera_pos
+                    && view.camera_target == first.camera_target
+                    && view.camera_optics.lens_mm == first.camera_optics.lens_mm
             }) {
                 return None;
             }
@@ -376,6 +378,7 @@ mod tests {
             0., 2., 2., 6.1, 8., 8., 8., 8., 5., 1., 1., 0., 2., 2., 3., 4., 4., 4., 4., 4., 5., 1., 0.,
         ];
         for src in [
+            "a=box(.5,.8,.3)\ncam(\"c\",pos=(0,-3,0),target=(0,0,0))\nanim_cam(\"c\",0..10,lens=(25,75),ease=\"linear\")",
             "a=box(.5,.8,.3)\ncam(\"c\",pos=(0,-3,0),target=(0,0,0))\norbit_cam(\"c\",target=(0,0,0),0..10,deg=80,elev=22,radius=3.4,start_angle=-50,ease=\"linear\")",
             "rig(\"r\") { bone(\"k\") }\na=cube(.2)|move(0,0,.8)|skin(\"r\")\npose(\"r\",\"k\",0..10,to=(0,80,0))\ncam(\"c\",pos=(0,-3,0),target=(0,0,.4))",
         ] {
