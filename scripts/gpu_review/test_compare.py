@@ -8,6 +8,18 @@ from compare import (ENGINES, MINIMUM, build, main_checks, neo_receipt, prefligh
 
 
 class GuardTests(unittest.TestCase):
+    def test_worker_cache_never_reaches_the_next_renderer(self):
+        from tempfile import TemporaryDirectory
+        from compare import worker_home
+        original = {"HOME": "original"}
+        ctx = SimpleNamespace(env=original)
+        with TemporaryDirectory() as tmp:
+            with self.assertRaises(RuntimeError), worker_home(ctx, Path(tmp) / "main"):
+                self.assertEqual(ctx.env["NB_CACHE_DIR"], str(Path(tmp) / "main"))
+                raise RuntimeError("stop")
+        self.assertIs(ctx.env, original)
+        self.assertNotIn("NB_CACHE_DIR", original)
+
     @patch("compare.subprocess.run")
     @patch("compare.shutil.disk_usage")
     def test_no_build_below_floor(self, usage, run):

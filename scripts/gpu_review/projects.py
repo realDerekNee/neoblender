@@ -240,6 +240,12 @@ class Project(Frame):
                 src = stem.with_suffix(ext)
                 if src.is_file():
                     src.replace(dest / ("frame" + ext))
+            if role == "candidate" and not (dest / "frame.png").exists():
+                for i in (1, 0):
+                    partial = stem.parent / f"{i}.png"
+                    if partial.is_file():
+                        partial.replace(dest / f"partial-{i}.png")
+                        break
         cmd, = t.meta["commands"]
         png, rgb = dest / "frame.png", dest / "frame.rgb"
         receipt.update(raw_ms=times, first_ms=times[0], warm_ms=warm(times),

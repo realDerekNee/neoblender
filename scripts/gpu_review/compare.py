@@ -1,5 +1,6 @@
 """Fresh, interleaved Metal stills. Default invocation only checks the fixtures."""
 import argparse
+from contextlib import contextmanager
 import hashlib
 import importlib.util
 import json
@@ -210,6 +211,19 @@ def compare(ctx, images, metrics, left, right):
     return dict(passed=linear and not bad, linear=linear, failed_crops=bad)
 
 
+@contextmanager
+def worker_home(ctx, home):
+    """Keep each Neo cache out of subsequent Cycles and display workers."""
+    original = ctx.env
+    if home is not None:
+        home.mkdir(parents=True, exist_ok=True)
+        ctx.env = dict(original, HOME=str(home), NB_CACHE_DIR=str(home))
+    try:
+        yield
+    finally:
+        ctx.env = original
+
+
 def measure(ctx, ref, binaries, folder, index, seed, *, process_guard=None):
     import oidn_commands
     ctx.temp = ctx.out = folder / str(seed)
@@ -228,30 +242,28 @@ def measure(ctx, ref, binaries, folder, index, seed, *, process_guard=None):
                                   rt=cy["transport"]["rt"], denoiser=cy["sampling"]["denoiser"],
                                   sampling=cy["sampling"], adaptive_checks=None)
         for role in order:
-            if process_guard is not None:
-                home = folder / "cache" / role
-                home.mkdir(parents=True, exist_ok=True)
-                ctx.env.update(HOME=str(home), NB_CACHE_DIR=str(home))
-            if role == "main":
-                films[role], hashes[role], clocks[role], peaks[role], receipts[role] = main_film(
-                    ctx, t, binaries[role], seed)
-                tag = "main"
-            else:
-                dest = CandidateTicket(t, binaries[role])
-                films[role], hashes[role], clocks[role], means, info = ctx.native(dest, seed)
-                receipts[role] = neo_receipt(info["result"], info["hot"], info["sampling"],
-                                             means["Combined"], None)
-                receipts[role]["camera_log"] = f"tickets/{label}/native.json"
-                peaks[role] = info["max_command_ms"]
-                check(peaks[role] < 100 and "NB_OIDN_LIMIT " not in (t.path / "native.log").read_text(),
-                      "candidate Metal command out of budget")
-                tag = "native"
-            log = (t.path / (tag + ".log")).read_text()
-            if process_guard is not None:
-                evidence = process_guard(log, cy["transport"]["devices"])
-                receipts[role].update(process_guard=evidence, devices=[evidence["device"]])
-                peaks[role + "_process"] = evidence["peak_ms"]
-            peaks[role + "_trace"] = serial_receipt(log)
+            home = folder / "cache" / role if process_guard is not None else None
+            with worker_home(ctx, home):
+                if role == "main":
+                    films[role], hashes[role], clocks[role], peaks[role], receipts[role] = main_film(
+                        ctx, t, binaries[role], seed)
+                    tag = "main"
+                else:
+                    dest = CandidateTicket(t, binaries[role])
+                    films[role], hashes[role], clocks[role], means, info = ctx.native(dest, seed)
+                    receipts[role] = neo_receipt(info["result"], info["hot"], info["sampling"],
+                                                 means["Combined"], None)
+                    receipts[role]["camera_log"] = f"tickets/{label}/native.json"
+                    peaks[role] = info["max_command_ms"]
+                    check(peaks[role] < 100 and "NB_OIDN_LIMIT " not in (t.path / "native.log").read_text(),
+                          "candidate Metal command out of budget")
+                    tag = "native"
+                log = (t.path / (tag + ".log")).read_text()
+                if process_guard is not None:
+                    evidence = process_guard(log, cy["transport"]["devices"])
+                    receipts[role].update(process_guard=evidence, devices=[evidence["device"]])
+                    peaks[role + "_process"] = evidence["peak_ms"]
+                peaks[role + "_trace"] = serial_receipt(log)
     oidn = oidn_commands.collect(t.path, t.meta)
     # Matched CI builds can carry a whole-process guard instead of the
     # optional OIDN probe. Its peak cannot stand in for a filter-only peak.
