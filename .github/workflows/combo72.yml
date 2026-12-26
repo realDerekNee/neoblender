@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 466e39859742bc7188224d4dfc0b2e077d2a11cb
+          ref: a3fcfeba69dea43ea7ed404a47512ade7415aa78
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
@@ -47,6 +47,31 @@ jobs:
             region_sees_highlights_beyond_the_crop_and_their_displaced_channels
             large_world_draws_reach_adjacent_buckets_and_fractional_thresholds
             appending_explicit_endpoints_matches_replacing_the_same_span
+            guided_weights_keep_zero_distances_and_reject_invalid_normals
+            paired_guided_matches_independent_taps_at_all_boundaries
+            quiet_axis_restores_resolved_ridges_without_growing_a_printed_edge
+            broad_filter_rejects_a_broken_pair_and_the_far_side_of_focus
+            flat_or_incomplete_inputs_are_noops_including_narrow_images
+            reconstruction_is_identical_inside_the_existing_crop_margin
+            reconstructs_an_intermittent_single_pixel_reflection_without_widening_it
+            a_short_glint_on_a_bevel_is_not_a_continuous_stripe
+            a_crop_matches_the_whole_image_even_across_an_uneven_strip_boundary
+            skips_sky_wide_footprints_and_missing_guides
+            change_is_measured_relative_to_space_and_the_lengths_of_both_halves
+            a_swept_reflection_gets_no_light_from_fixed_or_defocused_neighbors
+            paired_joint_matches_separate_taps_with_unequal_radii
+            fused_pilot_matches_three_full_plane_passes
+            only_cpu_guided_records_depend_on_the_contour_filter
+            old_guided_lens_records_cannot_be_patched_across_filters
+            regions_parse_as_pixels_or_fractions
+            windows_cover_the_margin_on_the_unet_grid
+            composite_changes_only_the_region
+            guided_chroma_record_prevents_editing_after_unsetting_the_flag
+            integer_settings_do_not_inherit_camera_tolerance
+            oversized_window_and_broken_undo_records_never_wrap
+            failed_last_rename_preserves_previous_undo_and_never_leaves_new_one
+            concurrent_writers_publish_complete_pairs
+            revert_file_carries_its_region
           )
           cargo test --locked --workspace --exclude neoblender-bridge --lib --tests -- --test-threads=1 "${cases[@]}" | tee "$RUNNER_TEMP/tests"
           for name in "${cases[@]}"; do
@@ -58,7 +83,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 466e39859742bc7188224d4dfc0b2e077d2a11cb
+          ref: a3fcfeba69dea43ea7ed404a47512ade7415aa78
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
