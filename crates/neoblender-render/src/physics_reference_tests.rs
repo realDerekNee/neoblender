@@ -37,6 +37,65 @@ fn direction(mu: f32, phi: f32) -> [f32; 3] {
 }
 
 #[test]
+fn shared_exit_layers_match_evaluating_lobes_individually() {
+    use neoblender_ir::RayVisibility;
+    let masks = [
+        0,
+        RayVisibility::GLOSSY,
+        RayVisibility::DIFFUSE,
+        RayVisibility::TRANSMISSION,
+    ];
+    for roughness in [0., 0.005, 0.03, 0.2, 0.55, 0.98] {
+        for (metallic, transmission, clearcoat) in [(0., 0., 0.), (0., 0., 0.8), (0.24, 0.2, 0.6), (1., 0., 1.)] {
+            let material = Material {
+                base_color: [0.02, 0.75, 0.1],
+                roughness,
+                metallic,
+                transmission,
+                ior: 1.53,
+                clearcoat,
+                clearcoat_roughness: roughness * 0.75,
+                ..Default::default()
+            };
+            for blur in [0., 0.23] {
+                for mu in [0.01, 0.21, 0.65, 1.] {
+                    let wi = direction(mu, 0.1);
+                    let mut c = closure_with_blur(&material, wi, blur);
+                    assert!(c.sw_sum > 0.);
+                    // Perturb each normal separately. Hidden lobes and
+                    // lobes seen from the back cannot supply a cached value.
+                    for (i, l) in c.lobes.iter_mut().enumerate() {
+                        l.n = direction(0.76 + i as f32 * 0.05, 1.2 * i as f32);
+                    }
+                    for phi in [0., 1., 2., 3., 4., 5.] {
+                        for z in [-0.6, -0.01, 0., 0.025, 0.5, 1.] {
+                            let wo = direction(z, phi);
+                            let trans = dot(c.ng, wo) < 0.;
+                            for hidden in masks {
+                                let (f, p) = if hidden == 0 {
+                                    eval_closure(&c, wi, wo)
+                                } else {
+                                    eval_closure_masked(&c, wi, wo, hidden)
+                                };
+                                let mut value = [0.; 3];
+                                let mut density = 0.;
+                                for l in c.lobes.iter().filter(|l| lobe_ray(l.kind, trans) & hidden == 0) {
+                                    let (v, d) = compensated_lobe(&c, l, wi, wo, trans);
+                                    value = add(value, v);
+                                    density += l.sw * d;
+                                }
+                                assert_eq!(f.map(f32::to_bits), value.map(f32::to_bits));
+                                assert_eq!(p.to_bits(), (density / c.sw_sum).to_bits());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn only_glass_transmits_in_a_layered_material() {
     let mat = Material {
         metallic: 0.25,

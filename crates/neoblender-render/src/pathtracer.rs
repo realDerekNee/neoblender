@@ -2413,6 +2413,30 @@ pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 
     ]
 }
 
+// Upper layers are visited before the lobes below them. On a
+// reciprocal path the GGX lookup needed for multiple scattering can
+// also supply the reflectance used on exit. The values are local to
+// one outgoing direction and must never survive a change of light.
+#[derive(Default)]
+struct ExitLayers {
+    coat: Option<f32>,
+    spec: Option<f32>,
+}
+
+impl ExitLayers {
+    #[inline]
+    fn outgoing_loss(&mut self, c: &Closure, l: &Lobe, mu: f32) -> f32 {
+        let slot = match l.kind {
+            LobeKind::Coat if c.lobes.len() > 1 => &mut self.coat,
+            LobeKind::Spec if c.lobes.last().is_some_and(|v| v.kind == LobeKind::Diffuse) => &mut self.spec,
+            _ => return residual_energy(l, mu).0,
+        };
+        let (reflection, loss) = layer_energy(l.intrinsic, mu, l.eta);
+        *slot = Some(reflection);
+        loss.0
+    }
+}
+
 // For a buried glossy reflection use the largest reciprocal transmission
 // bounded by the coat on both legs: min(Ti, To). This coincides with Ti
 // in the smooth mirror limit. The incident factor Ti = 1 - coat.sw is
@@ -2423,6 +2447,10 @@ pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+    exit_with_layers(c, kind, wo, &ExitLayers::default())
+}
+
+fn exit_with_layers(c: &Closure, kind: LobeKind, wo: [f32; 3], layers: &ExitLayers) -> f32 {
     if !c.reciprocal {
         return 1.;
     }
@@ -2434,7 +2462,10 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
     let mut exit = 1.0_f32;
     if let Some(l) = coat {
-        exit -= l.weight[0] * layer_reflection(l.intrinsic, dot(wo, l.n).abs(), l.eta);
+        exit -= l.weight[0]
+            * layers
+                .coat
+                .unwrap_or_else(|| layer_reflection(l.intrinsic, dot(wo, l.n).abs(), l.eta));
         if kind == LobeKind::Spec {
             let entry = 1. - l.sw;
             return if entry > 0. { exit.min(entry) / entry } else { 0. };
@@ -2448,7 +2479,7 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     let mut returned_mean = 0.;
     if let Some(l) = spec {
         let mu = dot(wo, l.n).abs();
-        let mut escaped = layer_reflection(l.intrinsic, mu, l.eta);
+        let mut escaped = layers.spec.unwrap_or_else(|| layer_reflection(l.intrinsic, mu, l.eta));
         if let Some(upper) = coat {
             let (blocked, mean) = coat::loss(l.intrinsic, mu, l.eta, upper.intrinsic);
             if exit > 0. {
@@ -2488,7 +2519,19 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
     glass_energy_multiplier(l.intrinsic, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
 }
 
+#[cfg(test)]
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
+    evaluate_layer(c, l, wi, wo, trans, &mut ExitLayers::default())
+}
+
+fn evaluate_layer(
+    c: &Closure,
+    l: &Lobe,
+    wi: [f32; 3],
+    wo: [f32; 3],
+    trans: bool,
+    layers: &mut ExitLayers,
+) -> ([f32; 3], f32) {
     // Only glass has support below the geometric surface. On the
     // reflection side the residual cosine lobe vanishes below the shading
     // normal as well. Reject these directions before fetching any tables.
@@ -2518,7 +2561,7 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
         f = mul(f, glass_gain(l, wi, wo));
     } else if !trans && mu > 0. && di > 0. {
         pdf += p * mu * FRAC_1_PI;
-        let out = residual_energy(l, mu).0;
+        let out = layers.outgoing_loss(c, l, mu);
         let factor = di * out * mu * FRAC_1_PI / da.max(1e-8);
         let fresnel = fresnel_dielectric_fss(l.eta);
         let color = match l.kind {
@@ -2529,7 +2572,7 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
         let ms = color.map(|x| multi_tint(x, 1. - da));
         f = add(f, scale(mul(l.weight, ms), factor));
     }
-    (scale(f, exit_layer(c, l.kind, wo)), pdf)
+    (scale(f, exit_with_layers(c, l.kind, wo, layers)), pdf)
 }
 
 /// Full closure evaluation with one-sample MIS over lobes.
@@ -2537,8 +2580,9 @@ fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
+    let mut layers = ExitLayers::default();
     for l in &c.lobes {
-        let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
+        let (fl, pl) = evaluate_layer(c, l, wi, wo, geo_trans, &mut layers);
         f = add(f, fl);
         pdf += l.sw * pl;
     }
@@ -2560,8 +2604,9 @@ fn eval_closure_masked(c: &Closure, wi: [f32; 3], wo: [f32; 3], hidden: u32) -> 
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
+    let mut layers = ExitLayers::default();
     for l in c.lobes.iter().filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0) {
-        let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
+        let (fl, pl) = evaluate_layer(c, l, wi, wo, geo_trans, &mut layers);
         f = add(f, fl);
         pdf += l.sw * pl;
     }
