@@ -5,6 +5,8 @@ use neoblender_ir::{Mat4, Material, ProceduralTex, Quat, TriMesh, Vec3};
 use neoblender_kernel::{loft_rings, make_box, make_cone};
 use std::f64::consts::TAU;
 
+mod backdrop;
+
 type Color = [f32; 3];
 const AIR: Color = [0.58, 0.68, 0.76];
 const MAX_BLOCKS: usize = 4096;
@@ -55,6 +57,9 @@ impl SceneSession {
         let (pos, kw): (&[&str], &[&str]) = match name {
             "tree" | "shrub" => (&["h", "w"], &["bark"]),
             "ridge" => (&["w", "h", "depth"], &["layers"]),
+            "tunnel" => (&["w", "h", "depth"], &["span", "rise", "stone"]),
+            "masonry" => (&["w", "h", "depth"], &["opening", "tile", "gap"]),
+            "grove" => (&["w", "h", "depth"], &["kind", "count", "layers"]),
             "paving" => (&["w", "d", "h"], &["tile", "gap", "curb", "edge"]),
             "curb" => (&["length", "w", "h"], &["step"]),
             "path" | "road" => (&["path", "w", "h"], &["curb", "edge", "step"]),
@@ -98,6 +103,9 @@ impl SceneSession {
         match name {
             "tree" | "shrub" => site.plant(a, name == "shrub"),
             "ridge" => site.ridge(a),
+            "tunnel" => site.tunnel(a),
+            "masonry" => site.masonry(a),
+            "grove" => site.grove(a),
             "paving" => site.paving(a),
             _ => site.strip(a, name),
         }
@@ -105,8 +113,12 @@ impl SceneSession {
         site.mesh.compute_normals(35.);
         site.mesh.compute_box_uvs();
         let mut part = MeshPart::from_mesh(site.mesh);
-        let scenery = matches!(name, "tree" | "shrub" | "ridge");
-        part.tags = vec![name.into(), if scenery { "backdrop" } else { "floor" }.into()];
+        part.tags.push(name.into());
+        match name {
+            "tree" | "shrub" | "ridge" | "grove" => part.tags.push("backdrop".into()),
+            "tunnel" | "masonry" => {}
+            _ => part.tags.push("floor".into()),
+        }
         // Publish only used materials. Small surfaces can use fewer stone tones.
         let mut used = vec![false; site.materials.len()];
         for &slot in &site.slots {

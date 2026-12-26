@@ -116,7 +116,7 @@ pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) ->
         });
         let cover = !has("edge_ok")
             && (has("cover")
-                || (!["tree", "shrub", "ridge", "path", "road", "curb"]
+                || (!["tree", "shrub", "grove", "ridge", "path", "road", "curb"]
                     .iter()
                     .any(|s| has(s))
                     && (has("floor")

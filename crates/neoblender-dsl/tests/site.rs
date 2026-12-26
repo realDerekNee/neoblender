@@ -156,6 +156,15 @@ fn invalid_or_unbounded_requests_leave_the_previous_scene_alone() {
         ("tree(seed=1.2)", "seed"),
         ("tree(detail=3)", "detail"),
         ("ridge(layers=7)", "layers"),
+        ("tunnel(3,3,4,span=5)", "span"),
+        ("tunnel(3,3,4,rise=3)", "rise"),
+        ("masonry(6,4,opening=(-2,0,3,2))", "jamb"),
+        ("masonry(6,4,opening=(0,1,2,3))", "lintel"),
+        ("masonry(6,4,opening=(2,3))", "opening"),
+        ("masonry(60,40,tile=(.02,.02))", "4096"),
+        ("grove(layers=0)", "layers"),
+        ("grove(count=32,layers=4)", "96"),
+        ("grove(kind=\"giant\")", "kind"),
         ("ridge(fade=2)", "fade"),
         ("tree(colour=#fff)", "colour"),
         ("paving(8,4,curb=2)", "curb"),
@@ -175,4 +184,87 @@ fn invalid_or_unbounded_requests_leave_the_previous_scene_alone() {
         assert_eq!(summary.object_count, 1);
         assert_eq!(summary.objects["keep"].hash, before.objects["keep"].hash);
     }
+}
+
+fn closed_parts(s: &SceneSession, backdrop: bool) {
+    for (id, obj) in &s.scene.objects {
+        let mesh = &s.scene.meshes[&obj.mesh_id];
+        let stats = mesh.topology_stats();
+        assert!(stats.watertight && stats.degenerate_tris == 0, "{id}: {stats:?}");
+        assert!(mesh.signed_volume() > 0., "{id}");
+        assert!(s.scene.materials.contains_key(&obj.material_id));
+        assert!(!obj.tags.iter().any(|tag| tag == "floor"));
+        assert_eq!(obj.tags.iter().any(|tag| tag == "backdrop"), backdrop);
+    }
+}
+
+#[test]
+fn tunnel_has_a_clear_bore_and_an_embankment_on_both_sides() {
+    for detail in 0..=2 {
+        let (s, summary) = scene(&format!(
+            "hill=tunnel(4,5,9,span=16,rise=9,detail={detail},seed=27,stone=#cfbc99)"
+        ));
+        size(&summary, [16., 9., 9.]);
+        close(summary.bounds_min[2], 0.);
+        closed_parts(&s, false);
+        let frame = evaluate_frame(&s.scene, 0.);
+        let hit = |x, z| measure_ray(&s.scene, &frame, [x, -12., z], [0., 1., 0.]).unwrap().hit;
+        assert!(hit(0.01, 4.98).is_none());
+        assert!(hit(-1.97, 2.5).is_none());
+        assert!(hit(1.97, 0.1).is_none());
+        assert!(hit(1.97, 4.6).is_some());
+        assert!(hit(-5., 1.).is_some() && hit(5., 1.).is_some());
+        assert!(hit(0., 7.).is_some());
+        assert!(summary.total_tris < 40_000);
+    }
+}
+
+#[test]
+fn masonry_preserves_doorways_window_sills_and_recessed_joints() {
+    for sill in [0., 0.75] {
+        let (s, summary) = scene(&format!(
+            "wall=masonry(6,3,.4,tile=(.5,.25),opening=(-1,{sill},2,2),gap=.01)"
+        ));
+        size(&summary, [6., 0.4, 3.]);
+        closed_parts(&s, false);
+        let frame = evaluate_frame(&s.scene, 0.);
+        let hit = |x, z| measure_ray(&s.scene, &frame, [x, -2., z], [0., 1., 0.]).unwrap().hit;
+        assert!(hit(-1.2, 1.).is_none());
+        assert_eq!(hit(-1.2, 0.3).is_some(), sill > 0.);
+        assert!(hit(-1.2, 2.9).is_some());
+        assert!(hit(-2.1, 1.2).is_some() && hit(0.2, 1.2).is_some());
+        close(hit(0.25, sill + 0.125).unwrap().distance, 1.8);
+        assert!(hit(0.5, sill + 0.125).unwrap().distance > 1.8);
+    }
+    let (_, plain) = scene("wall=masonry(6,3,.4,detail=0)");
+    size(&plain, [6., 0.4, 3.]);
+    assert_eq!(plain.object_count, 1);
+}
+
+#[test]
+fn grove_has_seeded_grounded_stems_and_atmospheric_layers() {
+    let (s, summary) = scene(
+        r#"
+        units("cm")
+        hill=grove(1800,650,depth=500,layers=3,count=5,kind="bamboo",seed=47)
+    "#,
+    );
+    size(&summary, [1800., 500., 650.]);
+    close(summary.bounds_min[2], 0.);
+    closed_parts(&s, true);
+    let mut last = None;
+    for id in ["hill", "hill_stems_2", "hill_stems_3"] {
+        let obj = &s.scene.objects[id];
+        let blue = s.scene.materials[&obj.material_id].base_color[2];
+        let bb = evaluate_frame(&s.scene, 0.).object_aabb[id];
+        close(bb.min.z, 0.);
+        if let Some((y, b)) = last {
+            assert!(bb.center().y > y && blue > b);
+        }
+        last = Some((bb.center().y, blue));
+    }
+    let (_, samples) = scene("a=grove(seed=2,count=3)\nb=grove(seed=2,count=3)\nc=grove(seed=3,count=3)");
+    assert_eq!(samples.objects["a"].hash, samples.objects["b"].hash);
+    assert_ne!(samples.objects["a"].hash, samples.objects["c"].hash);
+    assert!(samples.total_tris < 100_000);
 }
