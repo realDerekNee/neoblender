@@ -603,6 +603,34 @@ impl VideoRange {
     }
 }
 
+/// Validate an opt-in Metal shot before publishing other outputs. Use the
+/// evaluated camera poses and the actual atlas planner, including its guard
+/// band and overscan. No encoder, textures or render targets are created.
+pub fn validate_metal_shot(
+    scene: &Scene,
+    range: &VideoRange,
+    width: u32,
+    height: u32,
+    shutter: f32,
+    device: RenderDevice,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if range.frames().is_empty() {
+            return Err("Cannot render video: empty timeline range".into());
+        }
+        let frames: Vec<_> = range
+            .frames()
+            .clone()
+            .map(|i| neoblender_kernel::evaluate_frame(scene, f64::from(i)))
+            .collect();
+        crate::metal_post::shot::plan(scene, &frames, width, height, shutter, device)?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (scene, range, width, height, shutter, device);
+    Ok(())
+}
+
 /// Render an inclusive range of scene times. Studio and CPU paths stream
 /// the timeline. GPU paths keep random access for temporal reconstruction,
 /// transport and shot planning. For custom poses use [`render_video_mp4_with_sampling`].
