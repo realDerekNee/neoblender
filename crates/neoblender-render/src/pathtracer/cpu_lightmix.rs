@@ -14,6 +14,14 @@ pub(super) trait Record {
     fn pixel(&mut self, _index: usize) {}
     fn contribution(&mut self, _source: Emitter, _rgb: [f32; 3]) {}
     fn depth(&mut self, _distance: f32) {}
+    fn clear_background(&self) -> bool {
+        false
+    }
+    fn covered(&mut self) {}
+    /// Number of samples contributing to straight color and guide means.
+    fn color_samples(&mut self, _index: usize, paths: u32) -> u32 {
+        paths
+    }
     fn normalize(&mut self, _index: usize, _inv: f32) {}
 }
 
@@ -120,19 +128,7 @@ pub(super) fn capture(
     }
     prepare_cpu_tables(&ctx);
     let win = Window::full(width, height);
-    let cam = CpuCam {
-        w: width,
-        h: height,
-        win,
-        eye: rays.eye,
-        fwd: rays.fwd,
-        right: rays.right,
-        up: rays.up,
-        half_w: rays.half_w,
-        half_h: rays.half_h,
-        aperture,
-        focus,
-    };
+    let cam = CpuCam::from_rays(win, &rays, aperture, focus);
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
     let spp = opts.samples.max(1);
     let denoise = opts.denoise && width >= 4 && height >= 4 && !denoise_disabled_by_env();

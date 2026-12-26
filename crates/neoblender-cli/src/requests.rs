@@ -10,6 +10,28 @@ pub(crate) fn flag(args: &Value, key: &str, default: bool) -> Result<bool, Strin
     }
 }
 
+/// Transparent coverage is sampled by the native CPU still renderer.
+pub(crate) fn film_background(
+    transparent: bool,
+    pathtrace: bool,
+    device: &mut neoblender_render::RenderDevice,
+) -> Result<neoblender_render::FilmBackground, String> {
+    use neoblender_render::{FilmBackground, RenderDevice};
+    if !transparent {
+        return Ok(FilmBackground::Scene);
+    }
+    if !pathtrace {
+        return Err(
+            "transparent film requires a path-traced still (--pathtrace) without --lightmix or --revert".into(),
+        );
+    }
+    if *device == RenderDevice::Gpu {
+        return Err("transparent film requires CPU tracing with --device cpu or auto".into());
+    }
+    *device = RenderDevice::Cpu;
+    Ok(FilmBackground::Transparent)
+}
+
 pub(crate) fn frame(args: &Value) -> Result<Option<f64>, String> {
     args.get("frame")
         .map(|v| {

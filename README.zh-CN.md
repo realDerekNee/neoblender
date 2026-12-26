@@ -445,6 +445,17 @@ neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blen
 
 拍玻璃产品时，可以先看 [CPU 采样实测](docs/CPU_RENDERING.md#more-samples-on-visible-glass)。额外采样只跟随相机直接看见的透射表面，也适用于 LightMix、局部重渲染和路径追踪视频。背景有精细纹理时，注意保留足够的基础采样。
 
+### 透明产品图 · Amber 35
+
+[![银黑色相机，镜片泛青，橙色快门，背景透明](docs/images/amber.png)](examples/08_amber.nb)
+
+CPU 路径追踪可直接输出[透明 PNG](docs/CPU_RENDERING.md#transparent-png-stills)，使用直通 Alpha。合成时可以自由换底色，镜片和金属上的棚灯反射会保留。
+
+```bash
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/08_amber.nb --device cpu \
+  --pathtrace out/amber.png --transparent --seed 42 --glass-samples 192 -s 96 -W 720 -H 576 --json
+```
+
 ### 动画示例 · Zephyr
 
 [![橙色扇叶在固定的黄铜网罩后方转动](docs/images/zephyr.webp)](examples/07_zephyr.nb)
