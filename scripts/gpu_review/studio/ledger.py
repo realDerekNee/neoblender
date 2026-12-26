@@ -71,13 +71,16 @@ def write(root):
         w=csv.writer(f)
         w.writerow(('scene','revision','resolution','seed','cap','cycles_complete','neo_complete','cycles_noise_pct',
                     'neo_noise_pct','cycles_nrmse_pct','neo_nrmse_pct','neo_energy_pct','neo_worst_rgb_pct',
-                    'quality_pass','stopped_ms','state','error'))
+                    'quality_pass','stopped_ms','state','contested_tickets','candidate_stages','error'))
         for r in rows:
             a,b=r['cycles'],r['candidate']
             w.writerow([r['name'],r['revision'],'x'.join(map(str,r['res'])),r['seed'],r['cap'],a['ok'],b['ok'],
                         *(side['linear'].get(k) for k in ('noise_pct','nrmse_pct') for side in (a,b)),
                         b['linear'].get('bias_pct'),b['linear'].get('worst_pct'),r['score'],
-                        '|'.join(str(ms) for t in r['tickets'] for ms in t['limit_ms']),r['status'],(r['error'] or '').split(', see /')[0]])
+                        '|'.join(str(ms) for t in r['tickets'] for ms in t['limit_ms']),r['status'],
+                        '|'.join(t['name'] for t in r['tickets'] if t['competing']),
+                        '|'.join(t['last'][1] for t in r['tickets'] if t['last'] and t['limit_ms']),
+                        (r['error'] or '').split(', see /')[0]])
 
 
 if __name__ == '__main__':
