@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import {NodeIO} from '@gltf-transform/core';
-import {CameraPointers} from './camera-pointer.mjs';
+import {CameraPointers,restoreCaptureFov} from './camera-pointer.mjs';
 import {ALL_EXTENSIONS,KHRTextureBasisu} from '@gltf-transform/extensions';
 import {meshopt,getTextureColorSpace} from '@gltf-transform/functions';
 import {encodeToKTX2} from 'ktx2-encoder';
@@ -28,14 +28,13 @@ await Promise.all([MeshoptEncoder.ready,MeshoptDecoder.ready]);
 const io=new NodeIO().registerExtensions([...ALL_EXTENSIONS,CameraPointers]).registerDependencies({'meshopt.encoder':MeshoptEncoder,'meshopt.decoder':MeshoptDecoder});
 const doc=await io.read(original);
 const zoom=doc.getRoot().listExtensionsUsed().find(ext=>ext instanceof CameraPointers);
-const animatedCameras=new Set(zoom?.targets.values());
 // Reattach preserved image thumbnails to the reverse viewer. The native
 // material palette is still used by the native path tracer, not double-applied.
 const txRestored=new Map();
 if(frame){
   const root=path.dirname(path.resolve(source)), assets=new Map();
   for(const asset of textures??[])if(!assets.has(asset.key))assets.set(asset.key,asset);
-  if(frame.sourceCamera?.fov>0)for(const camera of doc.getRoot().listCameras()){if(camera.getType()==='perspective'&&!animatedCameras.has(camera))camera.setYFov(frame.sourceCamera.fov*Math.PI/180);}
+  restoreCaptureFov(doc.getRoot(),zoom,frame.sourceCamera?.fov);
   for(const node of doc.getRoot().listNodes()){
    const ref=frame.textureRefs?.[node.getName()];
    if(!ref||typeof ref==='string'||!node.getMesh())continue;
