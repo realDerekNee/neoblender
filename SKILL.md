@@ -306,6 +306,11 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
     GLB puts the object, bone and camera channels on the same 0–2 second
     clock and samples the original curves at the cuts. Later animation
     commands can extend the end frame again.
+  - FPS must be positive. Give whole nonnegative playback bounds with start ≤ end.
+    Keyframes can fall between frames. An edit ending at 4.75 extends playback through frame 5.
+    Use `anim(b, frame=12, to_pos=(1,0,0))` for a single target value.
+    Editing a span replaces its interior keys on that channel. Adjacent legs
+    share the previous endpoint. Other channels keep their keys.
 - `anim(obj, 0..60, move=(0,0,1), rot=(0,0,180), scale=(1.2,1.2,1.2), ease="cubic_in_out")`
   - `move=` / `rot=` are offsets from the object's **rest** transform, not from the end of an earlier `anim`; `scale=` is the end scale.
   - To chain moves, give each leg absolute positions:

@@ -1,0 +1,183 @@
+//! Assemble one ordered animation track per target and channel.
+//! Adjacent legs share a boundary. A later edit replaces just its own time span.
+use super::{EvalArgs, SceneSession, Value};
+use neoblender_ir::{AnimChannel, AnimTrack, Easing, Keyframe, Timeline};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Index(Option<HashMap<(String, AnimChannel), usize>>);
+
+impl Index {
+    pub(super) fn clear(&mut self) {
+        self.0 = None;
+    }
+
+    // A chain length is a property of a tip's whole track. Changing it
+    // must neither create a second IK channel nor invalidate its index.
+    fn key(id: &str, channel: &AnimChannel) -> (String, AnimChannel) {
+        let mut c = channel.clone();
+        if let AnimChannel::IkTarget { chain, .. } = &mut c {
+            *chain = 0;
+        }
+        (id.to_owned(), c)
+    }
+
+    fn lookup(&mut self, tracks: &[AnimTrack], id: &str, channel: &AnimChannel) -> Option<usize> {
+        if tracks.len() < 16 {
+            return tracks.iter().position(|t| {
+                t.target_id == id
+                    && match (&t.channel, channel) {
+                        (AnimChannel::IkTarget { tip_bone: a, .. }, AnimChannel::IkTarget { tip_bone: b, .. }) => {
+                            a == b
+                        }
+                        _ => t.channel == *channel,
+                    }
+            });
+        }
+        let map = self.0.get_or_insert_with(|| {
+            let mut map = HashMap::with_capacity(tracks.len());
+            for (i, t) in tracks.iter().enumerate() {
+                map.entry(Self::key(&t.target_id, &t.channel)).or_insert(i);
+            }
+            map
+        });
+        map.get(&Self::key(id, channel)).copied()
+    }
+}
+
+impl EvalArgs {
+    pub(super) fn frames(&self, index: usize) -> Option<&Value> {
+        self.kw
+            .get("frames")
+            .or_else(|| self.kw.get("frame"))
+            .or_else(|| self.pos.get(index))
+    }
+
+    pub(super) fn timeline(&self) -> Result<Timeline, String> {
+        fn frame(n: f64, field: &str) -> Result<u32, String> {
+            if n.fract() != 0. || !(0.0..=u32::MAX as f64).contains(&n) {
+                return Err(format!(
+                    "timeline: {field} must be a whole frame between 0 and {}",
+                    u32::MAX
+                ));
+            }
+            Ok(n as u32)
+        }
+        let fps = self.f64_or(0, "fps", 30.0)?;
+        if fps <= 0. {
+            return Err("timeline: fps must be positive".into());
+        }
+        let start_frame = frame(self.f64_or(99, "start", 0.0)?, "start")?;
+        let end_frame = if let Some(v) = self.kw.get("end") {
+            frame(v.as_f64("end")?, "end")?
+        } else {
+            frame(self.f64_or(1, "frames", 120.)?, "frames")?
+        };
+        if start_frame > end_frame {
+            return Err("timeline: end must be at or after start".into());
+        }
+        Ok(Timeline {
+            fps,
+            start_frame,
+            end_frame,
+        })
+    }
+}
+
+impl SceneSession {
+    pub(super) fn ik_channel(&mut self, id: &str, tip: &str) -> Option<&mut u32> {
+        let channel = AnimChannel::IkTarget {
+            tip_bone: tip.to_owned(),
+            chain: 0,
+        };
+        let i = self.resources.tracks.lookup(&self.scene.animations, id, &channel)?;
+        match &mut self.scene.animations[i].channel {
+            AnimChannel::IkTarget { chain, .. } => Some(chain),
+            _ => None,
+        }
+    }
+
+    pub(super) fn extend_timeline(&mut self, end: f64) {
+        // The playback range has integer endpoints. Keep the actual subframe on
+        // the key, and include the first whole frame that can show its final pose.
+        self.scene.timeline.end_frame = self.scene.timeline.end_frame.max(end.ceil() as u32);
+    }
+
+    pub(super) fn push_track(
+        &mut self,
+        id: &str,
+        channel: AnimChannel,
+        f0: f64,
+        from: [f64; 3],
+        f1: f64,
+        to: [f64; 3],
+        easing: Easing,
+    ) {
+        let mut keys = Vec::with_capacity(2);
+        if f0 != f1 {
+            keys.push(Keyframe {
+                frame: f0,
+                value: from,
+                easing,
+            });
+        }
+        keys.push(Keyframe {
+            frame: f1,
+            value: to,
+            easing: if f0 == f1 { easing } else { Easing::Linear },
+        });
+        self.put_keys(id, channel, keys);
+    }
+
+    pub(super) fn put_keys(&mut self, id: &str, channel: AnimChannel, mut keys: Vec<Keyframe>) {
+        // A generated path with zero duration can contain many coincident
+        // samples. The last requested value wins, as it does on export.
+        keys.dedup_by(|next, earlier| {
+            if next.frame == earlier.frame {
+                std::mem::swap(next, earlier);
+                true
+            } else {
+                false
+            }
+        });
+        let Some(first) = keys.first() else { return };
+        let start = first.frame;
+        let end = keys.last().unwrap().frame;
+        let tracks = &mut self.scene.animations;
+        let index = &mut self.resources.tracks;
+        let Some(i) = index.lookup(tracks, id, &channel) else {
+            if let Some(map) = &mut index.0 {
+                map.insert(Index::key(id, &channel), tracks.len());
+            }
+            tracks.push(AnimTrack {
+                target_id: id.to_owned(),
+                channel,
+                keyframes: keys,
+            });
+            return;
+        };
+
+        let old = &mut tracks[i].keyframes;
+        if let Some(last) = old.last_mut() {
+            if last.frame < start {
+                old.extend(keys);
+                return;
+            }
+            if last.frame == start && start < end {
+                // Continue from the previous pose. The new easing governs
+                // the following interval, not the one that led up to it.
+                last.easing = keys[0].easing;
+                old.extend(keys.into_iter().skip(1));
+                return;
+            }
+        }
+        // Re-authoring a span drops obsolete interior samples but keeps
+        // unrelated earlier and later legs, including the outgoing easing.
+        let lo = old.partition_point(|k| k.frame < start);
+        let hi = old.partition_point(|k| k.frame <= end);
+        if hi < old.len() && hi > lo && old[hi - 1].frame == end {
+            keys.last_mut().unwrap().easing = old[hi - 1].easing;
+        }
+        old.splice(lo..hi, keys);
+    }
+}

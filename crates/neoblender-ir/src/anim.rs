@@ -21,16 +21,23 @@ impl Default for Timeline {
 }
 
 impl Timeline {
+    /// Inclusive frame count, saturating only for the full 0..=u32::MAX range.
     pub fn frame_count(&self) -> u32 {
-        if self.end_frame >= self.start_frame {
-            self.end_frame - self.start_frame + 1
-        } else {
-            1
-        }
+        self.end_frame.saturating_sub(self.start_frame).saturating_add(1)
+    }
+
+    /// Exact inclusive count, including timelines spanning all 32-bit frame indices.
+    pub fn frame_count_u64(&self) -> u64 {
+        u64::from(self.end_frame.saturating_sub(self.start_frame)) + 1
     }
 
     pub fn duration_sec(&self) -> f64 {
-        (self.end_frame.saturating_sub(self.start_frame)) as f64 / self.fps.max(1.0)
+        let fps = if self.fps.is_finite() && self.fps > 0.0 {
+            self.fps
+        } else {
+            1.
+        };
+        f64::from(self.end_frame.saturating_sub(self.start_frame)) / fps
     }
 
     pub fn is_animated(&self) -> bool {

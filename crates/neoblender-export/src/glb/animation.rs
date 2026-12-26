@@ -10,7 +10,7 @@ use std::{
 /// Camera targets require a dense translation/rotation pair. Reject a
 /// pathological frame range before allocating or stepping through it.
 pub(crate) fn camera_samples(timeline: &Timeline) -> Result<usize, String> {
-    let n = u64::from(timeline.end_frame.saturating_sub(timeline.start_frame)) + 1;
+    let n = timeline.frame_count_u64();
     if n > 1 << 20 {
         return Err("GLB camera animation exceeds 1048576 frames. Shorten the timeline".into());
     }
