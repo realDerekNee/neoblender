@@ -9,7 +9,7 @@ pub enum PreviewFilter {
     Guided,
 }
 
-/// A fixed-camera CPU still that accumulates additional samples on demand.
+/// A CPU still with fixed framing and an adjustable focus plane.
 /// Unlike [`Progressive`], this owns its film and can return a display
 /// image, including the scene's atmosphere, bloom and lens settings.
 /// It takes uniform samples and optionally uses the built-in A-Trous filter.
@@ -17,6 +17,8 @@ pub enum PreviewFilter {
 pub struct CpuPreview {
     ctx: Ctx<'static>,
     cam: CpuCam,
+    lens_mm: f64,
+    units: neoblender_ir::Units,
     opts: PathTraceOptions,
     post: Option<crate::haze::CameraPost>,
     bloom: Option<neoblender_ir::BloomSettings>,
@@ -73,6 +75,11 @@ impl CpuPreview {
             world: cpu_film::WorldTiles::new(&ctx, &cam, mode),
             ctx,
             cam,
+            lens_mm: frame
+                .camera_optics
+                .lens_mm
+                .unwrap_or_else(|| scene.active_camera().lens_mm),
+            units: scene.units,
             opts,
             post,
             bloom: scene.environment.bloom.clone(),
@@ -96,6 +103,55 @@ impl CpuPreview {
     /// once all pixels have received it.
     pub fn samples(&self) -> u32 {
         self.opts.samples
+    }
+
+    /// Distance along the optical axis to the first camera-visible surface
+    /// at the center of a top-left-origin pixel, in scene units. A pinhole
+    /// ray ignores lens blur and consumes no samples. Sky returns `None`.
+    pub fn focus_distance(&self, x: u32, y: u32) -> Result<Option<f32>, String> {
+        if x >= self.cam.w || y >= self.cam.h {
+            return Err("focus pixel outside preview bounds".into());
+        }
+        let (hit, _) = cpu_samples::primary(&self.ctx, &self.cam, (y * self.cam.w + x) as usize);
+        Ok(hit.map(|hit| {
+            let dir = self.cam.dir(x as f32 + 0.5, y as f32 + 0.5);
+            hit.t * dot(dir, self.cam.fwd)
+        }))
+    }
+
+    /// Set (positive distance in scene units, f-stop >= 0.1) or use
+    /// `None` for a pinhole. Return true only when the effective optics
+    /// change, discarding all passes, including any partial pass.
+    pub fn set_focus(&mut self, dof: Option<(f64, f64)>) -> Result<bool, String> {
+        if let Some((distance, fstop)) = dof {
+            if distance <= 0. || !(distance as f32).is_normal() {
+                return Err("focus distance must be finite, positive and representable as f32".into());
+            }
+            if fstop < 0.1 || !(fstop as f32).is_finite() {
+                return Err("fstop must be finite, at least 0.1 and representable as f32".into());
+            }
+        }
+        let (aperture, focus) = lens_settings(self.lens_mm, self.units, dof);
+        if !aperture.is_finite() {
+            return Err("lens aperture exceeds the renderer's range".into());
+        }
+        if (self.cam.aperture, self.cam.focus) == (aperture, focus) {
+            return Ok(false);
+        }
+
+        // Geometry and the pinhole post effects are unchanged. Both tile
+        // coverage and the accumulated solid-world prefix depend on the lens.
+        self.cam.aperture = aperture;
+        self.cam.focus = focus;
+        self.resolved = [None, None, None];
+        self.world = cpu_film::WorldTiles::new(&self.ctx, &self.cam, self.mode);
+        self.color.fill([0.; 3]);
+        self.guides.albedo.fill([0.; 3]);
+        self.guides.normal.fill([0.; 3]);
+        self.fixed.clear();
+        self.partial = 0;
+        self.opts.samples = 0;
+        Ok(true)
     }
 
     /// Change the display filter without tracing or modifying the film.
@@ -338,6 +394,118 @@ impl CpuPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn focus_distance_picks_visible_axial_depth_even_off_axis_and_mid_pass() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r#"
+cover=box(6,.1,6) | move(0,-2,0)
+ray_visibility("cover",camera=false)
+hole=box(6,.1,6) | move(0,-1,0) | mat("matte_white",alpha=0)
+pane=box(2,.2,1) | mat("clear_glass",alpha=.4)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=36,dof_fstop=.1,dof_focus=.2)
+"#,
+            true,
+        )
+        .unwrap();
+        let frame = neoblender_kernel::evaluate_frame(&s.scene, 0.);
+        let mut p = CpuPreview::new(&s.scene, &frame, 81, 41, 4, 3, false).unwrap();
+        assert_eq!(p.focus_distance(0, 0).unwrap(), None);
+        p.step(83).unwrap();
+        for x in [23, 40, 57] {
+            let depth = p.focus_distance(x, 20).unwrap().unwrap();
+            assert!((depth - 3.9).abs() < 1e-4, "{x}: {depth}");
+        }
+        for (x, y) in [(81, 0), (0, 41), (u32::MAX, u32::MAX)] {
+            assert!(p.focus_distance(x, y).is_err());
+        }
+        assert_eq!((p.samples(), p.partial_pixels()), (0, 83));
+    }
+
+    #[test]
+    fn refocusing_animated_mm_lens_matches_fresh_passes_and_guides() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r##"units("mm")
+env("solid",color=#526498,strength=1.7)
+orb=sphere(260,16,10) | mat("clear_glass",roughness=.01)
+cam("hero",pos=(0,-4000,0),target=(0,0,0),lens=27)
+anim_cam("hero",0..4,lens=(32,64),ease="linear")
+"##,
+            true,
+        )
+        .unwrap();
+        let mut frame = neoblender_kernel::evaluate_frame(&s.scene, 2.5);
+        let make = |frame: &EvaluatedFrame| CpuPreview::new(&s.scene, frame, 81, 59, 5, 171, true).unwrap();
+        let mut p = make(&frame);
+        let mut pinhole = make(&frame);
+        assert!(!p.set_focus(None).unwrap());
+        p.advance(2).unwrap();
+        for filter in [PreviewFilter::Off, PreviewFilter::Atrous, PreviewFilter::Guided] {
+            p.set_filter(filter).unwrap();
+            p.image(ViewTransform::AgX, 0.).unwrap();
+        }
+        assert!(p.resolved.iter().all(Option::is_some));
+        if !p.ideal.is_empty() {
+            assert!(p.fixed.contains(&true));
+        }
+        assert!(p.world.as_ref().unwrap().at(0).is_some());
+        assert!(p.set_focus(Some((900., 0.5))).unwrap());
+        assert_eq!((p.cam.aperture, p.cam.focus), (52., 900.));
+        assert!(p.fixed.is_empty() && p.resolved.iter().all(Option::is_none));
+        assert_eq!(p.filter, PreviewFilter::Guided);
+        assert!(p.image(ViewTransform::AgX, 0.).is_err());
+        frame.camera_optics.focus_distance = Some(900.);
+        frame.camera_optics.fstop = Some(0.5);
+        let mut fresh = make(&frame);
+        fresh.set_filter(PreviewFilter::Guided).unwrap();
+        let compare = |p: &mut CpuPreview, reference: &mut CpuPreview| {
+            assert_eq!((p.samples(), p.partial_pixels()), (0, 0));
+            p.step(93).unwrap();
+            p.advance(3).unwrap();
+            reference.advance(3).unwrap();
+            assert!(p.color == reference.color);
+            assert!(p.guides.albedo == reference.guides.albedo);
+            assert!(p.guides.normal == reference.guides.normal);
+            let image = |p: &mut CpuPreview| p.image(ViewTransform::AgX, 0.).unwrap().rgba;
+            assert_eq!(image(p), image(reference));
+        };
+        compare(&mut p, &mut fresh);
+        // An equivalent f32 plane and aperture keep a partial pass. Switching
+        // back to pinhole must discard its prefix and all prior world sums.
+        p.step(173).unwrap();
+        assert!(!p.set_focus(Some((900.000001, 0.500000001))).unwrap());
+        assert_eq!((p.samples(), p.partial_pixels()), (3, 173));
+        assert!(p.set_focus(None).unwrap());
+        pinhole.set_filter(PreviewFilter::Guided).unwrap();
+        compare(&mut p, &mut pinhole);
+    }
+
+    #[test]
+    fn invalid_focus_preserves_default_camera_and_partial_progress() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script("part=box(.03,.02,.01)", true).unwrap();
+        let frame = neoblender_kernel::evaluate_frame(&s.scene, 0.);
+        let make = || CpuPreview::new(&s.scene, &frame, 23, 13, 4, 8, false).unwrap();
+        let (mut p, mut reference) = (make(), make());
+        for preview in [&mut p, &mut reference] {
+            assert!(preview.set_focus(Some((0.025, 2.))).unwrap());
+            assert_eq!((preview.cam.aperture, preview.cam.focus), (0.0125, 0.025));
+        }
+        p.advance(1).unwrap();
+        p.step(29).unwrap();
+        for bad in [0., -1., f64::NAN, f64::INFINITY, f64::MAX, f64::MIN_POSITIVE] {
+            assert!(p.set_focus(Some((bad, 2.))).is_err());
+            assert!(p.set_focus(Some((1., bad))).is_err());
+        }
+        assert!(p.set_focus(Some((1., 0.099999999))).is_err());
+        assert!(!p.set_focus(Some((0.025, 2.))).unwrap());
+        assert_eq!((p.samples(), p.partial_pixels()), (1, 29));
+        p.advance(2).unwrap();
+        reference.advance(3).unwrap();
+        assert_eq!(p.color, reference.color);
+    }
 
     #[test]
     fn preview_matches_still_at_every_checkpoint_and_keeps_its_own_film() {
