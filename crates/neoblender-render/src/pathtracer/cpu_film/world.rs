@@ -82,6 +82,24 @@ impl WorldTiles {
         })
     }
 
+    pub fn for_rows(ctx: &Ctx, cam: &CpuCam) -> Option<Self> {
+        // A row client may request one scanline of a very large image.
+        // Never allocate more than 4 MiB of coverage for its entire film.
+        if !Tiles::fits_row_cache(cam) {
+            return None;
+        }
+        Self::new(ctx, cam, CpuGuideMode::Standard)
+    }
+
+    // Unlike a cumulative preview, each returned band is a fresh sum
+    // over arbitrary sample indices. Workers can repeat or reorder bands.
+    pub fn begin_band(&mut self, range: std::ops::Range<u32>) {
+        self.sums = WorldSums::default();
+        if self.flat.is_some() {
+            self.advance::<false>(range);
+        }
+    }
+
     // Accumulate once per pass, in the same f32 order as each pixel
     // would. A multiply by spp would change both means and convergence.
     pub fn advance<const ADAPTIVE: bool>(&mut self, range: std::ops::Range<u32>) {
@@ -117,5 +135,65 @@ impl WorldTiles {
             prefix.include::<ADAPTIVE>(Sample::miss(ctx, self.mode, ctx.camera_radiance(d)), si);
         }
         prefix
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_cache_handles_bands_out_of_order_changes_of_camera_and_new_sample_ranges() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r#"env("solid",color=#efd38b,strength=2.41)
+orb=sphere(.4,20,12) | mat("clear_glass")"#,
+            true,
+        )
+        .unwrap();
+        let frame = neoblender_kernel::evaluate_frame(&s.scene, 0.);
+        let mut p = Progressive::new(&s.scene, &frame, 6);
+        let mut camera = ProgressiveCamera {
+            eye: [0., 0., 3.],
+            fwd: [0., 0., -1.],
+            right: [1., 0., 0.],
+            up: [0., 1., 0.],
+            half_w: 0.53,
+            half_h: 0.37,
+            aperture: 0.,
+            focus: 3.,
+        };
+        let (w, h) = (77, 53);
+        assert!(p.render_rows(&camera, w, h, 70, 83, 4, 5, 7).is_empty());
+        assert!(p.background.is_none());
+        for (spp, base, eye, aperture, focus, w) in [
+            (3, 1, 0., 0., 3., w),
+            (5, 18, 0., 0., 3., w),
+            (2, 4, 0.55, 0., 3., w),
+            (4, 0, 0.55, 0.1, 2., w),
+            (1, 9, 0.55, 0.1, 5., w),
+            (3, 3, 0., 0.1, 5., 101),
+        ] {
+            camera.eye[0] = eye;
+            camera.aperture = aperture;
+            camera.focus = focus;
+            let after = p.render_rows(&camera, w, h, 17, h, spp, 17, base);
+            let mut before = p.render_rows(&camera, w, h, 0, 17, spp, 17, base);
+            let (cam, world) = p.background.as_mut().unwrap();
+            assert!(world.is_some());
+            assert_eq!(cam.w, w);
+            assert_eq!(cam.eye, camera.eye);
+            assert_eq!(cam.aperture, aperture);
+            assert_eq!(cam.focus, focus);
+            let saved = world.take();
+            let reference = p.render_rows(&camera, w, h, 0, h, spp, 17, base);
+            before.extend(after);
+            assert!(before == reference);
+            p.background.as_mut().unwrap().1 = saved;
+        }
+        let mut c = p.background.unwrap().0;
+        c.w = 32000;
+        c.h = 32000;
+        assert!(!Tiles::fits_row_cache(&c));
     }
 }

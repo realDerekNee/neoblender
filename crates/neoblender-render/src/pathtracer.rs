@@ -5820,6 +5820,9 @@ impl ProgressiveGeometry {
 pub struct Progressive {
     ctx: Ctx<'static>,
     tris: usize,
+    // Each worker can ask for many disjoint bands of the same camera.
+    // Also remember a fully occupied film, to avoid retrying projection.
+    background: Option<(CpuCam, Option<cpu_film::WorldTiles>)>,
 }
 
 impl Progressive {
@@ -5945,7 +5948,11 @@ impl Progressive {
                 .set(Arc::new(crate::contact_pair::ContactPairs::none(tris)));
         }
         let _ = ctx.contact_pairs();
-        Self { ctx, tris }
+        Self {
+            ctx,
+            tris,
+            background: None,
+        }
     }
 
     /// Triangles in the prepared scene.
@@ -5989,13 +5996,39 @@ impl Progressive {
         let rows = y1.saturating_sub(y0) as usize;
         let wu = w as usize;
         let mut out = vec![0.0f32; rows * wu * 9];
+        let range = sample_base..sample_base.saturating_add(spp);
+        if rows == 0 || range.is_empty() {
+            return out;
+        }
+        if self.background.as_ref().is_none_or(|(last, _)| *last != c) {
+            let tiles = cpu_film::WorldTiles::for_rows(&self.ctx, &c);
+            self.background = Some((c, tiles));
+        }
+        let (c, tiles) = self.background.as_mut().unwrap();
+        if let Some(bg) = tiles {
+            bg.begin_band(range.clone());
+        }
         let trace = CpuTrace::new(&self.ctx);
         for (r, py) in (y0..y1).enumerate() {
             for px in 0..wu {
+                let offset = (r * wu + px) * 9;
+                if let Some(bg) = tiles.as_ref().and_then(|t| t.at(py as usize * wu + px)) {
+                    let sums = bg.accumulate::<false>(
+                        &self.ctx,
+                        c,
+                        py as usize * wu + px,
+                        seed,
+                        range.clone(),
+                        Default::default(),
+                    );
+                    out[offset..offset + 3].copy_from_slice(&sums.color);
+                    out[offset + 3..offset + 6].copy_from_slice(&sums.albedo);
+                    continue;
+                }
                 let mut sc = [0.0f32; 3];
                 let mut sa = [0.0f32; 3];
                 let mut sn = [0.0f32; 3];
-                for si in sample_base..sample_base.saturating_add(spp) {
+                for si in range.clone() {
                     let (mut s, o, d) = c.ray(px, py as usize, seed, si);
                     let mut split = GlassSplitSample::default();
                     let p = trace_path::<false>(&trace, o, d, &mut s, &mut split, CpuGuideMode::Standard);
@@ -6005,10 +6038,9 @@ impl Progressive {
                     sa = add(sa, p.albedo);
                     sn = add(sn, p.normal);
                 }
-                let o = (r * wu + px) * 9;
-                out[o..o + 3].copy_from_slice(&sc);
-                out[o + 3..o + 6].copy_from_slice(&sa);
-                out[o + 6..o + 9].copy_from_slice(&sn);
+                out[offset..offset + 3].copy_from_slice(&sc);
+                out[offset + 3..offset + 6].copy_from_slice(&sa);
+                out[offset + 6..offset + 9].copy_from_slice(&sn);
             }
         }
         out
@@ -6213,6 +6245,7 @@ fn wants_ideal_guide(m: &MatInfo) -> bool {
 
 /// Pinhole / thin-lens camera of the CPU still renderer. `w x h` is the frame; the traced pixels are those of
 /// `win` (the whole frame unless a region is rendered), addressed by frame coordinates.
+#[derive(PartialEq)]
 struct CpuCam {
     w: u32,
     h: u32,
