@@ -636,11 +636,15 @@ mod tests {
     fn penumbra_follows_rotated_ramps_and_stops_at_one_pixel_lines() {
         let mut b = image(49, 49);
         let i = 24 * 49 + 24;
+        // Without a measurable gradient, dispatch back to the ordinary filter.
+        assert!(smooth_penumbra::<false>(&b.planes(), &b.color, 24, 24).is_none());
+        // The 12 px baseline must exceed 10% of the centre luminance
+        // even in the bright (0.8) outlier case below.
         for (dx, dy) in [(1, 0), (0, 1), (1, -1)] {
             for y in 0..49 {
                 for x in 0..49 {
                     let u = dx * (x as i32 - 24) + dy * (y as i32 - 24);
-                    b.color[y * 49 + x] = [0.45 + u as f32 * 0.006; 3];
+                    b.color[y * 49 + x] = [0.45 + u as f32 * 0.008; 3];
                 }
             }
             // Small residual at the centre of a smooth ramp.
