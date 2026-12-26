@@ -122,6 +122,28 @@ struct BpyKey {
     value: [f64; 3],
     interpolation: String,
 }
+fn animation_track(id: &str, channel: AnimChannel, keys: Vec<BpyKey>) -> Result<AnimTrack, String> {
+    let mut keyframes = Vec::with_capacity(keys.len());
+    for k in keys {
+        if !matches!(k.interpolation.as_str(), "LINEAR" | "CONSTANT" | "BEZIER") {
+            return Err(format!("unsupported interpolation '{}' for {id}", k.interpolation));
+        }
+        keyframes.push(Keyframe {
+            frame: k.frame,
+            value: if channel == AnimChannel::RotationDeg {
+                degrees(k.value)
+            } else {
+                k.value
+            },
+            easing: Easing::from_name(&k.interpolation),
+        });
+    }
+    Ok(AnimTrack {
+        target_id: id.to_owned(),
+        channel,
+        keyframes,
+    })
+}
 fn num(v: &Value, key: &str) -> Result<f64, String> {
     v[key].as_f64().ok_or_else(|| format!("missing {key}"))
 }
@@ -646,26 +668,7 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                         "scale" => AnimChannel::Scale,
                         _ => return Err("unsupported animation channel".into()),
                     };
-                    let mut keyframes = Vec::new();
-                    for k in keys {
-                        if !matches!(k.interpolation.as_str(), "LINEAR" | "CONSTANT" | "BEZIER") {
-                            return Err("unsupported interpolation".into());
-                        }
-                        keyframes.push(Keyframe {
-                            frame: k.frame,
-                            value: if channel == AnimChannel::RotationDeg {
-                                degrees(k.value)
-                            } else {
-                                k.value
-                            },
-                            easing: Easing::from_name(&k.interpolation),
-                        });
-                    }
-                    scene.animations.push(AnimTrack {
-                        target_id: id.clone(),
-                        channel,
-                        keyframes,
-                    });
+                    scene.animations.push(animation_track(&id, channel, keys)?);
                 }
             }
             "CAMERA" => {
@@ -680,6 +683,12 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                 if obj.data["type"] != "PERSP" {
                     return Err("orthographic/panoramic camera".into());
                 }
+                let dof = &obj.data["dof"];
+                let (dof_fstop, dof_focus_dist) = if dof["use_dof"].as_bool().ok_or("missing camera DOF state")? {
+                    (Some(num(dof, "aperture_fstop")?), Some(num(dof, "focus_distance")?))
+                } else {
+                    (None, None)
+                };
                 let d = direction(obj.rotation, [0., 0., -1.]);
                 let up = direction(obj.rotation, [0., 1., 0.]);
                 let sampled = obj.camera_samples.first();
@@ -692,8 +701,8 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                     up: if sampled.is_some() { [0.0, 0.0, 1.0] } else { up },
                     lens_mm: num(&obj.data, "lens")?,
                     sensor_width_mm: num(&obj.data, "sensor_width")?,
-                    dof_fstop: None,
-                    dof_focus_dist: None,
+                    dof_fstop,
+                    dof_focus_dist,
                     auto_frame: None,
                     up_keys: if obj.camera_samples.iter().any(|s| s.rolled) {
                         obj.camera_samples
@@ -710,6 +719,17 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                         Vec::new()
                     },
                 };
+                // Keep sparse data keys separate from the integer-frame pose bake.
+                // Each linked camera object owns a target ID, even with shared data.
+                for (path, keys) in obj.tracks {
+                    let channel = match path.as_str() {
+                        "lens" => AnimChannel::CameraLens,
+                        "dof.focus_distance" if dof_fstop.is_some() => AnimChannel::CameraFocus,
+                        "dof.aperture_fstop" if dof_fstop.is_some() => AnimChannel::CameraFstop,
+                        _ => return Err(format!("unsupported camera data channel '{path}'")),
+                    };
+                    scene.animations.push(animation_track(&camera.id, channel, keys)?);
+                }
                 if !obj.camera_samples.is_empty() {
                     for channel in [AnimChannel::CameraPos, AnimChannel::CameraTarget] {
                         let keyframes = obj
@@ -1220,6 +1240,136 @@ bpy.ops.export_scene.gltf(filepath='camera.glb',export_format='GLB',export_camer
         let specs: serde_json::Value = serde_json::from_str(&args[i + 1]).unwrap();
         assert!((specs["Camera"][0].as_f64().unwrap() - 16.0 / 9.0).abs() < 1e-12);
     }
+
+    #[test]
+    fn camera_optics_follow_the_dolly_without_baking_sparse_data_keys() {
+        let src = include_str!("../../../examples/10_bpy_focus_pull.py");
+        let export = "bpy.ops.export_scene.gltf(filepath='pull.glb', export_cameras=True)";
+        let (scene, args) = capture(&format!("{src}\n{export}")).unwrap();
+        assert!(args.iter().any(|v| v == "--include-cameras-glb"));
+        assert_eq!(scene.animations.len(), 5);
+        for t in &scene.animations {
+            assert_eq!(t.target_id, "Dolly");
+            if matches!(t.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget) {
+                assert_eq!(t.keyframes.len(), 49);
+            } else {
+                assert_eq!(t.keyframes.len(), 2);
+                assert!(matches!(t.keyframes[0].easing, Easing::Bezier { .. }));
+            }
+        }
+        // Two auto-clamped keys give smoothstep, including subframes.
+        for frame in [1., 13., 18.5, 25., 49.] {
+            let u = (frame - 1.) / 48.;
+            let t = u * u * (3. - 2. * u);
+            let ev = evaluate_frame(&scene, frame);
+            let cam = camera_at(&scene, &ev, None).unwrap();
+            assert!((cam.lens_mm - (42. + 16. * t)).abs() < 1e-9);
+            assert!((cam.dof_focus_dist.unwrap() - (1.5 + 0.4 * t)).abs() < 1e-9);
+            assert!((cam.dof_fstop.unwrap() - (1.4 + 1.8 * t)).abs() < 1e-9);
+            if frame.fract() == 0. {
+                assert!((cam.position[1] - (-1.5 + 0.5 * t)).abs() < 1e-9);
+            }
+        }
+        let glb = neoblender_export::glb::export_glb_bytes(&scene).unwrap();
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let json: Value = serde_json::from_slice(&glb[20..20 + n]).unwrap();
+        let optics = &json["cameras"][0]["extras"]["neoblenderOptics"];
+        assert_eq!(optics["lensMm"], 42.);
+        assert_eq!(optics["focusDistance"], 1.5);
+        assert_eq!(optics["fstop"], 1.4);
+        let tracks = optics["tracks"].as_array().unwrap();
+        assert_eq!(tracks.len(), 3);
+        for kind in ["camera_lens", "camera_focus", "camera_fstop"] {
+            assert!(tracks.iter().any(|t| t["channel"]["kind"] == kind));
+        }
+    }
+
+    #[test]
+    fn camera_optics_resolve_shared_data_by_object_and_respect_action_slots() {
+        let src = r#"import bpy
+from bpy_extras import anim_utils
+scene=bpy.context.scene
+main=scene.camera.data
+assert not main.dof.use_dof and main.animation_data is None
+main.dof.focus_distance=4
+main.lens=28
+main.keyframe_insert('lens',frame=1)
+main.lens=44
+main.keyframe_insert('lens',frame=9)
+assert scene.camera.animation_data is None
+data=bpy.data.cameras.new('Glass')
+for name in ('Side','Hero'):
+    obj=bpy.data.objects.new(name,data)
+    scene.collection.objects.link(obj)
+scene.camera=obj
+data.dof.use_dof=True
+assert data.dof.focus_distance==10 and data.dof.aperture_fstop==2.8
+bpy.context.preferences.edit.keyframe_new_interpolation_type='LINEAR'
+data.keyframe_insert('lens')
+data.dof.keyframe_insert(data_path='focus_distance',frame=1)
+data.dof.focus_distance=6
+data.keyframe_insert('dof.focus_distance',frame=9)
+for frame,lens in [(9.5,86),(5.5,65),(5.5,68)]:
+    data.lens=lens
+    data.keyframe_insert(data_path='lens',frame=frame)
+ad=data.animation_data
+assert obj.animation_data is None and ad.action is not main.animation_data.action
+for fc in anim_utils.action_get_channelbag_for_slot(ad.action,ad.action_slot).fcurves:
+    if fc.data_path=='dof.focus_distance':
+        for p in fc.keyframe_points:p.interpolation='CONSTANT'
+scene.frame_set(4)
+assert data.lens==62 and data.dof.focus_distance==10
+"#;
+        let (scene, _) = capture(src).unwrap();
+        assert_eq!(scene.animations.len(), 5);
+        assert_eq!(scene.active_camera().id, "Hero");
+        for (f, lens, focus) in [
+            (0., 50., 10.),
+            (4., 62., 10.),
+            (5.5, 68., 10.),
+            (9., 83.75, 6.),
+            (12., 86., 6.),
+        ] {
+            let ev = evaluate_frame(&scene, f);
+            for name in [None, Some("Side")] {
+                let cam = camera_at(&scene, &ev, name).unwrap();
+                assert_eq!(cam.lens_mm, lens);
+                assert_eq!(cam.dof_focus_dist, Some(focus));
+                assert_eq!(cam.dof_fstop, Some(2.8));
+            }
+            let main = camera_at(&scene, &ev, Some("Camera")).unwrap();
+            assert!(main.dof_focus_dist.is_none() && main.dof_fstop.is_none());
+            if f == 9. {
+                assert_eq!(main.lens_mm, 44.);
+            }
+        }
+    }
+
+    #[test]
+    fn camera_optics_reject_ambiguous_or_lossy_capture() {
+        let setup = "import bpy\nfrom bpy_extras import anim_utils\nc=bpy.context.scene.camera.data\n";
+        for (script, reason) in [
+            ("c.lens=float('nan')", "invalid camera lens"),
+            ("c.dof.focus_distance=0", "invalid camera dof.focus_distance"),
+            ("c.dof.aperture_fstop=.05", "invalid camera dof.aperture_fstop"),
+            ("c.dof.focus_object=bpy.context.object", "dof.focus_object"),
+            ("c.keyframe_insert('dof.use_dof',frame=1)", "camera data keyframe channel"),
+            ("c.keyframe_insert('lens',index=1,frame=1)", "scalar keyframe"),
+            ("c.keyframe_insert('lens',frame=float('inf'))", "invalid camera key time"),
+            ("c.keyframe_insert('focus_distance')", "camera data keyframe channel"),
+            ("c.keyframe_insert('dof.aperture_fstop',frame=1)", "dof.use_dof=True"),
+            ("for f in range(3):c.keyframe_insert('lens',frame=f)", "multi-key Bezier"),
+            ("c.keyframe_insert('lens')\na=c.animation_data\nanim_utils.action_get_channelbag_for_slot(a.action,a.action_slot).fcurves[0].extrapolation='LINEAR'", "extrapolation"),
+            ("c.keyframe_insert('lens')\na=c.animation_data\nanim_utils.action_get_channelbag_for_slot(a.action,a.action_slot).fcurves[0].keyframe_points[0].interpolation='ELASTIC'", "interpolation"),
+            ("c.keyframe_insert('lens')\nbpy.ops.export_scene.gltf(filepath='a.glb',export_cameras=True,export_animations=False)", "animation export disabled"),
+            ("bpy.ops.export_scene.gltf(filepath='a.glb',export_cameras=True)\nc.keyframe_insert('lens')", "scene changed after deferred export"),
+            ("try:c.keyframe_insert('clip_start')\nexcept Exception:pass", "caught by the script"),
+        ] {
+            let err = capture(&format!("{setup}{script}")).unwrap_err();
+            assert!(err.contains(reason), "{script} -> {err}");
+        }
+    }
+
     #[test]
     fn static_track_to_constraint_bakes_camera_rotation() {
         let script = r#"import bpy

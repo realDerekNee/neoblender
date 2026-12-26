@@ -1,9 +1,9 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.jpg" width="100%" alt="NeoBlender matches Cycles quality at up to 3.7× the speed. Spring (Blender Studio), frame 5, 2164×1080. NeoBlender on the left took 3.5 s, Cycles on the right took 12.8 s.">
+  <img src="docs/images/readme/hero-en.jpg" width="100%" alt="NeoBlender ran at 3.7× Cycles speed on the fastest scene in this test. Spring (Blender Studio), frame 5, 2164×1080. NeoBlender on the left took 3.5 s, Cycles on the right took 12.8 s.">
 </p>
 
-<p align="center">We applied the same denoising to both sides after timing. <a href="docs/images/readme/compare-en.jpg">View before denoising</a></p>
+<p align="center">Spring used 32 Cycles samples per pixel with adaptive sampling and denoising off. We denoised both sides after timing. <a href="docs/images/readme/compare-en.jpg">View before denoising</a></p>
 <!-- /results:hero -->
 
 <h3 align="center">A path tracer for AI agents, timed scene by scene against Blender Cycles.</h3>
@@ -13,7 +13,7 @@
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-en-dark.svg">
-  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Faster than Blender Cycles at equal image quality. Spring 3.68×; Phone 2.12×; Classroom 1.24×; Monster 1.24×; Junk Shop 1.04×.">
+  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Faster than Blender Cycles at equal image quality on 5 of 10 scenes. Spring 3.68×, Phone 2.12×, Classroom 1.24×, Monster 1.24×, Junk Shop 1.04×, Perfume: 200% detail check failed, Barcelona Pavilion: noise and bias over the limit, Lone Monk: slower, noise and bias over the limit, Racing car: incomplete (unsupported compositor inputs), Scanlands: incomplete (unsupported geometry queries).">
 </picture>
 <!-- /results:scoreboard -->
 
@@ -70,7 +70,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 
 | | Headless Blender | NeoBlender |
 |---|---|---|
-| **Render time at equal quality** | Cycles = 1× | <!-- results:why-inline -->up to 3.7× faster at equal quality ([benchmarks](#benchmarks))<!-- /results:why-inline --> |
+| **Render time at equal quality** | Cycles = 1× | <!-- results:why-inline -->faster at equal quality on 5 of 10 scenes ([benchmarks](#benchmarks))<!-- /results:why-inline --> |
 | **Start-up** | a Blender process per job, or a daemon you manage | `neoblender daemon` keeps the GPU warm (flange render 82.0 → 50.6 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
 | **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,370 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
@@ -206,18 +206,25 @@ For repeated edits, use the same MCP, HTTP or npm session and send only the chan
 
 ## Benchmarks
 
-### Selected scenes from one build
+### All ten scenes from the December 21 test
+
+Five scenes passed the image checks and ran faster. Three missed a quality threshold and two did not finish. The ratios below describe warm frames on the archived build. **Cycles settings varied by scene.** The table does not predict speed with both renderers' default settings. See the [recorded settings](#how-this-build-was-measured).
 
 <!-- results:suite-table -->
-| Scene | Cycles | NeoBlender | Speed-up at equal quality |
+| Scene | Cycles | NeoBlender | Speed-up at equal quality, or why not |
 |---|---:|---:|---|
 | Spring (Blender Studio production scene) | 12.8 s | 3.5 s | **3.68×** |
 | Phone (Product lighting and highlights) | 1,507 ms | 712 ms | **2.12×** |
 | Classroom (Indirect indoor light) | 3.0 s | 2.4 s | **1.24×** |
 | Monster (Fur and scene lighting) | 1,917 ms | 1,550 ms | **1.24×** |
 | Junk Shop (Blender Studio production scene) | 2.4 s | 2.3 s | **1.04×** |
+| Perfume (Glass, shadows and reflections) | — | — | 200% detail check failed |
+| Barcelona Pavilion (Architecture, daylight and glass, untuned) | — | — | noise and bias over the limit |
+| Lone Monk (Interior and exterior exposure, untuned) | — | — | slower, noise and bias over the limit |
+| Racing car (Automotive paint and reflections, untuned) | — | — | incomplete (unsupported compositor inputs) |
+| Scanlands (Landscape and terrain, untuned) | — | — | incomplete (unsupported geometry queries) |
 
-**Machine**: Mac mini M4 Pro (20-core GPU, 64 GB). **Engines**: NeoBlender Metal vs Cycles Metal, Blender 5.3.0. **Equal-quality bar**: same high-sample Cycles reference; noise no higher than Cycles, bias ≤2% (≤3% per channel). **Build**: FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34` (`explore/renderer-integrated`), every scene on the same machine in the same batch.
+**Machine**: Mac mini M4 Pro (20-core GPU, 64 GB). **Engines**: NeoBlender Metal vs Cycles Metal, Blender 5.3.0. **Equal-quality bar**: same high-sample Cycles reference, noise no higher than Cycles and bias ≤2% (≤3% per channel). **Build**: FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34` (`explore/renderer-integrated`), every scene on the same machine in the same batch.
 <!-- /results:suite-table -->
 
 <!-- results:scene-credits -->
@@ -227,13 +234,19 @@ For repeated edits, use the same MCP, HTTP or npm session and send only the chan
 - Classroom: by Christophe Seux, [CC0](https://creativecommons.org/publicdomain/zero/1.0/), [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Monster: Monster Under the Bed by Metin Seven, based on 2D concept art by Blake Stevenson, CC BY, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Junk Shop: The Junk Shop by Alex Treviño, original concept by Anaïs Maamar, CC BY, [source](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
+- Barcelona Pavilion: Barcelona Pavillion, archviz demo from eMirage, CC BY, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Lone Monk: Lone Monk by Carlo Bergonzini / Monorender, CC BY, Lone Monk .blend, README text block: “CC-BY | Creator: Carlo Bergonzini / Monorender”
+- Racing car: Racing Car by Pokedstudio, CC BY-SA, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Scanlands: Scanlands by Piotr Krynski, CC BY-SA, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 
 We cropped, denoised, combined and labelled two renders of the same Spring frame for the banner. We measured image quality before this processing.
 <!-- /results:scene-credits -->
 
 ### How this build was measured
 
-- **Same machine, same batch, one build.** FREEZE-2 `9ef956ac` on a Mac mini M4 Pro, timed 2026-12-21 between 10:18 and 10:57 Taipei, every run through one FIFO GPU queue. Each side three runs, first dropped, median of the two warm frames.
+- **Four project scenes.** [Spring](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/spring/cycles/result.json), [Junk Shop](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/junk/cycles/result.json), [Classroom](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/classroom/cycles/result.json) and [Monster](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/monster/cycles/result.json) used 32 samples per pixel in Cycles with adaptive sampling and render denoising disabled. For these four, the table uses the median of the last two of three runs. [NeoBlender used 12 samples in all four scenes](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/hot.csv). Spring and Junk Shop included project compositing. Classroom and Monster included OIDN denoising.
+- **Phone.** [Cycles](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/stills/phone_dark/cycles/record.json) used adaptive sampling at 0.05, a cap of 256 and Open Image Denoise. [NeoBlender](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/phone_dark-trials.csv) used a threshold of 0.017, a cap of 144 and denoising. Compare times only within each row.
+- **Build and hardware.** The [full report](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/README-DATA.md) covers FREEZE-2 `9ef956ac` on one Mac mini M4 Pro. A single queue serialized GPU work.
 - **Equal quality, not equal samples.** Both sides are scored against the same high-sample Cycles reference: NeoBlender's noise may be no higher than Cycles', whole-image bias at most 2 % and at most 3 % per channel.
 - **Physics.** FREEZE-2 itself re-ran the physics suite: CPU and Metal, product and strict tiers, 45/45 each, small lights 6/6 each. The fuller audit ran on the previous freeze, FREEZE `556902f7`: 1,000 random scenes against Cycles 5.3 CPU, 979/987 (99.19 %) pass with indirect clamping on (R5 settings) and 929/987 (94.12 %) with clamping off (R6); white furnace 9/9; the fixed-budget spatial check is 7/9 (two refraction images still over the limit).
 

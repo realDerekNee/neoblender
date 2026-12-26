@@ -206,19 +206,40 @@ impl Capture {
     }
     fn rigid(&self) -> Result<Option<Scene>, String> {
         let first = &self.frames[0];
+        // Timeline targets are names. Never let overlapping identities
+        // redirect a second camera's sampled values to the first one.
+        let mut ids = std::collections::BTreeSet::new();
+        if first.cameras.iter().any(|cam| !ids.insert(&cam.id)) {
+            return Ok(None);
+        }
         for f in &self.frames {
             if f.objects.len() != first.objects.len()
                 || f.lights != first.lights
                 || f.environment != first.environment
                 || f.render != first.render
                 || f.cameras.len() != first.cameras.len()
-                || f.cameras
-                    .iter()
-                    .zip(&first.cameras)
-                    .any(|(a, b)| a.lens_mm != b.lens_mm || a.sensor_width_mm != b.sensor_width_mm)
+                || f.cameras.iter().zip(&first.cameras).any(|(a, b)| {
+                    // The IR has continuous positive optical tracks, but
+                    // no change of sensor, projection or pinhole mode.
+                    a.id != b.id
+                        || a.sensor_width_mm != b.sensor_width_mm
+                        || a.auto_frame != b.auto_frame
+                        || a.up_keys != b.up_keys
+                        || a.dof_focus_dist.is_some() != b.dof_focus_dist.is_some()
+                        || a.dof_fstop.is_some() != b.dof_fstop.is_some()
+                        || a.lens_mm <= 0.
+                        || a.dof_focus_dist.is_some_and(|v| v <= 0.)
+                        || a.dof_fstop.is_some_and(|v| v <= 0.)
+                        || (a.auto_frame.is_some() && a != b)
+                })
                 || f.objects.iter().any(|(id, o)| {
                     first.objects.get(id).is_none_or(|p| {
-                        o.mesh_id != p.mesh_id || o.material_id != p.material_id || o.visible != p.visible
+                        o.mesh_id != p.mesh_id
+                            || o.material_id != p.material_id
+                            || o.visible != p.visible
+                            || o.id != p.id
+                            || o.parent != p.parent
+                            || o.rig_attach != p.rig_attach
                     })
                 })
             {
@@ -230,6 +251,16 @@ impl Capture {
         // can be represented exactly by one fixed world-up vector. Preserve
         // that animation instead of unnecessarily falling back to snapshots.
         for (i, camera) in s.cameras.iter_mut().enumerate() {
+            // "main" is also a legacy position/target alias for the active camera.
+            if i != 0
+                && camera.id == "main"
+                && self
+                    .frames
+                    .iter()
+                    .any(|f| f.cameras[i].position != camera.position || f.cameras[i].target != camera.target)
+            {
+                return Ok(None);
+            }
             let ups_equal = self.frames.iter().all(|f| f.cameras[i].up == camera.up);
             if !ups_equal {
                 let world_up = [0.0, 0.0, 1.0];
@@ -302,6 +333,23 @@ impl Capture {
                 self.frames.iter().map(|f| f.cameras[i].target).collect(),
                 Easing::Linear,
             );
+            // The presence of each optional field is stable across the
+            // capture (checked above). Avoid allocating keys for held values.
+            let mut optical = |channel, read: fn(&Camera) -> Option<f64>| {
+                let initial = read(c);
+                if !self.frames.iter().any(|f| read(&f.cameras[i]) != initial) {
+                    return;
+                }
+                let values = self
+                    .frames
+                    .iter()
+                    .map(|f| [read(&f.cameras[i]).expect("varying optical field present in every frame"); 3])
+                    .collect();
+                add(&c.id, channel, values, Easing::Linear);
+            };
+            optical(AnimChannel::CameraLens, |cam| Some(cam.lens_mm));
+            optical(AnimChannel::CameraFocus, |cam| cam.dof_focus_dist);
+            optical(AnimChannel::CameraFstop, |cam| cam.dof_fstop);
         }
         s.animations = tracks;
         Ok(Some(s))
@@ -401,8 +449,11 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         "--blend" => true,
         _ => false,
     });
-    let glb = args.windows(2).any(|pair| match pair[0].as_str() {
-        "--out" | "-o" => pair[1].ends_with(".glb"),
+    let animated_export = args.windows(2).any(|pair| match pair[0].as_str() {
+        "--out" | "-o" => Path::new(&pair[1])
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ["glb", "usd", "usda"].iter().any(|x| ext.eq_ignore_ascii_case(x))),
         "--to" => pair[1] == "glb",
         _ => false,
     });
@@ -431,7 +482,7 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     )?;
     // A still needs the requested snapshot only. Building a timeline
     // here used to copy all the meshes twice just to discard the tracks.
-    let mut rigid = if movie.is_some() || glb || blend {
+    let mut rigid = if movie.is_some() || animated_export || blend {
         b.rigid()?
     } else {
         None
@@ -493,11 +544,35 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     {
         return Err("--temporal-filter requires a rigid Three.js clip and --mp4".into());
     }
+    if movie.is_some() {
+        for flag in ["--shutter", "--motion-steps"] {
+            if args.last().is_some_and(|v| v == flag) || args.iter().filter(|v| *v == flag).count() > 1 {
+                return Err(format!("{flag} expects one value"));
+            }
+        }
+        if rigid.is_none() {
+            if let Some(value) = opt(args, &["--shutter"]) {
+                if super::parse_value::<f32>("--shutter", value)? != 0. {
+                    return Err("--shutter requires a rigid Three.js clip for subframe sampling".into());
+                }
+            }
+            if let Some(value) = opt(args, &["--motion-steps"]) {
+                if super::parse_value::<u32>("--motion-steps", value)? == 0 {
+                    return Err("--motion-steps expects a positive integer".into());
+                }
+            }
+        }
+    }
     if movie.is_some() && opt(args, &["--seed"]).is_some() && args.iter().any(|a| a == "--no-temporal") {
         return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
     }
+    let has_movie = movie.is_some();
     if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
-        if let Some(scene) = if glb || blend { rigid.clone() } else { rigid.take() } {
+        if let Some(scene) = if animated_export || blend {
+            rigid.clone()
+        } else {
+            rigid.take()
+        } {
             let mut movie_args = rest.clone();
             movie_args.extend(["--mp4".into(), mp4.into(), "--mp4-pathtrace".into()]);
             if args.iter().any(|arg| arg == "--mp4-range") {
@@ -510,6 +585,8 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
                 ["--samples", "-s"],
                 ["--glass-samples", "--glass-samples"],
                 ["--seed", "--seed"],
+                ["--shutter", "--shutter"],
+                ["--motion-steps", "--motion-steps"],
                 ["--quality", "--quality"],
                 ["--width", "-W"],
                 ["--height", "-H"],
@@ -544,6 +621,7 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
     while j < args.len() {
         match args[j].as_str() {
             "--glass-samples" | "--seed" if movie_only => j += 2,
+            "--shutter" | "--motion-steps" if has_movie => j += 2,
             "--mp4" | "--mp4-range" | "--agx-lut" => j += 2,
             "--mp4-pathtrace" | "--temporal-filter" | "--temporal-filter=centered" => j += 1,
             "--to" => {
@@ -574,11 +652,11 @@ pub fn render_capture(input: Vec<u8>, args: &[String]) -> Result<(), String> {
         write_blend(raw.as_deref(), rigid.as_ref(), Path::new(&p), b.width, b.height)?;
         rest = strip_pair(rest, "--blend", &p);
     }
-    if rigid.is_none() && opt(&rest, &["--out", "-o"]).is_some_and(|p| p.ends_with(".glb")) {
-        eprintln!("three: dynamic topology/material or camera intrinsics; GLB exports selected frame only (capture contains all frames)");
+    if rigid.is_none() && animated_export {
+        eprintln!("three: incompatible sampled scene changes; GLB/USD exports selected frame only (capture contains all frames)");
     }
-    // Preserve all tracks in a rigid GLB, or consume the selected snapshot.
-    let scene = match rigid.filter(|_| glb) {
+    // Preserve all tracks in rigid GLB/USD exports, or consume the selected snapshot.
+    let scene = match rigid.filter(|_| animated_export) {
         Some(r) => r,
         None => b.into_scene(i)?,
     };
@@ -704,6 +782,117 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn zoom_capture() -> Capture {
+        let frames = (0..3)
+            .map(|i| {
+                let f = i as f64;
+                let active = Camera {
+                    id: "orbit".into(),
+                    position: [4. + f, -4., 3.],
+                    lens_mm: 35. + 12. * f,
+                    dof_focus_dist: Some(4. + f),
+                    dof_fstop: Some(1. + 0.5 * f),
+                    ..Camera::default()
+                };
+                // A non-active camera named "main" must not change the
+                // optical settings of the first camera.
+                let second = Camera {
+                    lens_mm: 60. - 6. * f,
+                    ..Camera::default()
+                };
+                Frame {
+                    objects: BTreeMap::new(),
+                    lights: vec![],
+                    cameras: vec![active, second],
+                    environment: Environment::default(),
+                    render: Render {
+                        look: "agx".into(),
+                        exposure: 0.,
+                    },
+                }
+            })
+            .collect();
+        Capture {
+            fps: 24.,
+            width: 90,
+            height: 60,
+            meshes: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            frames,
+        }
+    }
+
+    #[test]
+    fn zoom_and_focus_preserve_every_camera_and_interpolate_subframes() {
+        let clip = zoom_capture();
+        let scene = clip.rigid().unwrap().unwrap();
+        assert_eq!(scene.timeline.end_frame, 2);
+        assert_eq!(scene.animations.len(), 5);
+        for (i, f) in clip.frames.iter().enumerate() {
+            let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
+            for camera in &f.cameras {
+                let result = neoblender_kernel::camera_at(&scene, &ev, Some(&camera.id)).unwrap();
+                assert_eq!(&result, camera);
+            }
+        }
+        let ev = neoblender_kernel::evaluate_frame(&scene, 0.5);
+        let cam = neoblender_kernel::camera_at(&scene, &ev, None).unwrap();
+        assert_eq!(cam.position[0], 4.5);
+        assert_eq!(cam.lens_mm, 41.);
+        assert_eq!(cam.dof_focus_dist, Some(4.5));
+        assert_eq!(cam.dof_fstop, Some(1.25));
+        assert_eq!(
+            neoblender_kernel::camera_at(&scene, &ev, Some("main")).unwrap().lens_mm,
+            57.
+        );
+    }
+
+    #[test]
+    fn focus_only_capture_retains_focus_and_omits_constant_fields() {
+        let mut clip = zoom_capture();
+        for f in &mut clip.frames {
+            f.cameras.truncate(1);
+            let c = &mut f.cameras[0];
+            c.lens_mm = 38.;
+            c.position = [4., -4., 3.];
+            c.dof_fstop = Some(2.);
+        }
+        let scene = clip.rigid().unwrap().unwrap();
+        assert_eq!(scene.animations.len(), 1);
+        assert_eq!(scene.animations[0].channel, AnimChannel::CameraFocus);
+        let ev = neoblender_kernel::evaluate_frame(&scene, 2.);
+        assert_eq!(ev.camera_optics.focus_distance, Some(6.));
+        assert!(ev.camera_optics.fstop.is_none());
+        assert!(ev.camera_optics.lens_mm.is_none());
+    }
+
+    #[test]
+    fn incompatible_optical_changes_keep_sampled_scenes() {
+        let changes: [fn(&mut Camera); 8] = [
+            |c| c.id = "other".into(),
+            |c| c.sensor_width_mm = 24.,
+            |c| c.dof_fstop = None,
+            |c| c.dof_focus_dist = None,
+            |c| c.dof_focus_dist = Some(0.),
+            |c| c.dof_fstop = Some(-1.),
+            |c| c.lens_mm = 0.,
+            |c| c.up = [1., 0., 0.],
+        ];
+        for change in changes {
+            let mut clip = zoom_capture();
+            change(&mut clip.frames[1].cameras[0]);
+            assert!(clip.rigid().unwrap().is_none());
+        }
+        let mut clip = zoom_capture();
+        clip.frames[1].cameras[1].target = [0.; 3];
+        assert!(clip.rigid().unwrap().is_none());
+        let mut clip = zoom_capture();
+        for frame in &mut clip.frames {
+            frame.cameras[0].id = "main".into();
+        }
+        assert!(clip.rigid().unwrap().is_none());
+    }
 
     #[test]
     fn discriminator_only_reads_the_top_level_even_after_mesh_data() {

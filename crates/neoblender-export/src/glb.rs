@@ -7,6 +7,7 @@ use crate::object_world_matrix;
 
 pub(crate) mod animation;
 mod binary;
+pub(crate) mod camera;
 pub(crate) mod procedural;
 use binary::{BinBuilder, FileParts};
 mod textures;
@@ -49,10 +50,15 @@ pub(crate) fn view_pose(position: [f64; 3], target: [f64; 3], up: [f64; 3]) -> [
     let p = Vec3::from_array(z_to_y(position));
     let t = Vec3::from_array(z_to_y(target));
     let z = (p - t).normalized();
-    let mut x = Vec3::from_array(z_to_y(up)).cross(z).normalized();
-    if x.dot(x) < 1e-8 {
-        x = Vec3::new(1.0, 0.0, 0.0).cross(z).normalized();
+    if z.length_sq() < 1e-8 {
+        return [0., 0., 0., 1.];
     }
+    let mut up = Vec3::from_array(z_to_y(up));
+    if up.length_sq() < 1e-12 || z.dot(up.normalized()).abs() > 0.999 {
+        // The renderer falls back to NeoBlender +Y when looking down a pole.
+        up = if z.z.abs() < 0.999 { -Vec3::Z } else { Vec3::Y };
+    }
+    let x = up.cross(z).normalized();
     let y = z.cross(x).normalized();
     let q = Quat::from_basis(x, y, z);
     [q.x, q.y, q.z, q.w]
@@ -1242,81 +1248,42 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
         }));
     }
 
-    // Camera nodes and sampled camera animation. NeoBlender uses a
-    // horizontal sensor; 4:3 is the standard default viewport aspect.
+    // glTF cameras are separate from their nodes. Zoom addresses the
+    // camera definition by index, whereas TRS addresses the node.
     let mut cameras_json = Vec::new();
-    for camera in &scene.cameras {
+    let mut frames = neoblender_kernel::FrameSampler::new(scene);
+    for (camera_index, camera) in scene.cameras.iter().enumerate() {
         let idx = nodes_json.len();
-        let [position, target, lens, focus, fstop] = clip.camera(camera);
-        let has_optics = lens.is_some() || focus.is_some() || fstop.is_some();
-        let mut first;
-        let camera = if has_optics {
-            let mut optics = neoblender_ir::CameraOptics::default();
-            for tr in [lens, focus, fstop].into_iter().flatten() {
-                optics.sample_track(tr, scene.timeline.start_frame as f64);
-            }
-            first = camera.clone();
-            optics.apply(&mut first);
-            &first
-        } else {
-            camera
-        };
-        let sample = |f: f64| {
-            let p = position.and_then(|tr| tr.sample(f)).unwrap_or(camera.position);
-            let t = target.and_then(|tr| tr.sample(f)).unwrap_or(camera.target);
-            (z_to_y(p).map(|v| v * unit_scale), view_pose(p, t, camera.up))
+        let shot = camera::Shot::new(scene, camera, &clip)?;
+        let spec = camera_specs.get(&camera.id).copied();
+        cameras_json.push(shot.definition(&scene.timeline, unit_scale, spec)?);
+        let mut sample = |f| {
+            let (p, q) = shot.pose(scene, &mut frames, f);
+            (z_to_y(p).map(|v| v * unit_scale), q)
         };
         let (p, q) = sample(scene.timeline.start_frame as f64);
         let mut node = Map::new();
         node.insert("name".into(), json!(camera.id));
-        node.insert("camera".into(), json!(cameras_json.len()));
+        node.insert("camera".into(), json!(camera_index));
         write_trs_to_node(&mut node, p, q, [1.0; 3]);
-        let projection = if let Some(&[aspect, near, far]) = camera_specs.get(&camera.id) {
-            if !aspect.is_finite()
-                || aspect < 1.0
-                || !near.is_finite()
-                || near <= 0.0
-                || !far.is_finite()
-                || far <= near
-            {
-                return Err("invalid source camera projection".into());
-            }
-            json!({"aspectRatio":aspect,"yfov":camera.fov_y_rad(aspect),"znear":near,"zfar":far})
-        } else {
-            json!({"yfov":camera.fov_y_rad(4.0/3.0),"znear":0.01,"zfar":1000.0})
-        };
-        let mut definition = json!({"name":camera.id,"type":"perspective","perspective":projection});
-        // Core glTF animates node transforms, not lens parameters. Give
-        // all viewers the first projection and retain editable tracks for
-        // applications which understand NeoBlender camera extras.
-        if has_optics {
-            definition["extras"]["neoblenderOptics"] = json!({
-                "timeline": scene.timeline, "metersPerUnit": unit_scale, "sensorWidthMm": camera.sensor_width_mm,
-                "lensMm": camera.lens_mm, "focusDistance": camera.dof_focus_dist, "fstop": camera.dof_fstop,
-                "tracks": ([lens,focus,fstop].into_iter().flatten().collect::<Vec<_>>()),
-            });
-        }
-        cameras_json.push(definition);
         nodes_json.push(node);
         root_nodes.push(idx);
-        if scene.timeline.is_animated() && (position.is_some() || target.is_some()) {
-            let n = animation::camera_samples(&scene.timeline)?;
-            let mut times = Vec::with_capacity(n);
-            let mut translations = Vec::with_capacity(n);
-            let mut rotations = Vec::with_capacity(n);
-            for f in scene.timeline.start_frame..=scene.timeline.end_frame {
-                let (p, mut q) = sample(f as f64);
+        if shot.moving {
+            let times = shot.pose_times(&clip, &scene.timeline)?;
+            let mut translations = Vec::with_capacity(times.len());
+            let mut rotations = Vec::with_capacity(times.len());
+            for &(_, frame) in &times {
+                let (p, mut q) = sample(frame);
                 if let Some(prev) = rotations.last() {
                     let prev: &[f32; 4] = prev;
                     if (0..4).map(|i| prev[i] as f64 * q[i]).sum::<f64>() < 0.0 {
                         q = q.map(|v| -v);
                     }
                 }
-                times.push(clip.seconds(f as f64)?);
                 translations.push(p.map(|v| v as f32));
                 rotations.push(q.map(|v| v as f32));
             }
-            let time = bin.floats(times.into_iter().map(|t| [t]), None, true);
+            let time = bin.floats(times.into_iter().map(|(t, _)| [t]), None, true);
             let pos = bin.floats(translations.into_iter(), None, false);
             let rot = bin.floats(rotations.into_iter(), None, false);
             for (path, output) in [("translation", pos), ("rotation", rot)] {
@@ -1325,7 +1292,22 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
                 anim_channels.push(json!({"sampler":sampler,"target":{"node":idx,"path":path}}));
             }
         }
+        let aspect = spec.map_or(camera::DEFAULT_ASPECT, |s| s[0]);
+        if let Some(zoom) = shot.zoom(&clip, &scene.timeline, aspect)? {
+            let sampler = anim_samplers.len();
+            let input = bin.floats(zoom.points.iter().map(|p| [p.0]), None, true);
+            let output = bin.floats(zoom.points.into_iter().map(|p| [p.1]), None, false);
+            let interpolation = if zoom.step { "STEP" } else { "LINEAR" };
+            anim_samplers.push(json!({"input":input, "output":output, "interpolation":interpolation}));
+            let pointer = format!("/cameras/{camera_index}/perspective/yfov");
+            anim_channels.push(json!({
+                "sampler": sampler,
+                "target": {"path":"pointer", "extensions":{(camera::POINTER):{"pointer":pointer}}}
+            }));
+            extensions_used.insert(camera::POINTER.into());
+        }
     }
+    drop(frames);
     // KHR_lights_punctual cannot carry finite area emitters or angular sun
     // radii. Approximate area lights by a point source with the same power.
     let mut lights_json = Vec::new();
@@ -1457,6 +1439,20 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
 /// Export a NeoBlender `Scene` to a `.glb` file on disk, returning its byte size.
 pub fn export_glb(scene: &Scene, out_path: &Path) -> Result<usize, String> {
     export_glb_with_camera_specs(scene, out_path, &BTreeMap::new())
+}
+
+/// Match an explicit render aspect, including portrait frames. Preserve
+/// the legacy 4:3 projection and adaptive viewport at the default size.
+pub(crate) fn export_glb_with_aspect(scene: &Scene, out_path: &Path, aspect: f64) -> Result<usize, String> {
+    if aspect == camera::DEFAULT_ASPECT {
+        return export_glb(scene, out_path);
+    }
+    let specs = scene
+        .cameras
+        .iter()
+        .map(|c| (c.id.clone(), [aspect, 0.01, 1000.]))
+        .collect();
+    export_glb_with_camera_specs(scene, out_path, &specs)
 }
 
 /// Export GLB with optional source camera projection metadata (aspect, near and far).
