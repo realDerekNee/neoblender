@@ -733,7 +733,8 @@ fn ir_assets<'a>(scene: &'a Scene, frame: &EvaluatedFrame) -> Result<(Manifest, 
         return Err("expected a sharp sun".into());
     };
     let env = &scene.environment;
-    let camera = scene.cameras.first().cloned().unwrap_or_default();
+    let mut camera = scene.cameras.first().cloned().unwrap_or_default();
+    frame.camera_optics.apply(&mut camera);
     if source.color != [1.; 3]
         || env.preset != EnvPreset::Solid
         || env.hdri_path.is_some()

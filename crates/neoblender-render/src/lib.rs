@@ -199,6 +199,7 @@ mod tests {
             bone_world: BTreeMap::new(),
             camera_pos: cam.position,
             camera_target: cam.target,
+            camera_optics: Default::default(),
             scene_aabb,
         }
     }

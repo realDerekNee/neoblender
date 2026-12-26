@@ -1506,6 +1506,62 @@ endsolid tetra
     }
 
     #[test]
+    fn glb_keeps_the_initial_projection_and_camera_optics_keys() {
+        let mut scene = Scene::default();
+        scene.units = Units::Centimeters;
+        scene.cameras.push(Camera {
+            id: "product".into(),
+            lens_mm: 24.,
+            ..Default::default()
+        });
+        scene.cameras.push(Camera {
+            id: "fixed".into(),
+            ..Default::default()
+        });
+        scene.timeline = Timeline {
+            fps: 25.,
+            start_frame: 10,
+            end_frame: 20,
+        };
+        for (channel, a, b) in [
+            (AnimChannel::CameraLens, 50., 100.),
+            (AnimChannel::CameraFocus, 5., 15.),
+            (AnimChannel::CameraFstop, 1., 5.),
+        ] {
+            scene.animations.push(AnimTrack {
+                target_id: "product".into(),
+                channel,
+                keyframes: vec![
+                    Keyframe {
+                        frame: 0.,
+                        value: [a; 3],
+                        easing: Easing::Linear,
+                    },
+                    Keyframe {
+                        frame: 20.,
+                        value: [b; 3],
+                        easing: Easing::Step,
+                    },
+                ],
+            });
+        }
+        let (gltf, _) = parse_glb_json_and_bin(&export_glb_bytes(&scene).unwrap());
+        let cam = &gltf["cameras"][0];
+        let mut first = scene.cameras[0].clone();
+        first.lens_mm = 75.;
+        assert!((cam["perspective"]["yfov"].as_f64().unwrap() - first.fov_y_rad(4. / 3.)).abs() < 1e-12);
+        let meta = &cam["extras"]["neoblenderOptics"];
+        assert_eq!(meta["lensMm"], 75.);
+        assert_eq!(meta["focusDistance"], 10.);
+        assert_eq!(meta["fstop"], 3.);
+        assert_eq!(meta["metersPerUnit"], 0.01);
+        assert_eq!(meta["timeline"], serde_json::json!(scene.timeline));
+        assert_eq!(meta["tracks"], serde_json::json!(scene.animations));
+        assert!(gltf["cameras"][1].get("extras").is_none());
+        assert!(gltf.get("animations").is_none());
+    }
+
+    #[test]
     fn gltf_camera_and_punctual_light_nodes() {
         let mut scene = Scene::default();
         scene.cameras.push(Camera {

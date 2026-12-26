@@ -26,6 +26,7 @@ pub(crate) fn same_radiance_state(scene: &Scene, a: &EvaluatedFrame, b: &Evaluat
     std::ptr::eq(a, b)
         || (a.camera_pos == b.camera_pos
             && a.camera_target == b.camera_target
+            && a.camera_optics == b.camera_optics
             && scene
                 .cameras
                 .first()
@@ -208,6 +209,17 @@ fn cpu_poses<'a>(
         let mut pose = frame.clone();
         let fraction = (t / (to.frame - frame.frame)).min(1.);
         pose.frame += t;
+        let blend = |a: Option<f64>, b: Option<f64>| match (a, b) {
+            (Some(start), Some(end)) => Some(start + (end - start) * fraction),
+            _ if fraction < 1. => a,
+            _ => b,
+        };
+        let (a, b) = (frame.camera_optics, to.camera_optics);
+        pose.camera_optics = neoblender_ir::CameraOptics {
+            lens_mm: blend(a.lens_mm, b.lens_mm),
+            fstop: blend(a.fstop, b.fstop),
+            focus_distance: blend(a.focus_distance, b.focus_distance),
+        };
         for k in 0..3 {
             pose.camera_pos[k] += (to.camera_pos[k] - frame.camera_pos[k]) * fraction;
             pose.camera_target[k] += (to.camera_target[k] - frame.camera_target[k]) * fraction;
@@ -1217,6 +1229,57 @@ mod tests {
             eval_at: Some(&|_| panic!("unexpected whole-frame evaluation")),
         };
         assert!(source.iter().zip(&poses).all(|(p, f)| std::ptr::eq(p.as_ref(), f)));
+    }
+
+    #[test]
+    fn optics_change_the_radiance_state_even_with_a_fixed_camera() {
+        use neoblender_ir::CameraOptics;
+        let scene = Scene::default();
+        let from = EvaluatedFrame {
+            camera_optics: CameraOptics {
+                lens_mm: Some(32.),
+                focus_distance: Some(3.),
+                fstop: Some(1.),
+            },
+            ..Default::default()
+        };
+        let mut to = from.clone();
+        to.frame = 2.;
+        for changed in [
+            CameraOptics {
+                lens_mm: Some(64.),
+                ..from.camera_optics
+            },
+            CameraOptics {
+                focus_distance: Some(5.),
+                ..from.camera_optics
+            },
+            CameraOptics {
+                fstop: Some(3.),
+                ..from.camera_optics
+            },
+        ] {
+            to.camera_optics = changed;
+            assert!(!same_radiance_state(&scene, &from, &to));
+        }
+        to.camera_optics = CameraOptics {
+            lens_mm: Some(64.),
+            focus_distance: Some(5.),
+            fstop: Some(3.),
+        };
+        let poses = cpu_poses(&from, Some(&to), None, 1., 2, 16).collect::<Vec<_>>();
+        assert_eq!(poses.len(), 2);
+        for (pose, time) in poses.iter().zip([0.25, 0.75]) {
+            assert_eq!(pose.frame, time);
+            assert_eq!(
+                pose.camera_optics,
+                CameraOptics {
+                    lens_mm: Some(32. + 16. * time),
+                    focus_distance: Some(3. + time),
+                    fstop: Some(1. + time),
+                }
+            );
+        }
     }
 
     #[test]

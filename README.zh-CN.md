@@ -478,6 +478,19 @@ NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/07_zephyr.nb --de
 
 上面的命令用于预览。这里展示的动画由 1280 × 768 的母版缩小，每像素采样 128 次，每帧曝光取 64 个姿态。详见 [CPU 运动模糊](docs/CPU_RENDERING.md#motion-blur-in-cpu-movies)。
 
+### 微距拉焦 · Relay
+
+[![第 0、36、71 帧依次对焦橙色、银色和青色旋钮](docs/images/relay.png)](examples/09_relay.nb)
+
+[Relay](examples/09_relay.nb) 的镜头一边横移，一边从 63 mm 变焦到 69 mm。焦点先从近处的橙色旋钮移到中间的银色旋钮，短暂停留后再移向后方的青色旋钮。上图取自第 0、36、71 帧，每像素采样 144 次。
+
+```sh
+neoblender eval examples/09_relay.nb --device cpu --mp4 relay.mp4 \
+  --mp4-pathtrace -W 800 -H 480 -s 48 --look agx-punchy
+```
+
+用 `anim_cam("macro",8..32,focus=(451,504),fstop=(3.25,2.75),ease="smooth")` 同时设置对焦距离和光圈。焦距用毫米，对焦距离用场景单位，这个样例的场景单位也是毫米。Studio 可以预览变焦，路径追踪还能看到景深变化。详见[镜头动画](docs/CPU_RENDERING.md#changing-focal-length-and-focus-during-a-shot)。
+
 ## 架构
 
 ```mermaid

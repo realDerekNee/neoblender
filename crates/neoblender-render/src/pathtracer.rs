@@ -8285,6 +8285,7 @@ fn uniform_shutter(samples: u32, frames: &[EvaluatedFrame], next: Option<&Evalua
         f.frame == first.frame
             && f.camera_pos == first.camera_pos
             && f.camera_target == first.camera_target
+            && f.camera_optics == first.camera_optics
             && f.object_world == first.object_world
             && f.object_aabb == first.object_aabb
             && f.scene_aabb == first.scene_aabb
@@ -8304,6 +8305,9 @@ mod uniform_shutter_tests {
         assert_eq!(uniform_shutter(8, &frames, None, 4), 4);
         assert_eq!(uniform_shutter(8, &frames, Some(&frames[0]), 4), 1);
         assert_eq!(uniform_shutter(16, &frames, None, 4), 1);
+        frames[6].camera_optics.lens_mm = Some(80.);
+        assert_eq!(uniform_shutter(8, &frames, None, 4), 1);
+        frames[6] = frames[0].clone();
         frames[6].camera_pos[0] = 0.001;
         assert_eq!(uniform_shutter(8, &frames, None, 4), 1);
         frames[6] = frames[0].clone();

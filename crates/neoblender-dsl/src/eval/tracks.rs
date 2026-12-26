@@ -200,6 +200,104 @@ impl SceneSession {
         Ok(Value::Unit)
     }
 
+    /// Drive optics independently of camera motion. Validate all three
+    /// channels before modifying the timeline or replacing existing keys.
+    pub(super) fn animate_camera(&mut self, a: &EvalArgs, argc: usize) -> Result<Value, String> {
+        if argc != a.pos.len() + a.kw.len() {
+            return Err("anim_cam: duplicate named argument".into());
+        }
+        if let Some(key) =
+            a.kw.keys()
+                .filter(|k| {
+                    !matches!(
+                        k.as_str(),
+                        "cam" | "frame" | "frames" | "lens" | "focus" | "fstop" | "ease" | "interpolation"
+                    )
+                })
+                .min()
+        {
+            return Err(format!("anim_cam: unknown argument '{key}'. Use lens, focus or fstop"));
+        }
+        if a.pos.len() > 2 || (!a.pos.is_empty() && a.kw.contains_key("cam")) {
+            return Err("anim_cam: expected one camera and one frame or range".into());
+        }
+        let times = [
+            a.pos.len() == 2,
+            a.kw.contains_key("frame"),
+            a.kw.contains_key("frames"),
+        ];
+        if times.into_iter().filter(|b| *b).count() != 1 {
+            return Err("anim_cam: specify one frame or range (start..end, frame= or frames=)".into());
+        }
+        let active = self
+            .scene
+            .cameras
+            .first()
+            .ok_or("anim_cam: create a camera with cam() first")?;
+        let id = a.str_or(0, "cam", &active.id)?;
+        let camera = self
+            .scene
+            .cameras
+            .iter()
+            .find(|c| c.id == id)
+            .ok_or_else(|| format!("anim_cam: unknown camera '{id}'"))?;
+        let (f0, f1) = a.frames(1).unwrap().as_range("anim_cam")?;
+        if a.kw.contains_key("interpolation") && a.kw.contains_key("ease") {
+            return Err("anim_cam: choose either interpolation or ease".into());
+        }
+        let name = a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?;
+        let easing = Easing::try_from_name(&name)
+            .filter(|e| !matches!(e, Easing::Slerp | Easing::Spring { .. } | Easing::CatmullRom))
+            .ok_or_else(|| {
+                format!("anim_cam: '{name}' is not a bounded scalar easing. Try linear, smooth, cubic_in_out or step")
+            })?;
+        let mut legs = Vec::with_capacity(3);
+        for (key, channel) in [
+            ("lens", AnimChannel::CameraLens),
+            ("focus", AnimChannel::CameraFocus),
+            ("fstop", AnimChannel::CameraFstop),
+        ] {
+            let Some(arg) = a.kw.get(key) else { continue };
+            let [start, end] = match arg {
+                Value::Number(n) => [*n; 2],
+                Value::Tuple(v) | Value::List(v) if v.len() == 2 && f0 < f1 => arg.as_vec2(key)?,
+                _ => {
+                    return Err(format!(
+                        "anim_cam: {key} expects a number or a (start,end) pair across a frame range"
+                    ))
+                }
+            };
+            for v in [start, end] {
+                if !(v > 0. && (v as f32).is_normal()) {
+                    return Err(format!("anim_cam: {key} needs finite positive endpoints"));
+                }
+                if key == "fstop" && v < 0.1 {
+                    return Err("anim_cam: fstop must be at least 0.1".into());
+                }
+            }
+            legs.push((channel, start, end));
+        }
+        if legs.is_empty() {
+            return Err("anim_cam: expected lens, focus or fstop".into());
+        }
+        if a.kw.contains_key("focus")
+            && !a.kw.contains_key("fstop")
+            && !camera.dof_fstop.is_some_and(|n| n > 0.)
+            && !self
+                .scene
+                .animations
+                .iter()
+                .any(|t| t.target_id == id && t.channel == AnimChannel::CameraFstop && !t.keyframes.is_empty())
+        {
+            return Err("anim_cam: set fstop here or dof_fstop on cam() to enable focus blur".into());
+        }
+        self.extend_timeline(f1);
+        for (channel, start, end) in legs {
+            self.push_track(&id, channel, f0, [start; 3], f1, [end; 3], easing);
+        }
+        Ok(Value::Unit)
+    }
+
     pub(super) fn ik_channel(&mut self, id: &str, tip: &str) -> Option<&mut u32> {
         let channel = AnimChannel::IkTarget {
             tip_bone: tip.to_owned(),

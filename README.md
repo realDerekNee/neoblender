@@ -487,6 +487,19 @@ NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/07_zephyr.nb --de
 
 The command above renders a preview. The animation shown here uses 128 samples per pixel, 64 shutter steps and a 1280 × 768 source, scaled down for the page. See [CPU motion blur](docs/CPU_RENDERING.md#motion-blur-in-cpu-movies).
 
+### Macro focus pull · Relay
+
+[![Frames 0, 36 and 71 with the orange, silver and teal dials in focus in succession](docs/images/relay.png)](examples/09_relay.nb)
+
+[Relay](examples/09_relay.nb) moves the camera sideways as it zooms from 63 to 69 mm. The focus moves from the front dial to the back in two steps. The three stills above were rendered at 144 samples per pixel.
+
+```sh
+neoblender eval examples/09_relay.nb --device cpu --mp4 relay.mp4 \
+  --mp4-pathtrace -W 800 -H 480 -s 48 --look agx-punchy
+```
+
+[Animate the optics](docs/CPU_RENDERING.md#changing-focal-length-and-focus-during-a-shot) with `anim_cam("macro",8..32,focus=(451,504),fstop=(3.25,2.75),ease="smooth")`. Focal length uses millimetres. Focus distance uses scene units, which are also millimetres in this example. Studio renders the zoom. The path tracer also renders focus blur.
+
 ## Architecture
 
 ```mermaid

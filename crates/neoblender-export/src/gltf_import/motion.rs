@@ -115,7 +115,12 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
         let id = tr.target_id.as_str();
         let (target, path) = match &tr.channel {
             AnimChannel::BoneRotDeg { bone } => (Target::Joint(id, bone), "rotation"),
-            AnimChannel::CameraPos | AnimChannel::CameraTarget | AnimChannel::IkTarget { .. } => continue,
+            AnimChannel::CameraPos
+            | AnimChannel::CameraTarget
+            | AnimChannel::CameraLens
+            | AnimChannel::CameraFocus
+            | AnimChannel::CameraFstop
+            | AnimChannel::IkTarget { .. } => continue,
             _ if !needed.contains(id) => continue,
             AnimChannel::Translation => (Target::Object(id), "translation"),
             AnimChannel::Scale => (Target::Object(id), "scale"),

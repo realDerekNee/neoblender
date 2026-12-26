@@ -593,6 +593,60 @@ encoding. The filter reused 55 and 54 images respectively. With
 `--seed` a stationary input already avoids filtering identical
 observations. A moving shot can see little change.
 
+## Changing focal length and focus during a shot
+
+Zoom from 32 to 55 mm while moving focus from the front of a product
+to its back. Set the f-number on the camera or animate it alongside focus.
+
+```nb
+units("m")
+front = box(.18,.2,.25) | move(-.2,-.3,0) | mat("car_paint")
+back = sphere(.16) | move(.2,.3,0) | mat("gold")
+cam("shot",pos=(0,-1.5,0),target=(0,0,0),lens=32)
+anim_cam("shot",0..47,lens=(32,55),ease="smooth")
+anim_cam("shot",8..38,focus=(1.2,1.8),fstop=(1.4,2.8))
+timeline(fps=24,start=0,end=47)
+```
+
+- Focal length uses millimetres. Focus is the perpendicular distance
+  along the optical axis **in scene units**. The f-number is dimensionless,
+  at least 0.1. A larger number produces a smaller blur disc. Exposure
+  stays independent of aperture.
+- Each argument takes an absolute value or a pair of endpoints over a
+  span. Use `anim_cam("shot",frame=12.5,lens=42)` for a single key. With
+  `frame=` or `frames=` the camera name defaults to the active camera.
+  A focus track needs `dof_fstop` on the camera or a current or previous
+  `fstop` track. A camera with aperture and no focus value focuses at
+  the distance to its target.
+- The first and last key hold outside their span. Editing a span replaces
+  keys only for its named properties. For a timed cut use `ease="step"`.
+  Other choices include `linear`, `ease_in`, `ease_out`, `smooth`,
+  `bezier`, `bounce` and the default `cubic_in_out`. Spring, spline and
+  quaternion curves are rejected. Validation precedes all track edits.
+- Combine optics with `orbit_cam` or `dolly_cam` on the same camera.
+  Automatic framing uses the original lens to place the camera, then
+  zoom changes the view. Fractional shutter samples follow every curve.
+- Studio views, filmstrips and Studio movies render the zoom with a
+  pinhole camera. Use path tracing or a progressive preview to see depth
+  of field. The Blender bridge writes lens and depth-of-field keyframes.
+  The core GLB projection uses the first playback frame. The exported
+  camera retains the source tracks, clock, scale and sensor width in
+  `extras.neoblenderOptics` for readers that understand them.
+
+Try [Relay](../examples/09_relay.nb). The three wheels sit at different
+depths. Inspect the stops with `--frame 0`, `--frame 36` and `--frame 71`.
+
+```sh
+neoblender eval examples/09_relay.nb --device cpu --mp4 relay.mp4 \
+  --mp4-pathtrace -s 48 -W 800 -H 480 --look agx-punchy
+```
+
+In Rust, `camera_at` returns a camera with the evaluated overrides.
+`EvaluatedFrame::camera_optics` leaves unkeyed fields empty so the
+camera's authored defaults remain editable. A literal frame can use
+`camera_optics: Default::default()`. Match the new `CameraLens`,
+`CameraFocus` and `CameraFstop` channels or use `AnimChannel::is_camera`.
+
 ## Motion blur in CPU movies
 
 ```sh
@@ -643,8 +697,9 @@ full trajectory for algorithms that read earlier and later poses.
 
 With a custom slice in `video::render_video_mp4_with_sampling`, pass a
 fractional frame evaluator for object,
-skeletal and camera motion. Without it, only camera position and target
-are interpolated towards the next available frame. Object poses stay fixed.
+skeletal and camera motion. Without it, the CPU interpolates camera
+position, target and optics present on both frames towards the next
+available camera. Object poses stay fixed.
 
 ## Delivering an MP4 or GIF
 

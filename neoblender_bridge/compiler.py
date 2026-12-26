@@ -1374,6 +1374,7 @@ def _build_camera(
     spec: Dict[str, Any],
     mesh_objects: Dict[str, bpy.types.Object],
     world_bounds: Optional[Tuple[Vector, Vector]] = None,
+    animate_dof: bool = False,
 ) -> bpy.types.Object:
     cam_id = spec.get("id", "main")
     cdata = bpy.data.cameras.new(name=cam_id)
@@ -1438,13 +1439,15 @@ def _build_camera(
     cobj.rotation_euler = _look_at_euler(pos, tgt, up)
 
     dof_fstop = spec.get("dof_fstop")
-    if dof_fstop is not None:
+    if dof_fstop is not None or animate_dof:
         cdata.dof.use_dof = True
-        cdata.dof.aperture_fstop = float(dof_fstop)
+        if dof_fstop is not None:
+            cdata.dof.aperture_fstop = float(dof_fstop)
         focus_dist = spec.get("dof_focus_dist")
         if focus_dist is None:
             focus_dist = (Vector(tgt) - Vector(pos)).length
-        cdata.dof.focus_distance = max(0.05, float(focus_dist))
+        # Keep positive macro focus distances in the scene's own units.
+        cdata.dof.focus_distance = max(1e-6 / scene.unit_settings.scale_length, float(focus_dist))
 
     col = _get_or_create_collection(scene, "Cameras")
     col.objects.link(cobj)
@@ -1770,6 +1773,28 @@ def _build_animations(
                 obj.keyframe_insert(data_path="scale", frame=float(kf["frame"]))
             _apply_easing_to_fcurves(obj.animation_data, "scale", keyframes)
 
+        elif kind in ("camera_lens", "camera_focus", "camera_fstop"):
+            cam_obj = cameras_by_id.get(target_id)
+            if cam_obj is None:
+                continue
+            data = cam_obj.data
+            path = {
+                "camera_lens": "lens",
+                "camera_focus": "dof.focus_distance",
+                "camera_fstop": "dof.aperture_fstop",
+            }[kind]
+            for kf in keyframes:
+                value = float(kf["value"][0])
+                if kind == "camera_lens":
+                    data.lens = value
+                elif kind == "camera_focus":
+                    data.dof.focus_distance = max(1e-6 / scene.unit_settings.scale_length, value)
+                else:
+                    data.dof.use_dof = True
+                    data.dof.aperture_fstop = max(0.1, value)
+                data.keyframe_insert(data_path=path, frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(data.animation_data, path, keyframes)
+
         elif kind == "camera_pos":
             cam_obj = cameras_by_id.get(target_id) or scene.camera
             if cam_obj is None:
@@ -2080,8 +2105,12 @@ def compile_scene(
     bpy_cameras: Dict[str, bpy.types.Object] = {}
     camera_specs_map: Dict[str, Dict[str, Any]] = {}
     camera_world_bounds = _compute_world_bounds(list(bpy_objects.values())) if cameras_spec else None
+    animated_dof = {
+        tr.get("target_id") for tr in (scene_dict.get("animations") or [])
+        if (tr.get("channel") or {}).get("kind") == "camera_fstop" and tr.get("keyframes")
+    }
     for cspec in cameras_spec:
-        cobj = _build_camera(scene, cspec, bpy_objects, camera_world_bounds)
+        cobj = _build_camera(scene, cspec, bpy_objects, camera_world_bounds, cspec.get("id", "main") in animated_dof)
         cid = cspec.get("id", cobj.name)
         bpy_cameras[cid] = cobj
         camera_specs_map[cobj.name] = cspec

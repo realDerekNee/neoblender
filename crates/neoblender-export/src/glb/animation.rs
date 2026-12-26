@@ -120,7 +120,7 @@ pub(super) struct Plan<'s> {
     joint_starts: HashMap<(&'s str, &'s str), [f64; 3]>,
     pub tracks: Vec<Cow<'s, AnimTrack>>,
     pub poses: HashMap<&'s str, Transform>,
-    cameras: HashMap<&'s str, [Option<usize>; 2]>,
+    cameras: HashMap<&'s str, [Option<usize>; 5]>,
     start: f64,
     end: Option<f64>,
     fps: f64,
@@ -190,8 +190,19 @@ impl<'s> Plan<'s> {
             let id = tr.target_id.as_str();
             let track = ordered(tr);
             match tr.channel {
-                AnimChannel::CameraPos | AnimChannel::CameraTarget => {
-                    let slot = usize::from(matches!(tr.channel, AnimChannel::CameraTarget));
+                AnimChannel::CameraPos
+                | AnimChannel::CameraTarget
+                | AnimChannel::CameraLens
+                | AnimChannel::CameraFocus
+                | AnimChannel::CameraFstop => {
+                    let slot = match tr.channel {
+                        AnimChannel::CameraPos => 0,
+                        AnimChannel::CameraTarget => 1,
+                        AnimChannel::CameraLens => 2,
+                        AnimChannel::CameraFocus => 3,
+                        AnimChannel::CameraFstop => 4,
+                        _ => unreachable!(),
+                    };
                     plan.cameras.entry(id).or_default()[slot] = Some(plan.tracks.len());
                 }
                 AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale => {
@@ -221,7 +232,7 @@ impl<'s> Plan<'s> {
         self.joints.joint(id, bone).gltf(degrees)
     }
 
-    pub fn camera(&self, cam: &Camera) -> [Option<&AnimTrack>; 2] {
+    pub fn camera(&self, cam: &Camera) -> [Option<&AnimTrack>; 5] {
         self.cameras
             .get(cam.id.as_str())
             .copied()

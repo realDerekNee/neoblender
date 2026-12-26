@@ -1811,7 +1811,8 @@ pub(crate) fn resolve_camera(
     aspect: f64,
     override_aabb: Option<Aabb>,
 ) -> (Vec3, Vec3, Vec3, Camera) {
-    let cam = scene.active_camera();
+    let mut cam = scene.active_camera();
+    frame.camera_optics.apply(&mut cam);
     let up = {
         let u = Vec3::from_array(cam.up_at(frame.frame));
         if u.length_sq() > 1e-8 {

@@ -1,7 +1,6 @@
 //! Pose sampling, shared camera projection and motion overlays for contact sheets.
 use super::*;
 use crate::bvh::{ordered_bounds, FrameBatch};
-use neoblender_ir::AnimChannel;
 use neoblender_kernel::{sample_timeline_frames, FrameSampler};
 
 /// Extract per-object world center at a specific evaluated frame.
@@ -93,11 +92,7 @@ pub fn render_filmstrip_sampled(
 /// The CLI, MCP and Web 3×3 timeline preview. Cell sizes are per view.
 /// Evaluate geometry just once when only the camera or frame badge can change.
 pub fn render_timeline_filmstrip(scene: &Scene, cell_w: u32, cell_h: u32, samples: StudioSamples) -> ImageBuffer {
-    let fixed = !scene.timeline.is_animated()
-        || scene
-            .animations
-            .iter()
-            .all(|t| matches!(t.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget));
+    let fixed = !scene.timeline.is_animated() || scene.animations.iter().all(|t| t.channel.is_camera());
     if !fixed {
         let frames = sample_timeline_frames(scene, Some(9));
         return render_filmstrip_sampled(scene, &frames, 3, 3, cell_w, cell_h, true, samples);
@@ -399,6 +394,7 @@ mod tests {
             assert_eq!(a.frame, b.frame);
             assert_eq!(a.camera_pos, b.camera_pos);
             assert_eq!(a.camera_target, b.camera_target);
+            assert_eq!(a.camera_optics, b.camera_optics);
             assert_eq!(a.object_world, b.object_world);
             assert_eq!(a.bone_world, b.bone_world);
             assert_eq!(a.object_aabb, b.object_aabb);
@@ -454,6 +450,7 @@ mod tests {
         for motion in [
             "",
             "orbit_cam(\"c\",target=(0,0,0),0..13,deg=80,elev=22,radius=3.4)",
+            "anim_cam(\"c\",0..13,lens=(30,68),focus=(2,4),fstop=(1,3))",
             "anim(a,0..13,move=(1,0,.1),ease=\"linear\")",
             "anim(a,0..13,move=(1,0,.1))\nlook_at(b,a)",
             "child=sphere(.14)|move(.5,0,.3)|parent(a)\nanim(a,0..13,move=(1,0,.1))",

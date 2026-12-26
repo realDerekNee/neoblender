@@ -391,7 +391,9 @@ impl LiveTap {
                 "env": serde_json::to_value(&scene.environment.preset).unwrap_or(Value::Null),
                 "camera": {
                     "pos": ev.camera_pos, "target": ev.camera_target, "up": cam.map(|c| c.up_at(ev.frame)).unwrap_or([0.,0.,1.]),
-                    "lens": cam.map(|c| c.lens_mm), "sensor": cam.map(|c| c.sensor_width_mm),
+                    "lens": ev.camera_optics.lens_mm.or_else(|| cam.map(|c| c.lens_mm)), "sensor": cam.map(|c| c.sensor_width_mm),
+                    "dof_fstop": ev.camera_optics.fstop.or_else(|| cam.and_then(|c| c.dof_fstop)),
+                    "dof_focus_dist": ev.camera_optics.focus_distance.or_else(|| cam.and_then(|c| c.dof_focus_dist)),
                 },
                 "aabb": [ev.scene_aabb.min, ev.scene_aabb.max],
             },
