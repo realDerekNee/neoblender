@@ -301,6 +301,17 @@ class Preview {
   get partialPixels() {
     return this._live().partialPixels;
   }
+  get frame() {
+    return this._live().frame;
+  }
+  get canSetFrame() {
+    return this._live().canSetFrame;
+  }
+  setFrame(frame) {
+    const p = this._live();
+    if (!Number.isFinite(frame)) throw new RangeError('frame must be finite');
+    return call(() => p.setFrame(frame));
+  }
   resize(width, height) {
     const p = this._live();
     // The snapshot owns its film budget, including any hidden guide planes.
@@ -342,11 +353,22 @@ class Preview {
     }
     return call(() => p.setCamera(values));
   }
+  get focus() {
+    const value = this._live().focus;
+    return value.length ? { distance: value[0], fstop: value[1] } : null;
+  }
   focusDistance(x, y) {
     const p = this._live();
     uint(x, 'x');
     uint(y, 'y');
     return call(() => p.focusDistance(x, y));
+  }
+  focusDistanceAt(u, v) {
+    const p = this._live();
+    if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u > 1 || v < 0 || v > 1) {
+      throw new RangeError('focus coordinates must be finite and in [0, 1]');
+    }
+    return call(() => p.focusDistanceAt(u, v));
   }
   setFocus(value) {
     const p = this._live();
@@ -562,7 +584,7 @@ export class Scene {
       : this._s.captureLightMix(width, height, samples, frame, maxBounces, seed, denoise, json)));
   }
 
-  /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
+  /** Snapshot the scene. Later scene edits and display changes leave the sample sums intact. */
   createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples, transparent = false, contactShadow } = {}) {
     if (contactShadow !== undefined) throw new RangeError('contactShadow requires renderPathtrace');
     if (transparent !== false) throw new RangeError('transparent requires renderPathtrace');

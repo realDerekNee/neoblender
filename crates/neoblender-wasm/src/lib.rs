@@ -1015,10 +1015,33 @@ impl Preview {
         self.inner.partial_pixels()
     }
 
+    /// Timeline position of the selected camera.
+    #[wasm_bindgen(getter)]
+    pub fn frame(&self) -> f64 {
+        self.inner.frame()
+    }
+
+    #[wasm_bindgen(getter, js_name = canSetFrame)]
+    pub fn can_set_frame(&self) -> bool {
+        self.inner.can_set_frame()
+    }
+
+    /// Seek the snapshot's camera animation, including its depth of field.
+    #[wasm_bindgen(js_name = setFrame)]
+    pub fn set_frame(&mut self, frame: f64) -> Result<bool, JsError> {
+        self.inner.set_frame(frame).map_err(|e| JsError::new(&e))
+    }
+
     /// Reproject this camera at a different resolution on the same prepared scene.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, JsError> {
         Self::check_size(width, height, self.pixel_limit)?;
         self.inner.resize(width, height).map_err(|e| JsError::new(&e))
+    }
+
+    /// Distance in scene units and f-number, or an empty array for a pinhole.
+    #[wasm_bindgen(getter)]
+    pub fn focus(&self) -> Vec<f64> {
+        self.inner.focus().map_or_else(Vec::new, |(d, f)| vec![d, f])
     }
 
     /// Evaluated position, target and up triples, then lens and sensor width (mm).
@@ -1056,6 +1079,12 @@ impl Preview {
     #[wasm_bindgen(js_name = focusDistance)]
     pub fn focus_distance(&self, x: u32, y: u32) -> Result<Option<f32>, JsError> {
         self.inner.focus_distance(x, y).map_err(|e| JsError::new(&e))
+    }
+
+    /// Continuous coordinates on the image, normalized from the top left.
+    #[wasm_bindgen(js_name = focusDistanceAt)]
+    pub fn focus_distance_at(&self, u: f64, v: f64) -> Result<Option<f32>, JsError> {
+        self.inner.focus_distance_at(u, v).map_err(|e| JsError::new(&e))
     }
 
     /// Supply both values to focus, or omit both to switch to a pinhole.

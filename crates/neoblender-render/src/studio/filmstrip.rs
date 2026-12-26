@@ -119,6 +119,43 @@ pub fn render_timeline_filmstrip(scene: &Scene, cell_w: u32, cell_h: u32, sample
     )
 }
 
+/// Compose the nine actual poses of a recording, including the original
+/// frame numbers. A capture can change topology between poses. The caller
+/// renders one cell at a time and may reclaim its meshes before the next.
+/// Consecutive repeats of the same input index use a single render.
+pub fn render_snapshot_filmstrip(
+    indices: [usize; 9],
+    cell_w: u32,
+    cell_h: u32,
+    mut render: impl FnMut(usize, &StudioOptions) -> Result<ImageBuffer, String>,
+) -> Result<ImageBuffer, String> {
+    let grid = Grid::new(3, 3, cell_w, cell_h);
+    let mut sheet = grid.background();
+    let opts = StudioOptions {
+        width: grid.cell_w,
+        height: grid.cell_h,
+        view: StudioView::Camera,
+        show_axes: false,
+        show_labels: false,
+        ..StudioOptions::default()
+    };
+    let mut slot = 0;
+    while slot < indices.len() {
+        let index = indices[slot];
+        let mut img = render(index, &opts)?;
+        if (img.width, img.height) != (grid.cell_w, grid.cell_h) {
+            return Err("wrong snapshot dimensions for filmstrip".into());
+        }
+        grid.badge(&mut img, index as f64);
+        while indices.get(slot) == Some(&index) {
+            grid.place(&mut sheet, slot, &img);
+            slot += 1;
+        }
+    }
+    grid.separators(&mut sheet);
+    Ok(sheet)
+}
+
 struct Grid {
     cols: u32,
     rows: u32,
@@ -165,6 +202,48 @@ impl Grid {
         }
     }
 
+    fn badge(&self, img: &mut ImageBuffer, time: f64) {
+        // Crisp frame badge in top-left corner
+        let f_num = time.round() as i64;
+        let badge = format!("F{}", f_num);
+        let scale = if self.cell_w >= 480 { 2 } else { 1 };
+        img.draw_badge(
+            6,
+            6,
+            &badge,
+            [244, 247, 252, 255],
+            [14, 18, 26, 215],
+            [84, 98, 124, 230],
+            scale,
+        );
+    }
+
+    fn place(&self, sheet: &mut ImageBuffer, slot: usize, img: &ImageBuffer) {
+        let cx = slot as u32 % self.cols;
+        let cy = slot as u32 / self.cols;
+        sheet.blit(img, cx * self.cell_w, cy * self.cell_h);
+    }
+
+    fn separators(&self, sheet: &mut ImageBuffer) {
+        let Self {
+            cols,
+            rows,
+            cell_w,
+            cell_h,
+        } = *self;
+        let total_w = cols * cell_w;
+        let total_h = rows * cell_h;
+        // Draw crisp cell separators
+        let border = [52, 60, 76, 255];
+        for c in 1..cols {
+            sheet.draw_rect((c * cell_w) as i32 - 1, 0, 2, total_h, border, true);
+        }
+        for r in 1..rows {
+            sheet.draw_rect(0, (r * cell_h) as i32 - 1, total_w, 2, border, true);
+        }
+        sheet.draw_rect(0, 0, total_w, total_h, border, false);
+    }
+
     fn draw(
         &self,
         scene: &Scene,
@@ -174,14 +253,7 @@ impl Grid {
         show_trails: bool,
         samples: StudioSamples,
     ) -> ImageBuffer {
-        let Self {
-            cols,
-            rows,
-            cell_w,
-            cell_h,
-        } = *self;
-        let total_w = cols * cell_w;
-        let total_h = rows * cell_h;
+        let (cell_w, cell_h) = (self.cell_w, self.cell_h);
         let global_diag = global_aabb.diagonal().max(0.5);
         // Precompute motion trajectories for every moving visible object across all input frames
         let mut trails: Vec<(Vec<Vec3>, [u8; 3])> = Vec::new();
@@ -247,10 +319,25 @@ impl Grid {
             && views[1..]
                 .iter()
                 .all(|v| v.view == views[0].view && v.cam == views[0].cam);
+        // Charge a shared pose only for its projections. For a partial
+        // batch a changed triangle count may still require a full fallback.
+        let batch = if hold {
+            concurrent_views(0, 0, cell_w, cell_h)
+        } else if let Some((tris, _, _)) = &shared {
+            concurrent_views(0, tris.len(), cell_w, cell_h)
+        } else {
+            let faces = scene
+                .objects
+                .values()
+                .filter(|o| o.visible)
+                .filter_map(|o| scene.meshes.get(&o.mesh_id))
+                .fold(0usize, |n, m| n.saturating_add(m.indices.len()));
+            concurrent_views(faces, faces, cell_w, cell_h)
+        };
         let mut resources = StudioResources::with_samples(samples);
         if !hold && views.len() >= 3 {
             resources.prepare(cell_w, cell_h);
-            resources.views = views.len();
+            resources.views = views.len().min(batch);
         }
         let shared_contact = OnceLock::new();
         let cache = partial
@@ -266,7 +353,10 @@ impl Grid {
             } else if let Some(parts) = &partial {
                 parts.geometry(slot)
             } else {
-                owned = render_tris(scene, fr);
+                // Parallel poses can already fill the pool. In that case
+                // append each object directly to the final triangle array.
+                let concurrent = batch.min(views.len() - slot / batch * batch);
+                owned = crate::bvh::render_pose_tris(scene, fr, concurrent < rayon::current_num_threads());
                 (Triangles::borrowed(&owned.0), owned.1.as_slice())
             };
             let opts = StudioOptions {
@@ -294,16 +384,17 @@ impl Grid {
             )
         };
         let still = hold.then(|| render(0));
-        let rendered_cells: Vec<(usize, ImageBuffer)> = views
-            .par_iter()
-            .enumerate()
-            .map(|(cell_idx, &spec)| {
+        let mut sheet = self.background();
+        render_views(
+            views.len(),
+            batch,
+            |cell_idx| {
                 let Cell {
                     pose: frame_idx,
                     cam,
                     time,
                     ..
-                } = spec;
+                } = views[cell_idx];
                 let mut img = still.clone().unwrap_or_else(|| render(cell_idx));
 
                 // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
@@ -334,41 +425,13 @@ impl Grid {
                     }
                 }
 
-                // Crisp frame badge in top-left corner
-                let f_num = time.round() as i64;
-                let badge = format!("F{}", f_num);
-                let scale = if cell_w >= 480 { 2 } else { 1 };
-                img.draw_badge(
-                    6,
-                    6,
-                    &badge,
-                    [244, 247, 252, 255],
-                    [14, 18, 26, 215],
-                    [84, 98, 124, 230],
-                    scale,
-                );
+                self.badge(&mut img, time);
 
-                (cell_idx, img)
-            })
-            .collect();
-
-        let mut sheet = self.background();
-        for (cell_idx, cell_img) in rendered_cells {
-            let cx = (cell_idx as u32) % cols;
-            let cy = (cell_idx as u32) / cols;
-            sheet.blit(&cell_img, cx * cell_w, cy * cell_h);
-        }
-
-        // Draw crisp cell separators
-        let border = [52, 60, 76, 255];
-        for c in 1..cols {
-            sheet.draw_rect((c * cell_w) as i32 - 1, 0, 2, total_h, border, true);
-        }
-        for r in 1..rows {
-            sheet.draw_rect(0, (r * cell_h) as i32 - 1, total_w, 2, border, true);
-        }
-        sheet.draw_rect(0, 0, total_w, total_h, border, false);
-
+                img
+            },
+            |i, img| self.place(&mut sheet, i, img),
+        );
+        self.separators(&mut sheet);
         sheet
     }
 }

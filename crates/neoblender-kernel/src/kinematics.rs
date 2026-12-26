@@ -101,7 +101,7 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
         }
     }
 
-    let (cam, camera_optics) = camera_pose(scene, scene.active_camera(), true, frame, |ids| {
+    let (cam, camera_optics) = camera_pose(&scene.animations, scene.active_camera(), true, frame, |ids| {
         framing_box(scene, &object_aabb, scene_aabb, ids)
     });
     EvaluatedFrame {
@@ -116,8 +116,71 @@ fn evaluate_with_bounds<'s>(scene: &'s Scene, frame: f64, bounds: &mut RigidBoun
     }
 }
 
+/// Owned active-camera animation for a scene whose geometry never moves.
+/// Keeps just the relevant keys and one framing box, independent of mesh count.
+pub struct StaticSceneCamera {
+    camera: Camera,
+    tracks: Vec<AnimTrack>,
+    subject: Aabb,
+}
+
+impl StaticSceneCamera {
+    /// `pose` must have been evaluated from this scene. Any non-camera
+    /// channel, including a hidden parent's transform, bone or IK, rules
+    /// out reusing the same geometry at another time.
+    pub fn new(scene: &Scene, pose: &EvaluatedFrame) -> Option<Self> {
+        if scene.animations.iter().any(|track| !track.channel.is_camera()) {
+            return None;
+        }
+        let mut camera = scene.active_camera();
+        let subject = camera.auto_frame.as_mut().map_or(Aabb::EMPTY, |spec| {
+            let ids = std::mem::take(&mut spec.target_ids);
+            framing_box(scene, &pose.object_aabb, pose.scene_aabb, &ids)
+        });
+        let tracks = scene
+            .animations
+            .iter()
+            .filter(|track| targets_camera(track, &camera.id, true))
+            .cloned()
+            .collect();
+        Some(Self {
+            camera,
+            tracks,
+            subject,
+        })
+    }
+
+    /// Resolve pose, roll and optics at a finite fractional frame. The
+    /// returned camera is a still with no remaining keys or auto-framing.
+    pub fn sample(&self, frame: f64) -> Result<Camera, String> {
+        if !frame.is_finite() {
+            return Err("frame must be finite".into());
+        }
+        // Sample roll in place instead of copying its entire track per seek.
+        let camera = Camera {
+            id: self.camera.id.clone(),
+            up: self.camera.up_at(frame),
+            up_keys: Vec::new(),
+            auto_frame: self.camera.auto_frame.clone(),
+            ..self.camera
+        };
+        let (mut resolved, _) = camera_pose(&self.tracks, camera, true, frame, |_| self.subject);
+        resolved.auto_frame = None;
+        Ok(resolved)
+    }
+}
+
+fn targets_camera(track: &AnimTrack, id: &str, active: bool) -> bool {
+    // Only the older motion verbs use "main" as an alias. Named optical
+    // tracks belong to exactly one camera.
+    track.target_id == id
+        || (active
+            && track.target_id == "main"
+            && matches!(track.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget))
+}
+
 fn camera_pose(
-    scene: &Scene,
+    tracks: &[AnimTrack],
     mut camera: Camera,
     active: bool,
     frame: f64,
@@ -125,8 +188,8 @@ fn camera_pose(
 ) -> (Camera, CameraOptics) {
     let mut positioned = false;
     let mut optics = CameraOptics::default();
-    for track in &scene.animations {
-        if track.target_id != camera.id && !(active && track.target_id == "main") {
+    for track in tracks {
+        if !targets_camera(track, &camera.id, active) {
             continue;
         }
         match track.channel {
@@ -141,10 +204,7 @@ fn camera_pose(
                     camera.target = v;
                 }
             }
-            // Only the older motion verbs use "main" as an alias.
-            // Named optical tracks belong to exactly one camera.
-            _ if track.target_id == camera.id => optics.sample_track(track, frame),
-            _ => {}
+            _ => optics.sample_track(track, frame),
         }
     }
     if !positioned {
@@ -310,7 +370,7 @@ impl<'s> IndependentTracks<'s> {
                 }
             }
         }
-        let (camera, optics) = camera_pose(scene, scene.active_camera(), true, f, |ids| match subject {
+        let (camera, optics) = camera_pose(&scene.animations, scene.active_camera(), true, f, |ids| match subject {
             Some(bb) if bb.is_valid() => bb,
             Some(_) => ev.scene_aabb,
             None => framing_box(scene, &ev.object_aabb, ev.scene_aabb, ids),
@@ -451,7 +511,7 @@ pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option
     }
     let cam = scene.cameras.iter().find(|c| Some(c.id.as_str()) == id)?.clone();
     Some(
-        camera_pose(scene, cam, false, ev.frame, |ids| {
+        camera_pose(&scene.animations, cam, false, ev.frame, |ids| {
             framing_box(scene, &ev.object_aabb, ev.scene_aabb, ids)
         })
         .0,
@@ -1160,6 +1220,31 @@ mod tests {
                 })
                 .into(),
         }
+    }
+
+    #[test]
+    fn static_scene_camera_keeps_only_active_tracks_and_named_subject_bounds() {
+        let mut scene = leaf_scene();
+        let pose = evaluate_frame(&scene, 0.);
+        assert!(StaticSceneCamera::new(&scene, &pose).is_none());
+        scene.animations = vec![
+            motion("hero", AnimChannel::CameraLens, [75.; 3]),
+            motion("main", AnimChannel::CameraLens, [30.; 3]),
+            motion("unused", AnimChannel::CameraPos, [2.; 3]),
+        ];
+        let mut hero = Camera::auto_framed_default();
+        hero.id = "hero".into();
+        hero.auto_frame.as_mut().unwrap().target_ids = vec!["floor".into()];
+        scene.cameras = vec![hero];
+        let pose = evaluate_frame(&scene, 0.);
+        let sampler = StaticSceneCamera::new(&scene, &pose).unwrap();
+        assert_eq!(sampler.tracks.len(), 1);
+        let ev = evaluate_frame(&scene, 6.25);
+        let mut expected = camera_at(&scene, &ev, None).unwrap();
+        expected.auto_frame = None;
+        drop(scene);
+        assert_eq!(sampler.sample(6.25).unwrap(), expected);
+        assert!(sampler.sample(f64::NAN).is_err());
     }
 
     #[test]

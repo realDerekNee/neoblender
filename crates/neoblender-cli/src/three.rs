@@ -9,8 +9,9 @@ use neoblender_render::{pathtracer::CameraSequence, PathTraceOptions, ViewTransf
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::Instant,
 };
 
@@ -86,12 +87,26 @@ impl Document {
         check(captured)?;
         match direct {
             Some(Self::Capture(clip)) => clip.validate().map(Self::Capture),
-            Some(native) => Ok(native),
+            Some(Self::Native(scene)) => Self::native(scene),
             None if captured => Capture::decode(input).map(Self::Capture),
-            None => serde_json::from_slice(input)
-                .map(Self::Native)
-                .map_err(|e| e.to_string()),
+            None => Self::native(serde_json::from_slice(input).map_err(|e| e.to_string())?),
         }
+    }
+
+    fn native(scene: Box<Scene>) -> Result<Self, String> {
+        // The summary and exporters both index into positions directly.
+        // Reject incomplete geometry before either of them starts writing.
+        for (id, mesh) in &scene.meshes {
+            let n = mesh.positions.len();
+            for (face, triangle) in mesh.indices.iter().enumerate() {
+                if let Some(index) = triangle.iter().find(|&&i| i as usize >= n) {
+                    return Err(format!(
+                        "invalid mesh {id}: face {face} references vertex {index}, expected 0..{n}"
+                    ));
+                }
+            }
+        }
+        Ok(Self::Native(scene))
     }
 }
 
@@ -114,7 +129,36 @@ fn home() -> PathBuf {
     }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../interop/three")
 }
-fn node(script: &str, args: &[String]) -> Result<(), String> {
+// The reverse viewer only needs thumbnail references and the source
+// projection. Leave pooled geometry and all other frames out of V8.
+// RawValue borrows JSON slices from the already validated capture, so
+// selecting a frame never builds a second tree of objects or materials.
+fn viewer_hints(input: &[u8], index: usize) -> Result<Vec<u8>, String> {
+    use serde_json::value::RawValue;
+
+    #[derive(Deserialize)]
+    struct Source<'a> {
+        #[serde(borrow)]
+        frames: Vec<&'a RawValue>,
+        #[serde(borrow)]
+        textures: Option<&'a RawValue>,
+    }
+    #[derive(Deserialize, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Hints<'a> {
+        #[serde(borrow)]
+        source_camera: Option<&'a RawValue>,
+        #[serde(borrow)]
+        texture_refs: Option<&'a RawValue>,
+    }
+
+    let Source { frames, textures } = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    let frame = frames.get(index).ok_or("missing capture frame")?;
+    let hints: Hints<'_> = serde_json::from_str(frame.get()).map_err(|e| e.to_string())?;
+    serde_json::to_vec(&(hints, textures)).map_err(|e| e.to_string())
+}
+
+fn node(script: &str, args: &[String], payload: Option<Vec<u8>>) -> Result<(), String> {
     let path = home().join(script);
     if !path.is_file() {
         return Err(format!("three.js runtime helper {} not found", path.display()));
@@ -123,9 +167,28 @@ fn node(script: &str, args: &[String]) -> Result<(), String> {
     cmd.arg(&path).args(args);
     // Capture stdout only in JSON mode so spawned helpers cannot corrupt the
     // outer document. Preserve helper diagnostics even on failure.
+    // Pipe selected capture metadata without argument-size limits or a
+    // temporary manifest. Drain helper diagnostics concurrently with input.
+    let json = super::json_mode();
+    if json {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    }
+    if payload.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Launch Node ({path:?}): {e}"))?;
+    let writer = payload.map(|bytes| {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        std::thread::spawn(move || stdin.write_all(&bytes))
+    });
+    let output = child.wait_with_output();
+    let sent = writer.map(|w| {
+        w.join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("input thread failed")))
+    });
+    let out = output.map_err(|e| format!("Wait for Node ({path:?}): {e}"))?;
     let mut detail = String::new();
-    let status = if super::json_mode() {
-        let out = cmd.output().map_err(|e| format!("Launch Node ({path:?}): {e}"))?;
+    if json {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !stderr.is_empty() {
@@ -138,11 +201,12 @@ fn node(script: &str, args: &[String]) -> Result<(), String> {
                 serde_json::from_str(&stdout).unwrap_or_else(|_| serde_json::json!({"output":stdout})),
             );
         }
-        out.status
-    } else {
-        cmd.status().map_err(|e| format!("Launch Node ({path:?}): {e}"))?
-    };
+    }
+    let status = out.status;
     if status.success() {
+        if let Some(Err(err)) = sent {
+            return Err(format!("Send viewer metadata: {err}"));
+        }
         Ok(())
     } else {
         Err(format!(
@@ -237,6 +301,44 @@ impl Frame {
 struct RigidTimeline {
     cameras: Vec<Camera>,
     tracks: Vec<AnimTrack>,
+}
+
+// Resolve the contact sheet before narrowing the shared assets to the
+// selected still. The evaluation pass provides the validated dimensions
+// and Studio sample count. It publishes the image in the usual output order.
+pub(super) struct CaptureSheet {
+    selected: Frame,
+    index: usize,
+    samples: Option<([usize; 9], BTreeMap<usize, Frame>)>,
+}
+
+impl CaptureSheet {
+    pub(super) fn render(
+        self,
+        scene: &mut Scene,
+        w: u32,
+        h: u32,
+        aa: neoblender_render::StudioSamples,
+    ) -> Result<neoblender_render::ImageBuffer, String> {
+        let fps = scene.timeline.fps;
+        let sheet = if let Some((indices, mut samples)) = self.samples {
+            neoblender_render::studio::render_snapshot_filmstrip(indices, w, h, |i, opts| {
+                let frame = samples.remove(&i).expect("one pose per distinct snapshot");
+                let pose = frame.into_scene(i, fps, &mut scene.meshes, &mut scene.materials)?;
+                let evaluated = neoblender_kernel::evaluate_frame(&pose, i as f64);
+                let img = neoblender_render::render_studio_sampled(&pose, &evaluated, opts, aa);
+                scene.meshes.extend(pose.meshes);
+                scene.materials.extend(pose.materials);
+                Ok(img)
+            })?
+        } else {
+            neoblender_render::render_timeline_filmstrip(scene, w, h, aa)
+        };
+        *scene = self
+            .selected
+            .into_scene(self.index, fps, &mut scene.meshes, &mut scene.materials)?;
+        Ok(sheet)
+    }
 }
 
 impl Capture {
@@ -430,12 +532,11 @@ impl Capture {
         Some(RigidTimeline { cameras, tracks })
     }
     fn movie(
-        mut self,
+        &mut self,
         args: &[String],
         path: &str,
         span: &neoblender_render::video::VideoRange,
-        selected: usize,
-    ) -> Result<Scene, String> {
+    ) -> Result<(), String> {
         let first = *span.frames().start() as usize;
         let last = *span.frames().end() as usize;
         let count = last - first + 1;
@@ -481,9 +582,7 @@ impl Capture {
             )?;
         }
         let t = Instant::now();
-        // Keep just the pose needed after encoding. Consume the other
-        // snapshots as we go, lending each frame its referenced assets.
-        let snapshot = self.frames[selected].clone();
+        // Consume the recordings as we go, lending each frame its referenced assets.
         let mut current: Option<CameraSequence> = None;
         let opts = PathTraceOptions {
             width: w,
@@ -497,8 +596,7 @@ impl Capture {
         };
         let look = opt(args, &["--look", "--view-transform"]);
         let exposure = opt(args, &["--exposure"]).and_then(|s| s.parse().ok());
-        let frames = self
-            .frames
+        let frames = std::mem::take(&mut self.frames)
             .into_iter()
             .enumerate()
             .skip(first)
@@ -551,7 +649,7 @@ impl Capture {
                 count as f64 / t.elapsed().as_secs_f64()
             );
         }
-        snapshot.into_scene(selected, self.fps, &mut self.meshes, &mut self.materials)
+        Ok(())
     }
 }
 pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), String> {
@@ -567,7 +665,7 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
         }
         Ok(())
     })?;
-    let b = match doc {
+    let mut b = match doc {
         Document::Native(scene) => {
             drop(input);
             return super::cmd_eval_scene(args, Some(*scene), None);
@@ -614,7 +712,8 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
     )?;
     // A still needs the requested snapshot only. Building a timeline
     // here used to copy all the meshes twice just to discard the tracks.
-    let rigid = if movie.is_some() || animated_export || blend {
+    let filmstrip = opt(args, &["--filmstrip"]).is_some();
+    let rigid = if movie.is_some() || animated_export || blend || filmstrip {
         b.rigid()
     } else {
         None
@@ -712,6 +811,7 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
     let (width, height) = (b.width, b.height);
     let animated = rigid.is_some();
     let mut snapshot = None;
+    let mut sampled = None;
     let mut scene = if let Some(timeline) = rigid {
         // A companion still without an animated export uses the exact
         // sampled pose (including its original up vector and frame range).
@@ -760,10 +860,40 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
             scene = super::eval_returning_scene(&movie_args, Some(scene), None)?;
         }
         scene
-    } else if let Some((mp4, span)) = target {
-        b.movie(args, mp4, &span, i)?
-    } else {
+    } else if target.is_none() && !filmstrip {
         b.into_scene(i)?
+    } else {
+        // Preserve at most nine distinct poses, never a second asset pool.
+        if filmstrip {
+            let last = (b.frames.len() - 1) as u64;
+            let indices = std::array::from_fn(|k| ((last * k as u64 + 4) / 8) as usize);
+            let mut frames = BTreeMap::new();
+            for at in indices {
+                frames.entry(at).or_insert_with(|| b.frames[at].clone());
+            }
+            sampled = Some((indices, frames));
+        }
+        let selected = if let Some((mp4, span)) = target {
+            let selected = b.frames[i].clone();
+            b.movie(args, mp4, &span)?;
+            selected
+        } else {
+            b.frames.swap_remove(i)
+        };
+        if filmstrip {
+            snapshot = Some(selected);
+            Scene {
+                meshes: b.meshes,
+                materials: b.materials,
+                timeline: Timeline {
+                    fps: b.fps,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        } else {
+            selected.into_scene(i, b.fps, &mut b.meshes, &mut b.materials)?
+        }
     };
     // The movie was rendered above. Preserve its optional budget for
     // a simultaneous still, but do not pass a lone flag to the exporter.
@@ -809,6 +939,14 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
         eprintln!("three: incompatible sampled scene changes; GLB/USD exports selected frame only (capture contains all frames)");
     }
     if let Some(frame) = snapshot {
+        if filmstrip {
+            let sheet = CaptureSheet {
+                selected: frame,
+                index: i,
+                samples: sampled,
+            };
+            return super::eval_with_sheet(&rest, Some(scene), Some(sheet), None).map(drop);
+        }
         scene = frame.into_scene(i, scene.timeline.fps, &mut scene.meshes, &mut scene.materials)?;
     }
     super::cmd_eval_scene(&rest, Some(scene), None)
@@ -861,7 +999,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .ok_or("usage: neoblender three import|export <source> [--out path]")?;
     match args.first().map(String::as_str) {
         Some("import") => {
-            node("capture.mjs", &args[1..])?;
+            node("capture.mjs", &args[1..], None)?;
             super::artifact(
                 Path::new(opt(args, &["--out"]).unwrap_or("capture.json")),
                 "three_capture",
@@ -873,6 +1011,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let out = Path::new(opt(args, &["--out", "-o"]).unwrap_or("three-viewer"));
             std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
             let glb = out.join("raw.glb");
+            let mut hints = None;
             if source.ends_with(".blend") {
                 let b = neoblender_bridge::BlenderBridge::discover(None)?;
                 b.ensure_running()?;
@@ -887,6 +1026,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     Document::Native(scene) => *scene,
                     Document::Capture(b) => {
                         let i = frame_index(args, b.frames.len())?;
+                        hints = Some(viewer_hints(&input, i)?);
                         match b.rigid() {
                             Some(timeline) => b.into_timeline(timeline)?,
                             None => b.into_scene(i)?,
@@ -913,8 +1053,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             if !source.ends_with(".blend") {
                 pack_args.push(source.clone());
                 pack_args.push(opt(args, &["--frame", "-f"]).unwrap_or("0").into());
+                pack_args.push(if hints.is_some() { "--hints-stdin" } else { "--native" }.into());
             }
-            node("pack.mjs", &pack_args)?;
+            node("pack.mjs", &pack_args, hints)?;
             for name in [
                 "index.html",
                 "scene.glb",
@@ -933,6 +1074,33 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packer_receives_only_the_selected_viewer_metadata() {
+        let source = br#"{
+            "meshes":{"huge":{"positions":[[1,2,3]]}},
+            "frames":[
+                {"sourceCamera":{"fov":30},"textureRefs":{"other":"unused"}},
+                {"sourceCamera":{"fov":42},"textureRefs":{"box":{"key":"a"}},"objects":{"huge":{}}}
+            ],
+            "textures":[{"key":"a","file":"assets/1.png"}]
+        }"#;
+        let bytes = viewer_hints(source, 1).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!([
+                {"sourceCamera":{"fov":42},"textureRefs":{"box":{"key":"a"}}},
+                [{"key":"a","file":"assets/1.png"}]
+            ])
+        );
+        assert!(viewer_hints(source, 2).is_err());
+        let empty = viewer_hints(br#"{"frames":[{}]}"#, 0).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&empty).unwrap(),
+            serde_json::json!([{"sourceCamera": null, "textureRefs": null}, null])
+        );
+    }
 
     fn zoom_capture() -> Capture {
         let frames = (0..3)
@@ -1112,6 +1280,24 @@ mod tests {
         assert!(matches!(read(&dup), Err(msg) if msg.contains("duplicate field")));
         assert!(read(&(tagged + "[]")).is_err());
         assert!(read(r#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
+    }
+
+    #[test]
+    fn native_documents_validate_mesh_indices_after_preflight() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session.eval_script("p=box(1,2,3)", true).unwrap();
+        let (id, mesh) = session.scene.meshes.iter_mut().next().unwrap();
+        let n = mesh.positions.len();
+        mesh.indices.last_mut().unwrap()[2] = n as u32;
+        let expected = format!("invalid mesh {id}:");
+        let native = serde_json::to_string(&session.scene).unwrap();
+        let nested = format!(r#"{{"nested":{{"format":"unknown"}},{}"#, &native[1..]);
+        for doc in [native, nested] {
+            let input = doc.as_bytes();
+            assert!(matches!(Document::read(input, |_| Ok(())), Err(e)
+                if e.starts_with(&expected) && e.contains(&format!("vertex {n}"))));
+            assert!(matches!(Document::read(input, |_| Err("conflict".into())), Err(e) if e == "conflict"));
+        }
     }
 
     #[test]

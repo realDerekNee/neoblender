@@ -22,6 +22,9 @@ const GLB_VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
 const CHUNK_BIN: u32 = 0x004E_4942; // "BIN\0"
 
+// Use the same allocation threshold for delivery and file inspection.
+pub(crate) const BIN_BLOCK_MIN: usize = 1 << 20;
+
 const COMP_U16: u32 = 5123;
 const COMP_U32: u32 = 5125;
 const COMP_F32: u32 = 5126;
@@ -277,7 +280,7 @@ impl TextureWriter {
                 };
                 let idx = match res {
                     Ok((bytes, kind)) => {
-                        let bv = bin.push_view(&bytes, None);
+                        let bv = bin.push_image(bytes);
                         let mime = if kind == "png" { "image/png" } else { "image/jpeg" };
                         let name = Path::new(&map.path)
                             .file_stem()
@@ -1321,7 +1324,6 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
     }
 
     // 7. Assemble root glTF JSON
-    bin.align4();
     let mut gltf = Map::new();
     gltf.insert(
         "asset".to_string(),
@@ -1382,17 +1384,7 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
             }]),
         );
     }
-    if !bin.accessors.is_empty() {
-        gltf.insert("accessors".to_string(), Value::Array(bin.accessors));
-    }
-    if !bin.buffer_views.is_empty() {
-        gltf.insert("bufferViews".to_string(), Value::Array(bin.buffer_views));
-    }
-    if !bin.data.is_empty() {
-        gltf.insert("buffers".to_string(), json!([{ "byteLength": bin.data.len() }]));
-    }
-
-    FileParts::new(gltf, bin.data)
+    FileParts::new(gltf, bin)
 }
 
 /// Export a NeoBlender `Scene` to a `.glb` file on disk, returning its byte size.

@@ -2096,7 +2096,7 @@ inline float env_pdf(thread const Ctx &c, float3 d) {
     uint j = min(uint((1.0f - uv.y) * float(c.P->env_h)), c.P->env_h - 1);
     return env_pdf_texel(c, i, j);
 }
-inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
+inline bool env_sample(thread const Ctx &c, float u1, float u2, float coin, thread float3 &d, thread float3 &le, thread float &pdf) {
     if (env_black(c)) return false;
     if ((c.P->env_solid & 1u) != 0u) {
         float z = 1.0f - 2.0f * u1;
@@ -2108,21 +2108,16 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
         return true;
     }
     uint w = c.P->env_w, h = c.P->env_h;
-    uint n = w * h;
-    float scaled = u1 * float(n);
-    uint idx = min(uint(scaled), n - 1u);
-    float rem = clamp(scaled - float(idx), 0.0f, 1.0f);
+    // A single 24-bit draw cannot address every 8K texel, let alone
+    // supply an alias decision too. Pick the axes independently, keeping
+    // the sub-texel fractions for jitter and a separate draw for the coin.
+    float sx = u1 * float(w), sy = u2 * float(h);
+    uint col = min(uint(sx), w - 1u), row_index = min(uint(sy), h - 1u);
+    uint idx = row_index * w + col;
     AliasEntry e = c.env_alias[idx];
-    uint k;
-    float fx;
-    if (rem < e.prob) {
-        k = idx;
-        fx = e.prob > 0.0f ? clamp(rem / e.prob, 0.0f, 1.0f) : 0.5f;
-    } else {
-        k = e.alias;
-        float denom = 1.0f - e.prob;
-        fx = denom > 0.0f ? clamp((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
-    }
+    uint k = coin < e.prob ? idx : e.alias;
+    float fx = sx - float(col);
+    u2 = sy - float(row_index);
     // Invert the Mapping rotation for source-to-world sampling.
     fx += c.P->env_solid_color.w * float(w);
     uint j = k / w;
@@ -2296,13 +2291,14 @@ inline float window_pdf(thread const Ctx &c,float3 p,float3 d) {
     return total>0.f ? .15f*uniform+.85f*xp/total : uniform;
 }
 inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d,thread float3 &le,thread float &pdf){
-    if(c.P->limits.w<=1u) return env_sample(c,u.y,u.z,d,le,pdf);
+    if(c.P->limits.w<=1u) return env_sample(c,u.y,u.z,u.w,d,le,pdf);
     float sum=0.f;
-    if(u.w<.85f){
+    const float mass = .85f;
+    if(u.w<mass){
         for(uint k=1u;k<c.P->limits.w;k++) sum+=portal_weight(c.lights[c.P->n_lights+k-1u],p);
     }
     if(sum>0.f){
-        float f=min(u.w/.85f,.9999999f)*sum;
+        float f=min(u.w/mass,.9999999f)*sum;
         uint chosen=0u;
         for(uint k=1u;k<c.P->limits.w;k++){
             uint i=c.P->n_lights+k-1u;
@@ -2318,7 +2314,12 @@ inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d
         else
             d=safe_normalize(l.a.xyz-p+(u.y-.5f)*l.b.xyz*l.a.w+(u.z-.5f)*l.c.xyz*l.b.w);
         le=env_eval(c,d);
-    } else if(!env_sample(c,u.y,u.z,d,le,pdf)) return false;
+    } else {
+        // Condition on the chosen interval. A zero-weight portal falls
+        // back to the environment from the lower interval as well.
+        float coin = u.w < mass ? u.w / mass : (u.w - mass) / (1.f - mass);
+        if(!env_sample(c,u.y,u.z,min(coin,.99999994f),d,le,pdf)) return false;
+    }
     pdf=window_pdf(c,p,d);
     return pdf>0.f && isfinite(pdf);
 }

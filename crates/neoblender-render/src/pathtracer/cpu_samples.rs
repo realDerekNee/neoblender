@@ -27,6 +27,12 @@ impl Targets {
 pub(super) fn primary(ctx: &Ctx, cam: &CpuCam, i: usize) -> (Option<Hit>, Targets) {
     let (x, y) = cam.frame_xy(i);
     let dir = cam.dir(x as f32 + 0.5, y as f32 + 0.5);
+    primary_ray(ctx, cam, dir)
+}
+
+/// Shared pinhole visibility rules for sample classification and focus picks.
+#[inline]
+pub(super) fn primary_ray(ctx: &Ctx, cam: &CpuCam, dir: [f32; 3]) -> (Option<Hit>, Targets) {
     let mut origin = cam.eye;
     let mut flags = Targets::default();
     let mut skip = u32::MAX;

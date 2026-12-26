@@ -79,6 +79,14 @@ impl Vertices {
             offsets[b.min(c)] += 1;
             offsets[c.min(a)] += 1;
         }
+        // Each paired edge contributes twice to the same row. An odd
+        // count already disproves closure, before we allocate or fill
+        // the three 64-bit neighbor entries per face. Full reports still
+        // need the individual edges and their directions.
+        if !REPORT && offsets.iter().any(|n| n % 2 != 0) {
+            result.boundary = 1;
+            return result;
+        }
         for i in 1..offsets.len() {
             offsets[i] += offsets[i - 1];
         }
@@ -94,10 +102,6 @@ impl Vertices {
         let mut state = vec![0u8; self.count];
         for range in offsets.windows(2) {
             let row = &neighbors[range[0]..range[1]];
-            if !REPORT && row.len() % 2 != 0 {
-                result.boundary = 1;
-                return result;
-            }
             // 0 unseen, 1/2 first direction, 3 paired, 4 non-manifold.
             for &e in row {
                 let slot = &mut state[(e >> 1) as usize];

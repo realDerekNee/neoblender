@@ -801,6 +801,94 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38,dof_focus=3,dof_fstop=2)"#,
         );
     };
     verify_outputs(true);
+    // A standalone contact sheet covers the same animation as one bundled
+    // with an export, even when a particular still was also selected.
+    let verify_sheet = |sampled| {
+        let pixels = |path: &str| {
+            let mut reader = png::Decoder::new(std::fs::File::open(dir.join(path)).unwrap())
+                .read_info()
+                .unwrap();
+            let mut bytes = vec![0; reader.output_buffer_size()];
+            let info = reader.next_frame(&mut bytes).unwrap();
+            assert_eq!(info.color_type, png::ColorType::Rgba);
+            (bytes, info.width as usize)
+        };
+        let crop = |path: &str, column: usize, row: usize| {
+            let (data, width) = pixels(path);
+            let mut region = Vec::new();
+            for y in 32..109 {
+                let offset = ((row * 150 + y) * width + column * 200 + 50) * 4;
+                region.extend_from_slice(&data[offset..offset + 400]);
+            }
+            region
+        };
+        for (f, path) in [("0", "first.png"), ("1", "last.png")] {
+            run(
+                &[
+                    "--frame",
+                    f,
+                    "--render",
+                    path,
+                    "--view",
+                    "camera",
+                    "-W",
+                    "200",
+                    "-H",
+                    "150",
+                    "--studio-samples",
+                    "4",
+                ],
+                true,
+            );
+        }
+        run(&["--filmstrip", "sheet.png", "--studio-samples", "4"], true);
+        run(
+            &[
+                "--frame",
+                "1",
+                "--render",
+                "single.png",
+                "--view",
+                "camera",
+                "-W",
+                "200",
+                "-H",
+                "150",
+                "--filmstrip",
+                "combo.png",
+                "--studio-samples",
+                "4",
+                "--out",
+                "bundle.glb",
+                "--mp4",
+                "clip.mp4",
+                "--mp4-range",
+                "0:0",
+                "--no-denoise",
+            ],
+            true,
+        );
+        let first = crop("first.png", 0, 0);
+        let last = crop("last.png", 0, 0);
+        assert_ne!(first, last);
+        assert_eq!(crop("sheet.png", 0, 0), first);
+        assert_eq!(crop("sheet.png", 2, 2), last);
+        if sampled {
+            for slot in 0..9 {
+                let reference = if slot < 4 { &first } else { &last };
+                assert_eq!(&crop("sheet.png", slot % 3, slot / 3), reference);
+            }
+        }
+        assert_eq!(
+            std::fs::read(dir.join("combo.png")).unwrap(),
+            std::fs::read(dir.join("sheet.png")).unwrap()
+        );
+        assert_eq!(
+            std::fs::read(dir.join("single.png")).unwrap(),
+            std::fs::read(dir.join("last.png")).unwrap()
+        );
+    };
+    verify_sheet(false);
     let filtered = run(&["--mp4", "out.mp4", "--temporal-filter"], true);
     assert_eq!(filtered["artifacts"][0]["details"]["temporal_filter"], "cpu-reproject");
     let dest = dir.join("out.mp4");
@@ -816,6 +904,20 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38,dof_focus=3,dof_fstop=2)"#,
     capture["frames"][1]["cameras"][0]["dof_fstop"] = Value::Null;
     std::fs::write(path, capture.to_string()).unwrap();
     verify_outputs(false);
+    // Sampled geometry can refer to an asset missing from the selected pose.
+    let id = s.objects.keys().next().unwrap();
+    let mesh = capture["meshes"][&s.objects[id].mesh_id].take();
+    capture["meshes"].as_object_mut().unwrap().clear();
+    let mut wider = mesh.clone();
+    for vertex in wider["positions"].as_array_mut().unwrap() {
+        vertex[0] = Value::from(vertex[0].as_f64().unwrap() * 1.35);
+    }
+    capture["meshes"]["early"] = wider;
+    capture["meshes"]["late"] = mesh;
+    capture["frames"][0]["objects"][id]["mesh_id"] = Value::from("early");
+    capture["frames"][1]["objects"][id]["mesh_id"] = Value::from("late");
+    std::fs::write(dir.join("clip.json"), capture.to_string()).unwrap();
+    verify_sheet(true);
     let invalid = run(&["--mp4", "out.mp4", "--shutter", ".5"], false);
     assert!(invalid["error"]["message"].as_str().unwrap().contains("rigid"));
     assert_eq!(std::fs::read(dest).unwrap(), original);
