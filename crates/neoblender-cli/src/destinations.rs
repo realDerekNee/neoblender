@@ -213,6 +213,7 @@ pub(super) fn scene(source: Option<&str>, args: &[String], ir: Option<&str>) -> 
         return Ok(());
     }
     let mut files = Files::default();
+    super::agx::protect(&mut files, super::agx::source(args)?)?;
     if let Some(path) = source {
         files.add("input", Path::new(path))?;
     }

@@ -163,6 +163,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         match flag.as_str() {
             "--out" | "-o" => out = Some(Path::new(value)),
             "--batch" => batch = Some(value),
+            "--agx-lut" => {}
             "--exr-compression" => repack = Some(Compression::parse(value)?),
             "--gains" => single["gains"] = serde_json::from_str(value).map_err(|_| "--gains expects a JSON object")?,
             "--look" | "--view-transform" => single["look"] = json!(value),
@@ -172,6 +173,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         i += 2;
     }
     let out = out.ok_or("relight requires --out")?;
+    let table = crate::agx::source(&args[1..])?;
+    if table.is_some() && repack.is_some() {
+        return Err("--agx-lut requires a PNG edit, incompatible with --exr-compression".into());
+    }
     if batch.is_some() && single != json!({}) {
         return Err("put all gains, look and exposure values in the --batch file".into());
     }
@@ -230,12 +235,19 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     // Even a later batch destination may link to the EXR, the list of
     // edits or an earlier PNG. Verify all names before editing any files.
     let mut files = crate::destinations::Files::default();
+    crate::agx::protect(&mut files, table)?;
     files.add("capture", Path::new(input))?;
     if let Some(path) = batch {
         files.add("--batch", Path::new(path))?;
     }
     for (path, _) in &jobs {
         files.add("relight output", path)?;
+    }
+    if let Some(path) = table {
+        if !jobs.iter().any(|(_, edit)| crate::agx::applies(edit.view)) {
+            return Err("--agx-lut requires at least one agx or agx-punchy view".into());
+        }
+        crate::agx::load(path)?;
     }
     if batch.is_some() {
         fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;

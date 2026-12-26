@@ -169,19 +169,35 @@ fn load_path(path: &Path, cache: &Path, installed: bool) -> Result<AgxLut, Strin
         }
     };
     let lut = cube::parse(&text)?;
-    write_table(cache, &[&id, bytemuck::cast_slice(&lut.data)]);
+    // A custom path can itself name the cache, including through a
+    // symlink. Atomic replacement must never change the supplied source.
+    if installed || !cache.exists() || path.canonicalize().ok() != cache.canonicalize().ok() {
+        write_table(cache, &[&id, bytemuck::cast_slice(&lut.data)]);
+    }
     Ok(lut)
+}
+
+fn cache(name: &str) -> PathBuf {
+    let endian = if cfg!(target_endian = "little") { "le" } else { "be" };
+    neoblender_cache_dir().join(format!("agx_{name}_v2_{endian}.bin"))
+}
+
+/// Initialize a one-shot CLI's display transform before any renderer
+/// starts. An explicit command-line option is strict, even when another
+/// table or the analytic fit was configured in the environment.
+pub fn init_agx_file(path: &Path) -> Result<(), String> {
+    let lut = load_path(path, &cache("custom"), false)?;
+    super::LUT
+        .set(Some(lut))
+        .map_err(|_| "AgX was already initialized".into())
 }
 
 pub(super) fn load() -> Option<AgxLut> {
     if neoblender_ir::envvar::var_os("AGX_ANALYTIC").is_some() {
         return None;
     }
-    let root = neoblender_cache_dir();
-    let endian = if cfg!(target_endian = "little") { "le" } else { "be" };
     if let Some(path) = neoblender_ir::envvar::var_os("AGX_LUT").map(PathBuf::from) {
-        let cache = root.join(format!("agx_custom_v2_{endian}.bin"));
-        return match load_path(&path, &cache, false) {
+        return match load_path(&path, &cache("custom"), false) {
             Ok(lut) => Some(lut),
             Err(error) => {
                 eprintln!(
@@ -192,7 +208,7 @@ pub(super) fn load() -> Option<AgxLut> {
             }
         };
     }
-    let cache = root.join(format!("agx_base_srgb_v2_{endian}.bin"));
+    let cache = cache("base_srgb");
     candidate_lut_paths()
         .into_iter()
         .find_map(|path| load_path(&path, &cache, true).ok())
@@ -237,6 +253,10 @@ mod tests {
         write(&b, "0 0 1");
         assert_eq!(first(&a), [1., 0., 0.]);
         assert_eq!(first(&b), [0., 0., 1.]);
+        // A user can give the cache path itself as a source.
+        let source = fs::read(&a).unwrap();
+        assert_eq!(load_path(&a, &a, false).unwrap().data[0], [1., 0., 0.]);
+        assert_eq!(fs::read(&a).unwrap(), source);
         let stamp = fs::metadata(&b).unwrap().modified().unwrap();
         write(&b, "0 1 0");
         File::options()

@@ -13,6 +13,7 @@
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
 //! - `neoblender daemon <start|stop|status>`: keep a warm render process that `eval` / `render` reuse.
 
+mod agx;
 mod bpy;
 mod check;
 mod compare;
@@ -151,6 +152,11 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         (
             "OUTPUT_CONFLICT",
             "Choose separate paths for the input and each output, including companion files and links.",
+        )
+    } else if e.starts_with("invalid value for --agx-lut") {
+        (
+            "ARGUMENT",
+            "Provide a readable AgX Base sRGB .cube with finite RGB triples on the unit domain, up to 64 MiB.",
         )
     } else if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
@@ -384,6 +390,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--frame",
     "-f",
     "--look",
+    "--agx-lut",
     "--view-transform",
     "--exposure",
     "--device",
@@ -781,6 +788,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 no_denoise = true;
                 i += 1;
             }
+            "--agx-lut" => i += 2, // validated with the output plan below
             "--look" | "--view-transform" if i + 1 < args.len() => {
                 look = ViewTransform::from_str_loose(&args[i + 1]).ok_or_else(|| {
                     format!(
@@ -947,7 +955,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if ir.is_none() {
         destinations::scene(script_path.as_deref().filter(|p| *p != "-"), args, None)?;
     }
+    let table = agx::source(args)?;
     if revert {
+        if table.is_some() {
+            return Err("--agx-lut requires a new render and cannot be combined with --revert".into());
+        }
         if glass_samples.is_some() {
             return Err("--glass-samples requires a new render and cannot be combined with --revert".into());
         }
@@ -983,6 +995,16 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || mp4_out.is_some() && mp4_pathtrace;
     if glass_samples.is_some() && !glass_supported {
         return Err("--glass-samples requires --pathtrace, --lightmix, --lights or --mp4-pathtrace".into());
+    }
+    if let Some(path) = table {
+        if pathtrace_out.is_none()
+            && lights_out.is_none()
+            && shots_out.is_none()
+            && !(mp4_out.is_some() && mp4_pathtrace)
+        {
+            return Err("--agx-lut requires --pathtrace, --lights, --shots or --mp4-pathtrace".into());
+        }
+        agx::load(path)?;
     }
     let glass_samples = requests::glass_budget(glass_samples, pt_samples, "--glass-samples", &mut device)?;
     if glass_samples > 0 && !json_out {
@@ -1119,6 +1141,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 exposure = e;
             }
         }
+    }
+    if table.is_some() && shots_out.is_none() && !agx::applies(look) {
+        return Err("--agx-lut requires the agx or agx-punchy view".into());
     }
     studio_shots::prefer_core_for(&session.scene);
     // The scene's pinned clamp / glossy filter, before any render reads the integrator switches.
@@ -1668,6 +1693,9 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
 /// field of the usual `neoblender-cli-v1` document.
 fn cmd_doctor(args: &[String]) -> Result<(), String> {
     let warm = args.iter().any(|a| a == "--warm");
+    if let Some(path) = agx::source(args)? {
+        agx::load(path)?;
+    }
     let mut v = neoblender_render::diagnostics(warm);
     v["blender"] = match BlenderBridge::discover(None) {
         Ok(b) => serde_json::json!({ "found": true, "binary": b.blender_bin.to_string_lossy() }),
@@ -1765,6 +1793,7 @@ USAGE:
     --bake-materials N     Bake GLB procedural maps at N x N pixels (64..2048) for other viewers
     --studio-samples N     Subpixel samples for --render and --filmstrip (1, 4 or 16, default 1)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
+    --agx-lut <file.cube>  Require a local AgX Base sRGB table for display, also on relight and doctor
     --lightmix <out.exr>   Save full-frame light layers and effects. --pathtrace can share that capture
       --light-groups <json>  Map light IDs to at most eight analytic group names
       --exr-compression zip|none  Lossless 16-row ZIP or uncompressed (default)

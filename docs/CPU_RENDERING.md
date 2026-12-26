@@ -166,7 +166,32 @@ within the requested rectangle. Liquid pilot passes and the optional
 
 ## Choosing an AgX display table
 
-On native builds, set `NB_AGX_LUT` to an absolute path to your local
+For a reproducible still, require a specific local AgX Base sRGB table.
+
+```sh
+neoblender doctor --agx-lut ./AgX_Base_sRGB.cube --json
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --lightmix shot.exr --pathtrace shot.png --look agx \
+  --agx-lut ./AgX_Base_sRGB.cube --json
+neoblender relight shot.exr --out contrast.png --look agx-punchy \
+  --agx-lut ./AgX_Base_sRGB.cube --json
+```
+
+The file option takes precedence over environment variables and runs
+in the calling process to keep the daemon's display configuration intact.
+A missing or invalid file fails before export. It also works for traced
+movies, light sheets and batches of PNG edits containing an AgX view.
+Supplying a table for an EXR repack is an error. Each EXR retains the
+linear film and its display settings, so the same capture can be
+redisplayed with a different table. No table is embedded.
+
+Compare the native PNG's `details.agx_profile` with the
+[JavaScript display profile](../npm/README.md#matching-agx-across-machines).
+Matching IDs identify the same decoded table or analytic fit. Use the
+same scene, view, exposure, sampling and denoiser too. Floating-point
+differences remain possible between builds.
+
+For a native process default, set `NB_AGX_LUT` to an absolute path to your local
 `AgX_Base_sRGB.cube`. This table takes precedence over automatic discovery.
 If the specified file is missing or invalid the renderer warns and uses
 analytic AgX. Set `NB_AGX_ANALYTIC=1` to force that fit. The Standard
@@ -178,7 +203,7 @@ The decoded cache is checked against the source version, size and CRC.
 Switching files or replacing an override invalidates its cached values.
 The old unversioned float cache is ignored. A daemon with an outdated
 explicit table declines the request, so the CLI runs it in process.
-An explicit override is checked by content, even if its file size and
+An environment override is checked by content, even if its file size and
 modification time are unchanged. Use an absolute path for daemon reuse.
 Restart a long-lived process after changing an automatically discovered
 installation. Run `neoblender doctor --json` and compare

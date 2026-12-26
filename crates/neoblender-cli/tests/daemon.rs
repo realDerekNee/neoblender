@@ -170,6 +170,38 @@ fn changed_agx_override_cannot_reuse_a_warm_display_transform() {
     assert_eq!(draw(), [255, 0, 0]);
     let count = served(exe, &sock);
     assert!(count > 0, "the first render must use the warmed table");
+    std::fs::write(d.join("once.cube"), format!("LUT_3D_SIZE 2\n{}", "0 0 1\n".repeat(8))).unwrap();
+    let one = cli(
+        exe,
+        &sock,
+        &d,
+        &[
+            "eval",
+            "-",
+            "--pt",
+            "one.png",
+            "-W",
+            "36",
+            "-H",
+            "24",
+            "-s",
+            "1",
+            "--no-denoise",
+            "--device",
+            "cpu",
+            "--agx-lut",
+            "once.cube",
+            "--json",
+        ],
+        &opts,
+        Some(SCENE),
+    );
+    assert!(one.status.success(), "{}", String::from_utf8_lossy(&one.stderr));
+    let pic = neoblender_render::decode_reference(&std::fs::read(d.join("one.png")).unwrap()).unwrap();
+    assert_eq!(&pic.rgba[..3], &[0, 0, 255]);
+    assert_eq!(served(exe, &sock), count);
+    assert_eq!(draw(), [255, 0, 0]);
+    let count = served(exe, &sock);
     set("0 1 0");
     assert_eq!(draw(), [0, 255, 0]);
     assert_eq!(served(exe, &sock), count);
