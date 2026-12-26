@@ -253,7 +253,7 @@ with a higher count is an error in the CLI and MCP.
   or on HTTP `/render` in `pathtrace` mode. Rust callers using a complete
   `PathTraceOptions` literal should add `glass_samples: 0` or use
   `..Default::default()`. Exhaustive matches on `VideoSampling` should
-  handle `CpuGlass(u32)` and `CpuSeeded { seed, glass_samples }`.
+  handle `CpuGlass(u32)`, `CpuSeeded` and `CpuReproject`.
 
 On the included turntable scene the bottle improved at similar total cost.
 The wider base lost detail compared with 16 uniform samples. Use a higher
@@ -323,6 +323,69 @@ metric from 5.89 to 4.44. Full-frame RMS went from 2.95 to 2.28.
 Pooled RGB PSNR on the crop went from 34.22 to 34.20 dB. These figures
 include reference noise and camera motion. No motion compensation was
 applied.
+
+## Filtering adjacent CPU frames
+
+```sh
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --mp4 product.mp4 --mp4-pathtrace -W 640 -H 480 -s 12 \
+  --glass-samples 24 --temporal-filter --json
+```
+
+For short exposures, `--temporal-filter` can reduce residual shimmer
+after spatial denoising. Start with the default seed cycle. Add
+`--seed 42` for a more stable pattern if the shot still flickers.
+This is optional and adds work. The filter requires a denoised
+path-traced movie, zero shutter and at least 4 × 4 pixels. It selects
+the CPU on auto and rejects an explicit GPU, `--no-temporal`,
+`--no-denoise` or a positive shutter. For Three.js captures, use it
+with a rigid movie. A clip composed of separately sampled scenes
+cannot guarantee stable object identities.
+
+The first frame is unchanged. Subsequent frames match a centre ray
+against the preceding camera and rigid object pose, rejecting depth
+disagreements, other objects, off-screen points and skinned surfaces.
+A 3 × 3 neighbourhood tests the projected image against the current one.
+A reflection may be more stable at the original screen coordinates.
+That candidate needs matching object identities and a smaller patch
+error. Coherent colour changes reduce the history weight. Corrections
+are limited to eight display levels per channel before film grain.
+The pinhole estimate is approximate around thin, transparent and
+out-of-focus edges. Inspect fast reflections and animated textures.
+
+Only the preceding spatially denoised image and surface data survive
+between frames (12 bytes per pixel plus object poses). The filter uses
+short bands of scratch memory. It never feeds its blend into the next
+comparison. Exact holds retain the original observations and still
+advance the previous frame. An explicit `--mp4-range` starting after
+the first frame traces one extra predecessor so a cut has the same
+pixels as the corresponding full sequence. A standalone range starts
+fresh.
+
+JSON reports `temporal_filter: "cpu-reproject"`, `temporal_history_pixels`
+(the total number of changed pixels), `temporal_ms` (included in CPU
+render time) and `cpu_preroll_frames` (zero or one). `cpu_traced_frames`
+still counts only delivered frames that required fresh tracing.
+In Rust, use `VideoSampling::CpuReproject { seed: None, glass_samples: 24 }`
+and `VideoRange::on_timeline` for aligned cuts.
+
+With CPU OIDN, AgX, `NB_VIDEO_RGB=1` and `NB_ADAPTIVE=0`, these
+comparisons use the error metric described under repeatable sampling.
+The first number in each pair uses the default four-seed cycle, the
+second adds only the temporal filter. PSNR is in dB (higher is better).
+Lower RMS means less change in the signed luma error.
+
+| Scene | Frames | Size | SPP / reference | Pooled RGB PSNR | Temporal RMS |
+| --- | --- | --- | --- | --- | --- |
+| Studio product | 0–60 | 640 × 480 | 12 with 24 on glass / 512 | 40.18 → 40.50 | 2.95 → 2.76 |
+| Robot arm | 12–36 | 320 × 240 | 12 / 256 | 43.48 → 44.22 | 2.08 → 1.76 |
+| Pavilion | 18–42 | 384 × 216 | 12 / 256 | 41.06 → 41.48 | 2.92 → 2.72 |
+| Zephyr | 3–27 | 400 × 240 | 12 / 256 | 33.05 → 33.22 | 6.41 → 6.16 |
+
+The last three clips include one warm-up pose outside the measured
+range. The reference frames are independently sampled stills and retain
+some noise. The results are scene-specific. Fast blades in particular
+can still need more samples or an exposure with motion blur.
 
 ## Motion blur in CPU movies
 
