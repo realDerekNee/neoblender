@@ -44,3 +44,25 @@ head=between(metal,"    uint lo=0u,hi=as_type<uint>(cdf[0]);","    h.type=inters
 ids=between(metal,"inline uint2 source_ids(","inline ProjectHit source_hit(").replace("thread const","const")
 cpp=(here/"draw.cpp").read_text().replace("//@UNIT",unit).replace("//@HEAD",head).replace("//@IDS",ids)
 (here/"probe.cpp").write_text(cpp)
+nn=source("metal_nn.rs")
+pt=source("metal_pt.rs")
+temporal=source("metal_temporal.rs")
+assert "let available = need_paths.max(wf.cap_paths.min(npx));" in pt
+assert "params.sample_count = step.samples;" in pt
+assert "const TIERS: usize = 4;" in temporal
+anim=(here/"animation.rs").read_text()
+for marker, text in {
+    "COMMANDS":between(nn,"struct FilterCommands(","impl Net {"),
+    "CHECK":between(nn,"fn check(cb:","fn read_rgb("),
+    "LIMIT":between(pt,"fn anim_wf_batch(","pub(crate) struct GpuImage"),
+    "PLAN":between(temporal,"pub(super) struct Plan {","pub(crate) struct Repair<")
+}.items():
+    anim=anim.replace("//@"+marker,text)
+append("lib.rs",anim)
+# Identical host counters on the pre-tiling OIDN implementation.
+prior=Path("before/crates/neoblender-render/src/oidn.rs").read_text()
+prior=prior.replace("if let Some(gd) = gpu_device() {","if let Some(gd) = Some(review_large72::mock()) {",1)
+assert "Some(review_large72::mock())" in between(prior,"fn spawn_gpu_build(","fn as_bytes(")
+tests=(here/"oidn.rs").read_text().split("    #[test]\n    fn one_finite_highlight")[0]+"}\n"
+(root/"prior_oidn.rs").write_text(prior+"\n"+tests.replace('eprintln!("guide ','eprintln!("before guide ').replace('eprintln!("warm ','eprintln!("before warm '))
+append("lib.rs","#[cfg(test)] mod prior_oidn;")

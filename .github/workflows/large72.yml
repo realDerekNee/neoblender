@@ -20,6 +20,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: aada9b4cb1a42930cb609f63ac360caccc6734f0
+          path: before
+          sparse-checkout: crates/neoblender-render/src/oidn.rs
+          sparse-checkout-cone-mode: false
       - name: Attach host-only regression checks to disposable CI workspace
         run: python3 large72/attach.py
       - name: Check lighting, tile ownership, dispatch counts and warmup
