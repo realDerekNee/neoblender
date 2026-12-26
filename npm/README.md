@@ -284,6 +284,27 @@ on Node. A full build is required. The option belongs to path-traced stills.
 LightMix captures, progressive previews, volumes, haze and active bloom
 cannot be combined with it. Omit it or pass `false` for the normal background.
 
+### Contact shadows
+
+Use a virtual horizontal plane under the product for a local black shadow.
+Set its height and maximum occluder distance in world units. Strength ranges
+from zero to one. Omit the visible floor. The result estimates ambient
+occlusion and has no direct light direction or reflected floor colour.
+
+```js
+if (features().includes('contact-shadow')) {
+  const { png, stats } = scene.renderPathtrace({
+    width: 720, height: 576, samples: 32, transparent: true,
+    contactShadow: { z: 0, radius: 0.49, opacity: 0.9 },
+  });
+  console.log(png.length, stats.contact_shadow);
+}
+```
+
+The Node CLI accepts `--transparent --contact-shadow 0,0.49,0.9` with
+`--pathtrace`. The shadow is already included in the straight-alpha PNG.
+For `evaluate`, set both options inside `pathtrace`.
+
 ## More samples on visible glass
 
 ```js

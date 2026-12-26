@@ -30,6 +30,7 @@ USAGE:
     --samples N --glass-samples N (total on visible glass, at least --samples)
     --seed N (path tracing, 0 through 4294967295)
     --transparent (path-traced PNG with straight alpha)
+    --contact-shadow <z,radius,opacity> (ambient contact on a horizontal plane, needs --transparent)
     --no-denoise --look agx|agx-punchy|standard --exposure EV
     --agx-lut <base.cube>  Use a local AgX Base sRGB table with agx or agx-punchy`
         : ''
@@ -131,7 +132,7 @@ function cmdEval(args) {
   let scriptPath = null, lutPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
-  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples, seed;
+  let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples, seed, contactShadow;
   let noDenoise = false, transparent = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, flag) => {
@@ -159,6 +160,18 @@ function cmdEval(args) {
       lutPath = args[++i];
     }
     else if (a === '--transparent') transparent = true;
+    else if (a === '--contact-shadow') {
+      const parts = hasVal ? args[++i].split(',').map(v => v.trim()) : [];
+      if (contactShadow || parts.length !== 3 || parts.some(v => !/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(v))) {
+        throw new RangeError('--contact-shadow expects one z,radius,opacity triple');
+      }
+      const [z, radius, opacity] = parts.map(Number);
+      if (![z, radius, opacity].every(v => Number.isFinite(Math.fround(v))) ||
+          !(Math.fround(radius) > 0) || opacity < 0 || opacity > 1) {
+        throw new RangeError('--contact-shadow needs finite z, positive radius and opacity in [0, 1]');
+      }
+      contactShadow = { z, radius, opacity };
+    }
     else if (a === '--glass-samples') glassSamples = num(args[++i], a);
     else if (a === '--seed') {
       const value = args[++i];
@@ -198,6 +211,12 @@ function cmdEval(args) {
     else throw new NeoBlenderError(`unknown eval option '${a}'`, 'eval');
   }
   // Validate every requested output before the first export.
+  if (contactShadow) {
+    if (!transparent) throw new RangeError('--contact-shadow requires --transparent');
+    if (!features().includes('contact-shadow')) {
+      throw new NeoBlenderError('--contact-shadow: this build does not support contact shadows', 'eval');
+    }
+  }
   if (transparent) {
     if (!ptOut) throw new RangeError('--transparent requires --pathtrace');
     if (!features().includes('transparent-film')) {
@@ -222,7 +241,7 @@ function cmdEval(args) {
     throw new RangeError('--studio-samples requires --render or --filmstrip');
   }
   const studioBytes = (studioSamples ?? 1) === 1 ? 53 : 65;
-  const pixelBytes = Math.max(ptOut ? (noDenoise ? 24 : 60) : 0, studioOut ? studioBytes : 0);
+  const pixelBytes = Math.max(ptOut ? (noDenoise ? 24 : 60) + (transparent ? 5 : 0) : 0, studioOut ? studioBytes : 0);
   const cells = Math.max(200, Math.floor(width / 3)) * Math.max(150, Math.floor(height / 3));
   if (width * height * pixelBytes > 0xFFFFFFFF || (filmstripOut && cells * (9 * 8 + studioBytes) > 0xFFFFFFFF)) {
     throw new RangeError('image dimensions exceed WASM32 memory');
@@ -289,10 +308,11 @@ function cmdEval(args) {
       console.log(`FILMSTRIP ${filmstripOut}: 3x3 (${cw * 3}x${ch * 3}) in ${(performance.now() - t).toFixed(2)}ms`);
     }
   }
-  let profile;
+  let profile, contactStats;
   if (ptOut) {
-    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, seed, transparent, frame, denoise: !noDenoise, look, exposure });
+    const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, seed, transparent, contactShadow, frame, denoise: !noDenoise, look, exposure });
     profile = stats.agx_profile;
+    contactStats = stats.contact_shadow;
     writeOut(ptOut, png);
     if (!json) {
       console.log(`PATHTRACE ${ptOut}: ${width}x${height} ${samples}spp${glassSamples > samples ? ` (${glassSamples} on glass)` : ''} in ${stats.total_ms.toFixed(1)}ms (single-threaded, denoise via ${stats.denoiser})`);
@@ -309,6 +329,7 @@ function cmdEval(args) {
     if (ptOut) {
       report.pathtrace = { requested_spp: samples, look };
       if (transparent) report.pathtrace.transparent = true;
+      if (contactStats) report.pathtrace.contact_shadow = contactStats;
       if (seed !== undefined) report.pathtrace.seed = seed;
       if (glassSamples > samples) report.pathtrace.requested_glass_spp = glassSamples;
       if (profile) report.pathtrace.agx_profile = profile;

@@ -135,6 +135,24 @@ function focusedGlass(samples, glassSamples, method) {
   return true;
 }
 
+// Read each option once so that validation and the WASM call use the
+// same triple even when the caller supplied accessors.
+function contactPlane(value, transparent, method) {
+  if (value === undefined) return undefined;
+  if (!transparent) throw new RangeError('contactShadow requires transparent: true');
+  if (typeof method !== 'function') throw new NeoBlenderError('This build does not support contactShadow.', 'eval');
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3 ||
+      !['z', 'radius', 'opacity'].every(k => Object.hasOwn(value, k))) {
+    throw new TypeError('contactShadow requires an object with z, radius and opacity');
+  }
+  const { z, radius, opacity } = value;
+  if (![z, radius, opacity].every(v => Number.isFinite(v) && Number.isFinite(Math.fround(v))) ||
+      !(Math.fround(radius) > 0) || opacity < 0 || opacity > 1) {
+    throw new RangeError('contactShadow needs finite z, positive radius and opacity in [0, 1]');
+  }
+  return [z, radius, opacity];
+}
+
 function frameNumber(frame) {
   if (frame !== undefined && !Number.isFinite(frame)) throw new RangeError('frame must be finite');
 }
@@ -413,7 +431,7 @@ export class Scene {
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, contactShadow, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
@@ -422,6 +440,7 @@ export class Scene {
     if (transparent && typeof this._s.renderPathtraceFilm !== 'function') {
       throw new NeoBlenderError('This build does not support transparent film.', 'eval');
     }
+    const plane = contactPlane(contactShadow, transparent, this._s.renderPathtraceContact);
     // Coverage counts and the projected tile grid live until the film is finished.
     rasterSize(width, height, (denoise ? 60 : 24) + (transparent ? 5 : 0));
     frameNumber(frame);
@@ -439,6 +458,7 @@ export class Scene {
     const t0 = performance.now();
     const png = call(() => {
       const args = [width, height, samples, frame, denoise, String(look), exposure];
+      if (plane) return this._s.renderPathtraceContact(...args, glassSamples ?? samples, seed, ...plane);
       if (transparent) return this._s.renderPathtraceFilm(...args, glassSamples ?? samples, seed, true);
       if (seed !== undefined) return this._s.renderPathtraceSeeded(...args, glassSamples ?? samples, seed);
       if (focus) return this._s.renderPathtraceGlass(...args, glassSamples);
@@ -450,6 +470,7 @@ export class Scene {
       stats.agx_profile = agxProfile();
     }
     if (transparent) stats.transparent = st.transparent;
+    if (plane) stats.contact_shadow = st.contact_shadow;
     if (seed !== undefined) stats.seed = st.seed;
     if (focus) Object.assign(stats, { requested_spp: st.requested_spp, requested_glass_spp: st.requested_glass_spp });
     return { png, stats };
@@ -457,7 +478,8 @@ export class Scene {
 
   /** Capture a frame for relighting without retracing or mutating the scene. */
   captureLightMix({ width = 800, height = 600, frame, samples = 12, glassSamples, maxBounces = 12, seed = 42,
-    denoise = true, aliases = {}, transparent = false } = {}) {
+    denoise = true, aliases = {}, transparent = false, contactShadow } = {}) {
+    if (contactShadow !== undefined) throw new RangeError('contactShadow requires renderPathtrace');
     if (transparent !== false) throw new RangeError('transparent requires renderPathtrace and cannot be used with LightMix');
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.captureLightMix !== 'function') {
@@ -476,7 +498,8 @@ export class Scene {
   }
 
   /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
-  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples, transparent = false } = {}) {
+  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples, transparent = false, contactShadow } = {}) {
+    if (contactShadow !== undefined) throw new RangeError('contactShadow requires renderPathtrace');
     if (transparent !== false) throw new RangeError('transparent requires renderPathtrace');
     if (glassSamples !== undefined) throw new RangeError('glassSamples requires renderPathtrace or captureLightMix');
     if (!this._s) throw new Error('Scene has been freed');
@@ -529,7 +552,7 @@ export class Scene {
  * One-shot: evaluate a script and return what was asked for.
  * @param {string} src NeoBlender DSL
  * @param {object} [opts] `{lint=true, glb=true, bakeMaterials?, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
- *   pathtrace=false|{samples, glassSamples, seed, transparent, denoise, look, exposure}, width=800, height=600, frame}`
+ *   pathtrace=false|{samples, glassSamples, seed, transparent, contactShadow, denoise, look, exposure}, width=800, height=600, frame}`
  */
 export async function evaluate(src, opts = {}) {
   await init();
@@ -543,6 +566,7 @@ export async function evaluate(src, opts = {}) {
         s.addImage(name, image?.width, image?.height, image?.rgba);
       }
     }
+    if (opts.contactShadow !== undefined) throw new RangeError('put contactShadow inside the pathtrace options');
     if (opts.transparent !== undefined) throw new RangeError('put transparent inside the pathtrace options');
     if (opts.seed !== undefined) throw new RangeError('put seed inside the pathtrace options');
     if (opts.glassSamples !== undefined) throw new RangeError('put glassSamples inside the pathtrace options');
