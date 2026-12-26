@@ -1,9 +1,9 @@
 """Tiny visibility controls. In hardware mode the caller runs only one specified case."""
 from pathlib import Path
-import argparse, subprocess, os, json, tempfile
+import argparse, subprocess, os, tempfile
 parser=argparse.ArgumentParser()
 parser.add_argument('--cli',default='target/debug/neoblender')
-parser.add_argument('--case',choices=['hidden','absent','visible'])
+parser.add_argument('--case',choices=['hidden','absent','visible','camera'])
 parser.add_argument('--device',choices=['cpu','gpu'],default='cpu')
 parser.add_argument('--out',type=Path)
 a=parser.parse_args()
@@ -13,9 +13,11 @@ cli=Path(a.cli).resolve()
 source=(Path(__file__).resolve().parent.parent/'fixtures72/shutter-hidden.nb').read_text()
 def run(d,kind):
     src=d/(kind+'.nb')
-    src.write_text(''.join(line for line in source.splitlines(True) if not
+    # A camera-only exclusion can still reflect indirect light back to the wall.
+    data=source.replace('camera=false,diffuse=false,glossy=false,transmission=false,shadow=false','camera=false') if kind=='camera' else source
+    src.write_text(''.join(line for line in data.splitlines(True) if not
         ((kind=='absent' and line.startswith('cover=')) or
-         (kind!='hidden' and line.startswith('ray_visibility')))))
+         (kind not in ('hidden','camera') and line.startswith('ray_visibility')))))
     out=d/(kind+'.mp4')
     command=[str(cli),'eval',str(src),'--device',a.device,'--seed','3','--mp4-pathtrace','--mp4-range','0:0','--mp4',str(out),'--shutter','0.5','--motion-steps','1','--no-denoise','-W','32','-H','24','-s','4','--json']
     print(' '.join(command),flush=True)
@@ -36,4 +38,5 @@ else:
         hidden,absent,visible=[run(Path(d),k) for k in ('hidden','absent','visible')]
         pixels=lambda x,y:sum(x[i:i+3]!=y[i:i+3] for i in range(0,len(x),3))
         print('hidden vs absent',pixels(hidden,absent),'hidden vs visible',pixels(hidden,visible))
-        assert hidden==absent and hidden!=visible
+        camera=run(Path(d),'camera')
+        assert hidden==absent and hidden!=visible and camera!=visible
