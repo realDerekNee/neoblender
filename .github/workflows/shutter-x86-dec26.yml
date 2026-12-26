@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   compare-web:
-    if: github.event.before == '053ef625df468fd1dd8a6b0922ae13c03854bdb8' && github.repository == 'realDerekNee/neoblender'
+    if: github.event.before == '1ca22c313d05d5028210418e69b9f5f8fc2c28d0' && github.repository == 'realDerekNee/neoblender'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -30,6 +30,11 @@ jobs:
           ref: ad525418530346774a2df63695c902e3a15d5173
           path: previous
           persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 9d1c4e635c62bb5e43088faca53258a67e0d3594
+          path: candidate
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: stable
@@ -37,7 +42,7 @@ jobs:
       - name: Pin matching WebAssembly tools and verify the product revision
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD~1)" = 053ef625df468fd1dd8a6b0922ae13c03854bdb8
+          test "$(git -C candidate rev-parse HEAD)" = 9d1c4e635c62bb5e43088faca53258a67e0d3594
           git diff --exit-code HEAD~1 -- . ':!.github/workflows/shutter-x86-dec26.yml' ':!bench/optics/host'
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/neoblender-wasm/Cargo.toml","rb"))["dependencies"]["wasm-bindgen"].removeprefix("="))')
           cargo install --locked --debug --version "=$version" wasm-bindgen-cli --bin wasm-bindgen
@@ -51,20 +56,20 @@ jobs:
           echo "$RUNNER_TEMP/package/bin" >> "$GITHUB_PATH"
       - name: Compile the previous and current Web packages
         run: |
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/wasm-build"
           rustc -V
           node --version
-          bash baseline/npm/scripts/build-wasm.sh
-          bash previous/npm/scripts/build-wasm.sh
-          bash npm/scripts/build-wasm.sh
-          for pair in baseline/npm:previous/npm previous/npm:npm; do
+          for dir in baseline previous candidate; do
+            CARGO_TARGET_DIR="$RUNNER_TEMP/build-$dir" bash "$dir/npm/scripts/build-wasm.sh"
+            sha256sum "$dir/npm/pkg/neoblender_wasm_bg.wasm"
+          done
+          for pair in baseline/npm:previous/npm previous/npm:candidate/npm baseline/npm:candidate/npm; do
             if cmp -s "${pair%:*}/pkg/neoblender_wasm_bg.wasm" "${pair#*:}/pkg/neoblender_wasm_bg.wasm"; then exit 1; fi
           done
       - name: Measure first pixels, trace and final guided display separately
         run: |
-          python3 -B bench/optics/host/web_trials.py baseline/npm previous/npm npm previous/examples/optics preview.json
+          python3 -B bench/optics/host/web_trials.py baseline/npm previous/npm candidate/npm previous/examples/optics preview.json
       - name: Include all measured preview rows
-        if: always()
+        if: always() && hashFiles('preview.json') != ''
         shell: python
         run: |
           import json,os,platform,subprocess
