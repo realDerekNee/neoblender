@@ -764,7 +764,6 @@ pub(crate) struct LightSet {
     pub(crate) mirror_plane: [f32; 4],
     pub(crate) analytic: Vec<AnalyticLight>,
     pub(crate) mesh: Vec<MeshLight>,
-    emitter_maps: std::collections::HashMap<u32, crate::textures::LoadedMap>,
     pub(crate) mesh_alias: Vec<AliasEntry>,
     /// tri index -> mesh light index
     pub(crate) tri_to_mesh: Vec<u32>,
@@ -891,7 +890,7 @@ fn physics_rect_tiny_emitter_area_pdf() {
             unreachable!()
         };
         for (a, b) in [(0.05, 0.25), (0.5, 0.5), (0.95, 0.75)] {
-            let s = sample_light(&ls, &env, &[], origin, [0.5, a, b, 0.]).unwrap();
+            let s = sample_light(&ls, &env, &[], &[], origin, [0.5, a, b, 0.]).unwrap();
             let hit_pdf = |o| {
                 let t = rect_intersect(o, s.dir, c, u, v, lu, lv, n).unwrap();
                 let q = RectQuery::Hit(add(o, scale(s.dir, t)));
@@ -1107,7 +1106,6 @@ fn build_light_table(
         .is_some_and(|r| r.emission_visible_only);
     let mut mesh = Vec::new();
     let mut tri_to_mesh = vec![u32::MAX; tris.len()];
-    let mut emitter_maps = std::collections::HashMap::new();
     // Most scenes only have analytic lights. Keep one sentinel per
     // triangle for device uploads, without streaming through a large mesh.
     let skip_mesh = raster_emission || (mats.len() < tris.len() && mats.iter().all(|m| is_zero(m.emission)));
@@ -1123,8 +1121,6 @@ fn build_light_table(
             if !sample_emission_maps || maps.unlit || maps.has_alpha() || m.transparency != 0. {
                 continue;
             }
-            let Some(map) = &maps.emission else { continue };
-            emitter_maps.entry(tri.mat_idx).or_insert_with(|| map.clone());
         }
         // A BSDF hit stochastically passes through the emitter. Direct light
         // sampling skips its triangle during the shadow test, so integrate the
@@ -1162,7 +1158,11 @@ fn build_light_table(
     let mut mb_max = [f32::NEG_INFINITY; 3];
     for ml in &mesh {
         let tri = &tris[ml.tri as usize];
-        let power = emitter_maps.get(&tri.mat_idx).map_or_else(
+        let emission = mats[tri.mat_idx as usize]
+            .maps
+            .as_ref()
+            .and_then(|m| m.emission.as_ref());
+        let power = emission.map_or_else(
             || lum(ml.le),
             |map| textured_power(map, tri, ml.le, if mesh.len() <= 128 { 16 } else { 2 }),
         );
@@ -1274,7 +1274,6 @@ fn build_light_table(
         mirror_plane,
         analytic,
         mesh,
-        emitter_maps,
         mesh_alias,
         tri_to_mesh,
         sel_cdf,
@@ -1309,7 +1308,7 @@ fn physics_sun_projected_energy() {
         let mut energy = 0.;
         for i in 0..n {
             let u = [0.5, (i as f32 + 0.5) / n as f32, 0.25, 0.5];
-            let sample = sample_light(&ls, &env, &[], origin, u).unwrap();
+            let sample = sample_light(&ls, &env, &[], &[], origin, u).unwrap();
             energy += sample.le[0] * sample.dir[2] / sample.pdf;
         }
         assert!((energy / n as f32 - 10.).abs() < 0.0001);
@@ -1642,7 +1641,14 @@ fn round_light_hit(l: &AnalyticLight, o: [f32; 3], d: [f32; 3], source: [f32; 3]
     }
 }
 
-fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
+fn sample_light(
+    ls: &LightSet,
+    env: &EnvMap,
+    tris: &[PackedTri],
+    mats: &[MatInfo],
+    p: [f32; 3],
+    u: [f32; 4],
+) -> Option<LightSample> {
     let (idx, psel) = select_light(ls, p, u[0])?;
     if Some(idx) == ls.env_entry {
         let (d, le, pdf) = env.sample(u[1], u[2])?;
@@ -1688,10 +1694,20 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             return None;
         }
         let pdf = psel * pm / ml.area * d2 / cos_l;
-        let le = ls.emitter_maps.get(&tri.mat_idx).map_or(ml.le, |map| {
-            let [r, g, b, _] = map.at_hit(tri, a, b);
-            mul(ml.le, [r, g, b])
-        });
+        let material = &mats[tri.mat_idx as usize];
+        let mut le = ml.le;
+        if let Some(maps) = &material.maps {
+            if let Some(map) = &maps.emission {
+                let [r, g, b, _] = map.at_hit(tri, a, b);
+                le = mul(le, [r, g, b]);
+            }
+            // Shadow rays skip the emitter triangle. Integrate its cutout
+            // or blend at the sampled point, using the same UVs as a hit.
+            // Constant alpha was already applied when building the table.
+            if maps.has_alpha() {
+                le = scale(le, 1. - maps.transparency(&material.m, tri, a, b));
+            }
+        }
         return Some(LightSample {
             emitter: Emitter::Mesh,
             dir,
@@ -3938,6 +3954,44 @@ mod guide_tests {
     }
 
     #[test]
+    fn a_fully_masked_lamp_cannot_illuminate_a_wall() {
+        let render = |mask| {
+            let mut session = neoblender_dsl::SceneSession::new();
+            session
+                .scene
+                .images
+                .insert("mask", 1, 1, vec![0, mask, 0, 255])
+                .unwrap();
+            session
+                .eval_script(
+                    r#"
+env("solid",color=#000000,strength=0)
+wall = box(10,.1,10) | mat("matte_white")
+lamp = box(1,.02,1) | move(0,-1,0) | mat("emissive_cyan",emission_strength=12,alpha_map="mask",alpha_mode="mask")
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)
+"#,
+                    true,
+                )
+                .unwrap();
+            let scene = &session.scene;
+            let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+            let opts = PathTraceOptions {
+                width: 32,
+                height: 24,
+                device: RenderDevice::Cpu,
+                samples: 4,
+                denoise: false,
+                ..Default::default()
+            };
+            crate::render_hdr_grouped(scene, &frame, &opts, &Default::default())
+                .unwrap()
+                .raw
+        };
+        assert!(render(255).iter().any(|&p| maxc(p) > 0.));
+        assert!(render(0).iter().all(|&p| p == [0.; 3]));
+    }
+
+    #[test]
     fn mesh_emitter_map_matches_hits_and_preserves_pdf_support() {
         let mut scene = Scene::new();
         scene.environment.preset = neoblender_ir::EnvPreset::Solid;
@@ -3989,7 +4043,7 @@ mod guide_tests {
         assert_eq!(lights.mesh.len(), 1);
         assert_eq!(lights.mesh[0].pm, 1.);
         for (u, expected) in [(0.25, [0.; 3]), (0.75, [8., 0., 2.])] {
-            let sample = sample_light(&lights, &env, &[tri], [0.; 3], [0.5, u, 0.125, 0.5]).unwrap();
+            let sample = sample_light(&lights, &env, &[tri], &mats, [0.; 3], [0.5, u, 0.125, 0.5]).unwrap();
             let hit = mats[0].surface(&tri, u, 0.125, [0.; 3], 0., tri.geo_n);
             assert_eq!(sample.le, expected);
             assert_eq!(sample.le, hit.emission);
@@ -4001,6 +4055,25 @@ mod guide_tests {
         let masked = build_light_table(&scene, &[tri], 2., &mats, &env, true);
         assert!(masked.mesh.is_empty());
         assert!(!masked.opaque_shadows);
+
+        // A constant emitter with a separate opacity map is sampled
+        // directly. Check both texels and scalar alpha under blending.
+        let maps = mats[0].maps.as_mut().unwrap();
+        maps.base = maps.emission.take();
+        maps.base.as_mut().unwrap().image = std::sync::Arc::new(crate::textures::Image {
+            width: 2,
+            height: 1,
+            rgba: vec![255, 255, 255, 0, 255, 255, 255, 255],
+        });
+        maps.alpha_test = 0.;
+        maps.transparent = true;
+        mats[0].m.alpha = 0.25;
+        mats[0].transparency = 0.75;
+        let blend = build_light_table(&scene, &[tri], 2., &mats, &env, true);
+        for (u, expected) in [(0.25, [0.; 3]), (0.75, [2., 1., 0.5])] {
+            let sample = sample_light(&blend, &env, &[tri], &mats, [0.; 3], [0.5, u, 0.125, 0.5]).unwrap();
+            assert_eq!(sample.le, expected);
+        }
     }
 
     #[test]
@@ -4572,7 +4645,7 @@ fn trace_recorded<const SPLIT: bool>(
                 let u_light = s.next4();
                 if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
                     let pv = add(o, scale(d, t_vol));
-                    if let Some(ls) = sample_light(&ctx.lights, &ctx.env, trace.tris, pv, u_light) {
+                    if let Some(ls) = sample_light(&ctx.lights, &ctx.env, trace.tris, &ctx.mats, pv, u_light) {
                         if ls.pdf > 0.0 && !is_zero(ls.le) {
                             let tr_med = volume::transmit(medium, sigma_t, pv, ls.dir, ls.dist);
                             if maxc(tr_med) > 1e-6 {
@@ -4963,7 +5036,7 @@ fn trace_recorded<const SPLIT: bool>(
         let light = if delta {
             None
         } else {
-            sample_light(&ctx.lights, &ctx.env, trace.tris, p, u_light)
+            sample_light(&ctx.lights, &ctx.env, trace.tris, &ctx.mats, p, u_light)
         };
         if let Some(ls) = light {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
@@ -9335,7 +9408,7 @@ mod analytic_light_tests {
         for i in 0..n {
             for j in 0..n {
                 let u = [0.5, (i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / n as f32, 0.];
-                let s = sample_light(&ls, &env, &[], origin, u).unwrap();
+                let s = sample_light(&ls, &env, &[], &[], origin, u).unwrap();
                 assert!(s.mis);
                 let l = &ls.analytic[0];
                 let hit = round_light_hit(l, origin, s.dir, origin, f32::INFINITY).unwrap();
@@ -9362,7 +9435,7 @@ mod analytic_light_tests {
         let (wide, _) = setup(sun(120.));
         sample_and_hit(sun(120.), wide.analytic[0].le[0] * 0.75);
         let (ls, env) = setup(sun(0.));
-        let s = sample_light(&ls, &env, &[], [0.; 3], [0.5; 4]).unwrap();
+        let s = sample_light(&ls, &env, &[], &[], [0.; 3], [0.5; 4]).unwrap();
         assert!(!s.mis);
         assert_eq!(s.le[0] / s.pdf, 10.);
         assert!(round_light_hit(&ls.analytic[0], [0.; 3], s.dir, [0.; 3], f32::INFINITY).is_none());
@@ -9376,7 +9449,7 @@ mod analytic_light_tests {
         };
         sample_and_hit(point(0.8), 10. / (4. * PI * (1. + 0.8 * 0.8)));
         let (ls, env) = setup(point(0.));
-        let s = sample_light(&ls, &env, &[], [0.; 3], [0.5; 4]).unwrap();
+        let s = sample_light(&ls, &env, &[], &[], [0.; 3], [0.5; 4]).unwrap();
         assert!(!s.mis);
         assert_eq!(s.le[0] / s.pdf, 10. / (4. * PI));
         assert!(round_light_hit(&ls.analytic[0], [0.; 3], s.dir, [0.; 3], f32::INFINITY).is_none());
