@@ -15,6 +15,7 @@
 
 #[path = "still_band.rs"]
 mod still_band;
+mod tiles;
 
 #[cfg(all(target_os = "macos", feature = "bench-oidn-commands"))]
 pub(crate) mod commands {
@@ -273,19 +274,33 @@ fn finish_device(api: &'static Api, dev: Handle, kind: &'static str) -> Option<M
 fn device() -> Option<&'static Mutex<Device>> {
     static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
     DEV.get_or_init(|| {
-        let api = api()?;
+        let pref = neoblender_ir::envvar::var("OIDN_DEVICE")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let requested_metal = matches!(pref.as_str(), "metal" | "gpu");
+        let Some(api) = api() else {
+            if requested_metal {
+                eprintln!("nb: requested OIDN Metal unavailable, could not load OIDN");
+            }
+            return None;
+        };
         // OIDN can open its own device even if the tracer has no Metal
         // queue. Honor the process opt-out before querying it.
         #[cfg(target_os = "macos")]
         if crate::metal_pt::disabled() {
+            if requested_metal {
+                eprintln!("nb: requested OIDN Metal disabled, using CPU OIDN");
+            }
             return new_device(api, OIDN_DEVICE_TYPE_CPU, "cpu");
         }
-        let pref = neoblender_ir::envvar::var("OIDN_DEVICE")
-            .unwrap_or_default()
-            .to_ascii_lowercase();
+        if requested_metal {
+            return new_device(api, OIDN_DEVICE_TYPE_METAL, "metal").or_else(|| {
+                eprintln!("nb: OIDN Metal unavailable, using CPU OIDN");
+                new_device(api, OIDN_DEVICE_TYPE_CPU, "cpu")
+            });
+        }
         let order: Vec<(i32, &'static str)> = match pref.as_str() {
             "cpu" => vec![(OIDN_DEVICE_TYPE_CPU, "cpu")],
-            "metal" | "gpu" => vec![(OIDN_DEVICE_TYPE_METAL, "metal"), (OIDN_DEVICE_TYPE_CPU, "cpu")],
             "default" => vec![(OIDN_DEVICE_TYPE_DEFAULT, "default")],
             _ => vec![(OIDN_DEVICE_TYPE_CPU, "cpu"), (OIDN_DEVICE_TYPE_DEFAULT, "default")],
         };
@@ -544,6 +559,9 @@ fn as_bytes(v: &[[f32; 3]]) -> (*const c_void, usize) {
 /// MP4 frames) reuses the plan while the size and settings stay the same and only re-uploads pixels.
 struct Plan {
     key: Key,
+    // The key always identifies the full frame. Only the device buffers
+    // and filter descriptors are local to a window.
+    tiles: Option<tiles::Layout>,
     color: Handle,
     albedo: Option<Handle>,
     normal: Option<Handle>,
@@ -602,8 +620,14 @@ impl Plan {
         }
     }
 
-    unsafe fn build(api: &Api, dev: Handle, key: Key) -> Option<Plan> {
+    unsafe fn build(api: &Api, dev: Handle, key: Key, kind: &str) -> Option<Plan> {
         let (w, h, quality, guides, has_alb, has_nrm, input_scale) = key;
+        let tiles = tiles::Layout::new(kind, key);
+        if tiles.is_some() && api.oidnSetFilterFloat.is_none() {
+            eprintln!("nb: OIDN Metal tiles require inputScale support");
+            return None;
+        }
+        let (w, h) = tiles.as_ref().map_or((w, h), tiles::Layout::shape);
         let bytes = w * h * 12;
         let c = |s: &str| CString::new(s).unwrap();
         let (c_color, c_albedo, c_normal, c_output) = (c("color"), c("albedo"), c("normal"), c("output"));
@@ -614,6 +638,7 @@ impl Plan {
         };
         let mut plan = Plan {
             key,
+            tiles,
             color: new_buf()?,
             albedo: None,
             normal: None,
@@ -674,7 +699,11 @@ impl Plan {
                 set_float(f, c("inputScale").as_ptr(), f32::from_bits(bits));
             }
             set_quality(f);
-            (api.oidnCommitFilter)(f);
+            // The tiled autoexposure plan commits once the complete input
+            // film is available. Its exposure can change between frames.
+            if plan.tiles.is_none() || input_scale.is_some() {
+                (api.oidnCommitFilter)(f);
+            }
             Some(())
         })();
         if ok.is_none() || device_error(api, dev) {
@@ -768,7 +797,7 @@ pub(crate) fn prepare_glass_plan(w: usize, h: usize) -> StillPlan {
             }
             // SAFETY: the device mutex excludes other builders and executions,
             // and a successful plan remains owned by this same device.
-            if let Some(plan) = unsafe { Plan::build(d.api, d.dev, key) } {
+            if let Some(plan) = unsafe { Plan::build(d.api, d.dev, key, d.kind) } {
                 d.plans.push(plan);
                 if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                     eprintln!("hb: parallel oidn  {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
@@ -855,7 +884,27 @@ unsafe fn run(
             eprintln!("oidn[metal]: seed change, no guide snapshot");
         }
     }
-    execute_plan(d, edit, key, color, albedo, normal, retain)
+    let out = execute_plan(d, edit, key, color, albedo, normal, retain);
+    if out.is_none() && d.kind == "metal" {
+        eprintln!("nb: OIDN Metal GPU failed, output rejected");
+    }
+    out
+}
+
+fn verify_guides(key: Key, kind: &str, filters: usize, reuse: bool, retain: bool) -> Option<()> {
+    if neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1") {
+        if !matches!(key, (_, _, 6, Guides::Prefilter, true, true, _))
+            || kind != "metal"
+            || filters != 3
+            || reuse
+            || retain
+        {
+            eprintln!("nb: invalid measured OIDN plan");
+            return None;
+        }
+        eprintln!("nb: OIDN Metal high accurate cleanAux albedo normal fresh");
+    }
+    Some(())
 }
 
 unsafe fn execute_plan(
@@ -868,7 +917,7 @@ unsafe fn execute_plan(
     retain: bool,
 ) -> Option<Vec<[f32; 3]>> {
     // Scope includes filter setup, transfers, both guide prefilters and colour.
-    // No change to OIDN's device, queue, budget, execution order or readback.
+    // Count one physical command window for the entire film, across all tiles.
     #[cfg(all(target_os = "macos", feature = "bench-oidn-commands"))]
     let _commands = (d.kind == "metal" && neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1"))
         .then(commands::Window::begin);
@@ -883,7 +932,7 @@ unsafe fn execute_plan(
         if d.plans.len() >= MAX_PLANS {
             d.plans.remove(0).release(api);
         }
-        d.plans.push(Plan::build(api, dev, key)?);
+        d.plans.push(Plan::build(api, dev, key, d.kind)?);
         if dbg {
             eprintln!(
                 "oidn[{}]: filter commit {:.1}ms",
@@ -900,6 +949,16 @@ unsafe fn execute_plan(
         for p in other {
             p.guides = None;
         }
+    }
+    if plan.tiles.is_some() {
+        // The buffers hold a single window, never an entire retained guide.
+        // Recompute both guides from this frame and evict the plan on failure.
+        verify_guides(key, d.kind, plan.filters.len(), false, retain)?;
+        let out = tiles::execute(api, dev, plan, color, albedo?, normal?);
+        if out.is_none() {
+            d.plans.pop()?.release(api);
+        }
+        return out;
     }
     let t = std::time::Instant::now();
     let write = |b: Handle, v: &[[f32; 3]]| {
@@ -927,19 +986,7 @@ unsafe fn execute_plan(
     // entire plan, including any newly cached guide inputs.
     let first = if reuse { plan.filters.len() - 1 } else { 0 };
     let filters = &plan.filters[first..];
-    if neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1") {
-        // Check the actual execution plan, not just the caller's selected mode.
-        if !matches!(key, (_, _, 6, Guides::Prefilter, true, true, _))
-            || d.kind != "metal"
-            || filters.len() != 3
-            || reuse
-            || retain
-        {
-            eprintln!("nb: invalid measured OIDN plan");
-            return None;
-        }
-        eprintln!("nb: OIDN Metal high accurate cleanAux albedo normal fresh");
-    }
+    verify_guides(key, d.kind, filters.len(), reuse, retain)?;
     let queued = api.queued_filters.filter(|_| {
         !edit
             && d.kind == "metal"
