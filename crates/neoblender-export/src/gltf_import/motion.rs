@@ -1,10 +1,14 @@
 //! Check a native GLB against the scene prepared for export. The geometry importer
 //! evaluates only the default pose. A missing animation can have exactly that pose.
 use super::{arr, idx, Doc, ImportedAsset};
-use crate::glb::{animation, scale_z_to_y, view_pose, z_to_y};
+use crate::glb::{animation, camera, scale_z_to_y, z_to_y};
 use neoblender_ir::{AnimChannel, Easing, Scene};
 use serde::Serialize;
+use serde_json::Value;
 use std::{collections::BTreeMap, path::Path};
+
+#[cfg(test)]
+mod camera_tests;
 
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct MotionCheck {
@@ -93,7 +97,7 @@ impl Keys {
 fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
     let mut report = MotionCheck::default();
     let clips = arr(&doc.json, "animations");
-    if clips.is_empty() && scene.animations.is_empty() {
+    if clips.is_empty() && scene.animations.is_empty() && scene.cameras.iter().all(|c| c.up_keys.len() < 2) {
         return report;
     }
     let mut expected = BTreeMap::<(Target, &str), Keys>::new();
@@ -158,47 +162,23 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
         record(last, track.sample(last).unwrap());
         expected.insert((target, path), keys);
     }
-    if timeline.is_animated() {
-        for cam in &scene.cameras {
-            let tracks = scene
-                .animations
-                .iter()
-                .filter(|t| {
-                    !t.keyframes.is_empty()
-                        && t.target_id == cam.id
-                        && matches!(t.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget)
-                })
-                .map(animation::ordered)
-                .collect::<Vec<_>>();
-            if tracks.is_empty() {
-                continue;
-            }
-            if let Err(issue) = animation::camera_samples(timeline) {
-                report.issues.push(issue);
-                return report;
-            }
-            let (mut pos, mut rot) = (Keys::default(), Keys::default());
-            for f in timeline.start_frame..=timeline.end_frame {
-                let mut p = cam.position;
-                let mut target = cam.target;
-                for tr in &tracks {
-                    if let Some(v) = tr.sample(f as f64) {
-                        if matches!(tr.channel, AnimChannel::CameraPos) {
-                            p = v;
-                        } else {
-                            target = v;
-                        }
-                    }
-                }
-                let time = (f64::from(f - timeline.start_frame) / fps) as f32;
-                pos.push(time, position(p));
-                rot.push(time, view_pose(p, target, cam.up));
-            }
-            expected.insert((Target::Camera(&cam.id), "translation"), pos);
-            expected.insert((Target::Camera(&cam.id), "rotation"), rot);
+    let mut zooms = match expected_cameras(doc, scene, &mut expected) {
+        Ok(zooms) => zooms,
+        Err(issue) => {
+            report.issues.push(issue);
+            return report;
         }
+    };
+    report.expected_channels = expected.len() + zooms.len();
+    let declarations = |field| {
+        arr(&doc.json, field)
+            .iter()
+            .filter(|e| e.as_str() == Some(camera::POINTER))
+            .count()
+    };
+    if declarations("extensionsUsed") != usize::from(!zooms.is_empty()) || declarations("extensionsRequired") != 0 {
+        report.issues.push("incorrect KHR_animation_pointer declaration".into());
     }
-    report.expected_channels = expected.len();
     let nodes = arr(&doc.json, "nodes");
     // Only joints need root lookup, to distinguish identical bone names.
     // Walk once from each exported skeleton root, even on long chains.
@@ -237,6 +217,16 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
         for c in arr(clip, "channels") {
             report.file_channels += 1;
             let t = &c["target"];
+            if t["path"] == "pointer" {
+                match verify_zoom(doc, clip, c, &mut zooms) {
+                    Ok((count, end)) => {
+                        report.checked_keys += count;
+                        report.end_seconds = report.end_seconds.max(end);
+                    }
+                    Err(issue) => report.issues.push(format!("camera zoom: {issue}")),
+                }
+                continue;
+            }
             let Some(node) = idx(t, "node").filter(|&n| n < nodes.len()) else {
                 report.issues.push("invalid animation target node".into());
                 continue;
@@ -307,8 +297,106 @@ fn verify(doc: &Doc<'_>, scene: &Scene) -> MotionCheck {
             }
         }
     }
+    for pointer in zooms.keys() {
+        report.issues.push(format!("missing camera zoom {pointer}"));
+    }
     for (target, path) in expected.keys() {
         report.issues.push(format!("missing {target:?}.{path}"));
     }
     report
+}
+
+/// Camera transforms target nodes. Field of view instead targets a
+/// perspective definition and can be animated without any node tracks.
+fn expected_cameras<'s>(
+    doc: &Doc<'_>,
+    scene: &'s Scene,
+    expected: &mut BTreeMap<(Target<'s>, &str), Keys>,
+) -> Result<BTreeMap<String, camera::Zoom>, String> {
+    let mut zooms = BTreeMap::new();
+    let timeline = &scene.timeline;
+    if scene.cameras.is_empty() || !timeline.is_animated() {
+        return Ok(zooms);
+    }
+    let plan = animation::Plan::new(scene)?;
+    let mut frames = neoblender_kernel::FrameSampler::new(scene);
+    let scale = scene.units.to_meters_scale();
+    for (index, cam) in scene.cameras.iter().enumerate() {
+        let shot = camera::Shot::new(scene, cam, &plan)?;
+        if shot.moving {
+            let (mut pos, mut rot) = (Keys::default(), Keys::default());
+            for (time, frame) in shot.pose_times(&plan, timeline)? {
+                let (p, q) = shot.pose(scene, &mut frames, frame);
+                let [x, y, z] = z_to_y(p);
+                pos.push(time, [x * scale, y * scale, z * scale, 0.]);
+                rot.push(time, q);
+            }
+            expected.insert((Target::Camera(&cam.id), "translation"), pos);
+            expected.insert((Target::Camera(&cam.id), "rotation"), rot);
+        }
+        let definition = &doc.json["cameras"][index];
+        let projection = &definition["perspective"];
+        let aspect = match projection.get("aspectRatio") {
+            Some(v) => v.as_f64().filter(|a| *a > 0.).ok_or("invalid camera aspect ratio")?,
+            None => camera::DEFAULT_ASPECT,
+        };
+        if let Some(zoom) = shot.zoom(&plan, timeline, aspect)? {
+            if definition["name"] != cam.id
+                || definition["type"] != "perspective"
+                || projection["yfov"].as_f64().map(|v| v as f32) != Some(zoom.points[0].1)
+            {
+                return Err(format!(
+                    "camera '{}' projection differs from the first zoom key",
+                    cam.id
+                ));
+            }
+            zooms.insert(format!("/cameras/{index}/perspective/yfov"), zoom);
+        }
+    }
+    Ok(zooms)
+}
+
+fn verify_zoom(
+    doc: &Doc<'_>,
+    clip: &Value,
+    channel: &Value,
+    expected: &mut BTreeMap<String, camera::Zoom>,
+) -> Result<(usize, f64), String> {
+    let target = &channel["target"];
+    if target.get("node").is_some() {
+        return Err("a pointer target must omit node".into());
+    }
+    let pointer = target["extensions"][camera::POINTER]["pointer"]
+        .as_str()
+        .ok_or("missing pointer")?;
+    let zoom = expected
+        .remove(pointer)
+        .ok_or_else(|| format!("unexpected or duplicate pointer {pointer}"))?;
+    let sampler = idx(channel, "sampler")
+        .and_then(|i| arr(clip, "samplers").get(i))
+        .ok_or("invalid sampler")?;
+    let mode = sampler["interpolation"].as_str().unwrap_or("LINEAR");
+    if mode != if zoom.step { "STEP" } else { "LINEAR" } {
+        return Err("interpolation differs from the scene".into());
+    }
+    for (field, time) in [("input", true), ("output", false)] {
+        let i = idx(sampler, field).ok_or_else(|| format!("missing sampler {field}"))?;
+        let acc = &doc.json["accessors"][i];
+        if acc["componentType"] != 5126 || acc["type"] != "SCALAR" || idx(acc, "count") != Some(zoom.points.len()) {
+            return Err(format!("invalid {field} accessor"));
+        }
+        let (values, _) = doc.accessor(i)?;
+        for (&value, &(t, fov)) in values.iter().zip(&zoom.points) {
+            if value != f64::from(if time { t } else { fov }) {
+                return Err(format!("wrong {field} at {t:.6}s for {pointer}"));
+            }
+        }
+        if time
+            && (acc["min"][0].as_f64() != Some(0.)
+                || acc["max"][0].as_f64().map(|v| v as f32) != Some(zoom.points.last().unwrap().0))
+        {
+            return Err("time bounds differ from the scene".into());
+        }
+    }
+    Ok((zoom.points.len(), f64::from(zoom.points.last().unwrap().0)))
 }
