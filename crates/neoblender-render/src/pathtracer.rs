@@ -7988,23 +7988,26 @@ impl AnimSequenceRenderer {
         let w = width.max(1);
         let h = height.max(1);
         #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_variables))]
-        let inc = {
+        let (inc, total_tris) = if device == RenderDevice::Cpu || !gpu_backend_available() {
+            // CPU stills build their own BVH from world-space geometry.
+            // Do not also retain both the local and world GPU update arrays.
+            (
+                crate::bvh::IncrementalSceneTris::default(),
+                crate::bvh::animation_triangle_count(scene, first_frame),
+            )
+        } else {
             #[cfg(target_os = "macos")]
-            if device != RenderDevice::Cpu {
-                crate::bvh::IncrementalSceneTris::for_metal(scene, first_frame)
-            } else {
-                crate::bvh::IncrementalSceneTris::new(scene, first_frame)
-            }
+            let inc = crate::bvh::IncrementalSceneTris::for_metal(scene, first_frame);
             #[cfg(not(target_os = "macos"))]
-            crate::bvh::IncrementalSceneTris::new(scene, first_frame)
+            let inc = crate::bvh::IncrementalSceneTris::new(scene, first_frame);
+            let count = inc.tris.len();
+            (inc, count)
         };
         let denoise = denoise && !denoise_disabled_by_env() && w >= 4 && h >= 4;
         // The resident fast network is the normal animation filter. A requested
         // OIDN or wavelet pass needs linear colour and guides, even without TAA.
         #[cfg(target_os = "macos")]
         let separate_filter = denoise && explicit_video_filter(neoblender_ir::envvar::var("DENOISER").as_deref().ok());
-        let total_tris = inc.tris.len();
-
         #[cfg(target_os = "macos")]
         let resident = device != RenderDevice::Cpu && !inc.tris.is_empty() && scene.environment.bloom.is_none();
         #[cfg(target_os = "macos")]

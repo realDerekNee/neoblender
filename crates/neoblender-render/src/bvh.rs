@@ -988,6 +988,7 @@ struct ObjSlot {
 /// Persistent scene triangle store for multi-frame animation rendering: precomputes static/local
 /// mesh geometry and crease-aware normals once, and incrementally updates only objects whose
 /// world transform (or skin pose) actually changed between frames.
+#[derive(Default)]
 pub struct IncrementalSceneTris {
     pub tris: Vec<PackedTri>,
     pub materials: Vec<Material>,
@@ -1158,6 +1159,63 @@ fn flatten_single_object(
     out
 }
 
+// Counting animation geometry must use exactly the same degeneracy test
+// as packing. A CPU movie needs only this count from the GPU update store.
+#[inline]
+fn face_geometry(p0: [f32; 3], p1: [f32; 3], p2: [f32; 3]) -> Option<[[f32; 3]; 3]> {
+    let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+    let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+    let cx = e1[1] * e2[2] - e1[2] * e2[1];
+    let cy = e1[2] * e2[0] - e1[0] * e2[2];
+    let cz = e1[0] * e2[1] - e1[1] * e2[0];
+    let clen = (cx * cx + cy * cy + cz * cz).sqrt();
+    if clen < 1e-12 {
+        return None;
+    }
+    let geo_n = [cx / clen, cy / clen, cz / clen];
+    if geo_n == [0.; 3] {
+        return None;
+    }
+    Some([e1, e2, geo_n])
+}
+
+fn animated_skin(scene: &Scene, obj: &neoblender_ir::SceneObject, mesh: &neoblender_ir::TriMesh) -> bool {
+    obj.rig_attach.as_ref().is_some_and(|att| {
+        att.bone_name.is_none()
+            && mesh.skin_joints.len() == mesh.positions.len()
+            && mesh.skin_weights.len() == mesh.positions.len()
+            && !scene.rigs.is_empty()
+    })
+}
+
+pub(crate) fn animation_triangle_count(scene: &Scene, frame: &EvaluatedFrame) -> usize {
+    let mut counts = HashMap::new();
+    let mut total = 0;
+    for (id, obj) in &scene.objects {
+        if !obj.visible {
+            continue;
+        }
+        let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+            continue;
+        };
+        if animated_skin(scene, obj, mesh) {
+            // Skinning can collapse a triangle in the initial pose.
+            total += flatten_single_object(scene, frame, id, 0, 0, None).len();
+            continue;
+        }
+        // Rigid slots are packed in local space before the world transform.
+        // Count once per shared mesh without allocating triangle or normal buffers.
+        total += *counts.entry(&obj.mesh_id).or_insert_with(|| {
+            let position = |i: u32| mesh.positions.get(i as usize).map(|v| v.map(|x| x as f32));
+            mesh.indices
+                .iter()
+                .filter_map(|&[a, b, c]| face_geometry(position(a)?, position(b)?, position(c)?))
+                .count()
+        });
+    }
+    total
+}
+
 // A shared extractor for ordinary stills, parallel object batches and
 // incremental rendering. Preserve scene order and write into the caller's
 // allocation when possible.
@@ -1214,19 +1272,7 @@ fn append_mesh(
             return None;
         }
         let (p0, p1, p2) = (world_pos[a], world_pos[b], world_pos[c]);
-        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-        let cx = e1[1] * e2[2] - e1[2] * e2[1];
-        let cy = e1[2] * e2[0] - e1[0] * e2[2];
-        let cz = e1[0] * e2[1] - e1[1] * e2[0];
-        let clen = (cx * cx + cy * cy + cz * cz).sqrt();
-        if clen < 1e-12 {
-            return None;
-        }
-        let geo_n = [cx / clen, cy / clen, cz / clen];
-        if geo_n == [0.; 3] {
-            return None;
-        }
+        let [e1, e2, geo_n] = face_geometry(p0, p1, p2)?;
         let ids = [a, b, c];
         let corner = |v: usize| match &source {
             Some(n) if n[v] != [0.; 3] => n[v],
@@ -1535,12 +1581,7 @@ impl IncrementalSceneTris {
                 .unwrap_or_else(|| obj.transform.to_mat4());
             obj_inv.push(texture_inverse(&world, mesh.texture_space()));
 
-            let is_skinned = obj.rig_attach.as_ref().map_or(false, |att| {
-                att.bone_name.is_none()
-                    && mesh.skin_joints.len() == mesh.positions.len()
-                    && mesh.skin_weights.len() == mesh.positions.len()
-                    && !scene.rigs.is_empty()
-            });
+            let is_skinned = animated_skin(scene, obj, mesh);
 
             let start = tris.len();
             let local_tris = if is_skinned {
@@ -2030,6 +2071,26 @@ mod source_normal_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn cpu_movie_count_matches_the_packed_store_with_instances_and_invalid_faces() {
+        let mut mesh = TriMesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1e-14]],
+            vec![[0, 1, 2]],
+        );
+        mesh.indices.extend([[3, 0, 1], [0, 0, 0], [1, 2, u32::MAX]]);
+        let mut scene = scene_with(mesh, 30.);
+        for (name, visible) in [("instance", true), ("hidden", false)] {
+            let mut object = scene.objects["o"].clone();
+            object.id = name.into();
+            object.visible = visible;
+            scene.objects.insert(object.id.clone(), object);
+        }
+        let frame = EvaluatedFrame::default();
+        let count = animation_triangle_count(&scene, &frame);
+        assert_eq!(count, 2);
+        assert_eq!(count, IncrementalSceneTris::new(&scene, &frame).tris.len());
     }
 
     #[test]
