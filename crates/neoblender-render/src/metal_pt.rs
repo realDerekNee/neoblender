@@ -501,6 +501,17 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
         .min(if adaptive_threshold > 0. { 4 } else { u32::MAX })
 }
 
+// A paced animation limits the number of Sobol samples in one submission.
+// Leave the adaptive four-sample checkpoint interval intact. Changing that
+// interval would change which pixels retire, even with the same seed.
+fn animation_batch_limit(paced: bool, adaptive: bool, batch: u32) -> u32 {
+    if paced && !adaptive {
+        1
+    } else {
+        batch
+    }
+}
+
 pub(crate) struct GpuImage {
     /// Per-pixel variance estimate for the mean of a complete adaptive still.
     pub variance: Option<Vec<f32>>,
@@ -10039,7 +10050,12 @@ impl GpuAnimSession {
         }
         let mut _wf_guard_hold = None;
         let mut pending_mega_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> = None;
-        let batch = anim_wf_batch(lanes, pass1_spp, refine_spp, params.adaptive_threshold);
+        let paced = neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1");
+        let batch = animation_batch_limit(
+            paced,
+            params.adaptive_threshold > 0.,
+            anim_wf_batch(lanes, pass1_spp, refine_spp, params.adaptive_threshold),
+        );
         if use_wf || repair.is_some() {
             let wfc = g.wf_common()?;
             let wfs = g.wf_spec(
@@ -10061,7 +10077,7 @@ impl GpuAnimSession {
                 params.medium.liquid_offset != 0,
                 params.single_fog_mode(),
             )?;
-            let full_batch = anim_wf_batch(npx, prefix, 0, 0.);
+            let full_batch = animation_batch_limit(paced, false, anim_wf_batch(npx, prefix, 0, 0.));
             let need_paths = (lanes * batch as usize).max(if prefix > 0 { npx * full_batch as usize } else { 0 });
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
@@ -10375,9 +10391,13 @@ impl GpuAnimSession {
             let mut done = 0;
             while done < pass1_spp {
                 params.sample_start = sample_start + done;
-                params.sample_count = (pass1_spp - done).min(if anim_adaptive > 0. { 4 } else { pass1_spp });
+                let limit = if anim_adaptive > 0. { 4 } else { pass1_spp };
+                params.sample_count = (pass1_spp - done).min(animation_batch_limit(paced, anim_adaptive > 0., limit));
                 done += params.sample_count;
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+                if paced {
+                    cb.setLabel(Some(&NSString::from_str("nb.anim.trace")));
+                }
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
                 enc.setComputePipelineState(pso);
                 unsafe {
@@ -12510,6 +12530,18 @@ mod moving_glass_tests {
         assert!(glass.project(&lens, 800, 800).is_none());
         glass.include(20, [0., 0., 2.], [0.01, 0., 2.], point(0., 0., 2.));
         assert!(glass.project(&camera(), 800, 800).is_none());
+    }
+
+    #[test]
+    fn paced_focus_preserves_adaptive_checks_and_bounds_full_passes() {
+        let adaptive = anim_wf_batch(224 * 128, 16, 0, 0.01);
+        assert_eq!(animation_batch_limit(true, true, adaptive), 4);
+        assert_eq!(animation_batch_limit(false, false, 16), 16);
+        let step = animation_batch_limit(true, false, 16);
+        let samples = temporal::batches(None, 224 * 128, 16, step, step, 224 * 128)
+            .map(|b| (b.start, b.samples))
+            .collect::<Vec<_>>();
+        assert_eq!(samples, (0..16).map(|i| (i, 1)).collect::<Vec<_>>());
     }
 
     #[test]
