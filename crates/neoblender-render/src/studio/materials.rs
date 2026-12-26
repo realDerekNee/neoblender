@@ -9,6 +9,7 @@ use std::sync::OnceLock;
 pub(crate) struct StudioResources {
     pub(super) ao: AoPattern,
     pub(super) samples: super::StudioSamples,
+    pub(super) views: usize,
     bindings: OnceLock<Bindings>,
 }
 

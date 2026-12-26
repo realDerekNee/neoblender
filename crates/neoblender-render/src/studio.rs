@@ -8,7 +8,7 @@ mod blend;
 mod contact;
 mod filmstrip;
 pub use filmstrip::{render_filmstrip, render_filmstrip_sampled, render_timeline_filmstrip};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 mod materials;
 mod occlusion;
 mod procedural;
@@ -17,6 +17,7 @@ mod sampling;
 mod visibility;
 pub use sampling::StudioSamples;
 mod shading;
+mod stream;
 #[cfg(test)]
 mod texture_tests;
 pub(crate) use materials::StudioResources;
@@ -369,7 +370,15 @@ impl ScreenTri {
 }
 
 #[inline]
-fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut ProjectedChunk) {
+fn clip_project_tri(
+    source: u32,
+    tri: &PackedTri,
+    cam: &ViewCamera,
+    w: f32,
+    h: f32,
+    out: &mut ProjectedChunk,
+    mut accept: impl FnMut(&ScreenTri, usize) -> bool,
+) {
     let p0 = tri.v0;
     let p1 = [p0[0] + tri.e1[0], p0[1] + tri.e1[1], p0[2] + tri.e1[2]];
     let p2 = [p0[0] + tri.e2[0], p0[1] + tri.e2[1], p0[2] + tri.e2[2]];
@@ -412,7 +421,7 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
         return;
     }
 
-    let push_tri = |a: ClipVert, b: ClipVert, c: ClipVert, dst: &mut ProjectedChunk| {
+    let mut push_tri = |a: ClipVert, b: ClipVert, c: ClipVert, dst: &mut ProjectedChunk| {
         let mut verts = [a, b, c];
         let mut sx = [0.0f32; 3];
         let mut sy = [0.0f32; 3];
@@ -474,18 +483,10 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
         } else {
             // Each input chunk can yield at most twice as many faces.
             const _: () = assert!(Projected::STRIDE <= u16::MAX as usize);
-            let i = dst.clipped.len() as u16;
-            dst.clipped.push(ClippedFace {
-                attrs: Attributes {
-                    pos: verts.map(|v| v.pos),
-                    nrm: verts.map(|v| v.nrm),
-                },
-                orig_bary: verts.map(|v| v.orig_bary),
-            });
-            FaceOrder::Clipped(i)
+            FaceOrder::Clipped(dst.clipped.len() as u16)
         };
 
-        dst.faces.push(ScreenTri {
+        let face = ScreenTri {
             sx,
             sy,
             sz,
@@ -498,7 +499,19 @@ fn clip_project_tri(source: u32, tri: &PackedTri, cam: &ViewCamera, w: f32, h: f
             max_x,
             min_y,
             max_y,
-        });
+        };
+        if accept(&face, dst.faces.len()) {
+            if let FaceOrder::Clipped(_) = order {
+                dst.clipped.push(ClippedFace {
+                    attrs: Attributes {
+                        pos: verts.map(|v| v.pos),
+                        nrm: verts.map(|v| v.nrm),
+                    },
+                    orig_bary: verts.map(|v| v.orig_bary),
+                });
+            }
+            dst.faces.push(face);
+        }
     };
 
     if in0 && in1 && in2 {
@@ -600,7 +613,15 @@ impl Projected {
                     clipped: Vec::new(),
                 };
                 for (j, tri) in chunk.iter().enumerate() {
-                    clip_project_tri((i * Self::CHUNK + j) as u32, tri, cam, w as f32, h as f32, &mut out);
+                    clip_project_tri(
+                        (i * Self::CHUNK + j) as u32,
+                        tri,
+                        cam,
+                        w as f32,
+                        h as f32,
+                        &mut out,
+                        |_, _| true,
+                    );
                 }
                 debug_assert!(out.faces.len() <= Self::STRIDE);
                 Arc::new(out)
@@ -1058,7 +1079,23 @@ fn render_single_view(
     let tiles_x = wu.div_ceil(TILE);
     let shared = shared.filter(|cache| tris.shares(cache.base) && cache.key == (*cam, w, h, resources.samples));
     let projection = OnceLock::new();
+    let stream = if shared.is_none() && !bindings.alpha {
+        stream::partitions(
+            tris.len(),
+            total,
+            resources.samples,
+            resources.views,
+            rayon::current_num_threads(),
+        )
+        .map(|n| LazyLock::new(move || stream::Hits::render(tris, cam, wu, hu, resources.samples, n)))
+    } else {
+        None
+    };
     let rasterize = |buffers: &mut PassBuffers, pass: usize, sample: [f32; 2]| {
+        if let Some(result) = stream.as_deref() {
+            buffers.gbuf.copy_from_slice(&result.samples[pass]);
+            return &result.screen;
+        }
         let (screen_tris, tile_bins, fixed) = projection.get_or_init(|| {
             let screen = Projected::build(tris, cam, w, h, shared);
             let fixed = shared.and_then(|cache| cache.layer.as_ref().map(|v| (v, &cache.stable)));

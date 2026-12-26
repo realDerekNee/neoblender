@@ -255,6 +255,7 @@ impl Grid {
         let mut resources = StudioResources::with_samples(samples);
         if !hold && views.len() >= 3 {
             resources.prepare(cell_w, cell_h);
+            resources.views = views.len();
         }
         let shared_contact = OnceLock::new();
         let cache = partial
