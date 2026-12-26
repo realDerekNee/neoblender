@@ -374,6 +374,7 @@ name = "neoblender-dsl"
 version = "0.1.0"
 dependencies = [
  "neoblender-export",
+ "neoblender-image",
  "neoblender-ir",
  "neoblender-kernel",
  "resvg",
