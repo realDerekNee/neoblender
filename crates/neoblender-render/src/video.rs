@@ -207,6 +207,22 @@ fn cpu_poses<'a>(
     })
 }
 
+// Metal and CUDA interpolate the camera between consecutive shutter poses.
+// The exposure is half-open. A stepped key at the cut belongs only to
+// the next frame. Evaluate its left limit for the final interpolation.
+fn gpu_shutter_poses(
+    frame: f64,
+    shutter: f64,
+    steps: usize,
+    evaluate: &dyn Fn(f64) -> EvaluatedFrame,
+) -> (EvaluatedFrame, Vec<EvaluatedFrame>) {
+    let poses = (0..steps)
+        .map(|m| evaluate(frame + shutter * (m as f64 / steps as f64)))
+        .collect();
+    let end = (frame + shutter).next_down().max(frame);
+    (evaluate(end), poses)
+}
+
 fn camera_pose(frame: &EvaluatedFrame, to: &EvaluatedFrame, t: f64) -> EvaluatedFrame {
     // An evaluator-free clip supplies only an end camera. Keep
     // geometry fixed throughout this exposure.
@@ -1016,10 +1032,7 @@ fn render_clip(
                     let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
                         if !cpu_shutter && shutter > 1e-4 {
                             if let Some(ev_fn) = eval_at {
-                                let subs: Vec<EvaluatedFrame> = (0..m_steps)
-                                    .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
-                                    .collect();
-                                let end_fr = ev_fn(fr.frame + shutter);
+                                let (end_fr, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
                                 (Some(end_fr), subs)
                             } else {
                                 (
@@ -1251,6 +1264,51 @@ mod tests {
             assert!(!mode.reuse(Some("0")));
             assert!(mode.reuse(Some("1")));
             assert!(!mode.reuse(Some("invalid")));
+        }
+    }
+
+    #[test]
+    fn gpu_shutter_holds_a_cut_but_keeps_a_continuous_zoom() {
+        use neoblender_ir::{AnimChannel, AnimTrack, Easing, Keyframe};
+        for easing in [Easing::Step, Easing::Linear] {
+            let track = AnimTrack {
+                target_id: "hero".into(),
+                channel: AnimChannel::CameraLens,
+                keyframes: vec![
+                    Keyframe {
+                        frame: 0.,
+                        value: [24.; 3],
+                        easing,
+                    },
+                    Keyframe {
+                        frame: 1.,
+                        value: [96.; 3],
+                        easing: Easing::Linear,
+                    },
+                ],
+            };
+            let evaluate = |frame| {
+                let mut pose = EvaluatedFrame {
+                    frame,
+                    ..Default::default()
+                };
+                pose.camera_optics.sample_track(&track, frame);
+                pose
+            };
+            for steps in [1, 4] {
+                let (end, poses) = gpu_shutter_poses(0., 1., steps, &evaluate);
+                assert_eq!(poses.len(), steps);
+                for pose in poses.iter().chain([&end]) {
+                    let expected = if matches!(easing, Easing::Step) {
+                        24.
+                    } else {
+                        24. + 72. * pose.frame
+                    };
+                    assert!((pose.camera_optics.lens_mm.unwrap() - expected).abs() < 1e-10);
+                }
+                assert_eq!(evaluate(1.).camera_optics.lens_mm, Some(96.));
+                assert!(end.frame < 1. && end.frame > 0.999999);
+            }
         }
     }
 
