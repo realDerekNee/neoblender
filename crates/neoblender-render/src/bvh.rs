@@ -1031,6 +1031,7 @@ pub struct IncrementalSceneTris {
     pub obj_ids: Vec<String>,
     pub obj_inv: Vec<[[f32; 4]; 3]>,
     slots: Vec<ObjSlot>,
+    resolve_ties: bool,
     #[cfg(any(target_os = "macos", test))]
     pub(crate) had_opaque_ties: bool,
 }
@@ -1662,6 +1663,7 @@ impl IncrementalSceneTris {
             obj_ids,
             obj_inv,
             slots,
+            resolve_ties,
             #[cfg(any(target_os = "macos", test))]
             had_opaque_ties,
         }
@@ -1704,6 +1706,27 @@ impl IncrementalSceneTris {
 
     /// Incrementally update only objects whose world matrix changed (or are skinned) for `frame`.
     pub fn update_frame(&mut self, scene: &Scene, frame: &EvaluatedFrame) -> IncrementalUpdate {
+        self.update_for_refit(scene, frame).unwrap_or_else(|_| {
+            // Degenerate skinned faces can appear and disappear. Rebuild all
+            // object offsets, including the ones after the resized object.
+            *self = Self::build(scene, frame, self.resolve_ties);
+            IncrementalUpdate {
+                dirty_ranges: self.slots.iter().map(|slot| slot.tri_range.clone()).collect(),
+                moved_objects: self.slots.len(),
+                moved_tris: self.tris.len(),
+                total_tris: self.tris.len(),
+            }
+        })
+    }
+
+    /// Fixed-size GPU buffers cannot accept a resized object even if the
+    /// scene's total face count is unchanged. Discard the session on error
+    /// before uploading any ranges or refitting the acceleration structure.
+    pub(crate) fn update_for_refit(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+    ) -> Result<IncrementalUpdate, String> {
         let mut dirty_ranges = Vec::new();
         let mut moved_objects = 0usize;
         let mut moved_tris = 0usize;
@@ -1728,9 +1751,13 @@ impl IncrementalSceneTris {
             let defer_rigid = !slot.is_skinned && total_tris >= 2 * RIGID_TRIS_PER_JOB && !slot.tri_range.is_empty();
             if slot.is_skinned {
                 let updated = flatten_single_object(scene, frame, &slot.id, slot.mat_idx, slot.obj_idx, None);
-                if updated.len() == slot.tri_range.len() {
-                    self.tris[slot.tri_range.clone()].copy_from_slice(&updated);
+                if updated.len() != slot.tri_range.len() {
+                    return Err(format!(
+                        "skinned object '{}' changed triangle count from {} to {} at frame {}, GPU animation requires fixed topology",
+                        slot.id, slot.tri_range.len(), updated.len(), frame.frame
+                    ));
                 }
+                self.tris[slot.tri_range.clone()].copy_from_slice(&updated);
             } else if !defer_rigid {
                 transform_local_tris_into(&slot.local_tris, &new_world, &mut self.tris[slot.tri_range.clone()]);
             }
@@ -1747,12 +1774,12 @@ impl IncrementalSceneTris {
         }
         transform_dirty_rigid(&rigid_slots, &mut self.tris, rigid_len);
 
-        IncrementalUpdate {
+        Ok(IncrementalUpdate {
             dirty_ranges,
             moved_objects,
             moved_tris,
             total_tris,
-        }
+        })
     }
 }
 
@@ -1918,6 +1945,71 @@ mod source_normal_tests {
             },
         );
         s
+    }
+
+    #[test]
+    fn skinned_emitter_topology_changes_require_rebuild() {
+        use neoblender_ir::{Bone, Rig, RigAttachment};
+        let mut mesh = TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]);
+        mesh.skin_joints = vec![[0; 4]; 3];
+        mesh.skin_weights = vec![[1., 0., 0., 0.]; 3];
+        let mut scene = scene_with(mesh, 0.);
+        let lamp = Material {
+            emission: [1.; 3],
+            emission_strength: 10.,
+            ..Material::default()
+        };
+        scene.materials.insert("studio_clay".into(), lamp);
+        scene.objects.get_mut("o").unwrap().rig_attach = Some(RigAttachment {
+            rig_id: "arm".into(),
+            bone_name: None,
+        });
+        let bone = Bone {
+            name: "joint".into(),
+            parent: None,
+            head: [0.; 3],
+            tail: [0., 0., 1.],
+            roll_deg: 0.,
+        };
+        scene.rigs.insert(
+            "arm".into(),
+            Rig {
+                id: "arm".into(),
+                origin: Transform::IDENTITY,
+                bones: vec![bone],
+            },
+        );
+        let mut a = EvaluatedFrame::default();
+        a.bone_world
+            .insert(("arm".into(), "joint".into()), (Mat4::IDENTITY, [0.; 3], [0., 0., 1.]));
+        a.object_world.insert("o".into(), Mat4::IDENTITY);
+        let mut b = a.clone();
+        b.frame = 1.;
+        b.object_world
+            .insert("o".into(), Mat4::from_scale(Vec3::new(0., 1., 1.)));
+        let area = |v: &IncrementalSceneTris| {
+            v.tris
+                .iter()
+                .map(|p| 0.5 * (p.e1[0] * p.e2[1] - p.e1[1] * p.e2[0]).abs())
+                .sum::<f32>()
+        };
+        let mut from_a = IncrementalSceneTris::for_metal(&scene, &a);
+        let mut from_b = IncrementalSceneTris::for_metal(&scene, &b);
+        let fresh = [area(&from_b), area(&from_a)];
+        assert_eq!(fresh, [0., 0.5]);
+        for (origin, target, counts) in [(&a, &b, "1 to 0"), (&b, &a, "0 to 1")] {
+            let mut resident = IncrementalSceneTris::for_metal(&scene, origin);
+            assert!(resident.update_for_refit(&scene, origin).is_ok());
+            let err = resident.update_for_refit(&scene, target).unwrap_err();
+            assert!(err.contains(counts) && err.contains("fixed topology"));
+        }
+        from_a.update_frame(&scene, &b);
+        from_b.update_frame(&scene, &a);
+        let inc = [area(&from_a), area(&from_b)];
+        assert_eq!(
+            inc, fresh,
+            "incremental geometry passed to light refresh must follow the animated mesh"
+        );
     }
 
     #[test]
