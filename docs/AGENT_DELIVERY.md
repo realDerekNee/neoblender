@@ -194,6 +194,11 @@ or baked sample times, accepting equivalent quaternion signs. Extra interpolatio
 allowed. The CLI's `readback.animation` lists channel counts, checked keys and end time.
 A viewer showing only the rest pose may still need playback enabled.
 
+A dense IK export supports up to 1,048,576 bone samples across all driven rigs. Each bone is
+counted once per frame even when several IK targets affect one rig. Shorten a clip with
+`timeline(start=30,end=90)` after the animation commands. A rejected export leaves any
+existing GLB intact. In Rust, use `neoblender_kernel::try_scene_for_glb` for diagnostics.
+
 Straight, axis-aligned solids with isolated through-cuts can reuse the exact rim vertices.
 Both native bpy and DSL use this path. Blind cuts, side exits, ambiguous profiles and failed
 topology checks use the general 3D Boolean path. There is no polygon reduction tolerance.

@@ -398,7 +398,7 @@ fn export_native<'a>(
     pose: Option<&neoblender_ir::EvaluatedFrame>,
 ) -> Result<(String, std::borrow::Cow<'a, neoblender_ir::Scene>), String> {
     let prepared = if readback::Format::of(path) == Some(readback::Format::Glb) {
-        neoblender_kernel::scene_for_glb(scene)
+        neoblender_kernel::try_scene_for_glb(scene)?
     } else {
         std::borrow::Cow::Borrowed(scene)
     };
@@ -1023,7 +1023,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 // Like Blender, an armature without an action exports at rest unless
                 // the source export asked for export_bake_animation.
                 let mut mesh_scene = if glb_bake_ik {
-                    neoblender_kernel::bake_ik_to_bone_tracks(&session.scene)
+                    neoblender_kernel::try_scene_for_glb(&session.scene)?.into_owned()
                 } else {
                     session.scene.clone()
                 };

@@ -47,6 +47,9 @@ pub(crate) fn ordered(track: &AnimTrack) -> Cow<'_, AnimTrack> {
 
 impl<'s> Plan<'s> {
     pub fn new(scene: &'s Scene) -> Result<Self, String> {
+        // Also reject oversized IK left intact by the infallible Rust
+        // convenience helper instead of writing an apparently static clip.
+        scene.ik_bake_rigs()?;
         let Timeline {
             start_frame,
             end_frame,

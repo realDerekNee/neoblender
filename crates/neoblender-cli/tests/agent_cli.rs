@@ -1159,6 +1159,35 @@ fn require_expect_protects_existing_artifacts() {
 }
 
 #[test]
+fn oversized_ik_stops_before_replacing_output_then_exports_a_short_cut() {
+    let dir = std::env::temp_dir().join(format!("nb-ik-budget-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("long.nb");
+    let file = dir.join("motion.glb");
+    let args = [
+        "eval",
+        input.to_str().unwrap(),
+        "--out",
+        file.to_str().unwrap(),
+        "--json",
+    ];
+    let arm = include_str!("../../../examples/03_robot_arm_ik.nb");
+    std::fs::write(&file, b"existing asset").unwrap();
+    for end in [349525, u32::MAX] {
+        std::fs::write(&input, format!("{arm}\ntimeline(end={end})\n")).unwrap();
+        let err = run(&args, false);
+        assert!(err["error"]["message"].as_str().unwrap().contains("IK bake exceeds"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"existing asset");
+    }
+    std::fs::write(&input, format!("{arm}\ntimeline(start=4294967285,end=4294967295)\n")).unwrap();
+    let doc = run(&args, true);
+    let motion = &doc["artifacts"][0]["readback"]["animation"];
+    assert_eq!(motion["file_channels"], 3);
+    assert_eq!(motion["checked_keys"], 33);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn arm_motion_matches_between_cli_and_mcp() {
     use std::io::Write;
     use std::process::Stdio;

@@ -24,6 +24,9 @@ pub mod core {
         let mut core = Core::new();
         core.eval(include_str!("../../../examples/03_robot_arm_ik.nb"), true)
             .unwrap();
+        core.session.scene.timeline.end_frame = u32::MAX;
+        assert!(core.glb().unwrap_err().contains("IK bake exceeds"));
+        core.session.scene.timeline.end_frame = 60;
         let bytes = core.glb().unwrap();
         let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
         let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
@@ -213,7 +216,7 @@ pub mod core {
         }
 
         pub fn glb(&self) -> Result<Vec<u8>, String> {
-            neoblender_export::export_glb_bytes(&neoblender_kernel::scene_for_glb(&self.session.scene))
+            neoblender_export::export_glb_bytes(neoblender_kernel::try_scene_for_glb(&self.session.scene)?.as_ref())
         }
 
         /// `neoblender eval --render out.png --view <view> -W <width> -H <height> [--frame f]`.
