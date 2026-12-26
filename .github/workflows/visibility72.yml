@@ -27,8 +27,16 @@ jobs:
           git diff -- crates/neoblender-render/src/cuda_pt.rs
       - name: Check both animation builders and the CUDA rejection
         run: cargo test --locked -p neoblender-render --features cuda --lib review72_visibility -- --nocapture --test-threads=1
+      - name: Install the video encoder on the hosted runner
+        if: always()
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update -qq
+          sudo apt-get -o Acquire::Retries=2 install -y -qq --no-install-recommends ffmpeg
       - name: Verify actual GLB bytes on CLI failure
         if: always()
         run: |
           cargo build --locked -p neoblender-cli --features cuda --bin neoblender
           python3 visibility72/cli.py
+      - name: Compare hidden, removed and visible cover on the CPU
+        if: always()
+        run: python3 visibility72/movies.py

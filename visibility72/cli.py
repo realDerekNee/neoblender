@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory() as d:
     assert original[:4]==b'glTF'
     for tag,mask in [('camera','ray_visibility("cover",camera=false)'),('shadow','ray_visibility("cover",shadow=false)'),('light','ray_visibility("key",glossy=false)')]:
         (p/'scene.nb').write_text('timeline(fps=24,frames=2)\ncover=box(1,1,1)\nlight_area("key",pos=(0,-3,3),target=(0,0,0),size=(1,1),energy=50)\ncam("hero",pos=(0,-4,0),target=(0,0,0),lens=45)\n'+mask+'\n')
-        for kind,output in [('still',['--pathtrace','x.png']),('video',['--mp4-pathtrace','--mp4','x.gif','--mp4-range','0:0','--shutter','0.5'])]:
+        for kind,output in [('still',['--pathtrace','x.png']),('video',['--mp4-pathtrace','--mp4','x.mp4','--mp4-range','0:0','--shutter','0.5'])]:
             glb.write_bytes(original)
             rc,result=run('scene.nb','--out','kept.glb','--device','gpu','-s','2','-W','32','-H','24','--no-denoise',*output)
             msg=result.get('error',{}).get('message','')
