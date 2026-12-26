@@ -6,12 +6,24 @@ import {meshopt,getTextureColorSpace} from '@gltf-transform/functions';
 import {encodeToKTX2} from 'ktx2-encoder';
 import sharp from 'sharp';
 import {MeshoptEncoder,MeshoptDecoder} from 'meshoptimizer';
-import {promises as fs} from 'node:fs';
+import {promises as fs, readFileSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const out=path.resolve(process.argv[2]||'three-viewer');
 const original=path.join(out,'raw.glb'), packed=path.join(out,'scene.glb');
+// The CLI has already decoded the source. Read just the selected frame's
+// viewer metadata before allocating the GLB and the meshopt working set.
+// Keep the file path for texture resolution and standalone pack.mjs calls.
+const source=process.argv[3], frameIndex=Number(process.argv[4]||0), mode=process.argv[5];
+async function viewerHints(){
+ if(!source||mode==='--native')return [];
+ if(mode==='--hints-stdin')return JSON.parse(readFileSync(0,'utf8'));
+ const capture=JSON.parse(await fs.readFile(source,'utf8'));
+ if(capture.format!=='neoblender-three-capture-v1')return [];
+ return [capture.frames[frameIndex]||capture.frames[0],capture.textures];
+}
+const [frame,textures]=await viewerHints();
 await Promise.all([MeshoptEncoder.ready,MeshoptDecoder.ready]);
 const io=new NodeIO().registerExtensions([...ALL_EXTENSIONS,CameraPointers]).registerDependencies({'meshopt.encoder':MeshoptEncoder,'meshopt.decoder':MeshoptDecoder});
 const doc=await io.read(original);
@@ -19,16 +31,15 @@ const zoom=doc.getRoot().listExtensionsUsed().find(ext=>ext instanceof CameraPoi
 const animatedCameras=new Set(zoom?.targets.values());
 // Reattach preserved image thumbnails to the reverse viewer. The native
 // material palette is still used by the native path tracer, not double-applied.
-const source=process.argv[3], frameIndex=Number(process.argv[4]||0), txRestored=new Map();
-if(source){
- const capture=JSON.parse(await fs.readFile(source,'utf8'));
- if(capture.format==='neoblender-three-capture-v1'){
-  const frame=capture.frames[frameIndex]||capture.frames[0], root=path.dirname(path.resolve(source));
+const txRestored=new Map();
+if(frame){
+  const root=path.dirname(path.resolve(source)), assets=new Map();
+  for(const asset of textures??[])if(!assets.has(asset.key))assets.set(asset.key,asset);
   if(frame.sourceCamera?.fov>0)for(const camera of doc.getRoot().listCameras()){if(camera.getType()==='perspective'&&!animatedCameras.has(camera))camera.setYFov(frame.sourceCamera.fov*Math.PI/180);}
   for(const node of doc.getRoot().listNodes()){
    const ref=frame.textureRefs?.[node.getName()];
    if(!ref||typeof ref==='string'||!node.getMesh())continue;
-   const asset=capture.textures.find(t=>t.key===ref.key);if(!asset)continue;
+   const asset=assets.get(ref.key);if(!asset)continue;
    let texture=txRestored.get(ref.key);
    if(!texture){
     const file=await fs.realpath(path.resolve(root,asset.file));
@@ -54,7 +65,6 @@ if(source){
     }primitive.setAttribute('TEXCOORD_0',uv);}
    }
   }
- }
 }
 // Use UASTC for both color and data maps to avoid reducing normal-map quality.
 const ktxResults=[];

@@ -9,8 +9,9 @@ use neoblender_render::{pathtracer::CameraSequence, PathTraceOptions, ViewTransf
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    io::Write,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::Instant,
 };
 
@@ -128,7 +129,36 @@ fn home() -> PathBuf {
     }
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../interop/three")
 }
-fn node(script: &str, args: &[String]) -> Result<(), String> {
+// The reverse viewer only needs thumbnail references and the source
+// projection. Leave pooled geometry and all other frames out of V8.
+// RawValue borrows JSON slices from the already validated capture, so
+// selecting a frame never builds a second tree of objects or materials.
+fn viewer_hints(input: &[u8], index: usize) -> Result<Vec<u8>, String> {
+    use serde_json::value::RawValue;
+
+    #[derive(Deserialize)]
+    struct Source<'a> {
+        #[serde(borrow)]
+        frames: Vec<&'a RawValue>,
+        #[serde(borrow)]
+        textures: Option<&'a RawValue>,
+    }
+    #[derive(Deserialize, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Hints<'a> {
+        #[serde(borrow)]
+        source_camera: Option<&'a RawValue>,
+        #[serde(borrow)]
+        texture_refs: Option<&'a RawValue>,
+    }
+
+    let Source { frames, textures } = serde_json::from_slice(input).map_err(|e| e.to_string())?;
+    let frame = frames.get(index).ok_or("missing capture frame")?;
+    let hints: Hints<'_> = serde_json::from_str(frame.get()).map_err(|e| e.to_string())?;
+    serde_json::to_vec(&(hints, textures)).map_err(|e| e.to_string())
+}
+
+fn node(script: &str, args: &[String], payload: Option<Vec<u8>>) -> Result<(), String> {
     let path = home().join(script);
     if !path.is_file() {
         return Err(format!("three.js runtime helper {} not found", path.display()));
@@ -137,9 +167,28 @@ fn node(script: &str, args: &[String]) -> Result<(), String> {
     cmd.arg(&path).args(args);
     // Capture stdout only in JSON mode so spawned helpers cannot corrupt the
     // outer document. Preserve helper diagnostics even on failure.
+    // Pipe selected capture metadata without argument-size limits or a
+    // temporary manifest. Drain helper diagnostics concurrently with input.
+    let json = super::json_mode();
+    if json {
+        cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).stdin(Stdio::null());
+    }
+    if payload.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
+    let mut child = cmd.spawn().map_err(|e| format!("Launch Node ({path:?}): {e}"))?;
+    let writer = payload.map(|bytes| {
+        let mut stdin = child.stdin.take().expect("piped stdin");
+        std::thread::spawn(move || stdin.write_all(&bytes))
+    });
+    let output = child.wait_with_output();
+    let sent = writer.map(|w| {
+        w.join()
+            .unwrap_or_else(|_| Err(std::io::Error::other("input thread failed")))
+    });
+    let out = output.map_err(|e| format!("Wait for Node ({path:?}): {e}"))?;
     let mut detail = String::new();
-    let status = if super::json_mode() {
-        let out = cmd.output().map_err(|e| format!("Launch Node ({path:?}): {e}"))?;
+    if json {
         let stdout = String::from_utf8_lossy(&out.stdout);
         let stderr = String::from_utf8_lossy(&out.stderr);
         if !stderr.is_empty() {
@@ -152,11 +201,12 @@ fn node(script: &str, args: &[String]) -> Result<(), String> {
                 serde_json::from_str(&stdout).unwrap_or_else(|_| serde_json::json!({"output":stdout})),
             );
         }
-        out.status
-    } else {
-        cmd.status().map_err(|e| format!("Launch Node ({path:?}): {e}"))?
-    };
+    }
+    let status = out.status;
     if status.success() {
+        if let Some(Err(err)) = sent {
+            return Err(format!("Send viewer metadata: {err}"));
+        }
         Ok(())
     } else {
         Err(format!(
@@ -929,7 +979,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .ok_or("usage: neoblender three import|export <source> [--out path]")?;
     match args.first().map(String::as_str) {
         Some("import") => {
-            node("capture.mjs", &args[1..])?;
+            node("capture.mjs", &args[1..], None)?;
             super::artifact(
                 Path::new(opt(args, &["--out"]).unwrap_or("capture.json")),
                 "three_capture",
@@ -941,6 +991,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let out = Path::new(opt(args, &["--out", "-o"]).unwrap_or("three-viewer"));
             std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
             let glb = out.join("raw.glb");
+            let mut hints = None;
             if source.ends_with(".blend") {
                 let b = neoblender_bridge::BlenderBridge::discover(None)?;
                 b.ensure_running()?;
@@ -955,6 +1006,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     Document::Native(scene) => *scene,
                     Document::Capture(b) => {
                         let i = frame_index(args, b.frames.len())?;
+                        hints = Some(viewer_hints(&input, i)?);
                         match b.rigid() {
                             Some(timeline) => b.into_timeline(timeline)?,
                             None => b.into_scene(i)?,
@@ -981,8 +1033,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
             if !source.ends_with(".blend") {
                 pack_args.push(source.clone());
                 pack_args.push(opt(args, &["--frame", "-f"]).unwrap_or("0").into());
+                pack_args.push(if hints.is_some() { "--hints-stdin" } else { "--native" }.into());
             }
-            node("pack.mjs", &pack_args)?;
+            node("pack.mjs", &pack_args, hints)?;
             for name in [
                 "index.html",
                 "scene.glb",
@@ -1001,6 +1054,33 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packer_receives_only_the_selected_viewer_metadata() {
+        let source = br#"{
+            "meshes":{"huge":{"positions":[[1,2,3]]}},
+            "frames":[
+                {"sourceCamera":{"fov":30},"textureRefs":{"other":"unused"}},
+                {"sourceCamera":{"fov":42},"textureRefs":{"box":{"key":"a"}},"objects":{"huge":{}}}
+            ],
+            "textures":[{"key":"a","file":"assets/1.png"}]
+        }"#;
+        let bytes = viewer_hints(source, 1).unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            value,
+            serde_json::json!([
+                {"sourceCamera":{"fov":42},"textureRefs":{"box":{"key":"a"}}},
+                [{"key":"a","file":"assets/1.png"}]
+            ])
+        );
+        assert!(viewer_hints(source, 2).is_err());
+        let empty = viewer_hints(br#"{"frames":[{}]}"#, 0).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&empty).unwrap(),
+            serde_json::json!([{"sourceCamera": null, "textureRefs": null}, null])
+        );
+    }
 
     fn zoom_capture() -> Capture {
         let frames = (0..3)

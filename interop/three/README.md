@@ -129,6 +129,13 @@ Skinning, morph targets and unusual accessor layouts retain full decoding.
 USDA file output streams geometry in bounded batches. Exporting a string
 still requires storage for the entire text.
 
+For `neoblender three export`, the CLI sends the selected source projection,
+texture references and texture manifest to the packer through stdin. The
+packer reads geometry from `raw.glb` and resolves thumbnails relative to the
+original capture. It can skip reparsing the meshes and the rest of the
+animation from the input JSON. Native scene JSON needs no extra metadata.
+Direct calls to `pack.mjs` with a source path still read the file.
+
 ### Measuring the pipeline
 
 `python3 bench/capture_pipeline.py /path/to/baseline /path/to/candidate --grid 720 --pairs 5 --output results.json`
