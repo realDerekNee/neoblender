@@ -5174,12 +5174,26 @@ fn prepare_still(
     sample_emission_maps: bool,
     lap: impl Fn(&str, Instant),
 ) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
+    prepare_still_with_motion(scene, frame, opts, want_cpu_bvh, sample_emission_maps, lap, None)
+}
+
+fn prepare_still_with_motion(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    want_cpu_bvh: bool,
+    sample_emission_maps: bool,
+    lap: impl Fn(&str, Instant),
+    prepared_geometry: Option<crate::bvh::motion::Geometry>,
+) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     let aspect = w as f64 / h as f64;
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
-        let (raw, materials, obj_ids) = render_tris(scene, frame);
-        let bvh = Bvh::build_still(raw);
+        let (bvh, materials, obj_ids) = prepared_geometry.unwrap_or_else(|| {
+            let (raw, materials, ids) = render_tris(scene, frame);
+            (Bvh::build_still(raw), materials, ids)
+        });
         let radius = if let Some(root) = bvh.tree().nodes.first() {
             0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
         } else {

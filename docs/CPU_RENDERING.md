@@ -279,6 +279,17 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   an external image or HDRI bypass this reuse so disk edits stay visible.
   The public frame-by-frame renderer also prepares each call separately.
   Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
+- For a native CPU movie with at least three frames and 32,768 to
+  1,048,576 faces, the standard builder also checks for sparse motion.
+  If the first changed pose moves at most one eighth of the faces and
+  leaves the bones alone, the next pose can take ownership of the last
+  triangle array. Only objects with changed world transforms are packed
+  again. The builder recomputes the top of the tree and reuses a subtree
+  only if its depth and ordered input IDs match and no member has changed.
+  It rebuilds the full geometry on a changed bone pose, a changed face count
+  or an update involving over a quarter of the faces. The per-movie data
+  is separate from the shared 32 MiB still cache and is released at the end
+  of the clip. `NB_DEBUG=1` reports the number of faces in reused subtrees.
 - CPU movies do not allocate the separate local and world geometry stores
   used by hardware animation sessions. The initial face count still
   excludes invalid and degenerate faces.

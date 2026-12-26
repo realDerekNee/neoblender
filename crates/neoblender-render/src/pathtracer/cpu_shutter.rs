@@ -27,6 +27,7 @@ fn include(mean: &mut Vec<[f32; 3]>, plane: Vec<[f32; 3]>, step: u32) {
 #[derive(Default)]
 pub(super) struct Prepared {
     last: Option<(EvaluatedFrame, bool, Ctx<'static>)>,
+    motion: Option<crate::bvh::motion::Motion>,
     #[cfg(test)]
     builds: usize,
 }
@@ -36,14 +37,58 @@ fn same_geometry(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
 }
 
 impl Prepared {
-    fn eligible(scene: &Scene, frames: &[EvaluatedFrame]) -> bool {
+    fn sparse(scene: &Scene, frames: &[EvaluatedFrame]) -> bool {
+        use crate::bvh::motion::{MAX, MIN};
+        if cfg!(target_arch = "wasm32") || frames.len() < 3 || scene.objects.len() < 2 || crate::renderer_core_enabled()
+        {
+            return false;
+        }
+        let start = &frames[0];
+        let Some(end) = frames[1..].iter().find(|frame| !same_geometry(start, frame)) else {
+            return false;
+        };
+        if start.bone_world != end.bone_world {
+            return false;
+        }
+        // This is a cost heuristic only. The builder independently checks
+        // the ordered inputs of every subtree on every pose.
+        let mut total = 0;
+        let mut moved = 0;
+        for (id, obj) in &scene.objects {
+            if !obj.visible {
+                continue;
+            }
+            if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+                total += mesh.indices.len();
+                if total > MAX {
+                    return false;
+                }
+                if start.object_world.get(id) != end.object_world.get(id) {
+                    moved += mesh.indices.len();
+                }
+            }
+        }
+        total >= MIN && moved > 0 && moved <= total / 8
+    }
+
+    fn for_movie(scene: &Scene, frames: &[EvaluatedFrame]) -> Option<Self> {
         // File-backed images may change between frames. Embedded images
         // share the lifetime of the borrowed scene.
-        scene.environment.hdri_path.is_none()
-            && scene
+        if scene.environment.hdri_path.is_some()
+            || scene
                 .surface_image_maps()
-                .all(|image| scene.images.get(&image.path).is_some())
-            && frames.windows(2).any(|pair| same_geometry(&pair[0], &pair[1]))
+                .any(|image| scene.images.get(&image.path).is_none())
+        {
+            return None;
+        }
+        let sparse = Self::sparse(scene, frames);
+        if !sparse && !frames.windows(2).any(|pair| same_geometry(&pair[0], &pair[1])) {
+            return None;
+        }
+        Some(Self {
+            motion: sparse.then(Default::default),
+            ..Default::default()
+        })
     }
 
     pub(super) fn prepare(
@@ -61,9 +106,13 @@ impl Prepared {
         {
             still_camera(scene, pose, w as f64 / h as f64)
         } else {
-            // Release the previous tree before allocating its replacement.
-            self.last = None;
-            let (ctx, rays, aperture, focus) = prepare_still(scene, pose, opts, true, sample_maps, |_, _| {});
+            let previous = self.last.take();
+            let geometry = self.motion.as_mut().map(move |plan| {
+                let prior = previous.and_then(|(fr, _, ctx)| ctx.cpu_bvh.into_inner().map(|tree| (fr, tree)));
+                plan.prepare(scene, pose, prior)
+            });
+            let (ctx, rays, aperture, focus) =
+                prepare_still_with_motion(scene, pose, opts, true, sample_maps, |_, _| {}, geometry);
             self.last = Some((pose.clone(), sample_maps, ctx));
             #[cfg(test)]
             {
@@ -83,9 +132,8 @@ impl AnimSequenceRenderer {
         if !self.stats.used_gpu
             && (self.device == RenderDevice::Cpu || !gpu_backend_available())
             && neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() != Ok("0")
-            && Prepared::eligible(scene, frames)
         {
-            self.cpu_movie = Some(Box::default());
+            self.cpu_movie = Prepared::for_movie(scene, frames).map(Box::new);
         }
     }
 }
@@ -247,12 +295,9 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
     fn clip_reuse_excludes_file_dependencies() {
         let mut scene = scene();
         let poses = [evaluate_frame(&scene, 0.), evaluate_frame(&scene, 0.)];
-        assert!(Prepared::eligible(&scene, &poses));
-        assert!(!Prepared::eligible(&scene, &poses[..1]));
-        assert!(!Prepared::eligible(
-            &scene,
-            &[poses[0].clone(), evaluate_frame(&scene, 1.)]
-        ));
+        assert!(Prepared::for_movie(&scene, &poses).is_some());
+        assert!(Prepared::for_movie(&scene, &poses[..1]).is_none());
+        assert!(Prepared::for_movie(&scene, &[poses[0].clone(), evaluate_frame(&scene, 1.)]).is_none());
         scene.environment.camera_background_map = Some(neoblender_ir::ImageMap {
             path: "plate.png".into(),
             transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
@@ -264,11 +309,11 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
             uv_set: 0,
             nearest: false,
         });
-        assert!(!Prepared::eligible(&scene, &poses));
+        assert!(Prepared::for_movie(&scene, &poses).is_none());
         scene.images.insert("plate.png", 1, 1, vec![255; 4]).unwrap();
-        assert!(Prepared::eligible(&scene, &poses));
+        assert!(Prepared::for_movie(&scene, &poses).is_some());
         scene.environment.hdri_path = Some("environment.hdr".into());
-        assert!(!Prepared::eligible(&scene, &poses));
+        assert!(Prepared::for_movie(&scene, &poses).is_none());
     }
 
     #[test]
