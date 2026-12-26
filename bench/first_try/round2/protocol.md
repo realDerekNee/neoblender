@@ -86,3 +86,20 @@ frozen dev scripts with the selected binary before scoring. The first
 submissions remain unchanged. The authors of D01–60 used the guides at
 ec17b27c. At 3ba61054 we added a daylight example and motion advice based
 on their drafts. Freeze those guides for the unseen authors.
+
+### Frozen visual comparison
+
+We used the CI-built arm64 CLI at 5b630723 and 5104255d for both
+development and unseen pictures. Both are Rust 1.101.0. The temporary
+artifact workflow only ran on the experiment branch. The newer depth
+tolerance fix at 20e54718 is for clients passing a depth buffer. This
+CLI supplies an empty depth plane to the filter, so the two native CLI
+paths are identical. The assertion fixture at 8298d877 exercises a
+measurable gradient even with the outlier in the centre. Neither follow-up
+changes the CLI picture recipe.
+
+The first development pass used a preliminary build to choose a filter
+and to request detail edits on the 22 historical misses. The gate uses the
+original submissions re-rendered with the selected filter, independently
+blind-scored before judging those edits. The supplementary detail review is
+unblinded and excluded from the gate.
