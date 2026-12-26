@@ -160,10 +160,11 @@ const KERNEL: [f32; 5] = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.
 
 #[inline]
 fn albedo_weight<const GUIDED: bool>(d2: f32, inv_sigma_a2: f32) -> f32 {
-    if d2 == 0. {
-        1.
-    } else if GUIDED {
+    if GUIDED {
+        // The three finite guided scales already give 1 at zero distance.
         (1.0 / (1.0 + d2 * inv_sigma_a2 * 0.25)).powi(4)
+    } else if d2 == 0. {
+        1.
     } else {
         (-d2 * inv_sigma_a2).exp()
     }
@@ -232,8 +233,9 @@ fn estimate_noise(src: &[[f32; 3]], mask: &mut [u8], w: usize, h: usize, spp: u3
 #[inline]
 fn normal_weight<const GUIDED: bool>(a: [f32; 3], b: [f32; 3], pass: usize) -> f32 {
     if GUIDED {
-        let similarity = (1. - 0.5 * distance2(a, b)).max(0.);
-        if similarity < 0.1 {
+        let similarity = 1. - 0.5 * distance2(a, b);
+        // Test once, rejecting NaN just like the former max(0.) cutoff.
+        if !(0.1..).contains(&similarity) {
             return 0.;
         }
         let weight = similarity.powi(4);

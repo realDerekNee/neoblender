@@ -31,6 +31,20 @@ fn range(tolerance: f32, distance: f32) -> f32 {
     (tolerance / (tolerance + distance)).powi(2)
 }
 
+// Flatten taps 13..25 of a row-major 5x5 stencil. The middle tap
+// (index 12) is handled separately. Use the very same kernel as the
+// clamped path, without testing for the middle or multiplying per pair.
+const FORWARD: [f32; 12] = {
+    let mut out = [0.; 12];
+    let mut i = 0;
+    while i < out.len() {
+        let slot = i + 13;
+        out[i] = KERNEL[slot / 5] * KERNEL[slot % 5];
+        i += 1;
+    }
+    out
+};
+
 pub(super) struct Scale {
     pub(super) pass: usize,
     pub(super) sigma: f32,
@@ -38,12 +52,33 @@ pub(super) struct Scale {
 }
 
 impl Scale {
+    #[inline(always)]
+    fn visit(&self, sum: &mut [f32; 4], center: &Pixel, other: &mut Pixel, kernel: f32, forward: bool) {
+        if other.sigma2 == 0. {
+            return;
+        }
+        let wn = normal_weight::<true>(center.normal, other.normal, self.pass);
+        if wn == 0. {
+            return;
+        }
+        let wa = albedo_weight::<true>(distance2(center.albedo, other.albedo), self.inv_sigma_a2);
+        let weight = kernel * wn * wa;
+        let d2 = distance2(center.color, other.color);
+        let energy = illumination(center.lum, other.lum);
+        add(sum, other.color, weight * range(energy * center.sigma2, d2));
+        // Distances, kernel and illumination are symmetric.
+        // The local variance estimate must remain directional.
+        if forward && other.interior {
+            add(
+                &mut other.pending,
+                center.color,
+                weight * range(energy * other.sigma2, d2),
+            );
+        }
+    }
+
     pub(super) fn apply(self, buffers: &Planes<'_>, ping: &mut [Rgb], geometry: &[u8], columns: &[[usize; 5]]) {
-        let Self {
-            pass,
-            sigma,
-            inv_sigma_a2,
-        } = self;
+        let Self { pass, sigma, .. } = self;
         let (w, h) = (buffers.width as usize, buffers.height as usize);
         let step = 1 << pass;
         let radius = 2 * step;
@@ -77,6 +112,13 @@ impl Scale {
                 loaded += 1;
             }
             let rows = taps(y, step as i32, h).map(|sy| sy % height * w);
+            // An interior pixel only needs the 12 later neighbours.
+            // Index from x - radius, so even the first ring-buffer row
+            // has non-negative offsets through wraparound.
+            let offsets: [usize; 12] = std::array::from_fn(|i| {
+                let slot = i + 13;
+                rows[slot / 5] + (slot % 5) * step
+            });
             for (x, out) in ping[y * w..(y + 1) * w].iter_mut().enumerate() {
                 let center = window[rows[2] + x];
                 if center.sigma2 == 0. {
@@ -84,40 +126,24 @@ impl Scale {
                     continue;
                 }
                 let mut sum = center.pending;
-                // A clamped target can repeat a neighbour in several kernel
-                // slots. Evaluate all 25 directly, including repeated self
-                // samples. Only the actual middle tap has no guide weights.
-                let start = if center.interior { 2 } else { 0 };
-                let xs = &columns[x];
-                for ky in start..5 {
-                    let first = if ky == 2 { start } else { 0 };
-                    for kx in first..5 {
-                        let kernel = KERNEL[ky] * KERNEL[kx];
-                        if ky == 2 && kx == 2 {
-                            add(&mut sum, center.color, kernel);
-                            continue;
-                        }
-                        let other = &mut window[rows[ky] + xs[kx]];
-                        if other.sigma2 == 0. {
-                            continue;
-                        }
-                        let wn = normal_weight::<true>(center.normal, other.normal, pass);
-                        if wn == 0. {
-                            continue;
-                        }
-                        let wa = albedo_weight::<true>(distance2(center.albedo, other.albedo), inv_sigma_a2);
-                        let weight = kernel * wn * wa;
-                        let d2 = distance2(center.color, other.color);
-                        let energy = illumination(center.lum, other.lum);
-                        add(&mut sum, other.color, weight * range(energy * center.sigma2, d2));
-                        // Distances, kernel and illumination are symmetric.
-                        // The local variance estimate must remain directional.
-                        if other.interior && (ky > 2 || (ky == 2 && kx > 2)) {
-                            add(
-                                &mut other.pending,
-                                center.color,
-                                weight * range(energy * other.sigma2, d2),
-                            );
+                if center.interior {
+                    add(&mut sum, center.color, KERNEL[2] * KERNEL[2]);
+                    let left = x - radius;
+                    for k in 0..12 {
+                        self.visit(&mut sum, &center, &mut window[left + offsets[k]], FORWARD[k], true);
+                    }
+                } else {
+                    // A clamped target can repeat a neighbour, even itself,
+                    // in several slots. Only the middle has no guide weights.
+                    for (ky, &row) in rows.iter().enumerate() {
+                        for (kx, &column) in columns[x].iter().enumerate() {
+                            let kernel = KERNEL[ky] * KERNEL[kx];
+                            let slot = 5 * ky + kx;
+                            if slot == 12 {
+                                add(&mut sum, center.color, kernel);
+                            } else {
+                                self.visit(&mut sum, &center, &mut window[row + column], kernel, slot > 12);
+                            }
                         }
                     }
                 }
@@ -136,6 +162,25 @@ impl Scale {
 mod tests {
     use super::*;
     use crate::denoiser::DenoiseBuffers;
+
+    #[test]
+    fn guided_weights_keep_zero_distances_and_reject_invalid_normals() {
+        // A valid pair can have exactly the same paint or be at the
+        // normal cutoff. Comparing two paths that share these helpers
+        // would miss a regression in the helpers themselves.
+        let a = [0., 0., 1.];
+        for pass in 0..3 {
+            let sigma = [0.40f32, 0.25, 0.16][pass];
+            assert_eq!(albedo_weight::<true>(0., 1. / (sigma * sigma)), 1.);
+            for x in [0., 0.1, 1.34, 1.35, -2., f32::MAX, f32::INFINITY, f32::NAN] {
+                let b = [x, 0., 1.];
+                let s = (1. - 0.5 * distance2(a, b)).max(0.);
+                let initial = if s < 0.1 { 0. } else { s.powi(4) };
+                let expected = if pass == 0 { initial } else { initial.powi(4) };
+                assert_eq!(normal_weight::<true>(a, b, pass).to_bits(), expected.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn paired_guided_matches_independent_taps_at_all_boundaries() {
