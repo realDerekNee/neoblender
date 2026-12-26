@@ -1,10 +1,12 @@
-//! Straight-alpha stills. Keep the environment in light sampling, shadows,
+//! Primary backgrounds. Keep the environment in light sampling, shadows,
 //! reflections and refractions. Only an uncovered primary sample sees clear film.
 use super::*;
 use cpu_lightmix::{Layers, Record};
 mod contact;
+mod solid;
 mod tiles;
 pub use contact::ContactShadow;
+pub(super) use solid::FlatWorld;
 use tiles::Tiles;
 
 /// How direct camera rays that miss every visible surface appear in a still.
@@ -66,6 +68,10 @@ struct Band<'a> {
 }
 
 impl Layers for Coverage {
+    fn flat_world(&self, _: &Ctx, _: &CpuCam, _: CpuGuideMode) -> Option<FlatWorld> {
+        None
+    }
+
     fn bands(&mut self, span: usize, count: usize) -> impl IndexedParallelIterator<Item = impl Record + Send + '_> {
         debug_assert_eq!(self.counts.len().div_ceil(span), count);
         let tiles = self.tiles.as_ref();

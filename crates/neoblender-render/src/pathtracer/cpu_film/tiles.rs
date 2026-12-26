@@ -1,5 +1,5 @@
 //! Reject empty camera tiles before taking any paths. Bounds here affect
-//! transparent primary rays only. Leave lighting and secondary rays alone.
+//! primary camera rays only. Leave lighting and secondary rays alone.
 use super::{CpuCam, Vec3, FILTER_WIDTH};
 use crate::bvh::{Bvh, BvhNode};
 
@@ -107,7 +107,7 @@ impl Tiles {
         }
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             let clear = coverage.iter().filter(|&&v| v == 0).count();
-            eprintln!("hb: transparent film skips {clear} of {} camera tiles", coverage.len());
+            eprintln!("hb: film skips {clear} of {} camera tiles", coverage.len());
         }
         if coverage.iter().all(|&v| v != 0) {
             return None;
