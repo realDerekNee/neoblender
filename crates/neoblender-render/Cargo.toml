@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 neoblender-ir = { path = "../neoblender-ir" }
 neoblender-image = { path = "../neoblender-image" }
+neoblender-kernel = { path = "../neoblender-kernel" }
 rayon.workspace = true
 flate2.workspace = true
 adler2 = "2"
@@ -19,7 +20,6 @@ serde_json.workspace = true
 png = "0.17"
 # The portable benchmark reads scene scripts without the Blender bridge.
 neoblender-dsl = { path = "../neoblender-dsl" }
-neoblender-kernel = { path = "../neoblender-kernel" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = { version = "0.3", default-features = false, features = ["block2"], optional = true }

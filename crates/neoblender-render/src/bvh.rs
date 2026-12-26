@@ -1667,15 +1667,27 @@ impl IncrementalSceneTris {
     }
 }
 
+/// Walk a pose's bounds alongside a traversal of scene.objects. Both maps
+/// use the same sorted IDs. Missing, hidden and extra objects must not
+/// shift the next match, even for hand-constructed frames.
+pub(crate) fn ordered_bounds<'a>(frame: &'a EvaluatedFrame) -> impl FnMut(&str) -> Option<&'a Aabb> {
+    let mut iter = frame.object_aabb.iter().peekable();
+    move |id| {
+        while iter.next_if(|(key, _)| key.as_str() < id).is_some() {}
+        iter.next_if(|(key, _)| key.as_str() == id).map(|(_, bb)| bb)
+    }
+}
+
 /// Resolve hero scene AABB (preferring non-floor/backdrop objects so studio views zoom cleanly onto hero geometry).
 pub(crate) fn resolve_scene_aabb(scene: &Scene, frame: &EvaluatedFrame) -> Aabb {
     let mut hero = Aabb::EMPTY;
     let mut all = Aabb::EMPTY;
+    let mut bounds = ordered_bounds(frame);
     for (id, obj) in &scene.objects {
         if !obj.visible {
             continue;
         }
-        let bb = if let Some(aabb) = frame.object_aabb.get(id) {
+        let bb = if let Some(aabb) = bounds(id) {
             *aabb
         } else if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
             let m = frame

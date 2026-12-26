@@ -44,6 +44,16 @@ impl Timeline {
         Ok(())
     }
 
+    /// Equally spaced sample times including both ends, without expanding the
+    /// timeline. Zero or one requested sample yields just the first frame.
+    /// A reversed or empty interval holds its first pose for every sample.
+    pub fn sample_times(&self, count: usize) -> impl ExactSizeIterator<Item = f64> {
+        let start = f64::from(self.start_frame);
+        let duration = f64::from(self.end_frame.saturating_sub(self.start_frame));
+        let last = count.saturating_sub(1).max(1) as f64;
+        (0..count.max(1)).map(move |i| start + duration * (i as f64 / last))
+    }
+
     pub fn duration_sec(&self) -> f64 {
         let fps = if self.fps.is_finite() && self.fps > 0.0 {
             self.fps

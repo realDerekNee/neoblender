@@ -35,8 +35,8 @@ use neoblender_dsl::SceneSession;
 use neoblender_export::export_by_extension_at;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip_sampled, render_pathtrace_with_stats,
-    render_studio_sampled, AnimRenderStats, PathTraceOptions, StudioOptions, StudioSamples, StudioView, VideoMode,
+    prepare_scene_for_blender, render_blueprint_svg, render_pathtrace_with_stats, render_studio_sampled,
+    render_timeline_filmstrip, AnimRenderStats, PathTraceOptions, StudioOptions, StudioSamples, StudioView, VideoMode,
     VideoOptions, ViewTransform,
 };
 use std::io::Read;
@@ -1132,15 +1132,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     if let Some(ref p) = filmstrip_out {
         let t = Instant::now();
-        let frames = mcp::sample_timeline_frames(&session.scene, Some(9));
-        let img = render_filmstrip_sampled(
+        let img = render_timeline_filmstrip(
             &session.scene,
-            &frames,
-            3,
-            3,
             (width / 3).max(200),
             (height / 3).max(150),
-            true,
             studio_samples,
         );
         img.save_png(Path::new(p))?;
