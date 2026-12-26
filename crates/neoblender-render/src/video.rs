@@ -932,7 +932,7 @@ fn render_clip(
                 }
             }
             // Auto also uses the CPU fallback if no incremental GPU session was created.
-            let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
+            let mut cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
@@ -1105,7 +1105,7 @@ fn render_clip(
                     }
                     let sample_index = first_index + i;
                     let seed = renderer.frame_seed(sample_index);
-                    let pending = if require_gpu {
+                    let pending = if require_gpu || (shutter > 1e-4 && !cpu_shutter) {
                         // Fail before either the single-frame renderer or the CPU
                         // shutter can retry a failed submission. Drain previously
                         // queued frames before handing the error to Encoder::finish.
@@ -1118,6 +1118,16 @@ fn render_clip(
                             pipeline,
                         ) {
                             Ok(pending) => pending,
+                            Err(error) if !require_gpu => {
+                                // GPU poses start each exposure interval. CPU integration
+                                // needs its midpoint, including on this first failed frame.
+                                eprintln!("nb: GPU shutter failed ({error}), using CPU for remaining exposures");
+                                cpu_shutter = true;
+                                renderer.switch_shutter_to_cpu(i);
+                                let poses =
+                                    cpu_poses(fr, next_fr, eval_at, shutter, vopts.motion_steps as usize, samples);
+                                renderer.trace_exposure(scene, fr, poses.map(std::borrow::Cow::Owned), sample_index)
+                            }
                             Err(error) => {
                                 drop(tx);
                                 writer
@@ -1455,6 +1465,25 @@ mod tests {
                 assert_eq!(evaluate(1.).camera_optics.lens_mm, Some(96.));
                 assert!(end.frame < 1. && end.frame > 0.999999);
             }
+        }
+    }
+
+    #[test]
+    fn fallback_cpu_poses_recover_the_zoom_after_a_failed_single_step() {
+        let evaluate = |frame| {
+            let mut pose = EvaluatedFrame {
+                frame,
+                ..Default::default()
+            };
+            pose.camera_optics.lens_mm = Some(24. + 72. * frame);
+            pose
+        };
+        for i in 0..2 {
+            let frame = evaluate(i as f64);
+            let (_, starts) = gpu_shutter_poses(frame.frame, 1., 1, &evaluate);
+            let recovered = cpu_poses(&frame, None, Some(&evaluate), 1., 1, 16).next().unwrap();
+            assert_eq!(starts[0].camera_optics.lens_mm, Some(24. + i as f64 * 72.));
+            assert_eq!(recovered.camera_optics.lens_mm, Some(60. + i as f64 * 72.));
         }
     }
 

@@ -9298,6 +9298,14 @@ impl AnimSequenceRenderer {
         result
     }
 
+    // A synchronous post failure may have counted a traced frame which was
+    // never delivered. Do not re-enter the failed backend via a single still.
+    pub(crate) fn switch_shutter_to_cpu(&mut self, delivered: usize) {
+        self.stats.frames_rendered = delivered;
+        self.device = RenderDevice::Cpu;
+        self.shutter_camera_ends.clear();
+    }
+
     pub(crate) fn trace_exposure<'f>(
         &mut self,
         scene: &Scene,
