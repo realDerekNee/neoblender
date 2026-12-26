@@ -1,0 +1,54 @@
+name: HDR exposure cross-check
+on:
+  push:
+    branches: [audit/evidence-dec26]
+    paths: ['hdr-check/**', '.github/workflows/hdr-check.yml']
+permissions:
+  contents: read
+jobs:
+  exposure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: before
+            ref: 940c0713436c6607f697401d52d028d8264786c1
+          - side: after
+            ref: ce38e7310b1ec2589d109ca4eec39b864022d0d5
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      NB_DISABLE_METAL: '1'
+      NB_DEVICE: cpu
+      HB_DEVICE: cpu
+      NB_ADAPTIVE: 'off'
+      NB_AGX_ANALYTIC: '1'
+      NEOBLENDER_DAEMON: '0'
+      NB_THREADS: '2'
+      RAYON_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: product
+          ref: ${{ matrix.ref }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Build unmodified release CLI
+        run: |
+          python3 -m pip install --quiet numpy pillow
+          cargo build --locked --release --manifest-path product/Cargo.toml -p neoblender-cli --bin neoblender
+      - name: Render and measure scene-linear RGB and the delivered PNGs
+        run: python3 hdr-check/measure.py ${{ matrix.side }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: hdr-${{ matrix.side }}
+          path: metrics/
+          retention-days: 7
