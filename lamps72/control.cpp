@@ -15,12 +15,18 @@ uint lamp_kind(const LampData&){return 2u;}
 float maxc(RGB v){return max(v.r,max(v.g,v.b));}
 float receiver_dir(uint){return 1.f;}
 float dot(float a,float b){return a*b;}
+struct float2 {
+    float x,y;
+    explicit float2(float a):x(a),y(a){}
+    float2(float a,float b):x(a),y(b){}
+};
 //@UNIT
+//@HELPERS
 float draw_importance(const LampData& l,float p,uint receiver,bool temper){
     //@IMPORTANCE
     std::abort();
 }
-int draw(float x,const LampData* lamps,float cdf[2],uint count=2){
+int draw(float x,const LampData* lamps,float cdf[2],uint count=2,float world=0.f){
     struct{float x;}u{x};
     struct{const LampData* lights;}b{lamps};
     uint receiver=0x02ff8080;

@@ -81,5 +81,6 @@ for marker,text in {
     "HIT":between(metal,"float w=pair_balance(pdf,light);\n    float3 hit=", "\n}\n"),
 }.items():
     cpp=cpp.replace("//@"+marker,text.replace("thread ","").replace("float3 hit=","float hit="))
+assert "mass=lamp_add(mass,a);" in metal and "upper=lamp_add(upper,a);" in metal
 assert "float prob=cdf[1];" in metal and "emitter_cdf(b)[1]>0.f;" in metal
 (here/"probe.cpp").write_text(cpp)

@@ -121,6 +121,8 @@ inline float pair_balance(float p,float q){{return p*p/(p*p+q*q);}}
 {}
 {}
 {}
+{}
+{}
 kernel void probe(constant LampData *l, device float4 *out, uint i [[thread_position_in_grid]]) {{
     {body}
 }}"#,
@@ -128,6 +130,8 @@ kernel void probe(constant LampData *l, device float4 *out, uint i [[thread_posi
         function("struct SampledLamp{"),
         function("inline uint lamp_kind("),
         function("inline float draw_importance("),
+        function("inline float2 lamp_add("),
+        function("inline bool lamp_next("),
         function("inline SampledLamp draw_lamp("),
         function("inline float3 clipped("),
         function("inline float3 lamp_hits(")

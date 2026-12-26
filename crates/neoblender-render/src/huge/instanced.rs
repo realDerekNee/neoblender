@@ -2719,16 +2719,28 @@ mod tests {
         // just below a non-integral edge must not round onto that edge.
         let source = include_str!("instanced.metal");
         let draw = source.split_once("inline SampledLamp draw_lamp(").unwrap().1;
-        assert!(draw.contains("if(i!=last && fma(total,u.x,-upper)>=0.f)continue;"));
+        assert!(draw.contains("if(i!=last && lamp_next(mass,u.x,upper,budget))continue;"));
+        fn add((sum, tail): (f32, f32), a: f32) -> (f32, f32) {
+            let (big, small) = (sum.max(a), sum.min(a));
+            let hi = big + small;
+            let lo = ((big - hi) + small) + tail;
+            let rounded = hi + lo;
+            (rounded, (hi - rounded) + lo)
+        }
         let grid = Emitters::GRID;
         let pick = |weights: [f32; 3], mesh: u32, slot: u32| {
             let x = (slot - mesh) as f32 / grid as f32;
-            let total = weights.iter().sum::<f32>() / (1. - mesh as f32 / grid as f32);
+            let budget = 1. - mesh as f32 / grid as f32;
+            let (total, tail) = weights.into_iter().fold((0., 0.), add);
             let last = weights.iter().rposition(|&a| a > 0.);
-            let mut upper = 0.;
+            let mut upper = (0., 0.);
             weights.into_iter().enumerate().find_map(|(i, a)| {
-                upper += a;
-                (a > 0. && (Some(i) == last || total.mul_add(x, -upper) < 0.)).then_some(i)
+                upper = add(upper, a);
+                let edge = upper.0 * budget;
+                let high = total.mul_add(x, -edge);
+                let low = (-upper.0).mul_add(budget, edge);
+                let next = high >= upper.1.mul_add(budget, -tail.mul_add(x, low));
+                (a > 0. && (Some(i) == last || !next)).then_some(i)
             })
         };
         for mesh in [0, grid / 2] {
@@ -2737,7 +2749,17 @@ mod tests {
             assert_eq!(pick([red, 1., 0.], mesh, grid - 1), Some(1));
             assert_eq!(pick([1., red, 0.], mesh, mesh), Some(0));
             assert_eq!(pick([1., red, 0.], mesh, mesh + 1), Some(1));
+            for scale in [1., 3.] {
+                // With scale 3, (grid-4)*3+3 rounds up in f32.
+                let rgb = [(grid - mesh - 4) as f32 * scale, scale, 3. * scale];
+                assert_eq!(pick(rgb, mesh, grid - 4), Some(1));
+                assert_eq!(pick(rgb, mesh, grid - 3), Some(2));
+            }
         }
+        // Losing two unit increments or ignoring a nonrepresentable
+        // total's residual changes which lamp owns a near-terminal slot.
+        assert_eq!(pick([grid as f32, 1., 1.], 0, grid - 1), Some(1));
+        assert_eq!(pick([grid as f32, 1., 2.], 0, grid - 3), Some(0));
         assert_eq!(pick([5., 1., 0.], 0, grid * 5 / 6), Some(0));
         assert_eq!(pick([5., 1., 0.], 0, grid * 5 / 6 + 1), Some(1));
         // The final residual rounds to negative zero. Skip dark lamps.

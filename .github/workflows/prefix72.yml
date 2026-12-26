@@ -13,15 +13,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Extract the surface wavefront ordinary light selector
-        run: python3 lamps72/check.py
-      - name: Reference control using a wider prefix on the CPU
+      - name: Extract lamp bounds and the world selector
         run: |
-          sed 's/float upper=0.f;/double upper=0.;/' lamps72/actual.cpp > lamps72/wide.cpp
-          sed 's/actual.cpp/wide.cpp/' prefix72/prefix.cpp > prefix72/wide.cpp
-          c++ -std=c++20 -O2 -ffp-contract=off prefix72/wide.cpp -o prefix72/wide
-          prefix72/wide
-      - name: Check all positive intervals against exact integer counts
+          python3 lamps72/check.py
+          cat lamps72/actual.cpp
+      - name: Check exact integral selection on both host math paths
         run: |
-          c++ -std=c++20 -O2 -ffp-contract=off prefix72/prefix.cpp -o prefix72/actual
-          prefix72/actual
+          for opt in -fno-fast-math -ffast-math; do
+            echo "Checking $opt"
+            clang++ -std=c++20 -O2 "$opt" prefix72/prefix.cpp -o /tmp/check-light
+            /tmp/check-light
+          done
+      - name: Check sums and boundaries including fractional mesh budgets
+        run: |
+          for opt in -fno-fast-math -ffast-math; do
+            echo "Checking $opt"
+            clang++ -std=c++20 -O2 "$opt" prefix72/edges.cpp -o /tmp/check-edge
+            /tmp/check-edge
+          done
