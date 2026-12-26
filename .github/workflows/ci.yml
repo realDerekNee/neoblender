@@ -144,6 +144,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+      - name: Verify HDR alias sampling in the device sources
+        run: python3 .github/scripts/check-env-alias.py
       - name: Prepare FFmpeg alongside the release test build
         run: bash .github/scripts/prepare-linux.sh
       - name: Run unit and integration tests (core crates)
