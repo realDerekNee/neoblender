@@ -1,0 +1,16 @@
+id	category	old_ran	new_ran	old_votes	new_votes	ties	missing	winner	old_fit	new_fit	old_art	new_art	old_seen	new_seen	old_error	new_error
+T01	architecture	1	1	1	0	2	0	tie	3	3	3	3	111	111	-	-
+T02	motion	1	1	0	3	0	0	new	4	4	3	3.333	111	111	-	-
+T03	mechanical	1	1	0	2	1	0	new	2	2	2.667	3	111	111	-	-
+T04	architecture	1	1	0	3	0	0	new	3	3	2	3	11	11	-	-
+T05	character	1	1	0	0	3	0	tie	3	3	3.667	3.667	111	111	-	-
+T06	motion	1	1	0	3	0	0	new	4	4	2.333	3.333	111	111	-	-
+T07	architecture	1	1	0	3	0	0	new	3	3	2	2.667	111	111	-	-
+T08	motion	1	1	0	0	3	0	tie	3	3	3	3	111	111	-	-
+T09	architecture	1	1	0	0	3	0	tie	2.333	2.333	2	2	110	110	-	-
+T10	product	1	1	0	1	2	0	tie	4	4	3	3	1111	1111	-	-
+T11	architecture	1	1	0	0	3	0	tie	3	3	3	3	111	111	-	-
+T12	motion	1	1	0	3	0	0	new	2	2	2.333	3	111	111	-	-
+T13	prop	1	1	0	3	0	0	new	3	3	2	3	1111	1111	-	-
+T14	architecture	1	1	0	3	0	0	new	3	3	2.667	3	111	111	-	-
+T16	motion	1	1	0	3	0	0	new	2	2	1	2	111	111	-	-
