@@ -224,6 +224,74 @@ fn normal_weight<const GUIDED: bool>(a: [f32; 3], b: [f32; 3], pass: usize) -> f
     }
 }
 
+/// Final low-sample pass on a planar penumbra. A square kernel either
+/// smears the ramp or rejects most of its taps. Use symmetric pairs along
+/// the isophote instead. None selects the ordinary broad pass.
+fn smooth_penumbra<const DEPTH: bool>(buffers: &Planes<'_>, src: &[[f32; 3]], x: usize, y: usize) -> Option<[f32; 3]> {
+    let w = buffers.width as usize;
+    if x < 16 || y < 16 || x + 16 >= w || y + 16 >= buffers.height as usize {
+        return None;
+    }
+    let i = y * w + x;
+    let center = src[i];
+    let lum = luminance(center);
+    let n = buffers.normal[i];
+    if lum > 1.5 || distance2(n, [0.; 3]) < 0.98 {
+        return None;
+    }
+    let same = |j: usize| {
+        distance2(n, buffers.normal[j]) < 0.0004
+            && distance2(buffers.albedo[i], buffers.albedo[j]) < 0.0004
+            && (!DEPTH || (buffers.depth[j] - buffers.depth[i]).abs() < 0.05 * buffers.depth[i].max(0.05))
+    };
+    // Estimate orientation over more than one residual noise patch.
+    let cross = [i - 6, i + 6, i - 6 * w, i + 6 * w];
+    if !cross.iter().all(|&j| same(j)) {
+        return None;
+    }
+    let [l, r, t, b] = cross.map(|j| luminance(src[j]));
+    let (gx, gy) = (r - l, b - t);
+    let g2 = gx * gx + gy * gy;
+    let scale2 = lum * lum + 0.01;
+    if g2 < 0.01 * scale2 {
+        return None;
+    }
+    let g = g2.sqrt();
+    // Preserve sharp steps, highlights and tightly curved transitions.
+    if g2 > 2.25 * scale2 || (l + r - 2. * lum).abs().max((t + b - 2. * lum).abs()) > 0.8 * g {
+        return Some(center);
+    }
+    let (tx, ty) = (gy / g, -gx / g);
+    // Gaussian sigma 8 px. Stop both rays together at the first break
+    // in the guides or colour, including single-pixel lines.
+    let mut sum = center;
+    let mut total = 1.;
+    let tol = 0.25 * scale2;
+    for (k, spatial) in [
+        0.992, 0.969, 0.932, 0.882, 0.823, 0.755, 0.682, 0.607, 0.531, 0.458, 0.389, 0.325, 0.267, 0.216, 0.172, 0.135,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let d = (k + 1) as f32;
+        let offset = (tx * d).round() as isize + (ty * d).round() as isize * w as isize;
+        let (a, b) = ((i as isize - offset) as usize, (i as isize + offset) as usize);
+        if !same(a) || !same(b) {
+            break;
+        }
+        let diff = distance2(center, src[a]).max(distance2(center, src[b]));
+        if diff > tol {
+            break;
+        }
+        let weight = spatial * (tol / (tol + diff)).powi(2);
+        for (ch, s) in sum.iter_mut().enumerate() {
+            *s += weight * (src[a][ch] + src[b][ch]);
+        }
+        total += 2. * weight;
+    }
+    Some(sum.map(|s| s / total))
+}
+
 fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDED: bool>(
     buffers: &Planes<'_>,
     mut ping: Vec<[f32; 3]>,
@@ -275,6 +343,12 @@ fn filter<const NORMAL: bool, const ALBEDO: bool, const DEPTH: bool, const GUIDE
                 if NORMAL && geometry[idx] == 0 {
                     out_row[x] = c0;
                     continue;
+                }
+                if GUIDED && pass == 3 {
+                    if let Some(c) = smooth_penumbra::<DEPTH>(buffers, src, x, y) {
+                        out_row[x] = c;
+                        continue;
+                    }
                 }
                 let n0 = if NORMAL { buffers.normal[idx] } else { [0.0, 0.0, 0.0] };
                 let z0 = if DEPTH { buffers.depth[idx] } else { 0.0 };
@@ -552,6 +626,30 @@ mod tests {
         b.depth[40] = 9.;
         // Depth is a continuous Gaussian weight with a small nonzero tail.
         assert!(denoise_guided(&b, 1)[40].iter().all(|v| v.abs() < 1e-12));
+    }
+
+    #[test]
+    fn penumbra_follows_rotated_ramps_and_stops_at_one_pixel_lines() {
+        let mut b = image(49, 49);
+        let i = 24 * 49 + 24;
+        for (dx, dy) in [(1, 0), (0, 1), (1, -1)] {
+            for y in 0..49 {
+                for x in 0..49 {
+                    let u = dx * (x as i32 - 24) + dy * (y as i32 - 24);
+                    b.color[y * 49 + x] = [0.45 + u as f32 * 0.006; 3];
+                }
+            }
+            // Small residual at the centre of a smooth ramp.
+            b.color[i] = [0.462; 3];
+            let smooth = |b: &DenoiseBuffers| smooth_penumbra::<false>(&b.planes(), &b.color, 24, 24).unwrap();
+            assert!((smooth(&b)[0] - 0.45).abs() < 0.002);
+            let next = (i as i32 + dy - dx * 49) as usize;
+            b.albedo[next] = [0.1; 3];
+            assert_eq!(smooth(&b), b.color[i]);
+            b.albedo[next] = b.albedo[i];
+            b.color[i] = [0.8; 3];
+            assert_eq!(smooth(&b), b.color[i]);
+        }
     }
 
     #[test]

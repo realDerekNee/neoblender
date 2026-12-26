@@ -74,3 +74,15 @@ both images, randomly swapped per request. Rate each side under the same
 rubric. Use the resulting new-side scores for the gate. Keep the historical
 38/60 self-rating and the spot check distinct from this paired result.
 The new first drafts were frozen before the spot check.
+
+### Development iteration before opening the unseen set
+
+A pilot build at 42631bca improved the wall patches but barely reduced
+contact shadow RMSE under the cat and plate. Test a final directional pass
+along the gradient tangent on smooth surfaces. Use the updated filter if
+it reduces mean contact-patch error, keeps wall errors below the original
+guided filter, and leaves fine details intact on inspection. Re-render all
+frozen dev scripts with the selected binary before scoring. The first
+submissions remain unchanged. The authors of D01–60 used the guides at
+ec17b27c. At 3ba61054 we added a daylight example and motion advice based
+on their drafts. Freeze those guides for the unseen authors.
