@@ -45,6 +45,7 @@ mod cpu_samples;
 mod cpu_shutter;
 pub use cpu_shutter::CameraSequence;
 mod cpu_temporal;
+pub(crate) mod defocus;
 use cpu_samples::CpuSamples;
 mod glass_flux;
 mod layer_mean;
@@ -4750,6 +4751,9 @@ fn trace_recorded<const SPLIT: bool>(
             }
         }
 
+        if !covered && camera_ray {
+            band.primary(path_len, d);
+        }
         covered = true;
         if band.coverage_only() {
             break;
@@ -5703,6 +5707,7 @@ fn try_trace(
         None => (None, None),
     };
     let mut observation_ms = 0.;
+    let mut lens = defocus::Film::default();
     let (color, albedo, normal) = match gpu_out {
         Some(g) => g,
         None if require_gpu => return Err("GPU tracing failed".into()),
@@ -5741,6 +5746,7 @@ fn try_trace(
                 focus,
                 adaptive,
                 denoise || neoblender_ir::envvar::var_os("DUMP_AOV").is_some(),
+                denoise.then_some(&mut lens),
             )
         }
     };
@@ -5777,7 +5783,7 @@ fn try_trace(
         volume_focus,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
-        accumulator,
+        Some(FilmState { lens, accumulator }),
     );
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
@@ -6225,6 +6231,7 @@ cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_f
                 focus,
                 adaptive,
                 guides,
+                None,
             )
         };
         let (rgb, a, n) = render(false);
@@ -6281,6 +6288,7 @@ cam("hero", pos=(1.5,-2.3,1.4), target=(0,0,0.35), lens=42, dof_fstop=2.8, dof_f
                 None
             },
             true,
+            None,
         );
         [c, a, n]
     };
@@ -6658,6 +6666,7 @@ fn render_cpu(
     focus: f32,
     adaptive: Option<crate::adaptive::Adaptive>,
     guides: bool,
+    lens: Option<&mut defocus::Film>,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     prepare_cpu_tables(ctx);
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
@@ -6676,11 +6685,18 @@ fn render_cpu(
         aperture,
         focus,
     };
-    if let Some(a) = adaptive.filter(|_| split.is_none()) {
-        return render_cpu_adaptive(ctx, &cam, samples, seed, mode, &ideal, a, &mut ());
-    }
     if let Some(path) = split {
-        render_cpu_impl::<true>(ctx, &cam, samples, seed, Some(path), mode, &ideal, &mut ())
+        return render_cpu_impl::<true>(ctx, &cam, samples, seed, Some(path), mode, &ideal, &mut ());
+    }
+    if let Some(lens) = lens.filter(|_| guides && cam.aperture > 0. && cam.focus > 0.) {
+        *lens = defocus::Film::new(&cam, true);
+        if let Some(a) = adaptive {
+            render_cpu_adaptive(ctx, &cam, samples, seed, mode, &ideal, a, lens)
+        } else {
+            render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, lens)
+        }
+    } else if let Some(a) = adaptive {
+        render_cpu_adaptive(ctx, &cam, samples, seed, mode, &ideal, a, &mut ())
     } else {
         render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, &mut ())
     }
@@ -6981,6 +6997,18 @@ struct PreDenoised {
     hdr: Vec<[f32; 3]>,
     ms: f64,
     scale: Option<f32>,
+}
+
+/// Optional data available to a display filter in addition to the raw planes.
+enum FilterInput {
+    Ready(PreDenoised),
+    Aperture(Vec<u8>),
+}
+
+#[derive(Default)]
+struct FilmState<'a> {
+    lens: defocus::Film,
+    accumulator: Option<&'a mut FilmMean>,
 }
 
 /// The Metal UNet on CPU-side buffers with an optional fixed input scale; returns the image and the scale used.
@@ -7367,7 +7395,7 @@ fn finish_hdr(
     color: std::borrow::Cow<'_, [[f32; 3]]>,
     albedo: std::borrow::Cow<'_, [[f32; 3]]>,
     normal: std::borrow::Cow<'_, [[f32; 3]]>,
-    pre_denoised: Option<PreDenoised>,
+    filter_input: Option<FilterInput>,
     trace_ms: f64,
     device: &'static str,
     transmissive: bool,
@@ -7399,7 +7427,7 @@ fn finish_hdr(
     let mut denoiser = "none";
     let mut denoise_ms = 0.0;
     let mut denoise_scale = None;
-    let final_hdr = if let Some(pre) = pre_denoised {
+    let final_hdr = if let Some(FilterInput::Ready(pre)) = filter_input {
         // Denoised on the GPU right behind the trace (metal_pt::render / cuda_pt::render).
         denoiser = if device == "optix" { "optix" } else { "metal-nn" };
         denoise_ms = pre.ms;
@@ -7570,6 +7598,10 @@ fn finish_hdr(
             }
         }
         out.unwrap_or_else(|| {
+            let (mut color, mut albedo, mut normal) = (color, albedo, normal);
+            if let Some(FilterInput::Aperture(radius)) = filter_input {
+                defocus::prepare(wu, spp, &radius, color.to_mut(), albedo.to_mut(), normal.to_mut());
+            }
             let bufs = crate::denoiser::Planes {
                 width: w,
                 height: h,
@@ -7641,7 +7673,7 @@ fn finish_render(
     volume_focus: Option<(u32, Vec<u16>)>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
-    accumulator: Option<&mut FilmMean>,
+    state: Option<FilmState<'_>>,
 ) -> (ImageBuffer, PathTraceStats) {
     // Only the volume refinement below needs an independent noisy film.
     // Hand ownership to finish_hdr in the common case so the raw path can
@@ -7653,6 +7685,10 @@ fn finish_render(
     } else {
         std::borrow::Cow::Owned(std::mem::take(&mut noisy))
     };
+    let FilmState { lens, accumulator } = state.unwrap_or_default();
+    let filter_input = pre_denoised
+        .map(FilterInput::Ready)
+        .or_else(|| (!lens.radius.is_empty()).then_some(FilterInput::Aperture(lens.radius)));
     let (mut final_hdr, mut stats) = finish_hdr(
         Output::Still,
         opts,
@@ -7661,7 +7697,7 @@ fn finish_render(
         input,
         albedo.into(),
         normal.into(),
-        pre_denoised,
+        filter_input,
         trace_ms,
         device,
         transmissive,
@@ -7915,7 +7951,7 @@ fn capture_metal(
         g.color.as_slice().into(),
         g.albedo.as_slice().into(),
         g.normal.as_slice().into(),
-        pre,
+        pre.map(FilterInput::Ready),
         trace_ms,
         "metal",
         transmissive,

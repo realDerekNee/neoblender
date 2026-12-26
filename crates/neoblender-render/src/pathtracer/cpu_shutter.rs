@@ -269,6 +269,8 @@ pub(super) fn render_poses<'f>(
     let mut transmissive = false;
     let mut local = Prepared::default();
     let prepared = cache.unwrap_or(&mut local);
+    let mut lens = defocus::Film::default();
+    let mut current = defocus::Film::default();
     for i in 0..steps {
         // Public callers may supply more poses than samples. Cover the
         // entire exposure instead of silently dropping the final poses.
@@ -282,7 +284,17 @@ pub(super) fn render_poses<'f>(
         let ideal = ideal_guide_samples(&ctx.mats, mode);
         let glass = (opts.glass_samples > spp).then(|| interval(i, steps, opts.glass_samples));
         let samples = CpuSamples::new(ctx, interval(i, steps, spp), glass);
-        let (mut c, a, n) = render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, &mut ());
+        current.reset(&cam, guides && opts.denoise && (i == 0 || !lens.radius.is_empty()));
+        let (mut c, a, n) = if current.radius.is_empty() {
+            render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, &mut ())
+        } else {
+            render_cpu_impl::<false>(ctx, &cam, samples, seed, None, mode, &ideal, &mut current)
+        };
+        if i == 0 {
+            std::mem::swap(&mut lens, &mut current);
+        } else {
+            lens.include_pose(&current);
+        }
         // Each pose has different haze depth and sun visibility. Applying
         // one pose's post mask to the final exposure leaves frozen silhouettes.
         if crate::haze::wanted(scene, &rays, w, h) {
@@ -310,7 +322,10 @@ pub(super) fn render_poses<'f>(
         None,
         scene.environment.bloom.as_ref(),
         None,
-        None,
+        Some(FilmState {
+            lens,
+            accumulator: None,
+        }),
     )
 }
 

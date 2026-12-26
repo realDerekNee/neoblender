@@ -22,13 +22,13 @@ struct Surface {
 /// Thin-lens blur radius in pixels at an axial surface depth.
 /// This needs two constants per observation and no per-pixel storage.
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Defocus {
+pub(super) struct Defocus {
     scale: f32,
     bias: f32,
 }
 
 impl Defocus {
-    fn new((aperture, focus): (f32, f32), width: usize, half_w: f32) -> Self {
+    pub(super) fn new((aperture, focus): (f32, f32), width: usize, half_w: f32) -> Self {
         if aperture <= 0. {
             return Self::default();
         }
@@ -46,7 +46,7 @@ impl Defocus {
         }
     }
 
-    fn radius(self, depth: f32) -> f32 {
+    pub(super) fn radius(self, depth: f32) -> f32 {
         if self.scale == 0. {
             0.
         } else {
