@@ -195,6 +195,17 @@ impl CpuPreview {
         self.camera
     }
 
+    /// Current focus plane (scene units) and f-number. Without an explicit
+    /// distance the plane tracks the current target. A pinhole returns None.
+    pub fn focus(&self) -> Option<(f64, f64)> {
+        let fstop = self.fstop.filter(|&f| f > 0.)?;
+        let distance = self.focus_distance.unwrap_or_else(|| {
+            (Vec3::from_array(self.camera.target) - Vec3::from_array(self.camera.position)).length()
+        });
+        // Match lens_settings while retaining the f64 camera values for edits.
+        Some((distance.max(1e-6 / self.units.to_meters_scale()), fstop.max(0.1)))
+    }
+
     /// Change the film resolution while keeping the evaluated scene, camera
     /// and focus. Auto-framing is not run again. Films with guides need at
     /// least 4x4. Only a successful size change discards sample progress.

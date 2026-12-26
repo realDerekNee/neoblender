@@ -548,6 +548,12 @@ has the same focus distance across the image.
 
 Use a positive distance and an f-stop of at least 0.1. Both must fit the
 normal range of a 32-bit float.
+`frame.focus` returns a fresh `{ distance, fstop }` snapshot or `null` for a
+pinhole. Read it after `setFrame` to update aperture and focus controls while
+scrubbing. The distance is in scene units and follows the target when the camera
+has an aperture but no fixed focus distance. Calling `setFocus(frame.focus)`
+locks the current plane even if it does not restart sampling.
+
 `frame.setFocus(null)` disables depth of field. The preview keeps the frame's
 focal length, geometry and denoising mode. When the focus plane or aperture
 changes, `setFocus` returns `true` and resets both `samples` and `partialPixels`

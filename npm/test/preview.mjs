@@ -219,8 +219,15 @@ try {
       scrub.setCamera({ lens: 45 });
       scrub.setCamera(null);
       assert.deepEqual(scrub.camera, rebuilt.camera);
+      assert.deepEqual(scrub.focus, rebuilt.focus);
+      assert.deepEqual(scrub.focus, { distance: 2 + frame / 8, fstop: 0.5 + 1.5 * frame / 8 });
+      const copy = scrub.focus;
+      copy.fstop = 8;
+      assert.notDeepEqual(copy, scrub.focus);
       scrub.setFocus(null);
+      assert.equal(scrub.focus, null);
       assert.equal(scrub.setFrame(frame), true);
+      assert.deepEqual(scrub.focus, rebuilt.focus);
       scrub.step(59);
       scrub.advance(2);
       rebuilt.advance(2);
@@ -325,6 +332,7 @@ try {
 
   at.step(79);
   assert.equal(at.setFocus({ distance, fstop: 0.5 }), true);
+  assert.deepEqual(at.focus, { distance, fstop: 0.5 });
   assert.equal(at.samples, 0);
   assert.equal(at.partialPixels, 0);
   assert.throws(() => at.png(), /advance/);
@@ -354,7 +362,26 @@ try {
 assert.throws(() => at.focusDistance(0, 0), /freed/);
 assert.throws(() => at.setFocus(null), /freed/);
 assert.throws(() => at.camera, /freed/);
+assert.throws(() => at.focus, /freed/);
 assert.throws(() => at.setCamera(null), /freed/);
+
+// An implicit focus plane follows the camera unless explicitly locked.
+const tracking = new Scene();
+let tracked;
+try {
+  tracking.eval(`a=sphere(.3)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=50,dof_fstop=2)`);
+  tracked = tracking.createPreview(size);
+  assert.deepEqual(tracked.focus, { distance: 4, fstop: 2 });
+  tracked.setCamera({ position: [0, -7, 0] });
+  assert.deepEqual(tracked.focus, { distance: 7, fstop: 2 });
+  tracked.setFocus(tracked.focus);
+  tracked.setCamera(null);
+  assert.deepEqual(tracked.focus, { distance: 7, fstop: 2 });
+} finally {
+  tracked?.free();
+  tracking.free();
+}
 
 // A masked texture can expose the sky. Picks use the snapshotted maps
 // even after the scene has been edited and freed.

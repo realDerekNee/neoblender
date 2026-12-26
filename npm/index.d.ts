@@ -111,6 +111,9 @@ export interface Preview {
   readonly frame: number;
   /** True for self-contained scenes with no animation outside the camera. */
   readonly canSetFrame: boolean;
+  /** Current focus plane in scene units and f-number, or null for a pinhole.
+   *  This snapshot also reflects target tracking and authored camera animation. */
+  readonly focus: { distance: number; fstop: number } | null;
   /** Seek the authored camera and focus, replacing manual edits even at the current
    *  frame. Returns true if sampling restarted. Throws on unsupported scenes or invalid poses. */
   setFrame(frame: number): boolean;

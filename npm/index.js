@@ -353,6 +353,10 @@ class Preview {
     }
     return call(() => p.setCamera(values));
   }
+  get focus() {
+    const value = this._live().focus;
+    return value.length ? { distance: value[0], fstop: value[1] } : null;
+  }
   focusDistance(x, y) {
     const p = this._live();
     uint(x, 'x');

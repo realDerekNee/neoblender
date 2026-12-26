@@ -25,6 +25,10 @@ preview.setCamera(null);
 preview.setCamera({ frame: 2 });
 // @ts-expect-error Camera directions use triples.
 preview.setCamera({ up: [0, 1] });
+const optics: { distance: number; fstop: number } | null = preview.focus;
+preview.setFocus(optics);
+// @ts-expect-error Change the aperture through setFocus.
+preview.focus = null;
 const distance = preview.focusDistance(12, 5);
 const reset: boolean = distance === undefined
   ? preview.setFocus(null)

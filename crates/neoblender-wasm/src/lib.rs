@@ -1038,6 +1038,12 @@ impl Preview {
         self.inner.resize(width, height).map_err(|e| JsError::new(&e))
     }
 
+    /// Distance in scene units and f-number, or an empty array for a pinhole.
+    #[wasm_bindgen(getter)]
+    pub fn focus(&self) -> Vec<f64> {
+        self.inner.focus().map_or_else(Vec::new, |(d, f)| vec![d, f])
+    }
+
     /// Evaluated position, target and up triples, then lens and sensor width (mm).
     #[wasm_bindgen(getter)]
     pub fn camera(&self) -> Vec<f64> {
