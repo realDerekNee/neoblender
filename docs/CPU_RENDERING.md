@@ -239,7 +239,7 @@ The renderer still reads the whole image to verify the pixel hash.
 
 ## Background tiles in CPU renders
 
-For CPU stills, LightMix and movie poses the tracer projects
+For CPU stills, previews, LightMix and movie poses the tracer projects
 the binary BVH onto an 8 × 8 pixel grid. It expands the bounds for pixel
 jitter and aperture blur before clipping to the requested window. For a
 thin lens the bounds include the maximum circle of confusion over the
@@ -899,6 +899,14 @@ filtered display of a scene with sharp glass or mirrors, the renderer
 marks pixels with fixed specular guides, using one byte per pixel. These
 guides replace the sampled sums in their existing slots and survive later
 passes. The camera and materials in this preview are immutable.
+
+The preview computes background tiles once for the camera. A partial
+pass advances the shared solid background only on its first step.
+For independent workers, `Progressive::render_rows` caches at most 4 MiB
+of tiles for the last camera and film dimensions. Each band starts
+with fresh sums, so workers can request rows in any order or repeat
+a range of sample indices. A change to the lens, focus or camera basis
+invalidates those tiles.
 
 Previews created without guides support only `Off`. The uniform passes
 skip adaptive stopping and liquid pilot passes. A standalone still with

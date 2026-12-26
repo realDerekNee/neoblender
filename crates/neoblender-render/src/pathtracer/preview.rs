@@ -24,6 +24,7 @@ pub struct CpuPreview {
     mode: CpuGuideMode,
     filter: PreviewFilter,
     ideal: Vec<[f32; 4]>,
+    world: Option<cpu_film::WorldTiles>,
     color: Vec<[f32; 3]>,
     guides: CpuGuidePlanes,
     // An ideal pixel reuses the two guide slots for its deterministic sums.
@@ -65,22 +66,11 @@ impl CpuPreview {
         prepare_cpu_tables(&ctx);
         let win = Window::full(width, height);
         let post = crate::haze::CameraPost::compute(scene, &ctx.env, ctx.cpu_tree().tree(), &rays, win);
-        let cam = CpuCam {
-            w: width,
-            h: height,
-            win,
-            eye: rays.eye,
-            fwd: rays.fwd,
-            right: rays.right,
-            up: rays.up,
-            half_w: rays.half_w,
-            half_h: rays.half_h,
-            aperture,
-            focus,
-        };
+        let cam = CpuCam::from_rays(win, &rays, aperture, focus);
         let mode = CpuGuideMode::for_render(&ctx, denoise);
         let ideal = ideal_guide_samples(&ctx.mats, mode);
         Ok(Self {
+            world: cpu_film::WorldTiles::new(&ctx, &cam, mode),
             ctx,
             cam,
             opts,
@@ -179,6 +169,14 @@ impl CpuPreview {
         let span = cam.work_span();
         let chunks = pixels.len().div_ceil(span);
         let begin = pixels.start;
+        // Each partial pass can span many step() calls. Advance the
+        // shared solid-world sum once, when the first pixel starts it.
+        if begin == 0 {
+            if let Some(world) = &mut self.world {
+                world.advance::<false>(start..end);
+            }
+        }
+        let world = self.world.as_ref();
         self.color[pixels.clone()]
             .par_chunks_mut(span)
             .zip(self.guides.chunks_in(pixels, span, chunks))
@@ -186,6 +184,19 @@ impl CpuPreview {
             .for_each(|(chunk, (pixels, mut guides))| {
                 for (px, color) in pixels.iter_mut().enumerate() {
                     let idx = begin + chunk * span + px;
+                    if let Some(bg) = world.and_then(|w| w.at(idx)) {
+                        let prefix = cpu_film::WorldSums {
+                            color: *color,
+                            albedo: guides.as_ref().map_or([0.; 3], |(a, _)| a[px]),
+                            ..Default::default()
+                        };
+                        let sums = bg.accumulate::<false>(ctx, cam, idx, seed, start..end, prefix);
+                        *color = sums.color;
+                        if let Some((albedo, _)) = guides.as_mut() {
+                            albedo[px] = sums.albedo;
+                        }
+                        continue;
+                    }
                     let (x, y) = cam.frame_xy(idx);
                     let mode = if fixed.get(idx) == Some(&true) {
                         CpuGuideMode::Off
@@ -221,6 +232,7 @@ impl CpuPreview {
         // of the accumulating film. Store unscaled sums so even an odd
         // checkpoint preserves the original multiply then divide order.
         let (cam, ctx, ideal) = (&self.cam, &self.ctx, &self.ideal);
+        let world = self.world.as_ref();
         self.fixed = self
             .guides
             .albedo
@@ -228,6 +240,9 @@ impl CpuPreview {
             .zip(&mut self.guides.normal)
             .enumerate()
             .map(|(idx, (a, n))| {
+                if world.and_then(|w| w.at(idx)).is_some() {
+                    return false;
+                }
                 let (x, y) = cam.frame_xy(idx);
                 if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x, y, ideal, ideal.len() as f32, None) {
                     *a = ga;
@@ -472,6 +487,43 @@ mod tests {
             assert_eq!(p.guides.albedo, reference.guides.albedo);
             assert_eq!(p.guides.normal, reference.guides.normal);
             assert_eq!(show(&mut p).unwrap().rgba, show(&mut reference).unwrap().rgba);
+        }
+    }
+
+    #[test]
+    fn empty_tile_prefix_advances_once_across_steps_and_complete_passes() {
+        for env in ["env(\"solid\",color=#526498,strength=1.7)", "env(\"sunset\")"] {
+            let mut s = neoblender_dsl::SceneSession::new();
+            s.eval_script(
+                &format!(
+                    r#"{env}
+subject=sphere(.24,16,10) | mat("clear_glass")
+cam("hero",pos=(0,-4,1),target=(0,0,0),lens=50,dof_fstop=.7,dof_focus=2.2)
+"#
+                ),
+                true,
+            )
+            .unwrap();
+            let frame = neoblender_kernel::evaluate_frame(&s.scene, 0.);
+            for denoise in [false, true] {
+                let make = || CpuPreview::new(&s.scene, &frame, 81, 59, 5, 171, denoise).unwrap();
+                let (mut fast, mut slow) = (make(), make());
+                assert!(fast.world.as_ref().unwrap().at(0).is_some());
+                slow.world = None;
+                for spp in [1, 2, 6, 7, 13] {
+                    assert!(fast.step(1).unwrap() > 0);
+                    assert!(fast.step(80).unwrap() > 0);
+                    assert!(fast.step(321).unwrap() > 0);
+                    fast.advance(spp - fast.samples()).unwrap();
+                    slow.advance(spp - slow.samples()).unwrap();
+                    let view = |p: &mut CpuPreview| p.image(ViewTransform::AgxThree, 0.).unwrap().rgba;
+                    assert!(fast.color == slow.color);
+                    assert!(fast.guides.albedo == slow.guides.albedo);
+                    assert!(fast.guides.normal == slow.guides.normal);
+                    assert!(view(&mut fast) == view(&mut slow));
+                    assert!(fast.fixed == slow.fixed);
+                }
+            }
         }
     }
 

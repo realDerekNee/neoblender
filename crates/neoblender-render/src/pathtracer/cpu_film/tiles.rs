@@ -12,6 +12,11 @@ pub(super) struct Tiles {
 }
 
 impl Tiles {
+    pub(super) fn fits_row_cache(cam: &CpuCam) -> bool {
+        let count = |n: u32| u64::from(n).div_ceil(TILE as u64);
+        count(cam.w) * count(cam.h) <= (4 << 20) / size_of::<i16>() as u64
+    }
+
     #[inline]
     pub(super) fn empty(&self, pixel: usize) -> bool {
         let x = pixel % self.pixels_per_row;
@@ -146,12 +151,7 @@ impl Defocus {
         }
         let focus = f64::from(cam.focus);
         let origin = eye.abs().max_elem() / focus;
-        if !(1e-8..=1e12).contains(&focus)
-            || !(0.0..=focus).contains(&radius)
-            || origin > 1024.
-            || [right, up, fwd].iter().any(|a| (a.length_sq() - 1.).abs() > 1e-4)
-            || right.dot(up).abs() > 1e-4
-        {
+        if !(1e-8..=1e12).contains(&focus) || !(0.0..=focus).contains(&radius) || origin > 1024. {
             return None;
         }
         // CpuCam::lens uses dot(dir, fwd), so F in this basis can
@@ -204,7 +204,13 @@ impl<'a> Projection<'a> {
         // Invert the actual f32 ray basis in double precision. Even a
         // small residual in a dot-product projection grows at long lenses.
         let det = fwd.dot(right.cross(up));
-        if !(0.99..=1.01).contains(&det.abs()) || !eye.length_sq().is_finite() {
+        if !(0.99..=1.01).contains(&det.abs())
+            || !eye.length_sq().is_finite()
+            || [right, up, fwd].iter().any(|a| (a.length_sq() - 1.).abs() > 1e-4)
+            || right.dot(up).abs() > 1e-4
+            || right.dot(fwd).abs() > 1e-4
+            || up.dot(fwd).abs() > 1e-4
+        {
             return None;
         }
         Some(Self {
