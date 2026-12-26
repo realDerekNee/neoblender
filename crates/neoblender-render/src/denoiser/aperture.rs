@@ -72,7 +72,11 @@ impl Footprint<'_> {
         let profile = |step| delta(self.normal, i, step) + delta(self.normal, i, 2 * step);
         let dx = profile(1);
         let dy = profile(w);
-        if dx + dy <= 0.02 {
+        // A hard threshold on a noisy normal profile makes weak ridges
+        // switch on alternate frames. Ramp in over the same energy band
+        // independently of orientation. A flat patch still exits early.
+        let energy = dx + dy;
+        if energy <= 0.01 {
             return;
         }
         let axis = |u, v, a, b| if u < v { (v, u, a) } else { (u, v, b) };
@@ -80,25 +84,28 @@ impl Footprint<'_> {
         let diagonal = axis(0.7 * profile(w + 1), 0.7 * profile(w - 1), w + 1, w - 1);
         let (across, along, step) = if straight.1 <= diagonal.1 { straight } else { diagonal };
         let paint = delta(self.albedo, i, 1) + delta(self.albedo, i, w);
-        let trust = ((across - 3. * along - 0.01) / 0.045).clamp(0., 1.) / ((1. + 120. * paint) * (1. + 3. * along));
+        let relief = ((energy - 0.01) / 0.04).min(1.);
+        let trust = ((across - 1.5 * along - 0.004) / 0.018).clamp(0., 1.) / ((1. + 180. * paint) * (1. + 3. * along));
         if trust < 0.05 {
             return;
         }
         let mut pairs = Pairs::default();
         let l = light(self.src[i]);
         let scale = 0.12 / (l * l);
-        for t in 1..=8 {
+        // Use a shorter gather and reject bends within the chosen
+        // direction more strongly than the initial axis estimate.
+        for t in 1..=7 {
             let d = t * step;
             if !self.accepts(i, d) {
                 break;
             }
             let range =
-                1. + 8. * delta(self.normal, i, d) + 240. * delta(self.albedo, i, d) + scale * delta(self.src, i, d);
+                1. + 24. * delta(self.normal, i, d) + 240. * delta(self.albedo, i, d) + scale * delta(self.src, i, d);
             pairs.add(self.src, i, d, 1. / (range * range));
         }
         let band = ((radius - 1.75) / 0.75).min(1.) * ((5.5 - radius) * 0.5).min(1.);
         // Cap the residual in linear light. Do not sharpen isolated glints.
-        let mix = 1.6 * self.strength * band * trust * (pairs.mass / 5.).min(1.);
+        let mix = relief * 1.4 * self.strength * band * trust * (pairs.mass / 5.).min(1.);
         pairs.restore(out, self.src[i], mix, 0.17 * l);
     }
 
@@ -255,6 +262,35 @@ mod tests {
                 assert_eq!(filtered[at(x, 19)], [0.4; 3]);
             }
         }
+    }
+
+    #[test]
+    fn a_weak_flute_does_not_blink_at_the_normal_energy_cutoff() {
+        let w = 23;
+        let mid = w / 2;
+        let radius = vec![127 + 24; w * w];
+        let sample = |slope: f32| {
+            let mut scene = surface(w, w);
+            for y in 0..w {
+                for x in 0..w {
+                    let i = y * w + x;
+                    if x == mid {
+                        scene.color[i] = [0.44; 3];
+                    } else {
+                        scene.normal[i][0] = slope;
+                    }
+                }
+            }
+            let mut output = vec![[0.4; 3]; w * w];
+            apply(&scene.planes(), 16, &radius, &mut output);
+            output[mid * w + mid][0]
+        };
+        // Four cross-ridge comparisons straddle 0.02 total energy.
+        let a = sample(0.070);
+        let b = sample(0.071);
+        assert!(a > 0.405 && b > a);
+        assert!(b - a < 0.002, "{a} to {b}");
+        assert_eq!(sample(0.0), 0.4);
     }
 
     #[test]
