@@ -225,12 +225,18 @@ NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/08_amber.nb --dev
 Composite the [Amber camera](../examples/08_amber.nb) over any colour with a
 standard PNG viewer. The file contains straight RGBA. Each camera path
 contributes to coverage when it reaches its first visible surface. Colour
-is averaged over those paths before the view transform. Alpha is the
-fraction of covered paths at the pixel's actual sample count, including
-adaptive sampling and the extra glass budget. The denoiser only edits
-colour. A narrow extension of the foreground and its guides protects the
-edge during filtering. Fully transparent pixels are stored as zero RGBA.
+is averaged over covered, shaded paths before the view transform. Alpha
+is the fraction of covered camera samples. The denoiser only edits colour.
+A narrow extension of the foreground and its guides protects the edge
+during filtering. Fully transparent pixels are stored as zero RGBA.
 
+- A black subject and a clear background can both yield zero radiance.
+  When adaptive sampling stops early at a pixel with both hits and
+  misses, the renderer finishes the requested camera sample sequence
+  for coverage alone. It skips shading the extra samples. Fully clear
+  or fully covered prefixes can still miss very thin features. Set
+  `NB_ADAPTIVE=off` for uniform sampling. Pixels already traced with
+  the extra glass budget keep their full sample count.
 - Pinhole renders skip 8 × 8 tiles only when the projected scene bounds
   exclude every filtered primary ray. Aperture blur and uncertain bounds
   use regular tracing. Set `NB_DEBUG=1` to see the skipped tile count

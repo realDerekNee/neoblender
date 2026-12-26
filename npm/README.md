@@ -275,6 +275,8 @@ The PNG contains straight RGBA. Composite it directly over a page background.
 The world illuminates the subject and stays visible in reflections and
 through refractive surfaces. Visible floors stay in the image. Omit them
 for a floating product. Material alpha controls cutout coverage.
+When adaptive sampling stops early at a partly covered pixel, camera
+samples continue to refine alpha without additional lighting work.
 
 Use `evaluate(src, { pathtrace: { transparent: true } })` for a one-shot
 render, or `neoblender eval scene.nb --pathtrace cutout.png --transparent`
