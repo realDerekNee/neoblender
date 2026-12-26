@@ -20,3 +20,14 @@ The retained tree matches 7ec883fb exactly. `git merge-tree --write-tree 0925858
 Comparisons on the retained binary matched in 67/67 cases, down to the encoded PNG bytes. These are 67 configurations and 63 distinct source digests, not 67 independent projects. For the broader candidate, 64 PNG files matched byte-for-byte. All three framing exceptions matched the corresponding original RGB output after pinning 16:9. The 384×384 perfume bottle vertical coverage changed 34.46% → 61.28%, the 768×768 jar 42.36% → 74.28%, and the 512×768 jar 28.24% → 71.16%.
 
 All 28 targeted tests passed on the tested candidate. The retained branch ran its three argument tests independently. The retained CLI passed the runnable energy= repair extracted verbatim from its own error. See argument-proof.tsv. A quoted malformed color (e.g. "#12zz34") now fails validation rather than silently producing a different color. Raw non-hex names such as #walnut are still invalid and can still produce a parser error pointing past the offending line. These invalid inputs are outside the unchanged-picture claim.
+
+## Main moved during evaluation
+
+The [post-freeze compatibility job](https://github.com/realDerekNee/neoblender/actions/runs/52006695366) on evidence commit fc22dbff54403c916f6fcb825244d10a704c3721 built main c37b3588cfcc857e949fcb4aff4b4ba3f35882a9 and then applied exactly the six-file delta between ad525418 and 09258587. The job checked the resulting Git tree d1bb87a534409c10ae1db31a75abe6255db16596 against the local virtual merge before building the second CLI. No branch was merged. Testing that tree against #73 with explicit common base 45e6d39d returned b217bfde69d12f2a5c6d592ca9602b21b8d7a638 without conflicts.
+
+| Input | GitHub artifact | Archive SHA-256 | CLI SHA-256 |
+|---|---|---|---|
+| upstream | 17935097811 | b330042244b9adc3eff4ac9e38061935ce2bdf51e4e5788cd86a81677a1c1425 | ff53fd9036476cb02b956c1e24deb1674923180b3854c2ac6c79641f083fc120 |
+| combined | 17935062108 | 8b2db53c656955e081c1a5ec02f433c91f35297aac6a44c408d34af3c46cb0bf | 50cd19d79bb7f0e652c842bfce2ee23fba0639876a5a72a25ae48a22d34adbfc |
+
+The fixture inventory was read from c37b3588 and the same additional controls were used. The three changed inputs are examples/optics/{amber,relay,zephyr}-motion.nb. Unpack latest-inputs.tar.gz, then use `python3 replay.py compat ./upstream/neoblender upstream output` and `python3 replay.py compat ./combined/neoblender combined output`. In compat/combined.tsv the old and new columns mean upstream and combined. This is a compatibility check only. It neither changes the U baseline nor adds another scored experiment.
