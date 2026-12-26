@@ -110,3 +110,29 @@ fn review72_right_limit_after_nonzero_start() {
     }
     assert!(wrong.is_empty(),"cut leaked into previous interval: {wrong:?}");
 }
+
+#[test]
+fn review72_thirds_of_decimal_shutters() {
+    let mut errors=vec![];
+    for (duration,cut,expect) in [(0.3,0.1,1),(0.3,0.2,2),(0.6,0.2,1),(0.6,0.4,2),(0.9,0.3,1)] {
+        let mut session=neoblender_dsl::SceneSession::new();
+        session.eval_script(&include_str!("../../../fixtures72/midcut.nb").replace("0..0.5",&format!("0..{cut}")),true).unwrap();
+        let scene=&session.scene;
+        let options=VideoOptions{ shutter:duration,motion_steps:1,..Default::default() };
+        let plan=GpuShutter::new(scene,3,options);
+        let result=plan.steps_at(0.);
+        println!("thirds shutter {duration} cut {cut} -> {result:?}");
+        if let Ok(steps)=result {
+            assert_eq!(steps,3);
+            let (ends,starts)=gpu_shutter_poses(0.,plan.duration,steps,&|t|neoblender_kernel::evaluate_frame(scene,t));
+            for (i,(a,b)) in starts.iter().zip(&ends).enumerate() {
+                let lens=Some(if i<expect {24.} else {96.});
+                assert_eq!(a.camera_optics.lens_mm,lens);
+                assert_eq!(b.camera_optics.lens_mm,lens);
+            }
+        } else {
+            errors.push((duration,cut));
+        }
+    }
+    assert!(errors.is_empty(),"exact thirds rejected: {errors:?}");
+}

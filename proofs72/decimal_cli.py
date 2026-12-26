@@ -4,7 +4,7 @@ from pathlib import Path
 cli=Path('target/debug/neoblender').resolve()
 text=Path('fixtures72/midcut.nb').read_text()
 wrong=[]
-for shutter,cut,spp,unalignable in [('1','0.5',1,True),('1','0.5',16,False),('0.5','0.5',16,False),('1','0.31',16,True),('0.1','0.1',16,False),('0.6','0.3',16,False),('0.8','0.4',16,False)]:
+for shutter,cut,spp,unalignable in [('1','0.5',1,True),('1','0.5',16,False),('0.5','0.5',16,False),('1','0.31',16,True),('0.1','0.1',16,False),('0.6','0.3',16,False),('0.8','0.4',16,False),('0.3','0.1',3,False),('0.6','0.2',16,False),('0.3','0.2',16,False),('0.3','0.100001',16,True)]:
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp)
         (p/'scene.nb').write_text(text.replace('0..0.5','0..'+cut))
