@@ -27,6 +27,8 @@ Flags and printed lines match `neoblender eval` (`LINT:`, `EXPORT`, `STUDIO`, `S
 Use a distinct file for the script, each GLB, each PNG and the SVG.
 The CLI checks for path conflicts before writing the first file, including
 existing hard links on Unix and parent directories reached via symlinks.
+An output cannot name a directory or a file also needed as a directory
+by this command. Outputs may share the same parent folder.
 With `--json`, conflicts set `error.code` to `"OUTPUT_CONFLICT"`.
 A later run can replace output from an earlier command. Use distinct names
 even when compared without regard to case on macOS and Windows.

@@ -2,7 +2,7 @@
 //! batch edit. A successful JSON report must describe distinct artifacts.
 //! This checks the filesystem at planning time. It does not lock the paths.
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io,
     path::{Component, Path, PathBuf},
 };
@@ -18,6 +18,7 @@ enum Key {
 fn file_id(path: &Path) -> io::Result<Option<Key>> {
     use std::os::unix::fs::MetadataExt;
     match std::fs::metadata(path) {
+        Ok(file) if file.is_dir() => Err(io::ErrorKind::IsADirectory.into()),
         Ok(file) => Ok(Some(Key::File(file.dev(), file.ino()))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
@@ -32,7 +33,28 @@ fn existing(path: &Path) -> io::Result<Option<PathBuf>> {
     }
 }
 
-fn key(path: &Path) -> io::Result<Key> {
+fn name_key(path: PathBuf) -> Key {
+    // Future names can alias on case-insensitive desktop filesystems.
+    #[cfg(any(windows, target_os = "macos"))]
+    let path = {
+        let mut normalized = path;
+        normalized.as_mut_os_string().make_ascii_lowercase();
+        normalized
+    };
+    Key::Name(path)
+}
+
+fn key(path: &Path, parents: &mut Vec<Key>) -> io::Result<Key> {
+    // A trailing separator or final dot requires a directory even when
+    // Path::components or absolute() would otherwise elide it.
+    let raw = path.as_os_str().as_encoded_bytes();
+    if path.file_name().is_none()
+        || raw.ends_with(b"/")
+        || raw.ends_with(b"/.")
+        || cfg!(windows) && (raw.ends_with(b"\\") || raw.ends_with(b"\\."))
+    {
+        return Err(io::ErrorKind::IsADirectory.into());
+    }
     #[cfg(unix)]
     if let Some(id) = file_id(path)? {
         return Ok(id);
@@ -43,7 +65,11 @@ fn key(path: &Path) -> io::Result<Key> {
     for ancestor in absolute.ancestors() {
         let Some(mut name) = existing(ancestor)? else { continue };
         let mut check_links = false;
-        for part in absolute.strip_prefix(ancestor).unwrap().components() {
+        let mut suffix = absolute.strip_prefix(ancestor).unwrap().components().peekable();
+        if suffix.peek().is_some() && !name.is_dir() {
+            return Err(io::ErrorKind::NotADirectory.into());
+        }
+        while let Some(part) = suffix.next() {
             match part {
                 Component::ParentDir => {
                     name.pop();
@@ -56,12 +82,20 @@ fn key(path: &Path) -> io::Result<Key> {
                     if check_links {
                         if let Some(real) = existing(&name)? {
                             name = real;
+                            if suffix.peek().is_some() && !name.is_dir() {
+                                return Err(io::ErrorKind::NotADirectory.into());
+                            }
                         } else {
                             check_links = false;
                         }
                     }
                 }
                 _ => {}
+            }
+            // Record missing directories even if a later ".." leaves them.
+            // Creating the output may still require walking through them.
+            if !check_links && suffix.peek().is_some() {
+                parents.push(name_key(name.clone()));
             }
         }
         #[cfg(unix)]
@@ -70,28 +104,46 @@ fn key(path: &Path) -> io::Result<Key> {
                 return Ok(id);
             }
         }
-        // Future names need a case check on the common case-insensitive
-        // desktop filesystems. Existing Unix files use their IDs above.
-        #[cfg(any(windows, target_os = "macos"))]
-        name.as_mut_os_string().make_ascii_lowercase();
-        return Ok(Key::Name(name));
+        #[cfg(not(unix))]
+        if name.is_dir() {
+            return Err(io::ErrorKind::IsADirectory.into());
+        }
+        return Ok(name_key(name));
     }
     Err(io::Error::new(io::ErrorKind::NotFound, "no existing parent directory"))
 }
 
 #[derive(Default)]
-pub(super) struct Files(HashMap<Key, String>);
+pub(super) struct Files {
+    files: HashMap<Key, String>,
+    directories: HashSet<Key>,
+}
 
 impl Files {
     pub fn add(&mut self, label: &str, path: &Path) -> Result<(), String> {
-        let id = key(path).map_err(|e| format!("{label} {}: {e}", path.display()))?;
         let entry = format!("{label} {}", path.display());
-        if let Some(previous) = self.0.get(&id) {
+        let mut parents = Vec::new();
+        let id = key(path, &mut parents).map_err(|e| match e.kind() {
+            io::ErrorKind::IsADirectory | io::ErrorKind::NotADirectory => {
+                format!("path conflict: cannot use {entry} as a file ({e})")
+            }
+            _ => format!("{entry}: {e}"),
+        })?;
+        if let Some(previous) = self.files.get(&id) {
             return Err(format!(
                 "path conflict: {entry} and {previous} refer to the same file. Choose distinct output paths."
             ));
         }
-        self.0.insert(id, entry);
+        for parent in &parents {
+            if let Some(previous) = self.files.get(parent) {
+                return Err(format!("path conflict: {entry} needs {previous} to be a directory"));
+            }
+        }
+        self.directories.extend(parents);
+        if self.directories.contains(&id) {
+            return Err(format!("path conflict: {entry} is also required as a directory"));
+        }
+        self.files.insert(id, entry);
         Ok(())
     }
 

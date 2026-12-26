@@ -921,6 +921,43 @@ fn output_conflicts_do_not_touch_sources_or_earlier_deliveries() {
         false,
     );
     check(&["eval", "part.nb", "--render", "new/../part.nb", "--json"], false);
+    fs::create_dir(d.join("folder.png")).unwrap();
+    for file in [
+        "folder.png",
+        "folder.png/other.png/..",
+        "missing/",
+        "missing/.",
+        "before.glb/frame.png",
+    ] {
+        check(
+            &["eval", "part.nb", "--out", "before.glb", "--render", file, "--json"],
+            false,
+        );
+    }
+    for (a, b) in [
+        ("new.glb", "new.glb/shot.png"),
+        ("new.glb/model.glb", "new.glb"),
+        ("new.glb", "new.glb/../other.png"),
+        ("other.glb", "new.glb/../new.glb"),
+    ] {
+        check(
+            &[
+                "eval",
+                "part.nb",
+                "--out",
+                "before.glb",
+                "-o",
+                a,
+                "--render",
+                b,
+                "--json",
+            ],
+            false,
+        );
+    }
+    for path in ["new.glb", "missing", "other.glb", "other.png"] {
+        assert!(!d.join(path).exists());
+    }
     check(&["render", "scene.json", "--draw", "scene.json", "--json"], false);
     check(
         &[
@@ -1013,6 +1050,21 @@ fn output_conflicts_do_not_touch_sources_or_earlier_deliveries() {
         );
         let capture = fs::read(d.join("shot.exr")).unwrap();
         fs::write(d.join("changes.jsonl"), "{}\n{}\n").unwrap();
+        fs::create_dir_all(d.join("batch/edit_1.png")).unwrap();
+        fs::write(d.join("batch/edit_0.png"), b"keep").unwrap();
+        check(
+            &[
+                "relight",
+                "shot.exr",
+                "--batch",
+                "changes.jsonl",
+                "--out",
+                "batch",
+                "--json",
+            ],
+            false,
+        );
+        assert_eq!(fs::read(d.join("batch/edit_0.png")).unwrap(), b"keep");
         symlink("shot.exr", d.join("edit_1.png")).unwrap();
         check(&["relight", "shot.exr", "--out", "edit_1.png", "--json"], false);
         check(
