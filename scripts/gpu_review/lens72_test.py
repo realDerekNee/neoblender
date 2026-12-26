@@ -31,6 +31,18 @@ class Tests(unittest.TestCase):
         self.seen, self.fail = [], False
         self.headers = {}
 
+    def test_area_compares_last_trace_not_temporal(self):
+        self.assertEqual(lens.stage_patch(self.root)["status"], "unavailable")
+        for tag, n in (("pair", 2), ("single", 1)):
+            root = self.root / tag / "stages"
+            root.mkdir(parents=True)
+            for i in range(n):
+                for kind, v in [("trace", 80 if i == n - 1 else 10), ("temporal", n)]:
+                    lens.Image.new("RGB", (80, 48), (v, 0, 0)).save(root / f"{i:04}-{kind}.png")
+        info = lens.stage_patch(self.root)
+        self.assertEqual(info["mean_rgb8"]["pair"], [80, 0, 0])
+        self.assertEqual(info["difference"]["changed_pixels"], 0)
+
     @contextmanager
     def ticket(self, label):
         folder = self.root / label[7:] / "tickets" / label

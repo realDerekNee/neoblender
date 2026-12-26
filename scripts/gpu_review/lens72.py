@@ -9,6 +9,7 @@ import shutil
 import sys
 
 import numpy as np
+from PIL import Image
 
 from audit73 import cli_report
 from compare import PACED, check, clean_env, data, digest, jsonlines, write
@@ -159,6 +160,8 @@ def movie(args, report, ticket, tag, name, steps, spp, size=(96, 64), interval="
     if name == "weight":
         (folder / "linear").mkdir()
         extra["NB_ANIM_SHUTTER_DUMP"] = str(folder / "linear")
+    if name == "area":
+        extra.update(NB_ANIM_STAGE_DIR=str(folder / "stages"), NB_ANIM_STAGE_FRAMES="0,1")
     # The fixtures have no relative assets. Give the worker absolute paths.
     argv = [args.worker, *(folder / s if s.endswith((".nb", ".mp4")) else s for s in flags)]
     log, env = invoke(args, report, ticket, tag, argv, folder, extra)
@@ -178,6 +181,21 @@ def movie(args, report, ticket, tag, name, steps, spp, size=(96, 64), interval="
     row.update(rgb_sha256=digest(rgb), movie_sha256=digest(video), mean_rgb8=frames.mean(axis=(1, 2)).tolist())
     write(args.out / "result.json", report)
     return frames[-1]
+
+
+def stage_patch(root):
+    """Compare the last raw trace display plane in each clip, before TAA."""
+    shots = {}
+    for tag, expected in (("pair", 2), ("single", 1)):
+        planes = sorted((root / tag / "stages").glob("*-trace.png"))
+        if len(planes) != expected:
+            return {"status": "unavailable", "tag": tag, "recorded": len(planes)}
+        with Image.open(planes[-1]) as im:
+            check(im.size == (80, 48), "wrong emitter stage dimensions")
+            shots[tag] = np.array(im.convert("RGB"))[20:28, 36:44]
+    return dict(status="trace_before_temporal", xywh=[36, 20, 8, 8],
+                difference=difference(shots["pair"], shots["single"]),
+                mean_rgb8={k: v.mean(axis=(0, 1)).tolist() for k, v in shots.items()})
 
 
 def mirror(args, report, ticket):
@@ -244,7 +262,8 @@ def run(args, report):
             report["comparison"] = dict(full=difference(pair, single), patch=difference(a, b),
                                         xywh=[36, 20, 8, 8], pair_rgb8=a.mean(axis=(0, 1)).tolist(),
                                         single_rgb8=b.mean(axis=(0, 1)).tolist(),
-                                        caveat="Raw sample reuse disabled. Display history may affect the pair.")
+                                        pre_temporal=stage_patch(args.out),
+                                        caveat="Use pre_temporal for emitter checks. Display history may affect the movie.")
         else:
             report["comparison"] = mirror(args, report, ticket)
     report["status"] = "measured"

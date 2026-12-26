@@ -36,6 +36,15 @@ def verify_package(args):
         sha = (folder / "revision").read_text().strip()
         check(sha == getattr(args, side) and side + "/revision" in sums, "wrong source revision")
         report["revisions"][side] = sha
+        patch = side + "/no-retry.patch"
+        check(patch in sums and any(line.startswith("+") and 'var_os("NB_BENCH_STOP_ON_RESET").is_none()' in line
+                                    for line in (pair / patch).read_text().splitlines()),
+              "missing incomplete-command retry protection")
+        for name in ("libnbmesh.dylib", "libnbplanes.dylib"):
+            file = folder / name
+            check(side + "/" + name in sums and file.read_bytes()[:8] == bytes.fromhex("cffaedfe0c000001"),
+                  "missing native helper: " + name)
+            subprocess.run(["/usr/bin/codesign", "--verify", str(file)], check=True)
         for name in BINS:
             file = folder / name
             check(side + "/" + name in sums and os.access(file, os.X_OK), "missing executable " + name)
