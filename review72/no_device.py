@@ -44,3 +44,17 @@ for path in sys.argv[1:]:
                 assert p.returncode == 1 and not touched, (key, report, touched)
                 if key == 'chroma-crop':
                     assert 'NB_STILL_GUIDED_CHROMA=1' in report['error']['message']
+    # Native Rust import only, without a Blender installation.
+    if not path.startswith("baseline/"):
+        with tempfile.TemporaryDirectory() as tmp:
+            d=Path(tmp)
+            for f in ['kept.glb','kept.json','x.png']:
+                (d/f).write_bytes(sentinel)
+            bpy = Path(__file__).resolve().parents[1]/'examples/05_bpy_compat.py'
+            cmd=[str(binary),'bpy',str(bpy),'--native-only','--ir','kept.json','--out','kept.glb',
+                 '--pathtrace','x.png','--device','gpu','--seed','3','-W','32','-H','24','-s','2','--json']
+            proc=subprocess.run(cmd,text=True,capture_output=True,timeout=40,cwd=d,env=env)
+            error=json.loads(proc.stdout)['error']['message']
+            print('native IR / GLB / still:',error,flush=True)
+            assert proc.returncode == 1 and 'GPU' in error
+            assert all((d/f).read_bytes()==sentinel for f in ['kept.glb','kept.json','x.png'])
