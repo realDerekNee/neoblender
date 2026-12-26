@@ -2,7 +2,7 @@
 //! Retain only the last tree layout. The freshly flattened triangles always
 //! provide normals, UVs, material indices and object indices for this render.
 
-use super::{Bvh, BvhNode, PackedTri};
+use super::{max3, min3, Bvh, BvhNode, PackedTri};
 use crate::bvh4::{Bvh4, TriV};
 use crate::contact_pair::{self, ContactPairs};
 use std::sync::{Arc, Mutex};
@@ -10,17 +10,14 @@ use std::sync::{Arc, Mutex};
 // With at most four triangles per leaf a layout needs at least N/2 - 1
 // nodes. Only rule out impossible sizes here. Check the actual split
 // count before copying vertices or nodes into the persistent snapshot.
-const MIN_BYTES_PER_TRI: usize = size_of::<TriV>() + size_of::<u32>() + size_of::<BvhNode>() / 2;
+const MIN_BYTES_PER_TRI: usize = size_of::<TriV>() + size_of::<u32>() + size_of::<PackedNode>() / 2;
 // Include the strong and weak counters of up to five retained Arc allocations.
 const CAP: usize = (32 << 20) - 10 * size_of::<usize>();
-const MAX_TRIANGLES: usize = (CAP + size_of::<BvhNode>() - size_of::<Layout>()) / MIN_BYTES_PER_TRI;
+const OVERHEAD: usize = size_of::<Layout>() + size_of::<Vec<TriV>>();
+const MAX_TRIANGLES: usize = (CAP + size_of::<PackedNode>() - OVERHEAD) / MIN_BYTES_PER_TRI;
 
-fn layout_bytes(positions: usize, order: usize, nodes: usize) -> usize {
-    size_of::<Layout>()
-        + size_of::<Vec<TriV>>()
-        + positions * size_of::<TriV>()
-        + order * size_of::<u32>()
-        + nodes * size_of::<BvhNode>()
+fn geometry_bytes(positions: usize, order: usize) -> usize {
+    OVERHEAD + positions * size_of::<TriV>() + order * size_of::<u32>()
 }
 
 struct Layout {
@@ -29,9 +26,135 @@ struct Layout {
     // the same nine floats per triangle.
     positions: Arc<Vec<TriV>>,
     order: Vec<u32>,
-    nodes: Vec<BvhNode>,
+    nodes: Nodes,
     budget: usize,
     derived: Mutex<Derived>,
+}
+
+// Prefer a plain copy. Only when it would exceed the budget, keep the
+// original partition and derive boxes from the verified triangles on a hit.
+enum Nodes {
+    Full(Box<[BvhNode]>),
+    Topology(Box<[PackedNode]>),
+}
+
+impl Nodes {
+    fn capture(tree: &Bvh, budget: usize) -> Option<Self> {
+        if size_of_val(tree.nodes.as_slice()) <= budget {
+            return Some(Self::Full(tree.nodes.as_slice().into()));
+        }
+        if tree.nodes.len() * size_of::<PackedNode>() > budget
+            || tree
+                .tris
+                .iter()
+                .any(|t| t.v0.iter().chain(&t.e1).chain(&t.e2).any(|v| !v.is_finite()))
+        {
+            return None;
+        }
+        let mut codes = Vec::with_capacity(tree.nodes.len());
+        for node in &tree.nodes {
+            codes.push(PackedNode::encode(node)?);
+        }
+        Some(Self::Topology(codes.into_boxed_slice()))
+    }
+
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Full(nodes) => size_of_val(nodes.as_ref()),
+            Self::Topology(codes) => size_of_val(codes.as_ref()),
+        }
+    }
+
+    fn restore(&self, tris: &[PackedTri], core: bool) -> Vec<BvhNode> {
+        match self {
+            Self::Full(nodes) => nodes.to_vec(),
+            Self::Topology(codes) => PackedNode::expand(codes, tris, core),
+        }
+    }
+}
+
+// 21 bits cover even 2 * MAX_TRIANGLES - 1 nodes, then three bits for
+// the leaf size (zero is an inner node). The builder scans primitives
+// before splitting them. Merging in tree order can change which signed
+// zero survives an equal min/max, so retain those six signs explicitly.
+#[derive(Clone, Copy)]
+struct PackedNode(u32);
+
+impl PackedNode {
+    const INDEX_BITS: usize = 21;
+    const INDEX_MASK: u32 = (1 << Self::INDEX_BITS) - 1;
+    const SIGN_SHIFT: usize = Self::INDEX_BITS + 3;
+    const HAS_ZERO: u32 = 1 << (Self::SIGN_SHIFT + 6);
+
+    fn encode(node: &BvhNode) -> Option<Self> {
+        if node.left_or_first > Self::INDEX_MASK || node.tri_count > 4 {
+            return None;
+        }
+        let mut bits = node.left_or_first | (node.tri_count << Self::INDEX_BITS);
+        for (i, &v) in node.aabb_min.iter().chain(&node.aabb_max).enumerate() {
+            if !v.is_finite() {
+                return None;
+            }
+            if v == 0. {
+                bits |= Self::HAS_ZERO | ((v.to_bits() >> 31) << (Self::SIGN_SHIFT + i));
+            }
+        }
+        Some(Self(bits))
+    }
+
+    #[inline]
+    fn restore_zeros(self, node: &mut BvhNode) {
+        if self.0 & Self::HAS_ZERO != 0 {
+            for (i, v) in node.aabb_min.iter_mut().chain(&mut node.aabb_max).enumerate() {
+                if *v == 0. {
+                    *v = if self.0 & (1 << (Self::SIGN_SHIFT + i)) == 0 {
+                        0.
+                    } else {
+                        -0.
+                    };
+                }
+            }
+        }
+    }
+
+    fn expand(codes: &[Self], tris: &[PackedTri], core: bool) -> Vec<BvhNode> {
+        let mut nodes = vec![BvhNode::PLACEHOLDER; codes.len()];
+        // Both children always follow their parent in the flat arena.
+        for (i, &code) in codes.iter().enumerate().rev() {
+            let left_or_first = code.0 & Self::INDEX_MASK;
+            let tri_count = (code.0 >> Self::INDEX_BITS) & 7;
+            let j = left_or_first as usize;
+            let (aabb_min, aabb_max) = if tri_count == 0 {
+                let (l, r) = (&nodes[j], &nodes[j + 1]);
+                (min3(l.aabb_min, r.aabb_min), max3(l.aabb_max, r.aabb_max))
+            } else {
+                let (mut lo, mut hi) = tris[j].aabb();
+                for tri in &tris[j + 1..j + tri_count as usize] {
+                    let (min, max) = tri.aabb();
+                    lo = min3(lo, min);
+                    hi = max3(hi, max);
+                }
+                (lo, hi)
+            };
+            nodes[i] = BvhNode {
+                aabb_min,
+                aabb_max,
+                left_or_first,
+                tri_count,
+            };
+            if !core {
+                code.restore_zeros(&mut nodes[i]);
+            }
+        }
+        if core {
+            // Padding before the merge would compound the margin at every level.
+            for (node, code) in nodes.iter_mut().zip(codes) {
+                node.pad_core();
+                code.restore_zeros(node);
+            }
+        }
+        nodes
+    }
 }
 
 // These fields accompany the verified binary layout. They share its budget.
@@ -205,18 +328,28 @@ impl Layout {
             tris
         };
         Some(Bvh {
-            nodes: self.nodes.clone(),
+            nodes: self.nodes.restore(&tris, core),
             tris,
         })
     }
 }
 
-struct Cache(Mutex<Option<Arc<Layout>>>);
+struct Cache {
+    last: Mutex<Option<Arc<Layout>>>,
+    cap: usize,
+}
 
 impl Cache {
+    const fn new(cap: usize) -> Self {
+        Self {
+            last: Mutex::new(None),
+            cap,
+        }
+    }
+
     fn build(&self, raw: Vec<PackedTri>, core: bool) -> (CpuBvh, bool) {
         // A snapshot keeps the slow comparison and build outside the lock.
-        let previous = self.0.lock().ok().and_then(|entry| entry.clone());
+        let previous = self.last.lock().ok().and_then(|entry| entry.clone());
         if let Some(bvh) = previous.as_ref().and_then(|p| p.apply(&raw, core)) {
             return (
                 CpuBvh {
@@ -233,25 +366,27 @@ impl Cache {
         } else {
             Bvh::build_impl::<false>(raw, Some(&mut order))
         };
-        let minimum = layout_bytes(tree.tris.len(), order.capacity(), tree.nodes.len());
-        if minimum > CAP {
+        let minimum = geometry_bytes(tree.tris.len(), order.capacity()) + tree.nodes.len() * size_of::<PackedNode>();
+        if minimum > self.cap {
             return (tree.into(), false);
         }
         let positions = TriV::collect(&tree.tris);
-        let nodes = tree.nodes.clone();
-        let bytes = layout_bytes(positions.capacity(), order.capacity(), nodes.capacity());
-        if bytes > CAP {
+        let available = self
+            .cap
+            .saturating_sub(geometry_bytes(positions.capacity(), order.capacity()));
+        let Some(nodes) = Nodes::capture(&tree, available) else {
             return (tree.into(), false);
-        }
+        };
+        let budget = available - nodes.bytes();
         let plan = Arc::new(Layout {
             core,
             positions,
             order,
             nodes,
-            budget: CAP - bytes,
+            budget,
             derived: Mutex::default(),
         });
-        if let Ok(mut entry) = self.0.lock() {
+        if let Ok(mut entry) = self.last.lock() {
             *entry = Some(plan.clone());
         }
         (
@@ -266,7 +401,7 @@ impl Cache {
 
 impl Bvh {
     pub(crate) fn build_still(raw: Vec<PackedTri>) -> CpuBvh {
-        static CACHE: Cache = Cache(Mutex::new(None));
+        static CACHE: Cache = Cache::new(CAP);
         if cfg!(target_arch = "wasm32")
             || !(256..=MAX_TRIANGLES).contains(&raw.len())
             || neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() == Ok("0")
@@ -305,7 +440,13 @@ mod tests {
             .collect()
     }
 
-    fn verify(cache: &Cache, raw: &[PackedTri], core: bool, hit: Option<bool>) {
+    // Exercise the low-memory path with small fixtures: enough for any
+    // packed split pattern, too little for even a full four-face leaf tree.
+    fn compact_cache(n: usize) -> Cache {
+        Cache::new(geometry_bytes(n, n) + (2 * n - 1) * size_of::<PackedNode>())
+    }
+
+    fn verify(cache: &Cache, raw: &[PackedTri], core: bool, hit: Option<bool>) -> CpuBvh {
         let (built, actual) = cache.build(raw.to_vec(), core);
         let tree = &built.tree;
         if let Some(hit) = hit {
@@ -316,7 +457,16 @@ mod tests {
         } else {
             Bvh::build_impl::<false>(raw.to_vec(), None)
         };
+        assert_same_tree(tree, &expected);
+        built
+    }
+
+    fn assert_same_tree(tree: &Bvh, expected: &Bvh) {
         assert!(tree.tris == expected.tris);
+        let bits = |t: &PackedTri| [t.v0, t.e1, t.e2].map(|v| v.map(f32::to_bits));
+        for (a, b) in tree.tris.iter().zip(&expected.tris) {
+            assert_eq!(bits(a), bits(b));
+        }
         assert_eq!(tree.nodes.len(), expected.nodes.len());
         for (a, b) in tree.nodes.iter().zip(&expected.nodes) {
             assert_eq!(a.left_or_first, b.left_or_first);
@@ -328,7 +478,12 @@ mod tests {
 
     #[test]
     fn refresh_attributes_and_invalidate_geometry_or_build_mode() {
-        let cache = Cache(Mutex::new(None));
+        for cache in [Cache::new(CAP), compact_cache(1024)] {
+            check_refresh(cache);
+        }
+    }
+
+    fn check_refresh(cache: Cache) {
         let mut raw = mesh();
         for core in [false, true] {
             verify(&cache, &raw, core, Some(false));
@@ -353,6 +508,154 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "retains two large trees to compare a full-size snapshot"]
+    fn packed_snapshot_with_740k_faces_fits_the_production_budget() {
+        let cache = Cache::new(CAP);
+        let tri = mesh()[0];
+        let raw: Vec<_> = (0..740_000)
+            .map(|i| PackedTri {
+                v0: [((i * 23) % 1000) as f32, (i / 1000) as f32, 0.],
+                obj_idx: i,
+                ..tri
+            })
+            .collect();
+        assert!((256..=MAX_TRIANGLES).contains(&raw.len()));
+        for core in [false, true] {
+            let (cold, hit) = cache.build(raw.clone(), core);
+            assert!(!hit);
+            let (warm, hit) = cache.build(raw.clone(), core);
+            assert!(hit);
+            let layout = warm.layout.as_ref().unwrap();
+            assert!(matches!(layout.nodes, Nodes::Topology(_)));
+            eprintln!(
+                "core={core}, {} nodes, {} bytes spare",
+                warm.tree.nodes.len(),
+                layout.budget
+            );
+            assert_same_tree(&cold.tree, &warm.tree);
+        }
+    }
+
+    #[test]
+    fn packed_budget_accounts_for_actual_splits_and_keeps_full_copies_first() {
+        assert_eq!(size_of::<PackedNode>(), 4);
+        const _: () = assert!(2 * MAX_TRIANGLES - 1 <= PackedNode::INDEX_MASK as usize);
+        let raw = mesh();
+        let nodes = Bvh::build_impl::<false>(raw.clone(), None).nodes.len();
+        let fixed = geometry_bytes(raw.len(), raw.len());
+        let full = fixed + nodes * size_of::<BvhNode>();
+        let compact = fixed + nodes * size_of::<PackedNode>();
+        for cap in [full, full - 1, compact, compact - 1] {
+            let cache = Cache::new(cap);
+            let cold = verify(&cache, &raw, false, Some(false));
+            let warm = verify(&cache, &raw, false, Some(cap >= compact));
+            let Some(layout) = &warm.layout else {
+                assert!(cap < compact);
+                continue;
+            };
+            assert!(Arc::ptr_eq(cold.layout.as_ref().unwrap(), layout));
+            assert_eq!(matches!(layout.nodes, Nodes::Full(_)), cap >= full);
+            assert_eq!(fixed + layout.nodes.bytes() + layout.budget, cap);
+            if layout.budget == 0 {
+                assert!(!Arc::ptr_eq(&cold.wide(), &warm.wide()));
+            }
+            // A retained handle can finish restoring after a different render evicts it.
+            verify(&cache, &raw, true, Some(false));
+            assert_same_tree(&layout.apply(&raw, false).unwrap(), &cold.tree);
+        }
+    }
+
+    #[test]
+    fn packed_boxes_match_cold_partitions_with_flat_sparse_and_degenerate_faces() {
+        let mut raw = mesh();
+        let cache = compact_cache(raw.len());
+        let compare = |tris: &[PackedTri]| {
+            for core in [false, true] {
+                let cold = verify(&cache, tris, core, Some(false));
+                assert!(matches!(cold.layout.as_ref().unwrap().nodes, Nodes::Topology(_)));
+                verify(&cache, tris, core, Some(true));
+            }
+        };
+        for (i, t) in raw.iter_mut().enumerate() {
+            let z = if i % 3 == 0 { 0. } else { -0. };
+            t.v0[2] = z;
+            t.e1[2] = z;
+            t.e2[2] = z;
+        }
+        compare(&raw);
+        let mut seed = 42u32;
+        let mut rand = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed as i32 as f32 / i32::MAX as f32
+        };
+        for (i, t) in raw.iter_mut().enumerate() {
+            let scale = [0.000001, 1., 1e6][i % 3];
+            t.v0 = std::array::from_fn(|_| rand() * scale);
+            t.e1 = std::array::from_fn(|_| rand() * scale);
+            t.e2 = std::array::from_fn(|_| rand() * scale);
+        }
+        compare(&raw);
+        for t in &mut raw {
+            t.v0 = [4. * f32::EPSILON * 0.001, 0., -0.];
+            t.e1 = [0.; 3];
+            t.e2 = [-0.; 3];
+        }
+        raw.last_mut().unwrap().v0[0] = 0.;
+        compare(&raw);
+        // Changing just the zero sign of any one edge/vertex component
+        // must invalidate the layout even if its final boxes are unchanged.
+        for i in 0..9 {
+            let t = raw.last_mut().unwrap();
+            let v = &mut [&mut t.v0, &mut t.e1, &mut t.e2][i / 3][i % 3];
+            *v = -*v;
+            verify(&cache, &raw, true, Some(false));
+        }
+    }
+
+    #[test]
+    fn packed_zero_signs_round_trip_independently() {
+        for signs in 0..64 {
+            let mut leaf = BvhNode {
+                tri_count: 1,
+                ..BvhNode::PLACEHOLDER
+            };
+            for (i, v) in leaf.aabb_min.iter_mut().chain(&mut leaf.aabb_max).enumerate() {
+                if signs & (1 << i) != 0 {
+                    *v = -0.;
+                }
+            }
+            let code = PackedNode::encode(&leaf).unwrap();
+            let got = PackedNode::expand(&[code], &[PackedTri::default()], false)[0];
+            assert_eq!(leaf.aabb_min.map(f32::to_bits), got.aabb_min.map(f32::to_bits));
+            assert_eq!(leaf.aabb_max.map(f32::to_bits), got.aabb_max.map(f32::to_bits));
+        }
+    }
+
+    #[test]
+    fn packed_storage_declines_nonfinite_or_unrepresentable_geometry() {
+        let mut node = BvhNode::PLACEHOLDER;
+        node.left_or_first = PackedNode::INDEX_MASK + 1;
+        assert!(PackedNode::encode(&node).is_none());
+        node.left_or_first = 0;
+        node.tri_count = 5;
+        assert!(PackedNode::encode(&node).is_none());
+        node.tri_count = 1;
+        node.aabb_max[1] = f32::INFINITY;
+        assert!(PackedNode::encode(&node).is_none());
+
+        let raw = mesh();
+        let cache = compact_cache(raw.len());
+        verify(&cache, &raw, false, Some(false));
+        for v in [f32::INFINITY, f32::NAN, f32::MAX] {
+            let mut bad = raw.clone();
+            bad[0].v0[0] = v;
+            bad[0].e1[0] = v;
+            assert!(cache.build(bad, false).0.layout.is_none());
+        }
+        verify(&cache, &raw, false, Some(true));
+    }
+
+    #[test]
     fn parallel_sah_and_cached_reorder_match_the_serial_tree() {
         // Include tied centroids, a large straddling face and a partial last chunk.
         let mut raw: Vec<_> = (0..35)
@@ -372,26 +675,20 @@ mod tests {
         let mut parallel_order = Vec::new();
         let after = Bvh::build_at_threshold::<false>(raw.clone(), Some(&mut parallel_order), 1024);
         assert_eq!(original_order, parallel_order);
-        assert!(before.tris == after.tris);
+        assert_same_tree(&before, &after);
         assert_eq!(after.tris.len(), raw.len());
         assert!(after
             .tris
             .iter()
             .zip(&parallel_order)
             .all(|(t, &i)| *t == raw[i as usize]));
-        assert_eq!(before.nodes.len(), after.nodes.len());
-        for (a, b) in before.nodes.iter().zip(&after.nodes) {
-            assert_eq!(a.left_or_first, b.left_or_first);
-            assert_eq!(a.tri_count, b.tri_count);
-            assert_eq!(a.aabb_min.map(f32::to_bits), b.aabb_min.map(f32::to_bits));
-            assert_eq!(a.aabb_max.map(f32::to_bits), b.aabb_max.map(f32::to_bits));
+        for cache in [Cache::new(CAP), compact_cache(raw.len())] {
+            verify(&cache, &raw, false, Some(false));
+            raw.last_mut().unwrap().mat_idx += 1;
+            verify(&cache, &raw, false, Some(true));
+            raw.last_mut().unwrap().e2[2] += 0.25;
+            verify(&cache, &raw, false, Some(false));
         }
-        let cache = Cache(Mutex::new(None));
-        verify(&cache, &raw, false, Some(false));
-        raw.last_mut().unwrap().mat_idx = 4;
-        verify(&cache, &raw, false, Some(true));
-        raw.last_mut().unwrap().e2[2] = 0.25;
-        verify(&cache, &raw, false, Some(false));
     }
 
     fn pair() -> Vec<PackedTri> {
@@ -407,7 +704,7 @@ mod tests {
 
     #[test]
     fn derived_cache_tracks_geometry_and_only_contact_inputs() {
-        let cache = Cache(Mutex::new(None));
+        let cache = Cache::new(CAP);
         let mut raw = pair();
         let solid = |m: u32| m < 3;
         let load = |r: &[PackedTri], mode| cache.build(r.to_vec(), mode).0;
@@ -451,26 +748,26 @@ mod tests {
 
     #[test]
     fn shared_vertices_are_charged_once_and_capacity_limits_are_conservative() {
-        let cache = Cache(Mutex::new(None));
+        let cache = Cache::new(CAP);
         let built = cache.build(pair(), false).0;
         let layout = built.layout.as_ref().unwrap();
         let vertices = &layout.positions;
         assert_eq!(Arc::strong_count(vertices), 1);
         let wide = built.wide();
         assert_eq!(Arc::strong_count(vertices), 2);
-        let bytes = layout_bytes(vertices.capacity(), layout.order.capacity(), layout.nodes.capacity());
+        let bytes = geometry_bytes(vertices.capacity(), layout.order.capacity()) + layout.nodes.bytes();
         assert_eq!(bytes + layout.budget, CAP);
         assert!(bytes + wide.index_bytes() <= CAP);
         let n = MAX_TRIANGLES + 1;
-        assert!(layout_bytes(n, n, n.div_ceil(4) * 2 - 1) > CAP);
+        assert!(geometry_bytes(n, n) + (n.div_ceil(4) * 2 - 1) * size_of::<PackedNode>() > CAP);
     }
 
     #[test]
     fn derived_cache_respects_the_remaining_layout_budget() {
-        let cache = Cache(Mutex::new(None));
+        let cache = Cache::new(CAP);
         let mut built = cache.build(pair(), false).0;
         // Detach the plan so this test alone can change its budget.
-        *cache.0.lock().unwrap() = None;
+        *cache.last.lock().unwrap() = None;
         let budget = |b: &mut CpuBvh, bytes| Arc::get_mut(b.layout.as_mut().unwrap()).unwrap().budget = bytes;
         let solid = |m| m == 1;
         budget(&mut built, 0);
@@ -491,7 +788,7 @@ mod tests {
 
     #[test]
     fn competing_material_edits_do_not_mix_contact_tables() {
-        let cache = Cache(Mutex::new(None));
+        let cache = Cache::new(CAP);
         let original = cache.build(pair(), true).0;
         std::thread::scope(|scope| {
             for i in 0..4 {
@@ -509,7 +806,12 @@ mod tests {
 
     #[test]
     fn competing_stills_never_share_attribute_or_geometry_edits() {
-        let cache = Cache(Mutex::new(None));
+        for cache in [Cache::new(CAP), compact_cache(1024)] {
+            competing_stills(cache);
+        }
+    }
+
+    fn competing_stills(cache: Cache) {
         std::thread::scope(|scope| {
             for object in 0..4 {
                 let cache = &cache;

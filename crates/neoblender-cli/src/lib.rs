@@ -309,15 +309,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 .get(2)
                 .ok_or("usage: neoblender render scene.json [eval options]")?;
             let input = std::fs::read(path).map_err(|e| e.to_string())?;
-            let capture = three::is_capture(&input)?;
-            destinations::scene(Some(path), &args[3..], None)?;
-            if capture {
-                three::render_capture(input, &args[3..])
-            } else {
-                let scene = serde_json::from_slice(&input).map_err(|e| e.to_string())?;
-                drop(input);
-                cmd_eval_scene(&args[3..], Some(scene), None)
-            }
+            three::render(input, path, &args[3..])
         }
         "relight" => relight::run(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
@@ -644,6 +636,16 @@ fn blend_notes(st: &neoblender_bridge::CompileStats) -> String {
 }
 
 fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Option<&str>) -> Result<(), String> {
+    eval_returning_scene(args, ir, ir_out).map(drop)
+}
+
+// A capture can render a movie, then export the very same timeline.
+// Return ownership after this pass instead of cloning the scene for each output.
+fn eval_returning_scene(
+    args: &[String],
+    ir: Option<neoblender_ir::Scene>,
+    ir_out: Option<&str>,
+) -> Result<neoblender_ir::Scene, String> {
     use neoblender_render::video::VideoSampling;
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
@@ -1048,7 +1050,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Opt
                 r.x, r.y, r.w, r.h
             );
         }
-        return Ok(());
+        return Ok(ir.unwrap_or_default());
     }
     let region = region_arg
         .as_deref()
@@ -1783,7 +1785,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>, ir_out: Opt
             t_total.elapsed().as_secs_f64() * 1000.0
         );
     }
-    Ok(())
+    Ok(session.scene)
 }
 
 fn cmd_inspect(args: &[String]) -> Result<(), String> {

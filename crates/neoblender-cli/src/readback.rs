@@ -1,7 +1,7 @@
 //! Export read-back: after `eval --out` (or MCP `nb_eval` `out`) writes a `.glb`, `.obj`, `.3mf` or `.stl`, the file is
 //! reopened and compared with the scene it was written from. Native OBJ and STL files are inspected in
-//! bounded batches before mesh reconstruction. An explicit frame poses static exports. GLB is compared
-//! at the start of its timeline (the pose the file holds outside its animation).
+//! bounded batches before mesh reconstruction. An explicit frame poses static exports. GLB inspection
+//! measures each primitive at the timeline start and checks animation against the binary keyframes.
 //!
 //! Compared per object (glTF node / OBJ object name = object id): presence (missing, extra, arriving without
 //! triangles), triangle count, world bounds (within 1 % of the object's largest side, at least 1 mm), material
@@ -19,7 +19,7 @@
 //! Only the design was borrowed; no angelo source code was looked at or copied.
 
 mod static_mesh;
-use neoblender_export::gltf_import::{read_back_glb, MotionCheck};
+use neoblender_export::gltf_import::{inspect_glb, MotionCheck};
 use neoblender_export::import_asset;
 use neoblender_ir::{AnimChannel, Mat4, Material, MeshPose, Scene, SceneObject, Units};
 use neoblender_kernel::evaluate_frame;
@@ -518,9 +518,7 @@ fn grow(b: &mut ([f64; 3], [f64; 3]), p: [f64; 3]) {
     }
 }
 
-/// Measure only the vertices used by triangles, in the renderer's pose.
-fn scene_bounds(pose: MeshPose<'_>) -> ([f64; 3], [f64; 3]) {
-    let mesh = pose.source();
+fn referenced_vertices(mesh: &neoblender_ir::TriMesh) -> Vec<bool> {
     let mut used = vec![false; mesh.positions.len()];
     for t in &mesh.indices {
         for &i in t {
@@ -529,8 +527,13 @@ fn scene_bounds(pose: MeshPose<'_>) -> ([f64; 3], [f64; 3]) {
             }
         }
     }
+    used
+}
+
+/// Measure only the vertices used by triangles, in the renderer's pose.
+fn scene_bounds(pose: MeshPose<'_>) -> ([f64; 3], [f64; 3]) {
     let mut b = empty_box();
-    for (i, used) in used.into_iter().enumerate() {
+    for (i, used) in referenced_vertices(pose.source()).into_iter().enumerate() {
         if used {
             grow(&mut b, pose.position(i).to_array());
         }
@@ -631,6 +634,7 @@ fn describe_scene(
         BTreeMap::new()
     };
     let mut objects = Vec::new();
+    let mut all_used = BTreeMap::new();
     for (id, obj) in &scene.objects {
         let Some(mesh) = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible) else {
             continue;
@@ -638,7 +642,19 @@ fn describe_scene(
         if mesh.positions.is_empty() || mesh.indices.is_empty() {
             continue;
         }
-        let (min, max) = scene_bounds(MeshPose::at_frame(scene, ev, obj, mesh));
+        // The frame evaluator already measured each posed vertex. Reuse
+        // those exact bounds only when no unused vertex can extend them.
+        let measured = ev.object_aabb.get(id).filter(|_| {
+            format == Format::Glb
+                && id == &obj.id
+                && *all_used
+                    .entry(obj.mesh_id.as_str())
+                    .or_insert_with(|| referenced_vertices(mesh).into_iter().all(|used| used))
+        });
+        let (min, max) = match measured {
+            Some(b) => (b.min.to_array(), b.max.to_array()),
+            None => scene_bounds(MeshPose::at_frame(scene, ev, obj, mesh)),
+        };
         let (note, rest) = match poses.get(id) {
             Some((world, Some(driver))) => {
                 let (note, cause) = driver.describe(id);
@@ -700,15 +716,45 @@ fn describe_file(
             return Ok(desc);
         }
     }
-    let asset = if format == Format::Glb {
-        let (asset, motion) = read_back_glb(path, scene)?;
-        *animation = Some(motion);
-        asset
-    } else {
-        import_asset(path)?
-    };
     let mut desc = Desc::default();
-    let mut packed_checks = BTreeMap::new();
+    if format == Format::Glb {
+        let inspection = inspect_glb(path, scene)?;
+        *animation = Some(inspection.animation);
+        let mut packed_checks = BTreeMap::new();
+        for node in inspection.nodes {
+            if node.triangles == 0 {
+                desc.empty_nodes.push(node.name);
+                continue;
+            }
+            let material = node.material.and_then(|slot| {
+                let imported = inspection.materials.get(slot)?;
+                let mut desc = file_material(imported, format);
+                if let Some((id, src)) = scene
+                    .objects
+                    .get(&node.name)
+                    .and_then(|obj| scene.materials.get_key_value(&obj.material_id))
+                    .filter(|(_, src)| src.maps.is_some())
+                {
+                    desc.packed_issues = packed_checks
+                        .entry((id, slot))
+                        .or_insert_with(|| neoblender_export::glb::packed_texture_issues(src, imported))
+                        .clone();
+                }
+                Some(desc)
+            });
+            desc.objects.push(ObjDesc {
+                name: node.name,
+                tris: node.triangles,
+                min: scaled(&node.bounds.min.to_array()),
+                max: scaled(&node.bounds.max.to_array()),
+                material,
+                note: None,
+                rest: None,
+            });
+        }
+        return Ok(desc);
+    }
+    let asset = import_asset(path)?;
     for node in &asset.nodes {
         if node.tris.is_empty() {
             desc.empty_nodes.push(node.name.clone());
@@ -730,24 +776,8 @@ fn describe_file(
             .first()
             .and_then(|(part, _)| asset.parts.get(*part))
             .and_then(|p| p.material)
-            .and_then(|slot| {
-                let imported = asset.materials.get(slot)?;
-                let mut desc = file_material(imported, format);
-                if format == Format::Glb {
-                    let source = scene
-                        .objects
-                        .get(&node.name)
-                        .and_then(|obj| scene.materials.get_key_value(&obj.material_id))
-                        .filter(|(_, src)| src.maps.is_some());
-                    if let Some((id, src)) = source {
-                        desc.packed_issues = packed_checks
-                            .entry((id, slot))
-                            .or_insert_with(|| neoblender_export::glb::packed_texture_issues(src, imported))
-                            .clone();
-                    }
-                }
-                Some(desc)
-            });
+            .and_then(|slot| asset.materials.get(slot))
+            .map(|m| file_material(m, format));
         desc.objects.push(ObjDesc {
             name: node.name.clone(),
             tris,
@@ -1982,6 +2012,97 @@ timeline(fps=24,start=120,end=168)"#,
                 }
             }
         }
+    }
+
+    #[test]
+    fn glb_inspection_checks_all_channels_independent_of_file_order() {
+        let scene = eval(
+            r#"
+            part=cube(1) | mat("gold")
+            cam("first",pos=(0,-8,1),target=(0,0,0))
+            cam("second",pos=(4,-6,2),target=(0,0,0))
+            dolly_cam("first",0..4,from=(0,-8,1),to=(4,-8,1),target=(0,0,0),ease="linear")
+            dolly_cam("second",0..4,from=(4,-6,2),to=(7,-6,2),target=(0,0,0),ease="linear")
+            anim_cam("first",0..4,lens=(30,90),ease="linear")
+            anim_cam("second",0..4,lens=(60,45),ease="step")
+            timeline(fps=2,start=0,end=4)
+        "#,
+        );
+        let path = temp("reordered.glb");
+        let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let check = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            read_back(&scene, &path).unwrap()
+        };
+        let reversed = tamper(&bytes, |doc| {
+            let clip = &mut doc["animations"][0];
+            let samplers = clip["samplers"].as_array_mut().unwrap();
+            samplers.reverse();
+            let last = samplers.len() as u64 - 1;
+            let channels = clip["channels"].as_array_mut().unwrap();
+            channels.reverse();
+            for channel in channels {
+                channel["sampler"] = Value::from(last - channel["sampler"].as_u64().unwrap());
+            }
+        });
+        let result = check(&reversed);
+        assert!(result.clean, "{result:?}");
+        let checked = result.animation.unwrap();
+        assert_eq!(
+            (checked.expected_channels, checked.file_channels, checked.checked_keys),
+            (6, 6, 30)
+        );
+        assert_eq!(checked.end_seconds, 2.);
+        let (_, full) = neoblender_export::gltf_import::read_back_glb(&path, &scene).unwrap();
+        assert_eq!(serde_json::json!(checked), serde_json::json!(full));
+        for duplicate in [false, true] {
+            let broken = tamper(&reversed, |doc| {
+                let channels = doc["animations"][0]["channels"].as_array_mut().unwrap();
+                if duplicate {
+                    channels.extend([channels[0].clone(), channels[1].clone()]);
+                } else {
+                    channels.drain(0..2);
+                }
+            });
+            let result = check(&broken);
+            let expected = if duplicate { "duplicate" } else { "missing" };
+            let issues = result.animation.unwrap().issues;
+            assert_eq!(issues.len(), 2, "{issues:?}");
+            assert!(issues.iter().all(|issue| issue.contains(expected)), "{issues:?}");
+        }
+    }
+
+    #[test]
+    fn glb_inspection_excludes_unused_source_vertices_and_detects_corrupt_instances() {
+        let mut scene = eval(
+            r#"
+            _unit=box(1,2,3) | mat("gold")
+            inst(_unit,at=[(0,0,0),(8,2,3),(4,2,1)],prefix="cell")
+        "#,
+        );
+        let id = scene.objects.values().find(|o| o.visible).unwrap().mesh_id.clone();
+        scene.meshes.get_mut(&id).unwrap().positions.push([1e4; 3]);
+        let path = temp("indexed.glb");
+        let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let check = |b: &[u8]| {
+            std::fs::write(&path, b).unwrap();
+            read_back(&scene, &path).unwrap()
+        };
+        let result = check(&bytes);
+        assert!(result.clean, "{result:?}");
+        assert_eq!((result.file_objects, result.file_tris), (3, 36));
+        let damaged = tamper(&bytes, |doc| {
+            let index = doc["meshes"][0]["primitives"][0]["indices"].as_u64().unwrap() as usize;
+            doc["accessors"][index]["count"] = Value::from(3);
+        });
+        let result = check(&damaged);
+        assert_eq!(result.file_tris, 3);
+        assert!(
+            result.findings.iter().any(|finding| finding.kind == "tris"),
+            "{result:?}"
+        );
+        let result = check(&bytes[..bytes.len() - 4]);
+        assert!(result.findings.iter().any(|finding| finding.kind == "unreadable"));
     }
 
     #[test]
