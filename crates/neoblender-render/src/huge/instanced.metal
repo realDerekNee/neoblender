@@ -67,6 +67,24 @@ struct SceneBuffers{
     device uint4 *counts;
 #endif
 };
+// Only physical triangle slices carry a negative mask in the private
+// placement table (the hardware descriptor always has the original mask).
+// Convert at the intersection boundary, before checking identity or looking
+// up a corner, an attribute, a medium or an emitter. The CDF and the wave
+// continuation queues already contain source IDs and require no conversion.
+inline uint2 source_ids(thread const SceneBuffers &b,uint id,uint primitive){
+    float link=b.places[id].mask;
+    if(link<0.f)return uint2(uint(-link)-1u,primitive+uint(b.places[id].random));
+    return uint2(id,primitive);
+}
+inline ProjectHit source_hit(thread const SceneBuffers &b,ProjectHit h){
+    if(h.type==intersection_type::triangle){
+        uint2 key=source_ids(b,h.instance_id,h.primitive_id);
+        h.instance_id=key.x;
+        h.primitive_id=key.y;
+    }
+    return h;
+}
 // Count every candidate, including filtered ribbon and non-local hits.
 // The driver owns each individual intersection call. These bounds apply
 // to work issued by the shader, never to the internals of a driver call.
@@ -142,10 +160,10 @@ inline ProjectHit intersect_scene(SceneAS as,thread const SceneBuffers &b,ray r,
         if(h.type==intersection_type::curve) h.curve_parameter=it.get_committed_curve_parameter();
         else h.triangle_barycentric_coord=it.get_committed_triangle_barycentric_coord();
     }
-    return h;
+    return source_hit(b,h);
 #else
     intersector<triangle_data,instancing,curve_data> tr;
-    return tr.intersect(r,as,mask);
+    return source_hit(b,tr.intersect(r,as,mask));
 #endif
 }
 
@@ -436,6 +454,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         h.type=it.get_candidate_intersection_type();
         h.instance_id=it.get_candidate_instance_id();
         h.primitive_id=it.get_candidate_primitive_id();
+        h=source_hit(b,h);
         ProjectMesh mesh=shape(b,h);
         if(h.type==intersection_type::curve){
             h.curve_parameter=it.get_candidate_curve_parameter();
@@ -1616,9 +1635,9 @@ __attribute__((noinline)) bool walk_legacy(SceneAS as,thread const SceneBuffers 
         query.reset(segment,as,63u,params);
         while(query.next()){
             if(query.get_candidate_intersection_type()!=intersection_type::triangle)continue;
-            uint id=query.get_candidate_instance_id();
-            if(!same_placement(b,source.instance_id,id))continue;
-            if(!step && id==source.instance_id && query.get_candidate_primitive_id()==source.primitive_id)continue;
+            uint2 key=source_ids(b,query.get_candidate_instance_id(),query.get_candidate_primitive_id());
+            if(!same_placement(b,source.instance_id,key.x))continue;
+            if(!step && key.x==source.instance_id && key.y==source.primitive_id)continue;
             query.commit_triangle_intersection();
         }
         bool exit=query.get_committed_intersection_type()==intersection_type::triangle;
@@ -1636,8 +1655,9 @@ __attribute__((noinline)) bool walk_legacy(SceneAS as,thread const SceneBuffers 
         if(exit){
             ProjectHit hit={};
             hit.type=intersection_type::triangle;
-            hit.instance_id=query.get_committed_instance_id();
-            hit.primitive_id=query.get_committed_primitive_id();
+            uint2 key=source_ids(b,query.get_committed_instance_id(),query.get_committed_primitive_id());
+            hit.instance_id=key.x;
+            hit.primitive_id=key.y;
             hit.triangle_barycentric_coord=query.get_committed_triangle_barycentric_coord();
             // Approach from the outside, including when evaluating a bump map.
             hit.distance=t;
@@ -1699,11 +1719,11 @@ inline float3 instance_bevel(SceneAS as,thread const SceneBuffers &b,ProjectHit 
         for(uint candidates=0;it.next();++candidates){
             if(candidates==NB_QUERY_LIMIT){reject_walk(b,NB_BAD_QUERY);return normal;}
             if(it.get_candidate_intersection_type()!=intersection_type::triangle)continue;
-            uint id=it.get_candidate_instance_id();
-            if(!same_placement(b,h.instance_id,id))continue;
+            uint2 key=source_ids(b,it.get_candidate_instance_id(),it.get_candidate_primitive_id());
+            if(!same_placement(b,h.instance_id,key.x))continue;
             ProjectHit face={};
-            face.instance_id=id;face.type=intersection_type::triangle;
-            face.primitive_id=it.get_candidate_primitive_id();
+            face.instance_id=key.x;face.type=intersection_type::triangle;
+            face.primitive_id=key.y;
             face.distance=it.get_candidate_triangle_distance();
             face.triangle_barycentric_coord=it.get_candidate_triangle_barycentric_coord();
             NodePoint s=project_point(b,face,segment,NodeRay{},float2(0));
@@ -1740,7 +1760,7 @@ inline float2 instance_ao(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
             intersector<triangle_data,instancing,curve_data> tr;
             tr.force_opacity(forced_opacity::opaque);
             tr.accept_any_intersection(!paired);
-            auto hit=tr.intersect(segment,as,16u);
+            auto hit=source_hit(b,tr.intersect(segment,as,16u));
             if(hit.type==intersection_type::none){visible+=1.f;continue;}
             if(hit.instance_id!=h.instance_id || hit.primitive_id!=h.primitive_id){
                 visible+=select(float2(0),float2(1),radius<hit.distance);
@@ -1756,9 +1776,9 @@ inline float2 instance_ao(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
         float nearest=INFINITY;
         for(uint candidates=0;it.next();++candidates){
             if(candidates==NB_QUERY_LIMIT){reject_walk(b,NB_BAD_QUERY);return float2(0);}
-            uint id=it.get_candidate_instance_id();
-            if(id==h.instance_id && it.get_candidate_primitive_id()==h.primitive_id)continue;
-            if((mode&8u) && !same_placement(b,h.instance_id,id))continue;
+            uint2 key=source_ids(b,it.get_candidate_instance_id(),it.get_candidate_primitive_id());
+            if(key.x==h.instance_id && key.y==h.primitive_id)continue;
+            if((mode&8u) && !same_placement(b,h.instance_id,key.x))continue;
             if(!paired){nearest=0.f;break;}
             float t=it.get_candidate_intersection_type()==intersection_type::curve?
                 it.get_candidate_curve_distance():it.get_candidate_triangle_distance();

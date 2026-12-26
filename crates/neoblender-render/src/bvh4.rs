@@ -6,6 +6,9 @@
 //! Hit results are bit-identical to the binary traversal: same box and triangle arithmetic, and the
 //! closest hit does not depend on traversal order.
 
+#[cfg(feature = "bench-traversal")]
+pub(crate) mod walk;
+
 use crate::bvh::{ray_faces, Bvh, PackedTri};
 use std::mem::MaybeUninit;
 use std::sync::Arc;
@@ -21,7 +24,10 @@ struct Node4 {
     bmax: [[f32; 4]; 3],
     /// Inner child: node index (count == 0). Leaf: first triangle (count > 0). Empty slot: `EMPTY`.
     child: [u32; 4],
-    count: [u32; 4],
+    /// Low byte is a unique visit bit (0..3 for leaves, 4..7 for
+    /// interiors). High bits hold the triangle count, zero for interiors.
+    /// An unoccupied lane never contributes a bit, even on a slab face.
+    lane: [u32; 4],
 }
 
 impl Node4 {
@@ -30,7 +36,7 @@ impl Node4 {
             bmin: [[f32::INFINITY; 4]; 3],
             bmax: [[f32::NEG_INFINITY; 4]; 3],
             child: [EMPTY; 4],
-            count: [0; 4],
+            lane: [0; 4],
         }
     }
 }
@@ -123,7 +129,10 @@ impl Bvh4 {
             n.bmax[a][slot] = bn.aabb_max[a];
         }
         n.child[slot] = child;
-        n.count[slot] = count;
+        // Both binary builders split any group larger than four, even
+        // after reaching the depth limit (median fallback).
+        debug_assert!(count <= 4);
+        n.lane[slot] = count << 8 | 1 << (slot + 4 * (count == 0) as usize);
     }
 
     /// Collapse the binary subtree rooted at inner node `bi` into one 4-wide node (plus descendants).
@@ -171,29 +180,31 @@ impl Bvh4 {
         // SAFETY: NEON is enabled by cfg. Each load and store touches exactly
         // one four-element array of the corresponding type, all initialized.
         unsafe {
-            let mut entry = vdupq_n_f32(0.);
-            let mut exit = vdupq_n_f32(t_max);
-            for a in 0..3 {
+            let faces = |a: usize| {
                 let org = vdupq_n_f32(o[a]);
                 let inv = vdupq_n_f32(idir[a]);
-                // The sign is constant for the whole ray. Point directly at
-                // the entering/exiting faces instead of sorting products.
                 let (near, far) = ray_faces(&n.bmin[a], &n.bmax[a], idir[a]);
-                let l = vmulq_f32(vsubq_f32(vld1q_f32(near.as_ptr()), org), inv);
-                let h = vmulq_f32(vsubq_f32(vld1q_f32(far.as_ptr()), org), inv);
-                entry = vmaxnmq_f32(entry, l);
-                exit = vminnmq_f32(exit, h);
-            }
-            let empty = vceqq_u32(vld1q_u32(n.child.as_ptr()), vdupq_n_u32(EMPTY));
-            let hit = vbicq_u32(vcgeq_f32(exit, entry), empty);
-            let bits = vandq_u32(hit, vld1q_u32([1, 2, 4, 8].as_ptr()));
+                (
+                    vmulq_f32(vsubq_f32(vld1q_f32(near.as_ptr()), org), inv),
+                    vmulq_f32(vsubq_f32(vld1q_f32(far.as_ptr()), org), inv),
+                )
+            };
+            let (a, b) = faces(0);
+            let (c, d) = faces(1);
+            let (e, f) = faces(2);
+            // Balanced reductions keep two independent chains in flight.
+            let entry = vmaxnmq_f32(vmaxnmq_f32(vdupq_n_f32(0.), a), vmaxnmq_f32(c, e));
+            let exit = vminnmq_f32(vminnmq_f32(vdupq_n_f32(t_max), b), vminnmq_f32(d, f));
+            // At most one of each tag can contribute. A single reduction
+            // gives both masks without a separate empty/leaf comparison.
+            let bits = vandq_u32(vcgeq_f32(exit, entry), vld1q_u32(n.lane.as_ptr()));
             let mut dist = [0.; 4];
             vst1q_f32(dist.as_mut_ptr(), entry);
-            (dist, vaddvq_u32(bits))
+            (dist, vaddvq_u32(bits) & 255)
         }
     }
 
-    /// Slab test of the four child boxes: entry distances and a hit mask.
+    /// Entry distances, leaf lanes (bits 0..3) and inner lanes (bits 4..7).
     #[inline(always)]
     fn test4(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
         let (nx, fx) = ray_faces(&n.bmin[0], &n.bmax[0], idir[0]);
@@ -209,11 +220,11 @@ impl Bvh4 {
                 .min((fx[i] - o[0]) * idir[0])
                 .min((fy[i] - o[1]) * idir[1])
                 .min((fz[i] - o[2]) * idir[2]);
-            mask |= ((far >= near) as u32 & (n.child[i] != EMPTY) as u32) << i;
+            mask |= 0u32.wrapping_sub((far >= near) as u32) & n.lane[i];
             near
         };
         let dist = [lane(0), lane(1), lane(2), lane(3)];
-        (dist, mask)
+        (dist, mask & 255)
     }
 
     #[inline(always)]
@@ -286,6 +297,8 @@ impl Bvh4 {
         mut t_max: f32,
         skip: u32,
     ) -> Option<(f32, f32, f32, u32)> {
+        #[cfg(feature = "bench-traversal")]
+        let mut walk = walk::Ray::new(false);
         if self.nodes.is_empty() {
             return None;
         }
@@ -295,68 +308,88 @@ impl Bvh4 {
         let mut best: Option<(f32, f32, f32, u32)> = None;
         loop {
             let n = &self.nodes[cur as usize];
-            let (tn, mut mask) = Self::slab::<FAST>(n, o, idir, t_max);
-            // leaves first (they shrink t_max), inner children collected for ordered descent
-            let mut inner: [(u32, f32); 4] = [(0, 0.0); 4];
-            let mut ni = 0usize;
-            while mask != 0 {
-                let i = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let c = n.count[i];
-                if c > 0 {
-                    let first = n.child[i];
-                    for idx in first..first + c {
-                        if idx == skip {
-                            continue;
-                        }
-                        if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, 1e-7, t_max) {
-                            t_max = t;
-                            best = Some((t, u, v, idx));
-                        }
+            let (tn, mask) = Self::slab::<FAST>(n, o, idir, t_max);
+            #[cfg(feature = "bench-traversal")]
+            walk.node(mask);
+
+            let mut lanes = mask >> 4;
+            if mask >= 16 && mask.is_power_of_two() {
+                // One interior slot, no leaves could have tightened the interval.
+                cur = n.child[lanes.trailing_zeros() as usize];
+                continue;
+            }
+            let mut leaves = mask & 15;
+            while leaves != 0 {
+                let i = leaves.trailing_zeros() as usize;
+                leaves &= leaves - 1;
+                let c = n.lane[i] >> 8;
+                #[cfg(feature = "bench-traversal")]
+                walk.leaf();
+                let first = n.child[i];
+                for idx in first..first + c {
+                    if idx == skip {
+                        continue;
                     }
-                } else {
-                    inner[ni] = (n.child[i], tn[i]);
-                    ni += 1;
+                    #[cfg(feature = "bench-traversal")]
+                    walk.test(tn[i] > t_max);
+                    if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, 1e-7, t_max) {
+                        #[cfg(feature = "bench-traversal")]
+                        walk.hit();
+
+                        t_max = t;
+                        best = Some((t, u, v, idx));
+                    }
                 }
             }
-            // descend into the nearest inner child, push the rest far-to-near
-            if FAST && ni == 1 {
-                if inner[0].1 <= t_max {
-                    cur = inner[0].0;
-                    continue;
-                }
-            } else if FAST && ni == 2 {
-                // A pair needs just one comparison and at most one push.
-                // Keep the first identifier on ties to preserve hit order.
-                let near = (inner[1].1 < inner[0].1) as usize;
-                let far = inner[near ^ 1];
-                if far.1 <= t_max {
-                    stack[sp] = MaybeUninit::new(far);
-                    sp += 1;
-                }
-                if inner[near].1 <= t_max {
-                    cur = inner[near].0;
-                    continue;
-                }
-            } else if ni > 0 {
-                let s = &mut inner[..ni];
-                // tiny insertion sort, ascending distance
-                for a in 1..ni {
-                    let mut j = a;
-                    while j > 0 && s[j - 1].1 > s[j].1 {
-                        s.swap(j - 1, j);
-                        j -= 1;
+            // Preserve ascending leaf order and stable near-first order
+            // for ties. A single interior lane needs no scratch storage.
+            if lanes != 0 {
+                let first = lanes.trailing_zeros() as usize;
+                lanes &= lanes - 1;
+                if lanes == 0 {
+                    if tn[first] <= t_max {
+                        cur = n.child[first];
+                        continue;
                     }
-                }
-                for k in (1..ni).rev() {
-                    if s[k].1 <= t_max && sp < STACK {
-                        stack[sp] = MaybeUninit::new(s[k]);
+                } else if lanes.is_power_of_two() {
+                    let second = lanes.trailing_zeros() as usize;
+                    let (a, b) = if tn[second] < tn[first] {
+                        (second, first)
+                    } else {
+                        (first, second)
+                    };
+                    if tn[b] <= t_max {
+                        stack[sp] = MaybeUninit::new((n.child[b], tn[b]));
                         sp += 1;
                     }
-                }
-                if s[0].1 <= t_max {
-                    cur = s[0].0;
-                    continue;
+                    if tn[a] <= t_max {
+                        cur = n.child[a];
+                        continue;
+                    }
+                } else {
+                    let mut inner = [(first, tn[first]); 4];
+                    let mut ni = 1;
+                    while lanes != 0 {
+                        let slot = lanes.trailing_zeros() as usize;
+                        lanes &= lanes - 1;
+                        let mut p = ni;
+                        while p > 0 && inner[p - 1].1 > tn[slot] {
+                            inner[p] = inner[p - 1];
+                            p -= 1;
+                        }
+                        inner[p] = (slot, tn[slot]);
+                        ni += 1;
+                    }
+                    for &(slot, dist) in inner[1..ni].iter().rev() {
+                        if dist <= t_max {
+                            stack[sp] = MaybeUninit::new((n.child[slot], dist));
+                            sp += 1;
+                        }
+                    }
+                    if inner[0].1 <= t_max {
+                        cur = n.child[inner[0].0];
+                        continue;
+                    }
                 }
             }
             // pop the next node still in front of the closest hit
@@ -371,6 +404,8 @@ impl Bvh4 {
                     cur = node;
                     break;
                 }
+                #[cfg(feature = "bench-traversal")]
+                walk.skip();
             }
         }
     }
@@ -410,6 +445,8 @@ impl Bvh4 {
         max_crossings: u32,
         pass: impl Fn(u32, Option<[f32; 2]>) -> Option<f32>,
     ) -> f32 {
+        #[cfg(feature = "bench-traversal")]
+        let mut walk = walk::Ray::new(true);
         if self.nodes.is_empty() {
             return 1.0;
         }
@@ -420,49 +457,61 @@ impl Bvh4 {
         let mut crossings = 0u32;
         loop {
             let n = &self.nodes[cur as usize];
-            let (_, mut mask) = Self::slab::<FAST>(n, o, idir, t_max);
-            let mut next = EMPTY;
-            while mask != 0 {
-                let i = mask.trailing_zeros() as usize;
-                mask &= mask - 1;
-                let c = n.count[i];
-                if c > 0 {
-                    let first = n.child[i];
-                    for idx in first..first + c {
-                        if idx == skip || idx == skip2 {
+            let (_, mask) = Self::slab::<FAST>(n, o, idir, t_max);
+            #[cfg(feature = "bench-traversal")]
+            walk.node(mask);
+
+            let mut lanes = mask >> 4;
+            let mut leaves = mask & 15;
+            while leaves != 0 {
+                let i = leaves.trailing_zeros() as usize;
+                leaves &= leaves - 1;
+                let c = n.lane[i] >> 8;
+                #[cfg(feature = "bench-traversal")]
+                walk.leaf();
+                let first = n.child[i];
+                for idx in first..first + c {
+                    if idx == skip || idx == skip2 {
+                        continue;
+                    }
+                    // On the optimized path only near-origin hits need a
+                    // material lookup to distinguish a transparent
+                    // crossing from opaque self-shadowing.
+                    let may_pass = FAST || pass(idx, None).unwrap_or(1.) > 0.;
+                    // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
+                    // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
+                    let tmin = if may_pass { -1e-6 } else { 1e-5 };
+                    #[cfg(feature = "bench-traversal")]
+                    walk.test(false);
+                    if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
+                        #[cfg(feature = "bench-traversal")]
+                        walk.hit();
+
+                        if FAST && t < 1e-5 && pass(idx, None).unwrap_or(1.) <= 0. {
                             continue;
                         }
-                        // On the optimized path only near-origin hits need a
-                        // material lookup to distinguish a transparent
-                        // crossing from opaque self-shadowing.
-                        let may_pass = FAST || pass(idx, None).unwrap_or(1.) > 0.;
-                        // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
-                        // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
-                        let tmin = if may_pass { -1e-6 } else { 1e-5 };
-                        if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
-                            if FAST && t < 1e-5 && pass(idx, None).unwrap_or(1.) <= 0. {
-                                continue;
-                            }
-                            let Some(p) = pass(idx, Some([u, v])) else { continue };
-                            if p <= 0.0 {
-                                return 0.0;
-                            }
-                            trans *= p;
-                            crossings += 1;
-                            if crossings > max_crossings || trans < 1e-4 {
-                                return 0.0;
-                            }
+                        let Some(p) = pass(idx, Some([u, v])) else { continue };
+                        if p <= 0.0 {
+                            return 0.0;
+                        }
+                        trans *= p;
+                        crossings += 1;
+                        if crossings > max_crossings || trans < 1e-4 {
+                            return 0.0;
                         }
                     }
-                } else if next == EMPTY {
-                    next = n.child[i];
-                } else if sp < STACK {
+                }
+            }
+            if lanes != 0 {
+                // visit the first child, then the others in LIFO order
+                cur = n.child[lanes.trailing_zeros() as usize];
+                lanes &= lanes - 1;
+                while lanes != 0 {
+                    let i = lanes.trailing_zeros() as usize;
+                    lanes &= lanes - 1;
                     stack[sp] = MaybeUninit::new(n.child[i]);
                     sp += 1;
                 }
-            }
-            if next != EMPTY {
-                cur = next;
                 continue;
             }
             if sp == 0 {
@@ -482,6 +531,89 @@ fn _assert_same_order(_: &[PackedTri]) {}
 mod tests {
     use super::*;
     use crate::bvh::{intersect_aabb_dist, intersect_tri};
+
+    #[test]
+    fn tagged_lanes_preserve_coplanar_hit_and_shadow_order() {
+        // Construct every combination of empty, missed, leaf and interior
+        // slots. Force all distances equal: changing the tie break changes
+        // which material is visible, even when a depth test still passes.
+        use crate::bvh::{ray_inverse, BvhNode};
+        use std::cell::RefCell;
+
+        let o = [0.25, 0.25, 1.];
+        let d = [-0., 0., -1.];
+        let inv = ray_inverse(d);
+        let hit = BvhNode {
+            aabb_min: [0.; 3],
+            aabb_max: [1., 1., 0.],
+            left_or_first: 0,
+            tri_count: 1,
+        };
+        let miss = BvhNode {
+            aabb_min: [2.; 3],
+            aabb_max: [3.; 3],
+            ..hit
+        };
+        let tri = TriV {
+            v0: [0.; 3],
+            e1: [1., 0., 0.],
+            e2: [0., 1., 0.],
+        };
+        for pattern in 0u32..256 {
+            let mut nodes = vec![Node4::empty(); 5];
+            let mut expected = 0;
+            let mut leaves = Vec::new();
+            let mut inner = Vec::new();
+            for lane in 0..4 {
+                let k = lane as u32;
+                match (pattern >> (2 * k)) & 3 {
+                    0 => continue,
+                    1 => Bvh4::set_slot(&mut nodes[0], lane, &miss, k, 1),
+                    2 => {
+                        Bvh4::set_slot(&mut nodes[0], lane, &hit, k, 1);
+                        expected |= 1 << k;
+                        leaves.push(k);
+                    }
+                    _ => {
+                        Bvh4::set_slot(&mut nodes[0], lane, &hit, k + 1, 0);
+                        Bvh4::set_slot(&mut nodes[lane + 1], 0, &hit, k, 1);
+                        expected |= 16 << k;
+                        inner.push(k);
+                    }
+                }
+            }
+            let nearest = inner.last().or(leaves.last()).copied();
+            // Shadow traversal visits the first interior and then pops
+            // the remaining siblings in reverse order.
+            if inner.len() > 1 {
+                inner[1..].reverse();
+            }
+            leaves.extend(inner);
+            let mut b = Bvh4 {
+                nodes,
+                tv: Arc::new(vec![tri; 4]),
+                fast: true,
+            };
+            for fast in [true, false] {
+                b.fast = fast;
+                let mask = if fast {
+                    Bvh4::slab::<true>(&b.nodes[0], o, inv, 1.).1
+                } else {
+                    Bvh4::test4(&b.nodes[0], o, inv, 1.).1
+                };
+                assert_eq!(mask, expected);
+                assert_eq!(b.intersect(o, d, inv, 1., EMPTY).map(|h| h.3), nearest, "{pattern}");
+                let observed = RefCell::new(Vec::new());
+                b.transmittance(o, d, inv, 1., EMPTY, EMPTY, 8, |i, uv| {
+                    if uv.is_some() {
+                        observed.borrow_mut().push(i);
+                    }
+                    Some(0.75)
+                });
+                assert_eq!(&*observed.borrow(), &leaves, "{pattern}");
+            }
+        }
+    }
 
     fn ref_closest(b: &Bvh, o: [f32; 3], d: [f32; 3], idir: [f32; 3], skip: u32) -> Option<(f32, f32, f32, u32)> {
         // brute force over all triangles with the binary-BVH triangle routine

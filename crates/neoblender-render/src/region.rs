@@ -236,14 +236,14 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "exposure": opts.exposure,
         "seed": opts.seed,
         "adaptive": crate::adaptive::Adaptive::for_still(spp, denoise).map(|a| [a.threshold, a.min_samples as f32]),
+        "defocus_revision": (denoise && !background.is_transparent()
+            && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(crate::pathtracer::defocus::REVISION),
         "camera": [eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z,
                    cam.fov_y_rad(aspect), cam.dof_fstop.unwrap_or(0.0), cam.dof_focus_dist.unwrap_or(0.0)],
         // Equal fields of view need not have the same aperture in scene
         // units. An absent focus distance uses the target, not zero.
         "thin_lens": cam.dof_fstop.filter(|fs| *fs > 0.0)
             .map(|_| (cam.lens_mm, scene.units.to_meters_scale(), cam.dof_focus_dist)),
-        "defocus_revision": (denoise && !background.is_transparent()
-            && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(1),
         // Frame-wide looks: a region with another look, haze or sky than its surroundings would show a seam.
         "look": scene.environment.look,
         "haze": scene.environment.haze,
@@ -597,12 +597,16 @@ pub fn render_over_with_background(
         .look
         .as_ref()
         .map_or(0, |l| crate::look::region_margin(l, w, h));
-    let mut border = background.border(scene, denoise).saturating_add(look);
-    if !now["defocus_revision"].is_null() && matches!(denoiser.as_str(), "atrous" | "guided") {
-        border = border.saturating_add(crate::pathtracer::defocus::SUPPORT);
-    }
+    let border = background.border(scene, denoise).saturating_add(look);
     let checks = adaptive_checks(opts.samples.max(1), denoise);
-    let margin = margin_for(&denoiser, checks).saturating_add(border);
+    let defocus = if !now["defocus_revision"].is_null() && matches!(denoiser.as_str(), "atrous" | "guided") {
+        crate::pathtracer::defocus::SUPPORT
+    } else {
+        0
+    };
+    let margin = margin_for(&denoiser, checks)
+        .saturating_add(defocus)
+        .saturating_add(border);
     let window = window_for(region, margin, w, h);
     let ropts = PathTraceOptions {
         window: Some(window),
@@ -742,7 +746,9 @@ mod tests {
     #[test]
     fn old_guided_lens_records_cannot_be_patched_across_filters() {
         let old = json!({"device":"cpu","denoiser":"guided"});
-        let now = json!({"defocus_revision":1});
+        let now = json!({"defocus_revision":crate::pathtracer::defocus::REVISION});
+        let previous = json!({"device":"cpu","denoiser":"atrous","defocus_revision":1});
+        assert_eq!(setting_mismatches(&previous, &now), ["depth-of-field filter"]);
         assert_eq!(setting_mismatches(&old, &now), ["depth-of-field filter"]);
         assert!(setting_mismatches(&old, &json!({"defocus_revision":null})).is_empty());
         assert!(setting_mismatches(&json!({"device":"cpu","denoiser":"oidn"}), &now).is_empty());
