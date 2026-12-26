@@ -113,6 +113,16 @@ def neo_command(ctx, role, binary, seed, count):
     return [binary, "still", ctx.source, ctx.w, ctx.h, cap, count, dest], env
 
 
+def trace_tiles(tiles, count, visual):
+    # The tile diagnostic is rounded to four decimals, the physical peak to six.
+    def valid(ms):
+        if visual.get("hard_ms") == 250:
+            return 0 < ms < 250 and ms <= visual["peak_ms"] + .000051
+        return 0 < ms <= 20
+    check(len(tiles) == count and all(0 < int(n) <= int(limit) <= 65536 and valid(float(ms))
+                                      for limit, n, ms in tiles), "missing or exceeded serial trace limit")
+
+
 def check_neo(ctx, role, log, seed, count, dest):
     report = getattr(ctx, "summary", {})
     audit = (role == "candidate" and count == 1 and report.get("visual_audit") is True
@@ -130,8 +140,7 @@ def check_neo(ctx, role, log, seed, count, dest):
           and row["device"] == "metal" and row["denoiser"] == "oidn-quality-metal" and row["denoise"],
           "wrong Neo frame or sample count")
     tiles = re.findall(r"^nb: trace tiles=[1-9]\d* path_cap=(\d+) .* max_paths=(\d+) max_ms=([\d.]+) ", log, re.M)
-    check(len(tiles) == count and all(0 < int(n) <= int(limit) <= 65536 and 0 < float(ms) <= 20
-                                      for limit, n, ms in tiles), "missing or exceeded serial trace limit")
+    trace_tiles(tiles, count, guard if audit else {})
     guard["actual_mean_spp"] = None
     if role == "main":
         spans = re.findall(r"^nb: commands .* span=([\d.]+) ms$", log, re.M)

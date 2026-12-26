@@ -19,6 +19,16 @@ class OneShot(unittest.TestCase):
                           device_streak=0, limit_s=570, error=visual.CONTEST, competitors=[[12, "ffmpeg"]],
                           commands=[dict(rc=0, start=11, end=14, log="main.log")])
 
+    def test_trace_soft_limit_is_visual_only_and_bounded_by_receipt(self):
+        visual.trace_tiles([("65536", "61440", "193.8598")], 1, dict(hard_ms=250, peak_ms=193.85975))
+        for tile, guard in [
+                (("65536", "61440", "20.01"), {}),
+                (("65536", "61440", "210"), dict(hard_ms=250, peak_ms=209)),
+                (("65536", "61440", "250.0"), dict(hard_ms=250, peak_ms=250)),
+                (("65536", "65537", "1"), dict(hard_ms=250, peak_ms=9))]:
+            with self.assertRaises(ValueError):
+                visual.trace_tiles([tile], 1, guard)
+
     def test_only_successful_ffmpeg_interference(self):
         visual.healthy(self.lease, True)
         for changed in [dict(limit_s=571), dict(held=570), dict(device=True), dict(events=["fault"]),
