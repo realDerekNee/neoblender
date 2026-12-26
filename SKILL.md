@@ -9,13 +9,43 @@ Prefer the compact DSL. Trusted `import bpy` scripts: `neoblender bpy script.py 
 
 ## First picture
 
-Default to bright, clean daylight with a clear focal point and readable shadows.
-Use low-key lighting only for an explicit mood or night brief.
-Before writing, list the visible cues that distinguish the requested subject, the
-parts that must stay unobstructed and what must stay fixed across edits. Check the silhouette
-at thumbnail size. At the delivery size, leave at least two pixels for small details. Spend the
-geometry budget on the silhouette, connections, seams and support shadows.
-Use metres, +Z up, +X right, front faces toward −Y. Name parts for later edits.
+Before building, choose a time of day, the lightest and darkest shapes, and
+one important joint. Sketch the light path and the walking or motion path.
+Keep the hero well lit. Give the shadow side a different value and hue.
+Build identifying details into the first picture. Keep them through edits.
+
+Use metres, +Z up, +X right, front faces toward −Y. Name parts. Place simple
+primitives by their centres. Rotate before placing. For a floor at Z=0,
+`plinth = box(2,1,.4) | bevel(.02) | move(0,0,.2) | mat("oak")`
+puts the top at .4. Leave a few pixels at delivery size for latches,
+joints and small features. Turn the camera until the viewer can see how
+things fit, including both the approach and the receiving face.
+
+### Choose the light from the brief
+
+For an exterior use one line from this table. Each call provides both the
+sky and one key. Use a manual `cam` with it. Omit `env`, `shot` and extra suns
+when using this rig. Preserve local practical lights such as shop windows.
+
+| Scene | One complete starting rig | Design cue |
+| --- | --- | --- |
+| First light | `weather("dawn")` | Apricot horizon, cool sky, long warm side shadows. Leave room for sky or water reflections. |
+| Clear day | `weather("noon")` | Blue dome, bright ground and crisp short shadows. Give the eaves real depth. |
+| Cloud cover | `weather("overcast")` | Layered cloud, broad shadows. Separate materials with differences in value and keep a dark anchor. |
+| Night | `weather("night")` | Cool moonlight. Add warm area lights at the actual lit openings and lamps. Show their pools on the ground. |
+
+`azimuth=` steers the key in degrees (0 in front at −Y, 90 on the right at
++X). Turn it across the surface to reveal relief. `strength=` sets the sky
+fill, `energy=` sets the key, both absolute. If shadows wash out, reduce
+fill first. For instance `weather("noon", azimuth=55, strength=.5)`.
+Repeated weather calls replace the world and the light named `weather_key`.
+For a physical sun position use the separate geographic sky workflow below.
+
+For products, characters and explanations let the brief choose the palette.
+A warm subject reads against a petrol-blue field, a cool subject against
+ochre or peach. Use colour in broad surfaces. Keep the subject bright and
+pick at least one genuinely dark accent. Check the silhouette against the
+local background in greyscale. A pure white packshot is a specific request.
 
 **Mark every feature the brief asks to see.** End its mesh definition with
 `| tag("must_see")` to use the object name. For a multi-part feature put
@@ -49,6 +79,36 @@ Read `warnings`, `lint.report.framing` (including `hint`) and `lint.report.compo
 - **Open the PNG.** Check the silhouette, glass, contrast, contact shadows
   and small details. Geometry alone cannot tell if an object reads clearly.
 
+**Check the relationships, too.** Pick a real reference part. Add the
+appropriate lines to your scene, substituting your own names and clearances.
+`expect` measures the finished scene. Pass `--require-expect` to CLI
+`eval` to block export on failed or missing checks. Read
+`expect.results[].frame`, `observed`, `measured` and `hint` in JSON.
+
+```text
+expect("offset", desk, doorway, axis="y", min=2)
+expect("offset", seat, deck, axis="z", anchor="top", reference="top", min=.3, max=.5)
+expect("supported", foot, deck, tol=.002)
+expect("connected", arm, axle, frame=0, through=24, tol=.002)
+expect("straight", pin, joint, tip, plane="xy", frame=0, through=24, tol=.002)
+expect("offset", upper, lower, axis="z", anchor="origin", reference="origin", min=.005, frame=0, through=24)
+```
+
+- `offset` measures first minus second on a signed world axis. Choose
+  `x`, `y` or `z` and set min, max or both. Each point defaults to
+  `center`. Use `bottom` or `top` on the world bounds, or `origin` for
+  the transformed local zero of a pivot, including an `empty`. A positive Y
+  offset places the first object deeper if the entrance faces −Y.
+- `supported` checks surface contact, overlapping footprints and bottom
+  height against a horizontal support top. Use `touch` for sloping faces.
+  `connected` allows parts to interpenetrate. `straight` tests the middle
+  point against the segment between the outer two in 3D or the given plane.
+- For these checks and `touch`, `gap`, `apart`, `inside`, add
+  `frame=0, through=24` to test **every integer frame** inclusive,
+  up to 256 per interval. Declare only the interval when a joint should
+  remain connected. Also verify attachment order and clearance. Open
+  intermediate frames to check the motion between poses.
+
 ### Finish the design after the first correct picture
 
 1. Start with the parts that give the object its identity. Give large surfaces
@@ -64,7 +124,9 @@ Read `warnings`, `lint.report.framing` (including `hint`) and `lint.report.compo
    edges. Check for a cropped foreground leg, a strip of empty world or
    a post crossing the focal point. Verify each requested feature by name.
    Keep the original finish and layout on targeted edits. Compare start,
-   middle and end again after adding moving details.
+   middle and end again after adding moving details. Also check two poses
+   inside each interval. Keep decorations on their parent. Preserve the
+   order along a track or stem and show both ends of a hinge.
 
 ### Objects, characters and assemblies
 
@@ -73,7 +135,7 @@ units("m")
 base = cyl(0.085,0.025,segs=64) | bevel(0.004,segs=4) | ground() | mat("walnut")
 body = sphere(0.065,segs=64) | scale(1,1,1.25) | on(base) | mat("white_ceramic")
 band = torus(0.065,0.003) | move(0,0,0.106) | mat("polished_gold") | tag("must_see")
-shot("hero_light", subject="all", angle=(24,16), fill=0.84)
+shot("hero_light", subject="all", angle=(24,16), fill=0.84, color=#25747a)
 ```
 
 - Use one `shot` for the whole group. Include handles, feet, outlying hardware
@@ -85,10 +147,9 @@ shot("hero_light", subject="all", angle=(24,16), fill=0.84)
   sides. Start near frontal for faces, 20–30° across for depth, 35–60° up for
   holes or layered parts. Separate the layers in screen space. For cutaways
   expose a section of the shell so the internals can actually be seen.
-- Keep the `hero_light` background and power automatic for a bright neutral
-  studio. A bare `shot()` selects this setup. Pale subjects get a pearl-grey
-  sweep at full lighting power. Match
-  the background to the brief when a color is requested. Check for washed-out
+- `shot("hero_light", color=#25747a)` picks a coloured sweep.
+  A bare `shot()` gives a neutral studio with an automatic sweep.
+  Check for washed-out
   edges and a visible contact shadow. For a required pure white field
   use `packshot`, a slightly darker off-white body and distinct edge bevels.
   On dark subjects keep a readable lit edge. For colored glass use a thin
@@ -148,18 +209,26 @@ lintel = box(6.4,0.7,0.3) | move(0,0.35,2.87) | mat("walnut") | tag("must_see")
 cap = box(6.8,1.42,0.12) | bevel(0.012) | move(0,0.35,3.08) | mat("matte_plastic",color=#36464a)
 plinth = box(1,1,0.6) | bevel(0.015) | move(-0.6,3.7,0.37) | mat("concrete")
 urn = revolve([(0.25,0),(0.52,0.6),(0.46,0.95),(0.23,1.22),(0.3,1.27),(0.26,1.27),(0.19,1.21),(0.2,1.05)]) | on(plinth) | mat("glossy_ceramic",color=#138582) | tag("must_see")
-expect("pos", plinth, y=3.7, z=0.07, anchor="bottom", tol=0.005)
+expect("offset", plinth, lintel, axis="y", min=3)
+expect("pos", plinth, z=0.07, anchor="bottom", tol=0.005)
 expect("pos", lintel, z=2.72, anchor="bottom", tol=0.005)
-expect("touch", urn, plinth, tol=0.002)
+expect("supported", urn, plinth, tol=0.002)
 cam("gate",pos=(2.4,-9.8,2.05),target=(0.15,0.75,1.4),lens=46)
-light_sun("sun",dir=(-0.54,0.84,-1.1),energy=3.2)
-env("sky",turbidity=2.4,strength=3.5)
+weather("noon",azimuth=48)
 land = box(150,150,0.1) | move(0,0,-0.05) | mat("matte_plastic",color=#a8a879) | tag("floor")
 hedge = shrub(0.85,w=1.6,detail=2) | move(-2.05,-0.85,0)
 ash = tree(5.2,w=3.8,seed=8,fade=0.17) | move(4.4,6,0)
 hills = ridge(120,12,depth=18,layers=3,seed=9,fade=0.3) | move(0,42,0)
 ```
 
+- Match the setting to the route. These meshes span X, run through Y and rest at z=0. Rotate about Z before placing. Keep their built-in finishes.
+- `cut = tunnel(4,4.8,10,span=18,rise=9,stone=#cfb28b)` bores a real passage through a planted hillside. The first three lengths give clear width, crown height and total depth. Allow for the arch at the top corners. Carry the track through both portals. `span` and `rise` size the hill, `color` tints its slope.
+- `front = masonry(7,3.5,.36,opening=(-1,0,1.6,2.5),tile=(.5,.22))` lays staggered blocks on both faces with a through opening at (center X, sill Z, width, height). Raise the sill for a window. Show what lies beyond it. Continue returns, trim and furniture around the opening.
+- `bank = grove(15,6,4,kind="bamboo",count=14,layers=2,seed=8,fade=.15)` gives jointed stems and narrow leaf sprays. Omit `kind` for woodland. `count` is per layer. Place bands behind gaps, with distant `ridge` silhouettes beyond. Keep foreground rocks and foliage off steps, seats and openings.
+- Look through each gap to the next layer. Give the far wall a return,
+  a reveal and traces of use appropriate to the room. When the brief calls
+  for a library, workshop or shop, carry its contents up to any occupied
+  mezzanine. Keep the feet of foreground objects outside the walking route.
 - Site meshes start at z=0. `path` and `road` take an XY centerline.
   Use gentle bends and run the path out of view. For gravel, embed small
   stones in a continuous bed with a defined edge. `w` excludes curbs on
@@ -203,7 +272,7 @@ fixture. Pair a visible emissive surface with an actual light.
 
 ### Motion and inclined parts
 
-On clean explanatory shots, give the mechanism a bright neutral field.
+Light the moving parts across a field that contrasts with them.
 Extend a matte floor and back wall well outside the frame and light both.
 Keep junctions away from moving edges. Give the active parts a color accent
 against a quieter base, with contrasting pins, washers and end stops.

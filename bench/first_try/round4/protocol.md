@@ -10,8 +10,8 @@ D/H/R/S scores. Development scenes and later corrections are diagnostics only.
 
 Compare the 5b630723 pre-round-one CPU binary and its guides with one frozen
 candidate from this branch's CI and the corresponding guides. Use two separate
-effort groups on the same model family, ordinary inherited effort and explicitly
-low reasoning effort. Use three fresh authors per side per group, matched on
+effort groups on the same model family, ordinary inherited effort (amber) and explicitly
+low reasoning effort (river). Use three fresh authors per side per group, matched on
 T01–07 / T08–14 / T15–20 (3+3+2 architecture, 2+2+2 motion and 2+2+2 other).
 Three extra follow-ups F01–03 stay with their parents and never enter the 20.
 No author sees implementation, scores, other authors, prior trials or review keys.
