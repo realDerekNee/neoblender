@@ -311,7 +311,7 @@ impl Capture {
         let explicit_seed = opt(args, &["--seed"])
             .map(|v| super::parse_value("--seed", v))
             .transpose()?;
-        let seed = super::requests::sampling_seed(explicit_seed, &mut device)?;
+        let seed = super::requests::sampling_seed(explicit_seed, &mut device, false)?;
         let requested = opt(args, &["--glass-samples"])
             .map(|v| super::parse_value("--glass-samples", v))
             .transpose()?;

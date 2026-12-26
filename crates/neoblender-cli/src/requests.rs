@@ -148,7 +148,7 @@ pub(crate) fn render_options(
     }
     let contact = args.get("contact_shadow").map(contact_option).transpose()?;
     let background = film_background(transparent, contact, mode == "pathtrace", &mut device)?;
-    let seed = request_seed(args, matches!(mode, "pathtrace" | "relight"), &mut device)?;
+    let seed = request_seed(args, mode, &mut device)?;
     let requested_glass = number(args, "glass_samples")?;
     if requested_glass.is_some() && !matches!(mode, "pathtrace" | "relight") {
         return Err("glass_samples requires pathtrace or relight mode".into());
@@ -194,7 +194,7 @@ pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
 /// before converting so negative and out-of-range seeds cannot wrap.
 pub(crate) fn request_seed(
     args: &Value,
-    tracing: bool,
+    mode: &str,
     device: &mut neoblender_render::RenderDevice,
 ) -> Result<u64, String> {
     let explicit = args
@@ -206,22 +206,27 @@ pub(crate) fn request_seed(
                 .ok_or("seed must be an unsigned 32-bit integer")
         })
         .transpose()?;
-    if explicit.is_some() && !tracing {
-        return Err("seed requires CPU path tracing".into());
+    if explicit.is_some() && !matches!(mode, "pathtrace" | "relight") {
+        return Err("seed requires path tracing".into());
     }
-    sampling_seed(explicit, device)
+    sampling_seed(explicit, device, mode == "pathtrace")
 }
 
-/// Explicit CPU sample patterns apply to stills, captures and video.
+/// Auto preserves the CPU sample pattern. An explicitly selected GPU
+/// receives the seed directly for stills, including zero.
 pub(crate) fn sampling_seed(
     explicit: Option<u32>,
     device: &mut neoblender_render::RenderDevice,
+    gpu_still: bool,
 ) -> Result<u64, String> {
     let Some(seed) = explicit else {
         return Ok(neoblender_render::PathTraceOptions::default().seed);
     };
     if *device == neoblender_render::RenderDevice::Gpu {
-        return Err("seed requires CPU tracing and cannot be combined with an explicit GPU device".into());
+        if gpu_still {
+            return Ok(u64::from(seed));
+        }
+        return Err("seed requires CPU tracing for video and LightMix".into());
     }
     *device = neoblender_render::RenderDevice::Cpu;
     Ok(u64::from(seed))
@@ -318,4 +323,22 @@ pub(crate) fn evaluate(session: &mut EditorSession, args: &Value, reset_default:
         diff,
         expectation,
     })
+}
+
+#[test]
+fn explicit_gpu_seed_is_preserved_only_on_stills() {
+    use neoblender_render::RenderDevice;
+    for seed in [0, 1, u32::MAX] {
+        let args = serde_json::json!({"seed":seed});
+        let mut device = RenderDevice::Gpu;
+        assert_eq!(request_seed(&args, "pathtrace", &mut device).unwrap(), u64::from(seed));
+        assert_eq!(device, RenderDevice::Gpu);
+        assert!(request_seed(&args, "relight", &mut device).is_err());
+        assert!(sampling_seed(Some(seed), &mut device, false).is_err());
+        assert!(glass_budget(Some(8), 4, "--glass-samples", &mut device).is_err());
+        assert!(film_background(true, None, true, &mut device).is_err());
+        let mut auto = RenderDevice::Auto;
+        assert_eq!(request_seed(&args, "pathtrace", &mut auto).unwrap(), u64::from(seed));
+        assert_eq!(auto, RenderDevice::Cpu);
+    }
 }

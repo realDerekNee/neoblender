@@ -782,7 +782,7 @@ fn cpu_seed_matches_static_video_stills_regions_and_lightmix() {
         &["--pt", "still.png", "--seed", "-1"],
         &["--pt", "still.png", "--seed", "4294967296"],
         &["--pt", "still.png", "--seed", "0", "--seed", "9"],
-        &["--pt", "still.png", "--device", "gpu", "--seed", "3"],
+        &["--lightmix", "film.exr", "--device", "gpu", "--seed", "3"],
         &["--mp4", "hold.mp4", "--mp4-pathtrace", "--no-temporal", "--seed", "3"],
     ] {
         let r = eval(&[&["--out", "kept.glb"][..], invalid].concat(), true, false);
