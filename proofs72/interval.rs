@@ -89,3 +89,24 @@ fn review72_decimal_cut_alignment() {
     }
     assert!(failed.is_empty(),"representable cuts rejected: {failed:?}");
 }
+
+#[test]
+fn review72_right_limit_after_nonzero_start() {
+    let mut wrong=Vec::new();
+    for (from,to) in [(0.,1.),(0.3,1.),(0.15,0.5)] {
+        let mut session=neoblender_dsl::SceneSession::new();
+        let text=include_str!("../../../fixtures72/step.nb").replace("0..1",&format!("{from}..{to}"));
+        session.eval_script(&text,true).unwrap();
+        let scene=&session.scene;
+        let plan=GpuShutter::new(scene,16,VideoOptions {shutter:1.,motion_steps:1,..Default::default()});
+        let steps=plan.steps_at(0.).unwrap();
+        let evaluate=|t| neoblender_kernel::evaluate_frame(scene,t);
+        let (ends,starts)=gpu_shutter_poses(0.,1.,steps,&evaluate);
+        let a=starts[0].camera_optics.lens_mm.unwrap();
+        let b=ends[0].camera_optics.lens_mm.unwrap();
+        println!("Step {from}..{to}: first segment [{},{}] with lens {a} -> {b}",starts[0].frame,ends[0].frame);
+        assert_eq!(evaluate(to).camera_optics.lens_mm,Some(96.));
+        if a!=24. || b!=24. {wrong.push((from,to));}
+    }
+    assert!(wrong.is_empty(),"cut leaked into previous interval: {wrong:?}");
+}
