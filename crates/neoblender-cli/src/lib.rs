@@ -329,6 +329,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--render",
     "--studio",
     "--studio-samples",
+    "--bake-materials",
     "--view",
     "--filmstrip",
     "--pathtrace",
@@ -396,9 +397,14 @@ fn export_native<'a>(
     scene: &'a neoblender_ir::Scene,
     path: &Path,
     pose: Option<&neoblender_ir::EvaluatedFrame>,
+    bake_materials: Option<u32>,
 ) -> Result<(String, std::borrow::Cow<'a, neoblender_ir::Scene>), String> {
     let prepared = if readback::Format::of(path) == Some(readback::Format::Glb) {
-        neoblender_kernel::try_scene_for_glb(scene)?
+        let ready = neoblender_kernel::try_scene_for_glb(scene)?;
+        match bake_materials {
+            Some(n) => neoblender_render::bake::materials(ready, n)?,
+            None => ready,
+        }
     } else {
         std::borrow::Cow::Borrowed(scene)
     };
@@ -549,6 +555,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut studio_out: Option<String> = None;
     let mut studio_view = StudioView::Quad;
     let mut studio_samples = None;
+    let mut bake_materials = None;
     let mut filmstrip_out: Option<String> = None;
     let mut pathtrace_out: Option<String> = None;
     let mut lightmix_out: Option<String> = None;
@@ -599,6 +606,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
             "--render" | "--studio" if i + 1 < args.len() => {
                 studio_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--bake-materials" if i + 1 < args.len() => {
+                let side: u32 = parse_value("--bake-materials", &args[i + 1])?;
+                neoblender_render::bake::validate_size(side)
+                    .map_err(|e| format!("invalid value for --bake-materials: {e}"))?;
+                bake_materials = Some(side);
                 i += 2;
             }
             "--studio-samples" if i + 1 < args.len() => {
@@ -801,6 +815,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     if studio_samples.is_some() && studio_out.is_none() && filmstrip_out.is_none() {
         return Err("--studio-samples requires --render or --filmstrip".into());
+    }
+    if bake_materials.is_some()
+        && !outs
+            .iter()
+            .any(|p| readback::Format::of(Path::new(p)) == Some(readback::Format::Glb))
+    {
+        return Err("--bake-materials requires --out <file.glb>".into());
     }
     let studio_samples = studio_samples.unwrap_or_default();
     if studio_out.is_some()
@@ -1037,16 +1058,25 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                         )
                     });
                 }
+                if let Some(n) = bake_materials {
+                    mesh_scene =
+                        neoblender_render::bake::materials(std::borrow::Cow::Owned(mesh_scene), n)?.into_owned();
+                }
                 let size = neoblender_export::glb::export_glb_with_camera_specs(&mesh_scene, p, &glb_camera_specs)?;
                 exported = Some(std::borrow::Cow::Owned(mesh_scene));
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
             } else {
-                let (info, prepared) = export_native(&session.scene, p, explicit)?;
+                let (info, prepared) = export_native(&session.scene, p, explicit, bake_materials)?;
                 exported = Some(prepared);
                 info
             };
             if !json_out {
                 println!("EXPORT {}: {}", out_str, info);
+            }
+        }
+        if readback::Format::of(p) == Some(readback::Format::Glb) {
+            if let Some(side) = bake_materials {
+                details["bake_materials"] = serde_json::json!(side);
             }
         }
         artifact(p, p.extension().and_then(|e| e.to_str()).unwrap_or("export"), details);
@@ -1628,6 +1658,7 @@ USAGE:
                            .glb/.obj/.stl/.3mf is read back and compared with the scene (READBACK lines only
                            when they differ; --json: \"readback\" on the artifact)
     --render <out.png>     CPU studio preview (--view quad|iso|cam|front|right|left|back|top)
+    --bake-materials N     Bake GLB procedural maps at N x N pixels (64..2048) for other viewers
     --studio-samples N     Subpixel samples for --render and --filmstrip (1, 4 or 16, default 1)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --lightmix <out.exr>   Save full-frame light layers and effects. --pathtrace can share that capture

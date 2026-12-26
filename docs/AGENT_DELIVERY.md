@@ -163,6 +163,33 @@ recipe also gives a warning and leaves the standard material usable.
 Native GLB read-back compares recipe parameters and anisotropy strength.
 This does not reproduce arbitrary bpy node graphs.
 
+### Bake textures for other viewers
+
+```sh
+neoblender eval scene.nb --out model.glb --bake-materials 512 --json
+```
+
+The optional size is the width and height in pixels (64–2048). Use
+`bake_materials` on MCP `nb_eval` with a GLB output, or `bakeMaterials`
+on JS `evaluate` or `Scene.glb`. No external images are required.
+The writer creates one atlas per procedural mesh, then reuses the required
+base color (sRGB), roughness (green) and normal (linear) maps across
+instances of a mesh and material. The blue channel of metallic-roughness
+is white so the metal factor remains editable. Unused maps are omitted.
+Programmatic materials are approximated by these textures on the export copy.
+Fine grain, highlights and filtered bump can differ. Native read-back checks
+the prepared file against the baked scene, not visual identity. Inspect
+a close-up in the destination viewer before delivery.
+
+The UV generator projects connected patches along the dominant face axis.
+It retains corner normals, weights, winding, hierarchy and animation. Existing
+image maps on the same material, unlit/captured graphs mixed with a procedure,
+detected overlapping folds and excessive overdraw return an error. Split
+the surface or export the compact recipe. Image limits (including registered
+images) are 256 maps and 128 MiB decoded. Each RGBA map uses four bytes per
+pixel. A bake accepts up to 1,048,576 faces across unique procedural meshes
+and 2,097,152 positions per mesh. For a lower memory budget start at 256.
+
 ### Check packed textures
 
 A GLB shares one image between base color and opacity, and another between roughness

@@ -86,6 +86,49 @@ fn dsl_errors_are_distinct_from_cli_flags() {
     }
 }
 #[test]
+fn portable_glb_bakes_are_validated_and_checked_on_disk() {
+    let d = std::env::temp_dir().join(format!("nb-material-bake-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("model.nb");
+    let dst = d.join("delivery.glb");
+    let obj = d.join("model.obj");
+    std::fs::write(&src, r#"a=cube(1)|mat("wood",tex="wood",bump=.25)"#).unwrap();
+    std::fs::write(&dst, b"keep").unwrap();
+    let (input, glb) = (src.to_str().unwrap(), dst.to_str().unwrap());
+    for bad in ["0", "63", "2049", "64.2", "128px"] {
+        let issue = run(&["eval", input, "--out", glb, "--bake-materials", bad, "--json"], false);
+        assert_eq!(issue["error"]["code"], "ARGUMENT");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"keep");
+    }
+    let bad = run(
+        &[
+            "eval",
+            input,
+            "--bake-materials",
+            "128",
+            "--out",
+            obj.to_str().unwrap(),
+            "--json",
+        ],
+        false,
+    );
+    assert_eq!(bad["error"]["code"], "ARGUMENT");
+    assert!(!obj.exists());
+    let output = run(
+        &["eval", input, "--bake-materials", "128", "--out", glb, "--json"],
+        true,
+    );
+    let file = &output["artifacts"][0];
+    assert_eq!(file["details"]["bake_materials"], 128);
+    assert_eq!(file["readback"]["clean"], true, "{file}");
+    let bytes = std::fs::read(&dst).unwrap();
+    let gltf = neoblender_export::gltf_import::gltf_facts(&bytes, None).unwrap();
+    assert_eq!(gltf.images.len(), 3);
+    assert!(gltf.images.iter().all(|i| i.size == Some((128, 128))));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
 fn studio_samples_are_independent_and_validated_before_any_export() {
     let d = std::env::temp_dir().join(format!("nb-studio-samples-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();

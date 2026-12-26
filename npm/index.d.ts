@@ -204,7 +204,8 @@ export class Scene {
   materials(): Record<string, Record<string, unknown>>;
   /** Framing is judged for a width x height picture (default 800 x 600, as the CLI). */
   lint(opts?: { width?: number; height?: number; frame?: number }): LintResult;
-  glb(): Uint8Array;
+  /** Optional square map size in pixels (64..2048) for portable procedural textures. */
+  glb(opts?: { bakeMaterials?: number }): Uint8Array;
   renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number; samples?: StudioSamples }): Uint8Array;
   renderFilmstrip(opts?: { width?: number; height?: number; samples?: StudioSamples }): Uint8Array;
   blueprintSvg(opts?: { frame?: number }): string;
@@ -231,6 +232,7 @@ export interface EvaluateOptions {
   requireExpect?: boolean;
   lint?: boolean;
   glb?: boolean;
+  bakeMaterials?: number;
   render?: boolean | StudioView;
   filmstrip?: boolean;
   studioSamples?: StudioSamples;

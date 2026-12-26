@@ -91,6 +91,27 @@ delta remain intact.
 The first lint computes rigid topology. Later checks still evaluate the
 current pose, deformed surfaces, contacts and framing.
 
+## Portable GLB materials
+
+```js
+const wood = 'a=box(1,2,1)|mat("oak", tex="wood", scale=3)';
+const { glb } = await evaluate(wood, { bakeMaterials: 512 });
+```
+
+An existing `Scene` can call `s.glb({ bakeMaterials: 512 })`. The CLI form is
+`neoblender eval scene.nb --out model.glb --bake-materials 512`. Choose an
+integer side length of 64 to 2048 pixels. The writer packs UVs and bakes
+the needed base colour, metallic-roughness and normal maps as embedded
+PNGs. The live scene keeps its editable procedures and original UVs.
+Shared instances reuse one set of images. High frequencies and fine
+bumps can soften, especially on a low-resolution map.
+
+Without this option `glb()` writes compact native recipes in
+`extras.neoblender`. Other viewers can use the standard PBR factors.
+Baking a material that also has an image map fails before replacing
+its UVs. Split complicated folded surfaces if projection overlaps.
+The image limit is 256 images and 128 MiB of decoded pixels per scene.
+
 ## Use named images without file access
 
 Supply top-down, unpremultiplied RGBA8 pixels before evaluating a script.
