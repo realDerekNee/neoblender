@@ -58,6 +58,7 @@ pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) ->
     };
     let mut truncated = false;
     let mut complexity = 0usize;
+    let mut vertices = 0usize;
     for (id, obj) in &scene.objects {
         let has = |name: &str| obj.tags.iter().any(|s| s == name);
         let owner = obj.tags.iter().find_map(|s| s.strip_prefix("part_of:")).unwrap_or(id);
@@ -124,6 +125,7 @@ pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) ->
                         || id
                             .split(['_', '-'])
                             .any(|word| matches!(word, "background" | "backdrop" | "floor" | "ground")))));
+        vertices = vertices.saturating_add(mesh.positions.len());
         complexity = complexity
             .saturating_add(mesh.positions.len())
             .saturating_add(mesh.indices.len());
@@ -144,7 +146,15 @@ pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) ->
             .notes
             .push(format!("Only the first {MAX_LABELS} must_see labels were sampled."));
     }
-    if complexity > 3_000_000 || distance <= stage.near || !stage.focal.is_finite() || stage.focal <= 0. {
+    // A posed vertex needs a new world-space position. Face indices
+    // stay borrowed. Preserve the old allocation ceiling independently
+    // of the one-view traversal budget for densely triangulated scenes.
+    if vertices > 3_000_000
+        || complexity > 6_000_000
+        || distance <= stage.near
+        || !stage.focal.is_finite()
+        || stage.focal <= 0.
+    {
         result
             .notes
             .push("Composition masks skipped (large mesh or invalid camera).".into());
@@ -454,10 +464,37 @@ impl Masks {
         if det.abs() < 1e-12 || !det.is_finite() {
             return Some(());
         }
-        self.budget = self.budget.checked_sub((x1 - x0) * (y1 - y0))?;
+        // Near-eye triangles can cover the entire viewport with their
+        // bounding boxes even when they are diagonal slivers outside it.
+        // Charge the row traversal and the spans actually tested. Keep
+        // barycentrics as the inclusion test (including shared edges).
+        self.budget = self.budget.checked_sub(y1 - y0)?;
         for y in y0..y1 {
-            let dy = y as f64 + 0.5 - a.y;
-            for x in x0..x1 {
+            let py = y as f64 + 0.5;
+            let dy = py - a.y;
+            let (mut begin, mut end) = (x0, x1);
+            if x1 - x0 > 12 {
+                let mut left = f64::INFINITY;
+                let mut right = f64::NEG_INFINITY;
+                for (p, q) in [(a, b), (b, c), (c, a)] {
+                    if p.y == q.y || py < p.y.min(q.y) || py > p.y.max(q.y) {
+                        continue;
+                    }
+                    let x = p.x + (q.x - p.x) * ((py - p.y) / (q.y - p.y));
+                    left = left.min(x);
+                    right = right.max(x);
+                }
+                if left > right {
+                    continue;
+                }
+                begin = begin.max((left - 1.).floor() as usize);
+                end = end.min((right + 1.).ceil() as usize);
+                if begin >= end {
+                    continue;
+                }
+            }
+            self.budget = self.budget.checked_sub(end - begin)?;
+            for x in begin..end {
                 let dx = x as f64 + 0.5 - a.x;
                 let u = (dx * ac.y - dy * ac.x) / det;
                 let v = (dy * ab.x - dx * ab.y) / det;

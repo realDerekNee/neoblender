@@ -176,3 +176,19 @@ wall=box(3,.1,3)|move(1,1,1.5)|mat(#fff)|tag("backdrop")
     assert_eq!(r.edges.len(), 1);
     assert_eq!(r.edges[0].id, "wall");
 }
+
+#[test]
+fn diagonal_strips_near_the_eye_do_not_exhaust_the_entire_mask_budget() {
+    // Diagonal slats with nearly full-frame bounding boxes. Their narrow
+    // silhouettes leave a clear view of the target in the opposite corner.
+    let mut script = String::from("target=cube(.4)|move(-1.7,0,2.6)|tag(\"must_see\")\n");
+    for i in 0..120 {
+        let z = 0.97 - i as f64 * 0.0008;
+        script.push_str(&format!(
+            "slat{i}=box(2,.001,.0004)|rot(0,-45,0)|move(0,-7,{z})|mat(#a37)\n"
+        ));
+    }
+    let s = stage(&script);
+    let r = neoblender_kernel::review_composition(&s.scene, &evaluate_frame(&s.scene, 0.), 1.).unwrap();
+    assert_eq!(r.subjects[0].visible_fraction, 1.);
+}
