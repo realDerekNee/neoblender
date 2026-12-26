@@ -1,12 +1,16 @@
 # Changelog
 
-All notable changes to HyperBlend are documented in this file.
+All notable changes to NeoBlender (formerly HyperBlend) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased] - v0.2-dev
 
 ### Rendering and previews
+
+- Capture [LightMix layers](docs/CPU_RENDERING.md#light-groups) once and adjust brightness, colour and exposure in CLI, MCP or JavaScript. Save a linear FLOAT EXR with optional ZIP compression. Try the [Meridian example](examples/06_meridian_lightmix.nb).
+- Refine a CPU preview within a pixel budget. Reuse unchanged geometry, use a spatial index for large lighting rigs and opt into guided denoising at low sample counts.
+- Render Studio stills and filmstrips with 1, 4 or 16 samples. Preview mapped materials, procedural textures, bump detail, soft contact shadows and transparency. Dense previews retain fewer projected faces. Animated sheets and video share static geometry and visibility when the camera allows it.
 
 - Added a [progressive CPU preview](docs/CPU_RENDERING.md#refining-a-single-camera) and the private npm package's [`Scene.createPreview` and `createTracer`](npm/README.md#progressive-previews). Viewers can reuse geometry across light edits and keep same-named images separate.
 - Reuse verified CPU traversal layouts, wide nodes and glass contacts where inputs match. Refresh changed texture and world sources. Validate cached world and GGX tables before reuse.
@@ -21,6 +25,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `revolve()` warns when both ends of a profile sit off the axis, because the profile is capped into a solid disc rather than a ring.
 
 ### Verified scene edits and asset delivery
+
+- Guard explicit output paths against input and artifact collisions in the native and Node CLIs. The JSON error code is `OUTPUT_CONFLICT`.
+- Reuse mesh observations and unchanged snapshot data across scene edits. List and drop individual named snapshots. Failed edits restore geometry and camera settings.
+- Keep material coordinates and anisotropy through GLB round trips. [Bake procedural maps](docs/AGENT_DELIVERY.md#bake-textures-for-other-viewers) for other viewers. Preserve animation timing, initial joint transforms, IK poses and joint limits.
+- For Rust callers, account for the new `TriMesh::texture_spaces` field in struct literals. The WebAssembly host's Rust `Core::session` now uses `EditorSession`. Convert a `SceneSession` with `EditorSession::from` and recover it with `into_inner()`.
 
 - Unified native IK baking for GLB export in CLI, MCP, WebAssembly and device estimates. Verified binary animation keys on read-back and fixed the wasm32 denoiser module selection.
 - Made `on` and `stack` follow support edits by default in the active DSL session. Added `follow=false` to opt out and `require_expect` to guard MCP edits.

@@ -1,0 +1,29 @@
+# Meridian. The three area lights below can be mixed again after capture.
+# See 06_meridian_edits.jsonl for three independent lighting variations.
+units("m")
+env("solid",color=#66798d,strength=.19)
+floor = plane(34,34) | mat("matte_black",base_color=#13292f,roughness=.28,metallic=.16)
+wall = box(15,.16,6) | move(0,2.61,2.92) | mat("matte_white",base_color=#123237,roughness=.86)
+flutes = box(.078,.078,5) | bevel(.025,segs=3) | array_linear(31, offset=(.114,0,0)) | move(-4.21,2.51,2.472) | mat("matte_white",base_color=#1f5053,roughness=.40,metallic=.24)
+sun = cyl(1.048,.09,segs=124) | bevel(.011,segs=3) | rot(90,0,0) | move(1.466,2.46,1.046) | mat("matte_white",base_color=#bc552c,roughness=.48)
+
+# Marble base and polished hardware
+base = cyl(.893,.19,segs=100) | bevel(.037,segs=4) | move(0,0,.095) | mat("marble",scale=4,color=#f2dec0,color2=#683d27,roughness=.28)
+foot = cyl(.681,.107,segs=96) | bevel(.012,segs=3) | move(0,0,.241) | mat("gold",roughness=.27)
+pad = cyl(.64,.065,segs=96) | bevel(.015,segs=2) | move(0,0,.321) | mat("matte_black",base_color=#04212a,roughness=.47)
+axis = cyl(.024,1.818,segs=24) | move(0,0,1.244) | mat("gold",roughness=.15)
+
+# Three tilted orbits around a glazed ceramic sphere
+orbit_a = torus(.848,.037,segs=144,minor_segs=18) | rot(78,-14,-9) | move(0,0,1.22) | mat("gold",roughness=.22)
+orbit_b = torus(.748,.025,segs=144,minor_segs=18) | rot(48,21,35) | move(0,0,1.22) | mat("matte_white",base_color=#edeadf,metallic=.92,roughness=.20)
+orbit_c = torus(.678,.019,segs=144,minor_segs=18) | rot(11,-27,-7) | move(0,0,1.22) | mat("gold",roughness=.18)
+sphere_a = sphere(.446,segs=96,rings=54) | move(0,0,1.22) | mat("glossy_ceramic",base_color=#0a8a89,roughness=.15, metallic=.23)
+sphere_b = sphere(.125,segs=48,rings=30) | move(.814,-.13,1.42) | mat("glossy_ceramic",base_color=#cf411b,roughness=.15)
+sphere_c = sphere(.087,segs=48,rings=30) | move(-.635,.07,.91) | mat("gold",roughness=.21)
+knob = sphere(.05,segs=32,rings=18) | move(0,0,2.155) | mat("gold")
+
+# These names become the LightMix groups used by the JSONL file.
+light_area("key",pos=(-2.6,-2.78,3.85),target=(0,0,1.2),size=(1.12,2.33),energy=195,color=#fff9dc)
+light_area("fill",pos=(2.66,-1.75,2.42),target=(0,0,1.17),size=(2.18,.43),energy=83,color=#bcdbff)
+light_area("rim",pos=(.94,1.51,3.3),target=(0,0,1.3),size=(1.75,.73),energy=172,color=#fff0ce)
+cam("still",pos=(.93,-5.93,2.33),target=(0,0,1.00),lens=43)

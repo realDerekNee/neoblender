@@ -86,7 +86,7 @@ Needs stable Rust and Python 3 (on macOS, Xcode or the Command Line Tools). Blen
 **1. Build**
 
 ```bash
-git clone https://github.com/realDerekNee/neoblender.git
+git clone --branch main https://github.com/realDerekNee/neoblender.git
 cd neoblender
 # On macOS select the SDK matched to the active developer toolchain.
 if [ "$(uname -s)" = Darwin ]; then export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; fi
@@ -122,6 +122,26 @@ neoblender eval out/quick.nb --json --mp4 out/quick.mp4 --mp4-pathtrace -W 640 -
 ```
 
 The first command checks the model (watertight, contacts, framing), exports a `.glb` and path-traces a still; the second path-traces all 49 frames to MP4 (about half a second on an M4 Pro).
+
+**Try three lighting setups from one render**
+
+<table>
+<tr><td width="33%"><img src="docs/images/meridian-gold.png" alt="Meridian, Soft gold"></td><td width="33%"><img src="docs/images/meridian-amber.png" alt="Meridian, Amber rim"></td><td width="33%"><img src="docs/images/meridian-violet.png" alt="Meridian, Violet and cyan"></td></tr>
+<tr><td align="center">Soft gold</td><td align="center">Amber rim</td><td align="center">Violet and cyan</td></tr>
+</table>
+
+The native CLI stores the key, fill, rim and environment lighting for [Meridian](examples/06_meridian_lightmix.nb) in one EXR. After editing the [light settings](examples/06_meridian_edits.jsonl), rerun just the relight command.
+
+```bash
+mkdir -p out
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender eval examples/06_meridian_lightmix.nb \
+  --device cpu -W 480 -H 288 -s 96 --look agx-punchy \
+  --lightmix out/meridian.exr --exr-compression zip --pathtrace out/original.png
+NB_DISABLE_METAL=1 NB_OIDN_DEVICE=cpu neoblender relight out/meridian.exr \
+  --batch examples/06_meridian_edits.jsonl --out out/looks --json
+```
+
+Each line starts from the same capture and produces one file in order, from `edit_0.png` through `edit_2.png`. Use a scalar for brightness or three RGB multipliers to tint a light. Capture again to move a light, change a material or move the camera. See [Light groups](docs/CPU_RENDERING.md#light-groups).
 
 **3. Run a bpy script**
 
