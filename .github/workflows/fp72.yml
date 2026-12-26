@@ -1,0 +1,17 @@
+name: PR 72 Ubuntu compiler diagnostics
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['fp72/**', '.github/workflows/fp72.yml']
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Record compiler IR and exact edge counts for each host binding
+        run: bash fp72/inspect.sh
