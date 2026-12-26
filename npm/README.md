@@ -259,6 +259,29 @@ decimal string and `settings.seed` is absent. You can relight and export
 these captures without changing their seed. Reproducing the original
 paths with such a seed requires the native Rust API.
 
+## Transparent product PNGs
+
+```js
+if (features().includes('transparent-film')) {
+  const { png, stats } = scene.renderPathtrace({
+    width: 720, height: 576, samples: 12, glassSamples: 24,
+    seed: 42, transparent: true,
+  });
+  console.log(png.length, stats.transparent); // true for a cutout
+}
+```
+
+The PNG contains straight RGBA. Composite it directly over a page background.
+The world illuminates the subject and stays visible in reflections and
+through refractive surfaces. Visible floors stay in the image. Omit them
+for a floating product. Material alpha controls cutout coverage.
+
+Use `evaluate(src, { pathtrace: { transparent: true } })` for a one-shot
+render, or `neoblender eval scene.nb --pathtrace cutout.png --transparent`
+on Node. A full build is required. The option belongs to path-traced stills.
+LightMix captures, progressive previews, volumes, haze and active bloom
+cannot be combined with it. Omit it or pass `false` for the normal background.
+
 ## More samples on visible glass
 
 ```js

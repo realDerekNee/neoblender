@@ -261,7 +261,18 @@ pub mod core {
             look: &str,
             exposure: f32,
         ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
-            self.render_pathtrace_budget_png(width, height, samples, frame, denoise, look, exposure, samples, None)
+            self.render_pathtrace_budget_png(
+                width,
+                height,
+                samples,
+                frame,
+                denoise,
+                look,
+                exposure,
+                samples,
+                None,
+                neoblender_render::FilmBackground::Scene,
+            )
         }
 
         #[cfg(feature = "pathtrace")]
@@ -277,8 +288,9 @@ pub mod core {
             exposure: f32,
             glass_samples: u32,
             seed: Option<u32>,
+            background: neoblender_render::FilmBackground,
         ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
-            use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
+            use neoblender_render::{PathTraceOptions, ViewTransform};
             let glass_samples = super::glass_budget(samples, glass_samples)?;
             let view = ViewTransform::from_str_loose(look).ok_or_else(|| format!("unknown view transform '{look}'"))?;
             let scene = &self.session.scene;
@@ -294,7 +306,7 @@ pub mod core {
                 exposure,
                 ..PathTraceOptions::default()
             };
-            let (img, st) = render_pathtrace_with_stats(scene, &ev, &opts);
+            let (img, st) = background.render(scene, &ev, &opts)?;
             Ok((img.encode_png(), st.trace_ms, st.denoise_ms, st.denoiser))
         }
     }
@@ -335,7 +347,7 @@ pub fn version() -> String {
 pub fn features() -> String {
     let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg", "images"];
     if cfg!(feature = "pathtrace") {
-        f.extend(["pathtrace", "glass-samples", "pathtrace-seed"]);
+        f.extend(["pathtrace", "glass-samples", "pathtrace-seed", "transparent-film"]);
         if cfg!(target_arch = "wasm32") {
             f.push("agx-lut");
         }
@@ -569,6 +581,43 @@ impl Session {
         glass_samples: u32,
         seed: Option<u32>,
     ) -> Result<Vec<u8>, JsError> {
+        self.render_pathtrace_film(
+            width,
+            height,
+            samples,
+            frame,
+            denoise,
+            look,
+            exposure,
+            glass_samples,
+            seed,
+            false,
+        )
+    }
+
+    /// Trace an RGBA still. Keep all earlier WASM entry points and calling conventions.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = renderPathtraceFilm)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_pathtrace_film(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        denoise: bool,
+        look: &str,
+        exposure: f32,
+        glass_samples: u32,
+        seed: Option<u32>,
+        transparent: bool,
+    ) -> Result<Vec<u8>, JsError> {
+        use neoblender_render::FilmBackground;
+        let background = if transparent {
+            FilmBackground::Transparent
+        } else {
+            FilmBackground::Scene
+        };
         let (png, trace_ms, denoise_ms, denoiser) = self
             .core
             .render_pathtrace_budget_png(
@@ -581,12 +630,16 @@ impl Session {
                 exposure,
                 glass_samples,
                 seed,
+                background,
             )
             .map_err(|e| JsError::new(&e))?;
         PT_STATS.with(|s| {
             let mut stats = serde_json::json!({
                 "trace_ms": trace_ms, "denoise_ms": denoise_ms, "denoiser": denoiser
             });
+            if transparent {
+                stats["transparent"] = true.into();
+            }
             if let Some(seed) = seed {
                 stats["seed"] = seed.into();
             }

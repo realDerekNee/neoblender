@@ -413,12 +413,17 @@ export class Scene {
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, seed, transparent = false, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
     }
-    rasterSize(width, height, denoise ? 60 : 24);
+    if (typeof transparent !== 'boolean') throw new TypeError('transparent must be a boolean for renderPathtrace');
+    if (transparent && typeof this._s.renderPathtraceFilm !== 'function') {
+      throw new NeoBlenderError('This build does not support transparent film.', 'eval');
+    }
+    // Coverage counts and the projected tile grid live until the film is finished.
+    rasterSize(width, height, (denoise ? 60 : 24) + (transparent ? 5 : 0));
     frameNumber(frame);
     const focus = focusedGlass(samples, glassSamples, this._s.renderPathtraceGlass);
     if (seed !== undefined) {
@@ -434,6 +439,7 @@ export class Scene {
     const t0 = performance.now();
     const png = call(() => {
       const args = [width, height, samples, frame, denoise, String(look), exposure];
+      if (transparent) return this._s.renderPathtraceFilm(...args, glassSamples ?? samples, seed, true);
       if (seed !== undefined) return this._s.renderPathtraceSeeded(...args, glassSamples ?? samples, seed);
       if (focus) return this._s.renderPathtraceGlass(...args, glassSamples);
       return this._s.renderPathtrace(...args);
@@ -443,6 +449,7 @@ export class Scene {
     if (/^(agx|agx[-_]punchy|punchy)$/i.test(look) && typeof wasm.agxProfile === 'function') {
       stats.agx_profile = agxProfile();
     }
+    if (transparent) stats.transparent = st.transparent;
     if (seed !== undefined) stats.seed = st.seed;
     if (focus) Object.assign(stats, { requested_spp: st.requested_spp, requested_glass_spp: st.requested_glass_spp });
     return { png, stats };
@@ -450,7 +457,8 @@ export class Scene {
 
   /** Capture a frame for relighting without retracing or mutating the scene. */
   captureLightMix({ width = 800, height = 600, frame, samples = 12, glassSamples, maxBounces = 12, seed = 42,
-    denoise = true, aliases = {} } = {}) {
+    denoise = true, aliases = {}, transparent = false } = {}) {
+    if (transparent !== false) throw new RangeError('transparent requires renderPathtrace and cannot be used with LightMix');
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.captureLightMix !== 'function') {
       throw new NeoBlenderError('This build does not include path tracing.', 'eval');
@@ -468,7 +476,8 @@ export class Scene {
   }
 
   /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
-  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples } = {}) {
+  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples, transparent = false } = {}) {
+    if (transparent !== false) throw new RangeError('transparent requires renderPathtrace');
     if (glassSamples !== undefined) throw new RangeError('glassSamples requires renderPathtrace or captureLightMix');
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.createPreview !== 'function') {
@@ -520,7 +529,7 @@ export class Scene {
  * One-shot: evaluate a script and return what was asked for.
  * @param {string} src NeoBlender DSL
  * @param {object} [opts] `{lint=true, glb=true, bakeMaterials?, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
- *   pathtrace=false|{samples, glassSamples, seed, denoise, look, exposure}, width=800, height=600, frame}`
+ *   pathtrace=false|{samples, glassSamples, seed, transparent, denoise, look, exposure}, width=800, height=600, frame}`
  */
 export async function evaluate(src, opts = {}) {
   await init();
@@ -534,6 +543,7 @@ export async function evaluate(src, opts = {}) {
         s.addImage(name, image?.width, image?.height, image?.rgba);
       }
     }
+    if (opts.transparent !== undefined) throw new RangeError('put transparent inside the pathtrace options');
     if (opts.seed !== undefined) throw new RangeError('put seed inside the pathtrace options');
     if (opts.glassSamples !== undefined) throw new RangeError('put glassSamples inside the pathtrace options');
     if (opts.studioSamples !== undefined && !opts.render && !opts.filmstrip) {

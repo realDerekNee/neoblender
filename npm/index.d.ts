@@ -128,7 +128,7 @@ export function openLightMix(bytes: Uint8Array): LightMix;
 export interface LightMix {
   /** glassSamples is present for larger glass budgets. Native seeds outside
    *  the JS sampling range are returned as exact decimal strings in seed64. */
-  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples' | 'seed'>> &
+  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples' | 'seed' | 'transparent'>> &
     Pick<PathtraceOptions, 'glassSamples'> &
     ({ seed: number; seed64?: never } | { seed?: never; seed64: string })>;
   /** Original layered capture and display settings, without preview edits. */
@@ -148,6 +148,8 @@ export interface PathtraceOptions {
   samples?: number;
   /** Total samples on directly visible glass. Must be at least samples. */
   glassSamples?: number;
+  /** Straight-alpha still. The world remains visible through glass and in reflections. */
+  transparent?: boolean;
   /** CPU sample pattern, 0 through 4294967295. Default 42. */
   seed?: number;
   frame?: number;
@@ -163,6 +165,8 @@ export interface PathtraceResult {
     denoiser: string;
     /** Present when an AgX or AgX Punchy display transform was applied. */
     agx_profile?: string;
+    /** Present when a transparent film was requested. */
+    transparent?: true;
     /** Present for an explicitly selected sample pattern. */
     seed?: number;
     /** Both counts are present only when the glass budget exceeds the base. */
