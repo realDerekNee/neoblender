@@ -414,8 +414,11 @@ neoblender eval examples/02_studio_product_turntable.nb --device cpu \
   --glass-samples 24 --temporal-filter --json
 ```
 
-For short exposures, `--temporal-filter` can reduce residual shimmer
-after spatial denoising. Start with the default seed cycle. Add
+At zero shutter, `--temporal-filter` can reduce residual shimmer after
+spatial denoising. It checks the preceding frame. For offline rendering,
+replace it with `--temporal-filter=centered` to check the following frame
+as well. The two-sided filter delays delivery by one frame. Start with
+the default seed cycle. Add
 `--seed 42` for a more stable pattern if the shot still flickers.
 This is optional and adds work. The filter requires a denoised
 path-traced movie, zero shutter and at least 4 × 4 pixels. It selects
@@ -424,13 +427,18 @@ the CPU on auto and rejects an explicit GPU, `--no-temporal`,
 with a rigid movie. A clip composed of separately sampled scenes
 cannot guarantee stable object identities.
 
-The first frame is unchanged. Subsequent frames match a centre ray
-against the preceding camera and rigid object pose, rejecting depth
+The one-sided filter leaves the first frame unchanged. The centred
+filter uses the next frame at the start and the preceding frame at
+the end. A self-contained clip of one frame stays unchanged.
+Both match a centre ray against each neighbour's camera and rigid
+object pose, rejecting depth
 disagreements, other objects, off-screen points and skinned surfaces.
 A 3 × 3 neighbourhood tests the projected image against the current one.
 A reflection may be more stable at the original screen coordinates.
 That candidate needs matching object identities and a smaller patch
-error. Coherent colour changes reduce the history weight. Corrections
+error. Coherent colour changes reduce the history weight. When both
+predictions pass these tests and agree closely, they get more weight.
+Neither neighbour can outweigh the current observation. Corrections
 are limited to eight display levels per channel before film grain.
 The pinhole estimate is approximate around thin, transparent and
 out-of-focus edges. Inspect fast reflections and animated textures.
@@ -441,37 +449,43 @@ even when the visible surface behind it sets the sampling budget.
 These decisions cost one temporary byte per pixel when needed.
 Randomised lens, path and guide rays keep their own sample sequences.
 
-Only the preceding spatially denoised image and surface data survive
-between frames (12 bytes per pixel plus object poses). The filter uses
-short bands of scratch memory. It never feeds its blend into the next
-comparison. Exact holds retain the original observations and still
-advance the previous frame. An explicit `--mp4-range` starting after
-the first frame traces one extra predecessor so a cut has the same
-pixels as the corresponding full sequence. A standalone range starts
-fresh.
+Each retained observation has a spatially denoised RGBA image and
+a surface map, totalling 12 bytes per pixel plus object poses.
+The one-sided filter keeps one observation between frames and the
+centred filter keeps up to two. The current input, output, bands of
+scratch space and optional static frame cache are additional. A blend
+never re-enters the filter. Exact holds reuse the original observations.
+An aligned `--mp4-range` starting after the first frame traces one
+predecessor. The centred filter also traces one successor when the
+range ends early. This matches the corresponding full sequence before
+encoding. These extra traces matter for short cuts.
 
-JSON reports `temporal_filter: "cpu-reproject"`, `temporal_history_pixels`
+JSON reports `temporal_filter` (`cpu-reproject` or `cpu-centered`),
+`temporal_history_pixels`
 (the total number of changed pixels), `temporal_ms` (included in CPU
-render time) and `cpu_preroll_frames` (zero or one). `cpu_traced_frames`
+render time) and `cpu_preroll_frames` (zero or one). The centred mode
+also reports `cpu_postroll_frames` (zero or one). `cpu_traced_frames`
 still counts only delivered frames that required fresh tracing.
-In Rust, use `VideoSampling::CpuReproject { seed: None, glass_samples: 24 }`
-and `VideoRange::on_timeline` for aligned cuts.
+In Rust, use `VideoSampling::CpuReproject` or `VideoSampling::CpuCentered`
+with the same fields, e.g. `{ seed: None, glass_samples: 24 }`. Use
+`VideoRange::on_timeline` for aligned cuts. A standalone range starts
+and ends without outside observations.
 
 With CPU OIDN, AgX, `NB_VIDEO_RGB=1` and `NB_ADAPTIVE=0`, these
 comparisons use the error metric described under repeatable sampling.
-The first number in each pair uses the default four-seed cycle, the
-second adds only the temporal filter. PSNR is in dB (higher is better).
+All three runs use the same four-seed cycle. Read each row from
+unfiltered, to one-sided, to centred. Higher PSNR in dB is better.
 Lower RMS means less change in the signed luma error.
 
 | Scene | Frames | Size | SPP / reference | Pooled RGB PSNR | Temporal RMS |
 | --- | --- | --- | --- | --- | --- |
-| Studio product | 0–60 | 640 × 480 | 12 with 24 on glass / 512 | 40.18 → 40.50 | 2.95 → 2.76 |
-| Robot arm | 12–36 | 320 × 240 | 12 / 256 | 43.48 → 44.22 | 2.08 → 1.76 |
-| Pavilion | 18–42 | 384 × 216 | 12 / 256 | 41.06 → 41.48 | 2.92 → 2.72 |
-| Zephyr | 3–27 | 400 × 240 | 12 / 256 | 33.05 → 33.22 | 6.41 → 6.16 |
+| Studio product | 0–60 | 640 × 480 | 12 with 24 on glass / 512 | 40.18 → 40.50 → 40.78 | 2.95 → 2.76 → 2.62 |
+| Robot arm | 12–36 | 320 × 240 | 12 / 256 | 43.48 → 44.22 → 44.78 | 2.08 → 1.76 → 1.55 |
+| Pavilion | 18–42 | 384 × 216 | 12 / 256 | 41.06 → 41.48 → 41.91 | 2.92 → 2.72 → 2.53 |
+| Zephyr | 3–27 | 400 × 240 | 12 / 256 | 33.05 → 33.22 → 33.35 | 6.41 → 6.16 → 5.99 |
 
-The last three clips include one warm-up pose outside the measured
-range. The reference frames are independently sampled stills and retain
+The last three clips use aligned cuts with the extra poses described
+above. The reference frames are independently sampled stills and retain
 some noise. The results are scene-specific. Fast blades in particular
 can still need more samples or an exposure with motion blur.
 

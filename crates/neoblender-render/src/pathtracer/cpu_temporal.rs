@@ -1,5 +1,5 @@
-//! Match primary surface IDs and depths against a single previous
-//! observation. Keep pixels before the artistic look and per-frame grain.
+//! Match primary surface IDs and depths in adjacent independent observations.
+//! Keep pixels before the artistic look and per-frame grain.
 use super::{
     add,
     cpu_samples::{primary, Targets},
@@ -30,6 +30,8 @@ pub(super) struct History {
     height: usize,
     current: Option<Arc<Observation>>,
     previous: Option<Sample>,
+    // Centred mode delays one raw frame until its successor is available.
+    queued: Option<Sample>,
     pub ms: f64,
     pub changed: usize,
     pub min_changed: Option<usize>,
@@ -161,6 +163,7 @@ impl History {
             height,
             current: None,
             previous: None,
+            queued: None,
             ms: 0.,
             changed: 0,
             min_changed: None,
@@ -226,29 +229,57 @@ impl History {
     // The hold cache contains *independent* observations. Even on a hit
     // the predecessor advances, so the first moving frame sees the right
     // seed and geometry. A view or object change always retraces.
-    pub fn resolve(&mut self, pending: PendingAnimFrame) -> PendingAnimFrame {
-        let start = Instant::now();
+    fn observation(&mut self, pending: PendingAnimFrame) -> Sample {
         let pixels = match pending {
             PendingAnimFrame::Ready(frame) => Arc::new(frame),
             PendingAnimFrame::CpuHold(frame) => frame,
             #[allow(unreachable_patterns)]
             _ => unreachable!("CPU observations require CPU sampling"),
         };
-        let state = self
-            .current
-            .take()
-            .unwrap_or_else(|| Arc::clone(&self.previous.as_ref().expect("cache hits follow a trace").state));
-        let sample = Sample { pixels, state };
-        let result = match &self.previous {
-            Some(old) if !Arc::ptr_eq(&sample.pixels, &old.pixels) => {
-                let (filtered, changed) = sample.denoise(old, self.width, self.height);
-                self.changed += changed;
-                self.min_changed = Some(self.min_changed.map_or(changed, |n| n.min(changed)));
-                PendingAnimFrame::Ready(filtered)
-            }
-            _ => PendingAnimFrame::CpuHold(Arc::clone(&sample.pixels)),
+        let state = self.current.take().unwrap_or_else(|| {
+            let last = self
+                .queued
+                .as_ref()
+                .or(self.previous.as_ref())
+                .expect("cache hits follow a trace");
+            Arc::clone(&last.state)
+        });
+        Sample { pixels, state }
+    }
+
+    fn emit(&mut self, sample: Sample, following: Option<&Sample>) -> PendingAnimFrame {
+        let mut neighbours = self
+            .previous
+            .iter()
+            .chain(following)
+            .filter(|other| !Arc::ptr_eq(&sample.pixels, &other.pixels));
+        let result = if let Some(first) = neighbours.next() {
+            let (filtered, changed) = sample.denoise(first, neighbours.next(), self.width, self.height);
+            self.changed += changed;
+            self.min_changed = Some(self.min_changed.map_or(changed, |n| n.min(changed)));
+            PendingAnimFrame::Ready(filtered)
+        } else {
+            PendingAnimFrame::CpuHold(Arc::clone(&sample.pixels))
         };
         self.previous = Some(sample);
+        result
+    }
+
+    pub fn resolve(&mut self, pending: PendingAnimFrame) -> PendingAnimFrame {
+        let start = Instant::now();
+        let sample = self.observation(pending);
+        let result = self.emit(sample, None);
+        self.ms += start.elapsed().as_secs_f64() * 1e3;
+        result
+    }
+
+    // A cut can pass the observation just beyond its end here. At the
+    // end of the timeline, None flushes the last frame with one neighbour.
+    pub fn centered(&mut self, pending: Option<PendingAnimFrame>) -> Option<PendingAnimFrame> {
+        let start = Instant::now();
+        let next = pending.map(|frame| self.observation(frame));
+        let result = self.queued.take().map(|center| self.emit(center, next.as_ref()));
+        self.queued = next;
         self.ms += start.elapsed().as_secs_f64() * 1e3;
         result
     }
@@ -308,51 +339,72 @@ impl Sample {
         })
     }
 
-    fn denoise(&self, prev: &Self, w: usize, h: usize) -> (ImageBuffer, usize) {
-        let motion = self
-            .state
+    fn motion_from(&self, other: &Self) -> Vec<Motion> {
+        self.state
             .worlds
             .iter()
-            .zip(&prev.state.worlds)
+            .zip(&other.state.worlds)
             .map(|(&a, &b)| Motion::between(a, b))
-            .collect::<Vec<_>>();
+            .collect()
+    }
+
+    fn denoise(&self, prev: &Self, next: Option<&Self>, w: usize, h: usize) -> (ImageBuffer, usize) {
+        let motion = self.motion_from(prev);
         let view = Reprojection::new(&self.state, &prev.state, &motion, w, h);
+        let following = next.map(|other| (other, self.motion_from(other)));
+        let second = following
+            .as_ref()
+            .map(|&(other, ref motion)| (other, Reprojection::new(&self.state, &other.state, motion, w, h)));
         let mut image = (*self.pixels).clone();
         // Stream bands with one halo row on each side. Avoid a second
         // full-sized float history at high resolutions.
         // Schedule a whole number of bands per worker when possible.
-        // A 24-row cap bounds scratch with the stored residual energies.
+        // Two neighbours share the same 24-row scratch budget plus halos.
         let rows = {
+            let cap = if next.is_some() { 12 } else { 24 };
             let workers = rayon::current_num_threads();
-            let waves = h.div_ceil(24 * workers).max(2);
+            let waves = h.div_ceil(cap * workers).max(2);
             h.div_ceil(waves * workers).max(10)
         };
         let changed = image
             .rgba
             .par_chunks_mut(w * 4 * rows)
             .enumerate()
-            .map_init(Vec::new, |band, (row, target)| {
-                let mut changes = 0;
-                let start = row * rows * w;
-                let end = start + target.len() / 4;
-                let first = start.saturating_sub(w);
-                band.clear();
-                band.extend((first..(end + w).min(w * h)).map(|i| self.residual(prev, &view, i)));
-                for (j, rgba) in target.chunks_exact_mut(4).enumerate() {
-                    let i = start + j;
-                    if i < w || i >= w * (h - 1) || i % w == 0 || i % w == w - 1 {
-                        continue;
+            .map_init(
+                || (Vec::new(), Vec::new()),
+                |(band, later), (row, target)| {
+                    let mut changes = 0;
+                    let start = row * rows * w;
+                    let end = start + target.len() / 4;
+                    let first = start.saturating_sub(w);
+                    let range = first..(end + w).min(w * h);
+                    band.clear();
+                    band.extend(range.clone().map(|i| self.residual(prev, &view, i)));
+                    if let Some((other, mapping)) = &second {
+                        later.clear();
+                        later.extend(range.map(|i| self.residual(other, mapping, i)));
                     }
-                    if let Some(delta) = correction(band, i - first, w) {
-                        let original = [rgba[0], rgba[1], rgba[2]];
-                        for k in 0..3 {
-                            rgba[k] = (rgba[k] as f32 + delta[k]).round() as u8;
+                    for (j, rgba) in target.chunks_exact_mut(4).enumerate() {
+                        let i = start + j;
+                        if i < w || i >= w * (h - 1) || i % w == 0 || i % w == w - 1 {
+                            continue;
                         }
-                        changes += usize::from(original != rgba[..3]);
+                        let delta = if second.is_some() {
+                            combine(proposal(band, i - first, w), proposal(later, i - first, w))
+                        } else {
+                            correction(band, i - first, w)
+                        };
+                        if let Some(delta) = delta {
+                            let original = [rgba[0], rgba[1], rgba[2]];
+                            for k in 0..3 {
+                                rgba[k] = (rgba[k] as f32 + delta[k]).round() as u8;
+                            }
+                            changes += usize::from(original != rgba[..3]);
+                        }
                     }
-                }
-                changes
-            })
+                    changes
+                },
+            )
             .sum();
         (image, changed)
     }
@@ -381,7 +433,13 @@ impl Delta {
     }
 }
 
-fn correction(band: &[Option<Residual>], i: usize, w: usize) -> Option<Rgb> {
+struct Proposal {
+    change: Rgb,
+    error: f32,
+    incoherent: f32,
+}
+
+fn proposal(band: &[Option<Residual>], i: usize, w: usize) -> Option<Proposal> {
     let p = band[i]?;
     // Zero residuals still count in the neighbours' support.
     if p.projected.power == 0. && p.screen.unwrap_or_default().power == 0. {
@@ -417,12 +475,57 @@ fn correction(band: &[Option<Residual>], i: usize, w: usize) -> Option<Rgb> {
     } else {
         (p.projected, projected.sum)
     };
-    // Coherent colour change (e.g. a passing shadow) is not random
-    // variation. Reject it, and never correct more than eight display
-    // levels per channel. A single observation supplies at most half.
+    // A coherent colour change (e.g. a passing shadow) is not random
+    // variation. Reject it even if the centre residual is small.
     let incoherent = (1. - energy(scale(sum, 1. / count)) / (error + 0.01)).max(0.);
-    let weight = 0.5 * incoherent * (1. - error / (32. * 32.)).max(0.);
-    Some(change.sum.map(|v| (v * weight).clamp(-8., 8.)))
+    Some(Proposal {
+        change: change.sum,
+        error,
+        incoherent,
+    })
+}
+
+fn limit(change: Rgb) -> Rgb {
+    change.map(|v| v.clamp(-8., 8.))
+}
+
+impl Proposal {
+    fn weight(&self, confidence: f32) -> f32 {
+        0.5 * confidence * (1. - self.error / (32. * 32.)).max(0.)
+    }
+
+    fn single(self) -> Rgb {
+        limit(scale(self.change, self.weight(self.incoherent)))
+    }
+}
+
+fn correction(band: &[Option<Residual>], i: usize, w: usize) -> Option<Rgb> {
+    proposal(band, i, w).map(Proposal::single)
+}
+
+fn combine(a: Option<Proposal>, b: Option<Proposal>) -> Option<Rgb> {
+    // A rejected prediction must never raise the opposite one's weight.
+    let accepted = |p: &Proposal| p.incoherent > 0. && p.error < 32. * 32.;
+    let (a, b) = match (a.filter(accepted), b.filter(accepted)) {
+        (Some(a), Some(b)) => (a, b),
+        (Some(p), None) | (None, Some(p)) => return Some(p.single()),
+        (None, None) => return None,
+    };
+    // Two independent predictions that agree more closely than their
+    // local errors suggest can tolerate a less conservative noise test.
+    let ratio = (energy(sub(a.change, b.change)) / (a.error + b.error + 0.01)).min(1.);
+    let contribution = |p: &Proposal| {
+        let root = p.incoherent.sqrt();
+        let w = p.weight(root + (p.incoherent - root) * ratio);
+        // Convert the pair weight to a count relative to the current
+        // frame. Either neighbour can contribute at most one observation.
+        w / (1. - w)
+    };
+    let (x, y) = (contribution(&a), contribution(&b));
+    Some(limit(scale(
+        add(scale(a.change, x), scale(b.change, y)),
+        1. / (1. + x + y),
+    )))
 }
 
 #[cfg(test)]
@@ -561,6 +664,74 @@ mod tests {
             ..sample
         });
         assert_eq!(correction(&patch, 4, 3).unwrap(), [0.; 3]);
+    }
+
+    #[test]
+    fn two_sided_prediction_is_symmetric_bounded_and_rejects_foreign_evidence() {
+        let red = |d| Proposal {
+            change: [d, 0., 0.],
+            error: 100.,
+            incoherent: 0.5,
+        };
+        assert_eq!(combine(Some(red(6.)), Some(red(-6.))), Some([0.; 3]));
+        assert_eq!(
+            combine(Some(red(6.)), Some(red(4.))),
+            combine(Some(red(4.)), Some(red(6.)))
+        );
+        assert!(combine(Some(red(6.)), Some(red(6.))).unwrap()[0] > red(6.).single()[0]);
+        assert_eq!(combine(Some(red(62.)), Some(red(62.))).unwrap()[0], 8.);
+        assert_eq!(combine(Some(red(-62.)), Some(red(-62.))).unwrap()[0], -8.);
+        for rejected in [
+            None,
+            Some(Proposal {
+                incoherent: 0.,
+                ..red(10.)
+            }),
+            Some(Proposal {
+                error: 1024.,
+                ..red(2.)
+            }),
+        ] {
+            assert_eq!(combine(rejected, Some(red(6.))), Some(red(6.).single()));
+        }
+        assert!(combine(None, None).is_none());
+    }
+
+    #[test]
+    fn centered_window_delays_one_image_and_never_blends_filtered_pixels() {
+        let pixel = |r: u8| {
+            let mut img = ImageBuffer::new(5, 5, [90, 90, 90, 255]);
+            img.rgba[48] = r;
+            Arc::new(img)
+        };
+        let read = |frame: Option<PendingAnimFrame>| match frame.unwrap() {
+            PendingAnimFrame::Ready(v) => v.rgba[48],
+            PendingAnimFrame::CpuHold(v) => v.rgba[48],
+            #[allow(unreachable_patterns)]
+            _ => unreachable!(),
+        };
+        let mut history = History::new(5, 5);
+        assert!(history.centered(None).is_none());
+        history.current = Some(Arc::new(observation()));
+        let one = pixel(80);
+        let two = pixel(90);
+        let three = pixel(100);
+        assert!(history.centered(Some(PendingAnimFrame::CpuHold(one.clone()))).is_none());
+        let first = read(history.centered(Some(PendingAnimFrame::CpuHold(two.clone()))));
+        let center = read(history.centered(Some(PendingAnimFrame::CpuHold(three.clone()))));
+        let last = read(history.centered(None));
+        assert!((81..90).contains(&first));
+        assert_eq!(center, 90);
+        assert!((91..100).contains(&last));
+        assert_eq!(history.changed, 2);
+        assert_eq!(history.min_changed, Some(0));
+        assert!(history.centered(None).is_none());
+        assert_eq!((one.rgba[48], two.rgba[48], three.rgba[48]), (80, 90, 100));
+        let mut single = History::new(5, 5);
+        single.current = Some(Arc::new(observation()));
+        assert!(single.centered(Some(PendingAnimFrame::CpuHold(one))).is_none());
+        assert_eq!(read(single.centered(None)), 80);
+        assert_eq!(single.changed, 0);
     }
 
     #[test]

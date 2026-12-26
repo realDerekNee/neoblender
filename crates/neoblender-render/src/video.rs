@@ -86,7 +86,8 @@ pub struct VideoOptions {
     /// Number of stratified sub-frame steps for object motion blur when `shutter > 0.0`.
     pub motion_steps: u32,
     /// Enable history where supported, and the default CPU four-seed cycle.
-    /// For explicit CPU filtering choose [`VideoSampling::CpuReproject`].
+    /// For explicit CPU filtering choose [`VideoSampling::CpuReproject`]
+    /// or [`VideoSampling::CpuCentered`].
     pub temporal_stability: bool,
 }
 
@@ -324,6 +325,13 @@ pub enum VideoSampling {
         seed: Option<u32>,
         glass_samples: u32,
     },
+    /// Combine the immediately preceding and following independent
+    /// observations. Delays output by one frame. At a timeline boundary
+    /// only the available neighbour is used. Zero shutter only.
+    CpuCentered {
+        seed: Option<u32>,
+        glass_samples: u32,
+    },
 }
 
 impl VideoSampling {
@@ -331,7 +339,8 @@ impl VideoSampling {
         match self {
             Self::CpuGlass(n)
             | Self::CpuSeeded { glass_samples: n, .. }
-            | Self::CpuReproject { glass_samples: n, .. } => n,
+            | Self::CpuReproject { glass_samples: n, .. }
+            | Self::CpuCentered { glass_samples: n, .. } => n,
             _ => 0,
         }
     }
@@ -339,16 +348,17 @@ impl VideoSampling {
     fn seed(self) -> Option<u32> {
         match self {
             Self::CpuSeeded { seed, .. } => Some(seed),
-            Self::CpuReproject { seed, .. } => seed,
+            Self::CpuReproject { seed, .. } | Self::CpuCentered { seed, .. } => seed,
             _ => None,
         }
     }
 
+    fn filtered(self) -> bool {
+        matches!(self, Self::CpuReproject { .. } | Self::CpuCentered { .. })
+    }
+
     fn device(self, device: RenderDevice) -> RenderDevice {
-        if matches!(
-            self,
-            Self::CpuGlass(_) | Self::CpuSeeded { .. } | Self::CpuReproject { .. }
-        ) {
+        if self.filtered() || matches!(self, Self::CpuGlass(_) | Self::CpuSeeded { .. }) {
             RenderDevice::Cpu
         } else {
             device
@@ -364,7 +374,7 @@ impl VideoSampling {
         options: VideoOptions,
         device: RenderDevice,
     ) -> Result<(), String> {
-        if !matches!(self, Self::CpuReproject { .. }) {
+        if !self.filtered() {
             return Ok(());
         }
         if device == RenderDevice::Gpu {
@@ -415,6 +425,7 @@ pub fn render_video_mp4_with_sampling(
             ready: frames,
             count: frames.len(),
             first_index: 0,
+            has_next: false,
             eval_at,
         },
         width,
@@ -457,11 +468,16 @@ pub fn render_studio_timeline(
 pub struct VideoRange {
     frames: std::ops::RangeInclusive<u32>,
     first_index: usize,
+    has_next: bool,
 }
 
 impl From<std::ops::RangeInclusive<u32>> for VideoRange {
     fn from(frames: std::ops::RangeInclusive<u32>) -> Self {
-        Self { frames, first_index: 0 }
+        Self {
+            frames,
+            first_index: 0,
+            has_next: false,
+        }
     }
 }
 
@@ -478,6 +494,7 @@ impl VideoRange {
         }
         Ok(Self {
             first_index: (*frames.start() - start) as usize,
+            has_next: *frames.end() < end,
             frames,
         })
     }
@@ -508,6 +525,7 @@ pub fn render_timeline_mp4_with_sampling(
     let VideoRange {
         frames: range,
         first_index,
+        has_next,
     } = range.into();
     if range.is_empty() {
         return Err("Cannot render video: empty timeline range".into());
@@ -554,6 +572,7 @@ pub fn render_timeline_mp4_with_sampling(
     let input = FrameSource {
         ready: &head,
         first_index,
+        has_next,
         count,
         eval_at: if fixed { None } else { Some(&eval) },
     };
@@ -576,6 +595,7 @@ pub fn render_timeline_mp4_with_sampling(
 /// by lazily sampled scene times (a single repeated pose for a fixed scene).
 struct FrameSource<'a> {
     first_index: usize,
+    has_next: bool,
     ready: &'a [EvaluatedFrame],
     count: usize,
     eval_at: Option<&'a dyn Fn(f64) -> EvaluatedFrame>,
@@ -623,7 +643,8 @@ fn render_clip(
     let is_gif = encoder::destination(width, height, out_path)?;
 
     let path_traced = matches!(mode, VideoMode::PathTrace { .. });
-    let paired = matches!(sampling, VideoSampling::CpuReproject { .. });
+    let paired = sampling.filtered();
+    let centered = matches!(sampling, VideoSampling::CpuCentered { .. });
     // The explicit CPU filter also uses the still path tracer, including ray visibility.
     let stills = path_traced
         && !paired
@@ -793,7 +814,7 @@ fn render_clip(
                         |eval| Cow::Owned(eval(frames[0].frame - 1.)),
                     );
                     let warm = renderer.trace_exposure(scene, prior.as_ref(), std::iter::empty(), first_index - 1);
-                    renderer.resolve_cpu_observation(warm);
+                    let _ = renderer.resolve_cpu_observation(Some(warm), false);
                     renderer.stats.frames_rendered -= 1;
                     renderer.stats.cpu_frames -= 1;
                     renderer.stats.cpu_preroll_frames = 1;
@@ -1013,9 +1034,34 @@ fn render_clip(
                     } else {
                         pending
                     };
-                    let pending = renderer.resolve_cpu_observation(pending);
-                    if tx.send(pending).is_err() {
-                        break;
+                    if let Some(frame) = renderer.resolve_cpu_observation(Some(pending), centered) {
+                        if tx.send(frame).is_err() {
+                            break;
+                        }
+                    }
+                }
+                if centered && !writer.is_finished() {
+                    // An aligned cut gets the same right neighbour as the
+                    // full sequence. A self-contained clip ends here.
+                    let following = input.has_next.then(|| {
+                        use std::borrow::Cow;
+                        let next = eval_at.map_or_else(
+                            || Cow::Borrowed(&frames[0]),
+                            |eval| Cow::Owned(eval(frames[0].frame + input.count as f64)),
+                        );
+                        let frame = renderer.trace_exposure(
+                            scene,
+                            next.as_ref(),
+                            std::iter::empty(),
+                            first_index + input.count,
+                        );
+                        renderer.stats.frames_rendered -= 1;
+                        renderer.stats.cpu_frames -= 1;
+                        renderer.stats.cpu_postroll_frames = 1;
+                        frame
+                    });
+                    if let Some(frame) = renderer.resolve_cpu_observation(following, true) {
+                        let _ = tx.send(frame);
                     }
                 }
                 drop(tx);
@@ -1133,6 +1179,7 @@ mod tests {
             ready: &first,
             count: 100,
             first_index: 0,
+            has_next: false,
             eval_at: Some(&eval),
         };
         let mut it = source.iter();
@@ -1149,6 +1196,7 @@ mod tests {
             ready: &first[..1],
             count: 100,
             first_index: 0,
+            has_next: false,
             eval_at: None,
         };
         assert!(hold.iter().all(|p| std::ptr::eq(p.as_ref(), &first[0])));
@@ -1164,6 +1212,7 @@ mod tests {
             ready: &poses,
             count: 4,
             first_index: 0,
+            has_next: false,
             eval_at: Some(&|_| panic!("unexpected whole-frame evaluation")),
         };
         assert!(source.iter().zip(&poses).all(|(p, f)| std::ptr::eq(p.as_ref(), f)));

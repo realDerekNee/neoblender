@@ -439,6 +439,11 @@ neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product
 neoblender eval examples/02_studio_product_turntable.nb --device cpu \
   --pathtrace out/glass.png --glass-samples 24 -s 12 -W 640 -H 480 --json
 
+# Reduce shimmer with the two adjacent frames at zero shutter. CPU only.
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --mp4 out/steady.mp4 --mp4-pathtrace --temporal-filter=centered \
+  --glass-samples 24 -s 12 -W 640 -H 480 --json
+
 # Path-traced MP4 with motion blur
 # On CPU, 16 samples split across four poses give four paths per pose.
 neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \

@@ -43,7 +43,9 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    For more stable CPU path-traced movies, try `--seed 42` to repeat the pixel sample pattern
    across frames. Check for stationary noise. Omit it to retain the four-phase sampler.
    For a denoised CPU movie at zero shutter, `--temporal-filter` checks the previous frame
-   against the current camera, object and depth before blending. It can also run with a fixed seed.
+   against the current camera, object and depth before blending. For offline rendering, use
+   `--temporal-filter=centered` instead to check both adjacent frames. A cut may trace one
+   extra frame on each side. Both options support a fixed seed.
    Use the same seed on both the original still and any region edits.
    MCP `nb_render` modes `pathtrace` and `relight` accept `seed` from 0 through 4294967295.
    Keep that value fixed while relighting a capture.

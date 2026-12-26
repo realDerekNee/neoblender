@@ -436,6 +436,7 @@ fn eval_argument_error(flag: &str) -> String {
                 "--mp4-pathtrace",
                 "--no-temporal",
                 "--temporal-filter",
+                "--temporal-filter=centered",
                 "--revert",
             ]
             .iter(),
@@ -663,7 +664,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut shutter = 0.0f32;
     let mut motion_steps = 4u32;
     let mut no_temporal = false;
-    let mut temporal_filter = false;
+    let mut temporal_filter = None;
     let mut width = 800u32;
     let mut height = 600u32;
     let mut glass_samples: Option<u32> = None;
@@ -778,8 +779,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 motion_steps = parse_value(&args[i], &args[i + 1])?;
                 i += 2;
             }
-            "--temporal-filter" => {
-                temporal_filter = true;
+            flag @ ("--temporal-filter" | "--temporal-filter=centered") => {
+                if temporal_filter.replace(flag).is_some_and(|prior| prior != flag) {
+                    return Err("choose either --temporal-filter or --temporal-filter=centered".into());
+                }
                 i += 1;
             }
             "--no-temporal" => {
@@ -985,7 +988,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         pathtrace_out.is_some() && lightmix_out.is_none() && !revert,
         &mut device,
     )?;
-    if temporal_filter && (revert || !mp4_pathtrace || mp4_out.is_none()) {
+    if temporal_filter.is_some() && (revert || !mp4_pathtrace || mp4_out.is_none()) {
         return Err("--temporal-filter requires --mp4 and --mp4-pathtrace".into());
     }
     if guard && revert {
@@ -1068,9 +1071,19 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         motion_steps,
         temporal_stability: !no_temporal,
     };
-    let filter = temporal_filter.then_some(neoblender_render::video::VideoSampling::CpuReproject {
-        seed: explicit_seed,
-        glass_samples,
+    let filter = temporal_filter.map(|flag| {
+        use neoblender_render::video::VideoSampling;
+        if flag == "--temporal-filter=centered" {
+            VideoSampling::CpuCentered {
+                seed: explicit_seed,
+                glass_samples,
+            }
+        } else {
+            VideoSampling::CpuReproject {
+                seed: explicit_seed,
+                glass_samples,
+            }
+        }
     });
     if let Some(policy) = filter {
         let mode = VideoMode::PathTrace {
@@ -1614,9 +1627,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         if json_out {
             let mut details = video_details(&st, width, height, mode, wall_ms);
             details["frame_range"] = serde_json::json!(bounds);
-            if temporal_filter {
-                details["temporal_filter"] = serde_json::json!("cpu-reproject");
+            if let Some(flag) = temporal_filter {
+                let centered = flag == "--temporal-filter=centered";
+                details["temporal_filter"] = serde_json::json!(if centered { "cpu-centered" } else { "cpu-reproject" });
                 details["cpu_preroll_frames"] = serde_json::json!(st.cpu_preroll_frames);
+                if centered {
+                    details["cpu_postroll_frames"] = serde_json::json!(st.cpu_postroll_frames);
+                }
             }
             traced_artifact(
                 Path::new(p),
@@ -1896,6 +1913,7 @@ USAGE:
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)
       --mp4-range START:END  Inclusive scene frames for MP4 or GIF. CPU sampling stays aligned.
       --temporal-filter      Denoise CPU video with the previous frame (zero shutter)
+      --temporal-filter=centered  Use both adjacent frames (one-frame delay, CPU only)
       --no-temporal          Disable temporal processing and use independent CPU seeds
       --shutter F            Path-traced exposure in frames, 0 to 1 (default 0)
       --motion-steps N       Poses per exposure, sharing samples (default 4, CPU up to 64, GPU up to 16)
