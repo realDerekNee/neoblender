@@ -136,6 +136,8 @@ class SceneQueue(p.CheckedQueue):
 
 def stopped(out, exc):
     """Device and command limits take priority over an external encoder."""
+    if (out / "busy.json").exists() and not list((out / "tickets").glob("*-candidate")):
+        return dict(kind="busy_before_launch", ticket_requested=False, replay=False, sha256=digest(out / "busy.json"))
     path = max((out / "tickets").glob("*/lease.json"), key=lambda x: x.stat().st_mtime_ns, default=None)
     if path is None:
         return dict(kind="preflight", replay=False)
@@ -143,6 +145,8 @@ def stopped(out, exc):
     commands = meta.get("commands", [])
     evidence = dict(ticket=meta["ticket"], sha256=digest(path), replay=False,
                     rc=[c.get("rc") for c in commands], competitors=meta.get("competitors", []))
+    if not commands and str(exc) == "GPU busy again after FIFO, no worker started":
+        return dict(evidence, kind="busy_before_launch")
     if meta.get("watchdog"):
         return dict(evidence, kind="watchdog")
     for cmd in commands:
@@ -397,6 +401,12 @@ def eligible(capture, report):
 
 
 def run(opt, out, scratch, report):
+    for _ in capture_stages(opt, out, scratch, report):
+        pass
+
+
+def capture_stages(opt, out, scratch, report):
+    """Yield once outside any lease, only between capture arms. Never reuse timing data."""
     job = p.SCENES[opt.scene]
     ctx = Still(job, 0, out, scratch, None, p.BLENDER, scratch)
     ctx.summary, ctx.scratch = report, scratch
@@ -433,6 +443,9 @@ def run(opt, out, scratch, report):
                 for i, path in enumerate(ctx.layers.values()):
                     for name in ("native.json", "controls.json"):
                         shutil.copyfile(Path(path) / name, out / f"layer-{i}-{name}")
+            if not timing and role == "candidate":
+                write(out / "summary.json", report)
+                yield ctx
             arm = row["arms"][role] = {}
             ctx.collect(folder, role, seed, index, arm)
             if role == "cycles":

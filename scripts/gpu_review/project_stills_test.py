@@ -34,6 +34,13 @@ class ProjectStills(unittest.TestCase):
                 s.before_native(self.root, lambda: 100, 2)
         self.assertEqual(s.data(self.root / "busy.json"), dict(load_pct=[100, 100], ticket_requested=False))
 
+    def test_unclaimed_candidate_does_not_blame_previous_export(self):
+        s.write(self.root / "busy.json", dict(load_pct=[100] * 10, ticket_requested=False))
+        stop = s.stopped(self.root, TimeoutError("no ticket requested"))
+        self.assertEqual(stop["kind"], "busy_before_launch")
+        self.assertFalse(stop["ticket_requested"])
+        self.assertNotIn("ticket", stop)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

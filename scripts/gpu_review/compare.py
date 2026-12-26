@@ -39,10 +39,18 @@ def studio_fifo(context):
     # Use the installed client for turn-taking and the current 570 s lease watchdog.
     src = context / "instanced-throughput/.roots/HT2/bench/huge/studio_queue.py"
     check(digest(src) == digest(HUGE / "studio_queue.py"), "unexpected Studio FIFO client")
-    spec = importlib.util.spec_from_file_location("studio_queue", src)
-    client = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(client)
-    sys.modules["studio_queue"] = client
+    # A single process may stage several captures. Reuse only the same
+    # verified module object that leases.turn was originally bound to.
+    client = sys.modules.get("studio_queue")
+    if client is not None:
+        check(Path(client.__file__).resolve() == src.resolve() and
+              getattr(client, "_verified_hash", None) == digest(src), "changed Studio FIFO module")
+    else:
+        spec = importlib.util.spec_from_file_location("studio_queue", src)
+        client = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(client)
+        client._verified_hash = digest(src)
+        sys.modules["studio_queue"] = client
     import leases
     check(leases.turn is client.turn and leases.LIMIT == 570, "incompatible GPU lease")
     check((leases.LOCK.parent / ".gpu-queue").is_dir(), "missing shared GPU queue")

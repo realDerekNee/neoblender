@@ -49,3 +49,15 @@ acquisition. A busy timeout does not start the candidate. Visual runs under
 observation are excluded from timing. An optional private captures.json
 maps scene keys to full batch directories such as work-0123abcd. Both arms
 must come from the selected capture. Missing images stay missing.
+
+For busy machines `staged.py --artifacts METAL_PAIR --batch BATCH monster classroom junk-shop`
+prepares the registered visual pairs in order. Each control and export
+still has an independent FIFO ticket. Inputs remain in per-scene scratch
+directories while the caller waits outside the FIFO. Before the candidate
+the tool checks the mesh streams, original ticket hashes, film and executable
+again. A command error closes that scene permanently in this batch. The
+passive wait uses no GPU lease. On exhaustion the report retains the
+completed controls and records any unstarted arms explicitly.
+
+`probe_plot.py BLAS_DIR` produces a standalone SVG from the verified
+commands.csv. The two panels compare matched command prefixes only.
