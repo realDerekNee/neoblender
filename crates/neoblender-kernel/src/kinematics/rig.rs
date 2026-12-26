@@ -56,6 +56,43 @@ impl<'s> RigInputs<'s> {
     }
 }
 
+/// Reuse the indexed FK/IK inputs for multiple armatures. This only
+/// evaluates bone transforms, independent of meshes, cameras and objects.
+pub struct RigAnimation<'s> {
+    inputs: RigInputs<'s>,
+}
+
+impl<'s> RigAnimation<'s> {
+    pub fn new(scene: &'s neoblender_ir::Scene) -> Self {
+        let mut inputs = RigInputs::new(&scene.constraints);
+        for track in &scene.animations {
+            inputs.add(track);
+        }
+        Self { inputs }
+    }
+
+    /// Visit one frame at a time, with world-space rest-to-pose deltas
+    /// in bone-name order. The visitor can stop on any serialization error.
+    pub fn visit<'r, E>(
+        &self,
+        rig: &'r Rig,
+        frames: std::ops::RangeInclusive<u32>,
+        mut visitor: impl FnMut(u32, &std::collections::BTreeMap<&'r str, Mat4>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut solver = RigSolver::new(rig, &self.inputs);
+        let mut deltas = std::collections::BTreeMap::new();
+        for frame in frames {
+            if solver.solve_at(f64::from(frame)) {
+                for (i, bone) in rig.bones.iter().enumerate() {
+                    deltas.insert(bone.name.as_str(), solver.delta(i));
+                }
+            }
+            visitor(frame, &deltas)?;
+        }
+        Ok(())
+    }
+}
+
 struct Drive<'s> {
     track: Option<&'s AnimTrack>,
     limits: Option<Limits>,

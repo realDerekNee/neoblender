@@ -31,6 +31,19 @@ impl Timeline {
         u64::from(self.end_frame.saturating_sub(self.start_frame)) + 1
     }
 
+    /// Validate a dense pose export before constructing or serializing
+    /// any keys. Count each participating bone once per inclusive frame.
+    pub fn check_bone_samples(&self, bones: u64, purpose: &str) -> Result<(), String> {
+        const MAX_KEYS: u64 = 1 << 20;
+        let frames = self.frame_count_u64();
+        if frames.saturating_mul(bones) > MAX_KEYS {
+            return Err(format!(
+                "{purpose} exceeds {MAX_KEYS} bone samples ({frames} frames × {bones} bones). Shorten the timeline or split the clip"
+            ));
+        }
+        Ok(())
+    }
+
     pub fn duration_sec(&self) -> f64 {
         let fps = if self.fps.is_finite() && self.fps > 0.0 {
             self.fps
@@ -223,7 +236,6 @@ impl crate::Scene {
     /// when several effectors share a chain. Unrelated rigs and sparse object
     /// tracks do not consume the budget.
     pub fn ik_bake_rigs(&self) -> Result<std::collections::BTreeSet<&str>, String> {
-        const MAX_KEYS: u64 = 1 << 20;
         let mut ids = std::collections::BTreeSet::new();
         if self.rigs.is_empty() {
             return Ok(ids);
@@ -240,12 +252,7 @@ impl crate::Scene {
                 bones = bones.saturating_add(rig.bones.len() as u64);
             }
         }
-        let frames = self.timeline.frame_count_u64();
-        if frames.saturating_mul(bones) > MAX_KEYS {
-            return Err(format!(
-                "IK bake exceeds {MAX_KEYS} bone samples ({frames} frames × {bones} bones). Shorten the timeline or split the clip"
-            ));
-        }
+        self.timeline.check_bone_samples(bones, "IK bake")?;
         Ok(ids)
     }
 }
