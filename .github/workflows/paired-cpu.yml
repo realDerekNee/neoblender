@@ -1,0 +1,45 @@
+name: Paired CLI artifacts
+on:
+  push:
+    branches: [bench/agent-final5]
+permissions:
+  contents: read
+jobs:
+  build:
+    if: contains(github.event.head_commit.message, '[trial-mac]')
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        include:
+          - label: colorfix
+            sha: 7731339c46bbdb51b4f3b3531ce8824ed9b55a90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Release CLI
+        run: |
+          test "$(uname -m)" = arm64
+          test "$(git rev-parse HEAD)" = "${{ matrix.sha }}"
+          cargo build -j 2 --locked --release -p neoblender-cli --bin neoblender
+          mkdir trial
+          cp target/release/neoblender trial/
+          git rev-parse HEAD > trial/revision
+          rustc -Vv > trial/toolchain
+          cd trial
+          shasum -a 256 neoblender > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ matrix.label }}-arm64
+          path: trial
+          retention-days: 14
+          if-no-files-found: error
+      - name: Check argument and repair tests
+        run: cargo test --locked --release -j 2 -p neoblender-dsl --test first_picture -- --test-threads=2
