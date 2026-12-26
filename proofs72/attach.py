@@ -1,4 +1,4 @@
-"""Replay camera and decimal thirds controls at d9ad7ba9."""
+"""Replay frame translation and cut controls at c7e7b923."""
 from pathlib import Path
 
 src = Path('crates/neoblender-render/src')
