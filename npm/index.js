@@ -192,9 +192,16 @@ class LightMix {
     this._live();
     return this._settings;
   }
-  exr() {
+  exr(options = {}) {
     const mix = this._live();
-    return call(() => mix.exr());
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) {
+      throw new TypeError('exr expects an options object');
+    }
+    const { compression = 'none' } = options;
+    if (compression !== 'none' && compression !== 'zip') {
+      throw new RangeError('EXR compression must be none or zip');
+    }
+    return call(() => compression === 'zip' ? mix.exrZip() : mix.exr());
   }
   get groups() {
     return this._live().groups;

@@ -120,13 +120,13 @@ export interface LightMixDisplayOptions extends DisplayOptions {
   gains?: Record<string, number | readonly [number, number, number]>;
 }
 
-/** Reopen a saved NeoBlender LightMix EXR of at most 512 MiB. */
+/** Reopen a NeoBlender LightMix EXR (raw, ZIPS or ZIP). Input and expanded size are limited to 512 MiB. */
 export function openLightMix(bytes: Uint8Array): LightMix;
 
 export interface LightMix {
   readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame'>>>;
   /** Original layered capture and display settings, without preview edits. */
-  exr(): Uint8Array;
+  exr(options?: { compression?: 'none' | 'zip' }): Uint8Array;
   /** Includes world and emissive, plus up to eight groups of active lights. */
   readonly groups: string[];
   /** Copy of the group's raw scene-linear RGB triples, in row-major order. */

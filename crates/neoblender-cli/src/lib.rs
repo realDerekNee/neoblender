@@ -362,6 +362,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--presets",
     "--lights",
     "--lightmix",
+    "--exr-compression",
     "--light-groups",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
@@ -559,6 +560,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut filmstrip_out: Option<String> = None;
     let mut pathtrace_out: Option<String> = None;
     let mut lightmix_out: Option<String> = None;
+    let mut exr_compression = None;
     let mut light_groups: Option<std::collections::BTreeMap<String, String>> = None;
     let mut blend_out: Option<String> = None;
     let mut cycles_out: Option<String> = None;
@@ -722,6 +724,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 shots_out = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--exr-compression" => {
+                exr_compression = Some(relight::Compression::parse(&args[i + 1])?);
+                i += 2;
+            }
             "--lightmix" => {
                 lightmix_out = Some(args[i + 1].clone());
                 i += 2;
@@ -845,6 +851,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     } else if light_groups.is_some() {
         return Err("--light-groups requires --lightmix".into());
+    } else if exr_compression.is_some() {
+        return Err("--exr-compression requires --lightmix".into());
     }
     if (region_arg.is_some() || revert) && pathtrace_out.is_none() {
         return Err("--region and --revert work on a path-traced still: add --pathtrace <out.png>".into());
@@ -1220,6 +1228,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             eval_frame_num,
             &opts,
             &light_groups.unwrap_or_default(),
+            exr_compression.unwrap_or_default(),
             Path::new(path),
             pathtrace_out.as_deref().map(Path::new),
         )?;
@@ -1653,6 +1662,7 @@ fn print_usage() {
 USAGE:
   neoblender relight <capture.exr> --out <out.png> [--gains <json>] [--look <view>] [--exposure <stops>]
   neoblender relight <capture.exr> --out <directory> --batch <edits.jsonl>
+  neoblender relight <capture.exr> --out <new.exr> --exr-compression zip|none
   neoblender eval <script.nb | -> [options]
     --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable); a written
                            .glb/.obj/.stl/.3mf is read back and compared with the scene (READBACK lines only
@@ -1663,6 +1673,7 @@ USAGE:
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --lightmix <out.exr>   Save full-frame light layers and effects. --pathtrace can share that capture
       --light-groups <json>  Map light IDs to at most eight analytic group names
+      --exr-compression zip|none  Lossless 16-row ZIP or uncompressed (default)
     --lights <out.png>     Six lighting balances of a studio shot (CPU or Metal)
     --shots <out.png>      Contact sheet of studio presets
     --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser

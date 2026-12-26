@@ -231,9 +231,11 @@ try {
 Keep your gain dictionary separately to reproduce an edit. A saved beauty
 pass can be displayed immediately. A new balance uses the host's denoiser.
 For exact transfer tests use the standard view and disable denoising at
-capture. The web limit is 512 MiB per EXR. Decoding and saving also require
-space for the JS byte array, WebAssembly memory and frame buffers. The reader
-accepts NeoBlender's uncompressed full-frame LightMix files only.
+capture. For lossless ZIP compression, call `mix.exr({ compression: 'zip' })`.
+Omit the argument or use `'none'` for legacy readers and faster local saves.
+`openLightMix` reads full-frame NeoBlender FLOAT captures with raw, ZIPS or
+ZIP scanlines. The file and its expanded form must each fit within 512 MiB.
+Allow additional space for JS bytes, WebAssembly memory and frame buffers.
 
 ## Progressive previews
 

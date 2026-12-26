@@ -946,12 +946,100 @@ fn lightmix_capture_batch_and_reopen_without_the_scene() {
         false,
     );
     assert!(!d.join("output.exr").exists());
+    assert_eq!(first["details"]["compression"], "none");
+    let zipped = run(
+        &[
+            "eval",
+            "scene.nb",
+            "-W",
+            "55",
+            "-H",
+            "31",
+            "-s",
+            "5",
+            "--device",
+            "cpu",
+            "--no-denoise",
+            "--lightmix",
+            "packed.exr",
+            "--exr-compression",
+            "zip",
+            "--light-groups",
+            r#"{"key":"box","fill":"box"}"#,
+            "--look",
+            "standard",
+            "--exposure",
+            "-0.5",
+            "--json",
+        ],
+        true,
+    );
+    let packed = &zipped["artifacts"][0]["details"];
+    assert_eq!(packed["compression"], "zip");
+    assert!(packed["bytes"].as_u64().unwrap() < first["details"]["bytes"].as_u64().unwrap());
+    run(
+        &[
+            "eval",
+            "scene.nb",
+            "--lightmix",
+            "bad.exr",
+            "--exr-compression",
+            "bad",
+            "--json",
+        ],
+        false,
+    );
+    run(&["eval", "scene.nb", "--exr-compression", "zip", "--json"], false);
     std::fs::remove_file(&src).unwrap();
     let saved = std::fs::read(d.join("capture.exr")).unwrap();
     let v = run(&["relight", "capture.exr", "--out", "restart.png", "--json"], true);
     assert_eq!(v["artifacts"][0]["details"]["trace_ms"], 0);
     let read = |file| std::fs::read(d.join(file)).unwrap();
     assert_eq!(read("restart.png"), read("still.png"));
+    run(&["relight", "packed.exr", "--out", "zipped.png", "--json"], true);
+    assert_eq!(read("zipped.png"), read("still.png"));
+    for (input, out, codec) in [
+        ("capture.exr", "repack.exr", "zip"),
+        ("packed.exr", "unpacked.exr", "none"),
+    ] {
+        let repack = run(
+            &["relight", input, "--out", out, "--exr-compression", codec, "--json"],
+            true,
+        );
+        assert_eq!(repack["artifacts"][0]["details"]["trace_ms"], 0);
+        assert_eq!(repack["artifacts"][0]["details"]["compression"], codec);
+    }
+    assert_eq!(read("repack.exr"), read("packed.exr"));
+    assert_eq!(read("unpacked.exr"), saved);
+    run(
+        &[
+            "relight",
+            "capture.exr",
+            "--out",
+            "capture.exr",
+            "--exr-compression",
+            "zip",
+            "--json",
+        ],
+        false,
+    );
+    run(
+        &[
+            "relight",
+            "capture.exr",
+            "--out",
+            "bad.exr",
+            "--exr-compression",
+            "zip",
+            "--gains",
+            "{}",
+            "--look",
+            "neutral",
+            "--json",
+        ],
+        false,
+    );
+    assert!(!d.join("bad.exr").exists());
     let edits = d.join("edits.jsonl");
     std::fs::write(&edits, "{}\n{\"gains\":{\"key\":0}}").unwrap();
     run(

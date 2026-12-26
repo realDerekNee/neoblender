@@ -636,6 +636,29 @@ pub struct LightMix {
 
 #[cfg(feature = "pathtrace")]
 impl LightMix {
+    fn export_exr(&self, zip: bool) -> Result<Vec<u8>, JsError> {
+        let frame = self.mixer.frame();
+        let size = u64::from(frame.height) * (16 + u64::from(frame.width) * (52 + 12 * frame.groups.len() as u64));
+        if size > 512 << 20 {
+            return Err(JsError::new("LightMix EXR exceeds the 512 MiB web limit"));
+        }
+        let mut bytes = Vec::with_capacity(if zip {
+            (size as usize).min(4 << 20)
+        } else {
+            size as usize + 4096
+        });
+        if zip {
+            frame.write_exr_zip(std::io::Cursor::new(&mut bytes))
+        } else {
+            frame.write_exr(&mut bytes)
+        }
+        .map_err(|e| JsError::new(&e.to_string()))?;
+        if bytes.len() > 512 << 20 {
+            return Err(JsError::new("LightMix EXR exceeds the 512 MiB web limit"));
+        }
+        Ok(bytes)
+    }
+
     fn image(&mut self, gains: &str, look: &str, exposure: f32) -> Result<neoblender_render::ImageBuffer, JsError> {
         let view = neoblender_render::ViewTransform::from_str_loose(look)
             .ok_or_else(|| JsError::new(&format!("unknown view transform '{look}'")))?;
@@ -658,17 +681,13 @@ impl LightMix {
 
     /// The original capture, independent of the last previewed balance.
     pub fn exr(&self) -> Result<Vec<u8>, JsError> {
-        let frame = self.mixer.frame();
-        let size = u64::from(frame.height) * (16 + u64::from(frame.width) * (52 + 12 * frame.groups.len() as u64));
-        if size > 512 << 20 {
-            return Err(JsError::new("LightMix EXR exceeds the 512 MiB web limit"));
-        }
-        let mut bytes = Vec::with_capacity(size as usize + 4096);
-        frame.write_exr(&mut bytes).map_err(|e| JsError::new(&e.to_string()))?;
-        if bytes.len() > 512 << 20 {
-            return Err(JsError::new("LightMix EXR exceeds the 512 MiB web limit"));
-        }
-        Ok(bytes)
+        self.export_exr(false)
+    }
+
+    /// As [Self::exr], with lossless ZIP compression.
+    #[wasm_bindgen(js_name = exrZip)]
+    pub fn exr_zip(&self) -> Result<Vec<u8>, JsError> {
+        self.export_exr(true)
     }
 
     #[wasm_bindgen(getter)]
