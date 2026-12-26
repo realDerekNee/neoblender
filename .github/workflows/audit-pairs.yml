@@ -1,0 +1,51 @@
+name: CPU review pairs
+on:
+  push:
+    branches: [audit/evidence-dec26]
+    paths: ['audit73/**', '.github/workflows/audit-pairs.yml']
+permissions:
+  contents: read
+jobs:
+  pairs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HB_DEVICE: cpu
+      NB_DEVICE: cpu
+      NB_DISABLE_METAL: '1'
+      NEOBLENDER_DAEMON: '0'
+      NB_THREADS: '2'
+      OMP_NUM_THREADS: '1'
+      RAYON_NUM_THREADS: '2'
+      NB_AGX_ANALYTIC: '1'
+      NB_DENOISER: guided
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 13bbe027d4ff2ad6f021dfbf03bcc93534045745
+          path: before-src
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+      - name: Build the two release CLIs on this runner
+        run: |
+          cargo build --locked --release --manifest-path before-src/Cargo.toml -p neoblender-cli --bin neoblender
+          cargo build --locked --release -p neoblender-cli --bin neoblender
+          mkdir results
+          lscpu > results/cpu.txt
+          rustc -Vv > results/rust.txt
+      - name: Paired renders
+        working-directory: audit73
+        run: |
+          python3 hdr73.py
+          python3 pairs.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: cpu-pairs
+          path: results/
+          retention-days: 7

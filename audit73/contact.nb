@@ -1,0 +1,4 @@
+floor=plane(18,18)|mat("matte_white",color=#f0eee7)
+body=box(1.12,1.06,1.12)|bevel(.085,sel="all",segs=4)|ground()|mat("car_paint",color=#26747b)
+accent=sphere(.36,segs=48,rings=24)|move(1.0,-.36,.36)|mat("car_paint",color=#dc7146)
+overlay=plane(1,1)|move(0,0,.02)|mat("matte_white",alpha=0)
