@@ -365,8 +365,8 @@ ray_visibility("right",camera=false)
                 let plane = ContactShadow::new(0., 0.45, 0.8).unwrap();
                 let tiles = Tiles::contact(ctx.cpu_tree().tree(), &cam, plane);
                 scenes_with_empty += usize::from(tiles.is_some());
-                if aperture > 0. {
-                    assert!(tiles.is_none());
+                if aperture > 0. && crop.is_none() {
+                    assert!(tiles.is_some());
                 }
                 // Include values left over from foreground colour dilation.
                 let mut full = (0..win.w * win.h)

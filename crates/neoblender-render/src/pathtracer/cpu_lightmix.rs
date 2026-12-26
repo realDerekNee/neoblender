@@ -313,35 +313,37 @@ env("solid",color=#c28d2e,strength=.4123)
             ctx.camera_background_map = mapped.then(|| map.clone());
             ctx.env = if sky { directional.clone() } else { flat.clone() };
             let win = Window::new(opts.width, opts.height, window);
-            let cam = CpuCam::from_rays(win, &rays, 0., 3.);
-            let pixels = (win.w * win.h) as usize;
-            let world = cpu_film::WorldTiles::new(&ctx, &cam, mode).unwrap();
-            let clear = (0..pixels).filter(|&i| world.at(i).is_some()).count();
-            assert!(clear > pixels / 4 && clear < pixels);
-            let mut fast = layers(&ctx, pixels);
-            let mut slow = Full(layers(&ctx, pixels));
-            let ideal = ideal_guide_samples(&ctx.mats, mode);
-            let samples = || CpuSamples::still(&ctx, opts.samples, opts.glass_samples);
-            let (a, b) = if adaptive {
-                let budget = crate::adaptive::Adaptive::new(opts.samples, 0.02, 4).unwrap();
-                (
-                    render_cpu_adaptive(&ctx, &cam, samples(), 0, mode, &ideal, budget, &mut fast),
-                    render_cpu_adaptive(&ctx, &cam, samples(), 0, mode, &ideal, budget, &mut slow),
-                )
-            } else {
-                (
-                    render_cpu_impl::<false>(&ctx, &cam, samples(), 73, None, mode, &ideal, &mut fast),
-                    render_cpu_impl::<false>(&ctx, &cam, samples(), 73, None, mode, &ideal, &mut slow),
-                )
-            };
-            assert!(a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
-            assert!(fast.depth == slow.0.depth);
-            assert!(fast.groups == slow.0.groups);
-            let lens = CpuCam::from_rays(win, &rays, 0.01, 3.);
-            assert!(cpu_film::WorldTiles::new(&ctx, &lens, mode).is_none());
-            ctx.fog_density = 0.03;
-            assert!(cpu_film::WorldTiles::new(&ctx, &cam, mode).is_none());
-            ctx.fog_density = 0.;
+            for aperture in [0., 0.035] {
+                let cam = CpuCam::from_rays(win, &rays, aperture, 3.);
+                let pixels = (win.w * win.h) as usize;
+                let world = cpu_film::WorldTiles::new(&ctx, &cam, mode).unwrap();
+                let clear = (0..pixels).filter(|&i| world.at(i).is_some()).count();
+                assert!(clear > pixels / 4 && clear < pixels);
+                let mut fast = layers(&ctx, pixels);
+                let mut slow = Full(layers(&ctx, pixels));
+                let ideal = ideal_guide_samples(&ctx.mats, mode);
+                let samples = || CpuSamples::still(&ctx, opts.samples, opts.glass_samples);
+                let (a, b) = if adaptive {
+                    let budget = crate::adaptive::Adaptive::new(opts.samples, 0.02, 4).unwrap();
+                    (
+                        render_cpu_adaptive(&ctx, &cam, samples(), 0, mode, &ideal, budget, &mut fast),
+                        render_cpu_adaptive(&ctx, &cam, samples(), 0, mode, &ideal, budget, &mut slow),
+                    )
+                } else {
+                    (
+                        render_cpu_impl::<false>(&ctx, &cam, samples(), 73, None, mode, &ideal, &mut fast),
+                        render_cpu_impl::<false>(&ctx, &cam, samples(), 73, None, mode, &ideal, &mut slow),
+                    )
+                };
+                assert!(a.0 == b.0 && a.1 == b.1 && a.2 == b.2);
+                assert!(fast.depth == slow.0.depth);
+                assert!(fast.groups == slow.0.groups);
+                let lens = CpuCam::from_rays(win, &rays, 0.01, 0.);
+                assert!(cpu_film::WorldTiles::new(&ctx, &lens, mode).is_none());
+                ctx.fog_density = 0.03;
+                assert!(cpu_film::WorldTiles::new(&ctx, &cam, mode).is_none());
+                ctx.fog_density = 0.;
+            }
         }
     }
 }

@@ -239,9 +239,11 @@ The renderer still reads the whole image to verify the pixel hash.
 
 ## Background tiles in CPU renders
 
-For pinhole stills, LightMix and CPU movie poses the tracer projects
+For CPU stills, LightMix and movie poses the tracer projects
 the binary BVH onto an 8 × 8 pixel grid. It expands the bounds for pixel
-jitter and clips them to the requested window. In a tile outside every
+jitter and aperture blur before clipping to the requested window. For a
+thin lens the bounds include the maximum circle of confusion over the
+whole depth interval, on both sides of the focus plane. In a tile outside every
 projected bound, primary rays cannot hit a surface. With a solid camera
 background the renderer can share sums for colour, albedo, depth and
 the adaptive convergence check, preserving the order of floating-point
@@ -249,8 +251,9 @@ additions. With a camera texture or a directional sky it still evaluates
 each camera sample at the original direction.
 
 Indirect, shadow and transmission rays always see the full scene.
-Aperture blur, volumes, bounds crossing the eye plane and the diagnostic
-glass split use the ordinary camera path. A scene filling the frame can
+Volumes, bounds crossing the eye plane, the diagnostic glass split and
+ill-conditioned lenses (such as an aperture radius larger than the focus
+distance) use the ordinary camera path. A scene filling the frame can
 spend a little extra time on projection with no tiles to skip.
 `NB_DEBUG=1` reports how many tiles can be skipped when projection succeeds.
 
@@ -276,8 +279,8 @@ during filtering. Fully transparent pixels are stored as zero RGBA.
   or fully covered prefixes can still miss very thin features. Set
   `NB_ADAPTIVE=off` for uniform sampling. Pixels already traced with
   the extra glass budget keep their full sample count.
-- Pinhole renders skip 8 × 8 tiles only when the projected scene bounds
-  exclude every filtered primary ray. Aperture blur and uncertain bounds
+- Both pinhole and thin-lens cameras skip 8 × 8 tiles only when the bounds
+  exclude every filtered ray across the aperture. Uncertain bounds
   use regular tracing. Set `NB_DEBUG=1` to see the skipped tile count
   when a mask is available.
 - Direct camera misses are clear. The environment still lights the subject
@@ -345,8 +348,8 @@ contribution to within half a display level on an 8-bit channel.
 Combine this asset over a backdrop in the same display colour space.
 
 The extra pass uses at least 16 shadow samples per eligible pixel and
-follows the base sample count above that. The pinhole camera projects
-nearby bounds onto the receiver so that empty tiles can be skipped.
+follows the base sample count above that. The camera projects nearby
+bounds onto the receiver, including defocus, so empty tiles can be skipped.
 For opaque blockers the nearest hit gives the falloff directly. For
 layered alpha the tracer samples a distance cutoff and accumulates
 transmittance up to it. Surfaces hidden from shadow rays use none of

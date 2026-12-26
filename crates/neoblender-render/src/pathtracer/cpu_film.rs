@@ -504,32 +504,37 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
         let tree = ctx.cpu_tree().tree();
         for (x, y, w, h) in [(0, 0, 157, 111), (2, 48, 143, 5), (97, 11, 55, 73), (4, 7, 23, 17)] {
             let win = Window::new(157, 111, Some(PixelRect { x, y, w, h }));
-            let cam = CpuCam::from_rays(win, &rays, 0., focus);
-            let size = (w * h) as usize;
-            let render = |cull: bool, adapt: bool| {
-                let mut film = Coverage {
-                    counts: vec![0; size],
-                    tiles: cull.then(|| Tiles::build(tree, &cam).unwrap()),
+            for (aperture, plane) in [(0., focus), (0.08, 2.), (0.04, 8.)] {
+                let cam = CpuCam::from_rays(win, &rays, aperture, plane);
+                let size = (w * h) as usize;
+                let render = |cull: bool, adapt: bool| {
+                    let mut film = Coverage {
+                        counts: vec![0; size],
+                        tiles: cull.then(|| Tiles::build(tree, &cam).unwrap()),
+                    };
+                    if let Some(m) = &film.tiles {
+                        assert!((0..size).any(|i| m.empty(i)));
+                    }
+                    let samples = CpuSamples::still(&ctx, 19, 23);
+                    let mode = CpuGuideMode::for_render(&ctx, true);
+                    let rgb = if adapt {
+                        let a = crate::adaptive::Adaptive::new(19, 0.04, 4).unwrap();
+                        render_cpu_adaptive(&ctx, &cam, samples, 7, mode, &[], a, &mut film)
+                    } else {
+                        render_cpu_impl::<false>(&ctx, &cam, samples, 7, None, mode, &[], &mut film)
+                    };
+                    (rgb, film.counts)
                 };
-                if let Some(m) = &film.tiles {
-                    assert!((0..size).any(|i| m.empty(i)));
-                }
-                let samples = CpuSamples::still(&ctx, 19, 23);
-                let mode = CpuGuideMode::for_render(&ctx, true);
-                let rgb = if adapt {
-                    let a = crate::adaptive::Adaptive::new(19, 0.04, 4).unwrap();
-                    render_cpu_adaptive(&ctx, &cam, samples, 7, mode, &[], a, &mut film)
-                } else {
-                    render_cpu_impl::<false>(&ctx, &cam, samples, 7, None, mode, &[], &mut film)
-                };
-                (rgb, film.counts)
-            };
-            for adaptive in [false, true] {
-                let baseline = render(false, adaptive);
-                let fast = render(true, adaptive);
-                assert!(baseline == fast, "window {x} {y} {w} {h} adaptive {adaptive}");
-                if x == 0 {
-                    assert!(fast.1.iter().any(|&v| v != 0 && v != 255));
+                for adaptive in [false, true] {
+                    let baseline = render(false, adaptive);
+                    let fast = render(true, adaptive);
+                    assert!(
+                        baseline == fast,
+                        "window {x} {y} {w} {h} adaptive {adaptive} aperture {aperture}"
+                    );
+                    if x == 0 {
+                        assert!(fast.1.iter().any(|&v| v != 0 && v != 255));
+                    }
                 }
             }
         }
@@ -545,6 +550,14 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=42)
         let empty = Tiles::build(&crate::bvh::Bvh::empty(), &cam).unwrap();
         assert!((0..111 * 81).all(|i| empty.empty(i)));
         cam.aperture = 0.01;
+        cam.focus = 4.;
+        assert!(Tiles::build(tree, &cam).is_some());
+        for f in [0., 0.001, f32::INFINITY, f32::NAN] {
+            cam.focus = f;
+            assert!(Tiles::build(tree, &cam).is_none());
+        }
+        cam.focus = focus;
+        cam.aperture = f32::NAN;
         assert!(Tiles::build(tree, &cam).is_none());
         cam.aperture = 0.;
         cam.eye = [0.; 3];
