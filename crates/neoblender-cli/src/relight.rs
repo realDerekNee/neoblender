@@ -183,11 +183,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let hdr = HdrFrame::read_exr(BufReader::new(File::open(input).map_err(|e| format!("{input}: {e}"))?))
         .map_err(|e| format!("{input}: {e}"))?;
     let load_ms = elapsed(t);
-    report_field(
-        "capture",
-        json!({"path":input,"load_ms":load_ms,"width":hdr.width,"height":hdr.height,"samples":hdr.options().samples,
-        "groups":hdr.groups.keys().collect::<Vec<_>>() }),
-    );
+    let opts = hdr.options();
+    let mut capture = json!({"path":input,"load_ms":load_ms,"width":hdr.width,"height":hdr.height,
+        "samples":opts.samples,"groups":hdr.groups.keys().collect::<Vec<_>>() });
+    if opts.glass_samples > opts.samples {
+        capture["glass_samples"] = json!(opts.glass_samples);
+    }
+    report_field("capture", capture);
     if let Some(compression) = repack {
         // A repack never overwrites its source, even through a link or alias.
         let file = File::create_new(out).map_err(|e| format!("{}: {e}", out.display()))?;

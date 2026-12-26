@@ -97,6 +97,16 @@ function uint(value, name, min = 0) {
   return value;
 }
 
+// A separate WASM method keeps older bindings callable and prevents an
+// unsupported module from silently discarding an extra JS argument.
+function focusedGlass(samples, glassSamples, method) {
+  uint(samples, 'samples', 1);
+  if (glassSamples === undefined || glassSamples === samples) return false;
+  uint(glassSamples, 'glassSamples', samples);
+  if (typeof method !== 'function') throw new NeoBlenderError('This build does not include glass sampling.', 'eval');
+  return true;
+}
+
 function frameNumber(frame) {
   if (frame !== undefined && !Number.isFinite(frame)) throw new RangeError('frame must be finite');
 }
@@ -375,27 +385,30 @@ export class Scene {
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 12, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, glassSamples, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+    if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
     }
     rasterSize(width, height, denoise ? 60 : 24);
     frameNumber(frame);
-    uint(samples, 'samples', 1);
+    const focus = focusedGlass(samples, glassSamples, this._s.renderPathtraceGlass);
     if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for renderPathtrace');
     if (!Number.isFinite(exposure) || !Number.isFinite(Math.fround(exposure))) {
       throw new RangeError('exposure must be finite in f32');
     }
     const t0 = performance.now();
-    const png = call(() =>
-      this._s.renderPathtrace(width, height, samples, frame, denoise, String(look), exposure),
-    );
+    const png = call(() => focus
+      ? this._s.renderPathtraceGlass(width, height, samples, frame, denoise, String(look), exposure, glassSamples)
+      : this._s.renderPathtrace(width, height, samples, frame, denoise, String(look), exposure));
     const st = JSON.parse(wasm.lastPathtraceStats());
-    return { png, stats: { total_ms: performance.now() - t0, denoiser: st.denoiser } };
+    const stats = { total_ms: performance.now() - t0, denoiser: st.denoiser };
+    if (focus) Object.assign(stats, { requested_spp: st.requested_spp, requested_glass_spp: st.requested_glass_spp });
+    return { png, stats };
   }
 
   /** Capture a frame for relighting without retracing or mutating the scene. */
-  captureLightMix({ width = 800, height = 600, frame, samples = 12, maxBounces = 12, seed = 42,
+  captureLightMix({ width = 800, height = 600, frame, samples = 12, glassSamples, maxBounces = 12, seed = 42,
     denoise = true, aliases = {} } = {}) {
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.captureLightMix !== 'function') {
@@ -403,16 +416,19 @@ export class Scene {
     }
     rasterSize(width, height, 76);
     frameNumber(frame);
-    uint(samples, 'samples', 1);
+    const focus = focusedGlass(samples, glassSamples, this._s.captureLightMixGlass);
     uint(maxBounces, 'maxBounces');
     uint(seed, 'seed');
     if (typeof denoise !== 'boolean') throw new TypeError('denoise must be a boolean for captureLightMix');
     const json = lightMap(aliases, true);
-    return new LightMix(call(() => this._s.captureLightMix(width, height, samples, frame, maxBounces, seed, denoise, json)));
+    return new LightMix(call(() => focus
+      ? this._s.captureLightMixGlass(width, height, samples, frame, maxBounces, seed, denoise, json, glassSamples)
+      : this._s.captureLightMix(width, height, samples, frame, maxBounces, seed, denoise, json)));
   }
 
   /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
-  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false } = {}) {
+  createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples } = {}) {
+    if (glassSamples !== undefined) throw new RangeError('glassSamples requires renderPathtrace or captureLightMix');
     if (!this._s) throw new Error('Scene has been freed');
     if (typeof this._s.createPreview !== 'function') {
       throw new NeoBlenderError('This build does not include path tracing.', 'eval');
@@ -463,7 +479,7 @@ export class Scene {
  * One-shot: evaluate a script and return what was asked for.
  * @param {string} src NeoBlender DSL
  * @param {object} [opts] `{lint=true, glb=true, bakeMaterials?, render=false|true|view, filmstrip=false, studioSamples=1, svg=false,
- *   pathtrace=false|{samples, denoise, look, exposure}, width=800, height=600, frame}`
+ *   pathtrace=false|{samples, glassSamples, denoise, look, exposure}, width=800, height=600, frame}`
  */
 export async function evaluate(src, opts = {}) {
   await init();
@@ -477,6 +493,7 @@ export async function evaluate(src, opts = {}) {
         s.addImage(name, image?.width, image?.height, image?.rgba);
       }
     }
+    if (opts.glassSamples !== undefined) throw new RangeError('put glassSamples inside the pathtrace options');
     if (opts.studioSamples !== undefined && !opts.render && !opts.filmstrip) {
       throw new RangeError('studioSamples requires render or filmstrip');
     }

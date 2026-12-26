@@ -261,7 +261,24 @@ pub mod core {
             look: &str,
             exposure: f32,
         ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
+            self.render_pathtrace_budget_png(width, height, samples, frame, denoise, look, exposure, samples)
+        }
+
+        #[cfg(feature = "pathtrace")]
+        #[allow(clippy::too_many_arguments)]
+        pub(super) fn render_pathtrace_budget_png(
+            &self,
+            width: u32,
+            height: u32,
+            samples: u32,
+            frame: Option<f64>,
+            denoise: bool,
+            look: &str,
+            exposure: f32,
+            glass_samples: u32,
+        ) -> Result<(Vec<u8>, f64, f64, &'static str), String> {
             use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
+            let glass_samples = super::glass_budget(samples, glass_samples)?;
             let view = ViewTransform::from_str_loose(look)
                 .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", look))?;
             let scene = &self.session.scene;
@@ -270,6 +287,7 @@ pub mod core {
                 width,
                 height,
                 samples,
+                glass_samples,
                 denoise,
                 view,
                 exposure,
@@ -316,9 +334,17 @@ pub fn version() -> String {
 pub fn features() -> String {
     let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg", "images"];
     if cfg!(feature = "pathtrace") {
-        f.push("pathtrace");
+        f.extend(["pathtrace", "glass-samples"]);
     }
     serde_json::to_string(&f).unwrap_or_default()
+}
+
+#[cfg(feature = "pathtrace")]
+fn glass_budget(samples: u32, glass_samples: u32) -> Result<u32, &'static str> {
+    if samples == 0 || glass_samples < samples {
+        return Err("samples must be positive and glassSamples must be at least samples");
+    }
+    Ok(if glass_samples == samples { 0 } else { glass_samples })
 }
 
 /// A modeling session (one scene). `eval(src, true)` matches `neoblender eval`; `eval(src, false)` applies
@@ -470,15 +496,37 @@ impl Session {
         look: &str,
         exposure: f32,
     ) -> Result<Vec<u8>, JsError> {
+        self.render_pathtrace_glass(width, height, samples, frame, denoise, look, exposure, samples)
+    }
+
+    /// Trace with a second total sample count on directly visible glass.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = renderPathtraceGlass)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_pathtrace_glass(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        denoise: bool,
+        look: &str,
+        exposure: f32,
+        glass_samples: u32,
+    ) -> Result<Vec<u8>, JsError> {
         let (png, trace_ms, denoise_ms, denoiser) = self
             .core
-            .render_pathtrace_png(width, height, samples, frame, denoise, look, exposure)
+            .render_pathtrace_budget_png(width, height, samples, frame, denoise, look, exposure, glass_samples)
             .map_err(|e| JsError::new(&e))?;
         PT_STATS.with(|s| {
-            *s.borrow_mut() = serde_json::json!({
+            let mut stats = serde_json::json!({
                 "trace_ms": trace_ms, "denoise_ms": denoise_ms, "denoiser": denoiser
-            })
-            .to_string()
+            });
+            if glass_samples > samples {
+                stats["requested_spp"] = samples.into();
+                stats["requested_glass_spp"] = glass_samples.into();
+            }
+            *s.borrow_mut() = stats.to_string()
         });
         Ok(png)
     }
@@ -498,12 +546,42 @@ impl Session {
         denoise: bool,
         aliases_json: &str,
     ) -> Result<LightMix, JsError> {
+        self.capture_light_mix_glass(
+            width,
+            height,
+            samples,
+            frame,
+            max_bounces,
+            seed,
+            denoise,
+            aliases_json,
+            samples,
+        )
+    }
+
+    /// Capture a LightMix frame with a second total count for visible glass.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = captureLightMixGlass)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture_light_mix_glass(
+        &self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        max_bounces: u32,
+        seed: u32,
+        denoise: bool,
+        aliases_json: &str,
+        glass_samples: u32,
+    ) -> Result<LightMix, JsError> {
         use neoblender_render::{render_hdr_grouped, PathTraceOptions, RenderDevice};
         let scene = &self.core.session.scene;
         let frame = self.core.frame_or_start(frame);
         if !frame.is_finite() || width == 0 || height == 0 || samples == 0 {
             return Err(JsError::new("invalid LightMix frame, dimensions or samples"));
         }
+        let glass_samples = glass_budget(samples, glass_samples).map_err(JsError::new)?;
         let aliases = serde_json::from_str(aliases_json)
             .map_err(|_| JsError::new("aliases must map light names to group names"))?;
         let ev = neoblender_kernel::evaluate_frame(scene, frame);
@@ -511,6 +589,7 @@ impl Session {
             width,
             height,
             samples,
+            glass_samples,
             denoise,
             max_bounces,
             seed: u64::from(seed),
@@ -641,9 +720,12 @@ impl LightMix {
     #[wasm_bindgen(getter)]
     pub fn settings(&self) -> String {
         let opts = self.mixer.frame().options();
-        serde_json::json!({"width":opts.width, "height":opts.height, "samples":opts.samples,
-            "look":opts.view.name(), "exposure":opts.exposure, "denoise":opts.denoise})
-        .to_string()
+        let mut settings = serde_json::json!({"width":opts.width, "height":opts.height, "samples":opts.samples,
+            "look":opts.view.name(), "exposure":opts.exposure, "denoise":opts.denoise});
+        if opts.glass_samples > opts.samples {
+            settings["glassSamples"] = opts.glass_samples.into();
+        }
+        settings.to_string()
     }
 
     /// The original capture, independent of the last previewed balance.

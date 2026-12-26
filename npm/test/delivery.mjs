@@ -146,6 +146,9 @@ try {
   }
   for (const args of [['-W', '9px'], ['-H', '-1'], ['-s', '1.2'], ['--frame', 'NaN'], ['--exposure', '1e80'],
     ['--studio-samples', '4'], ['--studio-samples', '8', '--render', join(dir, 'bad.png')],
+    ['--glass-samples'], ['--glass-samples', '24'], ['--glass-samples', '0', '--pt', join(dir, 'bad.png')],
+    ['--pt', join(dir, 'bad.png'), '--glass-samples', '7', '-s', '8'],
+    ['--pt', join(dir, 'bad.png'), '--glass-samples', '4294967296'],
     ['--render', join(dir, 'large.png'), '-W', '65536', '-H', '65536']]) {
     const r = spawnSync(process.execPath, [cli, 'eval', '-', '--out', out, '--json', ...args],
       { input: plate, encoding: 'utf8' });
@@ -159,6 +162,17 @@ try {
   assert.equal(aa.status, 0, aa.stderr);
   const expected = await evaluate(plate, { render: 'iso', studioSamples: 4, width: 109, height: 91 });
   assert.deepEqual(readFileSync(preview), Buffer.from(expected.render));
+  const script = 'p=sphere(.75,16,8) | mat("clear_glass",transmission=.96)\n' +
+    'cam("hero",pos=(0,-3.2,0),target=(0,0,0),lens=40)';
+  const focused = join(dir, 'glass.png');
+  const glass = spawnSync(process.execPath, [cli, 'eval', '-', '--pathtrace', focused, '--json',
+    '--glass-samples', '7', '-s', '2', '-W', '51', '-H', '31'], { input: script, encoding: 'utf8' });
+  assert.equal(glass.status, 0, glass.stderr);
+  const report = JSON.parse(glass.stdout);
+  assert.deepEqual(report.pathtrace, { requested_spp: 2, requested_glass_spp: 7 });
+  const direct = await evaluate(script, { glb: false, width: 51, height: 31, pathtrace: { samples: 2, glassSamples: 7 } });
+  assert.deepEqual(readFileSync(focused), Buffer.from(direct.pathtrace.png));
+  await assert.rejects(evaluate(script, { glassSamples: 7 }), /inside the pathtrace/);
   const ok = run(plate);
   assert.equal(ok.status, 0, ok.stderr);
   assert.equal(JSON.parse(ok.stdout).expect.passed, 1);
