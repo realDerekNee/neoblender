@@ -781,7 +781,7 @@ pub struct RigAttachment {
     pub bone_name: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneObject {
     pub id: String,
     pub mesh_id: String,

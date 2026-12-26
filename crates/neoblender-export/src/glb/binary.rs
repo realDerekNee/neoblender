@@ -2,7 +2,7 @@
 //! concatenate it with the JSON. File delivery writes each chunk once.
 use super::{
     sanitize_f32, Mat4, CHUNK_BIN, CHUNK_JSON, COMP_F32, COMP_U16, COMP_U32, GLB_MAGIC, GLB_VERSION,
-    TARGET_ELEMENT_ARRAY_BUFFER,
+    TARGET_ARRAY_BUFFER, TARGET_ELEMENT_ARRAY_BUFFER,
 };
 use serde_json::{json, Map, Value};
 use std::{
@@ -193,16 +193,36 @@ impl BinBuilder {
         )
     }
 
-    pub fn push_u16_vec4(&mut self, vals: &[[u16; 4]], target: Option<u32>) -> usize {
-        let start = self.begin(vals.len() * 8);
+    /// Split normals arrive as contiguous, sanitized little-endian f32s.
+    pub fn encoded_normals(&mut self, rows: &[[[u8; 4]; 3]]) -> usize {
+        let view = self.push_view(rows.as_flattened().as_flattened(), Some(TARGET_ARRAY_BUFFER));
+        let index = self.accessors.len();
+        self.accessors.push(json!({
+            "bufferView": view, "componentType": COMP_F32, "count": rows.len(), "type": "VEC3"
+        }));
+        index
+    }
+
+    pub fn push_u16_vec4(&mut self, vals: impl ExactSizeIterator<Item = [u16; 4]>, target: Option<u32>) -> usize {
+        let count = vals.len();
+        let start = self.begin(count * 8);
         for row in vals {
             self.data.extend_from_slice(row.map(u16::to_le_bytes).as_flattened());
         }
         let view = self.end(start, target);
         let idx = self.accessors.len();
         self.accessors
-            .push(json!({"bufferView": view, "componentType": COMP_U16, "count": vals.len(), "type": "VEC4"}));
+            .push(json!({"bufferView": view, "componentType": COMP_U16, "count": count, "type": "VEC4"}));
         idx
+    }
+
+    // Reserve all consecutive geometry streams together. A reallocation
+    // between attributes can temporarily keep two large BIN chunks alive.
+    pub fn reserve_mesh(&mut self, vertices: usize, uv_sets: usize, triangles: usize) {
+        self.align4();
+        let index_bytes = if vertices < 65535 { 2 } else { 4 };
+        let bytes = vertices * (24 + uv_sets * 8) + triangles * 3 * index_bytes;
+        self.data.reserve(bytes.next_multiple_of(4));
     }
 
     pub fn push_indices(&mut self, indices: &[[u32; 3]], vert_count: usize) -> usize {

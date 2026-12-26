@@ -36,6 +36,7 @@ jpeg-encoder = "0.7.1"
 # Stable within a build across one-shot CLI calls. Only for live mesh IDs.
 bytemuck = "1"
 foldhash = "0.2"
+memchr = "2"
 
 [target.'cfg(unix)'.dependencies]
 # `neoblender daemon`: descriptor passing (SCM_RIGHTS), peer credentials, flock, setsid.

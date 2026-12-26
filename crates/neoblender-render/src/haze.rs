@@ -168,13 +168,11 @@ pub(crate) fn haze_wanted(env: &Environment) -> bool {
 }
 
 impl HazeField {
-    /// `None` when the world has no haze, or when no surface of the scene is far enough for it to change a pixel
+    /// `None` when no surface of the scene is far enough for the haze to change a pixel
     /// by 1/1024 (and there is no ground fog, which also veils the sky).
-    pub(crate) fn compute(env: &Environment, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<Self> {
+    fn compute(layers: Layers, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<Self> {
         // Rays through the frame's pixels (`film_w x film_h`), buffers for the window's (a region render's).
         let (w, h) = (win.film_w, win.film_h);
-        let haze = env.haze.as_ref().filter(|_| haze_wanted(env))?;
-        let layers = Layers::new(haze);
         let eye = cam.eye.map(|v| v as f64);
         if layers.fog.0 <= 0.0 {
             let root = bvh.nodes.first()?;
@@ -340,16 +338,30 @@ pub(crate) struct CameraPost {
     disc: Vec<(usize, [f32; 3])>,
 }
 
-impl CameraPost {
-    /// For the pixels of `win` (the whole frame, or a region render's window of it).
-    pub(crate) fn compute(scene: &Scene, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<Self> {
+/// Inputs for reprojection after a camera edit. Retain even an off-screen
+/// sun, without retaining the scene, light list or volume textures.
+pub(crate) struct CameraAtmosphere {
+    layers: Option<Layers>,
+    sun: Option<SunDisc>,
+}
+
+impl CameraAtmosphere {
+    pub(crate) fn of(scene: &Scene) -> Self {
         let env = &scene.environment;
+        Self {
+            layers: env.haze.as_ref().filter(|_| haze_wanted(env)).map(Layers::new),
+            sun: SunDisc::of(scene),
+        }
+    }
+
+    pub(crate) fn project(&self, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<CameraPost> {
         let (w, h) = (win.film_w, win.film_h);
-        let haze = HazeField::compute(env, map, bvh, cam, win);
+        let haze = self
+            .layers
+            .and_then(|layers| HazeField::compute(layers, map, bvh, cam, win));
         let mut disc = Vec::new();
-        if let Some(sun) = SunDisc::of(scene) {
+        if let Some(sun) = self.sun {
             if let Some((cx, cy, rad)) = sun.on_screen(cam, w, h) {
-                let fog = env.haze.as_ref().filter(|_| haze_wanted(env)).map(Layers::new);
                 let (x0, x1) = (
                     (cx - rad).floor().max(win.x as f32) as u32,
                     ((cx + rad).ceil() as u32).min(win.x + win.w),
@@ -373,7 +385,9 @@ impl CameraPost {
                                 if bvh.intersect(cam.eye, d, 1e-4, f32::INFINITY).is_some() {
                                     continue;
                                 }
-                                let t = fog.map_or(1.0, |f| f.to_sky(cam.eye[2] as f64, d[2] as f64) as f32);
+                                let t = self
+                                    .layers
+                                    .map_or(1.0, |f| f.to_sky(cam.eye[2] as f64, d[2] as f64) as f32);
                                 for k in 0..3 {
                                     acc[k] += l[k] * t / (N * N) as f32;
                                 }
@@ -386,7 +400,14 @@ impl CameraPost {
                 }
             }
         }
-        (haze.is_some() || !disc.is_empty()).then_some(Self { haze, disc })
+        (haze.is_some() || !disc.is_empty()).then_some(CameraPost { haze, disc })
+    }
+}
+
+impl CameraPost {
+    /// For the pixels of `win` (the whole frame, or a region render's window of it).
+    pub(crate) fn compute(scene: &Scene, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<Self> {
+        CameraAtmosphere::of(scene).project(map, bvh, cam, win)
     }
 
     /// Haze (`L * T + in-scatter`), then the sun disc, in place on the linear (pre tone mapping) image.
@@ -511,7 +532,8 @@ mod tests {
             half_h: 0.2,
         };
         let (w, h) = (16u32, 16u32);
-        let f = HazeField::compute(&scene.environment, &map, &bvh, &cam, Window::full(w, h)).expect("haze applies");
+        let layers = CameraAtmosphere::of(&scene).layers.unwrap();
+        let f = HazeField::compute(layers, &map, &bvh, &cam, Window::full(w, h)).expect("haze applies");
         let at = |x: usize, y: usize| f.trans[y * w as usize + x];
         // Row 7: just above level, through to the wall (heights ~2..35 m, so the haze is almost homogeneous).
         let wall = at(8, 7);
@@ -535,7 +557,8 @@ mod tests {
             scene_of("b = box(1,1,1)\nenv(\"overcast\", visibility=20000)\ncam(\"c\", pos=(3,-3,2), target=(0,0,0.5))");
         let ev = neoblender_kernel::evaluate_frame(&small, 0.0);
         let (bvh, _, _) = Bvh::from_scene(&small, &ev);
-        assert!(HazeField::compute(&small.environment, &map, &bvh, &cam, Window::full(w, h)).is_none());
+        let layers = CameraAtmosphere::of(&small).layers.unwrap();
+        assert!(HazeField::compute(layers, &map, &bvh, &cam, Window::full(w, h)).is_none());
     }
 
     /// Through the still renderer (CPU): with haze the far wall brightens toward the overcast horizon, the sky does

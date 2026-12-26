@@ -43,13 +43,14 @@ mod cpu_lightmix;
 pub use cpu_film::{ContactShadow, FilmBackground};
 mod cpu_samples;
 mod cpu_shutter;
+pub use cpu_shutter::CameraSequence;
 mod cpu_temporal;
 use cpu_samples::CpuSamples;
 mod glass_flux;
 mod layer_mean;
 mod preview;
 use cpu_lightmix::{Emitter, Record};
-pub use preview::{CpuPreview, PreviewFilter};
+pub use preview::{CpuPreview, PreviewCamera, PreviewFilter};
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -5436,6 +5437,19 @@ fn physics_lens_scale_is_invariant() {
 
 fn still_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::haze::CameraRays, f32, f32) {
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
+    project_camera(eye, target, up, &cam, scene.units, aspect)
+}
+
+// Preserve the still renderer's pole fallback, field-of-view clamp and
+// thin-lens arithmetic for a preview reframed after its scene is gone.
+fn project_camera(
+    eye: Vec3,
+    target: Vec3,
+    up: Vec3,
+    cam: &neoblender_ir::Camera,
+    units: neoblender_ir::Units,
+    aspect: f64,
+) -> (crate::haze::CameraRays, f32, f32) {
     let forward = (target - eye).normalized();
     let up_ref = if forward.dot(up).abs() > 0.999 {
         if forward.y.abs() < 0.9 {
@@ -5455,7 +5469,7 @@ fn still_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::h
     let fwd_f = [forward.x as f32, forward.y as f32, forward.z as f32];
     let right_f = [right.x as f32, right.y as f32, right.z as f32];
     let up_f = [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32];
-    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
+    let (aperture, focus) = lens_in_scene_units(cam, units, (target - eye).length());
 
     // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
     let post_rays = crate::haze::CameraRays {

@@ -835,6 +835,15 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   an external image or HDRI bypass this reuse so disk edits stay visible.
   The public frame-by-frame renderer also prepares each call separately.
   Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
+- A sampled [Three.js capture](../interop/three/README.md#multiple-outputs)
+  can have new camera data, exposure and analytic lights every frame.
+  On CPU, `pathtracer::CameraSequence` owns the stage and reuses its
+  acceleration structures across these independent views. Replacing
+  the lights refreshes the full light table, including the selection
+  probabilities for mesh emitters and the world. Each view starts a
+  fresh film. The CLI replaces the stage on any change to objects,
+  material assignments or environment. On-disk images and hardware
+  tracing bypass this optimization.
 - With temporal stability, the CPU movie sampler cycles through four
   seeds. For an exact hold the movie keeps the first matching pre-look
   RGBA images that fit within 32 MiB. That covers all four phases at
@@ -897,7 +906,10 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   geometry trigger a rebuild. Up to 32 MiB of retained data covers the
   positions, permutation, binary nodes and, when space permits, the wide
   traversal tree and dielectric contact tables. The size check uses the
-  actual number of nodes. The binary layout and wide tree share a single
+  actual number of nodes. If full nodes would exceed the budget, the
+  cache can retain four bytes of topology per node and reconstruct
+  the bounds from the verified triangles on a hit. Non-finite inputs
+  skip this compact form. The binary layout and wide tree share a single
   array of triangle vertices and edges, stored in traversal order. Cache
   validation uses the stored permutation to compare fresh input against
   that array. Contact tables take priority when only one of the two fits.
@@ -971,7 +983,26 @@ Larger previews retain only the current display result. On the first
 filtered display of a scene with sharp glass or mirrors, the renderer
 marks pixels with fixed specular guides, using one byte per pixel. These
 guides replace the sampled sums in their existing slots and survive later
-passes. The camera and materials in this preview are immutable.
+passes with the same camera.
+
+To reframe this snapshot, copy the evaluated `PreviewCamera` with
+`let mut camera = preview.camera()`, edit `position`, `target`, `up`,
+`lens_mm` or `sensor_width_mm`, then call `preview.set_camera(Some(camera))`.
+`set_camera(None)` restores the initial framing. Both retain explicit
+`set_focus` settings. A camera change reuses the prepared geometry and BVH,
+updates the background, haze and sun projection, and returns `Ok(true)`
+when it clears the film, including any partial pass. Equivalent rays
+preserve all progress. Create a new preview for a different time, mesh,
+material or light. See the [orbit example](../npm/README.md#moving-the-camera).
+
+Use `preview.resize(width, height)?` to switch from a small interactive
+film to the final resolution. The evaluated camera stays fixed, including
+the original auto-framing decision. A different aspect ratio changes its
+projection. A successful change clears partial and complete samples but
+retains focus, guide capability, display filter and the BVH. Equal sizes
+are a no-op. A film with guides requires both dimensions to be at least
+four pixels, even when the display filter is off. Resizing down keeps
+the film's capacity for the return to full size.
 
 The preview computes background tiles once for the camera. A partial
 pass advances the shared solid background only on its first step.
