@@ -73,7 +73,38 @@ const fn build_byte_tables() -> [[[u32; 256]; 4]; 4] {
     t
 }
 
+// A CPU sample consumes all four dimensions together. Fetch a single
+// contiguous vector per byte, in the bit order used by laine_karras on
+// either side of the Sobol lookup. GPU uploads keep their original layout.
+const CPU_SOBOL: [[[u32; 4]; 256]; 4] = {
+    let mut net = [[[0; 4]; 256]; 4];
+    let mut b = 0;
+    while b < 4 {
+        let mut v = 0;
+        while v < 256 {
+            let mut d = 0;
+            while d < 4 {
+                net[b][v][d] = SOBOL_BYTES[d][3 - b][(v as u8).reverse_bits() as usize].reverse_bits();
+                d += 1;
+            }
+            v += 1;
+        }
+        b += 1;
+    }
+    net
+};
+
 #[inline]
+fn sobol4_reversed(reversed: u32) -> [u32; 4] {
+    let [a, b, c, d] = reversed.to_le_bytes();
+    let a = CPU_SOBOL[0][a as usize];
+    let b = CPU_SOBOL[1][b as usize];
+    let c = CPU_SOBOL[2][c as usize];
+    let d = CPU_SOBOL[3][d as usize];
+    std::array::from_fn(|i| a[i] ^ b[i] ^ c[i] ^ d[i])
+}
+
+#[cfg(test)]
 fn sobol(index: u32, dim: usize) -> u32 {
     let t = &SOBOL_BYTES[dim];
     t[0][(index & 0xff) as usize]
@@ -108,7 +139,7 @@ fn laine_karras(mut x: u32, seed: u32) -> u32 {
     x
 }
 
-#[inline]
+#[cfg(test)]
 fn nested_uniform_scramble(x: u32, seed: u32) -> u32 {
     laine_karras(x.reverse_bits(), seed).reverse_bits()
 }
@@ -132,18 +163,17 @@ pub fn hash_combine(seed: u32, v: u32) -> u32 {
         .wrapping_add(seed >> 2))
 }
 
-const INV_2_32: f32 = 1.0 / 4_294_967_296.0;
-
 #[inline]
 fn to_unit(x: u32) -> f32 {
-    // keep strictly below 1.0
-    ((x >> 8) as f32 * (1.0 / 16_777_216.0)).min(0.999_999_94)
+    // All 24-bit integers and the power-of-two scale are exact in f32.
+    // The largest possible result is 1 - 2^-24.
+    (x >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
 #[derive(Clone, Copy)]
 pub struct Sampler {
     pixel_seed: u32,
-    sample_index: u32,
+    reversed_index: u32,
     group: u32,
 }
 
@@ -156,7 +186,7 @@ impl Sampler {
         ));
         Self {
             pixel_seed,
-            sample_index,
+            reversed_index: sample_index.reverse_bits(),
             group: 0,
         }
     }
@@ -166,14 +196,11 @@ impl Sampler {
     pub fn next4(&mut self) -> [f32; 4] {
         let seed = hash_u32(hash_combine(self.pixel_seed, self.group));
         self.group += 1;
-        let idx = nested_uniform_scramble(self.sample_index, seed);
-        let mut out = [0.0f32; 4];
-        for (d, o) in out.iter_mut().enumerate() {
-            let s = sobol(idx, d);
+        let point = sobol4_reversed(laine_karras(self.reversed_index, seed));
+        std::array::from_fn(|d| {
             let dseed = hash_u32(hash_combine(seed, d as u32 + 1));
-            *o = to_unit(nested_uniform_scramble(s, dseed));
-        }
-        out
+            to_unit(laine_karras(point[d], dseed).reverse_bits())
+        })
     }
 
     /// One extra 1D value (from its own group) for decisions like Russian roulette.
@@ -181,12 +208,8 @@ impl Sampler {
     pub fn next1(&mut self) -> f32 {
         let seed = hash_u32(hash_combine(self.pixel_seed ^ 0xa511_e9b3, self.group));
         self.group += 1;
-        let idx = nested_uniform_scramble(self.sample_index, seed);
-        let _ = INV_2_32;
-        to_unit(nested_uniform_scramble(
-            idx.reverse_bits(),
-            hash_u32(seed ^ 0x68e3_1da4),
-        ))
+        let idx = laine_karras(self.reversed_index, seed).reverse_bits();
+        to_unit(laine_karras(idx, hash_u32(seed ^ 0x68e3_1da4)).reverse_bits())
     }
 }
 
@@ -221,10 +244,37 @@ mod tests {
         let mut x = 0x1234_5678u32;
         for _ in 0..20000 {
             x = hash_u32(x);
-            for d in 0..4 {
+            for (d, lane) in sobol4_reversed(x.reverse_bits()).into_iter().enumerate() {
                 assert_eq!(sobol(x, d), sobol_reference(x, d));
+                assert_eq!(lane, sobol_reference(x, d).reverse_bits());
             }
             assert_eq!(sobol(x, 0), x.reverse_bits());
+        }
+    }
+
+    #[test]
+    fn mixed_draws_match_unpacked_owen_sequence() {
+        assert_eq!(to_unit(u32::MAX), 0.999_999_94);
+        for index in [0, 1, 255, 256, 0x1234_5678, 1 << 31, u32::MAX] {
+            for frame in [0, 42, 0xdead_beef, u32::MAX] {
+                let mut draw = Sampler::new(33, 79, frame, index);
+                for group in 0..64 {
+                    if group % 3 == 2 {
+                        let seed = hash_u32(hash_combine(draw.pixel_seed ^ 0xa511_e9b3, group));
+                        let idx = nested_uniform_scramble(index, seed);
+                        let value = nested_uniform_scramble(idx.reverse_bits(), hash_u32(seed ^ 0x68e3_1da4));
+                        assert_eq!(draw.next1(), to_unit(value));
+                    } else {
+                        let seed = hash_u32(hash_combine(draw.pixel_seed, group));
+                        let idx = nested_uniform_scramble(index, seed);
+                        let point = std::array::from_fn(|d| {
+                            let ds = hash_u32(hash_combine(seed, d as u32 + 1));
+                            to_unit(nested_uniform_scramble(sobol_reference(idx, d), ds))
+                        });
+                        assert_eq!(draw.next4(), point);
+                    }
+                }
+            }
         }
     }
 
