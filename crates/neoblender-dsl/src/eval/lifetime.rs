@@ -131,7 +131,7 @@ impl SceneSession {
         self.helpers.retain(|part, usage| {
             !ids.contains(part) && !matches!(usage, HelperUse::Base { into, .. } if ids.contains(into))
         });
-        self.restyles.retain(|(id, _)| !ids.contains(id));
+        self.restyles.retain(|style| !ids.contains(&style.id));
         self.resources.tracks.clear();
         self.scene.animations.retain(|t| {
             !ids.contains(&t.target_id)
