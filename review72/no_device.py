@@ -21,6 +21,7 @@ cases={
     'gpu-still':(still+gpu,{}),
     'gpu-still-seed':(still+gpu+seed,{}),
     'auto-still-seed':(still+['--device','auto']+seed,{}),
+    'chroma-crop':(still+['--device','cpu','--region','4,4,8,8'],{'NB_STILL_GUIDED_CHROMA':'1','NB_DENOISER':'quality'}),
     'gpu-lightmix':(['--lightmix','x.exr']+gpu,{}),
 }
 for path in sys.argv[1:]:
@@ -39,5 +40,7 @@ for path in sys.argv[1:]:
             touched={f:((d/f).stat().st_size if (d/f).exists() else 'deleted') for f in ['kept.glb','x.mp4','x.png','x.exr'] if not (d/f).is_file() or (d/f).read_bytes()!=sentinel}
             print(json.dumps(dict(binary=path,case=key,rc=p.returncode,ok=report.get('ok'),error=report.get('error'),
                              changed=touched,details=[a.get('details') for a in report.get('artifacts',[]) if a.get('details')],stderr=p.stderr[:150]),ensure_ascii=False),flush=True)
-            if not path.startswith("baseline/") and flags[:2] == movie[:2] and gpu[1] in flags:
+            if not path.startswith("baseline/") and (gpu[1] in flags or key == 'chroma-crop'):
                 assert p.returncode == 1 and not touched, (key, report, touched)
+                if key == 'chroma-crop':
+                    assert 'NB_STILL_GUIDED_CHROMA=1' in report['error']['message']

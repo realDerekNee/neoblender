@@ -424,6 +424,12 @@ extern "C" __global__ void __raygen__render() {
             n_done += 1.0f;
         }
     }
+    // Scale only this launch's contribution, preserving the true path count.
+    if (P.fwd[3] > 0.0f) {
+        const float weight = P.fwd[3];
+        sc *= weight; sa *= weight; sn *= weight;
+        sum_lum2 *= weight; sum_depth *= weight;
+    }
     if (P.sample_start == 0u) {
         acc_c[idx] = f4(sc, sum_lum2);
         acc_a[idx] = f4(sa, n_done);

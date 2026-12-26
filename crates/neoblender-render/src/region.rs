@@ -14,8 +14,8 @@
 //!   per convergence check. Window edges are aligned to the UNet's 16-pixel pooling grid;
 //! * the denoiser runs at the full frame's input scale (its autoexposure, which is measured over the whole
 //!   frame), taken from the record kept of the last render ([`remember`]);
-//! * the display transform is per pixel. Bloom spreads light over the whole frame, so scenes with bloom are
-//!   refused.
+//! * the display transform is per pixel. Bloom and the optional full-frame guided chroma correction are
+//!   refused because a cropped render cannot reproduce them.
 //!
 //! Records: after every still path-trace the CLI and MCP call [`remember`], which keeps a small JSON file
 //! (`<cache>/renders/<pixel hash>.json`: size, samples, view, camera, device, denoiser and its input scale). A region
@@ -44,6 +44,18 @@ const ALIGN: u32 = 16;
 const MAX_RECORDS: usize = 256;
 /// PNG text keyword of the revert file.
 const PREV_KEY: &str = "neoblender-region";
+
+fn guided_chroma_requested() -> bool {
+    neoblender_ir::envvar::var("STILL_GUIDED_CHROMA").as_deref() == Ok("1")
+}
+
+/// Check full-frame effects before a caller starts writing companion outputs.
+pub fn validate_region_effects() -> Result<(), String> {
+    if guided_chroma_requested() {
+        return Err("NB_STILL_GUIDED_CHROMA=1 requires a full frame and cannot be combined with --region".into());
+    }
+    Ok(())
+}
 
 /// What a region render did.
 #[derive(Debug, Clone)]
@@ -211,6 +223,8 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "contact_shadow": background.contact_shadow().map(|s| s.parameters()),
         "max_bounces": opts.max_bounces.max(1),
         "denoise": denoise,
+        // A later process may have unset the flag when it opens this still.
+        "guided_chroma": guided_chroma_requested().then_some(true),
         "view": format!("{:?}", opts.view),
         "agx_profile": crate::tonemap::agx_profile(opts.view),
         "exposure": opts.exposure,
@@ -327,6 +341,7 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("contact_shadow", "contact shadow (--contact-shadow)"),
         ("max_bounces", "bounce limit"),
         ("denoise", "denoising (--no-denoise)"),
+        ("guided_chroma", "full-frame chroma correction (NB_STILL_GUIDED_CHROMA)"),
         ("view", "view transform (--look)"),
         ("agx_profile", "AgX display table (NB_AGX_LUT)"),
         ("exposure", "exposure"),
@@ -482,6 +497,7 @@ pub fn render_over_with_background(
     over: Option<&Path>,
     background: FilmBackground,
 ) -> Result<RegionReport, String> {
+    validate_region_effects()?;
     let dev = opts.trace_device()?;
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     if region.w == 0 || region.h == 0 || region.w > w.saturating_sub(region.x) || region.h > h.saturating_sub(region.y)
@@ -781,6 +797,15 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn guided_chroma_record_prevents_editing_after_unsetting_the_flag() {
+        let ordinary = json!({"guided_chroma": null});
+        assert!(setting_mismatches(&json!({}), &ordinary).is_empty());
+        let diff = setting_mismatches(&json!({"guided_chroma": true}), &ordinary);
+        assert_eq!(diff.len(), 1);
+        assert!(diff[0].contains("NB_STILL_GUIDED_CHROMA"));
     }
 
     #[test]

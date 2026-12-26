@@ -209,18 +209,33 @@ fn cpu_poses<'a>(
 
 // Metal and CUDA interpolate the camera between consecutive shutter poses.
 // The exposure is half-open. A stepped key at the cut belongs only to
-// the next frame. Evaluate its left limit for the final interpolation.
+// the next interval. Never use the right-hand pose as the preceding end.
 fn gpu_shutter_poses(
     frame: f64,
     shutter: f64,
     steps: usize,
     evaluate: &dyn Fn(f64) -> EvaluatedFrame,
-) -> (EvaluatedFrame, Vec<EvaluatedFrame>) {
-    let poses = (0..steps)
-        .map(|m| evaluate(frame + shutter * (m as f64 / steps as f64)))
-        .collect();
-    let end = (frame + shutter).next_down().max(frame);
-    (evaluate(end), poses)
+) -> (Vec<EvaluatedFrame>, Vec<EvaluatedFrame>) {
+    let at = |i: usize| frame + shutter * (i as f64 / steps as f64);
+    let mut starts = Vec::with_capacity(steps);
+    let mut ends = Vec::with_capacity(steps);
+    for i in 0..steps {
+        starts.push(evaluate(at(i)));
+        let mut end = evaluate(at(i + 1).next_down().max(at(i)));
+        // Only the start supplies geometry. Keep the full end pose for
+        // auto-framing if the evaluator didn't resolve a camera direction.
+        let mut len2 = 0.;
+        for (p, t) in end.camera_pos.iter().zip(end.camera_target) {
+            len2 += (p - t) * (p - t);
+        }
+        if len2 > 1e-10 {
+            end.object_world.clear();
+            end.object_aabb.clear();
+            end.bone_world = Default::default();
+        }
+        ends.push(end);
+    }
+    (ends, starts)
 }
 
 fn camera_pose(frame: &EvaluatedFrame, to: &EvaluatedFrame, t: f64) -> EvaluatedFrame {
@@ -917,7 +932,7 @@ fn render_clip(
                 }
             }
             // Auto also uses the CPU fallback if no incremental GPU session was created.
-            let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
+            let mut cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
@@ -1020,6 +1035,11 @@ fn render_clip(
                 };
                 let mut timeline = input.iter().enumerate().peekable();
                 while let Some((i, sample)) = timeline.next() {
+                    if require_gpu && writer.is_finished() {
+                        // A failed asynchronous completion closes the reader.
+                        // Join below to surface the original error.
+                        break;
+                    }
                     let fr = sample.as_ref();
                     #[cfg(target_os = "macos")]
                     if reuse && i >= run_end {
@@ -1052,11 +1072,14 @@ fn render_clip(
                         continue;
                     }
                     let next_fr = frames.get(i + 1);
+                    renderer.shutter_camera_ends.clear();
                     let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
                         if !cpu_shutter && shutter > 1e-4 {
                             if let Some(ev_fn) = eval_at {
-                                let (end_fr, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
-                                (Some(end_fr), subs)
+                                let (mut ends, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
+                                let end = ends.pop();
+                                renderer.shutter_camera_ends = ends;
+                                (end, subs)
                             } else {
                                 (
                                     next_fr
@@ -1082,13 +1105,37 @@ fn render_clip(
                     }
                     let sample_index = first_index + i;
                     let seed = renderer.frame_seed(sample_index);
-                    let pending = if require_gpu {
+                    let pending = if require_gpu || (shutter > 1e-4 && !cpu_shutter) {
                         // Fail before either the single-frame renderer or the CPU
-                        // shutter can retry a failed submission. The scope drops
-                        // tx and joins the writer before Encoder::finish runs.
-                        renderer
-                            .try_gpu_frame(scene, fr, cam_end_owned.as_ref(), &subframes, sample_index, pipeline)
-                            .map_err(|e| format!("GPU video frame {i} failed: {e}"))?
+                        // shutter can retry a failed submission. Drain previously
+                        // queued frames before handing the error to Encoder::finish.
+                        match renderer.try_gpu_frame(
+                            scene,
+                            fr,
+                            cam_end_owned.as_ref(),
+                            &subframes,
+                            sample_index,
+                            pipeline,
+                        ) {
+                            Ok(pending) => pending,
+                            Err(error) if !require_gpu => {
+                                // GPU poses start each exposure interval. CPU integration
+                                // needs its midpoint, including on this first failed frame.
+                                eprintln!("nb: GPU shutter failed ({error}), using CPU for remaining exposures");
+                                cpu_shutter = true;
+                                renderer.switch_shutter_to_cpu(i);
+                                let poses =
+                                    cpu_poses(fr, next_fr, eval_at, shutter, vopts.motion_steps as usize, samples);
+                                renderer.trace_exposure(scene, fr, poses.map(std::borrow::Cow::Owned), sample_index)
+                            }
+                            Err(error) => {
+                                drop(tx);
+                                writer
+                                    .join()
+                                    .map_err(|_| "video writer thread panicked".to_string())??;
+                                return Err(format!("GPU video frame {i} failed: {error}"));
+                            }
+                        }
                     } else if let Some(image) = holds.as_ref().and_then(|cache| cache.get(seed)) {
                         renderer.stats.frames_rendered += 1;
                         renderer.stats.cpu_frames += 1;
@@ -1404,9 +1451,10 @@ mod tests {
                 pose
             };
             for steps in [1, 4] {
-                let (end, poses) = gpu_shutter_poses(0., 1., steps, &evaluate);
+                let (ends, poses) = gpu_shutter_poses(0., 1., steps, &evaluate);
+                let end = ends.last().unwrap();
                 assert_eq!(poses.len(), steps);
-                for pose in poses.iter().chain([&end]) {
+                for pose in poses.iter().chain(&ends) {
                     let expected = if matches!(easing, Easing::Step) {
                         24.
                     } else {
@@ -1418,6 +1466,46 @@ mod tests {
                 assert!(end.frame < 1. && end.frame > 0.999999);
             }
         }
+    }
+
+    #[test]
+    fn fallback_cpu_poses_recover_the_zoom_after_a_failed_single_step() {
+        let evaluate = |frame| {
+            let mut pose = EvaluatedFrame {
+                frame,
+                ..Default::default()
+            };
+            pose.camera_optics.lens_mm = Some(24. + 72. * frame);
+            pose
+        };
+        for i in 0..2 {
+            let frame = evaluate(i as f64);
+            let (_, starts) = gpu_shutter_poses(frame.frame, 1., 1, &evaluate);
+            let recovered = cpu_poses(&frame, None, Some(&evaluate), 1., 1, 16).next().unwrap();
+            assert_eq!(starts[0].camera_optics.lens_mm, Some(24. + i as f64 * 72.));
+            assert_eq!(recovered.camera_optics.lens_mm, Some(60. + i as f64 * 72.));
+        }
+    }
+
+    #[test]
+    fn intermediate_cut_has_two_distinct_camera_limits() {
+        let evaluate = |frame| {
+            let mut p = EvaluatedFrame {
+                frame,
+                ..Default::default()
+            };
+            p.camera_optics.lens_mm = Some(if frame < 0.5 { 24. } else { 96. });
+            p.camera_pos[0] = if frame < 0.5 { -2. } else { 5. };
+            p
+        };
+        let (ends, starts) = gpu_shutter_poses(0., 1., 2, &evaluate);
+        for (i, lens) in [24., 96.].into_iter().enumerate() {
+            assert_eq!(starts[i].camera_optics.lens_mm, Some(lens));
+            assert_eq!(ends[i].camera_optics.lens_mm, Some(lens));
+            assert_eq!(starts[i].camera_pos, ends[i].camera_pos);
+        }
+        assert_eq!(ends[0].frame, 0.5_f64.next_down());
+        assert_eq!(starts[1].frame, 0.5);
     }
 
     #[test]

@@ -45,13 +45,14 @@ mod cpu_lightmix;
 pub use cpu_film::{ContactShadow, FilmBackground};
 mod cpu_samples;
 mod cpu_shutter;
+pub use cpu_shutter::CameraSequence;
 mod cpu_temporal;
 use cpu_samples::CpuSamples;
 mod glass_flux;
 mod layer_mean;
 mod preview;
 use cpu_lightmix::{Emitter, Record};
-pub use preview::{CpuPreview, PreviewFilter};
+pub use preview::{CpuPreview, PreviewCamera, PreviewFilter};
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -1008,6 +1009,138 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     build_light_table(scene, tris, radius, mats, env, false)
 }
 
+// Index the materials, not the first frame's mesh table. A zero-area
+// emitter can enter the distribution when its object scales up.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+pub(crate) struct AnimEmitters(Vec<bool>);
+
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+impl AnimEmitters {
+    pub(crate) fn new(mats: &[MatInfo], visible_only: bool) -> Self {
+        if visible_only || mats.iter().all(|m| is_zero(m.emission)) {
+            return Self(Vec::new());
+        }
+        // Same eligibility as build_lights without emission-map sampling.
+        let mask: Vec<_> = mats
+            .iter()
+            .map(|m| {
+                !is_zero(m.emission)
+                    && !m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission)
+                    && (m.transparency < 1. || m.maps.as_ref().is_some_and(LoadedMaps::has_alpha))
+            })
+            .collect();
+        Self(if mask.contains(&true) { mask } else { Vec::new() })
+    }
+
+    pub(crate) fn moved(&self, tris: &[PackedTri], dirty: &[std::ops::Range<usize>]) -> bool {
+        !self.0.is_empty()
+            && dirty
+                .iter()
+                .any(|range| tris[range.clone()].iter().any(|tri| self.0[tri.mat_idx as usize]))
+    }
+}
+
+// Keep the same material and environment snapshot as the resident GPU.
+// Texture pixels and the environment are reference counted.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) struct AnimLightInputs {
+    emitters: AnimEmitters,
+    mats: Vec<MatInfo>,
+    env: Arc<EnvMap>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl AnimLightInputs {
+    pub(crate) fn new(mats: &[MatInfo], env: &Arc<EnvMap>, visible_only: bool) -> Option<Self> {
+        let emitters = AnimEmitters::new(mats, visible_only);
+        (!emitters.0.is_empty()).then(|| Self {
+            emitters,
+            mats: mats.to_vec(),
+            env: Arc::clone(env),
+        })
+    }
+
+    pub(crate) fn refresh(
+        &self,
+        scene: &Scene,
+        tris: &[PackedTri],
+        dirty: &[std::ops::Range<usize>],
+    ) -> Option<LightSet> {
+        self.emitters
+            .moved(tris, dirty)
+            .then(|| build_lights(scene, tris, scene_radius_from_tris(tris), &self.mats, &self.env))
+    }
+}
+
+#[test]
+fn animated_emitter_refresh_matches_a_fresh_pose_including_zero_area() {
+    let mut scene = Scene::new();
+    scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+    scene.lights.push(neoblender_ir::Light {
+        id: "sun".into(),
+        energy: 1.,
+        color: [1.; 3],
+        kind: LightKind::Sun {
+            direction: [0., 0., -1.],
+            angle_deg: 0.,
+        },
+    });
+    let env = cached_env_map(&scene.environment);
+    let lamp = Material {
+        emission: [1.; 3],
+        emission_strength: 1.,
+        ..Default::default()
+    };
+    let mut textures = TextureLoader::default();
+    let mats = [
+        MatInfo::load(Material::default(), &mut textures),
+        MatInfo::load(lamp, &mut textures),
+    ];
+    assert!(AnimLightInputs::new(&mats[..1], &env, false).is_none());
+    assert!(AnimLightInputs::new(&mats, &env, true).is_none());
+    let inputs = AnimLightInputs::new(&mats, &env, false).unwrap();
+    let lamp = PackedTri {
+        mat_idx: 1,
+        e1: [1., 0., 0.],
+        e2: [0., 1., 0.],
+        ..Default::default()
+    };
+    let mut tris = [PackedTri::default(), lamp, lamp];
+    let dirty = [0..1, 2..3];
+    assert!(inputs.refresh(&scene, &tris, &[]).is_none());
+    assert!(inputs.refresh(&scene, &tris, std::slice::from_ref(&(0..1))).is_none());
+    let original = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert_eq!(original.mesh[1].pm, 0.5);
+    // Scale the second lamp 4x along both tangents and move it.
+    tris[2].v0 = [2., 0., 0.];
+    tris[2].e1[0] = 4.;
+    tris[2].e2[1] = 4.;
+    let scaled = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    let fresh = build_lights(&scene, &tris, scene_radius_from_tris(&tris), &mats, &env);
+    assert_eq!(scaled.sel_cdf, fresh.sel_cdf);
+    assert_eq!(scaled.sel_pdf, fresh.sel_pdf);
+    assert_eq!(scaled.tri_to_mesh, [u32::MAX, 0, 1]);
+    assert_eq!(scaled.mesh[1].area, 8.);
+    assert!((scaled.mesh[1].pm - 16. / 17.).abs() < 1e-6);
+    assert_eq!(scaled.mesh_alias[0].alias, 1);
+    assert!((scaled.mesh_alias[0].prob - 2. / 17.).abs() < 1e-6);
+    assert!((scaled.mesh_power / original.mesh_power - 8.5).abs() < 1e-5);
+    assert_eq!(scaled.mesh_center, [3., 2., 0.]);
+    assert!((scaled.mesh_radius - 13f32.sqrt()).abs() < 1e-6);
+    // Losing and regaining all mesh emitters changes the selection count.
+    tris[1].e1 = [0.; 3];
+    tris[2].e1 = [0.; 3];
+    let empty = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert!(empty.mesh_entry.is_none() && empty.mesh_alias.is_empty());
+    assert_eq!(empty.tri_to_mesh, [u32::MAX; 3]);
+    assert_eq!(empty.sel_pdf, [1.]);
+    tris[2] = lamp;
+    let restored = inputs.refresh(&scene, &tris, &dirty).unwrap();
+    assert_eq!(restored.mesh_entry, Some(1));
+    assert_eq!(restored.tri_to_mesh, [u32::MAX, u32::MAX, 0]);
+    assert_eq!(restored.mesh[0].pm, 1.);
+}
+
 // For power selection only. Both MIS estimators use the actual texture at
 // the sampled barycentrics, and the same nonzero triangle probability.
 fn textured_power(map: &crate::textures::LoadedMap, tri: &PackedTri, le: [f32; 3], side: usize) -> f32 {
@@ -1843,6 +1976,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
 // Materials / Principled closure
 // ---------------------------------------------------------------------------------------------
 
+#[derive(Clone)]
 pub(crate) struct MatInfo {
     pub(crate) m: Material,
     pub(crate) emission: [f32; 3],
@@ -5326,6 +5460,19 @@ fn physics_lens_scale_is_invariant() {
 
 fn still_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::haze::CameraRays, f32, f32) {
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
+    project_camera(eye, target, up, &cam, scene.units, aspect)
+}
+
+// Preserve the still renderer's pole fallback, field-of-view clamp and
+// thin-lens arithmetic for a preview reframed after its scene is gone.
+fn project_camera(
+    eye: Vec3,
+    target: Vec3,
+    up: Vec3,
+    cam: &neoblender_ir::Camera,
+    units: neoblender_ir::Units,
+    aspect: f64,
+) -> (crate::haze::CameraRays, f32, f32) {
     let forward = (target - eye).normalized();
     let up_ref = if forward.dot(up).abs() > 0.999 {
         if forward.y.abs() < 0.9 {
@@ -5345,7 +5492,7 @@ fn still_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::h
     let fwd_f = [forward.x as f32, forward.y as f32, forward.z as f32];
     let right_f = [right.x as f32, right.y as f32, right.z as f32];
     let up_f = [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32];
-    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
+    let (aperture, focus) = lens_in_scene_units(cam, units, (target - eye).length());
 
     // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
     let post_rays = crate::haze::CameraRays {
@@ -8407,6 +8554,9 @@ pub struct AnimSequenceRenderer {
     device: RenderDevice,
     temporal_enabled: bool,
     pub(crate) locked_seed: Option<u32>,
+    // Evaluated left limits at interior shutter cuts. Public callers
+    // providing just discrete poses retain adjacent-camera interpolation.
+    pub(crate) shutter_camera_ends: Vec<EvaluatedFrame>,
     cpu_history: Option<Box<cpu_temporal::History>>,
     display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
@@ -8417,6 +8567,83 @@ pub struct AnimSequenceRenderer {
     pub(crate) glass_samples: u32,
     denoise: bool,
     pub stats: AnimRenderStats,
+}
+
+/// The GPU normalizes all film planes by total spp. An extra sample in a
+/// time interval must reduce its variance without increasing its exposure.
+/// Compute this once per shutter, before a backend splits each interval into
+/// smaller dispatches. Zero leaves ordinary (including frozen) sums intact.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+fn shutter_path_weight(
+    scene: &Scene,
+    poses: &[EvaluatedFrame],
+    end: Option<&EvaluatedFrame>,
+    camera_ends: &[EvaluatedFrame],
+    spp: u32,
+) -> impl Fn(u32) -> f32 {
+    let steps = poses.len().min(spp as usize);
+    let moving = || {
+        let first = &poses[0];
+        // Right endpoints carry only camera data. Compare geometry at the
+        // actual object poses and optics at both ends of every interval.
+        poses[1..]
+            .iter()
+            .any(|p| !crate::video::same_radiance_state(scene, first, p))
+            || camera_ends.iter().chain(end).any(|p| {
+                p.camera_pos != first.camera_pos
+                    || p.camera_target != first.camera_target
+                    || p.camera_optics != first.camera_optics
+                    || scene
+                        .cameras
+                        .first()
+                        .is_some_and(|c| !c.up_keys.is_empty() && c.up_at(p.frame) != c.up_at(first.frame))
+            })
+    };
+    let interval_spp = if steps > 1 && !spp.is_multiple_of(steps as u32) && moving() {
+        f64::from(spp) / steps as f64
+    } else {
+        0.
+    };
+    move |count| (interval_spp / f64::from(count)) as f32
+}
+
+#[test]
+fn uneven_gpu_shutter_weights_each_interval_equally_before_batching() {
+    let scene = Scene::default();
+    let start = EvaluatedFrame::default();
+    let mut end = start.clone();
+    end.object_world.insert("box".into(), neoblender_ir::Mat4::IDENTITY);
+    let mut poses = vec![start.clone(), end.clone()];
+    let weight = shutter_path_weight(&scene, &poses, None, &[], 3);
+    // Two disjoint silhouettes. Equal time gives half the linear intensity
+    // on each, even if the first interval is sent as two separate commands.
+    assert_eq!(weight(2), 0.75);
+    assert_eq!(weight(1), 1.5);
+    assert_eq!([(weight(2) + weight(2)) / 3., weight(1) / 3.], [0.5; 2]);
+    poses[1] = start.clone();
+    assert_eq!(shutter_path_weight(&scene, &poses, Some(&end), &[], 3)(2), 0.);
+    end.camera_pos[0] += 1.;
+    assert_eq!(shutter_path_weight(&scene, &poses, Some(&end), &[], 3)(2), 0.75);
+    assert_eq!(
+        shutter_path_weight(&scene, &poses, None, &[end, start.clone()], 3)(2),
+        0.75
+    );
+    poses[1].camera_optics.lens_mm = Some(75.);
+    for steps in 2..=16u32 {
+        poses.resize(steps as usize, start.clone());
+        for spp in steps..=128 {
+            let weight = shutter_path_weight(&scene, &poses, None, &[], spp);
+            for i in 0..steps {
+                let count = spp / steps + u32::from(i < spp % steps);
+                if spp.is_multiple_of(steps) {
+                    assert_eq!(weight(count), 0.);
+                } else {
+                    let exposure = count as f32 * weight(count) / spp as f32;
+                    assert!((exposure - 1. / steps as f32).abs() < 1e-6);
+                }
+            }
+        }
+    }
 }
 
 /// Contiguous samples may share an update only when the whole exposure is
@@ -8698,6 +8925,7 @@ impl AnimSequenceRenderer {
             device,
             temporal_enabled: temporal_stability,
             locked_seed: None,
+            shutter_camera_ends: Vec::new(),
             cpu_history: None,
             display: (ViewTransform::AgX, 0.),
             postprocess,
@@ -8987,6 +9215,13 @@ impl AnimSequenceRenderer {
                 if width > 1 {
                     eprintln!("ordered_packet {packet} mask {}", gpu.packet_program().unwrap_or(0));
                 }
+                let weight = shutter_path_weight(
+                    scene,
+                    shutter_subframes,
+                    next_frame_for_cam_blur,
+                    &self.shutter_camera_ends,
+                    self.samples,
+                );
                 let shutter = crate::metal_pt::trace_shutter(
                     self.samples,
                     shutter_subframes.len(),
@@ -9002,11 +9237,15 @@ impl AnimSequenceRenderer {
                             s_cnt
                         };
                         let sf0 = &shutter_subframes[sub_i];
-                        let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                        let sf1 = self
+                            .shutter_camera_ends
+                            .get(sub_i)
+                            .or_else(|| shutter_subframes.get(sub_i + 1))
+                            .or(next_frame_for_cam_blur);
 
                         let tu = Instant::now();
                         let upd = inc.update_frame(scene, sf0);
-                        gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                        gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                         self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                         self.stats.total_moved_tris += upd.moved_tris;
 
@@ -9025,6 +9264,7 @@ impl AnimSequenceRenderer {
                             s_cursor,
                             s_cnt,
                             self.samples,
+                            weight(s_cnt),
                             seed,
                             self.denoise,
                             self.separate_filter,
@@ -9047,7 +9287,7 @@ impl AnimSequenceRenderer {
             } else {
                 let tu = Instant::now();
                 let upd = inc.update_frame(scene, frame);
-                if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
+                if let Err(e) = gpu.update_dirty(scene, &inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
                     // CPU transforms have already advanced. Never reuse a partially updated AS.
                     self.metal_failed = true;
                     if require_gpu {
@@ -9085,6 +9325,7 @@ impl AnimSequenceRenderer {
                     0,
                     self.samples,
                     self.samples,
+                    0.,
                     seed,
                     self.denoise,
                     self.separate_filter,
@@ -9204,6 +9445,14 @@ impl AnimSequenceRenderer {
         result
     }
 
+    // A synchronous post failure may have counted a traced frame which was
+    // never delivered. Do not re-enter the failed backend via a single still.
+    pub(crate) fn switch_shutter_to_cpu(&mut self, delivered: usize) {
+        self.stats.frames_rendered = delivered;
+        self.device = RenderDevice::Cpu;
+        self.shutter_camera_ends.clear();
+    }
+
     pub(crate) fn trace_exposure<'f>(
         &mut self,
         scene: &Scene,
@@ -9280,13 +9529,24 @@ impl AnimSequenceRenderer {
         let mut failure = None;
         if shutter_subframes.len() >= 2 && self.samples >= 2 {
             let m = shutter_subframes.len().min(self.samples as usize);
+            let weight = shutter_path_weight(
+                scene,
+                shutter_subframes,
+                next_frame_for_cam_blur,
+                &self.shutter_camera_ends,
+                self.samples,
+            );
             let base_spp = self.samples / m as u32;
             let rem = self.samples % m as u32;
             let mut s_cursor = 0u32;
             for sub_i in 0..m {
                 let s_cnt = base_spp + u32::from((sub_i as u32) < rem);
                 let sf0 = &shutter_subframes[sub_i];
-                let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                let sf1 = self
+                    .shutter_camera_ends
+                    .get(sub_i)
+                    .or_else(|| shutter_subframes.get(sub_i + 1))
+                    .or(next_frame_for_cam_blur);
                 let tu = Instant::now();
                 let upd = self.inc.update_frame(scene, sf0);
                 if let Err(e) = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges) {
@@ -9311,6 +9571,7 @@ impl AnimSequenceRenderer {
                     s_cursor,
                     s_cnt,
                     self.samples,
+                    weight(s_cnt),
                     seed,
                     self.denoise,
                     is_last,
@@ -9351,6 +9612,7 @@ impl AnimSequenceRenderer {
                     0,
                     self.samples,
                     self.samples,
+                    0.,
                     seed,
                     self.denoise,
                     true,

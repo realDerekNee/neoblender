@@ -977,7 +977,7 @@ inline float3 clipped(float3 value,float threshold){
     return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
 }
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
-                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,uint depth=0u,
+                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver,uint depth,
                          float3 throughput=float3(1.f),float limit=0.f){
     float3 radiance=0;
 #ifdef NB_FIXED_LAMP_COUNT
@@ -992,7 +992,10 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
         constant LampData &l=b.lights[i];
         if((uint(l.power.w)&mask)==0u)continue;
 #ifdef NB_LAMP_POLICY
-        if(mask!=1u && (uint(l.power.w)&64u))continue;
+        // The previous vertex drew the same lamp at bounce depth - 1.
+        // A first mirror hit (depth 1) is still direct illumination.
+        uint flags=uint(l.power.w),stop=flags>>7u;
+        if(mask!=1u && ((flags&64u)!=0u || (stop!=0u && depth>stop)))continue;
 #endif
         uint kind=lamp_kind(l);
         float3 center=l.center.xyz-p;
@@ -2607,7 +2610,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 Lobe mirror=cl.lobes[j];
                 if(mirror.kind!=K_METAL || cl.lobes[1u-j].kind!=K_GLASS)continue;
                 float3 reflected=reflect(-wi,mirror.n);
-                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u);
+                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u,info.depth.x+1u);
                 float extra=mirror.sw*min(16.f,maxc(incident));
                 cl.sw_sum+=extra;
                 cl.lobes[j].sw+=extra;
