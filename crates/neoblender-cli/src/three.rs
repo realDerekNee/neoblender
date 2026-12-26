@@ -239,6 +239,44 @@ struct RigidTimeline {
     tracks: Vec<AnimTrack>,
 }
 
+// Resolve the contact sheet before narrowing the shared assets to the
+// selected still. The evaluation pass provides the validated dimensions
+// and Studio sample count. It publishes the image in the usual output order.
+pub(super) struct CaptureSheet {
+    selected: Frame,
+    index: usize,
+    samples: Option<([usize; 9], BTreeMap<usize, Frame>)>,
+}
+
+impl CaptureSheet {
+    pub(super) fn render(
+        self,
+        scene: &mut Scene,
+        w: u32,
+        h: u32,
+        aa: neoblender_render::StudioSamples,
+    ) -> Result<neoblender_render::ImageBuffer, String> {
+        let fps = scene.timeline.fps;
+        let sheet = if let Some((indices, mut samples)) = self.samples {
+            neoblender_render::studio::render_snapshot_filmstrip(indices, w, h, |i, opts| {
+                let frame = samples.remove(&i).expect("one pose per distinct snapshot");
+                let pose = frame.into_scene(i, fps, &mut scene.meshes, &mut scene.materials)?;
+                let evaluated = neoblender_kernel::evaluate_frame(&pose, i as f64);
+                let img = neoblender_render::render_studio_sampled(&pose, &evaluated, opts, aa);
+                scene.meshes.extend(pose.meshes);
+                scene.materials.extend(pose.materials);
+                Ok(img)
+            })?
+        } else {
+            neoblender_render::render_timeline_filmstrip(scene, w, h, aa)
+        };
+        *scene = self
+            .selected
+            .into_scene(self.index, fps, &mut scene.meshes, &mut scene.materials)?;
+        Ok(sheet)
+    }
+}
+
 impl Capture {
     fn decode(input: &[u8]) -> Result<Self, String> {
         let b: Self = serde_json::from_slice(input).map_err(|e| format!("three capture IR: {e}"))?;
@@ -430,12 +468,11 @@ impl Capture {
         Some(RigidTimeline { cameras, tracks })
     }
     fn movie(
-        mut self,
+        &mut self,
         args: &[String],
         path: &str,
         span: &neoblender_render::video::VideoRange,
-        selected: usize,
-    ) -> Result<Scene, String> {
+    ) -> Result<(), String> {
         let first = *span.frames().start() as usize;
         let last = *span.frames().end() as usize;
         let count = last - first + 1;
@@ -470,9 +507,7 @@ impl Capture {
         let glass_samples = super::requests::glass_budget(requested, samples, "--glass-samples", &mut device)?;
         super::requests::check_image(w, h)?;
         let t = Instant::now();
-        // Keep just the pose needed after encoding. Consume the other
-        // snapshots as we go, lending each frame its referenced assets.
-        let snapshot = self.frames[selected].clone();
+        // Consume the recordings as we go, lending each frame its referenced assets.
         let mut current: Option<CameraSequence> = None;
         let opts = PathTraceOptions {
             width: w,
@@ -486,8 +521,7 @@ impl Capture {
         };
         let look = opt(args, &["--look", "--view-transform"]);
         let exposure = opt(args, &["--exposure"]).and_then(|s| s.parse().ok());
-        let frames = self
-            .frames
+        let frames = std::mem::take(&mut self.frames)
             .into_iter()
             .enumerate()
             .skip(first)
@@ -540,7 +574,7 @@ impl Capture {
                 count as f64 / t.elapsed().as_secs_f64()
             );
         }
-        snapshot.into_scene(selected, self.fps, &mut self.meshes, &mut self.materials)
+        Ok(())
     }
 }
 pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), String> {
@@ -556,7 +590,7 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
         }
         Ok(())
     })?;
-    let b = match doc {
+    let mut b = match doc {
         Document::Native(scene) => {
             drop(input);
             return super::cmd_eval_scene(args, Some(*scene));
@@ -603,7 +637,8 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
     )?;
     // A still needs the requested snapshot only. Building a timeline
     // here used to copy all the meshes twice just to discard the tracks.
-    let rigid = if movie.is_some() || animated_export || blend {
+    let filmstrip = opt(args, &["--filmstrip"]).is_some();
+    let rigid = if movie.is_some() || animated_export || blend || filmstrip {
         b.rigid()
     } else {
         None
@@ -692,6 +727,7 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
     let (width, height) = (b.width, b.height);
     let animated = rigid.is_some();
     let mut snapshot = None;
+    let mut sampled = None;
     let mut scene = if let Some(timeline) = rigid {
         // A companion still without an animated export uses the exact
         // sampled pose (including its original up vector and frame range).
@@ -740,10 +776,40 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
             scene = super::eval_returning_scene(&movie_args, Some(scene))?;
         }
         scene
-    } else if let Some((mp4, span)) = target {
-        b.movie(args, mp4, &span, i)?
-    } else {
+    } else if target.is_none() && !filmstrip {
         b.into_scene(i)?
+    } else {
+        // Preserve at most nine distinct poses, never a second asset pool.
+        if filmstrip {
+            let last = (b.frames.len() - 1) as u64;
+            let indices = std::array::from_fn(|k| ((last * k as u64 + 4) / 8) as usize);
+            let mut frames = BTreeMap::new();
+            for at in indices {
+                frames.entry(at).or_insert_with(|| b.frames[at].clone());
+            }
+            sampled = Some((indices, frames));
+        }
+        let selected = if let Some((mp4, span)) = target {
+            let selected = b.frames[i].clone();
+            b.movie(args, mp4, &span)?;
+            selected
+        } else {
+            b.frames.swap_remove(i)
+        };
+        if filmstrip {
+            snapshot = Some(selected);
+            Scene {
+                meshes: b.meshes,
+                materials: b.materials,
+                timeline: Timeline {
+                    fps: b.fps,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        } else {
+            selected.into_scene(i, b.fps, &mut b.meshes, &mut b.materials)?
+        }
     };
     // The movie was rendered above. Preserve its optional budget for
     // a simultaneous still, but do not pass a lone flag to the exporter.
@@ -789,6 +855,14 @@ pub(super) fn render(input: Vec<u8>, path: &str, args: &[String]) -> Result<(), 
         eprintln!("three: incompatible sampled scene changes; GLB/USD exports selected frame only (capture contains all frames)");
     }
     if let Some(frame) = snapshot {
+        if filmstrip {
+            let sheet = CaptureSheet {
+                selected: frame,
+                index: i,
+                samples: sampled,
+            };
+            return super::eval_with_sheet(&rest, Some(scene), Some(sheet)).map(drop);
+        }
         scene = frame.into_scene(i, scene.timeline.fps, &mut scene.meshes, &mut scene.materials)?;
     }
     super::cmd_eval_scene(&rest, Some(scene))

@@ -7,7 +7,7 @@ use std::f32::consts::PI;
 mod blend;
 mod contact;
 mod filmstrip;
-pub use filmstrip::{render_filmstrip, render_filmstrip_sampled, render_timeline_filmstrip};
+pub use filmstrip::{render_filmstrip, render_filmstrip_sampled, render_snapshot_filmstrip, render_timeline_filmstrip};
 use std::sync::{Arc, LazyLock, OnceLock};
 mod materials;
 mod occlusion;

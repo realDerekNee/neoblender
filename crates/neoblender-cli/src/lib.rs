@@ -642,6 +642,14 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 // A capture can render a movie, then export the very same timeline.
 // Return ownership after this pass instead of cloning the scene for each output.
 fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<neoblender_ir::Scene, String> {
+    eval_with_sheet(args, ir, None)
+}
+
+fn eval_with_sheet(
+    args: &[String],
+    mut ir: Option<neoblender_ir::Scene>,
+    sheet: Option<three::CaptureSheet>,
+) -> Result<neoblender_ir::Scene, String> {
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
     let mut outs: Vec<String> = Vec::new();
@@ -958,8 +966,9 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
     {
         requests::check_image(width.max(2), height.max(2))?;
     }
+    let (cell_w, cell_h) = ((width / 3).max(200), (height / 3).max(150));
     if filmstrip_out.is_some() {
-        requests::check_image((width / 3).max(200) * 3, (height / 3).max(150) * 3)?;
+        requests::check_image(cell_w * 3, cell_h * 3)?;
     }
     if let Some(file) = lightmix_out.as_ref() {
         if region_arg.is_some() || revert {
@@ -1110,6 +1119,14 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
         );
     }
 
+    let (captured_sheet, sheet_time) = match (sheet, ir.as_mut()) {
+        (Some(capture), Some(scene)) => {
+            let t = Instant::now();
+            let image = capture.render(scene, cell_w, cell_h, studio_samples)?;
+            (Some(image), t.elapsed())
+        }
+        _ => (None, std::time::Duration::ZERO),
+    };
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
     let mut script_src: Option<String> = None;
@@ -1344,12 +1361,8 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
 
     if let Some(ref p) = filmstrip_out {
         let t = Instant::now();
-        let img = render_timeline_filmstrip(
-            &session.scene,
-            (width / 3).max(200),
-            (height / 3).max(150),
-            studio_samples,
-        );
+        let img =
+            captured_sheet.unwrap_or_else(|| render_timeline_filmstrip(&session.scene, cell_w, cell_h, studio_samples));
         img.save_png(Path::new(p))?;
         artifact(
             Path::new(p),
@@ -1362,7 +1375,7 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
                 p,
                 img.width,
                 img.height,
-                t.elapsed().as_secs_f64() * 1000.0
+                (sheet_time + t.elapsed()).as_secs_f64() * 1000.0
             );
         }
     }
