@@ -34,6 +34,7 @@ class Integration(unittest.TestCase):
         for reject in ("flags & !1 != 0", "proc_id > 6", "transmission != 0.", "return 0;"):
             self.assertIn(reject, proof)
         gate = host.split("let lobe_limit = if can_specialize", 1)[1].split("let mut shade", 1)[0]
+        gate = " ".join(gate.split())
         self.assertIn("else if can_specialize && !has_transmission", gate)
         self.assertIn('var("STILL_OPAQUE_LOBES").as_deref() == Ok("1")', gate)
         self.assertEqual(gate.count("opaque_lobe_limit("), 1)
@@ -72,11 +73,12 @@ class Integration(unittest.TestCase):
         self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
         # Now two fog bits are part of each shade group. Verify the address layout,
         # not the former spelling of the outer allocation multiplier.
-        self.assertIn("WF_VARIANTS: usize = WF_GROUPS << 10;", host)
-        self.assertIn("((source_query as usize) << 5)", host)
-        self.assertIn("((shade.cache_group() << 2) | fog_mode as usize) << 2", host)
-        self.assertIn("((mesh_volume as usize) << 1) | transport as usize) << 6", host)
-        self.assertIn("wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 }))", host)
+        layout = " ".join(host.split())  # rustfmt can wrap the packed index between fields.
+        self.assertIn("WF_VARIANTS: usize = WF_GROUPS << 10;", layout)
+        self.assertIn("((source_query as usize) << 5)", layout)
+        self.assertIn("((shade.cache_group() << 2) | fog_mode as usize) << 2", layout)
+        self.assertIn("((mesh_volume as usize) << 1) | transport as usize) << 6", layout)
+        self.assertIn("wf_spec: (0..(WF_VARIANTS * if inline_mode() == 0 { 1 } else { 2 }))", layout)
         self.assertRegex(host, r"self\.wf_packed\s*\.get_or_init\(\|\| \(0\.\.\(3 << 10\)\)")
         for group in (0, 1, 3):
             slots = {((((group << 2) | fog) << 2 | transport) << 6) | scene
