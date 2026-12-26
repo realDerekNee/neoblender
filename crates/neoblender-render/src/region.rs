@@ -217,7 +217,7 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "seed": opts.seed,
         "adaptive": crate::adaptive::Adaptive::for_still(spp, denoise).map(|a| [a.threshold, a.min_samples as f32]),
         "defocus_revision": (denoise && !background.is_transparent()
-            && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(1),
+            && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(crate::pathtracer::defocus::REVISION),
         "camera": [eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z,
                    cam.fov_y_rad(aspect), cam.dof_fstop.unwrap_or(0.0), cam.dof_focus_dist.unwrap_or(0.0)],
         // Frame-wide looks: a region with another look, haze or sky than its surroundings would show a seam.
@@ -707,7 +707,9 @@ mod tests {
     #[test]
     fn old_guided_lens_records_cannot_be_patched_across_filters() {
         let old = json!({"device":"cpu","denoiser":"guided"});
-        let now = json!({"defocus_revision":1});
+        let now = json!({"defocus_revision":crate::pathtracer::defocus::REVISION});
+        let previous = json!({"device":"cpu","denoiser":"atrous","defocus_revision":1});
+        assert_eq!(setting_mismatches(&previous, &now), ["depth-of-field filter"]);
         assert_eq!(setting_mismatches(&old, &now), ["depth-of-field filter"]);
         assert!(setting_mismatches(&old, &json!({"defocus_revision":null})).is_empty());
         assert!(setting_mismatches(&json!({"device":"cpu","denoiser":"oidn"}), &now).is_empty());
