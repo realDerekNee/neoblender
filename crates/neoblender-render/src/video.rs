@@ -320,7 +320,13 @@ impl GpuShutter {
 }
 
 fn shutter_boundary(frame: f64, shutter: f64, i: usize, steps: usize) -> f64 {
-    frame + shutter * (i as f64 / steps as f64)
+    // Round the decimal ratio only once. With shutters in (1e-4, 1],
+    // the shortest f32 decimal has at most 12 fractional places. Even
+    // at 16 steps both integer products fit exactly in the f64 mantissa.
+    // This makes 0.3 / 3 land on the actual 0.1 key, without treating
+    // nearby authored keys as equivalent by an arbitrary epsilon.
+    const UNITS: f64 = 1_000_000_000_000.;
+    frame + ((shutter * UNITS).round() * i as f64) / (UNITS * steps as f64)
 }
 
 /// Validate the selected timeline before writing any companion outputs.
@@ -654,6 +660,9 @@ pub fn render_video_mp4_with_sampling(
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
     sampling.validate_filter(width, height, mode, vopts, device)?;
+    if matches!(mode, VideoMode::PathTrace { .. }) {
+        crate::pathtracer::validate_gpu_visibility(scene, device)?;
+    }
     render_clip(
         scene,
         FrameSource {
@@ -785,6 +794,9 @@ pub fn render_timeline_mp4_with_sampling(
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
     sampling.validate_filter(width, height, mode, vopts, device)?;
+    if matches!(mode, VideoMode::PathTrace { .. }) {
+        crate::pathtracer::validate_gpu_visibility(scene, device)?;
+    }
     let VideoRange {
         frames: range,
         first_index,
@@ -1742,6 +1754,46 @@ mod tests {
                 assert_eq!(start.camera_optics.lens_mm, lens);
                 assert_eq!(end.camera_optics.lens_mm, lens);
             }
+        }
+    }
+
+    #[test]
+    fn thirds_reach_the_authored_key_without_swallowing_nearby_cuts() {
+        for (shutter, cut, index) in [
+            (0.3, 0.1, 1),
+            (0.3, 0.2, 2),
+            (0.6, 0.2, 1),
+            (0.6, 0.4, 2),
+            (0.9, 0.3, 1),
+        ] {
+            let scene = lens_cut_scene(cut);
+            let sample = |t| neoblender_kernel::evaluate_frame(&scene, t);
+            let options = VideoOptions {
+                shutter,
+                motion_steps: 1,
+                ..Default::default()
+            };
+            for samples in [3, 16] {
+                let plan = GpuShutter::new(&scene, samples, options);
+                let steps = plan.steps_at(0.).unwrap();
+                assert_eq!(steps, 3);
+                let (ends, starts) = gpu_shutter_poses(0., plan.duration, steps, &sample);
+                assert_eq!(starts[index].frame, cut);
+                assert_eq!(ends[index - 1].frame, cut.next_down());
+                for (i, (start, end)) in starts.iter().zip(ends).enumerate() {
+                    let lens = Some(if i < index { 24. } else { 96. });
+                    assert_eq!(start.camera_optics.lens_mm, lens);
+                    assert_eq!(end.camera_optics.lens_mm, lens);
+                }
+            }
+        }
+        let options = VideoOptions {
+            shutter: 0.3,
+            motion_steps: 1,
+            ..Default::default()
+        };
+        for cut in [0.100001, 0.1_f64.next_up()] {
+            assert!(GpuShutter::new(&lens_cut_scene(cut), 16, options).steps_at(0.).is_err());
         }
     }
 
