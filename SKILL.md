@@ -113,6 +113,9 @@ neoblender eval out/quick.nb --json --mp4 out/animation.mp4 --mp4-pathtrace -W 3
 For smoother Studio stills and filmstrips add `--studio-samples 4` or set
 `studio_samples` on an MCP preview. Keep 1 (default) for fast edits. Use
 16 for fine detail. Path tracing has a separate `--samples` setting.
+Studio keeps procedural presets in object space as parts move. It filters
+subpixel noise and approximates relief from adjacent samples on the same
+face. Check the final lighting and highlights with `--pathtrace`.
 
 For a single pose, use `eval --frame 10 --require-expect` or pass `frame: 10`
 to `nb_eval`. It sets bounds, spatial lint, checks without an explicit frame,

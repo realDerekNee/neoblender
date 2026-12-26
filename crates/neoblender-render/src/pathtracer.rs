@@ -15,7 +15,7 @@
 use crate::bvh::{flatten_scene_tris, render_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{eval_height, graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
+use crate::cycles_tex::{graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, denoise_guided, DenoiseBuffers};
 use crate::envmap::{build_alias_table, cached_env_map, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
@@ -2942,7 +2942,7 @@ impl Ctx<'_> {
 }
 
 #[inline]
-fn xform_point(m: &[[f32; 4]; 3], p: [f32; 3]) -> [f32; 3] {
+pub(crate) fn xform_point(m: &[[f32; 4]; 3], p: [f32; 3]) -> [f32; 3] {
     [
         m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
         m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
@@ -3026,6 +3026,35 @@ fn principled_tangent(ctx: &Ctx, obj_idx: u32, p: [f32; 3], n: [f32; 3]) -> Opti
     Some(cross(n, scale(c, 1.0 / l)))
 }
 
+/// Object-space texture graph shared by the raster preview and path tracer.
+#[inline]
+pub(crate) fn sample_procedural(
+    mat: &Material,
+    bump: Option<(f32, f32)>,
+    inv: &[[f32; 4]; 3],
+    p: [f32; 3],
+    n: &mut [f32; 3],
+    eps: f32,
+    pitch: f32,
+) -> ([f32; 3], f32) {
+    let co = xform_point(inv, p);
+    let hc = if let Some((strength, distance)) = bump {
+        let (tt, bb) = make_frame(*n);
+        let x = add(co, xform_dir(inv, scale(tt, eps)));
+        let y = add(co, xform_dir(inv, scale(bb, eps)));
+        let [hc, hx, hy] = crate::cycles_tex::heights_at(&mat.procedural, [co, x, y], pitch);
+        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+        let nb = normalize(sub(*n, scale(grad, distance)));
+        *n = normalize(add(scale(nb, strength), scale(*n, 1.0 - strength)));
+        hc
+    } else {
+        crate::cycles_tex::heights_at(&mat.procedural, [co], pitch)[0]
+    };
+    let ts = graph_from_fac(&mat.procedural, mat.base_color, mat.roughness, hc);
+    (ts.albedo, ts.roughness)
+}
+
+#[inline]
 fn procedural_shading(
     mi: &MatInfo,
     inv: &[[f32; 4]; 3],
@@ -3034,21 +3063,7 @@ fn procedural_shading(
     eps: f32,
     bump_on: bool,
 ) -> ([f32; 3], f32) {
-    let co = xform_point(inv, p);
-    let hc = if let (Some((strength, distance)), true) = (mi.bump, bump_on) {
-        let (tt, bb) = make_frame(*n);
-        let x = add(co, xform_dir(inv, scale(tt, eps)));
-        let y = add(co, xform_dir(inv, scale(bb, eps)));
-        let [hc, hx, hy] = crate::cycles_tex::heights(&mi.m.procedural, [co, x, y]);
-        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
-        let nb = normalize(sub(*n, scale(grad, distance)));
-        *n = normalize(add(scale(nb, strength), scale(*n, 1.0 - strength)));
-        hc
-    } else {
-        eval_height(&mi.m.procedural, co)
-    };
-    let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
-    (ts.albedo, ts.roughness)
+    sample_procedural(&mi.m, mi.bump.filter(|_| bump_on), inv, p, n, eps, 0.)
 }
 
 /// Captured bpy noise graph at a hit: returns the Principled roughness and applies the Bump
