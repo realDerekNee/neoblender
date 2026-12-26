@@ -209,18 +209,33 @@ fn cpu_poses<'a>(
 
 // Metal and CUDA interpolate the camera between consecutive shutter poses.
 // The exposure is half-open. A stepped key at the cut belongs only to
-// the next frame. Evaluate its left limit for the final interpolation.
+// the next interval. Never use the right-hand pose as the preceding end.
 fn gpu_shutter_poses(
     frame: f64,
     shutter: f64,
     steps: usize,
     evaluate: &dyn Fn(f64) -> EvaluatedFrame,
-) -> (EvaluatedFrame, Vec<EvaluatedFrame>) {
-    let poses = (0..steps)
-        .map(|m| evaluate(frame + shutter * (m as f64 / steps as f64)))
-        .collect();
-    let end = (frame + shutter).next_down().max(frame);
-    (evaluate(end), poses)
+) -> (Vec<EvaluatedFrame>, Vec<EvaluatedFrame>) {
+    let at = |i: usize| frame + shutter * (i as f64 / steps as f64);
+    let mut starts = Vec::with_capacity(steps);
+    let mut ends = Vec::with_capacity(steps);
+    for i in 0..steps {
+        starts.push(evaluate(at(i)));
+        let mut end = evaluate(at(i + 1).next_down().max(at(i)));
+        // Only the start supplies geometry. Keep the full end pose for
+        // auto-framing if the evaluator didn't resolve a camera direction.
+        let mut len2 = 0.;
+        for (p, t) in end.camera_pos.iter().zip(end.camera_target) {
+            len2 += (p - t) * (p - t);
+        }
+        if len2 > 1e-10 {
+            end.object_world.clear();
+            end.object_aabb.clear();
+            end.bone_world = Default::default();
+        }
+        ends.push(end);
+    }
+    (ends, starts)
 }
 
 fn camera_pose(frame: &EvaluatedFrame, to: &EvaluatedFrame, t: f64) -> EvaluatedFrame {
@@ -1057,11 +1072,14 @@ fn render_clip(
                         continue;
                     }
                     let next_fr = frames.get(i + 1);
+                    renderer.shutter_camera_ends.clear();
                     let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
                         if !cpu_shutter && shutter > 1e-4 {
                             if let Some(ev_fn) = eval_at {
-                                let (end_fr, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
-                                (Some(end_fr), subs)
+                                let (mut ends, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
+                                let end = ends.pop();
+                                renderer.shutter_camera_ends = ends;
+                                (end, subs)
                             } else {
                                 (
                                     next_fr
@@ -1423,9 +1441,10 @@ mod tests {
                 pose
             };
             for steps in [1, 4] {
-                let (end, poses) = gpu_shutter_poses(0., 1., steps, &evaluate);
+                let (ends, poses) = gpu_shutter_poses(0., 1., steps, &evaluate);
+                let end = ends.last().unwrap();
                 assert_eq!(poses.len(), steps);
-                for pose in poses.iter().chain([&end]) {
+                for pose in poses.iter().chain(&ends) {
                     let expected = if matches!(easing, Easing::Step) {
                         24.
                     } else {
@@ -1437,6 +1456,27 @@ mod tests {
                 assert!(end.frame < 1. && end.frame > 0.999999);
             }
         }
+    }
+
+    #[test]
+    fn intermediate_cut_has_two_distinct_camera_limits() {
+        let evaluate = |frame| {
+            let mut p = EvaluatedFrame {
+                frame,
+                ..Default::default()
+            };
+            p.camera_optics.lens_mm = Some(if frame < 0.5 { 24. } else { 96. });
+            p.camera_pos[0] = if frame < 0.5 { -2. } else { 5. };
+            p
+        };
+        let (ends, starts) = gpu_shutter_poses(0., 1., 2, &evaluate);
+        for (i, lens) in [24., 96.].into_iter().enumerate() {
+            assert_eq!(starts[i].camera_optics.lens_mm, Some(lens));
+            assert_eq!(ends[i].camera_optics.lens_mm, Some(lens));
+            assert_eq!(starts[i].camera_pos, ends[i].camera_pos);
+        }
+        assert_eq!(ends[0].frame, 0.5_f64.next_down());
+        assert_eq!(starts[1].frame, 0.5);
     }
 
     #[test]

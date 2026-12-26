@@ -6778,6 +6778,15 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
         }
         if (guiding) acc_c[moment_idx]=guide_moment;
     }
+    // Uneven shutter intervals scale only the local sum, including the
+    // second moment. albedo.w stays an exact count of completed paths.
+    // Ordered packets already contain a prefix and always have zero weight.
+    if (P.fwd.w > 0.f) {
+        float weight = P.fwd.w;
+        sc *= weight; sa *= weight; sn *= weight;
+        sum_lum2 *= weight; sum_depth *= weight;
+        class_a *= weight;
+    }
     if (FC_ADAPTIVE) {
         if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
@@ -9694,6 +9703,13 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
             sum_lum2 += lum * lum;
             n_done += 1.0f;
         }
+    }
+    // This resolve may cover just part of one shutter interval.
+    if (P.fwd.w > 0.f) {
+        float weight = P.fwd.w;
+        sc *= weight; sa *= weight; sn *= weight;
+        sum_lum2 *= weight; sum_depth *= weight;
+        class_a *= weight;
     }
     bool first = P.sample_start + k0 == 0u;
     if(collect_flights(P)){

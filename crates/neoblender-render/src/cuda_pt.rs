@@ -1966,6 +1966,7 @@ impl GpuAnimSession {
         sample_start: u32,
         sample_count: u32,
         total_spp: u32,
+        shutter_weight: f32,
         seed: u32,
         denoise: bool,
         finalize: bool,
@@ -2002,7 +2003,8 @@ impl GpuAnimSession {
             n_sel: self.n_sel,
             env_solid_color: self.env_solid_color,
             eye: v4(cam0.eye, 0.0),
-            fwd: v4(cam0.fwd, 0.0),
+            // Preserve the time interval's weight across split launches.
+            fwd: v4(cam0.fwd, shutter_weight),
             right: v4(cam0.right, 0.0),
             up: v4(cam0.up, 0.0),
             half_w: cam0.half_w,

@@ -8542,6 +8542,11 @@ pub(crate) enum TraceFailure {
     Incomplete(String),
 }
 
+// A denoiser error cannot be corrected by resubmitting the path samples.
+fn animation_filter<T>(pending: Result<T, String>) -> Result<T, TraceFailure> {
+    pending.map_err(|e| TraceFailure::Fatal(format!("animation denoiser submission failed: {e}")))
+}
+
 impl std::fmt::Display for TraceFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -9767,6 +9772,7 @@ impl GpuAnimSession {
         sample_start: u32,
         sample_count: u32,
         total_spp: u32,
+        shutter_weight: f32,
         seed: u32,
         denoise: bool,
         separate_filter: bool,
@@ -9841,12 +9847,15 @@ impl GpuAnimSession {
             seed,
             anim_adaptive,
         );
+        // Keep the original interval's weight across all command splits.
+        // fwd.xyz is the camera axis. fwd1.w carries the ending focus.
+        params.fwd[3] = shutter_weight;
         if let Some(end) = cam1 {
             params.set_shutter_optics(end);
         }
         // The fused shader reserves the all-ones row offset for shutter
         // packets. Continue the previous sum in sequential sample order.
-        if ordered && !use_wf && sample_count < total_spp {
+        if ordered && shutter_weight == 0. && !use_wf && sample_count < total_spp {
             params.sample_group = u32::MAX;
         }
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
@@ -11237,14 +11246,11 @@ impl GpuAnimSession {
                 scale: None,
                 smooth_glints,
             };
-            match crate::metal_nn::submit(w as usize, h as usize, &inputs) {
-                Ok(p) => Some(p),
-                Err(e) if strict => return Err(format!("shot denoiser submission failed: {e}").into()),
-                Err(e) => {
-                    crate::metal_nn::warn_once(&e);
-                    None
-                }
-            }
+            // read_anim_acc(None) returns unfiltered pixels. There is no
+            // OIDN pass here, so never report that result as a denoised film.
+            Some(animation_filter(crate::metal_nn::submit(
+                w as usize, h as usize, &inputs,
+            ))?)
         } else {
             None
         };
@@ -12064,6 +12070,21 @@ fn core_metal_diffuse_receivers() {
 #[cfg(test)]
 mod shutter_tests {
     use super::*;
+
+    #[test]
+    fn failed_animation_filter_cannot_publish_an_unfiltered_frame_or_retry() {
+        let mut submissions = 0;
+        let result = trace_shutter(2, 1, |_, _, _, _| {
+            submissions += 1;
+            let frame = animation_filter::<()>(Err("mock NN refused 96 x 64".into()))?;
+            Ok(Some(frame))
+        });
+        assert_eq!(submissions, 1);
+        assert_eq!(
+            result.unwrap_err(),
+            "animation denoiser submission failed: mock NN refused 96 x 64"
+        );
+    }
 
     #[test]
     fn gpu_matches_cpu_shutter_uploads_optics_without_changing_pose() {

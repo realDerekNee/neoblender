@@ -8407,6 +8407,9 @@ pub struct AnimSequenceRenderer {
     device: RenderDevice,
     temporal_enabled: bool,
     pub(crate) locked_seed: Option<u32>,
+    // Evaluated left limits at interior shutter cuts. Public callers
+    // providing just discrete poses retain adjacent-camera interpolation.
+    pub(crate) shutter_camera_ends: Vec<EvaluatedFrame>,
     cpu_history: Option<Box<cpu_temporal::History>>,
     display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
@@ -8417,6 +8420,83 @@ pub struct AnimSequenceRenderer {
     pub(crate) glass_samples: u32,
     denoise: bool,
     pub stats: AnimRenderStats,
+}
+
+/// The GPU normalizes all film planes by total spp. An extra sample in a
+/// time interval must reduce its variance without increasing its exposure.
+/// Compute this once per shutter, before a backend splits each interval into
+/// smaller dispatches. Zero leaves ordinary (including frozen) sums intact.
+#[cfg(any(test, target_os = "macos", feature = "cuda"))]
+fn shutter_path_weight(
+    scene: &Scene,
+    poses: &[EvaluatedFrame],
+    end: Option<&EvaluatedFrame>,
+    camera_ends: &[EvaluatedFrame],
+    spp: u32,
+) -> impl Fn(u32) -> f32 {
+    let steps = poses.len().min(spp as usize);
+    let moving = || {
+        let first = &poses[0];
+        // Right endpoints carry only camera data. Compare geometry at the
+        // actual object poses and optics at both ends of every interval.
+        poses[1..]
+            .iter()
+            .any(|p| !crate::video::same_radiance_state(scene, first, p))
+            || camera_ends.iter().chain(end).any(|p| {
+                p.camera_pos != first.camera_pos
+                    || p.camera_target != first.camera_target
+                    || p.camera_optics != first.camera_optics
+                    || scene
+                        .cameras
+                        .first()
+                        .is_some_and(|c| !c.up_keys.is_empty() && c.up_at(p.frame) != c.up_at(first.frame))
+            })
+    };
+    let interval_spp = if steps > 1 && !spp.is_multiple_of(steps as u32) && moving() {
+        f64::from(spp) / steps as f64
+    } else {
+        0.
+    };
+    move |count| (interval_spp / f64::from(count)) as f32
+}
+
+#[test]
+fn uneven_gpu_shutter_weights_each_interval_equally_before_batching() {
+    let scene = Scene::default();
+    let start = EvaluatedFrame::default();
+    let mut end = start.clone();
+    end.object_world.insert("box".into(), neoblender_ir::Mat4::IDENTITY);
+    let mut poses = vec![start.clone(), end.clone()];
+    let weight = shutter_path_weight(&scene, &poses, None, &[], 3);
+    // Two disjoint silhouettes. Equal time gives half the linear intensity
+    // on each, even if the first interval is sent as two separate commands.
+    assert_eq!(weight(2), 0.75);
+    assert_eq!(weight(1), 1.5);
+    assert_eq!([(weight(2) + weight(2)) / 3., weight(1) / 3.], [0.5; 2]);
+    poses[1] = start.clone();
+    assert_eq!(shutter_path_weight(&scene, &poses, Some(&end), &[], 3)(2), 0.);
+    end.camera_pos[0] += 1.;
+    assert_eq!(shutter_path_weight(&scene, &poses, Some(&end), &[], 3)(2), 0.75);
+    assert_eq!(
+        shutter_path_weight(&scene, &poses, None, &[end, start.clone()], 3)(2),
+        0.75
+    );
+    poses[1].camera_optics.lens_mm = Some(75.);
+    for steps in 2..=16u32 {
+        poses.resize(steps as usize, start.clone());
+        for spp in steps..=128 {
+            let weight = shutter_path_weight(&scene, &poses, None, &[], spp);
+            for i in 0..steps {
+                let count = spp / steps + u32::from(i < spp % steps);
+                if spp.is_multiple_of(steps) {
+                    assert_eq!(weight(count), 0.);
+                } else {
+                    let exposure = count as f32 * weight(count) / spp as f32;
+                    assert!((exposure - 1. / steps as f32).abs() < 1e-6);
+                }
+            }
+        }
+    }
 }
 
 /// Contiguous samples may share an update only when the whole exposure is
@@ -8698,6 +8778,7 @@ impl AnimSequenceRenderer {
             device,
             temporal_enabled: temporal_stability,
             locked_seed: None,
+            shutter_camera_ends: Vec::new(),
             cpu_history: None,
             display: (ViewTransform::AgX, 0.),
             postprocess,
@@ -8987,6 +9068,13 @@ impl AnimSequenceRenderer {
                 if width > 1 {
                     eprintln!("ordered_packet {packet} mask {}", gpu.packet_program().unwrap_or(0));
                 }
+                let weight = shutter_path_weight(
+                    scene,
+                    shutter_subframes,
+                    next_frame_for_cam_blur,
+                    &self.shutter_camera_ends,
+                    self.samples,
+                );
                 let shutter = crate::metal_pt::trace_shutter(
                     self.samples,
                     shutter_subframes.len(),
@@ -9002,7 +9090,11 @@ impl AnimSequenceRenderer {
                             s_cnt
                         };
                         let sf0 = &shutter_subframes[sub_i];
-                        let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                        let sf1 = self
+                            .shutter_camera_ends
+                            .get(sub_i)
+                            .or_else(|| shutter_subframes.get(sub_i + 1))
+                            .or(next_frame_for_cam_blur);
 
                         let tu = Instant::now();
                         let upd = inc.update_frame(scene, sf0);
@@ -9025,6 +9117,7 @@ impl AnimSequenceRenderer {
                             s_cursor,
                             s_cnt,
                             self.samples,
+                            weight(s_cnt),
                             seed,
                             self.denoise,
                             self.separate_filter,
@@ -9085,6 +9178,7 @@ impl AnimSequenceRenderer {
                     0,
                     self.samples,
                     self.samples,
+                    0.,
                     seed,
                     self.denoise,
                     self.separate_filter,
@@ -9280,13 +9374,24 @@ impl AnimSequenceRenderer {
         let mut failure = None;
         if shutter_subframes.len() >= 2 && self.samples >= 2 {
             let m = shutter_subframes.len().min(self.samples as usize);
+            let weight = shutter_path_weight(
+                scene,
+                shutter_subframes,
+                next_frame_for_cam_blur,
+                &self.shutter_camera_ends,
+                self.samples,
+            );
             let base_spp = self.samples / m as u32;
             let rem = self.samples % m as u32;
             let mut s_cursor = 0u32;
             for sub_i in 0..m {
                 let s_cnt = base_spp + u32::from((sub_i as u32) < rem);
                 let sf0 = &shutter_subframes[sub_i];
-                let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                let sf1 = self
+                    .shutter_camera_ends
+                    .get(sub_i)
+                    .or_else(|| shutter_subframes.get(sub_i + 1))
+                    .or(next_frame_for_cam_blur);
                 let tu = Instant::now();
                 let upd = self.inc.update_frame(scene, sf0);
                 if let Err(e) = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges) {
@@ -9311,6 +9416,7 @@ impl AnimSequenceRenderer {
                     s_cursor,
                     s_cnt,
                     self.samples,
+                    weight(s_cnt),
                     seed,
                     self.denoise,
                     is_last,
@@ -9351,6 +9457,7 @@ impl AnimSequenceRenderer {
                     0,
                     self.samples,
                     self.samples,
+                    0.,
                     seed,
                     self.denoise,
                     true,
