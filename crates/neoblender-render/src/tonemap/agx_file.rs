@@ -112,7 +112,11 @@ fn from_cache(path: &Path, expected: [u8; 8]) -> Option<AgxLut> {
     if stored != expected || !data.iter().flatten().all(|v| v.is_finite()) {
         return None;
     }
-    Some(AgxLut { n, data })
+    Some(AgxLut {
+        n,
+        data,
+        profile: Default::default(),
+    })
 }
 
 fn open_source(path: &Path) -> Result<(File, Metadata), String> {

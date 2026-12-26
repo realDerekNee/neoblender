@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync, lstatSync, statSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { init, Scene, version, features, NeoBlenderError } from '../index.js';
+import { init, Scene, version, features, setAgxLut, NeoBlenderError } from '../index.js';
 
 const NATIVE_ONLY = {
   '--blend': 'native .blend output needs the Blender bridge',
@@ -26,9 +26,10 @@ USAGE:
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint${
       features().includes('pathtrace')
         ? `
-    --pathtrace <out.png>  CPU path tracer (single-threaded here; A-Trous denoiser, analytic AgX)
+    --pathtrace <out.png>  CPU path tracer (single-threaded here; A-Trous denoiser, analytic AgX by default)
     --samples N --glass-samples N (total on visible glass, at least --samples)
-    --no-denoise --look agx|standard --exposure EV`
+    --no-denoise --look agx|agx-punchy|standard --exposure EV
+    --agx-lut <base.cube>  Use a local AgX Base sRGB table with agx or agx-punchy`
         : ''
     }
     --width N --height N --frame F --lint --require-expect --json
@@ -76,7 +77,7 @@ function fileKey(path, parents) {
   return id(info) || name(full);
 }
 
-function checkDestinations(source, paths) {
+function checkDestinations(source, paths, lutPath) {
   const names = new Map();
   const directories = new Set();
   function add(path, label) {
@@ -103,6 +104,7 @@ function checkDestinations(source, paths) {
     names.set(key, label + ' ' + path);
   }
   if (source !== null && source !== '-') add(source, 'input');
+  if (lutPath !== null) add(lutPath, 'AgX table');
   for (const path of paths) {
     if (path !== null) add(path, 'output');
   }
@@ -124,7 +126,7 @@ function readStdin() {
 
 function cmdEval(args) {
   const t0 = performance.now();
-  let scriptPath = null;
+  let scriptPath = null, lutPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
   let width = 800, height = 600, samples = 12, frame, studioSamples, bakeMaterials, glassSamples;
@@ -150,6 +152,10 @@ function cmdEval(args) {
       bakeMaterials = num(args[++i], a);
       if (bakeMaterials < 64 || bakeMaterials > 2048) throw new RangeError('--bake-materials must be from 64 to 2048');
     }
+    else if (a === '--agx-lut') {
+      if (!hasVal || !args[i + 1] || lutPath !== null) throw new RangeError('--agx-lut expects one file');
+      lutPath = args[++i];
+    }
     else if (a === '--glass-samples') glassSamples = num(args[++i], a);
     else if (a === '--studio-samples') {
       studioSamples = num(args[++i], a);
@@ -169,8 +175,8 @@ function cmdEval(args) {
     } else if (a === '--no-denoise') noDenoise = true;
     else if ((a === '--look' || a === '--view-transform') && hasVal) {
       look = args[++i];
-      if (!['agx', 'standard', 'srgb', 'none'].includes(look.toLowerCase())) {
-        throw new NeoBlenderError(`unknown view transform '${look}' (agx|standard)`, 'eval');
+      if (!['agx', 'agx-punchy', 'agx_punchy', 'punchy', 'standard', 'srgb', 'none', 'aces-three', 'neutral', 'agx-three', 'reinhard', 'cineon'].includes(look.toLowerCase())) {
+        throw new NeoBlenderError(`unknown view transform '${look}'`, 'eval');
       }
     } else if (a === '--exposure' && hasVal) {
       exposure = Number(args[++i]);
@@ -211,6 +217,18 @@ function cmdEval(args) {
     throw new NeoBlenderError('--pathtrace: this build was compiled without the path tracer', 'eval');
   }
 
+  if (lutPath !== null) {
+    if (!ptOut) throw new RangeError('--agx-lut requires --pathtrace');
+    if (!['agx', 'agx-punchy', 'agx_punchy', 'punchy'].includes(look.toLowerCase())) {
+      throw new RangeError('--agx-lut requires the agx or agx-punchy view');
+    }
+    const file = statSync(lutPath, { throwIfNoEntry: false });
+    if (!file?.isFile() || file.size > 64 * 1024 * 1024) {
+      throw new RangeError('--agx-lut expects a regular .cube file up to 64 MiB');
+    }
+    setAgxLut(readFileSync(lutPath));
+  }
+
   let src;
   if (scriptPath === null || scriptPath === '-') src = readStdin();
   else {
@@ -221,7 +239,7 @@ function cmdEval(args) {
     }
   }
 
-  checkDestinations(scriptPath, [...outs, studioOut, filmstripOut, svgOut, ptOut]);
+  checkDestinations(scriptPath, [...outs, studioOut, filmstripOut, svgOut, ptOut], lutPath);
   const scene = new Scene();
   const tEval = performance.now();
   const r = scene.eval(src, { requireExpect, frame });
@@ -249,8 +267,10 @@ function cmdEval(args) {
       console.log(`FILMSTRIP ${filmstripOut}: 3x3 (${cw * 3}x${ch * 3}) in ${(performance.now() - t).toFixed(2)}ms`);
     }
   }
+  let profile;
   if (ptOut) {
     const { png, stats } = scene.renderPathtrace({ width, height, samples, glassSamples, frame, denoise: !noDenoise, look, exposure });
+    profile = stats.agx_profile;
     writeOut(ptOut, png);
     if (!json) {
       console.log(`PATHTRACE ${ptOut}: ${width}x${height} ${samples}spp${glassSamples > samples ? ` (${glassSamples} on glass)` : ''} in ${stats.total_ms.toFixed(1)}ms (single-threaded, denoise via ${stats.denoiser})`);
@@ -264,7 +284,11 @@ function cmdEval(args) {
 
   if (json) {
     const report = { ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, frame, summary: r.summary, expect: r.expect, lint };
-    if (glassSamples > samples) report.pathtrace = { requested_spp: samples, requested_glass_spp: glassSamples };
+    if (ptOut) {
+      report.pathtrace = { requested_spp: samples, look };
+      if (glassSamples > samples) report.pathtrace.requested_glass_spp = glassSamples;
+      if (profile) report.pathtrace.agx_profile = profile;
+    }
     console.log(JSON.stringify(report));
   } else {
     process.stdout.write(r.text);

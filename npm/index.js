@@ -81,6 +81,34 @@ export function features() {
   return JSON.parse(wasm.features());
 }
 
+/** Return the active per-worker AgX display profile. Requires init and path tracing. */
+export function agxProfile() {
+  requireInit();
+  if (typeof wasm.agxProfile !== 'function') {
+    throw new NeoBlenderError('This build does not include AgX table support.', 'eval');
+  }
+  return call(() => wasm.agxProfile());
+}
+
+/** Replace this worker's AgX Base grid, or pass null to restore the analytic fit.
+ * Rendering and LightMix sessions keep their existing scene-linear samples.
+ */
+export function setAgxLut(source) {
+  requireInit();
+  if (typeof wasm.setAgxLut !== 'function' || typeof wasm.clearAgxLut !== 'function') {
+    throw new NeoBlenderError('This build does not include AgX table support.', 'eval');
+  }
+  if (source === null) return call(() => wasm.clearAgxLut());
+  const limit = 64 * 1024 * 1024;
+  if (typeof source === 'string') {
+    if (source.length > limit) throw new RangeError('AgX table exceeds 64 MiB');
+    source = new TextEncoder().encode(source);
+  }
+  if (!(source instanceof Uint8Array)) throw new TypeError('AgX table must be a string, Uint8Array or null');
+  if (source.byteLength > limit) throw new RangeError('AgX table exceeds 64 MiB');
+  return call(() => wasm.setAgxLut(source));
+}
+
 /** A progressive CPU view. Call prepare() after edits and free() when done. */
 export function createTracer() {
   requireInit();
@@ -403,6 +431,9 @@ export class Scene {
       : this._s.renderPathtrace(width, height, samples, frame, denoise, String(look), exposure));
     const st = JSON.parse(wasm.lastPathtraceStats());
     const stats = { total_ms: performance.now() - t0, denoiser: st.denoiser };
+    if (/^(agx|agx[-_]punchy|punchy)$/i.test(look) && typeof wasm.agxProfile === 'function') {
+      stats.agx_profile = agxProfile();
+    }
     if (focus) Object.assign(stats, { requested_spp: st.requested_spp, requested_glass_spp: st.requested_glass_spp });
     return { png, stats };
   }

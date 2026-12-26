@@ -156,6 +156,8 @@ export interface PathtraceResult {
   stats: {
     total_ms: number;
     denoiser: string;
+    /** Present when an AgX or AgX Punchy display transform was applied. */
+    agx_profile?: string;
     /** Both counts are present only when the glass budget exceeds the base. */
     requested_spp?: number;
     requested_glass_spp?: number;
@@ -170,6 +172,12 @@ export function init(input?: InitInput): Promise<void>;
 export function initFromBytes(bytesOrModule: BufferSource | WebAssembly.Module): void;
 export function version(): string;
 export function features(): string[];
+/** The current worker's AgX profile ("analytic" or a decoded table ID). Full build. */
+export function agxProfile(): string;
+/** Install a UTF-8 AgX Base .cube, or pass null for analytic AgX. Returns the profile.
+ * Affects subsequent display operations in all sessions of this worker. Full build.
+ */
+export function setAgxLut(source: string | Uint8Array | null): string;
 
 export class NeoBlenderError extends Error {
   kind: 'eval' | 'panic';

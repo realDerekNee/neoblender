@@ -491,7 +491,7 @@ flowchart LR
 | `crates/neoblender-dsl` | Declarative pipe + timeline + rig/constraint DSL, transactional edits and named snapshots |
 | `crates/neoblender-bridge` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`neoblender_bridge/`) |
 | `crates/neoblender-cli` | Unified `neoblender` binary (CLI, MCP stdio server, HTTP worker, daemon) |
-| `npm/` | Private WebAssembly package (build and install the local tarball) |
+| `npm/` | Private WebAssembly package with [optional local AgX tables](npm/README.md#matching-agx-across-machines) (build and install the local tarball) |
 
 ## Documentation
 

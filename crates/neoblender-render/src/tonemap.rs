@@ -12,7 +12,6 @@
 use crate::image::{linear_to_srgb as srgb_oetf, linear_to_srgb_u8};
 #[cfg(not(target_arch = "wasm32"))]
 mod agx_file;
-#[cfg(any(not(target_arch = "wasm32"), test))]
 mod cube;
 #[cfg(unix)]
 #[doc(hidden)]
@@ -80,23 +79,57 @@ const REC709_TO_EGAMUT: [[f32; 3]; 3] = [
 ];
 
 pub struct AgxLut {
+    profile: OnceLock<String>,
     n: usize,
     data: Vec<[f32; 3]>, // index = (r * n + g) * n + b
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 static LUT: OnceLock<Option<AgxLut>> = OnceLock::new();
 
 #[cfg(not(target_arch = "wasm32"))]
 use agx_file::load as load_lut;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn with_lut<T>(f: impl FnOnce(Option<&AgxLut>) -> T) -> T {
+    f(LUT.get_or_init(load_lut).as_ref())
+}
+
 #[cfg(target_arch = "wasm32")]
-fn load_lut() -> Option<AgxLut> {
-    None
+thread_local! {
+    // One optional table per worker. Never hand a static reference to
+    // callers, so a later install can safely release the old grid.
+    static WEB_LUT: std::cell::RefCell<Option<AgxLut>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
+#[inline]
+fn with_lut<T>(f: impl FnOnce(Option<&AgxLut>) -> T) -> T {
+    WEB_LUT.with_borrow(|table| f(table.as_ref()))
+}
+
+/// Change the worker's AgX Base table. Parse before replacing the
+/// current table. A failed import leaves all existing sessions usable.
+#[cfg(target_arch = "wasm32")]
+pub fn set_agx_lut(source: Option<&[u8]>) -> Result<(), String> {
+    let next = match source {
+        Some(bytes) => {
+            if bytes.len() > cube::MAX_BYTES {
+                return Err("AgX table exceeds 64 MiB".into());
+            }
+            let text = std::str::from_utf8(bytes).map_err(|_| "AgX table must be UTF-8 text")?;
+            Some(cube::parse(text)?)
+        }
+        None => None,
+    };
+    WEB_LUT.with_borrow_mut(|table| *table = next);
+    Ok(())
 }
 
 /// True when a lookup table is in use (false = analytic fallback).
 pub fn agx_is_exact() -> bool {
-    LUT.get_or_init(load_lut).is_some()
+    with_lut(|lut| lut.is_some())
 }
 
 #[cfg(target_os = "macos")]
@@ -112,23 +145,27 @@ pub(crate) fn agx_gpu_lut() -> Option<(u32, &'static [[f32; 3]], [[f32; 4]; 3], 
 
 /// Blender's AgX Base sRGB LUT as loaded for [`display_encode`]: size `n` and `n^3` RGB entries indexed
 /// `(r * n + g) * n + b` (GPU display transforms upload it).
+#[cfg(all(not(target_arch = "wasm32"), feature = "cuda"))]
+#[allow(dead_code)]
 pub(crate) fn agx_lut() -> Option<(usize, &'static [[f32; 3]])> {
     LUT.get_or_init(load_lut).as_ref().map(|l| (l.n, l.data.as_slice()))
 }
 
 /// Display transform identity for matching a region against an existing
 /// frame. Hash the decoded data once so copies and comments do not matter.
-pub fn agx_profile(view: ViewTransform) -> Option<&'static str> {
+pub fn agx_profile(view: ViewTransform) -> Option<String> {
     if !matches!(view, ViewTransform::AgX | ViewTransform::AgXPunchy) {
         return None;
     }
-    let Some((size, data)) = agx_lut() else {
-        return Some("analytic");
-    };
-    static PROFILE: OnceLock<String> = OnceLock::new();
-    Some(PROFILE.get_or_init(|| {
-        let crc = crc32fast::hash(bytemuck::cast_slice(data));
-        format!("cube-{size}-{crc:08x}")
+    Some(with_lut(|lut| match lut {
+        None => "analytic".to_string(),
+        Some(lut) => lut
+            .profile
+            .get_or_init(|| {
+                let crc = crc32fast::hash(bytemuck::cast_slice(&lut.data));
+                format!("cube-{}-{crc:08x}", lut.n)
+            })
+            .clone(),
     }))
 }
 
@@ -355,21 +392,21 @@ fn transform(c: [f32; 3], view: ViewTransform, k: f32) -> DisplayRgb {
             let x = (x - 0.004).max(0.);
             ((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06)).powf(2.2)
         })),
-        ViewTransform::AgX => match LUT.get_or_init(load_lut) {
+        ViewTransform::AgX => with_lut(|table| match table {
             Some(lut) => {
                 let o = agx_base_encoded(lut, c);
                 Encoded(o.map(rec1886_to_srgb))
             }
             None => Linear(agx_linear(c)),
-        },
-        ViewTransform::AgXPunchy => match LUT.get_or_init(load_lut) {
+        }),
+        ViewTransform::AgXPunchy => with_lut(|table| match table {
             Some(lut) => {
                 let o = punchy(agx_base_encoded(lut, c));
                 Encoded(o.map(rec1886_to_srgb))
             }
             // The analytic fit returns sRGB-encoded values: close enough to Rec.1886 for the look.
             None => Encoded(punchy(agx_analytic(c))),
-        },
+        }),
     }
 }
 

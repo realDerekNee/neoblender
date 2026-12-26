@@ -1,12 +1,15 @@
 // Standalone JS API and lifetime tests. No native renderer or GPU required.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { features, init, openLightMix, Scene } from '../index.js';
+import { agxProfile, features, init, openLightMix, resolveSums, Scene, setAgxLut } from '../index.js';
 
 await init();
 const scene = new Scene();
 if (!features().includes('pathtrace')) {
   assert.equal(features().includes('glass-samples'), false);
+  assert.equal(features().includes('agx-lut'), false);
+  assert.throws(() => agxProfile(), /AgX table support/);
+  assert.throws(() => setAgxLut(null), /AgX table support/);
   assert.throws(() => scene.renderPathtrace({ samples: 1, glassSamples: 2 }), /path tracer/);
   assert.throws(() => scene.captureLightMix({ samples: 1, glassSamples: 2 }), /does not include path tracing/);
   assert.throws(() => scene.captureLightMix(), /does not include path tracing/);
@@ -130,6 +133,56 @@ for (const denoise of [false, true]) {
   mix.free();
   assert.throws(() => mix.groups, /freed/);
   assert.throws(() => mix.rgba(), /freed/);
+}
+// Start on the analytic fit. Installing a table must affect existing
+// displays without invalidating the captured film, EXR or light groups.
+assert.ok(features().includes('agx-lut'));
+assert.equal(agxProfile(), 'analytic');
+{
+  const table = rgb => 'LUT_3D_SIZE 2\n' + (rgb + '\n').repeat(8);
+  const capture = scene.captureLightMix(size);
+  const frame = scene.createPreview({ width: size.width, height: size.height, frame: size.frame });
+  frame.advance();
+  try {
+    const sample = () => resolveSums(new Float32Array(9), { width: 1, height: 1, samples: 1 });
+    const image = capture.png();
+    const punchy = capture.png({ look: 'agx-punchy' });
+    const standard = capture.png({ look: 'standard' });
+    const three = capture.png({ look: 'agx-three' });
+    const preview = frame.png();
+    const exr = capture.exr();
+    const layer = capture.layer('world');
+    const red = setAgxLut(table('1 0 0'));
+    assert.match(red, /^cube-2-[0-9a-f]{8}$/);
+    assert.equal(agxProfile(), red);
+    assert.deepEqual([...sample()], [255, 0, 0, 255]);
+    assert.notDeepEqual(capture.png(), image);
+    assert.notDeepEqual(capture.png({ look: 'agx-punchy' }), punchy);
+    assert.deepEqual(capture.png({ look: 'standard' }), standard);
+    assert.deepEqual(capture.png({ look: 'agx-three' }), three);
+    assert.notDeepEqual(frame.png(), preview);
+    assert.equal(scene.renderPathtrace(size).stats.agx_profile, red);
+    assert.equal(scene.renderPathtrace({ ...size, look: 'standard' }).stats.agx_profile, undefined);
+    assert.equal(setAgxLut(new TextEncoder().encode('# same table\n' + table('1 0 0'))), red);
+    for (const broken of ['', 'LUT_3D_SIZE 2', table('NaN 0 0'), new Uint8Array([255])]) {
+      assert.throws(() => setAgxLut(broken), /AgX/);
+      assert.equal(agxProfile(), red);
+      assert.deepEqual([...sample()], [255, 0, 0, 255]);
+    }
+    for (const bad of [undefined, [], 3, new Float32Array(4)]) assert.throws(() => setAgxLut(bad), TypeError);
+    assert.notEqual(setAgxLut(table('0 0 1')), red);
+    assert.deepEqual([...sample()], [0, 0, 255, 255]);
+    assert.deepEqual(capture.exr(), exr);
+    assert.deepEqual(capture.layer('world'), layer);
+    assert.equal(setAgxLut(null), 'analytic');
+    assert.deepEqual(capture.png(), image);
+    assert.deepEqual(frame.png(), preview);
+    assert.equal(frame.samples, 1);
+  } finally {
+    setAgxLut(null);
+    frame.free();
+    capture.free();
+  }
 }
 const snapshot = scene.captureLightMix({ ...size, aliases: { rim: '__proto__' } });
 const opts = { gains: { ['__proto__']: 0 } };
