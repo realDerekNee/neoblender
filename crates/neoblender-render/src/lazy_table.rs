@@ -47,8 +47,7 @@ fn initialize<T>(
 // to the integration, table layout or constants. Platform math libraries
 // can differ slightly, so a shared cache keeps targets separate.
 pub(crate) fn cache_path(name: &str) -> PathBuf {
-    use std::env::consts::{ARCH, OS};
-    crate::cache_dir::neoblender_cache_dir().join(format!("ggx_{name}_v3_{OS}_{ARCH}.f32"))
+    crate::cache_dir::table_dir().join(format!("ggx_{name}_v3.f32"))
 }
 
 pub(crate) fn read_floats(path: &Path, count: usize) -> Option<Vec<f32>> {

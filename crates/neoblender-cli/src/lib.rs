@@ -186,6 +186,8 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
 }
 /// CLI entry point shared by the `neoblender` binary and the legacy `hb` alias.
 pub fn main() {
+    #[cfg(feature = "portable-math")]
+    neoblender_render::use_portable_math_cache();
     let args: Vec<String> = std::env::args().collect();
     // A warm `neoblender daemon` of this very build runs the command instead (same code, same output);
     // anything that keeps it from doing so falls through to the in-process path.

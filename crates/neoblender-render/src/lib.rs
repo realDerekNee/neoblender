@@ -21,6 +21,8 @@ mod bloom;
 pub mod bvh;
 mod bvh4;
 mod cache_dir;
+#[doc(hidden)]
+pub use cache_dir::use_portable_math_cache;
 mod clock;
 mod contact_pair;
 #[cfg(feature = "cuda")]

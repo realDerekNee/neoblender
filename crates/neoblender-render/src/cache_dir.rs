@@ -9,6 +9,43 @@ pub(crate) fn neoblender_cache_dir() -> PathBuf {
     neoblender_ir::envvar::cache_dir()
 }
 
+// Only math-dependent bakes use this namespace. A CLI linked against
+// libm and one linked against the OS can emit different floats on the
+// same host. Keep user assets, region records and AgX lookup tables shared.
+static PORTABLE_MATH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Select the disk cache for the CLI's portable libm overrides. Call
+/// before the first render, including before daemon or worker warm-up.
+#[doc(hidden)]
+pub fn use_portable_math_cache() {
+    PORTABLE_MATH.get_or_init(|| true);
+}
+
+fn table_profile(portable: bool) -> String {
+    use std::env::consts::{ARCH, OS};
+    let math = if portable { "libm" } else { "system" };
+    format!("{OS}-{ARCH}-{math}-v1")
+}
+
+pub(crate) fn math_profile() -> String {
+    table_profile(*PORTABLE_MATH.get_or_init(|| false))
+}
+
+pub(crate) fn table_dir() -> PathBuf {
+    neoblender_cache_dir().join("tables").join(math_profile())
+}
+
+#[test]
+fn system_and_portable_tables_have_distinct_platform_names() {
+    let (native, portable) = (table_profile(false), table_profile(true));
+    assert_ne!(native, portable);
+    for name in [native, portable] {
+        assert_eq!(Path::new(&name).components().count(), 1);
+        assert!(name.contains(std::env::consts::ARCH));
+        assert!(name.contains(std::env::consts::OS));
+    }
+}
+
 /// Read the exact table size dictated by the renderer. A cache entry is
 /// optional and an interrupted write or corrupted file triggers a rebuild.
 pub(crate) fn read_table(path: &Path, parts: &mut [&mut [u8]]) -> Option<()> {
