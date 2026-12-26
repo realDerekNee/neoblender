@@ -180,10 +180,6 @@ function previewFilter(denoise) {
   throw new TypeError('denoise must be a boolean or "guided"');
 }
 
-function previewSize(width, height, hasGuides) {
-  rasterSize(width, height, hasGuides ? 96 : 24);
-}
-
 /** Display a complete frame from createTracer() sums. Neither input nor tracer is changed. */
 export function resolveSums(sums, { width, height, samples, denoise = false, look = 'agx', exposure = 0 } = {}) {
   requireInit();
@@ -292,9 +288,8 @@ class LightMix {
 }
 
 class Preview {
-  constructor(inner, hasGuides) {
+  constructor(inner) {
     this._preview = inner;
-    this._hasGuides = hasGuides;
   }
   _live() {
     if (!this._preview) throw new Error('Preview has been freed');
@@ -308,7 +303,9 @@ class Preview {
   }
   resize(width, height) {
     const p = this._live();
-    previewSize(width, height, this._hasGuides);
+    // The snapshot owns its film budget, including any hidden guide planes.
+    uint(width, 'width', 1);
+    uint(height, 'height', 1);
     return call(() => p.resize(width, height));
   }
   get camera() {
@@ -574,13 +571,12 @@ export class Scene {
     if (typeof this._s.createPreview !== 'function') {
       throw new NeoBlenderError('This build does not include path tracing.', 'eval');
     }
-    previewSize(width, height, denoise);
+    rasterSize(width, height, denoise ? 96 : 24);
     uint(maxBounces, 'maxBounces');
     uint(seed, 'seed');
     frameNumber(frame);
     const mode = previewFilter(denoise);
-    const inner = call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off'));
-    const preview = new Preview(inner, mode !== 'off' && width >= 4 && height >= 4);
+    const preview = new Preview(call(() => this._s.createPreview(width, height, frame, maxBounces, seed, mode !== 'off')));
     try {
       if (mode === 'guided') preview.setDenoise('guided');
       return preview;

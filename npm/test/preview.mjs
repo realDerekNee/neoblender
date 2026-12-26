@@ -143,6 +143,9 @@ try {
   }
   assert.throws(() => drag.resize(3, 7), /4x4/);
   assert.throws(() => drag.resize(7000, 7000), /WASM32/);
+  // 6660² fits eight RGB float planes but not the guide mask.
+  assert.throws(() => drag.resize(6660, 6660), /WASM32/);
+  assert.throws(() => scene.createPreview({ width: 6660, height: 6660, denoise: true }), /WASM32/);
   assert.equal(drag.samples, 1);
   assert.equal(drag.partialPixels, 51);
   drag.setDenoise('guided');
@@ -315,6 +318,8 @@ scene.free();
 assert.throws(() => scene.createPreview(size), /freed/);
 assert.equal(snapshot.advance(2), 3);
 assert.deepEqual(snapshot.png(), expected);
+// Even a raw film cannot exceed the single-allocation limit.
+assert.throws(() => snapshot.resize(7800, 7800), /WASM32/);
 assert.equal(snapshot.resize(1, 1), true);
 assert.equal(snapshot.step(1), 0);
 assert.equal(snapshot.rgba().length, 4);
