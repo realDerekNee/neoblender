@@ -335,6 +335,12 @@ impl TriMesh {
     pub fn compute_normals(&mut self, smooth_angle_deg: f64) {
         self.smooth_angle_deg = smooth_angle_deg;
         self.source_normals = false;
+        self.normals = self.generated_normals();
+    }
+
+    /// Area-weighted vertex normals for readers that cannot change the
+    /// source mesh. The smoothing angle is applied later at face corners.
+    pub fn generated_normals(&self) -> Vec<[f64; 3]> {
         let n_verts = self.positions.len();
         let mut accum = vec![Vec3::ZERO; n_verts];
         for &[ia, ib, ic] in &self.indices {
@@ -346,7 +352,7 @@ impl TriMesh {
             accum[ib as usize] += fn_area;
             accum[ic as usize] += fn_area;
         }
-        self.normals = accum
+        accum
             .into_iter()
             .map(|n| {
                 let len = n.length();
@@ -356,13 +362,18 @@ impl TriMesh {
                     [0.0, 0.0, 1.0]
                 }
             })
-            .collect();
+            .collect()
     }
 
     /// Triplanar / box projection UVs (scale-consistent for procedural/PBR textures).
     pub fn compute_box_uvs(&mut self) {
-        let mut uvs = vec![[0.0f64; 2]; self.positions.len()];
-        for (i, &p) in self.positions.iter().enumerate() {
+        self.uvs = self.box_uvs().collect();
+    }
+
+    /// Project directly from the source normals, falling back to +Z
+    /// for a missing entry. Exporters can consume this one vertex at a time.
+    pub fn box_uvs(&self) -> impl ExactSizeIterator<Item = [f64; 2]> + '_ {
+        self.positions.iter().enumerate().map(|(i, &p)| {
             let n = if i < self.normals.len() {
                 self.normals[i]
             } else {
@@ -371,15 +382,14 @@ impl TriMesh {
             let ax = n[0].abs();
             let ay = n[1].abs();
             let az = n[2].abs();
-            uvs[i] = if az >= ax && az >= ay {
+            if az >= ax && az >= ay {
                 [p[0], p[1]]
             } else if ax >= ay {
                 [p[1], p[2]]
             } else {
                 [p[0], p[2]]
-            };
-        }
-        self.uvs = uvs;
+            }
+        })
     }
 
     pub fn face_normal(&self, tri_idx: usize) -> Vec3 {

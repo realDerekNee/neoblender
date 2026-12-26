@@ -929,9 +929,7 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
         let normals_slice: &[[f64; 3]] = if mesh.normals.len() == mesh.positions.len() {
             &mesh.normals
         } else {
-            let mut cloned = mesh.clone();
-            cloned.compute_normals(cloned.smooth_angle_deg.max(30.0));
-            temp_mesh_normals = cloned.normals;
+            temp_mesh_normals = mesh.generated_normals();
             &temp_mesh_normals
         };
 
