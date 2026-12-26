@@ -56,7 +56,8 @@ Read `warnings`, `lint.report.framing` (including `hint`) and `lint.report.compo
    largest plain area, an exposed edge and a connection. Add the few real
    features you'd see there at this distance. A dial needs ticks and a pointer,
    a closure needs both halves of its catch, a roof needs fascia and a soffit.
-   Group fine details around the focal point. Leave nearby quiet space.
+   Follow forces through a mechanism. Show where an arm pivots, what guides
+   it and which surfaces actually grip. Leave quiet space around the detail.
 3. Re-run lint and open the entire frame at delivery size. Trace all four
    edges. Check for a cropped foreground leg, a strip of empty world or
    a post crossing the focal point. Verify each requested feature by name.
@@ -99,9 +100,11 @@ shot("hero_light", subject="all", angle=(24,16), fill=0.84)
   `_board = box(2,0.54,0.04) | mat("oak")` and then use
   `inst(_board, at=[(0,0,0)], rot=[(0,0,90)])`. A direct pipe
   `| rot(0,0,90)` bakes the turn into the vertices and leaves grain along X.
-  For fine grain try `mat("oak")`. Use `amount=0.15` with `tex=` to reduce
-  wood, marble, noise or checker color contrast. Older builds ignore this
-  control so specify nearby colors for portability.
+  For fine grain try `mat("oak")`. On a two-color preset like
+  `mat("knit_fabric",color=#f4edd8)`, the second tone follows the tint.
+  Set `color2=` to pick it yourself. Use `amount=0.15` to soften wood,
+  marble, noise or checker color contrast. Older builds ignore this control
+  so specify nearby colors with explicit `tex=` for portability.
 - For "warmer" change only `balance="warm"` on the same shot. For a lower
   view reduce only the second angle. Preserve materials, names, positions and
   lens unless requested. For recoloring use `set_material` on the named part.

@@ -35,3 +35,5 @@ jobs:
           path: trial
           retention-days: 7
           if-no-files-found: error
+      - name: Verify just the new CPU regressions
+        run: cargo test --locked --release -j 2 -p neoblender-dsl --test visibility --test site --test preset_tint -- --test-threads=2

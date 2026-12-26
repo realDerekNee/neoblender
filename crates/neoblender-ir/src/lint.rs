@@ -118,10 +118,11 @@ impl LintReport {
             }
         }
         if let Some(review) = &self.composition {
-            if !text.is_empty() {
-                text.push('\n');
+            let first = review.feedback();
+            if text.is_empty() {
+                return first;
             }
-            text.push_str(&review.feedback());
+            return format!("{first}\n{text}");
         }
         text
     }
@@ -189,6 +190,8 @@ impl LintReport {
 /// own in-frame silhouette. Clipping outside the image is a separate flag.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CompositionReport {
+    pub camera_id: String,
+    pub frame: f64,
     pub sample_size: [usize; 2],
     pub subjects: Vec<SubjectVisibility>,
     pub edges: Vec<ExposedEdge>,
@@ -234,6 +237,12 @@ pub struct CameraSuggestion {
 impl CompositionReport {
     pub fn feedback(&self) -> String {
         let mut lines = Vec::new();
+        if self.sample_size[0] > 0 {
+            lines.push(format!(
+                "Active camera '{}' at frame {} ({}×{} geometric mask)",
+                self.camera_id, self.frame, self.sample_size[0], self.sample_size[1]
+            ));
+        }
         for s in &self.subjects {
             let mut line = format!(
                 "MUST_SEE[{}] {:.1}% ({}/{} in-frame mask pixels)",

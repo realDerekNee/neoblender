@@ -1,4 +1,5 @@
 mod visibility;
+pub use visibility::review_composition;
 
 use crate::bvh::MeshBvh;
 use crate::kinematics::{evaluate_frame, evaluate_frame_measured};
@@ -218,7 +219,7 @@ pub fn analyze_frame_lint_measured(
         report.framing = Some(analyze_camera_framing(scene, f0, aspect));
     }
 
-    report.composition = visibility::inspect(scene, f0, aspect);
+    report.composition = review_composition(scene, f0, aspect);
 
     // 4. Temporal Animation Lint (scan sampled frames for mid-motion clipping, ground penetration, or leaving frame)
     if check_temporal && scene.timeline.is_animated() {

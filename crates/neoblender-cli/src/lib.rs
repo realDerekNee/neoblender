@@ -1216,16 +1216,10 @@ fn eval_with_sheet(
     // When the outputs (and so any still) started: a still's frame says how long it took.
     let t_outputs = live::now_ms();
 
-    // A must-see label is an explicit request for feedback, even without --lint.
-    if do_lint
-        || session
-            .scene
-            .objects
-            .values()
-            .any(|o| o.tags.iter().any(|t| t == "must_see" || t.starts_with("must_see:")))
-    {
+    let picture_aspect = width as f64 / height.max(1) as f64;
+    if do_lint {
         // Framing for the picture this command renders (-W / -H, default 800 x 600).
-        let lint = session.lint_at(current(), true, width as f64 / height.max(1) as f64);
+        let lint = session.lint_at(current(), true, picture_aspect);
         let ltxt = lint.feedback_text();
         report_field(
             "lint",
@@ -1235,6 +1229,21 @@ fn eval_with_sheet(
             println!("LINT:\n{}", ltxt);
         } else if !json_out {
             println!("LINT: CLEAN");
+        }
+    } else if session
+        .scene
+        .objects
+        .values()
+        .any(|o| o.tags.iter().any(|t| t == "must_see" || t.starts_with("must_see:")))
+    {
+        // Request only the active-camera pass. Full contact/temporal checks
+        // are opt-in, especially on repeated renders of animated scenes.
+        if let Some(review) = neoblender_kernel::review_composition(&session.scene, current(), picture_aspect) {
+            let text = review.feedback();
+            report_field("lint", serde_json::json!({"text":text,"report":{"composition":review}}));
+            if !json_out {
+                println!("{text}");
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 //! Frame-specific, deterministic ID / depth buffers for composition advice.
 //! Keep this independent of shading, ray backends and devices.
 use neoblender_ir::{
-    CameraSuggestion, CompositionReport, EvaluatedFrame, ExposedEdge, Mat4, MeshPose, Occluder, Scene,
+    AnimChannel, CameraSuggestion, CompositionReport, EvaluatedFrame, ExposedEdge, Mat4, MeshPose, Occluder, Scene,
     SubjectVisibility, Vec3,
 };
 use std::collections::BTreeMap;
@@ -28,23 +28,32 @@ struct Stage<'a> {
     target: Vec3,
 }
 
-pub(super) fn inspect(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> Option<CompositionReport> {
-    let mut result = CompositionReport::default();
+/// Estimate occlusion and exposed scenery for the active camera at a still
+/// frame without running the contact graph or temporal scan.
+pub fn review_composition(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> Option<CompositionReport> {
     let mut cam = scene.active_camera();
+    let mut result = CompositionReport {
+        frame: frame.frame,
+        camera_id: cam.id.clone(),
+        ..CompositionReport::default()
+    };
     frame.camera_optics.apply(&mut cam);
     let eye = Vec3::from_array(frame.camera_pos);
     let target = Vec3::from_array(frame.camera_target);
     let distance = (eye - target).length();
+    let aspect = if aspect.is_finite() && aspect > 0. {
+        aspect
+    } else {
+        16. / 9.
+    };
+    // Match the path tracer at extreme aspect ratios and focal lengths.
+    let fov = cam.fov_y_rad(aspect).clamp(0.01, 3.);
     let mut stage = Stage {
         parts: Vec::new(),
         labels: Vec::new(),
-        aspect: if aspect.is_finite() && aspect > 0. {
-            aspect
-        } else {
-            16. / 9.
-        },
+        aspect,
         near: super::meters(scene.units, 0.00001),
-        focal: cam.lens_mm / cam.sensor_width_mm,
+        focal: 0.5 / ((0.5 * fov).tan() * aspect),
         target,
     };
     let mut truncated = false;
@@ -96,13 +105,15 @@ pub(super) fn inspect(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> Opt
         // Plain oversized ground meshes also merit an edge check. Open
         // silhouettes of props, ridgelines and foliage are intentional.
         let cover = !has("edge_ok")
-            && obj.collection != "shot"
             && (has("cover")
                 || (!["tree", "shrub", "ridge", "path", "road", "curb"]
                     .iter()
                     .any(|s| has(s))
                     && (has("floor")
                         || has("backdrop")
+                        || id
+                            .split(['_', '-'])
+                            .any(|word| matches!(word, "background" | "backdrop" | "floor" | "ground"))
                         || frame.object_aabb.get(id).is_some_and(|b| {
                             let d = b.max - b.min;
                             let span = d.x.min(d.y);
@@ -157,7 +168,15 @@ pub(super) fn inspect(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> Opt
             .iter()
             .any(|s| s.clipped || s.visible_fraction < 0.96 || s.visible_pixels < 24)
         {
-            if complexity <= 1_200_000 {
+            // Legacy main position tracks apply even to a newly inserted
+            // active camera. An appended still would be silently overridden.
+            if scene.animations.iter().any(|track| {
+                track.target_id == "main" && matches!(track.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget)
+            }) {
+                result
+                    .notes
+                    .push("The main camera track overrides a still. Adjust its path and recheck key frames.".into());
+            } else if complexity <= 1_200_000 {
                 result.camera = stage.suggest(scene, eye, &sample);
                 if result.camera.is_none() {
                     result.notes.push(
@@ -258,7 +277,9 @@ impl Stage<'_> {
                 continue;
             }
             let mut n = 1;
-            while scene.cameras.iter().any(|c| c.id == format!("sightline{n}")) {
+            while scene.cameras.iter().any(|c| c.id == format!("sightline{n}"))
+                || scene.animations.iter().any(|t| t.target_id == format!("sightline{n}"))
+            {
                 n += 1;
             }
             let tuple = |v: Vec3| format!("({},{},{})", v.x, v.y, v.z);
@@ -289,6 +310,17 @@ impl Stage<'_> {
     fn sample(&self, eye: Vec3, up: Vec3, long: usize) -> Option<Sample> {
         let w = (long as f64 * self.aspect.min(1.)).round().max(1.) as usize;
         let h = (long as f64 / self.aspect.max(1.)).round().max(1.) as usize;
+        let forward = (self.target - eye).normalized();
+        let up = if up.length_sq() > 1e-8 {
+            up.normalized()
+        } else {
+            Vec3::Z
+        };
+        let up = if forward.dot(up).abs() > 0.999 && forward.y.abs() >= 0.9 {
+            Vec3::X
+        } else {
+            up
+        };
         let view = Mat4::look_at(eye, self.target, up);
         let mut masks = Masks {
             w,

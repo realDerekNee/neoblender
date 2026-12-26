@@ -120,3 +120,46 @@ sign=cube(.6)|move(0,0,1)|tag("must_see")
     assert_eq!(r.subjects[0].visible_fraction, 1.);
     assert!(!r.notes.is_empty());
 }
+
+#[test]
+fn main_motion_cannot_be_fixed_by_appending_a_still() {
+    let mut s = stage(
+        r#"
+rack=cube(1)|move(0,1,1)|tag("must_see")
+pier=box(1,.4,2.4)|move(0,-2,1.2)
+"#,
+    );
+    s.eval_script(
+        r#"dolly_cam("main",0..24,from=(0,-8,1),to=(0,-8,1),target=(0,0,1))"#,
+        false,
+    )
+    .unwrap();
+    let report = s.lint(false, 1.).composition.unwrap();
+    assert_eq!(report.subjects[0].visible_pixels, 0);
+    assert!(report.camera.is_none());
+    assert!(report.notes.iter().any(|n| n.contains("track")));
+}
+
+#[test]
+fn instance_override_typos_are_reported_without_defining_a_fake_preset() {
+    let s = stage(
+        r#"
+_post=cube(1)
+inst(_post,at=[(0,0,0)],mat="brasss",names=["post"])
+"#,
+    );
+    assert!(s
+        .warnings()
+        .iter()
+        .any(|w| w.contains("brasss") && w.contains("studio_clay")));
+    assert!(!s.scene.materials.contains_key("brasss"));
+    assert_eq!(s.lint(false, 1.).composition.unwrap().default_clay, ["post"]);
+}
+
+#[test]
+fn an_untagged_vertical_backdrop_can_end_inside_the_picture() {
+    let s = stage("backdrop=box(5,.1,3)|move(0,1,1.5)|mat(#fff)");
+    let r = s.lint(false, 1.).composition.unwrap();
+    assert_eq!(r.edges[0].id, "backdrop");
+    assert_eq!(r.camera_id, "main");
+}
