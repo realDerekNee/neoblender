@@ -536,12 +536,19 @@ fn spawn_gpu_build(key: Key) {
     std::thread::spawn(move || {
         if let Some(gd) = gpu_device() {
             if let Ok(mut d) = gd.lock() {
-                let n = key.0 * key.1;
-                let zero = vec![[0.0f32; 3]; n];
-                let aux = key.4.then_some(&zero[..]);
-                let nrm = key.5.then_some(&zero[..]);
-                // The first execute compiles the kernels; do it here, not in a render.
-                let _ = unsafe { run(&mut d, false, key, &zero, aux, nrm, None) };
+                if !d.plans.iter().any(|plan| plan.key == key) {
+                    // Every window of a tiled plan uses the same three compiled
+                    // filters. Warm one window while retaining the full film key.
+                    let (w, h) = tiles::Layout::new(d.kind, key).map_or((key.0, key.1), |layout| layout.shape());
+                    let zero = vec![[0.0f32; 3]; w * h];
+                    let aux = key.4.then_some(&zero[..]);
+                    let nrm = key.5.then_some(&zero[..]);
+                    // SAFETY: the device mutex is held and each input spans
+                    // exactly the filter's physical buffer dimensions.
+                    if unsafe { execute_plan(&mut d, false, key, &zero, aux, nrm, Execution::Warm) }.is_none() {
+                        eprintln!("nb: OIDN Metal GPU failed during warmup");
+                    }
+                }
             }
         }
         if let Ok(mut b) = BUILDING.lock() {
@@ -568,11 +575,23 @@ struct Plan {
     output: Handle,
     /// prefilters (Accurate mode) first, main filter last
     filters: Vec<Handle>,
-    // When present the two device buffers contain the in-place prefilter
-    // outputs for exactly these original guides, for this entire plan key.
-    guides: Option<GuideInputs>,
+    guides: Option<GuideSnapshot>,
 }
 unsafe impl Send for Plan {}
+
+// A full-frame plan retains its filtered planes on the device. A tiled
+// plan only owns one window there, so keep its stitched planes together
+// with the exact input snapshot and evict them as one unit.
+struct GuideSnapshot {
+    raw: GuideInputs,
+    clean: Option<GuideInputs>,
+}
+
+impl GuideSnapshot {
+    fn matches(&self, albedo: &[[f32; 3]], normal: &[[f32; 3]], tiled: bool) -> bool {
+        (!tiled || self.clean.is_some()) && self.raw.matches(albedo, normal)
+    }
+}
 
 struct GuideInputs {
     albedo: Vec<[f32; 3]>,
@@ -605,6 +624,29 @@ fn exact_relight_guides_only() {
     assert!(!stored.matches(&a, &[]));
     assert!(!stored.matches(&a, &[[-0., 1., 0.]]));
     assert!(!stored.matches(&[[0., 0.5, f32::from_bits(0.25f32.to_bits() + 1)]], &b));
+}
+
+#[test]
+fn tiled_relight_requires_stitched_outputs_and_bit_exact_inputs() {
+    let mut a = [[0.5; 3]; 2];
+    let mut n = [[0., 0., 1.]; 2];
+    let guide = || GuideInputs {
+        albedo: a.to_vec(),
+        normal: n.to_vec(),
+    };
+    let mut snapshot = GuideSnapshot {
+        raw: guide(),
+        clean: None,
+    };
+    assert!(snapshot.matches(&a, &n, false));
+    assert!(!snapshot.matches(&a, &n, true));
+    snapshot.clean = Some(guide());
+    assert!(snapshot.matches(&a, &n, true));
+    n[1][0] = -0.;
+    assert!(!snapshot.matches(&a, &n, true));
+    n[1][0] = 0.;
+    a[0][2] = f32::from_bits(0.5f32.to_bits() + 1);
+    assert!(!snapshot.matches(&a, &n, true));
 }
 
 impl Plan {
@@ -884,7 +926,8 @@ unsafe fn run(
             eprintln!("oidn[metal]: seed change, no guide snapshot");
         }
     }
-    let out = execute_plan(d, edit, key, color, albedo, normal, retain);
+    let execution = if retain { Execution::Retain } else { Execution::Fresh };
+    let out = execute_plan(d, edit, key, color, albedo, normal, execution);
     if out.is_none() && d.kind == "metal" {
         eprintln!("nb: OIDN Metal GPU failed, output rejected");
     }
@@ -907,6 +950,13 @@ fn verify_guides(key: Key, kind: &str, filters: usize, reuse: bool, retain: bool
     Some(())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Execution {
+    Warm,
+    Fresh,
+    Retain,
+}
+
 unsafe fn execute_plan(
     d: &mut Device,
     edit: bool,
@@ -914,7 +964,7 @@ unsafe fn execute_plan(
     color: &[[f32; 3]],
     albedo: Option<&[[f32; 3]]>,
     normal: Option<&[[f32; 3]]>,
-    retain: bool,
+    execution: Execution,
 ) -> Option<Vec<[f32; 3]>> {
     // Scope includes filter setup, transfers, both guide prefilters and colour.
     // Count one physical command window for the entire film, across all tiles.
@@ -943,6 +993,7 @@ unsafe fn execute_plan(
     }
     // Even with a matching plan, check both complete inputs every time.
     // The caller can change lighting, geometry, material or seed in place.
+    let retain = execution == Execution::Retain;
     let inputs = albedo.zip(normal).filter(|_| retain);
     let (plan, other) = d.plans.split_last_mut()?;
     if inputs.is_some() {
@@ -950,11 +1001,23 @@ unsafe fn execute_plan(
             p.guides = None;
         }
     }
-    if plan.tiles.is_some() {
-        // The buffers hold a single window, never an entire retained guide.
-        // Recompute both guides from this frame and evict the plan on failure.
-        verify_guides(key, d.kind, plan.filters.len(), false, retain)?;
-        let out = tiles::execute(api, dev, plan, color, albedo?, normal?);
+    let tiled = plan.tiles.is_some();
+    let reuse = inputs.is_some_and(|(a, n)| plan.guides.as_ref().is_some_and(|g| g.matches(a, n, tiled)));
+    if dbg && retain {
+        eprintln!("oidn[{}]: exact guide reuse={reuse}", d.kind);
+    }
+    verify_guides(key, d.kind, if reuse { 1 } else { plan.filters.len() }, reuse, retain)?;
+    if !reuse {
+        plan.guides = inputs.map(|(a, n)| GuideSnapshot {
+            raw: GuideInputs {
+                albedo: a.to_vec(),
+                normal: n.to_vec(),
+            },
+            clean: None,
+        });
+    }
+    if tiled {
+        let out = tiles::execute(api, dev, plan, color, albedo?, normal?, execution == Execution::Warm);
         if out.is_none() {
             d.plans.pop()?.release(api);
         }
@@ -966,15 +1029,7 @@ unsafe fn execute_plan(
         (api.oidnWriteBuffer)(b, 0, len, p);
     };
     write(plan.color, color);
-    let reuse = inputs.is_some_and(|(a, n)| plan.guides.as_ref().is_some_and(|g| g.matches(a, n)));
-    if dbg && retain {
-        eprintln!("oidn[{}]: exact guide reuse={reuse}", d.kind);
-    }
     if !reuse {
-        plan.guides = inputs.map(|(a, n)| GuideInputs {
-            albedo: a.to_vec(),
-            normal: n.to_vec(),
-        });
         if let (Some(b), Some(a)) = (plan.albedo, albedo) {
             write(b, a);
         }
@@ -986,7 +1041,6 @@ unsafe fn execute_plan(
     // entire plan, including any newly cached guide inputs.
     let first = if reuse { plan.filters.len() - 1 } else { 0 };
     let filters = &plan.filters[first..];
-    verify_guides(key, d.kind, filters.len(), reuse, retain)?;
     let queued = api.queued_filters.filter(|_| {
         !edit
             && d.kind == "metal"
@@ -1050,10 +1104,12 @@ fn exact_still_metal_prefilters_match_fresh_filters_after_edits() {
             .iter()
             .find(|p| p.key == k)
             .and_then(|p| p.guides.as_ref())
-            .is_some_and(|inputs| inputs.matches(&a, &n));
+            .is_some_and(|inputs| inputs.matches(&a, &n, false));
         assert_eq!(matches, step == 1);
-        let mut render =
-            |retain| unsafe { execute_plan(&mut dev, false, k, &color, Some(&a), Some(&n), retain).unwrap() };
+        let mut render = |retain| unsafe {
+            let execution = if retain { Execution::Retain } else { Execution::Fresh };
+            execute_plan(&mut dev, false, k, &color, Some(&a), Some(&n), execution).unwrap()
+        };
         let got = render(true);
         assert_eq!(got, render(false));
         assert_eq!(got, render(true));
