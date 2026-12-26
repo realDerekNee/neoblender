@@ -86,12 +86,26 @@ impl Document {
         check(captured)?;
         match direct {
             Some(Self::Capture(clip)) => clip.validate().map(Self::Capture),
-            Some(native) => Ok(native),
+            Some(Self::Native(scene)) => Self::native(scene),
             None if captured => Capture::decode(input).map(Self::Capture),
-            None => serde_json::from_slice(input)
-                .map(Self::Native)
-                .map_err(|e| e.to_string()),
+            None => Self::native(serde_json::from_slice(input).map_err(|e| e.to_string())?),
         }
+    }
+
+    fn native(scene: Box<Scene>) -> Result<Self, String> {
+        // The summary and exporters both index into positions directly.
+        // Reject incomplete geometry before either of them starts writing.
+        for (id, mesh) in &scene.meshes {
+            let n = mesh.positions.len();
+            for (face, triangle) in mesh.indices.iter().enumerate() {
+                if let Some(index) = triangle.iter().find(|&&i| i as usize >= n) {
+                    return Err(format!(
+                        "invalid mesh {id}: face {face} references vertex {index}, expected 0..{n}"
+                    ));
+                }
+            }
+        }
+        Ok(Self::Native(scene))
     }
 }
 
@@ -1166,6 +1180,24 @@ mod tests {
         assert!(matches!(read(&dup), Err(msg) if msg.contains("duplicate field")));
         assert!(read(&(tagged + "[]")).is_err());
         assert!(read(r#"{"format":"neoblender-three-capture-v1","frames":[}"#).is_err());
+    }
+
+    #[test]
+    fn native_documents_validate_mesh_indices_after_preflight() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session.eval_script("p=box(1,2,3)", true).unwrap();
+        let (id, mesh) = session.scene.meshes.iter_mut().next().unwrap();
+        let n = mesh.positions.len();
+        mesh.indices.last_mut().unwrap()[2] = n as u32;
+        let expected = format!("invalid mesh {id}:");
+        let native = serde_json::to_string(&session.scene).unwrap();
+        let nested = format!(r#"{{"nested":{{"format":"unknown"}},{}"#, &native[1..]);
+        for doc in [native, nested] {
+            let input = doc.as_bytes();
+            assert!(matches!(Document::read(input, |_| Ok(())), Err(e)
+                if e.starts_with(&expected) && e.contains(&format!("vertex {n}"))));
+            assert!(matches!(Document::read(input, |_| Err("conflict".into())), Err(e) if e == "conflict"));
+        }
     }
 
     #[test]
