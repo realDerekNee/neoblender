@@ -1165,11 +1165,21 @@ fn eval_returning_scene(
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let movie = movie_plan(&session.scene.timeline, args)?;
-    if traced_movie && device == neoblender_render::RenderDevice::Gpu {
+    if let Some(path) = mp4_out
+        .as_deref()
+        .filter(|_| mp4_pathtrace && device == neoblender_render::RenderDevice::Gpu)
+    {
         if session.scene.environment.bloom.is_some() {
             return Err("GPU animation does not support bloom. Disable bloom or use --device cpu.".into());
         }
         movie_policy.validate_filter(width, height, movie_mode, vopts, device)?;
+        requests::check_gpu_movie_size(
+            (width, height),
+            movie_mode,
+            vopts,
+            !session.scene.ray_visibility.is_empty(),
+            Path::new(path),
+        )?;
         neoblender_render::prepare_persistent();
     }
     write_ir(&session.scene)?;
