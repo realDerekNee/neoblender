@@ -301,6 +301,17 @@ class Preview {
   get partialPixels() {
     return this._live().partialPixels;
   }
+  get frame() {
+    return this._live().frame;
+  }
+  get canSetFrame() {
+    return this._live().canSetFrame;
+  }
+  setFrame(frame) {
+    const p = this._live();
+    if (!Number.isFinite(frame)) throw new RangeError('frame must be finite');
+    return call(() => p.setFrame(frame));
+  }
   resize(width, height) {
     const p = this._live();
     // The snapshot owns its film budget, including any hidden guide planes.
@@ -562,7 +573,7 @@ export class Scene {
       : this._s.captureLightMix(width, height, samples, frame, maxBounces, seed, denoise, json)));
   }
 
-  /** Snapshot one frame. Later scene edits and display changes leave the sample sums intact. */
+  /** Snapshot the scene. Later scene edits and display changes leave the sample sums intact. */
   createPreview({ width = 800, height = 600, frame, maxBounces = 12, seed = 42, denoise = false, glassSamples, transparent = false, contactShadow } = {}) {
     if (contactShadow !== undefined) throw new RangeError('contactShadow requires renderPathtrace');
     if (transparent !== false) throw new RangeError('transparent requires renderPathtrace');

@@ -420,7 +420,7 @@ a bounce limit of 12 and no denoising. Set `frame`, `seed`, `maxBounces` and
 pixel. It returns the new total. Values from `rgba()` are top-down RGBA8 bytes.
 The preview keeps linear sums separate from A-Trous, atmosphere, bloom and
 display settings. Reading another exposure or view reuses the resolved image.
-Create another preview when time, geometry, materials or lighting change. The preview takes
+Create another preview when geometry, materials or lighting change. The preview takes
 uniform samples and does not run the liquid pilot passes. Use
 `Scene.renderPathtrace` for a standalone still with its normal sampling policy.
 Tracing is synchronous. Run larger previews in a Web Worker.
@@ -435,6 +435,40 @@ With either option and dimensions of at least 4 × 4, call
 `denoise: false` saves memory by omitting guides, so enabling a filter then
 requires a new preview. The separate `renderPathtrace` method still takes a
 boolean for `denoise`.
+
+#### Scrubbing a camera animation
+
+When `preview.canSetFrame` is true, use `setFrame` to scrub a fractional
+timeline without rebuilding geometry or the BVH. The preview retains the
+active camera's animation and framing bounds even after `scene.free()`.
+
+```js
+const preview = scene.createPreview({ width: 320, height: 192 });
+try {
+  if (preview.canSetFrame) {
+    for (const time of [0, 3.5, 7, 2.25]) {
+      preview.setFrame(time);
+      preview.advance();
+      console.log(preview.frame, preview.rgba().length);
+    }
+  }
+} finally {
+  preview.free();
+}
+```
+
+Each seek restores the selected frame's authored position, target, roll,
+lens, aperture and focus. Seeking to `preview.frame` also clears manual
+camera and focus edits. Resolution and filtering stay in effect. A changed
+view returns `true` and restarts sampling. A hold returns `false` and
+preserves complete and partial passes while updating `preview.frame`.
+
+Static scenes and camera-only animation support seeking, including automatic
+framing of fixed subjects. Object, bone or IK tracks, external blends, HDRI
+files and image maps outside the scene disable seeking. Use
+`scene.createPreview({ frame: time })` for those cases. Unsupported seeks,
+non-finite times and invalid poses such as coincident eye and target throw
+without changing the selected frame or sample progress.
 
 #### Moving the camera
 
@@ -455,7 +489,7 @@ function orbit(frame, angle) {
 Pass any subset of `position`, `target`, `up`, `lens` and `sensorWidth`.
 Position and target are xyz triples in scene units. Use a nonzero up
 direction and positive lens and sensor measurements in millimeters.
-`frame.setCamera(null)` restores the original framing. Explicit focus
+`frame.setCamera(null)` restores the selected frame's authored framing. Explicit focus
 settings survive framing edits. When the scene specifies only an f-stop,
 focus follows the distance to the target.
 
@@ -486,7 +520,7 @@ const refined = frame.rgba();
 `resize(width, height)` returns `true` when the dimensions change. It
 reprojects the current camera for the new aspect ratio and resets both
 sample counters. Switching back starts a new film at that resolution.
-Auto-framing (`frame="all"`) stays fixed at the original pose. Identical
+Auto-framing (`frame="all"`) stays fixed at the selected pose. Identical
 dimensions return `false`. Invalid sizes throw. Both preserve progress.
 Previews with guides require at least 4 × 4 even with filtering switched
 off. Raw previews can shrink to 1 × 1. The film retains buffer capacity

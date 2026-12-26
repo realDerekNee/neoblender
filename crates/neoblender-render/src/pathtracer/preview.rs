@@ -1,4 +1,4 @@
-//! Progressive rendering of one evaluated frame with an editable camera.
+//! Progressive rendering of prepared geometry with an editable camera.
 use super::*;
 
 /// Display filter for a progressive film. Changing it preserves all samples.
@@ -28,6 +28,8 @@ pub struct PreviewCamera {
 pub struct CpuPreview {
     ctx: Ctx<'static>,
     cam: CpuCam,
+    frame: f64,
+    timeline: Option<neoblender_kernel::StaticSceneCamera>,
     original: PreviewCamera,
     camera: PreviewCamera,
     // An authored f-stop without an explicit distance tracks the target.
@@ -101,10 +103,19 @@ impl CpuPreview {
         };
         let mode = CpuGuideMode::for_render(&ctx, denoise);
         let ideal = ideal_guide_samples(&ctx.mats, mode);
+        // A fresh render can reload external assets. Only promise the same
+        // result when every surface and the world belong to this snapshot.
+        let timeline = if scene.external_blends.is_empty() && crate::video::stable_movie_inputs(scene) {
+            neoblender_kernel::StaticSceneCamera::new(scene, frame)
+        } else {
+            None
+        };
         Ok(Self {
             world: cpu_film::WorldTiles::new(&ctx, &cam, mode),
             ctx,
             cam,
+            frame: frame.frame,
+            timeline,
             original: camera,
             camera,
             fstop: optics.dof_fstop,
@@ -134,6 +145,49 @@ impl CpuPreview {
     /// once all pixels have received it.
     pub fn samples(&self) -> u32 {
         self.opts.samples
+    }
+
+    /// Selected time, unchanged by manual framing and focus edits.
+    pub fn frame(&self) -> f64 {
+        self.frame
+    }
+
+    /// Whether the snapshot can sample its camera at other times without
+    /// re-evaluating geometry or reloading external assets.
+    pub fn can_set_frame(&self) -> bool {
+        self.timeline.is_some()
+    }
+
+    /// Seek the original camera animation, including roll and depth of
+    /// field. Even seeking to the current time replaces manual edits.
+    /// Returns true only when the film restarts. Errors preserve all state.
+    pub fn set_frame(&mut self, frame: f64) -> Result<bool, String> {
+        let timeline = self.timeline.as_ref().ok_or(
+            "setFrame requires a self-contained scene with only camera animation. Create a new preview for this frame.",
+        )?;
+        let authored = timeline.sample(frame)?;
+        // Match resolve_camera's up fallback. A coincident eye and target
+        // would require its scene-dependent fallback, so reframe rejects it.
+        let up = Vec3::from_array(authored.up);
+        let camera = PreviewCamera {
+            position: authored.position,
+            target: authored.target,
+            up: if up.length_sq() > 1e-8 {
+                up.normalized()
+            } else {
+                Vec3::Z
+            }
+            .to_array(),
+            lens_mm: authored.lens_mm,
+            sensor_width_mm: authored.sensor_width_mm,
+        };
+        let changed = self.reframe(camera, self.cam.win, Some(&authored))?;
+        // A hold still selects a new time and reset point for set_camera.
+        self.frame = frame;
+        self.original = camera;
+        self.fstop = authored.dof_fstop;
+        self.focus_distance = authored.dof_focus_dist;
+        Ok(changed)
     }
 
     /// Current framing, initially resolved at the preview's animation frame.
@@ -170,21 +224,26 @@ impl CpuPreview {
             grow(&mut self.guides.albedo)?;
             grow(&mut self.guides.normal)?;
         }
-        self.reframe(self.camera, Window::full(width, height))
+        self.reframe(self.camera, Window::full(width, height), None)
     }
 
     /// Reframe the same evaluated geometry, materials, lights and time.
-    /// `None` restores the original framing. Explicit [Self::set_focus] edits
+    /// `None` restores the selected frame's camera. Explicit [Self::set_focus] edits
     /// remain in effect. Returns true if the film had to restart.
     pub fn set_camera(&mut self, camera: Option<PreviewCamera>) -> Result<bool, String> {
         let camera = camera.unwrap_or(self.original);
         if camera == self.camera {
             return Ok(false);
         }
-        self.reframe(camera, self.cam.win)
+        self.reframe(camera, self.cam.win, None)
     }
 
-    fn reframe(&mut self, camera: PreviewCamera, win: Window) -> Result<bool, String> {
+    fn reframe(
+        &mut self,
+        camera: PreviewCamera,
+        win: Window,
+        authored: Option<&neoblender_ir::Camera>,
+    ) -> Result<bool, String> {
         let eye = Vec3::from_array(camera.position);
         let target = Vec3::from_array(camera.target);
         let up = Vec3::from_array(camera.up);
@@ -207,21 +266,27 @@ impl CpuPreview {
         {
             return Err("camera lens and sensor width must be positive finite millimeters".into());
         }
-        let optics = neoblender_ir::Camera {
-            lens_mm: camera.lens_mm,
-            sensor_width_mm: camera.sensor_width_mm,
-            dof_fstop: self.fstop,
-            dof_focus_dist: self.focus_distance,
-            ..Default::default()
+        let edited;
+        let optics = if let Some(source) = authored {
+            source
+        } else {
+            edited = neoblender_ir::Camera {
+                lens_mm: camera.lens_mm,
+                sensor_width_mm: camera.sensor_width_mm,
+                dof_fstop: self.fstop,
+                dof_focus_dist: self.focus_distance,
+                ..Default::default()
+            };
+            &edited
         };
-        // resolve_camera already normalized the snapshot's up vector.
-        let up = if camera.up == self.original.up {
+        // Both resolve_camera and set_frame already normalized authored up.
+        let up = if authored.is_some() || camera.up == self.original.up {
             up
         } else {
             up.normalized()
         };
         let aspect = win.film_w as f64 / win.film_h as f64;
-        let (rays, aperture, focus) = project_camera(eye, target, up, &optics, self.units, aspect);
+        let (rays, aperture, focus) = project_camera(eye, target, up, optics, self.units, aspect);
         if !aperture.is_finite() || !focus.is_finite() {
             return Err("camera depth of field exceeds the renderer's range".into());
         }
@@ -546,6 +611,164 @@ impl CpuPreview {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preview_at(scene: &Scene, frame: f64, w: u32, h: u32) -> CpuPreview {
+        let pose = neoblender_kernel::evaluate_frame(scene, frame);
+        CpuPreview::new(scene, &pose, w, h, 5, 21, true).unwrap()
+    }
+
+    #[test]
+    fn seeking_reuses_geometry_and_matches_fresh_fractional_camera_samples() {
+        use neoblender_ir::{AnimChannel, Keyframe};
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r#"units("mm")
+orb=sphere(310,16,10) | mat("clear_glass",roughness=.01)
+lamp=box(300,200,600) | move(480,400,0) | mat("emissive_cyan")
+cam("main",pos=(0,-4000,0))
+cam("hero",pos=(0,-3000,0),target=(0,0,0),lens=42)
+dolly_cam("hero",0..8,from=(0,-3000,0),to=(1600,-2400,700),target=(0,0,0),ease="smooth")
+anim_cam("hero",0..8,lens=(32,64),focus=(2500,3400),fstop=(.5,1.5),ease="linear")
+anim_cam("main",0..8,lens=(20,24),ease="linear")"#,
+            true,
+        )
+        .unwrap();
+        let scene = &mut s.scene;
+        // Legacy target keys use "main" as an alias, unlike optical keys.
+        let aim = scene
+            .animations
+            .iter_mut()
+            .find(|t| t.channel == AnimChannel::CameraTarget)
+            .unwrap();
+        aim.target_id = "main".into();
+        aim.keyframes.last_mut().unwrap().value = [100., 0., 60.];
+        let key = |frame, value| Keyframe {
+            frame,
+            value,
+            easing: Default::default(),
+        };
+        scene.cameras[0].up_keys = vec![key(0., [0., 0., 1.]), key(8., [1., 0., 2.])];
+        let mut p = preview_at(scene, 0., 37, 23);
+        assert!(p.can_set_frame());
+        let tris = p.ctx.cpu_tris().as_ptr();
+        p.set_filter(PreviewFilter::Guided).unwrap();
+        p.advance(1).unwrap();
+        p.step(17).unwrap();
+        assert!(!p.set_frame(-1.25).unwrap());
+        assert_eq!((p.frame(), p.samples(), p.partial_pixels()), (-1.25, 1, 17));
+        for f in [3.125, 8., 0., 6.5] {
+            assert!(p.set_frame(f).unwrap());
+            assert_eq!((p.frame(), p.samples(), p.partial_pixels()), (f, 0, 0));
+            assert_eq!(p.ctx.cpu_tris().as_ptr(), tris);
+            assert!(p.fixed.is_empty() && p.resolved.iter().all(Option::is_none));
+            assert_eq!(p.filter, PreviewFilter::Guided);
+            assert_eq!(p.camera().lens_mm, 32. + 4. * f);
+            let mut fresh = preview_at(scene, f, 37, 23);
+            fresh.set_filter(PreviewFilter::Guided).unwrap();
+            assert_eq!(p.camera(), fresh.camera());
+            assert!(p.cam == fresh.cam);
+            p.step(41).unwrap();
+            assert!(!p.set_frame(f).unwrap());
+            assert_eq!(p.partial_pixels(), 41);
+            p.advance(2).unwrap();
+            fresh.advance(2).unwrap();
+            assert!(p.color == fresh.color && p.guides.normal == fresh.guides.normal);
+            let image = |p: &mut CpuPreview| p.image(ViewTransform::AgX, 0.).unwrap().rgba;
+            assert!(image(&mut p) == image(&mut fresh));
+            p.step(29).unwrap();
+        }
+    }
+
+    #[test]
+    fn seeking_restores_auto_framing_and_target_focus_after_manual_edits() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r#"part=box(1,1,1) | move(1,0,0)
+floor=plane(20,20)
+cam("hero",frame="all",lens=32,dof_fstop=1.2)
+anim_cam("hero",0..8,lens=(32,64),ease="linear")"#,
+            true,
+        )
+        .unwrap();
+        let mut p = preview_at(&s.scene, 0., 27, 13);
+        let start = p.camera();
+        p.set_focus(Some((1., 2.))).unwrap();
+        p.set_camera(Some(PreviewCamera {
+            position: [0., -3., 1.],
+            ..start
+        }))
+        .unwrap();
+        p.resize(13, 27).unwrap();
+        assert!(p.set_frame(5.5).unwrap());
+        let mut fresh = preview_at(&s.scene, 5.5, 13, 27);
+        assert!(p.cam == fresh.cam);
+        let selected = p.camera();
+        assert_eq!(selected.position, start.position);
+        assert_eq!(selected.target, [1., 0., 0.]);
+        assert_eq!(selected.lens_mm, 54.);
+        let side = PreviewCamera {
+            position: [1., -2., 0.],
+            ..selected
+        };
+        p.set_camera(Some(side)).unwrap();
+        assert_eq!(p.cam.focus, 2.);
+        p.set_camera(None).unwrap();
+        assert_eq!(p.camera(), selected);
+        p.set_focus(None).unwrap();
+        assert!(p.set_frame(p.frame()).unwrap());
+        assert!(p.cam == fresh.cam);
+        p.advance(2).unwrap();
+        fresh.advance(2).unwrap();
+        assert!(p.color == fresh.color);
+    }
+
+    #[test]
+    fn unsafe_or_degenerate_seeks_preserve_film_and_selected_time() {
+        use neoblender_ir::AnimChannel;
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script(
+            r#"part=box(1,1,1)
+cam("hero",pos=(0,-4,0),target=(0,0,0))
+dolly_cam("hero",0..8,from=(0,-4,0),to=(0,4,0),target=(0,0,0),ease="linear")"#,
+            true,
+        )
+        .unwrap();
+        let check = |scene: &Scene, supported: bool| {
+            let mut p = preview_at(scene, 1.25, 17, 9);
+            let mut fresh = preview_at(scene, 1.25, 17, 9);
+            assert_eq!(p.can_set_frame(), supported);
+            let original = p.camera();
+            p.advance(1).unwrap();
+            p.step(23).unwrap();
+            for f in [f64::NAN, f64::INFINITY, 4.] {
+                assert!(p.set_frame(f).is_err());
+            }
+            if !supported {
+                assert!(p.set_frame(2.).unwrap_err().contains("camera animation"));
+            }
+            assert_eq!((p.frame(), p.samples(), p.partial_pixels()), (1.25, 1, 23));
+            assert_eq!(p.camera(), original);
+            p.advance(1).unwrap();
+            fresh.advance(2).unwrap();
+            assert!(p.color == fresh.color);
+        };
+        check(&s.scene, true);
+        s.scene.external_blends.push("external.blend".into());
+        check(&s.scene, false);
+        s.scene.external_blends.clear();
+        s.eval_script("turntable(part,0..8,deg=180)", false).unwrap();
+        check(&s.scene, false);
+        for channel in [
+            AnimChannel::BoneRotDeg { bone: "arm".into() },
+            AnimChannel::IkTarget {
+                tip_bone: "tip".into(),
+                chain: 1,
+            },
+        ] {
+            s.scene.animations.last_mut().unwrap().channel = channel;
+            check(&s.scene, false);
+        }
+    }
 
     #[test]
     fn resize_reprojects_the_edited_frame_and_matches_fresh_filters() {
