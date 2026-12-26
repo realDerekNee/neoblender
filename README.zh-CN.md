@@ -1,9 +1,9 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-zh.jpg" width="100%" alt="NeoBlender 达到 Cycles 画质，最高快 3.7 倍。Spring（Blender Studio）第 5 帧，2164×1080，左侧 NeoBlender 用时 3.5 s，右侧 Cycles 用时 12.8 s。">
+  <img src="docs/images/readme/hero-zh.jpg" width="100%" alt="NeoBlender 在本次测试中最快的场景达到 Cycles 的 3.7 倍速度。Spring（Blender Studio）第 5 帧，2164×1080，左侧 NeoBlender 用时 3.5 s，右侧 Cycles 用时 12.8 s。">
 </p>
 
-<p align="center">计时结束后，横幅两侧使用了相同的降噪处理。 <a href="docs/images/readme/compare-zh.jpg">查看降噪前的对比</a></p>
+<p align="center">Spring 的 Cycles 计时采用固定 32 样本，关闭自适应采样和降噪。计时后对横幅两侧作相同降噪。 <a href="docs/images/readme/compare-zh.jpg">查看降噪前的对比</a></p>
 <!-- /results:hero -->
 
 <h3 align="center">给 AI Agent 用的路径追踪渲染器，逐个场景和 Blender Cycles 实测对比。</h3>
@@ -13,7 +13,7 @@
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-zh-dark.svg">
-  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="同画质，比 Blender Cycles 快。Spring 3.68×；手机 2.12×；Classroom 1.24×；Monster 1.24×；Junk Shop 1.04×。">
+  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="10 个场景中 5 个同画质快过 Blender Cycles。Spring 3.68×、手机 2.12×、Classroom 1.24×、Monster 1.24×、Junk Shop 1.04×、香水：200% 细节未过、巴塞罗那馆：噪声和偏差超限、独行僧：慢于 Cycles，噪声和偏差超限、赛车：未完成（部分合成输入不受支持）、扫描地貌：未完成（部分几何查询不受支持）。">
 </picture>
 <!-- /results:scoreboard -->
 
@@ -70,7 +70,7 @@ NeoBlender 用一个 Rust 程序提供命令行工具、MCP 服务和 HTTP 服�
 
 | | 无界面 Blender | NeoBlender |
 |---|---|---|
-| **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->同画质最高快 3.7×（[见跑分](#跑分)）<!-- /results:why-inline --> |
+| **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->10 个场景中 5 个同画质更快（[见跑分](#跑分)）<!-- /results:why-inline --> |
 | **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | `neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
 | **给 Agent 的输出** | 文本日志 | 每条命令一个 JSON：产物路径和大小、检查结果、错误码和修复提示 |
 | **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,370 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
@@ -204,18 +204,25 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 
 ## 跑分
 
-### 同一版本的精选场景
+### 12 月 21 日全部十个测试场景
+
+五个场景通过画质检查且用时更短，三个场景未通过画质检查，两个未完成。表格记录的是特定版本的热帧耗时。**各场景的 Cycles 设置有差异**，这些倍数无法预测两个渲染器都开默认设置时的速度。[查看各项设置](#这个版本怎么测的)。
 
 <!-- results:suite-table -->
-| 场景 | Cycles | NeoBlender | 同画质倍数 |
+| 场景 | Cycles | NeoBlender | 同画质倍数，或没过的原因 |
 |---|---:|---:|---|
 | Spring（Blender Studio 制作场景） | 12.8 s | 3.5 s | **3.68×** |
 | 手机（产品布光与高光） | 1,507 ms | 712 ms | **2.12×** |
 | Classroom（室内间接光） | 3.0 s | 2.4 s | **1.24×** |
 | Monster（毛发与场景照明） | 1,917 ms | 1,550 ms | **1.24×** |
 | Junk Shop（Blender Studio 制作场景） | 2.4 s | 2.3 s | **1.04×** |
+| 香水（玻璃、暗部与倒影） | — | — | 200% 细节未过 |
+| 巴塞罗那馆（建筑、阳光与玻璃，没调过） | — | — | 噪声和偏差超限 |
+| 独行僧（室内外与曝光，没调过） | — | — | 慢于 Cycles，噪声和偏差超限 |
+| 赛车（车漆与反射，没调过） | — | — | 未完成（部分合成输入不受支持） |
+| 扫描地貌（风景与地貌，没调过） | — | — | 未完成（部分几何查询不受支持） |
 
-**机器**：Mac mini M4 Pro（20 核 GPU，64 GB）。**引擎**：NeoBlender Metal 对 Cycles Metal，Blender 5.3.0。**同画质门槛**：同一张高样本 Cycles 参考；噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）。**版本**：FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34`（`explore/renderer-integrated`），所有场景同机同批。
+**机器**：Mac mini M4 Pro（20 核 GPU，64 GB）。**引擎**：NeoBlender Metal 对 Cycles Metal，Blender 5.3.0。**同画质门槛**：对照同一张高样本 Cycles 参考图，噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）。**版本**：FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34`（`explore/renderer-integrated`），所有场景同机同批。
 <!-- /results:suite-table -->
 
 <!-- results:scene-credits -->
@@ -225,13 +232,19 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 - Classroom：作者 Christophe Seux，[CC0](https://creativecommons.org/publicdomain/zero/1.0/)，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Monster：Monster Under the Bed，作者 Metin Seven，基于 Blake Stevenson 的 2D 概念图，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 - Junk Shop：The Junk Shop，作者 Alex Treviño，原始概念 Anaïs Maamar，CC BY，[出处](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
+- 巴塞罗那馆：Barcelona Pavillion，eMirage 的建筑可视化示例，CC BY，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- 独行僧：Lone Monk，作者 Carlo Bergonzini / Monorender，CC BY，Lone Monk .blend, README text block: “CC-BY | Creator: Carlo Bergonzini / Monorender”
+- 赛车：Racing Car，作者 Pokedstudio，CC BY-SA，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- 扫描地貌：Scanlands，作者 Piotr Krynski，CC BY-SA，[出处](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
 
 横幅将 Spring 同一帧的两张渲染图裁切、降噪、拼接并加上标注。画质评测使用降噪前的输出。
 <!-- /results:scene-credits -->
 
 ### 这个版本怎么测的
 
-- **同一台机器、同一批、同一个版本。** FREEZE-2 `9ef956ac`，Mac mini M4 Pro，台北时间 2026-12-21 10:18–10:57 实测，所有渲染走同一个 GPU 排队。每边跑三次，去掉第一次，取两次热帧的中位数。
+- **四个工程场景。** [Spring](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/spring/cycles/result.json)、[Junk Shop](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/junk/cycles/result.json)、[Classroom](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/classroom/cycles/result.json) 和 [Monster](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/huge/monster/cycles/result.json) 的 Cycles 都固定每像素 32 个样本，关闭自适应采样和渲染降噪。四景各跑三次，去掉第一次，取两次热帧的中位数。[NeoBlender 四景均用 12 样本](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/hot.csv)。前两景执行工程合成，后两景开启 OIDN 降噪。
+- **手机。** [Cycles](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/stills/phone_dark/cycles/record.json) 开启自适应采样，阈值 0.05，上限 256，并开启 Open Image Denoise。[NeoBlender](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/final/phone_dark-trials.csv) 的阈值为 0.017，上限 144，也开启降噪。请逐行对比时间。
+- **版本和硬件。** [完整记录](https://github.com/realDerekNee/neoblender/blob/4626229d5bd0a48913369483e6342d6ee4f376af/reports/renderer-integrated/r14/final2/README-DATA.md) 对应 FREEZE-2 `9ef956ac`，同一台 Mac mini M4 Pro，GPU 任务依次运行。
 - **比同画质，不比同采样。** 两边对同一张高样本 Cycles 参考打分：NeoBlender 的噪声不能高于 Cycles，整图偏差不超过 2%，每个通道不超过 3%。
 - **物理。** FREEZE-2 自己复跑了物理审查：CPU 和 Metal、产品档和严格档各 45/45，小灯各 6/6。更完整的审查跑在上一个冻结版 FREEZE `556902f7` 上：1,000 个随机场景对拍 Cycles 5.3 CPU，开间接钳制（R5 设置）979/987（99.19%）通过，关掉钳制（R6）929/987（94.12%）；白炉 9/9；固定预算空间检查 7/9（两张折射图仍超限）。
 
