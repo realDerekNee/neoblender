@@ -32,6 +32,7 @@ pub(super) struct History {
     previous: Option<Sample>,
     // Centred mode delays one raw frame until its successor is available.
     queued: Option<Sample>,
+    pub filtered: crate::video::FilteredHolds,
     pub ms: f64,
     pub changed: usize,
     pub min_changed: Option<usize>,
@@ -164,6 +165,7 @@ impl History {
             current: None,
             previous: None,
             queued: None,
+            filtered: crate::video::FilteredHolds::new(width as u64 * height as u64),
             ms: 0.,
             changed: 0,
             min_changed: None,
@@ -230,6 +232,7 @@ impl History {
     // the predecessor advances, so the first moving frame sees the right
     // seed and geometry. A view or object change always retraces.
     fn observation(&mut self, pending: PendingAnimFrame) -> Sample {
+        let held = matches!(&pending, PendingAnimFrame::CpuHold(_));
         let pixels = match pending {
             PendingAnimFrame::Ready(frame) => Arc::new(frame),
             PendingAnimFrame::CpuHold(frame) => frame,
@@ -244,20 +247,35 @@ impl History {
                 .expect("cache hits follow a trace");
             Arc::clone(&last.state)
         });
-        Sample { pixels, state }
+        Sample { pixels, state, held }
     }
 
-    fn emit(&mut self, sample: Sample, following: Option<&Sample>) -> PendingAnimFrame {
+    fn emit(&mut self, sample: Sample, following: Option<&Sample>, centered: bool) -> PendingAnimFrame {
         let mut neighbours = self
             .previous
             .iter()
             .chain(following)
             .filter(|other| !Arc::ptr_eq(&sample.pixels, &other.pixels));
         let result = if let Some(first) = neighbours.next() {
-            let (filtered, changed) = sample.denoise(first, neighbours.next(), self.width, self.height);
+            let second = neighbours.next();
+            // Every raw input must be an exact hold from the same radiance
+            // run. No neighbour aliases the centre, so the centre can also
+            // mark an absent second neighbour in the key.
+            let last = second.unwrap_or(&sample);
+            // A centred clip's two endpoints cannot recur in the
+            // interior. Leave all four slots for the repeating phases.
+            let complete = !centered || second.is_some();
+            let key = (complete && sample.held && first.held && last.held).then_some([
+                &sample.pixels,
+                &first.pixels,
+                &last.pixels,
+            ]);
+            let (filtered, changed) = self
+                .filtered
+                .resolve(key, || sample.denoise(first, second, self.width, self.height));
             self.changed += changed;
             self.min_changed = Some(self.min_changed.map_or(changed, |n| n.min(changed)));
-            PendingAnimFrame::Ready(filtered)
+            filtered
         } else {
             PendingAnimFrame::CpuHold(Arc::clone(&sample.pixels))
         };
@@ -268,7 +286,7 @@ impl History {
     pub fn resolve(&mut self, pending: PendingAnimFrame) -> PendingAnimFrame {
         let start = Instant::now();
         let sample = self.observation(pending);
-        let result = self.emit(sample, None);
+        let result = self.emit(sample, None, false);
         self.ms += start.elapsed().as_secs_f64() * 1e3;
         result
     }
@@ -278,7 +296,7 @@ impl History {
     pub fn centered(&mut self, pending: Option<PendingAnimFrame>) -> Option<PendingAnimFrame> {
         let start = Instant::now();
         let next = pending.map(|frame| self.observation(frame));
-        let result = self.queued.take().map(|center| self.emit(center, next.as_ref()));
+        let result = self.queued.take().map(|center| self.emit(center, next.as_ref(), true));
         self.queued = next;
         self.ms += start.elapsed().as_secs_f64() * 1e3;
         result
@@ -286,6 +304,7 @@ impl History {
 }
 
 struct Sample {
+    held: bool,
     pixels: Arc<ImageBuffer>,
     state: Arc<Observation>,
 }
@@ -695,6 +714,32 @@ mod tests {
             assert_eq!(combine(rejected, Some(red(6.))), Some(red(6.).single()));
         }
         assert!(combine(None, None).is_none());
+    }
+
+    #[test]
+    fn endpoints_leave_space_for_every_repeating_phase() {
+        let phases: [_; 4] = std::array::from_fn(|n| {
+            let mut img = ImageBuffer::new(5, 5, [90, 90, 90, 255]);
+            img.rgba[48] = 80 + 5 * n as u8;
+            Arc::new(img)
+        });
+        for centered in [false, true] {
+            let mut history = History::new(5, 5);
+            history.current = Some(Arc::new(observation()));
+            for frame in phases.iter().cycle().take(72) {
+                let held = PendingAnimFrame::CpuHold(Arc::clone(frame));
+                if centered {
+                    history.centered(Some(held));
+                } else {
+                    history.resolve(held);
+                }
+            }
+            if centered {
+                history.centered(None);
+            }
+            // Four distinct windows plus the non-repeating endpoint(s).
+            assert_eq!(history.filtered.hits, if centered { 66 } else { 67 });
+        }
     }
 
     #[test]

@@ -7809,6 +7809,8 @@ pub struct AnimRenderStats {
     /// Additional independently traced observation after an aligned cut
     /// in centred mode. It is never written to the movie.
     pub cpu_postroll_frames: usize,
+    /// Filtered CPU frames delivered from exact holds before the film look.
+    pub cpu_filter_reuse_frames: usize,
     /// Non-incremental GPU frames lack the animation session's device timestamps.
     pub single_frame_gpu_ms: f64,
     pub single_frame_gpu_frames: usize,
@@ -8797,6 +8799,7 @@ impl AnimSequenceRenderer {
         };
         self.stats.temporal_ms = history.ms;
         self.stats.temporal_history_pixels = history.changed;
+        self.stats.cpu_filter_reuse_frames = history.filtered.hits;
         self.stats.temporal_min_history_pixels = history.min_changed.unwrap_or(0);
         self.stats.render_cpu_ms += start.elapsed().as_secs_f64() * 1e3;
         result
