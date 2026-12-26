@@ -1015,6 +1015,23 @@ impl Preview {
         self.inner.partial_pixels()
     }
 
+    /// Timeline position of the selected camera.
+    #[wasm_bindgen(getter)]
+    pub fn frame(&self) -> f64 {
+        self.inner.frame()
+    }
+
+    #[wasm_bindgen(getter, js_name = canSetFrame)]
+    pub fn can_set_frame(&self) -> bool {
+        self.inner.can_set_frame()
+    }
+
+    /// Seek the snapshot's camera animation, including its depth of field.
+    #[wasm_bindgen(js_name = setFrame)]
+    pub fn set_frame(&mut self, frame: f64) -> Result<bool, JsError> {
+        self.inner.set_frame(frame).map_err(|e| JsError::new(&e))
+    }
+
     /// Reproject this camera at a different resolution on the same prepared scene.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<bool, JsError> {
         Self::check_size(width, height, self.pixel_limit)?;

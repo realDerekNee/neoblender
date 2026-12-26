@@ -136,6 +136,13 @@ try {
   drag.advance();
   drag.setDenoise(false);
   drag.step(51);
+  // The turntable moves objects as well as the camera. Reusing this BVH
+  // at another time would silently render the wrong geometry.
+  assert.equal(drag.canSetFrame, false);
+  const before = drag.camera;
+  assert.throws(() => drag.setFrame(31.5), /only camera animation/);
+  assert.equal(drag.frame, size.frame);
+  assert.deepEqual(drag.camera, before);
   assert.equal(drag.resize(size.width, size.height), false);
   for (const bad of [0, -2, 1.5, '10', NaN, 2 ** 32]) {
     assert.throws(() => drag.resize(bad, 20), RangeError);
@@ -174,6 +181,67 @@ try {
   drag.free();
 }
 assert.throws(() => drag.resize(4, 4), /freed/);
+
+// Scrub a camera-only animation after editing and freeing its source.
+const animation = `part=box(1,.5,.7) | mat("gold")
+cam("hero",pos=(0,-3,0),target=(0,0,0),lens=48)
+dolly_cam("hero",0..8,from=(0,-3,0),to=(1,-2,1),target=(0,0,0),ease="smooth")
+anim_cam("hero",0..8,lens=(32,64),focus=(2,3),fstop=(.5,2),ease="linear")`;
+const sourceScene = new Scene();
+const referenceScene = new Scene();
+let scrub;
+try {
+  sourceScene.eval(animation);
+  referenceScene.eval(animation);
+  const options = { width: 31, height: 21, denoise: 'guided' };
+  scrub = sourceScene.createPreview({ ...options, frame: 1.125 });
+  assert.equal(scrub.frame, 1.125);
+  assert.equal(scrub.canSetFrame, true);
+  sourceScene.eval('other=sphere(.4)');
+  sourceScene.free();
+  scrub.resize(21, 31);
+  scrub.advance();
+  scrub.step(19);
+  for (const invalid of [NaN, Infinity, -Infinity, undefined, '2', null, true]) {
+    assert.throws(() => scrub.setFrame(invalid), RangeError);
+  }
+  assert.equal(scrub.setFrame(1.125), false);
+  assert.equal(scrub.samples, 1);
+  assert.equal(scrub.partialPixels, 19);
+  for (const frame of [6.25, 2, 8]) {
+    assert.equal(scrub.setFrame(frame), true);
+    assert.equal(scrub.frame, frame);
+    assert.equal(scrub.samples, 0);
+    assert.equal(scrub.partialPixels, 0);
+    const rebuilt = referenceScene.createPreview({ ...options, width: 21, height: 31, frame });
+    try {
+      assert.deepEqual(scrub.camera, rebuilt.camera);
+      scrub.setCamera({ lens: 45 });
+      scrub.setCamera(null);
+      assert.deepEqual(scrub.camera, rebuilt.camera);
+      scrub.setFocus(null);
+      assert.equal(scrub.setFrame(frame), true);
+      scrub.step(59);
+      scrub.advance(2);
+      rebuilt.advance(2);
+      assert.deepEqual(scrub.rgba(), rebuilt.rgba());
+      scrub.step(37);
+    } finally {
+      rebuilt.free();
+    }
+  }
+  assert.equal(scrub.setFrame(10.5), false);
+  assert.equal(scrub.frame, 10.5);
+  assert.equal(scrub.samples, 2);
+  assert.equal(scrub.partialPixels, 37);
+} finally {
+  scrub?.free();
+  sourceScene.free();
+  referenceScene.free();
+}
+assert.throws(() => scrub.frame, /freed/);
+assert.throws(() => scrub.canSetFrame, /freed/);
+assert.throws(() => scrub.setFrame(1), /freed/);
 
 // Compare a subframe to an independently authored, fixed lens. Changing
 // all three numbers must reach Studio (projection) and both tracer paths.
@@ -300,6 +368,8 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=50)`);
   cutout.addImage('ink', 1, 1, Uint8Array.of(255, 0, 0, 255));
   opaque = cutout.createPreview(size);
   cutout.free();
+  assert.equal(masked.canSetFrame, true);
+  assert.equal(masked.setFrame(10), false);
   assert.equal(masked.focusDistance(21, 13), undefined);
   assert.ok(Math.abs(opaque.focusDistance(21, 13) - 3.95) < 1e-5);
   assert.equal(opaque.samples, 0);
@@ -324,4 +394,4 @@ assert.equal(snapshot.resize(1, 1), true);
 assert.equal(snapshot.step(1), 0);
 assert.equal(snapshot.rgba().length, 4);
 snapshot.free();
-console.log('Preview snapshots, camera and focus changes, and progressive PNG comparisons passed');
+console.log('Preview snapshots, frame seeking, camera and focus changes, and progressive PNG comparisons passed');

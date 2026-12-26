@@ -3,6 +3,16 @@ import type { PreviewCamera, Scene } from '../index.js';
 
 declare const scene: Scene;
 const preview = scene.createPreview({ denoise: 'guided' });
+const current: number = preview.frame;
+const seekable: boolean = preview.canSetFrame;
+const restarted: boolean = seekable && preview.setFrame(current + 0.5);
+if (restarted) preview.advance();
+// @ts-expect-error Select a time with setFrame.
+preview.frame = 5;
+// @ts-expect-error A frame must be a number.
+preview.setFrame('5');
+// @ts-expect-error A time is required even when restoring authored focus.
+preview.setFrame();
 const resized: boolean = preview.resize(320, 192);
 if (resized) preview.advance();
 // @ts-expect-error Both dimensions are required.
