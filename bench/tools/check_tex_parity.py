@@ -39,6 +39,11 @@ def graph(kind):
         t = nt.nodes.new("ShaderNodeTexWave"); t.wave_type = 'RINGS'; t.rings_direction = 'Z'; t.wave_profile = 'SIN'
         t.inputs["Scale"].default_value = 6; t.inputs["Distortion"].default_value = 14 * 0.45
         t.inputs["Detail"].default_value = 4.5; t.inputs["Detail Scale"].default_value = 2.0; t.inputs["Detail Roughness"].default_value = 0.55
+    elif kind == "wood":
+        mp.inputs["Scale"].default_value = (0.5, 14, 14)
+        mp.inputs["Location"].default_value = (0, 0, ZOFF * 14)
+        t = nt.nodes.new("ShaderNodeTexNoise"); t.inputs["Scale"].default_value = 6
+        t.inputs["Detail"].default_value = 4.5; t.inputs["Roughness"].default_value = 0.55
     elif kind == "bands":
         t = nt.nodes.new("ShaderNodeTexWave"); t.wave_type = 'BANDS'; t.bands_direction = 'DIAGONAL'; t.wave_profile = 'SIN'
         t.inputs["Scale"].default_value = 4; t.inputs["Distortion"].default_value = 8.5
@@ -58,7 +63,7 @@ def graph(kind):
     return [px[((N - 1 - j) * N + i) * 4] for j in range(N) for i in range(N)]
 
 hb = json.load(open('/tmp/hb_tex_grid.json'))
-for kind in ["noise", "brushed", "rings", "bands", "checker"]:
+for kind in ["noise", "brushed", "rings", "wood", "bands", "checker"]:
     b = graph(kind); h = hb[kind]
     d = [abs(x - y) for x, y in zip(b, h)]
     d_sorted = sorted(d)

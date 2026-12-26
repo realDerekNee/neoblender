@@ -829,22 +829,16 @@ def _attach_procedural_nodes(
         ring_scale = float(proc.get("ring_scale", 12.0))
         color2 = proc.get("color2", [0.35, 0.20, 0.10])
 
-        # Elongate along Z to simulate natural timber grain
-        mapping.inputs["Scale"].default_value = (1.0, 1.0, 0.22)
-
-        wave = nodes.new("ShaderNodeTexWave")
-        wave.location = (-460, 100)
-        wave.wave_type = "RINGS"
-        wave.rings_direction = "Z"
-        wave.wave_profile = "SIN"
-        wave.inputs["Scale"].default_value = max(0.1, scale)
-        wave.inputs["Distortion"].default_value = max(1.0, ring_scale * 0.45)
-        wave.inputs["Detail"].default_value = 4.5
-        wave.inputs["Detail Scale"].default_value = 2.0
-        wave.inputs["Detail Roughness"].default_value = 0.55
-        links.new(mapping.outputs["Vector"], wave.inputs["Vector"])
-
-        wave_fac = _socket(wave.outputs, "Factor", "Fac")
+        # Sawn wood: match cycles_tex::wood_fac in object space.
+        across = max(ring_scale, 1.0)
+        mapping.inputs["Scale"].default_value = (0.5, across, across)
+        noise = nodes.new("ShaderNodeTexNoise")
+        noise.location = (-460, 100)
+        noise.inputs["Scale"].default_value = max(0.1, scale)
+        noise.inputs["Detail"].default_value = 4.5
+        noise.inputs["Roughness"].default_value = 0.55
+        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
+        grain = _socket(noise.outputs, "Factor", "Fac")
 
         ramp = nodes.new("ShaderNodeValToRGB")
         ramp.location = (-200, 180)
@@ -852,25 +846,27 @@ def _attach_procedural_nodes(
         ramp.color_ramp.elements[0].color = _rgba(color2)
         ramp.color_ramp.elements[1].position = 0.8
         ramp.color_ramp.elements[1].color = _rgba(base_color)
-        links.new(wave_fac, _socket(ramp.inputs, "Factor", "Fac"))
+        links.new(grain, _socket(ramp.inputs, "Factor", "Fac"))
         links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
 
-        # Subtle roughness variation along wood rings
+        # Subtle roughness variation along the fibres
         mr = nodes.new("ShaderNodeMapRange")
         mr.location = (-180, -40)
         mr.inputs["From Min"].default_value = 0.0
         mr.inputs["From Max"].default_value = 1.0
         mr.inputs["To Min"].default_value = max(0.05, roughness - 0.10)
         mr.inputs["To Max"].default_value = min(0.98, roughness + 0.10)
-        links.new(wave_fac, mr.inputs["Value"])
+        links.new(grain, mr.inputs["Value"])
         links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
 
-        bump = nodes.new("ShaderNodeBump")
-        bump.location = (-160, -240)
-        bump.inputs["Strength"].default_value = 0.10
-        bump.inputs["Distance"].default_value = 0.005
-        links.new(wave_fac, bump.inputs["Height"])
-        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        strength = 0.10 if bump_strength is None else min(float(bump_strength), 1.0)
+        if strength > 0.0:
+            bump = nodes.new("ShaderNodeBump")
+            bump.location = (-160, -240)
+            bump.inputs["Strength"].default_value = strength
+            bump.inputs["Distance"].default_value = 0.005
+            links.new(grain, bump.inputs["Height"])
+            links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     elif proc_type == "marble":
         scale = float(proc.get("scale", 4.0))
