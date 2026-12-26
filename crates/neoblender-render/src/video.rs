@@ -167,36 +167,37 @@ pub fn render_video_mp4(
 
 // Each time slice has the same duration. Sample its midpoint, even at
 // one path per pixel, and never request more poses than we can trace.
-fn cpu_poses(
-    frame: &EvaluatedFrame,
-    next: Option<&EvaluatedFrame>,
-    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+fn cpu_poses<'a>(
+    frame: &'a EvaluatedFrame,
+    next: Option<&'a EvaluatedFrame>,
+    eval_at: Option<&'a dyn Fn(f64) -> EvaluatedFrame>,
     shutter: f64,
     steps: usize,
     samples: u32,
-) -> Vec<EvaluatedFrame> {
-    let count = steps.min(samples.max(1) as usize);
-    let offsets = (0..count).map(|i| shutter * (i as f64 + 0.5) / count as f64);
-    if let Some(evaluate) = eval_at {
-        return offsets.map(|t| evaluate(frame.frame + t)).collect();
-    }
-    // Without an evaluator we only know the end camera. Keep geometry
-    // fixed and interpolate the camera over the requested part of a frame.
-    let Some(to) = next.filter(|f| f.frame > frame.frame) else {
-        return Vec::new();
+) -> impl ExactSizeIterator<Item = EvaluatedFrame> + 'a {
+    let next = next.filter(|f| f.frame > frame.frame);
+    let count = if eval_at.is_none() && next.is_none() {
+        0
+    } else {
+        steps.clamp(1, 64).min(samples.max(1) as usize)
     };
-    offsets
-        .map(|t| {
-            let mut pose = frame.clone();
-            let fraction = (t / (to.frame - frame.frame)).min(1.);
-            pose.frame += t;
-            for k in 0..3 {
-                pose.camera_pos[k] += (to.camera_pos[k] - frame.camera_pos[k]) * fraction;
-                pose.camera_target[k] += (to.camera_target[k] - frame.camera_target[k]) * fraction;
-            }
-            pose
-        })
-        .collect()
+    (0..count).map(move |i| {
+        let t = shutter * (i as f64 + 0.5) / count as f64;
+        if let Some(evaluate) = eval_at {
+            return evaluate(frame.frame + t);
+        }
+        // An evaluator-free clip supplies only an end camera. Keep
+        // geometry fixed throughout this exposure.
+        let to = next.expect("interval has an end camera");
+        let mut pose = frame.clone();
+        let fraction = (t / (to.frame - frame.frame)).min(1.);
+        pose.frame += t;
+        for k in 0..3 {
+            pose.camera_pos[k] += (to.camera_pos[k] - frame.camera_pos[k]) * fraction;
+            pose.camera_target[k] += (to.camera_target[k] - frame.camera_target[k]) * fraction;
+        }
+        pose
+    })
 }
 
 /// Render an animation sequence with explicit motion-blur shutter and temporal-stability controls.
@@ -592,21 +593,20 @@ pub fn render_video_mp4_with_sampling(
                         continue;
                     }
                     let next_fr = frames.get(i + 1);
-                    let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if cpu_shutter {
-                        (None, cpu_poses(fr, next_fr, eval_at, shutter, m_steps, samples))
-                    } else if shutter > 1e-4 {
-                        if let Some(ev_fn) = eval_at {
-                            let subs: Vec<EvaluatedFrame> = (0..m_steps)
-                                .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
-                                .collect();
-                            let end_fr = ev_fn(fr.frame + shutter);
-                            (Some(end_fr), subs)
+                    let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
+                        if !cpu_shutter && shutter > 1e-4 {
+                            if let Some(ev_fn) = eval_at {
+                                let subs: Vec<EvaluatedFrame> = (0..m_steps)
+                                    .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
+                                    .collect();
+                                let end_fr = ev_fn(fr.frame + shutter);
+                                (Some(end_fr), subs)
+                            } else {
+                                (next_fr.cloned(), Vec::new())
+                            }
                         } else {
-                            (next_fr.cloned(), Vec::new())
-                        }
-                    } else {
-                        (None, Vec::new())
-                    };
+                            (None, Vec::new())
+                        };
                     if tune {
                         // Drain even after a mid-shot fallback. The writer can
                         // still send timings for frames already in flight.
@@ -619,7 +619,12 @@ pub fn render_video_mp4_with_sampling(
                             renderer.set_interleaving(scheduler.submit());
                         }
                     }
-                    let pending = if pipeline {
+                    let pending = if cpu_shutter {
+                        // Ready frames have no GPU post queue. The CPU finish
+                        // step already applied the single display transform.
+                        let poses = cpu_poses(fr, next_fr, eval_at, shutter, vopts.motion_steps as usize, samples);
+                        renderer.trace_exposure(scene, fr, poses.map(std::borrow::Cow::Owned), i)
+                    } else if pipeline {
                         renderer.trace_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i)
                     } else {
                         PendingAnimFrame::Ready(renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i))
@@ -721,15 +726,27 @@ mod tests {
             frame,
             ..Default::default()
         };
-        let samples = cpu_poses(&frame, None, Some(&through), 0.5, 16, 2);
+        let samples: Vec<_> = cpu_poses(&frame, None, Some(&through), 0.5, 16, 2).collect();
         assert_eq!(samples.iter().map(|f| f.frame).collect::<Vec<_>>(), [2.125, 2.375]);
         let mut end = through(3.);
         end.camera_pos[0] = 4.;
         end.camera_target[1] = 2.;
-        let samples = cpu_poses(&frame, Some(&end), None, 0.5, 2, 4);
+        let samples: Vec<_> = cpu_poses(&frame, Some(&end), None, 0.5, 2, 4).collect();
         assert_eq!(samples[0].camera_pos[0], 0.5);
         assert_eq!(samples[1].camera_target[1], 0.75);
-        assert!(cpu_poses(&frame, None, None, 1., 1, 1).is_empty());
+        assert_eq!(cpu_poses(&frame, None, None, 1., 1, 1).len(), 0);
+        let calls = std::cell::Cell::new(0usize);
+        let evaluate = |f| {
+            calls.set(calls.get() + 1);
+            through(f)
+        };
+        let mut many = cpu_poses(&frame, None, Some(&evaluate), 1., 4096, 500);
+        assert_eq!(many.len(), 64);
+        assert_eq!(calls.get(), 0);
+        assert_eq!(many.next().unwrap().frame, 2. + 1. / 128.);
+        assert_eq!(calls.get(), 1);
+        assert_eq!(many.last().unwrap().frame, 3. - 1. / 128.);
+        assert_eq!(calls.get(), 64);
     }
 
     #[test]
