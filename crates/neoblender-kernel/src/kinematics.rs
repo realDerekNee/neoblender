@@ -175,12 +175,6 @@ struct MovingPart<'s> {
 
 impl<'s> IndependentTracks<'s> {
     fn prepare(scene: &'s Scene, first: &EvaluatedFrame, measured: Option<&SceneObservation>) -> Option<Self> {
-        if scene.animations.is_empty() {
-            return Some(Self {
-                fixed: first.scene_aabb,
-                moving: Vec::new(),
-            });
-        }
         // Track order matters when a single channel occurs more than once.
         let mut affected: BTreeMap<&str, Vec<&AnimTrack>> = BTreeMap::new();
         for track in &scene.animations {
@@ -192,12 +186,17 @@ impl<'s> IndependentTracks<'s> {
                 _ => return None,
             }
         }
-        if !affected.is_empty()
-            && (!scene.constraints.is_empty()
-                || scene
-                    .objects
-                    .values()
-                    .any(|o| o.parent.as_ref().is_some_and(|id| affected.contains_key(id.as_str()))))
+        if affected.is_empty() {
+            return Some(Self {
+                fixed: first.scene_aabb,
+                moving: Vec::new(),
+            });
+        }
+        if !scene.constraints.is_empty()
+            || scene
+                .objects
+                .values()
+                .any(|o| o.parent.as_ref().is_some_and(|id| affected.contains_key(id.as_str())))
         {
             return None;
         }
@@ -295,6 +294,39 @@ impl<'s> FrameSampler<'s> {
         }
         current
     }
+}
+
+/// Owned samples for consumers that need random access. A count produces
+/// equally spaced times (at least one). `None` retains **every** integer frame.
+/// For long clips, stream through [`FrameSampler`] instead.
+pub fn sample_timeline_frames(scene: &Scene, count_override: Option<usize>) -> Vec<EvaluatedFrame> {
+    let timeline = scene.timeline;
+    let mut frames = vec![evaluate_frame(scene, f64::from(timeline.start_frame))];
+    if count_override.unwrap_or_else(|| timeline.frame_count() as usize) <= 1 {
+        return frames;
+    }
+    let plan = IndependentTracks::prepare(scene, &frames[0], None);
+    let mut push = |time| {
+        // A materialized frame must own its maps. Copying them is cheaper
+        // than resolving unchanged ancestors and scanning meshes again.
+        let next = if let Some(plan) = &plan {
+            let mut f = frames[0].clone();
+            plan.update(scene, &mut f, time);
+            f
+        } else if time == frames[0].frame {
+            frames[0].clone()
+        } else {
+            evaluate_frame(scene, time)
+        };
+        frames.push(next);
+    };
+    match count_override {
+        Some(n) => timeline.sample_times(n).skip(1).for_each(push),
+        None => (timeline.start_frame..=timeline.end_frame)
+            .skip(1)
+            .for_each(|i| push(f64::from(i))),
+    }
+    frames
 }
 
 /// The box `cam(frame=...)` frames, from per-object world boxes of an evaluated frame: the listed objects, or with

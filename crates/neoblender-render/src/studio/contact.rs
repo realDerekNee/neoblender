@@ -37,6 +37,7 @@ impl Contact {
         let mut receivers = Vec::new();
         let mut floors = Vec::new();
         let mut placements = Vec::new();
+        let mut next_bounds = crate::bvh::ordered_bounds(frame);
         let tolerance = (bounds.diagonal() * 1.0e-5).max(1.0e-6);
         // PackedTri object IDs follow visible objects with a mesh, including
         // meshes with no triangles. A rotated panel must not become a floor.
@@ -46,7 +47,7 @@ impl Contact {
             }
             let index = receivers.len();
             receivers.push(false);
-            let Some(b) = frame.object_aabb.get(id).filter(|b| b.is_valid()) else {
+            let Some(b) = next_bounds(id).filter(|b| b.is_valid()) else {
                 continue;
             };
             placements.push((index, b));

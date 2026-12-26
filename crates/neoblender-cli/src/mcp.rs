@@ -5,8 +5,8 @@ use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::EditorSession;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip_sampled, render_pathtrace_with_stats,
-    render_studio, render_studio_sampled, PathTraceOptions, StudioOptions, StudioView,
+    prepare_scene_for_blender, render_blueprint_svg, render_pathtrace_with_stats, render_studio, render_studio_sampled,
+    render_timeline_filmstrip, PathTraceOptions, StudioOptions, StudioView,
 };
 
 /// Width / height of MCP's previews and renders when the call gives no size (512 x 512): what lint frames for.
@@ -992,11 +992,10 @@ pub(crate) fn render_preview_sampled(
     samples: neoblender_render::StudioSamples,
 ) -> Result<Vec<u8>, String> {
     let Some(view) = preview_view(mode)? else {
-        let frames = sample_timeline_frames(scene, Some(9));
         let cell_w = (w / 3).max(160);
         let cell_h = (h / 3).max(120);
         crate::requests::check_image(cell_w * 3, cell_h * 3)?;
-        let img = render_filmstrip_sampled(scene, &frames, 3, 3, cell_w, cell_h, true, samples);
+        let img = render_timeline_filmstrip(scene, cell_w, cell_h, samples);
         return Ok(img.encode_png());
     };
     let ev = evaluate_frame(scene, frame.unwrap_or(scene.timeline.start_frame as f64));
@@ -1013,35 +1012,6 @@ pub(crate) fn render_preview_sampled(
         samples,
     );
     Ok(img.encode_png())
-}
-
-pub fn sample_timeline_frames(
-    scene: &neoblender_ir::Scene,
-    count_override: Option<usize>,
-) -> Vec<neoblender_ir::EvaluatedFrame> {
-    let s = scene.timeline.start_frame as f64;
-    let e = scene.timeline.end_frame as f64;
-    if e <= s {
-        let n = count_override.unwrap_or(1);
-        let f = evaluate_frame(scene, s);
-        return vec![f; n.max(1)];
-    }
-    match count_override {
-        Some(n) => {
-            let n = n.max(1);
-            (0..n)
-                .map(|i| {
-                    let u = if n == 1 { 0.0 } else { i as f64 / (n - 1) as f64 };
-                    evaluate_frame(scene, s + (e - s) * u)
-                })
-                .collect()
-        }
-        None => {
-            let start = scene.timeline.start_frame;
-            let end = scene.timeline.end_frame;
-            (start..=end).map(|f| evaluate_frame(scene, f as f64)).collect()
-        }
-    }
 }
 
 #[cfg(test)]

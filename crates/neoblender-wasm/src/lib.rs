@@ -12,10 +12,11 @@ use wasm_bindgen::prelude::*;
 
 pub mod core {
     use neoblender_dsl::EditorSession;
-    use neoblender_ir::{EvaluatedFrame, ExpectReport, Scene, SceneDiff, SceneSummary};
+    use neoblender_ir::{ExpectReport, SceneDiff, SceneSummary};
     use neoblender_kernel::evaluate_frame;
     use neoblender_render::{
-        render_blueprint_svg, render_filmstrip_sampled, render_studio_sampled, StudioOptions, StudioSamples, StudioView,
+        render_blueprint_svg, render_studio_sampled, render_timeline_filmstrip, StudioOptions, StudioSamples,
+        StudioView,
     };
     use serde_json::json;
 
@@ -53,30 +54,7 @@ pub mod core {
         }
     }
 
-    /// Same as `neoblender-cli`'s `mcp::sample_timeline_frames` (kept in sync by the byte-identity test).
-    pub fn sample_timeline_frames(scene: &Scene, count_override: Option<usize>) -> Vec<EvaluatedFrame> {
-        let s = scene.timeline.start_frame as f64;
-        let e = scene.timeline.end_frame as f64;
-        if e <= s {
-            let n = count_override.unwrap_or(1);
-            let f = evaluate_frame(scene, s);
-            return vec![f; n.max(1)];
-        }
-        match count_override {
-            Some(n) => {
-                let n = n.max(1);
-                (0..n)
-                    .map(|i| {
-                        let u = if n == 1 { 0.0 } else { i as f64 / (n - 1) as f64 };
-                        evaluate_frame(scene, s + (e - s) * u)
-                    })
-                    .collect()
-            }
-            None => (scene.timeline.start_frame..=scene.timeline.end_frame)
-                .map(|f| evaluate_frame(scene, f as f64))
-                .collect(),
-        }
-    }
+    pub use neoblender_kernel::sample_timeline_frames;
 
     // Serialize directly into the response buffer. A serde_json::Value tree
     // duplicates every id, property and numeric field of large assemblies.
@@ -258,18 +236,7 @@ pub mod core {
 
         pub(super) fn filmstrip_sampled(&self, width: u32, height: u32, samples: StudioSamples) -> Vec<u8> {
             let scene = &self.session.scene;
-            let frames = sample_timeline_frames(scene, Some(9));
-            render_filmstrip_sampled(
-                scene,
-                &frames,
-                3,
-                3,
-                (width / 3).max(200),
-                (height / 3).max(150),
-                true,
-                samples,
-            )
-            .encode_png()
+            render_timeline_filmstrip(scene, (width / 3).max(200), (height / 3).max(150), samples).encode_png()
         }
 
         /// `neoblender eval --draw out.svg [--frame f]` (fixed 1200x900 sheet, like the CLI).
