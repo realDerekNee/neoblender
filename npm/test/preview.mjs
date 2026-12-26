@@ -142,6 +142,13 @@ try {
   drag.advance();
   drag.setDenoise(false);
   drag.step(51);
+  // The turntable moves objects as well as the camera. Reusing this BVH
+  // at another time would silently render the wrong geometry.
+  assert.equal(drag.canSetFrame, false);
+  const before = drag.camera;
+  assert.throws(() => drag.setFrame(31.5), /only camera animation/);
+  assert.equal(drag.frame, size.frame);
+  assert.deepEqual(drag.camera, before);
   assert.equal(drag.resize(size.width, size.height), false);
   for (const bad of [0, -2, 1.5, '10', NaN, 2 ** 32]) {
     assert.throws(() => drag.resize(bad, 20), RangeError);
@@ -180,6 +187,74 @@ try {
   drag.free();
 }
 assert.throws(() => drag.resize(4, 4), /freed/);
+
+// Scrub a camera-only animation after editing and freeing its source.
+const animation = `part=box(1,.5,.7) | mat("gold")
+cam("hero",pos=(0,-3,0),target=(0,0,0),lens=48)
+dolly_cam("hero",0..8,from=(0,-3,0),to=(1,-2,1),target=(0,0,0),ease="smooth")
+anim_cam("hero",0..8,lens=(32,64),focus=(2,3),fstop=(.5,2),ease="linear")`;
+const sourceScene = new Scene();
+const referenceScene = new Scene();
+let scrub;
+try {
+  sourceScene.eval(animation);
+  referenceScene.eval(animation);
+  const options = { width: 31, height: 21, denoise: 'guided' };
+  scrub = sourceScene.createPreview({ ...options, frame: 1.125 });
+  assert.equal(scrub.frame, 1.125);
+  assert.equal(scrub.canSetFrame, true);
+  sourceScene.eval('other=sphere(.4)');
+  sourceScene.free();
+  scrub.resize(21, 31);
+  scrub.advance();
+  scrub.step(19);
+  for (const invalid of [NaN, Infinity, -Infinity, undefined, '2', null, true]) {
+    assert.throws(() => scrub.setFrame(invalid), RangeError);
+  }
+  assert.equal(scrub.setFrame(1.125), false);
+  assert.equal(scrub.samples, 1);
+  assert.equal(scrub.partialPixels, 19);
+  for (const frame of [6.25, 2, 8]) {
+    assert.equal(scrub.setFrame(frame), true);
+    assert.equal(scrub.frame, frame);
+    assert.equal(scrub.samples, 0);
+    assert.equal(scrub.partialPixels, 0);
+    const rebuilt = referenceScene.createPreview({ ...options, width: 21, height: 31, frame });
+    try {
+      assert.deepEqual(scrub.camera, rebuilt.camera);
+      scrub.setCamera({ lens: 45 });
+      scrub.setCamera(null);
+      assert.deepEqual(scrub.camera, rebuilt.camera);
+      assert.deepEqual(scrub.focus, rebuilt.focus);
+      assert.deepEqual(scrub.focus, { distance: 2 + frame / 8, fstop: 0.5 + 1.5 * frame / 8 });
+      const copy = scrub.focus;
+      copy.fstop = 8;
+      assert.notDeepEqual(copy, scrub.focus);
+      scrub.setFocus(null);
+      assert.equal(scrub.focus, null);
+      assert.equal(scrub.setFrame(frame), true);
+      assert.deepEqual(scrub.focus, rebuilt.focus);
+      scrub.step(59);
+      scrub.advance(2);
+      rebuilt.advance(2);
+      assert.deepEqual(scrub.rgba(), rebuilt.rgba());
+      scrub.step(37);
+    } finally {
+      rebuilt.free();
+    }
+  }
+  assert.equal(scrub.setFrame(10.5), false);
+  assert.equal(scrub.frame, 10.5);
+  assert.equal(scrub.samples, 2);
+  assert.equal(scrub.partialPixels, 37);
+} finally {
+  scrub?.free();
+  sourceScene.free();
+  referenceScene.free();
+}
+assert.throws(() => scrub.frame, /freed/);
+assert.throws(() => scrub.canSetFrame, /freed/);
+assert.throws(() => scrub.setFrame(1), /freed/);
 
 // Compare a subframe to an independently authored, fixed lens. Changing
 // all three numbers must reach Studio (projection) and both tracer paths.
@@ -240,6 +315,12 @@ try {
   const distance = at.focusDistance(32, 17);
   assert.ok(Math.abs(distance - 1.8) < 1e-5);
   assert.equal(at.focusDistance(0, 0), undefined);
+  assert.equal(at.focusDistanceAt(32.5 / opts.width, 17.5 / opts.height), distance);
+  assert.equal(at.focusDistanceAt(0, 1), undefined);
+  for (const bad of [1.01, -0.01, '0', NaN, Infinity, null, undefined]) {
+    assert.throws(() => at.focusDistanceAt(bad, 0), RangeError);
+    assert.throws(() => at.focusDistanceAt(0, bad), RangeError);
+  }
   at.step(75);
   for (const v of [-1, 0.5, NaN, Infinity, 2 ** 32, '0']) {
     assert.throws(() => at.focusDistance(v, 0), RangeError);
@@ -263,6 +344,7 @@ try {
 
   at.step(79);
   assert.equal(at.setFocus({ distance, fstop: 0.5 }), true);
+  assert.deepEqual(at.focus, { distance, fstop: 0.5 });
   assert.equal(at.samples, 0);
   assert.equal(at.partialPixels, 0);
   assert.throws(() => at.png(), /advance/);
@@ -292,7 +374,46 @@ try {
 assert.throws(() => at.focusDistance(0, 0), /freed/);
 assert.throws(() => at.setFocus(null), /freed/);
 assert.throws(() => at.camera, /freed/);
+assert.throws(() => at.focus, /freed/);
+assert.throws(() => at.focusDistanceAt(0.5, 0.5), /freed/);
 assert.throws(() => at.setCamera(null), /freed/);
+
+// An implicit focus plane follows the camera unless explicitly locked.
+const tracking = new Scene();
+let tracked;
+try {
+  tracking.eval(`a=sphere(.3)
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=50,dof_fstop=2)`);
+  tracked = tracking.createPreview(size);
+  assert.deepEqual(tracked.focus, { distance: 4, fstop: 2 });
+  tracked.setCamera({ position: [0, -7, 0] });
+  assert.deepEqual(tracked.focus, { distance: 7, fstop: 2 });
+  tracked.setFocus(tracked.focus);
+  tracked.setCamera(null);
+  assert.deepEqual(tracked.focus, { distance: 7, fstop: 2 });
+} finally {
+  tracked?.free();
+  tracking.free();
+}
+
+// A narrow subject lies between the centre rays of a low-res film.
+const pinpoint = new Scene();
+let tiny;
+try {
+  pinpoint.eval(`pin=box(.01,.1,.01)
+cam("eye",pos=(0,-3,0),target=(0,0,0),lens=50)`);
+  tiny = pinpoint.createPreview({ width: 20, height: 10 });
+  assert.equal(tiny.focusDistance(10, 5), undefined);
+  const d = tiny.focusDistanceAt(0.5, 0.5);
+  assert.ok(Math.abs(d - 2.95) < 1e-5);
+  tiny.resize(101, 51);
+  assert.equal(tiny.focusDistance(50, 25), d);
+  assert.equal(tiny.focusDistanceAt(0.5, 0.5), d);
+  assert.equal(tiny.samples, 0);
+} finally {
+  tiny?.free();
+  pinpoint.free();
+}
 
 // A masked texture can expose the sky. Picks use the snapshotted maps
 // even after the scene has been edited and freed.
@@ -306,6 +427,8 @@ cam("hero",pos=(0,-4,0),target=(0,0,0),lens=50)`);
   cutout.addImage('ink', 1, 1, Uint8Array.of(255, 0, 0, 255));
   opaque = cutout.createPreview(size);
   cutout.free();
+  assert.equal(masked.canSetFrame, true);
+  assert.equal(masked.setFrame(10), false);
   assert.equal(masked.focusDistance(21, 13), undefined);
   assert.ok(Math.abs(opaque.focusDistance(21, 13) - 3.95) < 1e-5);
   assert.equal(opaque.samples, 0);
@@ -330,4 +453,4 @@ assert.equal(snapshot.resize(1, 1), true);
 assert.equal(snapshot.step(1), 0);
 assert.equal(snapshot.rgba().length, 4);
 snapshot.free();
-console.log('Preview snapshots, camera and focus changes, and progressive PNG comparisons passed');
+console.log('Preview snapshots, frame seeking, camera and focus changes, and progressive PNG comparisons passed');

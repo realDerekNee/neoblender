@@ -5,6 +5,7 @@ mod frame_batch;
 pub(crate) mod motion;
 pub(crate) use frame_batch::{FrameBatch, Triangles};
 mod still;
+pub use still::with_single_output;
 pub(crate) use still::CpuBvh;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -831,12 +832,20 @@ fn flatten_still(
 /// Only the renderer discards unreferenced image bindings. The public
 /// geometry API returns the full editable palette.
 pub(crate) fn render_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    render_pose_tris(scene, frame, true)
+}
+
+pub(crate) fn render_pose_tris(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    parallel_objects: bool,
+) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let active = scene
         .materials
         .values()
         .any(|m| m.maps.is_some())
         .then(|| scene.surface_material_ids());
-    flatten_with_maps(scene, frame, true, active.as_ref())
+    flatten_with_maps(scene, frame, parallel_objects, active.as_ref())
 }
 
 fn flatten_with_maps(

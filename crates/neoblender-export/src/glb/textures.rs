@@ -156,7 +156,7 @@ impl TextureWriter {
                 })
                 .ok();
             let idx = packed.map(|bytes| {
-                let bv = bin.push_view(&bytes, None);
+                let bv = bin.push_image(bytes);
                 self.images.push(json!({
                     "name": format!("{kind:?}"), "bufferView": bv, "mimeType": "image/png"
                 }));

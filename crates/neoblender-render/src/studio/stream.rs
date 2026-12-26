@@ -23,7 +23,11 @@ pub(super) fn partitions(
     views: usize,
     workers: usize,
 ) -> Option<usize> {
-    if faces < 65_536 || faces < pixels.saturating_mul(4) {
+    // Concurrent views already split projection across workers. Even
+    // two faces per pixel can justify streaming in the single-sample case.
+    let concurrent = views > 1 && samples == StudioSamples::One;
+    let density = if concurrent { 2 } else { 4 };
+    if faces < 65_536 || faces < pixels.saturating_mul(density) {
         return None;
     }
     let budget = (faces.saturating_mul(std::mem::size_of::<ScreenTri>()) / 2).min(16 << 20);
@@ -32,6 +36,8 @@ pub(super) fn partitions(
         workers.min(4).min(limit)
     } else if limit >= workers.min(4) {
         workers.min(16).min(limit)
+    } else if concurrent && limit >= workers.min(4).div_ceil(views) {
+        workers.min(4).min(limit)
     } else {
         return None;
     };
@@ -286,5 +292,8 @@ mod tests {
         assert_eq!(partitions(780_000, 640 * 360, One, 1, 8), None);
         assert_eq!(partitions(780_000, 400_000, One, 9, 8), None);
         assert_eq!(partitions(30_000, 10_000, One, 9, 8), None);
+        assert_eq!(partitions(1_036_800, 960 * 540, One, 2, 4), Some(2));
+        assert_eq!(partitions(1_036_800, 960 * 540, One, 1, 4), None);
+        assert_eq!(partitions(1_036_800, 960 * 540, Four, 2, 4), None);
     }
 }
