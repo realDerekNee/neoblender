@@ -1211,9 +1211,20 @@ current limitations.
 
 ### Sawn wood and existing scenes
 
-Wood grain now follows local X, with a nonperiodic noise field across the
-board. Build the board along X and rotate it into place to orient the grain.
+Wood grain follows mesh X, with a nonperiodic noise field across the
+board. Build the board along X and rotate an instance to turn the grain
+with it. A direct `| rot(...)` on a box rotates the vertices inside the
+mesh, leaving the grain along mesh X.
+
+```text
+_board = box(2,0.54,0.04) | mat("oak")
+inst(_board, at=[(0,0,0)], rot=[(0,0,90)])
+```
+
 `scale` still controls pattern size. The existing serialized `ring_scale`
 controls density across the grain. Older scenes with procedural wood will
 change appearance. Re-render a full frame before applying local edits to an
-old wooden surface or low-sample guided preview.
+old wooden surface or low-sample guided preview. Older render records
+also lack the lighting and material settings of generated studio sweeps.
+For those scenes a region render asks for a new full frame once, even
+with denoising disabled.

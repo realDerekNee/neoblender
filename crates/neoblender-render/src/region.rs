@@ -226,15 +226,19 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
     })
 }
 
-// The prior filter uses the same public name, and old records do not
-// identify the wood algorithm. Avoid a visible seam on affected frames.
-// A current record still permits adding or removing wood in a local edit.
+// Legacy records lack the wood and guided revisions and the shot's
+// lighting and sweep. Refresh generated studio sets once even without
+// denoising. A current record still permits local material edits.
 fn needs_surface_refresh(last: &Value, now: &Value, scene: &Scene) -> bool {
     last.get("surface_revision") != now.get("surface_revision")
         && ((last["denoiser"] == "guided"
             && last["samples"]
                 .as_u64()
                 .is_some_and(|s| s <= u64::from(crate::denoiser::PREVIEW_GUIDED_MAX_SPP)))
+            || scene
+                .objects
+                .values()
+                .any(|o| o.collection == "shot" && o.tags.iter().any(|t| t == "backdrop"))
             || scene
                 .materials
                 .values()
@@ -534,7 +538,7 @@ pub fn render_over_with_background(
     if let Some(rec) = &record {
         if needs_surface_refresh(rec, &now, scene) {
             return Err(
-                "wood grain or guided denoising changed since the last render: render the full frame first".into(),
+                "studio lighting, wood or guided filtering may have changed since the last render. Render the full frame first".into(),
             );
         }
         let diff = setting_mismatches(rec, &now);
@@ -816,6 +820,30 @@ mod tests {
             .materials
             .insert("plank".into(), neoblender_ir::Material::preset("oak"));
         assert!(needs_surface_refresh(&old, &now, &scene));
+        assert!(!needs_surface_refresh(&now, &now, &scene));
+    }
+
+    #[test]
+    fn region_refreshes_legacy_studio_sets_even_without_a_filter() {
+        let mut scene = Scene::new();
+        let legacy = json!({"denoiser":"none", "samples":32});
+        let now = json!({"surface_revision":2, "denoiser":"none", "samples":32});
+        let mut sweep = neoblender_ir::SceneObject {
+            id: "custom_backdrop".into(),
+            mesh_id: "cyc".into(),
+            material_id: "clay".into(),
+            transform: neoblender_ir::Transform::IDENTITY,
+            parent: None,
+            rig_attach: None,
+            visible: true,
+            collection: "Scene".into(),
+            tags: vec!["backdrop".into()],
+        };
+        scene.objects.insert(sweep.id.clone(), sweep.clone());
+        assert!(!needs_surface_refresh(&legacy, &now, &scene));
+        sweep.collection = "shot".into();
+        scene.objects.insert(sweep.id.clone(), sweep);
+        assert!(needs_surface_refresh(&legacy, &now, &scene));
         assert!(!needs_surface_refresh(&now, &now, &scene));
     }
 

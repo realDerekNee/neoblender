@@ -71,7 +71,11 @@ shot("hero_light", subject="all", angle=(24,16), fill=0.84)
 - For characters use soft shapes (`sphere(0.1) | scale(1.25,0.8,1)`), a readable
   pose and a few contrasting features. Separate limbs from the body in
   silhouette. For hard surfaces bevel before rotating or placing. Vary
-  roughness between parts. Wood runs along local X. Build boards along X before rotating.
+  roughness between parts.
+- Wood runs along mesh X. To turn a board and its grain together, define
+  `_board = box(2,0.54,0.04) | mat("oak")` and then use
+  `inst(_board, at=[(0,0,0)], rot=[(0,0,90)])`. A direct pipe
+  `| rot(0,0,90)` bakes the turn into the vertices and leaves grain along X.
   For fine grain try `mat("oak")`. Use `amount=0.15` with `tex=` to reduce
   wood, marble, noise or checker color contrast. Older builds ignore this
   control so specify nearby colors for portability.

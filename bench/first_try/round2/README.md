@@ -33,7 +33,8 @@ images a separate reviewer chose 12 new, 5 old and 3 ties. For finals the
 three reviewers gave 9/5/6, 12/6/2 and 9/8/3 in win/loss/tie order.
 Each row gets one majority verdict, with a split three ways counted as a
 tie. Each of the three 7/7/6 author pairings had more wins than losses.
-Brightness alone is a poor predictor of preference. In architecture, a
+With the four follow-ups excluded, the finals scored 7/6/3. In the
+17 decisive pairs the brighter side won 12 times. In architecture, a
 brighter scene could still hide the route through a building.
 
 The flower market exterior tied, but the open door (R02) obscured a rack.
@@ -81,8 +82,10 @@ finished the last three requests of the final batch. The development
 requests were known during iteration. Use the unseen set above to assess
 generalization.
 
-All 22 historical misses were rewritten. On first submission, improved
-separation, fill and material contrast recovered 9/9 lighting cases.
+All 22 historical misses were rewritten. At the same resolution across
+all 60 pairs, 52 passed on both sides, 7 only in the new version and 1 only
+in the old. The recovery count below uses the historical classification.
+On first submission, improved separation, fill and material contrast recovered 9/9 lighting cases.
 Connection visibility recovered 4/4, quieter texture 3/3 and slope
 orientation 2/2. Framing and set continuity recovered 3/4. D14 had faint
 plank seams and an abrupt transition in water noise. Its revision improved
@@ -144,3 +147,9 @@ The branch-only macOS workflow has been removed. A subsequent build at
 (11 diagnostics, 78 development first frames and all 72 revised unseen
 frames, including revisions). Clients that supply a depth buffer exercise
 a separate tolerance path. No local GPU or Blender testing was performed.
+
+After the blind trial we clarified the distinction between instance and
+vertex rotation in the wood instructions, corrected the npm pass count
+and guarded legacy studio records during region edits. None changes a
+full-frame render. The measured briefs used the frozen guides named in
+the protocol.

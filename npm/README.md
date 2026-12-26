@@ -426,9 +426,9 @@ uniform samples and does not run the liquid pilot passes. Use
 Tracing is synchronous. Run larger previews in a Web Worker.
 
 Use `denoise: true` for four A-Trous passes or `denoise: 'guided'` for
-three passes tuned for low sample counts. Guided filtering uses the sample
-count, local illumination variance, albedo and normals to reduce speckles.
-It can soften tiny highlights.
+sample-aware filtering. Guided filtering uses local illumination variance,
+albedo and normals for three passes. Through 16 samples it adds a fourth
+pass on smooth surfaces. It can soften tiny highlights.
 With either option and dimensions of at least 4 × 4, call
 `frame.setDenoise(false)`, `frame.setDenoise(true)` or
 `frame.setDenoise('guided')` to compare the same samples. The default
