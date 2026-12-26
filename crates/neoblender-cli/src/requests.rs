@@ -31,6 +31,21 @@ pub(crate) fn number(args: &Value, key: &str) -> Result<Option<u32>, String> {
         .transpose()
 }
 
+/// Explicit CPU sample patterns apply to stills, captures and video.
+pub(crate) fn sampling_seed(
+    explicit: Option<u32>,
+    device: &mut neoblender_render::RenderDevice,
+) -> Result<u64, String> {
+    let Some(seed) = explicit else {
+        return Ok(neoblender_render::PathTraceOptions::default().seed);
+    };
+    if *device == neoblender_render::RenderDevice::Gpu {
+        return Err("seed requires CPU tracing and cannot be combined with an explicit GPU device".into());
+    }
+    *device = neoblender_render::RenderDevice::Cpu;
+    Ok(u64::from(seed))
+}
+
 pub(crate) fn glass_budget(
     requested: Option<u32>,
     samples: u32,

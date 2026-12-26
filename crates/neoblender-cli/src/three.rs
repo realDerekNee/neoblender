@@ -308,6 +308,10 @@ impl Capture {
             .map(|s| neoblender_render::RenderDevice::parse(s).ok_or("--device expects auto, cpu or gpu"))
             .transpose()?
             .unwrap_or_default();
+        let explicit_seed = opt(args, &["--seed"])
+            .map(|v| super::parse_value("--seed", v))
+            .transpose()?;
+        let seed = super::requests::sampling_seed(explicit_seed, &mut device)?;
         let requested = opt(args, &["--glass-samples"])
             .map(|v| super::parse_value("--glass-samples", v))
             .transpose()?;
@@ -331,6 +335,7 @@ impl Capture {
                     .unwrap_or(f.render.exposure),
                 denoise: !args.iter().any(|x| x == "--no-denoise"),
                 device,
+                seed,
                 glass_samples,
                 ..PathTraceOptions::default()
             };
@@ -343,6 +348,7 @@ impl Capture {
             "mp4",
             serde_json::json!({"frames":count,"frame_range":[first,last],"width":w,"height":h,"requested_spp":samples,"ms":t.elapsed().as_secs_f64()*1000.0}),
             glass_samples,
+            explicit_seed,
             // Without an override the recording may select a different look per frame.
             opt(args, &["--look", "--view-transform"]).and_then(ViewTransform::from_str_loose),
         );
@@ -358,6 +364,9 @@ impl Capture {
     }
 }
 pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), String> {
+    if args.last().is_some_and(|s| s == "--seed") || args.iter().filter(|s| *s == "--seed").count() > 1 {
+        return Err("--seed expects one unsigned 32-bit number".into());
+    }
     if args.last().is_some_and(|s| s == "--glass-samples") {
         return Err("--glass-samples requires a value".into());
     }
@@ -414,6 +423,9 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         }
         super::agx::load(table)?;
     }
+    if movie.is_some() && opt(args, &["--seed"]).is_some() && args.iter().any(|a| a == "--no-temporal") {
+        return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
+    }
     if let (Some(mp4), Some(span)) = (opt(args, &["--mp4"]), movie) {
         if let Some(scene) = &rigid {
             let mut movie_args = rest.clone();
@@ -427,6 +439,7 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
             for flags in [
                 ["--samples", "-s"],
                 ["--glass-samples", "--glass-samples"],
+                ["--seed", "--seed"],
                 ["--quality", "--quality"],
                 ["--width", "-W"],
                 ["--height", "-H"],
@@ -450,11 +463,12 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
     }
     // The movie was rendered above. Preserve its optional budget for
     // a simultaneous still, but do not pass a lone flag to the exporter.
-    let movie_only = opt(args, &["--mp4"]).is_some() && opt(args, &["--pathtrace", "--lightmix", "--lights"]).is_none();
+    let movie_only =
+        opt(args, &["--mp4"]).is_some() && opt(args, &["--pathtrace", "--pt", "--lightmix", "--lights"]).is_none();
     let mut j = 0;
     while j < args.len() {
         match args[j].as_str() {
-            "--glass-samples" if movie_only => j += 2,
+            "--glass-samples" | "--seed" if movie_only => j += 2,
             "--mp4" | "--mp4-range" | "--agx-lut" => j += 2,
             "--mp4-pathtrace" => j += 1,
             "--to" => {

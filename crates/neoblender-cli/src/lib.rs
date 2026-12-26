@@ -83,6 +83,7 @@ fn traced_artifact(
     kind: &str,
     mut details: serde_json::Value,
     glass_samples: u32,
+    seed: Option<u32>,
     view: Option<ViewTransform>,
 ) {
     if !json_mode() {
@@ -90,6 +91,9 @@ fn traced_artifact(
     }
     if glass_samples > 0 {
         details["requested_glass_spp"] = serde_json::json!(glass_samples);
+    }
+    if let Some(seed) = seed {
+        details["seed"] = serde_json::json!(seed);
     }
     if let Some(view) = view {
         details["look"] = serde_json::json!(view.name());
@@ -386,6 +390,7 @@ const VALUE_FLAGS: &[&str] = &[
     "-H",
     "--samples",
     "--glass-samples",
+    "--seed",
     "-s",
     "--frame",
     "-f",
@@ -651,6 +656,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut width = 800u32;
     let mut height = 600u32;
     let mut glass_samples: Option<u32> = None;
+    let mut explicit_seed: Option<u32> = None;
     let mut samples: Option<u32> = None; // default: PREVIEW_SPP for the path tracer, BLENDER_SPP for Cycles/EEVEE
     let mut frame: Option<f64> = None;
     let mut no_denoise = false;
@@ -770,6 +776,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
             "--height" | "-H" if i + 1 < args.len() => {
                 height = parse_value(&args[i], &args[i + 1])?;
+                i += 2;
+            }
+            "--seed" => {
+                if explicit_seed.is_some() {
+                    return Err("--seed expects one unsigned 32-bit number".into());
+                }
+                explicit_seed = Some(parse_value(&args[i], &args[i + 1])?);
                 i += 2;
             }
             "--glass-samples" if i + 1 < args.len() => {
@@ -960,6 +973,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         if table.is_some() {
             return Err("--agx-lut requires a new render and cannot be combined with --revert".into());
         }
+        if explicit_seed.is_some() {
+            return Err("--seed requires a new render and cannot be combined with --revert".into());
+        }
         if glass_samples.is_some() {
             return Err("--glass-samples requires a new render and cannot be combined with --revert".into());
         }
@@ -991,9 +1007,18 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
     let pt_samples = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
-    let glass_supported =
+    let trace_requested =
         pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || mp4_out.is_some() && mp4_pathtrace;
-    if glass_samples.is_some() && !glass_supported {
+    if explicit_seed.is_some() {
+        if !trace_requested {
+            return Err("--seed requires --pathtrace, --lightmix, --lights or --mp4-pathtrace".into());
+        }
+        if mp4_pathtrace && no_temporal {
+            return Err("--seed expects a fixed sequence, incompatible with --no-temporal".into());
+        }
+    }
+    let seed = requests::sampling_seed(explicit_seed, &mut device)?;
+    if glass_samples.is_some() && !trace_requested {
         return Err("--glass-samples requires --pathtrace, --lightmix, --lights or --mp4-pathtrace".into());
     }
     if let Some(path) = table {
@@ -1286,6 +1311,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             height,
             samples: pt_samples,
             glass_samples,
+            seed,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1307,6 +1333,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
                 "region":[region.x, region.y, region.w, region.h],"traced":[win.x, win.y, win.w, win.h],"margin":r.margin,"changed_pixels":r.changed,"over":r.base,"prev":r.prev,"denoise_scale_reused":r.recorded,"warnings":r.warnings}),
             glass_samples,
+            explicit_seed,
             Some(opts.view),
         );
         if !json_out {
@@ -1338,6 +1365,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             height,
             samples: pt_samples,
             glass_samples,
+            seed,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1362,6 +1390,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             height,
             samples,
             glass_samples,
+            seed,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1378,6 +1407,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             "pathtrace",
             serde_json::json!({"width":width,"height":height,"requested_spp":samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
             glass_samples,
+            explicit_seed,
             Some(opts.view),
         );
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -1441,6 +1471,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             height: ch,
             samples: spp,
             glass_samples,
+            seed,
             denoise: !no_denoise,
             view: look,
             exposure,
@@ -1470,6 +1501,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             "lights",
             serde_json::json!({"cells": list, "cell": [cw, ch], "spp": spp, "capture_ms": capture_ms, "ms": t.elapsed().as_secs_f64() * 1000.0}),
             glass_samples,
+            explicit_seed,
             Some(opts.view),
         );
         if !json_out {
@@ -1501,8 +1533,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         let t = Instant::now();
         let bounds = [*range.frames().start(), *range.frames().end()];
         let (movie_spp, mut sampling) = movie_sampling(samples.filter(|_| mp4_pathtrace))?;
-        if mp4_pathtrace && glass_samples > 0 {
-            sampling = neoblender_render::video::VideoSampling::CpuGlass(glass_samples);
+        if mp4_pathtrace {
+            use neoblender_render::video::VideoSampling;
+            if let Some(seed) = explicit_seed {
+                sampling = VideoSampling::CpuSeeded { seed, glass_samples };
+            } else if glass_samples > 0 {
+                sampling = VideoSampling::CpuGlass(glass_samples);
+            }
         }
         let mode = if mp4_pathtrace {
             VideoMode::PathTrace {
@@ -1539,6 +1576,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 "mp4",
                 details,
                 if mp4_pathtrace { glass_samples } else { 0 },
+                explicit_seed.filter(|_| mp4_pathtrace),
                 mp4_pathtrace.then_some(look),
             );
         } else {
@@ -1803,6 +1841,7 @@ USAGE:
       --region x,y,w,h       Re-render only this rectangle (pixels, or fractions like 0.25,0.2,0.5,0.4) and lay it
                              into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure
       --revert               Put back the pixels the last --region render replaced (again: lay them in again)
+      --seed N               Fixed CPU sampling seed, 0..4294967295 (same pattern every traced video frame)
       --glass-samples N      CPU total spp on glass, at least --samples (pathtrace, LightMix or traced video)
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint

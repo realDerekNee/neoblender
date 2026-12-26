@@ -64,7 +64,7 @@ pub(crate) fn capture(
     let st = &hdr.stats;
     let mut details = json!({"width":hdr.width,"height":hdr.height,"requested_spp":opts.samples,
         "device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,
-        "groups":hdr.groups.keys().collect::<Vec<_>>(),"look":opts.view.name(),"exposure":opts.exposure});
+        "groups":hdr.groups.keys().collect::<Vec<_>>(),"look":opts.view.name(),"exposure":opts.exposure,"seed":opts.seed});
     if opts.glass_samples > opts.samples {
         details["requested_glass_spp"] = json!(opts.glass_samples);
     }
@@ -193,7 +193,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let load_ms = elapsed(t);
     let opts = hdr.options();
     let mut capture = json!({"path":input,"load_ms":load_ms,"width":hdr.width,"height":hdr.height,
-        "samples":opts.samples,"groups":hdr.groups.keys().collect::<Vec<_>>() });
+        "samples":opts.samples,"seed":opts.seed,"groups":hdr.groups.keys().collect::<Vec<_>>() });
     if opts.glass_samples > opts.samples {
         capture["glass_samples"] = json!(opts.glass_samples);
     }
