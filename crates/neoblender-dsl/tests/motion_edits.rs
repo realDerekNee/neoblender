@@ -171,3 +171,60 @@ fn subframes_extend_the_clip_and_invalid_timelines_are_transactional() {
     assert_eq!(longest.frame_count_u64(), 1u64 << 32);
     assert_eq!(longest.frame_count(), u32::MAX);
 }
+
+#[test]
+fn absolute_endpoints_offsets_and_single_keys_agree() {
+    let mut s = SceneSession::new();
+    s.eval_script(r#"
+        a=box(2,1,1)
+        anim(a,0..4,from_pos=(1,0,0),move=(3,2,0),from_rot=(0,0,60),to_rot=(0,0,420),from_scale=1,to_scale=(0,2,1),ease="linear")
+        anim(target=a,frames=4..8,from_pos=(4,2,0),to_pos=(4,2,2),from_rot=(0,0,420),rot=(0,0,360),from_scale=(0,2,1),scale=(-1,2,1),interpolation="linear")
+        anim(a,frame=8,to_rot=(0,0,810),to_scale=(-1,3,1))
+    "#,true).unwrap();
+    assert_eq!(s.scene.animations.len(), 3);
+    let value = |channel, time| {
+        s.scene
+            .animations
+            .iter()
+            .find(|t| t.channel == channel)
+            .unwrap()
+            .sample(time)
+            .unwrap()
+    };
+    assert_eq!(value(AnimChannel::Translation, 2.), [2.5, 1., 0.]);
+    assert_eq!(value(AnimChannel::Translation, 6.), [4., 2., 1.]);
+    assert_eq!(value(AnimChannel::RotationDeg, 2.), [0., 0., 240.]);
+    assert_eq!(value(AnimChannel::RotationDeg, 4.), [0., 0., 420.]);
+    assert_eq!(value(AnimChannel::RotationDeg, 8.), [0., 0., 810.]);
+    assert_eq!(value(AnimChannel::Scale, 2.), [0.5, 1.5, 1.]);
+    assert_eq!(value(AnimChannel::Scale, 4.), [0., 2., 1.]);
+    assert_eq!(value(AnimChannel::Scale, 8.), [-1., 3., 1.]);
+}
+
+#[test]
+fn malformed_motion_reports_the_offending_argument_and_rolls_back() {
+    let mut s = SceneSession::new();
+    s.eval_script("a=cube(1)\ntimeline(frames=10)\nanim(a,0..5,rot=(1,2,3))", true)
+        .unwrap();
+    let before = serde_json::to_vec(&s.scene).unwrap();
+    for (call, hint) in [
+        ("anim(a,0..90)", "to_pos"),
+        ("anim(a,0..90,to_pos=(0,0,1),to_scl=1)", "to_scl"),
+        ("anim(a,0..90,from_scale=1,rot=(1,2,3))", "from_scale"),
+        ("anim(a,0..90,from_pos=1)", "from_pos"),
+        ("anim(a,0..90,from_rot=1)", "from_rot"),
+        ("anim(a,0..90,move=0,to_pos=1)", "to_pos"),
+        ("anim(a,0..90,rot=0,to_rot=1)", "to_rot"),
+        ("anim(a,0..90,scale=0,to_scale=1)", "to_scale"),
+        ("anim(a,0..90,rot=0,rot=1)", "duplicate"),
+        ("anim(a,0..90,frame=5,rot=1)", "frame"),
+        ("anim(a,0..90,99,rot=1)", "target"),
+        (r#"anim("typo",0..90,rot=1)"#, "typo"),
+        (r#"anim(a,0..90,rot=0,ease="linear",interpolation="cubic")"#, "ease"),
+        (r#"anim(a,0..90,move=1,to_rot="wrong")"#, "to_rot"),
+    ] {
+        let err = s.eval_script(call, false).unwrap_err();
+        assert!(err.contains(hint), "{call}: {err}");
+        assert_eq!(serde_json::to_vec(&s.scene).unwrap(), before);
+    }
+}
