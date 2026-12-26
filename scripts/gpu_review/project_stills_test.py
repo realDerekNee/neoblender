@@ -21,12 +21,18 @@ class ProjectStills(unittest.TestCase):
                 s.completed(meta, True)
 
     def test_candidate_window_is_contiguous_and_outside_ticket(self):
-        sample = iter([99, 9, 8, 100, 35, 18, 22, 1, 77])
+        sample = iter([99, 9, 8, 100, 35, 18, 22, 1, 10, 32, 77])
         with patch.object(s.time, "sleep") as wait, patch.object(s.p, "check_space") as space:
-            self.assertEqual(s.before_native(self.root, sample.__next__), [99,9,8,100,35,18,22,1])
-        self.assertEqual(wait.call_count, 7)
-        self.assertEqual(space.call_count, 8)
+            self.assertEqual(s.before_native(self.root, sample.__next__), [99, 9, 8, 100, 35, 18, 22, 1, 10, 32])
+        self.assertEqual(wait.call_count, 9)
+        self.assertEqual(space.call_count, 10)
         self.assertEqual(next(sample), 77)
+
+    def test_busy_timeout_never_admits_candidate(self):
+        with patch.object(s.time, "monotonic", side_effect=(0, 0, 1, 2)), patch.object(s.time, "sleep"):
+            with self.assertRaisesRegex(TimeoutError, "no ticket"):
+                s.before_native(self.root, lambda: 100, 2)
+        self.assertEqual(s.data(self.root / "busy.json"), dict(load_pct=[100, 100], ticket_requested=False))
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

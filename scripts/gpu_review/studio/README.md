@@ -19,3 +19,33 @@ Use the project runner for monster, classroom, junk-shop, barcelona-pavilion, lo
 Keep the quality and speed decisions separate. A missing hash, unverified image, missing reference, unqualified registration or failed quality check is ineligible for a ratio. Never substitute another revision's clock or the acquisition ticket. Only schedule a separate timing phase after the five priority scenes pass visual and numerical gates.
 
 Run `python -B scripts/gpu_review/studio/gallery.py "$batch"` to build the offline viewer, the scores CSV and the diagnostic ledger. It reads summary files, original command and lease logs, and an optional notes.json with a caption, per-scene text and optional named display windows. Display windows do not change the quality gate. Source frames must pass the stored PNG checksums. The viewer uses lossless WebP and verifies decoded RGB bytes. Do not publish raw projects or machine logs with the viewer.
+
+## Contention check
+
+Use the same build and input registration as the interrupted capture. Run
+`export_probe.py SCENE BATCH_DIR METAL_PAIR` once for each project. It runs only
+the checked geometry export in the shared FIFO. Confirm matching source hashes,
+frame, camera, asset order and original corner offsets in `BLAS/SCENE/export.json`.
+This is a re-export. The original temporary vertices were not retained.
+
+After a free-space check, use `space.py` to compile blas.m with review-metal.m
+in the same executable (Apple clang, ARC, blocks, Foundation and Metal).
+`probe.py BLAS_DIR EXECUTABLE SCENE PART UNIQUE_NAME` takes one FIFO ticket.
+It runs the same AS descriptors and unindexed triangle stream at the source
+buffer length and byte offset. Only the referenced slice is populated.
+B initializes, R reuses, V replaces vertices, D replaces the AS, S replaces
+scratch and P replaces both AS and scratch. A fresh Metal object is not
+proof of a fresh physical page. Wait for the previous command before each
+submission and retain failed partial logs. No automatic retry.
+
+Run `probe_report.py BLAS_DIR` offline. IORegistry readings are sampled, not
+a scheduler trace. Their counters need not sum to elapsed time. Check the
+wall-clock domain, matched prefix and client changes before inferring
+contention. The monitor logs process names and IDs only locally. Do not
+publish the raw trace. Diagnostic tickets cannot produce a speedup.
+
+For full images, admission checks happen outside the FIFO and again after
+acquisition. A busy timeout does not start the candidate. Visual runs under
+observation are excluded from timing. An optional private captures.json
+maps scene keys to full batch directories such as work-0123abcd. Both arms
+must come from the selected capture. Missing images stay missing.

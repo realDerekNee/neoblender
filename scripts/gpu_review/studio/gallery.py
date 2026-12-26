@@ -31,7 +31,7 @@ def page(root):
         nav.append(f'<button data-id="{key}" class="{active}">{name}</button>')
         ids, images = [], []
         for side,title in [('cycles','Cycles 5.3'),('candidate','NeoBlender · Metal ' + rev)]:
-            src = root / 'work' / key / 'capture/round-1' / side / 'frame.png'
+            src = root / r['batch'] / key / 'capture/round-1' / side / 'frame.png'
             if r[side]['ok']:
                 assert r[side]['sha']==hashlib.sha256(src.read_bytes()).hexdigest()
                 fn=key+'-'+side+'.webp'

@@ -1,6 +1,6 @@
 """Fresh 1080p project images, then independent opposite-order timing pairs on the same build."""
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 import re
 import shutil
@@ -11,6 +11,7 @@ import subprocess
 
 import numpy as np
 from PIL import Image, ImageDraw
+from studio.clients import Monitor
 
 import projects as p
 from engine import still_parity
@@ -80,17 +81,20 @@ class SingleWorker:
         return log
 
 
-def before_native(out, sample, seconds=120):
+def before_native(out, sample, seconds=570):
     """Look for a low-load opening outside the lease. Never hold a place while waiting."""
     start = time.monotonic()
     samples = []
     while time.monotonic() - start < seconds:
         p.check_space(out)
-        samples.append(sample())
-        if len(samples) >= 4 and max(samples[-4:]) <= 35:
-            break
+        value = sample()
+        check(0 <= value <= 100, "invalid GPU load")
+        samples.append(value)
+        if len(samples) >= 6 and max(samples[-6:]) <= 35:
+            return samples
         time.sleep(1)
-    return samples
+    write(out / "busy.json", dict(load_pct=samples, ticket_requested=False))
+    raise TimeoutError("no quiet GPU window before candidate, no ticket requested")
 
 
 def load_percent():
@@ -102,15 +106,19 @@ class SceneQueue(p.CheckedQueue):
     @contextmanager
     def take(self, label):
         visual = self.report["phase"] == "capture"
-        if visual and label.endswith("-candidate"):
+        observe = visual and label.endswith("-candidate")
+        if observe:
             # Cycles and scene export may have taken minutes. Recheck the
             # desktop now, before requesting a new place in the FIFO.
             self.report["pre_candidate_load_pct"] = before_native(self.out, load_percent)
         done = False
         try:
             with super().take(label) as t:
-                yield SingleWorker(t, visual)
-                done = True
+                with Monitor(self.out / (label+".jsonl"), interval=0.35) if observe else nullcontext():
+                    if observe:
+                        check(load_percent() <= 35, "GPU busy again after FIFO, no worker started")
+                    yield SingleWorker(t, visual)
+                    done = True
         except ValueError as exc:
             if not done or not visual or str(exc) != "empty or contested ticket":
                 raise

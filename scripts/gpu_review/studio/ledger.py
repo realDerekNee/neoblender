@@ -65,7 +65,18 @@ def scene(root, key):
 
 
 def write(root):
-    rows = [scene(root/'work',key) for key in SCENES]
+    # Select a whole capture per scene. Never join arms from separate runs.
+    chosen = root / 'captures.json'
+    batches = json.loads(chosen.read_text()) if chosen.exists() else {}
+    rows = []
+    for key in SCENES:
+        batch = batches.get(key, 'work')
+        if not re.fullmatch(r'work(?:-[0-9a-f]{8})?', batch):
+            raise ValueError('invalid batch')
+        row = scene(root / batch, key)
+        if batch != 'work' and batch != 'work-' + row['revision']:
+            raise ValueError('wrong candidate revision '+key)
+        rows.append(dict(row, batch=batch))
     (root/'ledger.json').write_text(json.dumps(rows,ensure_ascii=False,indent=2)+'\n')
     with (root/'scores.csv').open('w',encoding='utf-8-sig',newline='') as f:
         w=csv.writer(f)
