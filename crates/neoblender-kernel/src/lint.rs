@@ -654,6 +654,10 @@ struct Projected {
     hi: [f64; 2],
 }
 
+fn clips(ndc: Vec3) -> bool {
+    ndc.x.abs() > 1.02 || ndc.y.abs() > 1.02
+}
+
 fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> Projected {
     let mut out = Projected {
         behind: false,
@@ -666,7 +670,7 @@ fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> P
             if w <= near {
                 out.behind = true;
             } else {
-                if ndc.x.abs() > 1.02 || ndc.y.abs() > 1.02 {
+                if clips(ndc) {
                     out.clip = true;
                 }
                 for (k, c) in [ndc.x, ndc.y].into_iter().enumerate() {
@@ -735,14 +739,25 @@ impl FramingProjection {
         }
         let mut behind = Vec::new();
         for (id, bb) in &frame.object_aabb {
-            if !self.clear_of_near_plane(bb) && self.project(scene, frame, id, bb).is_some_and(|seen| seen.behind) {
+            if !self.clear_of_near_plane(bb)
+                && self
+                    .project(scene, frame, id, bb, false)
+                    .is_some_and(|seen| seen.behind)
+            {
                 behind.push(id.clone());
             }
         }
         behind
     }
 
-    fn project(&self, scene: &Scene, frame: &EvaluatedFrame, id: &str, bb: &Aabb) -> Option<Projected> {
+    fn project(
+        &self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        id: &str,
+        bb: &Aabb,
+        frame_covered: bool,
+    ) -> Option<Projected> {
         // Skip large studio backdrop/floor slabs from framing clip checks
         if let Some(obj) = scene.objects.get(id) {
             if obj.tags.iter().any(|t| t == "floor" || t == "backdrop")
@@ -759,7 +774,16 @@ impl FramingProjection {
         if seen.behind || seen.clip {
             if let Ok(pose) = crate::measure::mesh_pose(scene, frame, id) {
                 if !pose.source().positions.is_empty() {
-                    seen = project_points(&self.vp, self.near, pose.vertices());
+                    // Once earlier objects span both axes, no vertex can expand
+                    // the clamped extent. Still prove side clipping on the mesh,
+                    // and never short-circuit a possible near-plane crossing.
+                    if frame_covered && self.clear_of_near_plane(bb) {
+                        seen.clip = pose
+                            .vertices()
+                            .any(|p| self.vp.project_point(p).is_some_and(|(ndc, _)| clips(ndc)));
+                    } else {
+                        seen = project_points(&self.vp, self.near, pose.vertices());
+                    }
                 }
             }
         }
@@ -780,7 +804,8 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64
     let mut behind = Vec::new();
 
     for (id, bb) in &frame.object_aabb {
-        let Some(seen) = projection.project(scene, frame, id, bb) else {
+        let covered = min_x == -1. && max_x == 1. && min_y == -1. && max_y == 1.;
+        let Some(seen) = projection.project(scene, frame, id, bb, covered) else {
             continue;
         };
         min_x = min_x.min(seen.lo[0]);
@@ -869,6 +894,15 @@ mod ordinary_scene_tests {
                     let full = analyze_camera_framing(&scene, &frame, aspect);
                     let sampled = FramingProjection::new(&scene, &frame, aspect).behind(&scene, &frame);
                     assert_eq!(sampled, full.behind_camera, "{i} {dist} {aspect}");
+                    let projection = FramingProjection::new(&scene, &frame, aspect);
+                    for (id, bb) in &frame.object_aabb {
+                        let status = |covered| {
+                            projection
+                                .project(&scene, &frame, id, bb, covered)
+                                .map(|p| (p.behind, p.clip))
+                        };
+                        assert_eq!(status(true), status(false), "{id} {i} {dist} {aspect}");
+                    }
                     assert!(!sampled.iter().any(|id| id == "floor"));
                     behind += usize::from(!sampled.is_empty());
                     clipped += usize::from(!full.clipped_objects.is_empty());
