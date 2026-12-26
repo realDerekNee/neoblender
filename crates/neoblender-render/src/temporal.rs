@@ -95,27 +95,24 @@ pub(crate) fn resample_history(w: usize, h: usize, fx: f32, fy: f32, read: impl 
     let iy0 = fy.floor() as i64;
     let tx = fx - ix0 as f32;
     let ty = fy - iy0 as f32;
+    // The same four columns and horizontal weights serve every row.
+    // Preserve the tap order and clamp to the inner 2 x 2 footprint.
+    let xw = [0, 1, 2, 3].map(|k| cr_weight(tx, k));
+    let yw = [0, 1, 2, 3].map(|k| cr_weight(ty, k));
+    let columns = [-1, 0, 1, 2].map(|k| (ix0 + k).clamp(0, w as i64 - 1) as usize);
     let mut acc = [0.0f32; 3];
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
     for j in 0..4 {
-        let yy = (iy0 - 1 + j as i64).clamp(0, h as i64 - 1) as usize;
-        let mut row = [0.0f32; 3];
-        for k in 0..4 {
-            let xx = (ix0 - 1 + k as i64).clamp(0, w as i64 - 1) as usize;
-            let v = read(yy * w + xx);
-            let wk = cr_weight(tx, k);
-            for c in 0..3 {
-                row[c] += v[c] * wk;
-                if (j == 1 || j == 2) && (k == 1 || k == 2) {
-                    lo[c] = lo[c].min(v[c]);
-                    hi[c] = hi[c].max(v[c]);
-                }
-            }
-        }
-        let wj = cr_weight(ty, j);
+        let base = (iy0 - 1 + j as i64).clamp(0, h as i64 - 1) as usize * w;
+        let [p, q, r, s] = columns.map(|x| read(base + x));
         for c in 0..3 {
-            acc[c] += row[c] * wj;
+            let row = p[c] * xw[0] + q[c] * xw[1] + r[c] * xw[2] + s[c] * xw[3];
+            if j == 1 || j == 2 {
+                lo[c] = lo[c].min(q[c]).min(r[c]);
+                hi[c] = hi[c].max(q[c]).max(r[c]);
+            }
+            acc[c] += row * yw[j];
         }
     }
     [
@@ -416,6 +413,43 @@ impl TemporalFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sixteen_tap_interpolation_matches_clamped_scalar_order() {
+        for (w, h) in [(1, 7), (5, 1), (2, 3), (17, 11)] {
+            let pixels: Vec<_> = (0..w * h)
+                .map(|i| {
+                    let x = i as f32;
+                    [x * 0.1 - 2., (x * 7.).sin(), (i % 5) as f32 * 1.1]
+                })
+                .collect();
+            for i in 0..257 {
+                let x = (i * 37 % 257) as f32 * w as f32 / 256. - 0.5;
+                let y = (i * 59 % 257) as f32 * h as f32 / 256. - 0.5;
+                let expected = [0, 1, 2].map(|channel| {
+                    let mut sum = 0.;
+                    let mut lo = f32::INFINITY;
+                    let mut hi = f32::NEG_INFINITY;
+                    for j in 0..4 {
+                        let mut row = 0.;
+                        for k in 0..4 {
+                            let xx = (x.floor() as i32 - 1 + k as i32).clamp(0, w as i32 - 1);
+                            let yy = (y.floor() as i32 - 1 + j as i32).clamp(0, h as i32 - 1);
+                            let tap = pixels[yy as usize * w + xx as usize][channel];
+                            row += tap * cr_weight(x - x.floor(), k);
+                            if (1..=2).contains(&j) && (1..=2).contains(&k) {
+                                lo = lo.min(tap);
+                                hi = hi.max(tap);
+                            }
+                        }
+                        sum += row * cr_weight(y - y.floor(), j);
+                    }
+                    sum.clamp(lo, hi)
+                });
+                assert_eq!(history_catmull_rom(&pixels, w, h, x, y), expected);
+            }
+        }
+    }
 
     #[test]
     fn pixel_center_roundoff_does_not_drop_reprojected_rows() {
