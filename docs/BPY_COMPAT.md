@@ -59,8 +59,9 @@ nonconstant extrapolation and unsupported handle shapes require Blender.
 
 The default bpy GLB export omits cameras. To include them, end the script with
 `bpy.ops.export_scene.gltf(filepath="pull.glb", export_cameras=True)`.
-Standard glTF viewers see the first projection. Animated optics are preserved
-in `camera.extras.neoblenderOptics` and in the native scene IR.
+Viewers supporting `KHR_animation_pointer` can animate the vertical field
+of view. Other viewers see the initial projection. Focus and aperture keys
+are preserved in `camera.extras.neoblenderOptics` and in the native scene IR.
 
 ### Compatibility benchmark
 

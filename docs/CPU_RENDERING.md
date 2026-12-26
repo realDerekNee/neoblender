@@ -634,9 +634,19 @@ timeline(fps=24,start=0,end=47)
 - Studio views, filmstrips and Studio movies render the zoom with a
   pinhole camera. Use path tracing or a progressive preview to see depth
   of field. The Blender bridge writes lens and depth-of-field keyframes.
-  The core GLB projection uses the first playback frame. The exported
-  camera retains the source tracks, clock, scale and sensor width in
-  `extras.neoblenderOptics` for readers that understand them.
+- GLB uses the first playback frame for its core projection. Viewers
+  with `KHR_animation_pointer` support can animate perspective `yfov`.
+  Camera motion and zoom are sampled at frame boundaries and authored
+  keys. Focus and aperture stay in `extras.neoblenderOptics` with the
+  original tracks, clock, scale and sensor width.
+- OpenUSD cameras carry position, orientation, focal length, film gate,
+  focus distance and f-stop. The writer converts the lens and gate from
+  millimetres to tenths of a stage unit. Focus stays in scene units.
+  On each format, use `-W` and `-H` to set the aspect for CLI exports.
+  The Rust `export_with_aspect` variant also accepts an explicit ratio.
+  Legacy entry points use 4:3. Very long, densely sampled camera curves
+  are capped at 1,048,576 samples per stream. Between authored samples
+  a viewer can approximate the original curve, particularly near cuts.
 
 Try [Relay](../examples/09_relay.nb). The three wheels sit at different
 depths. Inspect the stops with `--frame 0`, `--frame 36` and `--frame 71`.
