@@ -264,28 +264,90 @@ fn octave<const N: usize>(points: [[f32; 3]; N], fscale: f32) -> [f32; N] {
     })
 }
 
-/// Cycles fBM (`noise_fbm`), 3D.
-pub fn noise_fbm(p: [f32; 3], detail: f32, roughness: f32, lacunarity: f32, normalize: bool) -> f32 {
-    fbm([p], detail, roughness, lacunarity, normalize, 0.)[0]
+// Neighboring Studio pixels often sample the same noise lattice at
+// low frequencies. Keep the most recent integer corners per octave
+// within a worker. Fractions, gradients and interpolation are always
+// evaluated at the actual point, even across triangle/material changes.
+#[derive(Default)]
+pub(crate) struct NoiseRow {
+    recent: [Option<([u32; 3], [u32; 8])>; Self::LEVELS],
 }
 
+impl NoiseRow {
+    // Noise nodes cap detail at 15, including the initial octave.
+    const LEVELS: usize = 16;
+
+    #[inline]
+    pub(crate) fn height(&mut self, proc: &ProceduralTex, co: [f32; 3], pitch: f32) -> f32 {
+        sampled_heights(proc, [co], Filter { pitch, row: Some(self) })[0]
+    }
+
+    #[inline(always)]
+    fn sample(&mut self, p: [f32; 3], scale: f32, level: usize) -> f32 {
+        let (cell, frac) = lattice(p.map(|v| scale * v));
+        let entry = &mut self.recent[level];
+        let hashes = match *entry {
+            Some((previous, h)) if previous == cell => h,
+            _ => {
+                let h = corner_hashes(cell);
+                *entry = Some((cell, h));
+                h
+            }
+        };
+        let r = interpolate(hashes, frac);
+        0.9820 * if r.is_finite() { r } else { 0. }
+    }
+}
+
+struct Filter<'a> {
+    pitch: f32,
+    row: Option<&'a mut NoiseRow>,
+}
+
+impl Filter<'_> {
+    fn new(pitch: f32) -> Self {
+        Self { pitch, row: None }
+    }
+
+    fn scaled(self, k: f32) -> Self {
+        Self {
+            pitch: self.pitch * k,
+            ..self
+        }
+    }
+}
+
+/// Cycles fBM (`noise_fbm`), 3D.
+pub fn noise_fbm(p: [f32; 3], detail: f32, roughness: f32, lacunarity: f32, normalize: bool) -> f32 {
+    fbm([p], detail, roughness, lacunarity, normalize, Filter::new(0.))[0]
+}
+
+#[inline(always)]
 fn fbm<const N: usize>(
     p: [[f32; 3]; N],
     detail: f32,
     roughness: f32,
     lacunarity: f32,
     normalize: bool,
-    pitch: f32,
+    mut filter: Filter<'_>,
 ) -> [f32; N] {
     // Studio filters the distortion/noise octave at the projected pixel
     // scale. Keep the original normalization even for omitted octaves:
     // panning or zooming should not change low-frequency contrast.
-    let sample = |scale: f32| {
-        let width = pitch * scale;
+    let mut sample = |scale: f32, level: usize| {
+        let width = filter.pitch * scale;
         if width >= 1. {
             [0.; N]
         } else {
-            let v = octave(p, scale);
+            let v = if N == 1 && level < NoiseRow::LEVELS {
+                if let Some(row) = &mut filter.row {
+                    [row.sample(p[0], scale, level); N]
+                } else {
+                    octave(p, scale)
+                }
+            } else {
+                octave(p, scale)
+            };
             if width <= 0.5 {
                 v
             } else {
@@ -297,8 +359,8 @@ fn fbm<const N: usize>(
     let mut amp = 1.0f32;
     let mut maxamp = 0.0f32;
     let mut sum = [0.0f32; N];
-    for _ in 0..=detail as i32 {
-        let noise = sample(fscale);
+    for level in 0..=detail as i32 {
+        let noise = sample(fscale, level as usize);
         for i in 0..N {
             sum[i] += noise[i] * amp;
         }
@@ -308,7 +370,7 @@ fn fbm<const N: usize>(
     }
     let rmd = detail - detail.floor();
     if rmd != 0.0 {
-        let noise = sample(fscale);
+        let noise = sample(fscale, (detail as usize).saturating_add(1));
         std::array::from_fn(|i| {
             let sum2 = sum[i] + noise[i] * amp;
             if normalize {
@@ -329,16 +391,17 @@ fn fbm<const N: usize>(
 /// Noise Texture node (3D, fBM, normalize on, distortion 0): `Fac` output.
 #[inline]
 pub fn tex_noise_fac(co: [f32; 3], scale: f32, detail: f32, roughness: f32, lacunarity: f32) -> f32 {
-    noise_samples([co], scale, detail, roughness, lacunarity, 0.)[0]
+    noise_samples([co], scale, detail, roughness, lacunarity, Filter::new(0.))[0]
 }
 
+#[inline(always)]
 fn noise_samples<const N: usize>(
     co: [[f32; 3]; N],
     scale: f32,
     detail: f32,
     roughness: f32,
     lacunarity: f32,
-    pitch: f32,
+    filter: Filter<'_>,
 ) -> [f32; N] {
     let p = co.map(|co| co.map(|v| v * scale));
     fbm(
@@ -347,7 +410,7 @@ fn noise_samples<const N: usize>(
         roughness.max(0.0),
         lacunarity,
         true,
-        pitch * scale.abs(),
+        filter.scaled(scale.abs()),
     )
 }
 
@@ -373,10 +436,20 @@ pub fn svm_wave_sin(
     droughness: f32,
     phase: f32,
 ) -> f32 {
-    wave_samples(kind, [p_in], distortion, detail, dscale, droughness, phase, 0.)[0]
+    wave_samples(
+        kind,
+        [p_in],
+        distortion,
+        detail,
+        dscale,
+        droughness,
+        phase,
+        Filter::new(0.),
+    )[0]
 }
 
 #[allow(clippy::too_many_arguments)]
+#[inline(always)]
 fn wave_samples<const N: usize>(
     kind: WaveKind,
     points: [[f32; 3]; N],
@@ -385,9 +458,10 @@ fn wave_samples<const N: usize>(
     dscale: f32,
     droughness: f32,
     phase: f32,
-    pitch: f32,
+    filter: Filter<'_>,
 ) -> [f32; N] {
     let p = points.map(|p| p.map(|x| (x + 0.000001) * 0.999999));
+    let pitch = filter.pitch;
     let mut n = p.map(|p| match kind {
         WaveKind::BandsX => p[0] * 20.0,
         WaveKind::BandsY => p[1] * 20.0,
@@ -409,7 +483,7 @@ fn wave_samples<const N: usize>(
             droughness.clamp(0.0, 1.0),
             2.0,
             true,
-            pitch * dscale.abs() * 0.6,
+            filter.scaled(dscale.abs()).scaled(0.6),
         );
         for i in 0..N {
             n[i] += distortion * (noise[i] * 2.0 - 1.0);
@@ -511,19 +585,24 @@ pub(crate) fn heights<const N: usize>(proc: &ProceduralTex, co: [[f32; 3]; N]) -
 /// Object-space width of a Studio sample. A zero width preserves the
 /// unfiltered graph for path tracing, material baking and reference tests.
 pub(crate) fn heights_at<const N: usize>(proc: &ProceduralTex, co: [[f32; 3]; N], pitch: f32) -> [f32; N] {
+    sampled_heights(proc, co, Filter::new(pitch))
+}
+
+#[inline(always)]
+fn sampled_heights<const N: usize>(proc: &ProceduralTex, co: [[f32; 3]; N], filter: Filter<'_>) -> [f32; N] {
     match *proc {
         ProceduralTex::None => [0.; N],
-        ProceduralTex::Noise { scale, detail, .. } => noise_samples(co, scale, detail, 0.55, 2.0, pitch),
+        ProceduralTex::Noise { scale, detail, .. } => noise_samples(co, scale, detail, 0.55, 2.0, filter),
         ProceduralTex::Checker { scale, .. } => co.map(|p| svm_checker(p.map(|x| x * scale))),
-        ProceduralTex::WoodGrain { scale, ring_scale, .. } => wood_fac(co, scale, ring_scale, pitch),
-        ProceduralTex::Marble { scale, .. } => marble_fac(co, scale, pitch),
-        ProceduralTex::BrushedMetal { scale, .. } => brushed_fac(co, scale, pitch),
+        ProceduralTex::WoodGrain { scale, ring_scale, .. } => wood_fac(co, scale, ring_scale, filter),
+        ProceduralTex::Marble { scale, .. } => marble_fac(co, scale, filter),
+        ProceduralTex::BrushedMetal { scale, .. } => brushed_fac(co, scale, filter),
         ProceduralTex::Grain { scale, .. } => co.map(|p| grain_fac(p, scale)),
     }
 }
 
-#[inline]
-fn wood_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, ring_scale: f32, pitch: f32) -> [f32; N] {
+#[inline(always)]
+fn wood_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, ring_scale: f32, filter: Filter<'_>) -> [f32; N] {
     let s = scale.max(0.1);
     let m = co.map(|p| [p[0] * s, p[1] * s, p[2] * 0.22 * s]);
     wave_samples(
@@ -534,12 +613,12 @@ fn wood_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, ring_scale: f32, pitc
         2.0,
         0.55,
         0.0,
-        pitch * s,
+        filter.scaled(s),
     )
 }
 
-#[inline]
-fn marble_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, pitch: f32) -> [f32; N] {
+#[inline(always)]
+fn marble_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, filter: Filter<'_>) -> [f32; N] {
     let s = scale.max(0.1);
     wave_samples(
         WaveKind::BandsDiagonal,
@@ -549,14 +628,14 @@ fn marble_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, pitch: f32) -> [f32
         2.0,
         0.6,
         0.0,
-        pitch * s,
+        filter.scaled(s),
     )
 }
 
-#[inline]
-fn brushed_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, pitch: f32) -> [f32; N] {
+#[inline(always)]
+fn brushed_fac<const N: usize>(co: [[f32; 3]; N], scale: f32, filter: Filter<'_>) -> [f32; N] {
     let m = co.map(|p| [p[0] * scale, p[1] * (scale * 0.08).max(1.0), p[2] * scale]);
-    noise_samples(m, 1.0, 8.0, 0.65, 2.0, pitch * scale.abs().max(1.))
+    noise_samples(m, 1.0, 8.0, 0.65, 2.0, filter.scaled(scale.abs().max(1.)))
 }
 
 /// Noise `Fac` of a captured bpy node graph at object-space `co` (Texture Coordinate Object ->
@@ -568,7 +647,14 @@ pub fn noise_graph_fac(g: &neoblender_ir::NoiseGraph, co: [f32; 3]) -> f32 {
 
 pub(crate) fn graph_samples<const N: usize>(g: &neoblender_ir::NoiseGraph, points: [[f32; 3]; N]) -> [f32; N] {
     let coords = points.map(|p| std::array::from_fn(|i| p[i] * g.mapping_scale[i] + g.mapping_location[i]));
-    noise_samples(coords, g.noise_scale, g.detail, g.roughness, g.lacunarity, 0.)
+    noise_samples(
+        coords,
+        g.noise_scale,
+        g.detail,
+        g.roughness,
+        g.lacunarity,
+        Filter::new(0.),
+    )
 }
 
 /// Principled roughness from the graph's noise `Fac` (Map Range FLOAT/LINEAR or direct link).
@@ -739,7 +825,7 @@ mod tests {
                 }
                 for (detail, norm) in [(0., true), (3.75, false), (7.25, true), (15., true)] {
                     let want = points.map(|p| noise_fbm(p, detail, 0.56, 1.97, norm).to_bits());
-                    let got = fbm(points, detail, 0.56, 1.97, norm, 0.).map(f32::to_bits);
+                    let got = fbm(points, detail, 0.56, 1.97, norm, Filter::new(0.)).map(f32::to_bits);
                     assert_eq!(got, want);
                 }
             }
@@ -770,12 +856,51 @@ mod tests {
     }
 
     #[test]
+    fn coherent_octaves_are_exact_across_materials_cells_and_cutoffs() {
+        let mut row = NoiseRow::default();
+        let materials = [
+            ProceduralTex::Noise {
+                scale: 1.,
+                detail: 14.25,
+                color2: [0.; 3],
+            },
+            ProceduralTex::WoodGrain {
+                scale: 4.75,
+                ring_scale: 9.,
+                color2: [0.; 3],
+            },
+            ProceduralTex::Marble {
+                scale: 3.125,
+                color2: [0.; 3],
+            },
+            ProceduralTex::BrushedMetal {
+                scale: 35.,
+                strength: 0.11,
+            },
+        ];
+        assert!(std::mem::size_of::<NoiseRow>() <= 1024);
+        for i in -72..=72 {
+            let x = i as f32 / 32.;
+            for kind in &materials {
+                for pitch in [0., 0.00031, 0.008, 0.5, 1.75] {
+                    for offset in [0., 0.00001, 0.07, -0.00001] {
+                        let p = [x + offset, 1. - offset, -x * 0.2];
+                        let got = row.height(kind, p, pitch);
+                        let direct = heights_at(kind, [p], pitch)[0];
+                        assert_eq!(got.to_bits(), direct.to_bits(), "{kind:?} {p:?} {pitch}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn noise_filter_retains_low_octave_amplitude_and_fractional_normalization() {
         let p = [0.2, -0.6, 3.4];
         let base = snoise_3d(p);
         // At width 0.5 the second and subsequent octaves are suppressed,
         // including the fractional one. Keep their normalization weights.
-        let filtered = |width| fbm([p], 1.5, 0.5, 2., true, width)[0];
+        let filtered = |width| fbm([p], 1.5, 0.5, 2., true, Filter::new(width))[0];
         let expected = 0.5 + 0.25 * base * (1. / 1.5 + 1. / 1.75);
         assert!((filtered(0.5) - expected).abs() < 1e-6);
         assert_eq!(filtered(1.), 0.5);
@@ -811,9 +936,9 @@ mod blender_parity_dump {
                     let co = [x, y, zoff];
                     let v = match *c {
                         "noise" => tex_noise_fac(co, 8.0, 4.0, 0.55, 2.0),
-                        "brushed" => brushed_fac([co], 35.0, 0.)[0],
-                        "rings" => wood_fac([co], 6.0, 14.0, 0.)[0],
-                        "bands" => marble_fac([co], 4.0, 0.)[0],
+                        "brushed" => brushed_fac([co], 35.0, Filter::new(0.))[0],
+                        "rings" => wood_fac([co], 6.0, 14.0, Filter::new(0.))[0],
+                        "bands" => marble_fac([co], 4.0, Filter::new(0.))[0],
                         _ => svm_checker([co[0] * 2.0, co[1] * 2.0, co[2] * 2.0]),
                     };
                     vals.push(format!("{:.6}", v));

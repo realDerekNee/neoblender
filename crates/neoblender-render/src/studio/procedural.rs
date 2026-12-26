@@ -7,7 +7,7 @@ use neoblender_ir::{Material, ProceduralTex};
 pub(super) struct TextureFrame {
     inverse: Vec<Space>,
     pixel_width: f32,
-    bumps: bool,
+    uses_heights: bool,
 }
 
 struct Space {
@@ -15,14 +15,16 @@ struct Space {
     pitch: f32,
 }
 
-fn screen_parameters(mat: &Material) -> Option<(f32, f32)> {
-    // Checkers have discontinuous edges. Preserve the exact bump sample
-    // here (three cheap parity tests) and never smear it into adjacent cells.
-    if matches!(mat.procedural, ProceduralTex::Checker { .. }) {
-        None
-    } else {
-        crate::cycles_tex::material_bump(mat)
-    }
+// Avoid a height prepass for cheap discrete patterns. Checker edges use
+// exact parity samples so their relief cannot bleed into adjacent cells.
+fn shares_noise(mat: &Material) -> bool {
+    matches!(
+        mat.procedural,
+        ProceduralTex::Noise { .. }
+            | ProceduralTex::Marble { .. }
+            | ProceduralTex::WoodGrain { .. }
+            | ProceduralTex::BrushedMetal { .. }
+    )
 }
 
 impl TextureFrame {
@@ -35,7 +37,7 @@ impl TextureFrame {
     ) -> Self {
         let pixel_width = (2. * cam.half_h / f64::from(height)) as f32;
         let spacing = pixel_width / (samples.max(1) as f32).sqrt();
-        let mut bumps = false;
+        let mut uses_heights = false;
         let inverse = if scene
             .materials
             .values()
@@ -48,7 +50,7 @@ impl TextureFrame {
                 .filter_map(|(id, obj)| {
                     let mesh = scene.meshes.get(&obj.mesh_id)?;
                     let mat = scene.materials.get(&obj.material_id);
-                    bumps |= !mesh.indices.is_empty() && mat.and_then(screen_parameters).is_some();
+                    uses_heights |= !mesh.indices.is_empty() && mat.is_some_and(shares_noise);
                     let world = frame
                         .object_world
                         .get(id)
@@ -82,7 +84,7 @@ impl TextureFrame {
         Self {
             inverse,
             pixel_width,
-            bumps,
+            uses_heights,
         }
     }
 
@@ -162,37 +164,47 @@ fn screen_bump(
 impl Shader<'_> {
     pub(super) fn prepare_heights(&self, gbuf: &mut [GPixel]) {
         use rayon::prelude::*;
-        if !self.texture_frame.bumps {
+        if !self.texture_frame.uses_heights {
             return;
         }
         // Opaque depth and all overlay depths have been resolved. This
         // storage is reset before the next subpixel pass.
-        gbuf.par_iter_mut().with_min_len(1024).for_each(|gp| {
-            if gp.tri_idx == u32::MAX {
-                return;
-            }
-            let st = self.screen.get(gp.tri_idx);
-            let t = &self.tris[st.source as usize];
-            let mat = &self.materials[t.mat_idx as usize];
-            if screen_parameters(mat).is_none() {
-                return;
-            }
-            gp.z_ndc = f32::NAN;
-            let Some(inv) = self.texture_frame.inverse.get(t.obj_idx as usize) else {
-                return;
-            };
-            let p = st.attributes(self.screen, t).pos;
-            let [b0, b1] = [gp.b0, gp.b1];
-            let b2 = 1. - b0 - b1;
-            let wp = std::array::from_fn(|i| b0 * p[0][i] + b1 * p[1][i] + b2 * p[2][i]);
-            let co = crate::pathtracer::xform_point(&inv.matrix, wp);
-            let depth = if self.cam.is_ortho {
-                1.
-            } else {
-                b0 * st.lin_z[0] + b1 * st.lin_z[1] + b2 * st.lin_z[2]
-            };
-            gp.z_ndc = crate::cycles_tex::heights_at(&mat.procedural, [co], inv.pitch * depth)[0];
-        });
+        gbuf.par_chunks_mut(1024)
+            .for_each_init(crate::cycles_tex::NoiseRow::default, |row, chunk| {
+                // Within a contiguous face run only the barycentric coordinates
+                // change. Resolve face attributes and the binding once.
+                for pixels in chunk.chunk_by_mut(|a, b| a.tri_idx == b.tri_idx) {
+                    let face = pixels[0].tri_idx;
+                    if face == u32::MAX {
+                        continue;
+                    }
+                    let st = self.screen.get(face);
+                    let t = &self.tris[st.source as usize];
+                    let mat = &self.materials[t.mat_idx as usize];
+                    if !shares_noise(mat) {
+                        continue;
+                    }
+                    let Some(inv) = self.texture_frame.inverse.get(t.obj_idx as usize) else {
+                        for gp in pixels {
+                            gp.z_ndc = f32::NAN;
+                        }
+                        continue;
+                    };
+                    let p = st.attributes(self.screen, t).pos;
+                    for gp in pixels {
+                        let [b0, b1] = [gp.b0, gp.b1];
+                        let b2 = 1. - b0 - b1;
+                        let wp = std::array::from_fn(|i| b0 * p[0][i] + b1 * p[1][i] + b2 * p[2][i]);
+                        let co = crate::pathtracer::xform_point(&inv.matrix, wp);
+                        let depth = if self.cam.is_ortho {
+                            1.
+                        } else {
+                            b0 * st.lin_z[0] + b1 * st.lin_z[1] + b2 * st.lin_z[2]
+                        };
+                        gp.z_ndc = row.height(&mat.procedural, co, inv.pitch * depth);
+                    }
+                }
+            });
     }
 
     #[inline]
@@ -209,12 +221,19 @@ impl Shader<'_> {
     ) -> ([f32; 3], f32) {
         let cam = self.cam;
         let depth = if cam.is_ortho { 1. } else { pz };
-        let gradient = screen_parameters(mat)
-            .filter(|_| self.texture_frame.bumps)
-            .and_then(|params| Some((pixel?.gradient()?, params)));
-        if let Some(([hc, dx, dy], (strength, distance))) = gradient {
-            let pitch = (self.texture_frame.pixel_width * depth).max(1e-5);
-            *n = screen_bump(cam, view_dir, *n, strength, distance / pitch, dx, dy);
+        let cached =
+            pixel.filter(|p| self.texture_frame.uses_heights && shares_noise(mat) && p.gbuf[p.i].z_ndc.is_finite());
+        if let Some(pixel) = cached {
+            let hc = if let Some((strength, distance)) = crate::cycles_tex::material_bump(mat) {
+                let Some([hc, dx, dy]) = pixel.gradient() else {
+                    return self.texture_frame.surface(mat, object, wp, n, depth);
+                };
+                let pitch = (self.texture_frame.pixel_width * depth).max(1e-5);
+                *n = screen_bump(cam, view_dir, *n, strength, distance / pitch, dx, dy);
+                hc
+            } else {
+                pixel.gbuf[pixel.i].z_ndc
+            };
             let sample = crate::cycles_tex::graph_from_fac(&mat.procedural, mat.base_color, mat.roughness, hc);
             (sample.albedo, sample.roughness)
         } else {
@@ -258,7 +277,7 @@ mod tests {
         let (_, _, visible) = crate::bvh::render_tris(scene, &pose);
         assert_eq!(visible, ["c", "d"]);
         assert_eq!(frame.inverse.len(), visible.len());
-        assert!(frame.bumps);
+        assert!(frame.uses_heights);
         let space = &frame.inverse[1];
         let p = Vec3::new(0.35, 0.2, 0.);
         let q = world.transform_point(p).to_array().map(|x| x as f32);
@@ -270,7 +289,7 @@ mod tests {
         // turn the front face of the panel into a solid-colour patch.
         assert!((0.003..0.0051).contains(&space.pitch), "{}", space.pitch);
         scene.objects.get_mut("d").unwrap().visible = false;
-        assert!(!TextureFrame::new(scene, &pose, &cam, 200, 1).bumps);
+        assert!(!TextureFrame::new(scene, &pose, &cam, 200, 1).uses_heights);
     }
 
     #[test]
