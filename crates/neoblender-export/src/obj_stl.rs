@@ -473,6 +473,7 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
         extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
         source_normals: false,
+        ..Default::default()
     };
 
     let authored_normals = !any_missing_norm && !mesh.positions.is_empty();
@@ -950,6 +951,7 @@ fn parse_ascii_stl(text: &str) -> Result<TriMesh, String> {
         extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
         source_normals: false,
+        ..Default::default()
     };
     if !mesh.positions.is_empty() {
         let eps = (mesh.aabb().diagonal() * 1e-6).max(1e-6);
@@ -1008,6 +1010,7 @@ fn parse_binary_stl(bytes: &[u8]) -> Result<TriMesh, String> {
         extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
         source_normals: false,
+        ..Default::default()
     };
     if !mesh.positions.is_empty() {
         let eps = (mesh.aabb().diagonal() * 1e-6).max(1e-6);

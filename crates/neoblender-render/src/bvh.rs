@@ -987,8 +987,11 @@ pub struct IncrementalSceneTris {
 }
 
 #[inline]
-fn mat4_inv_3x4(world: &Mat4) -> [[f32; 4]; 3] {
-    let inv = world.inverse().unwrap_or(Mat4::IDENTITY);
+pub(crate) fn texture_inverse(world: &Mat4, texture_space: Option<&Mat4>) -> [[f32; 4]; 3] {
+    let mut inv = world.inverse().unwrap_or(Mat4::IDENTITY);
+    if let Some(space) = texture_space {
+        inv = space.mul(&inv);
+    }
     let mut m = [[0.0f32; 4]; 3];
     for (r, row) in m.iter_mut().enumerate() {
         for (c, v) in row.iter_mut().enumerate() {
@@ -1518,7 +1521,7 @@ impl IncrementalSceneTris {
                 .get(id)
                 .copied()
                 .unwrap_or_else(|| obj.transform.to_mat4());
-            obj_inv.push(mat4_inv_3x4(&world));
+            obj_inv.push(texture_inverse(&world, mesh.texture_space()));
 
             let is_skinned = obj.rig_attach.as_ref().map_or(false, |att| {
                 att.bone_name.is_none()
@@ -1642,7 +1645,8 @@ impl IncrementalSceneTris {
             } else if !defer_rigid {
                 transform_local_tris_into(&slot.local_tris, &new_world, &mut self.tris[slot.tri_range.clone()]);
             }
-            self.obj_inv[slot.obj_idx as usize] = mat4_inv_3x4(&new_world);
+            let space = scene.meshes.get(&obj.mesh_id).and_then(|m| m.texture_space());
+            self.obj_inv[slot.obj_idx as usize] = texture_inverse(&new_world, space);
             slot.last_world = new_world;
             moved_objects += 1;
             moved_tris += slot.tri_range.len();
@@ -1858,6 +1862,30 @@ mod source_normal_tests {
             assert_eq!(preserved.tris.len(), 8);
             assert!(!preserved.had_opaque_ties);
         }
+    }
+
+    #[test]
+    fn texture_frames_follow_incremental_motion_and_anisotropic_bounds() {
+        let mut mesh = TriMesh::new(vec![[0., 0., 0.], [2., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]);
+        mesh.texture_spaces
+            .push(Some(Mat4::from_translation(Vec3::new(-1., 5., 0.))));
+        let mut scene = scene_with(mesh, 0.);
+        for mat in scene.materials.values_mut() {
+            mat.anisotropic = 0.7;
+        }
+        let mut frame = EvaluatedFrame::default();
+        let mut inc = IncrementalSceneTris::new(&scene, &frame);
+        assert_eq!(inc.obj_inv[0][0][3], -1.);
+        assert_eq!(
+            crate::pathtracer::object_texspaces(&scene, &inc.obj_ids)[0],
+            [0., 5.5, 0., 0.5, 1., 0.5]
+        );
+        frame
+            .object_world
+            .insert("o".into(), Mat4::from_translation(Vec3::new(3., 0., 1.)));
+        inc.update_frame(&scene, &frame);
+        assert_eq!(inc.obj_inv[0][0][3], -4.);
+        assert_eq!(inc.obj_inv, IncrementalSceneTris::new(&scene, &frame).obj_inv);
     }
 
     #[test]

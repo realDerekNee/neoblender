@@ -491,16 +491,29 @@ impl SceneSession {
         }
         let (mesh, tri_part, names) = if asset.parts.len() > MAX_LOAD_PARTS {
             let (mesh, ids, slots) = asset.merged_by_material();
-            asset.warnings.push(format!(
-                "{} parts merged into {} objects, one per material (more than {MAX_LOAD_PARTS} parts)",
-                asset.parts.len(),
-                slots.len()
-            ));
+            if mesh.texture_spaces.is_empty() {
+                asset.warnings.push(format!(
+                    "{} parts merged into {} objects, one per material (more than {MAX_LOAD_PARTS} parts)",
+                    asset.parts.len(),
+                    slots.len()
+                ));
+            } else if slots.len() < asset.parts.len() {
+                asset.warnings.push(format!(
+                    "{} parts merged into {} objects, preserving procedural texture coordinates",
+                    asset.parts.len(),
+                    slots.len()
+                ));
+            }
             let names = slots
                 .into_iter()
-                .map(|slot| {
+                .enumerate()
+                .map(|(i, slot)| {
                     let name = slot.and_then(|i| asset.materials.get(i)).map_or("default", |m| &m.name);
-                    (sanitize_id(name), slot)
+                    let mut name = sanitize_id(name);
+                    if mesh.texture_spaces.get(i).is_some_and(Option::is_some) {
+                        name.push_str(&format!("_{i}"));
+                    }
+                    (name, slot)
                 })
                 .collect::<Vec<_>>();
             (mesh, ids, names)

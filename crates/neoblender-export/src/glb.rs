@@ -7,6 +7,7 @@ use crate::object_world_matrix;
 
 pub(crate) mod animation;
 mod binary;
+pub(crate) mod procedural;
 use binary::{BinBuilder, FileParts};
 mod textures;
 pub use textures::packed_texture_issues;
@@ -375,6 +376,9 @@ fn build_material_json(
 ) -> Value {
     let mut m = Map::new();
     m.insert("name".to_string(), json!(mat.name));
+    if let Some(v) = procedural::material_extras(mat, unit_scale) {
+        m.insert("extras".into(), v);
+    }
 
     // Blender's glTF exporter cannot bake a procedural roughness graph and leaves the factor
     // at the glTF default (1.0); keep that export semantics for captured node graphs.
@@ -1132,10 +1136,16 @@ fn build_glb(scene: &Scene, camera_specs: &BTreeMap<String, [f64; 3]>) -> Result
                     }
 
                     let idx = meshes_json.len();
-                    meshes_json.push(json!({
+                    let mut entry = json!({
                         "name": obj.mesh_id,
                         "primitives": [Value::Object(prim)]
-                    }));
+                    });
+                    if mat_idx.is_some_and(|i| materials_json[i].get("extras").is_some()) {
+                        if let Some(extra) = mesh_for(&obj.mesh_id).and_then(procedural::mesh_extras) {
+                            entry["extras"] = extra;
+                        }
+                    }
+                    meshes_json.push(entry);
                     idx
                 });
 

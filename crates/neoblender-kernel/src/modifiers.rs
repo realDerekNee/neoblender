@@ -1290,6 +1290,7 @@ fn array_buffers(mesh: &TriMesh, n: usize, rotate: bool) -> TriMesh {
         },
         smooth_angle_deg: mesh.smooth_angle_deg,
         source_normals: mesh.source_normals && has_normals,
+        texture_spaces: mesh.texture_spaces.clone(),
     }
 }
 
@@ -1425,6 +1426,7 @@ mod copy_tests {
             skin_weights: vec![[0.75, 0.25, 0., 0.], [0.5, 0.5, 0., 0.], [0.9, 0.1, 0., 0.]],
             smooth_angle_deg: 45.,
             source_normals: true,
+            ..Default::default()
         }
     }
 

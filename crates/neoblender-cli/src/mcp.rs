@@ -1251,7 +1251,7 @@ mod tests {
             )),
             "{t}"
         );
-        // IK is baked for playback. A static viewer still shows the rest pose.
+        // A paused GLB must match the same start pose and both baked IK keys.
         let rig = "rig(\"arm\") {\n bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n bone(\"upper\", parent=\"base\", \
                    tail=(0,0.05,1.2))\n bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
                    up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
@@ -1264,15 +1264,12 @@ mod tests {
         )
         .unwrap();
         let t = out[0]["text"].as_str().unwrap();
-        let lines: Vec<&str> = t.lines().filter(|l| l.starts_with("READBACK[")).collect();
-        assert_eq!(lines.len(), 1, "{t}");
-        assert!(
-            lines[0].ends_with(
-                "2 parts on rig arm are in the rest pose in the file (the start pose comes from ik() and is \
-                 only in the animation tracks; viewers that don't play animation show the rest pose)"
-            ),
-            "{t}"
-        );
+        assert!(!t.lines().any(|l| l.starts_with("READBACK[")), "{t}");
+        let baked = neoblender_kernel::try_scene_for_glb(&s.scene).unwrap();
+        let rb = crate::readback::read_back_from(&baked, &s.scene, &glb, None).unwrap();
+        assert!(rb.clean, "{rb:?}");
+        assert_eq!(rb.animation.unwrap().checked_keys, 2);
+        drop(baked);
         call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap();
 
         let out = call(&mut s, "nb_observe", json!({"mode": "check", "device": "web"})).unwrap();

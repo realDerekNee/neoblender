@@ -323,6 +323,10 @@ impl SceneSession {
             mat.roughness = v.as_f64("roughness")? as f32;
             customized = true;
         }
+        if let Some(v) = a.kw.get("anisotropy").or_else(|| a.kw.get("anisotropic")) {
+            mat.anisotropic = v.as_f64("anisotropy")?.clamp(0.0, 1.0) as f32;
+            customized = true;
+        }
         if let Some(v) = a.kw.get("ior") {
             mat.ior = v.as_f64("ior")? as f32;
             customized = true;
