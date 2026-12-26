@@ -21,19 +21,90 @@ fn include(mean: &mut Vec<[f32; 3]>, plane: Vec<[f32; 3]>, step: u32) {
     }
 }
 
+// Only video::render_video_mp4_with_sampling holds the same immutable
+// Scene for the entire sequence. Public frame-by-frame callers can change
+// materials or meshes between calls and never opt into this cache.
+#[derive(Default)]
+pub(super) struct Prepared {
+    last: Option<(EvaluatedFrame, bool, Ctx<'static>)>,
+    #[cfg(test)]
+    builds: usize,
+}
+
+fn same_geometry(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
+    a.object_world == b.object_world && a.bone_world == b.bone_world
+}
+
+impl Prepared {
+    fn eligible(scene: &Scene, frames: &[EvaluatedFrame]) -> bool {
+        // File-backed images may change between frames. Embedded images
+        // share the lifetime of the borrowed scene.
+        scene.environment.hdri_path.is_none()
+            && scene
+                .surface_image_maps()
+                .all(|image| scene.images.get(&image.path).is_some())
+            && frames.windows(2).any(|pair| same_geometry(&pair[0], &pair[1]))
+    }
+
+    pub(super) fn prepare(
+        &mut self,
+        scene: &Scene,
+        pose: &EvaluatedFrame,
+        opts: &PathTraceOptions,
+        sample_maps: bool,
+    ) -> (&mut Ctx<'static>, crate::haze::CameraRays, f32, f32) {
+        let (w, h) = (opts.width.max(1), opts.height.max(1));
+        let (rays, aperture, focus) = if self
+            .last
+            .as_ref()
+            .is_some_and(|(prev, maps, _)| *maps == sample_maps && same_geometry(prev, pose))
+        {
+            still_camera(scene, pose, w as f64 / h as f64)
+        } else {
+            // Release the previous tree before allocating its replacement.
+            self.last = None;
+            let (ctx, rays, aperture, focus) = prepare_still(scene, pose, opts, true, sample_maps, |_, _| {});
+            self.last = Some((pose.clone(), sample_maps, ctx));
+            #[cfg(test)]
+            {
+                self.builds += 1;
+            }
+            (rays, aperture, focus)
+        };
+        let (_, _, ctx) = self.last.as_mut().unwrap();
+        ctx.pixel_spread = 2. * rays.half_h / h as f32;
+        ctx.camera_basis = Some((rays.fwd, rays.right, rays.up, rays.half_w, rays.half_h));
+        (ctx, rays, aperture, focus)
+    }
+}
+
+impl AnimSequenceRenderer {
+    pub(crate) fn prepare_cpu_movie(&mut self, scene: &Scene, frames: &[EvaluatedFrame]) {
+        if !self.stats.used_gpu
+            && (self.device == RenderDevice::Cpu || !gpu_backend_available())
+            && neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() != Ok("0")
+            && Prepared::eligible(scene, frames)
+        {
+            self.cpu_movie = Some(Box::default());
+        }
+    }
+}
+
 pub(super) fn render(
     scene: &Scene,
     frame: &EvaluatedFrame,
     poses: &[EvaluatedFrame],
     opts: &PathTraceOptions,
+    cache: Option<&mut Prepared>,
 ) -> (ImageBuffer, PathTraceStats) {
     if poses.is_empty() || poses.iter().all(|f| crate::video::same_radiance_state(scene, frame, f)) {
-        return render_pathtrace_traced(scene, frame, opts);
+        return try_trace(scene, frame, opts, false, None, cache).expect("CPU fallback always enabled");
     }
     let spp = opts.samples.max(1);
     let steps = poses.len().min(spp as usize) as u32;
     if steps == 1 {
-        return render_pathtrace_traced(scene, &poses[poses.len() / 2], opts);
+        return try_trace(scene, &poses[poses.len() / 2], opts, false, None, cache)
+            .expect("CPU fallback always enabled");
     }
     let t0 = Instant::now();
     let (w, h) = (opts.width.max(1), opts.height.max(1));
@@ -45,29 +116,16 @@ pub(super) fn render(
     let mut albedo = Vec::new();
     let mut normal = Vec::new();
     let mut transmissive = false;
-    let mut prepared: Option<(&EvaluatedFrame, Ctx<'static>)> = None;
+    let mut local = Prepared::default();
+    let prepared = cache.unwrap_or(&mut local);
     for i in 0..steps {
         // Public callers may supply more poses than samples. Cover the
         // entire exposure instead of silently dropping the final poses.
         let index = ((2 * i as u64 + 1) * poses.len() as u64 / (2 * steps as u64)) as usize;
         let pose = &poses[index];
-        let (rays, aperture, focus) = if prepared
-            .as_ref()
-            .is_some_and(|(prev, _)| pose.object_world == prev.object_world && pose.bone_world == prev.bone_world)
-        {
-            still_camera(scene, pose, w as f64 / h as f64)
-        } else {
-            // Drop the old tree before building a new one on a moving shot.
-            drop(prepared.take());
-            let (ctx, rays, aperture, focus) = prepare_still(scene, pose, opts, true, true, |_, _| {});
-            prepare_cpu_tables(&ctx);
-            transmissive |= ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
-            prepared = Some((pose, ctx));
-            (rays, aperture, focus)
-        };
-        let (_, ctx) = prepared.as_mut().unwrap();
-        ctx.pixel_spread = 2. * rays.half_h / h as f32;
-        ctx.camera_basis = Some((rays.fwd, rays.right, rays.up, rays.half_w, rays.half_h));
+        let (ctx, rays, aperture, focus) = prepared.prepare(scene, pose, opts, true);
+        prepare_cpu_tables(ctx);
+        transmissive |= ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
         let cam = CpuCam {
             w,
             h,
@@ -96,7 +154,7 @@ pub(super) fn render(
         include(&mut albedo, a, i);
         include(&mut normal, n, i);
     }
-    drop(prepared);
+    drop(local);
     finish_render(
         opts,
         win,
@@ -151,6 +209,69 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
     }
 
     #[test]
+    fn cached_frames_follow_the_camera_and_rebuild_on_pose_changes() {
+        let scene = scene();
+        let mut cache = Prepared::default();
+        let mut evaluate = |pose: &EvaluatedFrame, count: usize| {
+            let opts = options(3);
+            let fresh = render(&scene, pose, &[], &opts, None).0;
+            let hit = render(&scene, pose, &[], &opts, Some(&mut cache)).0;
+            assert_eq!(cache.builds, count);
+            assert_eq!(hit.rgba, fresh.rgba);
+            hit.rgba
+        };
+        let mut pose = evaluate_frame(&scene, 0.);
+        let sharp = evaluate(&pose, 1);
+        pose.camera_pos[0] += 1.8;
+        pose.camera_target[0] += 1.8;
+        assert_ne!(evaluate(&pose, 1), sharp);
+        pose = evaluate_frame(&scene, 4.);
+        evaluate(&pose, 2);
+        pose.bone_world.insert(
+            ("rig".into(), "root".into()),
+            (neoblender_ir::Mat4::IDENTITY, [0.; 3], [1.; 3]),
+        );
+        evaluate(&pose, 3);
+        evaluate(&pose, 3);
+        let mut offset = pose.clone();
+        offset.camera_pos[2] += 0.5;
+        let poses = [pose.clone(), offset];
+        let opts = options(5);
+        let fresh = render(&scene, &pose, &poses, &opts, None).0;
+        let hit = render(&scene, &pose, &poses, &opts, Some(&mut cache)).0;
+        assert_eq!(cache.builds, 3);
+        assert_eq!(hit.rgba, fresh.rgba);
+    }
+
+    #[test]
+    fn clip_reuse_excludes_file_dependencies() {
+        let mut scene = scene();
+        let poses = [evaluate_frame(&scene, 0.), evaluate_frame(&scene, 0.)];
+        assert!(Prepared::eligible(&scene, &poses));
+        assert!(!Prepared::eligible(&scene, &poses[..1]));
+        assert!(!Prepared::eligible(
+            &scene,
+            &[poses[0].clone(), evaluate_frame(&scene, 1.)]
+        ));
+        scene.environment.camera_background_map = Some(neoblender_ir::ImageMap {
+            path: "plate.png".into(),
+            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            wrap_s: 1001,
+            wrap_t: 1001,
+            flip_y: false,
+            srgb: true,
+            channel: 0,
+            uv_set: 0,
+            nearest: false,
+        });
+        assert!(!Prepared::eligible(&scene, &poses));
+        scene.images.insert("plate.png", 1, 1, vec![255; 4]).unwrap();
+        assert!(Prepared::eligible(&scene, &poses));
+        scene.environment.hdri_path = Some("environment.hdr".into());
+        assert!(!Prepared::eligible(&scene, &poses));
+    }
+
+    #[test]
     fn disjoint_ordinals_spend_the_whole_budget() {
         for samples in 1..=65 {
             for steps in 1..=16.min(samples) {
@@ -180,20 +301,22 @@ anim(target, 0..4, to_pos=(1.8,0,0), ease="linear")
             let center = (17 * 65 + 32) * 4 + 2;
             let half = to_image(&opts, 1, 1, &[[0.5; 3]]).rgba[2];
             assert!(half > 175);
-            let sharp = render(&scene, &start, &[], &opts).0;
+            let sharp = render(&scene, &start, &[], &opts, None).0;
             assert_eq!(sharp.rgba[center], 255);
             for far in [&end, &moved] {
                 let poses = [start.clone(), far.clone()];
-                let (image, stats) = render(&scene, &start, &poses, &opts);
+                let (image, stats) = render(&scene, &start, &poses, &opts, None);
                 assert_eq!(stats.device, "cpu");
                 assert_eq!(image.rgba[center], half);
                 assert_eq!(
-                    render(&scene, &start, &[far.clone(), start.clone()], &opts).0.rgba[center],
+                    render(&scene, &start, &[far.clone(), start.clone()], &opts, None)
+                        .0
+                        .rgba[center],
                     half
                 );
             }
             let repeated = [start.clone(), start.clone(), start.clone()];
-            assert_eq!(render(&scene, &start, &repeated, &opts).0.rgba, sharp.rgba);
+            assert_eq!(render(&scene, &start, &repeated, &opts, None).0.rgba, sharp.rgba);
             let mut renderer = AnimSequenceRenderer::new_for_video(
                 &scene,
                 &start,

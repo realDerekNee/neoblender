@@ -272,6 +272,16 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
 
 ## What is reused
 
+- A CPU movie keeps at most one prepared scene across frames. It checks
+  every object and bone transform before reuse. A pan or lens change
+  updates the camera rays, projected background and pixel footprint.
+  Each output frame still traces its own samples. Clips that reference
+  an external image or HDRI bypass this reuse so disk edits stay visible.
+  The public frame-by-frame renderer also prepares each call separately.
+  Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
+- CPU movies do not allocate the separate local and world geometry stores
+  used by hardware animation sessions. The initial face count still
+  excludes invalid and degenerate faces.
 - The mesh extractor writes directly into triangle storage. It transforms
   authored normals once per vertex. For smooth meshes it groups adjacent
   faces in input order, then counts shared edges in each fan. Boundaries,
