@@ -353,7 +353,10 @@ impl Grid {
             } else if let Some(parts) = &partial {
                 parts.geometry(slot)
             } else {
-                owned = render_tris(scene, fr);
+                // Parallel poses can already fill the pool. In that case
+                // append each object directly to the final triangle array.
+                let concurrent = batch.min(views.len() - slot / batch * batch);
+                owned = crate::bvh::render_pose_tris(scene, fr, concurrent < rayon::current_num_threads());
                 (Triangles::borrowed(&owned.0), owned.1.as_slice())
             };
             let opts = StudioOptions {

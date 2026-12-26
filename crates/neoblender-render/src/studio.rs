@@ -1655,6 +1655,12 @@ pub fn render_studio_sampled(
     samples: StudioSamples,
 ) -> ImageBuffer {
     let (tris, materials, _) = render_tris(scene, frame);
+    let mut resources = StudioResources::with_samples(samples);
+    if opts.view == StudioView::Quad {
+        let w = opts.width.max(2).div_ceil(2);
+        let h = opts.height.max(2).div_ceil(2);
+        resources.views = concurrent_views(0, tris.len(), w, h).min(4);
+    }
     render_prepared(
         scene,
         frame,
@@ -1662,7 +1668,7 @@ pub fn render_studio_sampled(
         &Triangles::borrowed(&tris),
         None,
         &materials,
-        &StudioResources::with_samples(samples),
+        &resources,
         &OnceLock::new(),
     )
 }
