@@ -202,6 +202,36 @@ fn half_area(bmin: [f32; 3], bmax: [f32; 3]) -> f32 {
 
 const SAH_BINS: usize = 12;
 
+// Empty bins between two groups repeat the same split cost. The original
+// scan runs from right to left and accepts only strict improvements, so
+// the boundary just before the next occupied bin wins every such tie.
+#[inline]
+fn axis_split(bins: &[Bin; SAH_BINS], mut occupied: u32, parent_area: f32, mut best: f32) -> Option<(f32, usize)> {
+    let mut candidates = arrayvec::ArrayVec::<(u32, u32, f32), { SAH_BINS - 1 }>::new();
+    let mut left = Bin::EMPTY;
+    while occupied != 0 {
+        let i = occupied.trailing_zeros() as usize;
+        occupied &= occupied - 1;
+        let bin = &bins[i];
+        if left.count != 0 {
+            candidates.push((i as u32, left.count, half_area(left.bmin, left.bmax)));
+        }
+        left.grow_bin(bin);
+    }
+    let mut split = None;
+    let mut right = Bin::EMPTY;
+    for &(i, lc, la) in candidates.iter().rev() {
+        right.grow_bin(&bins[i as usize]);
+        let ra = half_area(right.bmin, right.bmax);
+        let cost = 0.5 + (la * lc as f32 + ra * right.count as f32) / parent_area;
+        if cost < best {
+            best = cost;
+            split = Some((cost, i as usize));
+        }
+    }
+    split
+}
+
 // Keep signed infinity for exactly parallel directions. After ordering the
 // faces, an origin on the matching plane produces 0 * infinity. The
 // minNum/maxNum updates ignore that NaN and leave that endpoint open.
@@ -420,41 +450,26 @@ impl Bvh {
                 continue;
             }
             let bins = &mut all[axis];
+            let mut occupied = 0u32;
             if !fused {
                 let scale = (SAH_BINS as f32) / extent;
                 for p in prims.iter() {
                     let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
                     bins[b].grow(p.bmin, p.bmax);
+                    occupied |= 1 << b;
+                }
+            } else {
+                // Large nodes are usually dense, so compute the mask after
+                // binning to keep extra work out of the primitive loop.
+                for (i, b) in bins.iter().enumerate() {
+                    occupied |= ((b.count > 0) as u32) << i;
                 }
             }
 
-            let mut left_area = [0.0f32; SAH_BINS - 1];
-            let mut left_cnt = [0u32; SAH_BINS - 1];
-            let mut acc_l = Bin::EMPTY;
-            for i in 0..(SAH_BINS - 1) {
-                acc_l.grow_bin(&bins[i]);
-                left_cnt[i] = acc_l.count;
-                left_area[i] = if acc_l.count > 0 {
-                    half_area(acc_l.bmin, acc_l.bmax)
-                } else {
-                    0.0
-                };
-            }
-
-            let mut acc_r = Bin::EMPTY;
-            for i in (0..(SAH_BINS - 1)).rev() {
-                acc_r.grow_bin(&bins[i + 1]);
-                let rc = acc_r.count;
-                let lc = left_cnt[i];
-                if lc > 0 && rc > 0 {
-                    let ra = half_area(acc_r.bmin, acc_r.bmax);
-                    let cost = 0.5 + (left_area[i] * lc as f32 + ra * rc as f32) / parent_area;
-                    if cost < best_cost {
-                        best_cost = cost;
-                        best_axis = axis;
-                        best_split_pos = cmin[axis] + extent * ((i + 1) as f32 / SAH_BINS as f32);
-                    }
-                }
+            if let Some((cost, split)) = axis_split(bins, occupied, parent_area, best_cost) {
+                best_cost = cost;
+                best_axis = axis;
+                best_split_pos = cmin[axis] + extent * (split as f32 / SAH_BINS as f32);
             }
         }
 
@@ -1899,6 +1914,44 @@ pub(crate) fn resolve_camera(
     let radius = (aabb.diagonal() * 0.5).max(0.5);
     let dir = Vec3::new(1.0, -1.15, 0.72).normalized();
     (center + dir * (radius * 2.8), center, Vec3::Z, cam)
+}
+
+#[test]
+fn occupied_sah_splits_match_all_twelve_bin_layouts() {
+    for mask in 0..(1u32 << SAH_BINS) {
+        let mut bins = [Bin::EMPTY; SAH_BINS];
+        for (i, bin) in bins.iter_mut().enumerate() {
+            if mask & (1 << i) != 0 {
+                let x = i as f32 / 13.;
+                bin.grow([x, -0., -x], [x + 0.1, 1., x]);
+                bin.count = 1 + (i as u32 % 4);
+            }
+        }
+        // Independent reference: recompute both sides at every boundary,
+        // including all duplicates, in the builder's original gather order.
+        let mut expected = None;
+        let mut best = f32::INFINITY;
+        for split in (1..SAH_BINS).rev() {
+            let (mut left, mut right) = (Bin::EMPTY, Bin::EMPTY);
+            for bin in &bins[..split] {
+                left.grow_bin(bin);
+            }
+            for bin in bins[split..].iter().rev() {
+                right.grow_bin(bin);
+            }
+            if left.count != 0 && right.count != 0 {
+                let la = half_area(left.bmin, left.bmax);
+                let ra = half_area(right.bmin, right.bmax);
+                let cost = 0.5 + (la * left.count as f32 + ra * right.count as f32) / 7.;
+                if cost < best {
+                    best = cost;
+                    expected = Some((cost, split));
+                }
+            }
+        }
+        assert_eq!(axis_split(&bins, mask, 7., f32::INFINITY), expected, "mask={mask}");
+        assert_eq!(axis_split(&bins, mask, 7., best), None, "axis tie mask={mask}");
+    }
 }
 
 #[cfg(test)]

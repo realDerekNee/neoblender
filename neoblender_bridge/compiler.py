@@ -1365,6 +1365,17 @@ def _compute_world_bounds(objs: List[bpy.types.Object]) -> Optional[Tuple[Vector
     return (bmin, bmax) if found else None
 
 
+def _set_aperture(scene: bpy.types.Scene, data: bpy.types.Camera, fstop: float) -> None:
+    """Match the physical lens radius when one Blender unit is not a metre."""
+    # Cycles derives the aperture in Blender units from lens_mm / 1000.
+    # Changing the scene's display units does not rescale that radius.
+    # Keep the authored focal length and sensor untouched (same framing).
+    scale = scene.unit_settings.scale_length
+    data.dof.aperture_fstop = max(0.1, fstop) * scale
+    if scale != 1.0:
+        data["neoblender_aperture_scale"] = scale
+
+
 def _build_camera(
     scene: bpy.types.Scene,
     spec: Dict[str, Any],
@@ -1438,7 +1449,7 @@ def _build_camera(
     if dof_fstop is not None or animate_dof:
         cdata.dof.use_dof = True
         if dof_fstop is not None:
-            cdata.dof.aperture_fstop = float(dof_fstop)
+            _set_aperture(scene, cdata, float(dof_fstop))
         focus_dist = spec.get("dof_focus_dist")
         if focus_dist is None:
             focus_dist = (Vector(tgt) - Vector(pos)).length
@@ -1787,7 +1798,7 @@ def _build_animations(
                     data.dof.focus_distance = max(1e-6 / scene.unit_settings.scale_length, value)
                 else:
                     data.dof.use_dof = True
-                    data.dof.aperture_fstop = max(0.1, value)
+                    _set_aperture(scene, data, value)
                 data.keyframe_insert(data_path=path, frame=float(kf["frame"]))
             _apply_easing_to_fcurves(data.animation_data, path, keyframes)
 

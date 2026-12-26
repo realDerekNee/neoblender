@@ -45,3 +45,23 @@ assert abs(macro.data.dof.focus_distance - .024) < 1e-6
 assert abs(macro.data.dof.aperture_fstop - 2.5) < 1e-5
 assert cam.data.lens == untouched and not cam.data.dof.use_dof
 print("camera animation regression passed")
+
+# Cycles treats its aperture radius as a distance in scene coordinates.
+# Check both stills and interpolated values. A clamp after conversion
+# would incorrectly turn an f/2 millimetre camera into at least f/100.
+for name, scale in [("mm", .001), ("cm", .01), ("in", .0254), ("ft", .3048), ("m", 1.)]:
+    scene.unit_settings.scale_length = scale
+    values = dict(spec, id=name, dof_fstop=2.8, dof_focus_dist=.75 / scale)
+    obj = _build_camera(scene, values, {})
+    d = obj.data
+    assert abs(d.dof.aperture_fstop / scale - 2.8) < 1e-5
+    assert abs(d.dof.focus_distance * scale - .75) < 1e-5
+    assert abs(d.get("neoblender_aperture_scale", 1.0) - scale) < 1e-7
+    keys = [dict(tracks[-1], target_id=name)]
+    _build_animations(scene, keys, {}, {name: obj}, {obj.name: values}, {}, {})
+    for frame, physical in [(1, 1.), (2, 2.5), (3, 4.)]:
+        scene.frame_set(frame)
+        assert abs(d.dof.aperture_fstop / scale - physical) < 1e-5
+        assert abs(d.lens - 50.) < 1e-6
+        assert abs(d.dof.focus_distance * scale - .75) < 1e-5
+print("physical camera aperture across five scene units passed")

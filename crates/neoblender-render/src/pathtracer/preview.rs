@@ -47,6 +47,7 @@ pub struct CpuPreview {
     world: Option<cpu_film::WorldTiles>,
     color: Vec<[f32; 3]>,
     guides: CpuGuidePlanes,
+    lens: defocus::Film,
     // An ideal pixel reuses the two guide slots for its deterministic sums.
     // All other slots continue accumulating the sampled guides as usual.
     fixed: Vec<bool>,
@@ -112,6 +113,7 @@ impl CpuPreview {
         };
         Ok(Self {
             world: cpu_film::WorldTiles::new(&ctx, &cam, mode),
+            lens: defocus::Film::new(&cam, denoise),
             ctx,
             cam,
             frame: frame.frame,
@@ -218,7 +220,7 @@ impl CpuPreview {
             return Err("a preview with denoising guides needs dimensions of at least 4x4".into());
         }
         // Use the web preview's working-set limit even for native resizes.
-        let bytes_per_pixel = if self.opts.denoise { 96 } else { 24 };
+        let bytes_per_pixel = if self.opts.denoise { 98 } else { 24 };
         if count > u32::MAX as usize / bytes_per_pixel {
             return Err("requested preview resolution exceeds the resize limit".into());
         }
@@ -234,6 +236,12 @@ impl CpuPreview {
         if self.opts.denoise {
             grow(&mut self.guides.albedo)?;
             grow(&mut self.guides.normal)?;
+            if !self.lens.radius.is_empty() {
+                self.lens
+                    .radius
+                    .try_reserve_exact(extra)
+                    .map_err(|_| "not enough memory to resize the preview")?;
+            }
         }
         self.reframe(self.camera, Window::full(width, height), None)
     }
@@ -397,6 +405,7 @@ impl CpuPreview {
             plane.clear();
             plane.resize(count, [0.; 3]);
         };
+        self.lens.reset(&self.cam, self.opts.denoise);
         zero(&mut self.color);
         if self.opts.denoise {
             zero(&mut self.guides.albedo);
@@ -488,9 +497,11 @@ impl CpuPreview {
         let world = self.world.as_ref();
         self.color[pixels.clone()]
             .par_chunks_mut(span)
-            .zip(self.guides.chunks_in(pixels, span, chunks))
+            .zip(self.guides.chunks_in(pixels.clone(), span, chunks))
+            .zip(self.lens.bands_in(pixels, span, chunks))
             .enumerate()
-            .for_each(|(chunk, (pixels, mut guides))| {
+            .for_each(|(chunk, ((pixels, mut guides), mut lens))| {
+                use cpu_lightmix::Record;
                 for (px, color) in pixels.iter_mut().enumerate() {
                     let idx = begin + chunk * span + px;
                     if let Some(bg) = world.and_then(|w| w.at(idx)) {
@@ -512,12 +523,13 @@ impl CpuPreview {
                     } else {
                         mode
                     };
+                    lens.pixel(px);
                     let mut sum = *color;
                     let (mut a, mut n) = guides.as_ref().map_or(([0.; 3], [0.; 3]), |(a, n)| (a[px], n[px]));
                     for si in start..end {
                         let (mut sampler, o, d) = cam.ray(x, y, seed, si);
                         let mut split = GlassSplitSample::default();
-                        let p = trace_path::<false>(&trace, o, d, &mut sampler, &mut split, mode);
+                        let p = trace_recorded::<false>(&trace, o, d, &mut sampler, &mut split, mode, &mut lens);
                         sum = add(sum, p.l);
                         if mode != CpuGuideMode::Off {
                             a = add(a, p.albedo);
@@ -588,8 +600,16 @@ impl CpuPreview {
                     })
                     .collect()
             };
-            let albedo = guide(&self.guides.albedo);
-            let normal = guide(&self.guides.normal);
+            let mut albedo = guide(&self.guides.albedo);
+            let mut normal = guide(&self.guides.normal);
+            defocus::prepare(
+                self.cam.w as usize,
+                self.samples(),
+                &self.lens.radius,
+                &mut hdr,
+                &mut albedo,
+                &mut normal,
+            );
             let buffers = DenoiseBuffers {
                 width: self.cam.w,
                 height: self.cam.h,
@@ -1321,6 +1341,49 @@ anim_cam("hero",0..4,lens=(32,64),ease="linear")
             assert_eq!(p.guides.normal, reference.guides.normal);
             assert_eq!(show(&mut p).unwrap().rgba, show(&mut reference).unwrap().rgba);
         }
+    }
+
+    #[test]
+    fn lens_reconstruction_survives_partial_steps_but_not_a_camera_change() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(
+                r#"units("mm")
+subject=sphere(440,24,12) | mat("chrome")
+strip=box(150,10,500) | move(240,300,0) | mat("emissive_cyan")
+cam("hero",pos=(0,-1700,0),target=(0,0,0),lens=65,dof_fstop=.6,dof_focus=750)"#,
+                true,
+            )
+            .unwrap();
+        let scene = &session.scene;
+        let mut p = preview_at(scene, 0., 73, 47);
+        p.set_filter(PreviewFilter::Off).unwrap();
+        p.step(355).unwrap();
+        p.step(290).unwrap();
+        p.advance(2).unwrap();
+        let radii = p.lens.radius.clone();
+        assert!(radii.iter().any(|&q| q > 40 && q != 255));
+        let raw = p.resolve();
+        let mut reference = preview_at(scene, 0., 73, 47);
+        reference.advance(2).unwrap();
+        assert_eq!(radii, reference.lens.radius);
+        for f in [PreviewFilter::Guided, PreviewFilter::Atrous] {
+            p.set_filter(f).unwrap();
+            reference.set_filter(f).unwrap();
+            assert_eq!(p.resolve(), reference.resolve());
+        }
+        p.set_filter(PreviewFilter::Off).unwrap();
+        assert_eq!(p.resolve(), raw);
+        assert_eq!(p.lens.radius, radii);
+        p.set_focus(None).unwrap();
+        assert!(p.lens.radius.is_empty());
+        p.advance(2).unwrap();
+        p.set_focus(Some((750., 0.6))).unwrap();
+        assert!(p.lens.radius.iter().all(|&q| q == 255));
+        p.advance(2).unwrap();
+        assert_eq!(p.lens.radius, radii);
+        p.resize(41, 27).unwrap();
+        assert_eq!(p.lens.radius, vec![255; 41 * 27]);
     }
 
     #[test]

@@ -643,6 +643,13 @@ timeline(fps=24,start=0,end=47)
 - Studio views, filmstrips and Studio movies render the zoom with a
   pinhole camera. Use path tracing or a progressive preview to see depth
   of field. The Blender bridge writes lens and depth-of-field keyframes.
+  Cycles measures the aperture in Blender units. To keep framing and
+  depth of field consistent, the exported Blender camera displays the
+  authored f-number times metres per scene unit. For example, f/2.8 in a
+  millimetre scene appears as 0.0028. The camera data property
+  `neoblender_aperture_scale` records the multiplier for round trips.
+  Edit the physical f-number in the source scene or divide the Blender
+  value by this multiplier when reading the exported file.
 - GLB uses the first playback frame for its core projection. Viewers
   with `KHR_animation_pointer` support can animate perspective `yfov`.
   Camera motion and zoom are sampled at frame boundaries and authored
