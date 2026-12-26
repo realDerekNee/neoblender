@@ -149,12 +149,17 @@ to request a color-only image. Explicit guide consumers such as
 sampler uses the actual number of samples accepted at each pixel.
 
 Try `NB_DENOISER=guided` for a low-sample preview. The built-in filter
-uses three A-Trous passes. It estimates local noise from diagonal differences
+uses three A-Trous passes above 16 spp. At 1–16 spp it adds a fourth
+scale with tighter normal and albedo gates on flat surfaces. It estimates
+local noise from diagonal differences
 in the illumination after separating the base color. This keeps more detail
 in smooth gradients and raises the tolerance in noisy indirect lighting.
 Albedo and normals limit mixing across surfaces. This can soften fine detail and isolated
 highlights. Use `NB_DENOISER=atrous` for the original four-pass filter.
-Both choices bypass OIDN. Automatic selection is unchanged. For a paired
+Both choices bypass OIDN. With no explicit denoiser, CPU stills use
+OIDN when available. If OIDN produces no image, low-sample CPU stills
+(up to 16 spp) fall back to guided. Above that limit the existing
+A-Trous fallback remains in place. For a paired
 comparison, set `NB_ADAPTIVE=0` and keep the same scene, seed and sample
 count. A decimal zero such as `NB_ADAPTIVE=0.0` also disables adaptation.
 Use `NB_ADAPTIVE=auto` for an automatically chosen threshold. The guided
@@ -1202,3 +1207,12 @@ Device-dependent tests may return early in this mode. A passing run
 establishes CPU regression coverage. Hardware validation remains separate.
 See [PBR parity](PBR_PARITY.md) for device-specific guide behavior and
 current limitations.
+
+### Sawn wood and existing scenes
+
+Wood grain now follows local X, with a nonperiodic noise field across the
+board. Build the board along X and rotate it into place to orient the grain.
+`scale` still controls pattern size. The existing serialized `ring_scale`
+controls density across the grain. Older scenes with procedural wood will
+change appearance. Re-render a full frame before applying local edits to an
+old wooden surface or low-sample guided preview.

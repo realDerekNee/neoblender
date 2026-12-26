@@ -573,15 +573,21 @@ mod tests {
         }
         let out = denoise_guided(&b, 8);
         let mut error = 0.;
+        let mut wall_error = 0.;
         for y in 12..68 {
             let row = &out[y * 128..][..128];
             for x in 12..116 {
                 let expected = if x < 64 { 0.125 } else { 0.75 };
-                error += (row[x][0] / b.albedo[y * 128 + x][0] - expected).powi(2);
+                let residual = (row[x][0] / b.albedo[y * 128 + x][0] - expected).powi(2);
+                error += residual;
+                if !(60..=68).contains(&x) {
+                    wall_error += residual;
+                }
             }
             assert!(row[88][0] < row[89][0] * 0.4);
         }
         assert!((error / (56. * 104.)).sqrt() < 0.04);
+        assert!((wall_error / (56. * 95.)).sqrt() < 0.015);
 
         // A 32 px margin must resolve identically to a full frame.
         let mut part = image(80, 80);

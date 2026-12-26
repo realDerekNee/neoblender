@@ -43,3 +43,23 @@ specific defects reported by the reviewer.
   the candidate in either architecture or motion. Report both categories.
   Authors and prompts are clustered. These counts do not establish causal
   effects for any one change.
+
+### Review assignment and diagnostic controls
+
+Each development batch goes to an uninvolved reviewer. For unseen requests,
+use one reviewer for earliest images and three new reviewers for final
+images. For a final pair use majority choice, with one of each vote scored
+as a tie. Average all three beauty and fidelity ratings. Use the same cutoff
+of 3 for each score. Also show individual ballots. Compare the arithmetic
+mean of per-scene luminance, averaging animation frames inside each scene.
+
+For diagnosing mottling and contact shadows, use the prior revised author's
+final H06/H07/H18/H20 scenes. Before seeing revised renders, fix four
+rectangles in 768 px output (left, top, right exclusive, bottom exclusive)
+at (230,20,535,194), (224,315,526,710), (316,614,593,682) and
+(231,598,527,643). Compare luma with an independent seed 83, 64 spp raw
+reference smoothed by a 2 px Gaussian. This is a local noise check on
+smooth regions, not a sharpness metric. Check surrounding edges separately.
+Use seed 17 for all 8 spp images with OIDN and adaptive sampling disabled.
+The wooden table and stairs are qualitative comparisons. They have a
+different material in the new implementation.
