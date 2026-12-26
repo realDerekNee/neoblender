@@ -1,4 +1,4 @@
-# neoblender eval relay-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 relay.mp4
+# NB_DENOISER=guided neoblender eval relay-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 relay.mp4
 # NeoBlender · Relay / Camera study adapted from examples/09_relay.nb
 units("mm")
 env("solid",color=#c5daf6,strength=.37)

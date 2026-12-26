@@ -71,3 +71,60 @@ the body. Zephyr rotates the blade assembly around the spindle at 80 rpm.
 At 24 fps the angle changes by 20 degrees per frame. The wire, grille and
 housing stay fixed. The static Zephyr pose samples the rotation at frame
 15.25, so the still and the animation share the same geometry.
+
+The Zephyr command renders frames 0–59 with a 180° shutter. Each exposure
+starts at the frame time and lasts 1/48 s, so a blade sweeps 10°. The CPU
+renderer divides **16 total samples** among 16 midpoint poses, averages
+linear colour and both guides, then denoises once. Four poses at the same
+sample budget leave four visible edges on a fast blade. Keep key 60 for
+the end of the final exposure. Rendering that key itself would hold the
+rotor still.
+
+For an uncompressed comparison use `NB_VIDEO_RGB=1` with the command at
+the top of `zephyr-motion.nb` and decode the RGB frames. Repeat with
+`--shutter 0` for a motion-free control. Check the tips behind the grille
+at frames 20 and 21, the fixed gold wires and the plinth dial. A still
+render at an integer frame has no shutter interval.
+
+## Inspect fine highlights at fixed sample count
+
+Run the commands on the first line of the three example files with
+`NB_VIDEO_RGB=1`. These specify `NB_DENOISER=guided` to match the Web
+preview. Keep each frame's exposure, seed, shutter, view and dimensions
+identical between revisions. Extract RGB PNGs before compression to
+4:2:0. Compare Zephyr and Amber at frames 20 and 21, Relay at 30 and 31.
+Use a separate high-sample render of **each exposure**, including the
+moving blades, as a reference. A shutter-off reference cannot measure
+noise in a shutter-on image.
+
+The residual at each pixel is the displayed Rec.709 luma minus the
+reference luma. Subtract a Gaussian blur of that residual (sigma 1 px,
+radius 3 px) and report its RMS and the fraction of absolute values above
+10 on the 0–255 scale. Include a halo when filtering a crop. Report edge
+response separately by projecting the candidate gradient onto the
+reference gradient where the latter has magnitude at least 8. This keeps
+isolated spikes from counting as resolved detail. For adjacent exposures
+measure the difference of their reference-subtracted residuals. Also
+inspect the original frames as fine motion and denoising in the reference
+can bias all three measures.
+
+## Inspect fine ridges and slow changes in the same focus pull
+
+For Relay at 960 × 600, inspect two different scales on both frames.
+Coordinates below are half-open, measured from the top left.
+
+* Average luma down the fluted side of the teal control, x 642–725,
+  y 196–229. Take the difference of 0.7 and 3 px Gaussian blurs of
+  the resulting one-dimensional profile. Report its dot product with
+  the reference profile divided by the latter's squared norm. Check
+  their correlation as well. Randomly raising local contrast can
+  increase the profile energy without bringing the grooves back.
+* On the copper strip, x 140–794, y 79–92, take the difference of 2
+  and 12 px Gaussian blurs of the luma residual (truncate at 3 sigma).
+  Use a 36 px halo or more. Report RMS over the strip. Difference the
+  filtered residuals of frames 30 and 31 before taking RMS to measure
+  how the patches move. This metric has different units of comparison
+  from a direct frame difference on a compressed movie.
+
+Keep a separate comparison against a high-sample image without
+denoising. The high-sample reference can still contain path noise.

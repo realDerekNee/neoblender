@@ -1,4 +1,4 @@
-# neoblender eval amber-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 amber.mp4
+# NB_DENOISER=guided neoblender eval amber-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 amber.mp4
 # NeoBlender · Amber / Saddle leather dolly study adapted from examples/08_amber.nb
 units("m")
 env("solid",color=#ebf5ff,strength=.33)

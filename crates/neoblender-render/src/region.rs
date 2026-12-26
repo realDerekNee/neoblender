@@ -229,6 +229,7 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         "agx_profile": crate::tonemap::agx_profile(opts.view),
         "exposure": opts.exposure,
         "seed": opts.seed,
+        "contour_revision": crate::denoiser::CONTOUR_REVISION,
         "adaptive": crate::adaptive::Adaptive::for_still(spp, denoise).map(|a| [a.threshold, a.min_samples as f32]),
         "defocus_revision": (denoise && !background.is_transparent()
             && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(crate::pathtracer::defocus::REVISION),
@@ -379,6 +380,9 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
                 )
             });
         }
+    }
+    if last["device"] == "cpu" && last["denoiser"] == "guided" && last["contour_revision"] != now["contour_revision"] {
+        out.push("guided contour filter".to_string());
     }
     out
 }
@@ -718,6 +722,19 @@ mod tests {
             *v = (k as u32).wrapping_mul(2654435761).rotate_left(seed as u32) as u8;
         }
         i
+    }
+
+    #[test]
+    fn only_cpu_guided_records_depend_on_the_contour_filter() {
+        let now = json!({"contour_revision": crate::denoiser::CONTOUR_REVISION});
+        let mut old = json!({"device":"cpu","denoiser":"guided"});
+        assert_eq!(setting_mismatches(&old, &now), ["guided contour filter"]);
+        old["contour_revision"] = now["contour_revision"].clone();
+        assert!(setting_mismatches(&old, &now).is_empty());
+        for filter in ["atrous", "oidn", "none"] {
+            let untouched = json!({"device":"cpu","denoiser":filter});
+            assert!(setting_mismatches(&untouched, &now).is_empty());
+        }
     }
 
     #[test]

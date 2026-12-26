@@ -7,6 +7,9 @@ use super::{
 use rayon::prelude::*;
 use std::ops::Range;
 
+mod joint;
+mod pilot;
+
 #[derive(Default)]
 pub(super) struct Film {
     pub(super) radius: Vec<u8>,
@@ -106,7 +109,7 @@ impl Record for Band<'_> {
 // Pilot (5), joint pass (9) and a final one-pixel symmetric pair.
 // The same dependency radius applies in x and y, including a crop.
 pub(crate) const SUPPORT: u32 = 15;
-pub(crate) const REVISION: u32 = 2;
+pub(crate) const REVISION: u32 = 3;
 type Rgb = [f32; 3];
 
 #[derive(Clone, Copy)]
@@ -119,6 +122,17 @@ struct Kernel {
 }
 
 impl Kernel {
+    fn joint(code: usize, noise: f32, guided: bool) -> Self {
+        let mut kernel = Self::new(code, noise, true);
+        if guided {
+            // Only the guided path reconstructs structure after the wavelet
+            // passes. Preserve the distinct normals it needs in small pupils.
+            let r = code.abs_diff(127) as f32 / 8.;
+            kernel.guide_scale = 1. + 5. * ((r - 1.75) / 0.75).clamp(0., 1.) * ((5.5 - r) * 0.5).clamp(0., 1.);
+        }
+        kernel
+    }
+
     fn new(code: usize, noise: f32, joint: bool) -> Self {
         let r = if code == 255 {
             0.
@@ -256,14 +270,15 @@ impl Filter<'_> {
                     let axial = if step == 1 || step == w { 1. } else { 0.55 };
                     let weight = axial * strength / (range * range);
                     sum += weight;
-                    for c in 0..3 {
-                        total[c] += (a[c] + b[c]) * weight;
-                    }
+                    total[0] += (a[0] + b[0]) * weight;
+                    total[1] += (a[1] + b[1]) * weight;
+                    total[2] += (a[2] + b[2]) * weight;
                 }
                 // Leave isolated marks unchanged as all pair weights vanish.
                 if sum > 0. {
                     let mix = 0.75 * blend / (sum + 0.06);
-                    *out = std::array::from_fn(|c| v[c] + mix * (0.5 * total[c] - v[c] * sum));
+                    let f = |c: usize| v[c] + mix * (0.5 * total[c] - v[c] * sum);
+                    *out = [f(0), f(1), f(2)];
                 }
             }
         });
@@ -282,6 +297,7 @@ impl Filter<'_> {
 pub(super) fn prepare(
     width: usize,
     spp: u32,
+    guided: bool,
     radius: &[u8],
     color: &mut [Rgb],
     albedo: &mut [Rgb],
@@ -307,12 +323,23 @@ pub(super) fn prepare(
         kernels: std::array::from_fn(|i| Kernel::new(i, noise, false)),
         precision: 1. / (noise * noise),
     };
-    let mut scratch = vec![[0.; 3]; radius.len()];
-    for data in [&mut *color, &mut *albedo, &mut *normal] {
-        filter.apply::<false>(data, &mut scratch, &[], &[]);
+    // Cap both the pilot's row window and the longer joint scanline.
+    let streamed = cfg!(target_arch = "wasm32") && width.max(radius.len() / width) <= 8192;
+    if streamed {
+        pilot::apply(&filter, color, albedo, normal);
     }
-    filter.kernels = std::array::from_fn(|i| Kernel::new(i, noise, true));
-    filter.apply::<true>(color, &mut scratch, albedo, normal);
+    let mut scratch = vec![[0.; 3]; radius.len()];
+    if !streamed {
+        for data in [&mut *color, &mut *albedo, &mut *normal] {
+            filter.apply::<false>(data, &mut scratch, &[], &[]);
+        }
+    }
+    filter.kernels = std::array::from_fn(|i| Kernel::joint(i, noise, guided));
+    if streamed {
+        joint::apply(&filter, color, albedo, normal);
+    } else {
+        filter.apply::<true>(color, &mut scratch, albedo, normal);
+    }
     // Colour and albedo are divided in the next stage. Apply the same
     // reconstruction to both, without modifying the signed normal plane.
     filter.along_edges(color, &mut scratch);
@@ -382,7 +409,7 @@ mod tests {
             }
         }
         let data = [c.clone(), a.clone(), normal.clone()];
-        prepare(w, 16, &r, &mut c, &mut a, &mut normal);
+        prepare(w, 16, true, &r, &mut c, &mut a, &mut normal);
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
@@ -456,7 +483,7 @@ mod tests {
         let crop: Vec<_> = (0..43 * 39).map(|i| r[rect(i)]).collect();
         for (data, width, radius) in [(&mut big, w, &r), (&mut small, 43, &crop)] {
             let [c, a, n] = data;
-            prepare(width, 4, radius, c, a, n);
+            prepare(width, 4, true, radius, c, a, n);
         }
         for y in pad..39 - pad {
             for x in pad..43 - pad {
