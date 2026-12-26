@@ -1,6 +1,8 @@
 //! Shared PNG/JPEG decoding and texture filtering. Renderers and exporters
 //! must agree on channel order, wrap modes and linearizing before interpolation.
+mod file;
 mod texture_png;
+pub use file::load_image_file;
 use neoblender_ir::ImageMap;
 use std::sync::OnceLock;
 

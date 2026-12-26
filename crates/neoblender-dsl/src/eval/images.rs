@@ -208,8 +208,14 @@ fn image_file(path: &str) -> Result<String, String> {
         .unwrap_or("")
         .to_ascii_lowercase();
     match ext.as_str() {
-        "png" | "jpg" | "jpeg" => neoblender_export::gltf_import::checked_image_path(p.to_owned())
-            .map(|abs| abs.to_string_lossy().into_owned()),
+        "png" | "jpg" | "jpeg" => {
+            let abs = neoblender_export::gltf_import::checked_image_path(p.to_owned())?;
+            let name = abs.to_string_lossy().into_owned();
+            // The format signature alone does not guarantee usable pixels.
+            // Fail before publishing the edit or exporting the encoded bytes.
+            neoblender_image::load_image_file(&name).map_err(|e| format!("cannot decode texture: {e}"))?;
+            Ok(name)
+        }
         "svg" => {
             let bytes = std::fs::read(p).map_err(|e| format!("cannot read the file ({e})"))?;
             rasterize_svg(path, &bytes)

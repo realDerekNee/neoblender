@@ -11,5 +11,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+neoblender-image = { path = "../neoblender-image" }
 # File-backed SVG pictures for material(image=...) use system fonts.
 resvg = "0.51"

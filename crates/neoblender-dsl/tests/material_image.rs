@@ -283,6 +283,27 @@ fn map_factors_can_be_zero_and_appear_without_a_colour_image() {
 }
 
 #[test]
+fn truncated_textures_with_valid_signatures_do_not_commit_an_edit() {
+    let path = map_png("truncated");
+    let bytes = std::fs::read(&path).unwrap();
+    let mut session = eval("a=cube(1)");
+    let before = serde_json::to_value(&session.scene).unwrap();
+    let edit = format!(r#"set_material(a,"paper",base_color_map="{path}")"#);
+    for broken in [&bytes[..8], &bytes[..41], &[0xff, 0xd8, 0xff][..]] {
+        std::fs::write(&path, broken).unwrap();
+        let err = session.eval_script(&edit, false).unwrap_err();
+        assert!(
+            err.contains("base_color_map") && err.contains("decode") && err.contains(&path),
+            "{err}"
+        );
+        assert_eq!(serde_json::to_value(&session.scene).unwrap(), before);
+    }
+    std::fs::write(&path, bytes).unwrap();
+    session.eval_script(&edit, false).unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn invalid_map_edits_roll_back_and_a_path_is_rechecked_between_calls() {
     let p = map_png("bad");
     let mut s = eval(&format!("a=cube(1)|mat(\"finish\",base_color_map=\"{p}\")"));
