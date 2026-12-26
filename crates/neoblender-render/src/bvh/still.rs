@@ -451,42 +451,62 @@ impl Cache {
     }
 }
 
-thread_local! {
-    // A single output can still own a movie context and reuse it across
-    // frames. Only the process-wide copy for subsequent edits is optional.
-    static SINGLE_OUTPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+// Direct commands typically build one still or a single prepared movie
+// context. A movie can also build multiple contexts (changing material
+// assignments, environment, or external assets). In that case allow
+// retention once the input appears to repeat. This hint never allows a
+// hit. The complete geometry is always checked by Cache::build.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct BuildHint {
+    count: usize,
+    origins: [[f32; 3]; 3],
 }
 
-/// Run a one-shot export without preparing an additional compressed layout
-/// for future edits on this thread. Persistent hosts normally omit this.
-/// An explicit CPU BVH cache setting still takes precedence.
+thread_local! {
+    static SINGLE_OUTPUT: std::cell::Cell<Option<BuildHint>> = const { std::cell::Cell::new(None) };
+}
+
+/// Defer the additional still cache until repeated builds on this thread.
+/// Persistent hosts normally omit this. An explicit CPU BVH cache setting
+/// takes precedence.
 pub fn with_single_output<R>(run: impl FnOnce() -> R) -> R {
-    struct Reset(bool);
+    struct Reset(Option<BuildHint>);
     impl Drop for Reset {
         fn drop(&mut self) {
             SINGLE_OUTPUT.set(self.0);
         }
     }
-    let _restore = Reset(SINGLE_OUTPUT.replace(true));
+    let _restore = Reset(SINGLE_OUTPUT.replace(Some(BuildHint::default())));
     run()
 }
 
-fn keep_layout(count: usize) -> bool {
-    if cfg!(target_arch = "wasm32") || !(256..=MAX_PREDICTED).contains(&count) {
+fn repeated_build(raw: &[PackedTri]) -> bool {
+    let Some(previous) = SINGLE_OUTPUT.get() else {
+        return true;
+    };
+    let n = raw.len();
+    let current = BuildHint {
+        count: n,
+        origins: [raw[0].v0, raw[n / 2].v0, raw[n - 1].v0],
+    };
+    SINGLE_OUTPUT.set(Some(current));
+    current == previous
+}
+
+fn keep_layout(raw: &[PackedTri]) -> bool {
+    if cfg!(target_arch = "wasm32") || !(256..=MAX_PREDICTED).contains(&raw.len()) {
         return false;
     }
     match neoblender_ir::envvar::var("CPU_BVH_CACHE") {
         Ok(value) => value != "0",
-        // Direct layouts also supply the wide tree's traversal vertices.
-        // The large compressed snapshot only benefits another build.
-        Err(_) => count <= max_direct(CAP) || !SINGLE_OUTPUT.get(),
+        Err(_) => repeated_build(raw),
     }
 }
 
 impl Bvh {
     pub(crate) fn build_still(raw: Vec<PackedTri>) -> CpuBvh {
         static CACHE: Cache = Cache::new(CAP);
-        if !keep_layout(raw.len()) {
+        if !keep_layout(&raw) {
             return Self::build(raw).into();
         }
         let (built, reused) = CACHE.build(raw, crate::renderer_core_enabled());
@@ -503,13 +523,20 @@ mod tests {
 
     #[test]
     fn single_output_does_not_change_nested_or_other_render_hosts() {
-        assert!(!SINGLE_OUTPUT.get());
+        let mut raw = mesh();
+        assert!(repeated_build(&raw));
         with_single_output(|| {
-            with_single_output(|| assert!(SINGLE_OUTPUT.get()));
-            assert!(SINGLE_OUTPUT.get());
-            std::thread::spawn(|| assert!(!SINGLE_OUTPUT.get())).join().unwrap();
+            assert!(!repeated_build(&raw));
+            with_single_output(|| assert!(!repeated_build(&raw[..512])));
+            assert!(repeated_build(&raw));
+            raw[512].v0[0] += 1.;
+            assert!(!repeated_build(&raw));
+            raw[512].mat_idx += 1;
+            assert!(repeated_build(&raw));
+            assert!(!repeated_build(&raw[..512]));
+            std::thread::spawn(|| assert!(repeated_build(&mesh()))).join().unwrap();
         });
-        assert!(!SINGLE_OUTPUT.get());
+        assert!(repeated_build(&raw));
     }
 
     fn mesh() -> Vec<PackedTri> {

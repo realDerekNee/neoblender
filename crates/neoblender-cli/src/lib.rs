@@ -214,15 +214,18 @@ fn single_output(args: &[String]) -> bool {
     if !matches!(args.get(1).map(String::as_str), Some("eval" | "render" | "bpy")) {
         return false;
     }
-    let mut traces = 0;
+    let mut captures = 0;
+    let mut still = false;
     for arg in &args[2..] {
         match arg.as_str() {
             "--shots" => return false,
-            "--mp4" | "--pathtrace" | "--pt" | "--lights" | "--lightmix" => traces += 1,
+            "--mp4" | "--lights" => captures += 1,
+            // A LightMix capture can also deliver its own path-traced PNG.
+            "--pathtrace" | "--pt" | "--lightmix" => still = true,
             _ => {}
         }
     }
-    traces <= 1
+    captures + usize::from(still) <= 1
 }
 
 /// CLI entry point shared by the `neoblender` binary and the legacy `hb` alias.
@@ -2021,10 +2024,11 @@ mod video_tests {
     use super::*;
 
     #[test]
-    fn only_one_shot_exports_skip_large_layout_retention() {
+    fn only_one_shot_exports_defer_layout_retention() {
         let one = |line: &str| single_output(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
         assert!(one("nb render scene.json --mp4 a.mp4 --out b.glb --filmstrip c.png"));
         assert!(one("nb eval scene.nb --pt still.png --device cpu"));
+        assert!(one("nb eval scene.nb --pt still.png --lightmix mix.exr"));
         for many in [
             "nb mcp",
             "nb daemon start",
