@@ -17,6 +17,7 @@ mod relations;
 mod resources;
 mod rigs;
 mod shot;
+mod site;
 mod snapshot;
 mod tracks;
 mod transaction;
@@ -2608,6 +2609,7 @@ impl SceneSession {
             }
 
             // === Primitives ===
+            "tree" | "shrub" | "ridge" | "paving" | "curb" | "path" | "road" => self.site(name, &a),
             "box" => {
                 let w = a.f64_or(0, "w", 1.0)?;
                 let d = a.f64_or(1, "d", w)?;
@@ -3430,6 +3432,13 @@ impl SceneSession {
                     "set_material",
                     "empty",
                     "pivot",
+                    "tree",
+                    "shrub",
+                    "ridge",
+                    "paving",
+                    "curb",
+                    "path",
+                    "road",
                     "box",
                     "cube",
                     "cyl",

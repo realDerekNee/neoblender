@@ -2,11 +2,14 @@
 > Pure-Rust fast kernel + built-in studio rasterizer & PBR path tracer + persistent Headless Blender 5.3 native .blend bridge.
 
 ## First picture
-Use the native .nb DSL, metres, +Z up and −Y front. See SKILL.md for complete object, interior and hinge examples.
+Use the native .nb DSL, metres, +Z up and −Y front. See SKILL.md for complete object, courtyard, interior and hinge examples.
 - Start with bright neutral daylight. Reserve dark styling for requests that call for it. Bevel, rotate then place. Try `shot("hero_light", subject="all", angle=(24,16), fill=0.84)` with automatic framing, power and backdrop. Use packshot for pure white.
-- Buildings need depth, supports, window reveals, joints, railings and a little site context. Check the camera-facing side and roof slope. For daylight try a manual sun at energy 3.2 with `env("sky",strength=3.5)`. For rooms use a broad key and soft fill. Fixed-position lights take `energy=` in watts.
+- Buildings start with the walk to the threshold and the view beyond it. Leave the route clear under beams and between posts. Aim through the opening, check the roof slope and add reveals, rails and recessed joints. Then frame the entrance with `path`, `road`, `curb`, `paving`, `shrub`, `tree` and layered `ridge` as needed. Use `detail=2` nearby and try `detail=0,fade=0.4` in the distance.
+- For daylight try a manual sun at energy 3.2 with `env("sky",strength=3.5)`. For rooms use a broad key and soft fill. Fixed-position lights take `energy=` in watts.
 - Motion needs a fixed support and a visible pivot or guide. Parent moving details to an empty. Negative Y rotation raises +X. Verify start, middle, end and the clearance between parts.
-- Run `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 768 -H 768 -s 8`. Inspect warnings and open the PNG. Check silhouette, contact, clearances and highlights.
+- End each requested feature with `| tag("must_see")`. Group pieces with `| tag("must_see:front rack")`. Give each critical detail its own label.
+- Run `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 768 -H 768 -s 8`. Inspect warnings and `lint.report.composition`. For each subject check the visible fraction of the in-frame outline, size, blockers and cropping. Try `composition.camera.command` when offered. Check for exposed background edges and unassigned materials.
+- Open the PNG. Inspect all four corners, contact shadows, highlights and every named feature. A clean geometric check cannot guarantee a readable picture.
 - Once the picture is correct, make a separate detail pass. Add functional features at real scale, finish edges and connections, render again and inspect the whole frame. Preserve unrelated details on edits.
 - CLI shots use the evaluation size, HTTP uses the eval size and MCP assumes square. Explicit aspect wins. Reissue the shot to change framing for a different output.
 

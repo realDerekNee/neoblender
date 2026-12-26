@@ -12,17 +12,40 @@ Prefer the compact DSL. Trusted `import bpy` scripts: `neoblender bpy script.py 
 Default to bright, clean daylight with a clear focal point and readable shadows.
 Use low-key lighting only for an explicit mood or night brief.
 Before writing, list the visible cues that distinguish the requested subject, the
-part that must stay unobstructed and what must stay fixed across edits. Check the silhouette
+parts that must stay unobstructed and what must stay fixed across edits. Check the silhouette
 at thumbnail size. At the delivery size, leave at least two pixels for small details. Spend the
 geometry budget on the silhouette, connections, seams and support shadows.
 Use metres, +Z up, +X right, front faces toward −Y. Name parts for later edits.
 
+**Mark every feature the brief asks to see.** End its mesh definition with
+`| tag("must_see")` to use the object name. For a multi-part feature put
+`| tag("must_see:front rack")` on each piece to measure their combined outline.
+Give a small but important part like the latch its own label. A large visible
+frame can mask a hidden latch in a group score. Tag the actual meshes.
+Keep to 24 labels per check. Split larger lists into batches.
+
 Save one example below as `scene.nb` and run
 `neoblender eval scene.nb --device cpu --lint --json --pathtrace draft.png -W 768 -H 768 -s 8`.
-Read `warnings`, `lint.report.framing` (including `hint`) and **open the PNG**.
-An empty warning list can still mean an invisible feature, a mirrored slope or
-white highlights erasing edges. Judge the intended silhouette, contact points,
-material separation and any cropped edges before increasing samples.
+Read `warnings`, `lint.report.framing` (including `hint`) and `lint.report.composition` when present.
+
+- In `composition.subjects` check each `label` at the frame of interest.
+  `visible_fraction` is the visible share of its **in-frame** silhouette.
+  Also check `visible_pixels`, `clipped` and `behind_camera`. A tiny sliver
+  at the edge can score 1. Counts use `composition.sample_size`. High
+  transmission and low alpha do not block this estimate. Read `notes` for
+  skipped checks on large scenes.
+- Read `blockers` before changing the model. When offered, compare
+  `composition.camera.predicted` against the current view. Try appending
+  `composition.camera.command` for a still, then re-render and check every
+  subject. For a fixed view, shift the offending prop or open up the gap.
+  For motion, verify one camera across the full travel.
+- Check `edges` where ground or scenery meets empty space. Each `at` is a
+  fraction from the top left. Extend the set. Use `| tag("cover")` to check
+  a custom backdrop and `| tag("edge_ok")` for an intentional edge. Fix
+  `missing_material` and inspect `default_clay` for forgotten finishes.
+  Use `| tag("clay_ok")` if the clay finish is intentional.
+- **Open the PNG.** Check the silhouette, glass, contrast, contact shadows
+  and small details. Geometry alone cannot tell if an object reads clearly.
 
 ### Finish the design after the first correct picture
 
@@ -34,11 +57,11 @@ material separation and any cropped edges before increasing samples.
    features you'd see there at this distance. A dial needs ticks and a pointer,
    a closure needs both halves of its catch, a roof needs fascia and a soffit.
    Group fine details around the focal point. Leave nearby quiet space.
-3. Render again and open the entire frame at delivery size. Look across all
-   four corners, then at the focal point. Do the details read? Can you still
-   see the requested openings, contacts, expressions and motion? Remove
-   distractions. On a targeted edit preserve the original finish and layout.
-   Compare start, middle and end again after adding moving details.
+3. Re-run lint and open the entire frame at delivery size. Trace all four
+   edges. Check for a cropped foreground leg, a strip of empty world or
+   a post crossing the focal point. Verify each requested feature by name.
+   Keep the original finish and layout on targeted edits. Compare start,
+   middle and end again after adding moving details.
 
 ### Objects, characters and assemblies
 
@@ -46,7 +69,7 @@ material separation and any cropped edges before increasing samples.
 units("m")
 base = cyl(0.085,0.025,segs=64) | bevel(0.004,segs=4) | ground() | mat("walnut")
 body = sphere(0.065,segs=64) | scale(1,1,1.25) | on(base) | mat("white_ceramic")
-band = torus(0.065,0.003) | move(0,0,0.106) | mat("polished_gold")
+band = torus(0.065,0.003) | move(0,0,0.106) | mat("polished_gold") | tag("must_see")
 shot("hero_light", subject="all", angle=(24,16), fill=0.84)
 ```
 
@@ -86,25 +109,70 @@ shot("hero_light", subject="all", angle=(24,16), fill=0.84)
 
 ### Rooms and buildings
 
-Show what carries the weight. Give openings deep reveals, visible returns,
-frames and sills. Continue construction onto the side facing the camera.
-Use three scales of detail. Set the large roof and wall volumes first, then
-bays, overhangs, landings and rails, then a few joints, posts, caps or
-staggered courses with narrow mortar gaps. Place steps against a threshold.
-Include site clues at human scale, such as a path edge or sparse planting.
-Keep the main entrance and elevation clear. A small amount of ground and
-sky should frame the building. Check the direction of each slope in profile.
+1. **Walk in.** Draw one continuous route from the foreground to a landing
+   at the threshold. Leave room to walk under beams and turn past furniture.
+   Decide what the visitor sees through the opening. Build that destination,
+   the doorway and the supports first. Leave a real gap between the jambs.
+2. **Frame the view through the door.** Start near eye level. Trace the line
+   from the lens to the destination through the opening. Slide sideways until
+   the posts separate from the interior details. For a high view, check that
+   the canopy clears the destination. For a plan, cut away the roof, keep
+   wall thickness and door reveals, and clear a route between rooms.
+3. **Build out from the route.** Carry details around the visible corners.
+   Check roof slopes in profile. Add sills, soffits, railings, caps, return
+   walls and a few courses of offset masonry with recessed joints. Cluster
+   low planting beside the approach. Layer quieter trees and hills behind
+   the building. Keep branches off the entrance and the roof silhouette clear.
 
-Use a fixed camera, practical lights and a large area source. A starting
-point for a metre-scale interior follows. Keep the camera side open.
-Extend walls and floor beyond the view, including reflections. Tag only
-deliberate scenery with `tag("backdrop")` so lint can isolate the subject.
+Here the walk meets a tiled court at z=0.07 m. Look through the gate to
+the turquoise vessel. Adjust the camera before adding the planting.
+
+```nb
+units("m")
+walk = path([(-1.4,-10),(-1.4,-5),(0,-2),(0,0)],w=1.4,curb=0.1)
+court = paving(6.4,5,tile=(0.8,0.4),gap=0.012) | move(0,2.5,0)
+west = box(1.9,0.7,2.65) | move(-2.25,0.35,1.395) | mat("concrete",color=#eed4ad)
+east = box(1.9,0.7,2.65) | move(2.25,0.35,1.395) | mat("concrete",color=#eed4ad)
+lintel = box(6.4,0.7,0.3) | move(0,0.35,2.87) | mat("walnut") | tag("must_see")
+cap = box(6.8,1.42,0.12) | bevel(0.012) | move(0,0.35,3.08) | mat("matte_plastic",color=#36464a)
+plinth = box(1,1,0.6) | bevel(0.015) | move(-0.6,3.7,0.37) | mat("concrete")
+urn = revolve([(0.25,0),(0.52,0.6),(0.46,0.95),(0.23,1.22),(0.3,1.27),(0.26,1.27),(0.19,1.21),(0.2,1.05)]) | on(plinth) | mat("glossy_ceramic",color=#138582) | tag("must_see")
+cam("gate",pos=(2.4,-9.8,2.05),target=(0.15,0.75,1.4),lens=46)
+light_sun("sun",dir=(-0.54,0.84,-1.1),energy=3.2)
+env("sky",turbidity=2.4,strength=3.5)
+land = box(150,150,0.1) | move(0,0,-0.05) | mat("matte_plastic",color=#a8a879) | tag("floor")
+hedge = shrub(0.85,w=1.6,detail=2) | move(-2.05,-0.85,0)
+ash = tree(5.2,w=3.8,seed=8,fade=0.17) | move(4.4,6,0)
+hills = ridge(120,12,depth=18,layers=3,seed=9,fade=0.3) | move(0,42,0)
+```
+
+- Site meshes start at z=0. `path` and `road` take an XY centerline.
+  Use gentle bends and run the path out of view. For gravel, embed small
+  stones in a continuous bed with a defined edge. `w` excludes curbs on
+  paths and roads. `road([(-12,-4),(12,-4)],w=5.6)` adds curbs on both
+  sides. On `paving` the border is inside the footprint. Use `curb=0` to
+  omit it. A separate `curb(8,w=0.16,h=0.14)` runs along X.
+- Keep the built-in materials. Use `color=` for the main tint, `edge=` for
+  paving or path borders, `bark=` for trees. Vary `seed` and height across
+  clusters. For nearby joints and foliage use `detail=2`, for middle distance
+  use 1, for distant context use 0 and raise `fade` toward 1 for paler tones.
+  Ridges span X and rise in layers toward +Y. Turn them to face the view.
+- If eaves go black, raise sky fill. For washed-out stone, reduce the fill
+  or angle the sun across the facade. Check the horizon and all four corners
+  after moving the camera. Continue the ground beyond the farthest backdrop.
+
+For a room, arrange furniture around the walk. Frame the destination
+between foreground pieces. If a table intrudes, move it fully into view
+or back it out of the way. Leave the camera side open and extend the floor
+and walls beyond the view, including reflections. Tag only deliberate
+scenery with `tag("backdrop")` so lint can isolate the subject. Try this
+lighting setup for a metre-scale interior.
 
 ```nb
 floor = box(9,9,0.08) | move(0,0,-0.04) | mat("concrete",color=#dfd6c9)
 wall = box(9,0.1,5) | move(0,1.5,2.5) | mat("matte_plastic",color=#f5f3ee) | tag("backdrop")
 plinth = box(1.4,0.75,0.6) | bevel(0.025,segs=3) | ground() | mat("walnut")
-vase = sphere(0.3) | scale(1,1,1.4) | on(plinth) | mat("glossy_ceramic",color=#227472)
+vase = sphere(0.3) | scale(1,1,1.4) | on(plinth) | mat("glossy_ceramic",color=#227472) | tag("must_see")
 env("studio_softbox", strength=0.85)
 light_area("window",pos=(-2,-2,3),target=(0,0,0.8),size=(2,2.2),energy=145,color=#fff7ef)
 light_area("fill",pos=(2,-2.5,2),target=(0,0,0.8),size=(1.7,1.7),energy=50,color=#f1f7ff)
@@ -118,16 +186,6 @@ When a wall looks dingy, bring broad light into the room from the camera
 side or open the side away from view. Keep directional shadows under ledges.
 For night keep a cool ambient fill and a warmer pool of light near each
 fixture. Pair a visible emissive surface with an actual light.
-
-For daylight exteriors with a manually directed sun, try
-`light_sun("sun",dir=(-0.54,0.84,-1.1),energy=3.2)` and
-`env("sky",turbidity=2.4,strength=3.5)`. Look for detail under the eaves
-and a light sky. In a dim elevation, raise sky fill first. If the relief
-looks flat, reduce the fill or angle the sun across the facade. Check the
-horizon and frame the building. A distant ridge needs a broken silhouette
-and lighter color with distance. Avoid repeated shiny spheres for landscape
-elements. Vary heights and cluster matte foliage around a branching trunk.
-Leave foreground paving and paths running out of frame.
 
 ### Motion and inclined parts
 
@@ -144,8 +202,8 @@ before repeating a slope. Translation keys use bottom-center, not mesh center.
 ```nb
 timeline(fps=24,frames=24)
 hinge = empty(pos=(-0.5,0,0.2))
-beam = box(1,0.12,0.1) | bevel(0.012) | move(0.5,0,0) | mat("car_paint",color=#d05729) | parent(hinge)
-pin = cyl(0.09,0.2) | rot(90,0,0) | move(-0.5,0,0.2) | mat("brushed_steel")
+beam = box(1,0.12,0.1) | bevel(0.012) | move(0.5,0,0) | mat("car_paint",color=#d05729) | parent(hinge) | tag("must_see")
+pin = cyl(0.09,0.2) | rot(90,0,0) | move(-0.5,0,0.2) | mat("brushed_steel") | tag("must_see")
 anim(hinge,0..24,from_rot=(0,0,0),to_rot=(0,-90,0),ease="smooth")
 env("studio_softbox",strength=0.65)
 light_area("key",pos=(-1,-2,2),target=(0,0,0.7),size=(1,1),energy=55)
@@ -424,7 +482,7 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 When the person you work for wants to watch you build, set `NEOBLENDER_LIVE=share` on the process that runs NeoBlender (the MCP server, `neoblender serve`, or your CLI calls). It opens a room on neoblender.flowith.io and prints `NeoBlender live: anyone with this link can watch: https://neoblender.flowith.io/r/…` on stderr; over MCP your first tool answer also carries the link, and `serve` reports it in `GET /health`. Give them that link. CLI calls from the same folder reuse their room for 12 hours, so one link follows the task. Anyone with the link can watch (nobody can edit), also after you have finished: a room keeps the session for 30 days after its last call. Every call, the scene, the previews you are shown and the stills you render (path trace, Cycles, EEVEE, also when saved to a file) are sent there, so only turn it on when they want it. Your tool answers are unchanged. Big scenes stream fine (meshes travel once); a single mesh of about 10 M triangles or more is shown to watchers as its outline, and a room keeps the first 384 MB of a session: if NeoBlender prints either, tell the user and offer an export (`--out scene.glb`) for the full model.
 
 ## Declared Expectations (`expect`)
-Lint knows nothing about your brief (a bolt 4 mm over its hole is lint-clean). State fits, sizes and framing as `expect(kind, ...)` lines, checked after the whole script (at the timeline start or `frame=`); a failure reports what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm)`, without stopping the build (`--json`: `expect.failed`, `expect.results[].measured`).
+Visibility tags check sight lines. State fits, sizes and framing as `expect(kind, ...)` lines, checked after the whole script (at the timeline start or `frame=`); a failure reports what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm)`, without stopping the build (`--json`: `expect.failed`, `expect.results[].measured`).
 
 For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: true` to MCP `nb_eval`. At least one check must exist and all must pass. Failure skips all requested outputs and returns CLI error code `EXPECT` or an MCP tool error. The rejected MCP edit rolls back, including on reset. Lint and post-export read-back are separate diagnostics. Inspect `artifacts[].readback.clean` and `findings` too.
 - Two objects: `expect("touch", a, b)` (gap and overlap <= `tol`) · `expect("gap", a, b, min=0.002, max=0.01)` (`min` defaults to 0; negative allows overlap) · `expect("apart", a, b)` · `expect("inside", a, b)` (in b's solid, or within its bounds without crossing it: cavity, container)
@@ -440,7 +498,7 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 - For other viewers, `neoblender eval in.nb --out portable.glb --bake-materials 512` embeds standard PNG maps. In MCP, pass `bake_materials: 512` to `nb_eval` with a GLB in `out`.
 - In JavaScript, use `scene.glb({ bakeMaterials: 512 })`. Use 64–2048 pixels per side. Start at 512 and inspect fine details at 1024. The export copy trades editable procedures for larger textures. Separate a procedure from existing image maps before baking.
 - `load()` keeps glTF materials and PNG/JPEG textures (PBR maps, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume), named `<file>/<material>` (tweak: `mat("DamagedHelmet/Material_MR", roughness=0.3)`; `| mat(...)` replaces). A multi-material asset becomes `x` plus children `x_<part>` that follow `x`. What was not imported (WebP/KTX2, skins, animations, vertex colors) is listed in `warnings`; Draco/meshopt files are an error.
-- Primitives are centered on the origin (z from -h/2 to h/2, `extrude` too), except `revolve`, which keeps the profile's z. Add `| ground()` to stand them on z=0.
+- Basic solids like `box`, `cyl` and `extrude` run from z=-h/2 to h/2. Add `| ground()` to stand them on z=0. `revolve` keeps the profile's z. Site meshes start at z=0.
 - For a washer or bezel use `revolve([(.6,0),(1,0),(1,.2),(.6,.2)],closed=true)`. Draw a simple section of at least three points entirely off the axis. Repeating the first off-axis point also closes the section. Open profiles cap each free end across to the axis.
 - Give `loft` at least two rings with the same number of points, three or more per ring. Use `closed=true` with at least three rings to join the last ring to the first. Use positive whole numbers for segments, sides and array counts.
 - `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
