@@ -619,7 +619,7 @@ impl CpuPreview {
                 depth: Vec::new(),
             };
             hdr = if self.filter == PreviewFilter::Guided {
-                denoise_guided(&buffers, self.samples())
+                buffers.planes().guided_with_radius(self.samples(), &self.lens.radius)
             } else {
                 denoise_atrous(&buffers, 4)
             };
@@ -1291,7 +1291,7 @@ anim_cam("hero",0..4,lens=(32,64),ease="linear")
                 b.normal[idx] = scale(b.normal[idx], inv);
             }
             preview.set_filter(PreviewFilter::Guided).unwrap();
-            assert_eq!(preview.resolve(), denoise_guided(&b, spp));
+            assert_eq!(preview.resolve(), crate::denoiser::denoise_guided(&b, spp));
             if !preview.ideal.is_empty() {
                 assert!(preview.fixed.contains(&true) && preview.fixed.contains(&false));
             }

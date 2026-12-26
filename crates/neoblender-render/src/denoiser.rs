@@ -23,7 +23,7 @@ pub(crate) struct Planes<'a> {
 }
 
 impl DenoiseBuffers {
-    fn planes(&self) -> Planes<'_> {
+    pub(crate) fn planes(&self) -> Planes<'_> {
         Planes {
             width: self.width,
             height: self.height,
@@ -41,7 +41,13 @@ impl Planes<'_> {
     }
 
     pub(crate) fn guided(&self, samples: u32) -> Vec<[f32; 3]> {
-        denoise(self, 3, Some(samples.max(1)))
+        self.guided_with_radius(samples, &[])
+    }
+
+    pub(crate) fn guided_with_radius(&self, samples: u32, radius: &[u8]) -> Vec<[f32; 3]> {
+        let mut image = denoise(self, 3, Some(samples.max(1)));
+        contours::apply(self, samples, radius, &mut image);
+        image
     }
 }
 
@@ -53,7 +59,7 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
     buffers.planes().atrous(passes)
 }
 
-/// Sample-aware A-Trous preview for averaged CPU or worker films.
+/// Sample-aware A-Trous preview with contour reconstruction on averaged CPU or worker films.
 ///
 /// Uses local illumination variance, three wavelet scales and both
 /// albedo and normal guides. A missing guide selects the ordinary
@@ -142,7 +148,10 @@ fn denoise(buffers: &Planes<'_>, passes: usize, guided_spp: Option<u32>) -> Vec<
     ping
 }
 
+mod contours;
 mod paired;
+
+pub(crate) const CONTOUR_REVISION: u32 = 1;
 
 // B3-spline 5-tap separable kernel weights
 const KERNEL: [f32; 5] = [1.0 / 16.0, 1.0 / 4.0, 3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0];

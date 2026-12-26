@@ -16,7 +16,7 @@ use crate::bvh::{flatten_scene_tris, render_tris, resolve_camera, Bvh, PackedTri
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
 use crate::cycles_tex::{graph_from_fac, material_bump, noise_graph_fac, noise_graph_roughness};
-use crate::denoiser::{denoise_atrous, denoise_guided, DenoiseBuffers};
+use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, cached_env_map, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
@@ -7598,9 +7598,12 @@ fn finish_hdr(
         }
         out.unwrap_or_else(|| {
             let (mut color, mut albedo, mut normal) = (color, albedo, normal);
-            if let Some(FilterInput::Aperture(radius)) = filter_input {
+            let radius = if let Some(FilterInput::Aperture(radius)) = filter_input {
                 defocus::prepare(wu, spp, &radius, color.to_mut(), albedo.to_mut(), normal.to_mut());
-            }
+                radius
+            } else {
+                Vec::new()
+            };
             let bufs = crate::denoiser::Planes {
                 width: w,
                 height: h,
@@ -7611,7 +7614,7 @@ fn finish_hdr(
             };
             if choice == Denoiser::Guided {
                 denoiser = "guided";
-                bufs.guided(spp)
+                bufs.guided_with_radius(spp, &radius)
             } else {
                 denoiser = "atrous";
                 bufs.atrous(4)
