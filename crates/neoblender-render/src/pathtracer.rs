@@ -7802,6 +7802,7 @@ pub(crate) fn resolve_gpu_camera(
 /// completion before reading and never shares a writable accumulator.
 pub(crate) enum PendingAnimFrame {
     Ready(ImageBuffer),
+    CpuHold(std::sync::Arc<ImageBuffer>),
     #[cfg(target_os = "macos")]
     Gpu(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame),
     #[cfg(target_os = "macos")]
@@ -7874,6 +7875,7 @@ impl AnimPostprocess {
     pub(crate) fn finish(&mut self, pending: PendingAnimFrame) -> Result<ImageBuffer, String> {
         match pending {
             PendingAnimFrame::Ready(img) => Ok(img),
+            PendingAnimFrame::CpuHold(shared) => Ok(std::sync::Arc::unwrap_or_clone(shared)),
             #[cfg(target_os = "macos")]
             PendingAnimFrame::Gpu(frame, cam) => Ok(self.finish_gpu(frame.finish()?, cam)),
             #[cfg(target_os = "macos")]
@@ -8000,6 +8002,7 @@ pub struct AnimSequenceRenderer {
     cuda: Option<crate::cuda_pt::GpuAnimSession>,
     device: RenderDevice,
     temporal_enabled: bool,
+    pub(crate) locked_seed: Option<u32>,
     display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
     cpu_movie: Option<Box<cpu_shutter::Prepared>>,
@@ -8270,6 +8273,7 @@ impl AnimSequenceRenderer {
             cuda,
             device,
             temporal_enabled: temporal_stability,
+            locked_seed: None,
             display: (ViewTransform::AgX, 0.),
             postprocess,
             cpu_movie: None,
@@ -8672,7 +8676,10 @@ impl AnimSequenceRenderer {
     }
 
     pub(crate) fn frame_seed(&self, frame_index: usize) -> u32 {
-        // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
+        if let Some(seed) = self.locked_seed {
+            return seed;
+        }
+        // The default four-phase cycle preserves the established movie sequence.
         if self.temporal_enabled {
             42u32.wrapping_add((frame_index as u32 & 3) * 17)
         } else {

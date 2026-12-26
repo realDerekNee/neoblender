@@ -35,6 +35,9 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `--mp4-pathtrace`. MCP pathtrace and relight take `samples: 12, glass_samples: 24`. The second
    number is the total for directly visible transmissive surfaces. Keep the base high enough for
    fine texture elsewhere. See the [CPU guide](docs/CPU_RENDERING.md#more-samples-on-visible-glass).
+   For more stable CPU path-traced movies, try `--seed 42` to repeat the pixel sample pattern
+   across frames. Check for stationary noise. Omit it to retain the four-phase sampler.
+   Use the same seed on both the original still and any region edits.
    To reproduce a table-based AgX display, use `--agx-lut ./AgX_Base_sRGB.cube` with the traced
    PNG or `relight`. Compare `environment.agx_profile` from `doctor --agx-lut <file> --json` with
    the output's `details.agx_profile`. The [CPU guide](docs/CPU_RENDERING.md#choosing-an-agx-display-table)

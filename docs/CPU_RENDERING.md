@@ -279,6 +279,44 @@ of the ten renders finished faster. These results measure still images.
 Covering most of the frame in glass can cost as much as a uniform high
 count plus the extra visibility test.
 
+## Repeatable CPU sampling
+
+```sh
+neoblender eval examples/02_studio_product_turntable.nb --device cpu \
+  --mp4 stable.mp4 --mp4-pathtrace -W 640 -H 480 -s 12 \
+  --glass-samples 24 --seed 42 --json
+```
+
+Choose a fixed sample pattern with `--seed N` (0 through 4294967295).
+The same pattern is used at every frame of a CPU path-traced video.
+Camera, geometry and shutter evaluation still follow the animation.
+This can reduce dancing noise on smooth surfaces and glass. In exchange,
+some residual noise may stay at the same pixel coordinates. Inspect a
+moving crop before choosing a pattern. Leave out the flag for the usual
+four-phase movie cycle, or use `--no-temporal` alone for a fresh seed
+on each frame. The separate still renderer (`NB_VIDEO_DENOISE=still`
+or ray visibility with zero shutter) uses the still seed throughout.
+
+The flag also applies to `--pathtrace`, `--lightmix` and `--lights`.
+It selects CPU tracing with `--device auto`. An explicit GPU device is
+incompatible. Use the same seed for a region update and its original
+image. JSON reports an explicit seed under `artifacts[].details.seed`.
+A LightMix file carries the actual seed, including the still default.
+A seed alone cannot match images across different render backends,
+denoisers, colour tables or intentionally animated grain.
+
+For one test of the command above, compare frames 0 through 60 with
+independent 512-sample stills of the same shot. Use CPU OIDN, the same
+AgX table, `NB_ADAPTIVE=0` and lossless RGB (`NB_VIDEO_RGB=1`). Compute
+the 8-bit luma difference from the reference at each screen pixel, then
+take the RMS of the change in that signed error over consecutive frames.
+On the vessel crop (220, 68) to (416, 295), upper bounds exclusive,
+changing just the seed policy from cycling to fixed 42 reduced this
+metric from 5.89 to 4.44. Full-frame RMS went from 2.95 to 2.28.
+Pooled RGB PSNR on the crop went from 34.22 to 34.20 dB. These figures
+include reference noise and camera motion. No motion compensation was
+applied.
+
 ## Motion blur in CPU movies
 
 ```sh
@@ -440,8 +478,12 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   The public frame-by-frame renderer also prepares each call separately.
   Set `NB_CPU_BVH_CACHE=0` to bypass cross-frame caching for comparisons.
 - With temporal stability, the CPU movie sampler cycles through four
-  seeds. For an exact hold, the movie keeps up to four pre-look RGBA
-  images (32 MiB total, up to 2,097,152 pixels). It compares all sampled
+  seeds. For an exact hold the movie keeps the first matching pre-look
+  RGBA images that fit within 32 MiB. That covers all four phases at
+  1920 × 1080, two at 2560 × 1440 and one at 3840 × 2160. With a fixed
+  `--seed` only one slot is needed. Larger images above 8,388,608 pixels
+  skip the cache. The CPU shares immutable pixels between the cache and
+  encoder unless a look needs a writable copy. It compares all sampled
   object, bone and camera data, including camera roll. The writer still
   applies grain per frame. Positive shutter on an animated clip, disk
   images, AOV dumps, separate still rendering and `--no-temporal` skip

@@ -310,18 +310,31 @@ pub enum VideoSampling {
     Preview,
     /// Trace glass pixels on the CPU at this total SPP over the whole shutter.
     CpuGlass(u32),
+    /// Reuse the same sample pattern at each timeline position on the
+    /// CPU. Glass samples count the total over the shutter (zero = uniform).
+    CpuSeeded {
+        seed: u32,
+        glass_samples: u32,
+    },
 }
 
 impl VideoSampling {
     fn glass_samples(self) -> u32 {
         match self {
-            Self::CpuGlass(n) => n,
+            Self::CpuGlass(n) | Self::CpuSeeded { glass_samples: n, .. } => n,
             _ => 0,
         }
     }
 
+    fn seed(self) -> Option<u32> {
+        match self {
+            Self::CpuSeeded { seed, .. } => Some(seed),
+            _ => None,
+        }
+    }
+
     fn device(self, device: RenderDevice) -> RenderDevice {
-        if matches!(self, Self::CpuGlass(_)) {
+        if matches!(self, Self::CpuGlass(_) | Self::CpuSeeded { .. }) {
             RenderDevice::Cpu
         } else {
             device
@@ -654,6 +667,9 @@ fn render_clip(
                 height,
                 samples,
                 glass_samples: sampling.glass_samples(),
+                seed: sampling
+                    .seed()
+                    .map_or_else(|| crate::PathTraceOptions::default().seed, u64::from),
                 denoise,
                 device,
                 view,
@@ -721,6 +737,7 @@ fn render_clip(
             .with_display(view, exposure)
             .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
             renderer.glass_samples = sampling.glass_samples();
+            renderer.locked_seed = sampling.seed();
             renderer.prepare_cpu_movie(scene, frames);
             // Auto also uses the CPU fallback if no incremental GPU session was created.
             let cpu_shutter = shutter > 1e-4 && !renderer.stats.used_gpu;
@@ -754,6 +771,19 @@ fn render_clip(
                         }
                     };
                     for (i, pending) in rx.into_iter().enumerate() {
+                        // A held CPU buffer can be written directly. A film
+                        // look needs an independent writable frame per sample.
+                        if let PendingAnimFrame::CpuHold(image) = &pending {
+                            if look.is_none() {
+                                let t = std::time::Instant::now();
+                                stdin
+                                    .write_all(&image.rgba)
+                                    .map_err(|e| format!("Failed writing frame {i} to ffmpeg stdin: {e}"))?;
+                                write_ms += t.elapsed().as_secs_f64() * 1e3;
+                                presented(i);
+                                continue;
+                            }
+                        }
                         #[cfg(target_os = "macos")]
                         if look.is_none() {
                             if let PendingAnimFrame::GpuRgba(mut frame) = pending {
@@ -771,6 +801,7 @@ fn render_clip(
                             Some(post) => post.finish(pending)?,
                             None => match pending {
                                 PendingAnimFrame::Ready(img) => img,
+                                PendingAnimFrame::CpuHold(shared) => std::sync::Arc::unwrap_or_clone(shared),
                                 #[cfg(target_os = "macos")]
                                 PendingAnimFrame::Gpu(..)
                                 | PendingAnimFrame::GpuRgba(..)
@@ -806,7 +837,7 @@ fn render_clip(
                 // Only a fixed timeline can omit exposure sampling altogether.
                 let fixed = input.count > frames.len() && eval_at.is_none();
                 let mut holds = if allow_holds && device.resolve() == RenderDevice::Cpu && (shutter <= 1e-4 || fixed) {
-                    holds::Holds::new(scene, pixels, input.count)
+                    holds::Holds::new(scene, pixels, input.count, sampling.seed().is_some())
                 } else {
                     None
                 };
@@ -876,7 +907,7 @@ fn render_clip(
                         renderer.stats.frames_rendered += 1;
                         renderer.stats.cpu_frames += 1;
                         renderer.stats.static_reuse_frames += 1;
-                        PendingAnimFrame::Ready(image)
+                        PendingAnimFrame::CpuHold(image)
                     } else if cpu_shutter {
                         // Ready frames have no GPU post queue. The CPU finish
                         // step already applied the single display transform.
@@ -914,12 +945,14 @@ fn render_clip(
                     } else {
                         pending
                     };
-                    if let Some(cache) = &mut holds {
+                    let pending = if let Some(cache) = &mut holds {
                         let continues = timeline
                             .peek()
                             .is_some_and(|(_, next)| same_radiance_state(scene, fr, next.as_ref()));
-                        cache.remember(seed, &pending, continues);
-                    }
+                        cache.remember(seed, pending, continues)
+                    } else {
+                        pending
+                    };
                     if tx.send(pending).is_err() {
                         break;
                     }

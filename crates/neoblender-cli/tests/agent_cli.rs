@@ -473,6 +473,8 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
                     "clip.json",
                     "--mp4",
                     "movie.mp4",
+                    "--seed",
+                    "19",
                     "--agx-lut",
                     "view.cube",
                     "--look",
@@ -494,6 +496,7 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
             let details = &v["artifacts"][0]["details"];
             assert_eq!(details["requested_glass_spp"], 7, "{v}");
             assert!(details["agx_profile"].as_str().unwrap().starts_with("cube-2-"));
+            assert_eq!(details["seed"], 19);
             assert_eq!(
                 details["requested_spp"],
                 neoblender_render::quality_samples("draft").unwrap()
@@ -638,6 +641,120 @@ look(grain=.14)"#,
         assert!(d["error"]["message"].as_str().unwrap().contains("--mp4-range"));
         assert_eq!(std::fs::read(&dst).unwrap(), saved);
         assert_eq!(std::fs::read(&still).unwrap(), b"keep still");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn cpu_seed_matches_static_video_stills_regions_and_lightmix() {
+    let dir = std::env::temp_dir().join(format!("nb-video-seed-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("scene.nb"),
+        "timeline(fps=24,frames=8)\npart=sphere(.7,12,8) | mat(\"clear_glass\")\n",
+    )
+    .unwrap();
+    let run = |args: &[&str], reuse: bool, ok: bool| {
+        let mut cmd = Command::new(CLI);
+        cmd.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_CACHE_DIR", dir.join("cache"))
+            .env("NB_DEVICE", "cpu")
+            .env("NB_VIDEO_DENOISE", "off")
+            .env("NB_VIDEO_RGB", "1")
+            .env_remove("NB_DUMP_AOV")
+            .env_remove("HB_DUMP_AOV")
+            .env("NB_ANIM_STATIC_REUSE", if reuse { "1" } else { "0" });
+        run_cli(&mut cmd, &[args, &["--json"]].concat(), ok)
+    };
+    let eval = |extra: &[&str], reuse, ok| {
+        run(
+            &[
+                &["eval", "scene.nb", "-s", "2", "--no-denoise", "-W", "64", "-H", "40"][..],
+                extra,
+            ]
+            .concat(),
+            reuse,
+            ok,
+        )
+    };
+    let movie = [
+        "--mp4",
+        "hold.mp4",
+        "--mp4-pathtrace",
+        "--glass-samples",
+        "5",
+        "--seed",
+        "0",
+    ];
+    let read = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    let result = eval(&[&movie[..], &["--pt", "still.png"]].concat(), true, true);
+    let details = &result["artifacts"][1]["details"];
+    assert_eq!(details["cpu_traced_frames"], 1, "{result}");
+    assert_eq!(details["static_reuse_frames"], 8);
+    assert_eq!(details["seed"], 0);
+    assert_eq!(result["artifacts"][0]["details"]["seed"], 0);
+    let still = read("still.png");
+    let rgb: Vec<_> = neoblender_render::decode_reference(&still)
+        .unwrap()
+        .rgba
+        .chunks_exact(4)
+        .flat_map(|p| p[..3].iter().copied())
+        .collect();
+    let video = decode_rgb_movie(&dir.join("hold.mp4"));
+    assert_eq!(video.len(), rgb.len() * 9);
+    assert!(video.chunks_exact(rgb.len()).all(|f| f == rgb));
+    let fresh = eval(&movie, false, true);
+    assert_eq!(fresh["artifacts"][0]["details"]["cpu_traced_frames"], 9);
+    assert!(decode_rgb_movie(&dir.join("hold.mp4")) == video);
+    let area = [
+        "--pt",
+        "still.png",
+        "--region",
+        "3,3,10,11",
+        "--glass-samples",
+        "5",
+        "--seed",
+    ];
+    let denied = eval(&[&area[..], &["42"]].concat(), true, false);
+    assert!(denied["error"]["message"].as_str().unwrap().contains("seed"));
+    assert_eq!(read("still.png"), still);
+    eval(&[&area[..], &["0"]].concat(), true, true);
+    assert_eq!(read("still.png"), still);
+    let shot = eval(
+        &[
+            "--pt",
+            "max.png",
+            "--lightmix",
+            "film.exr",
+            "--glass-samples",
+            "5",
+            "--seed",
+            "4294967295",
+        ],
+        true,
+        true,
+    );
+    assert_eq!(shot["artifacts"][0]["details"]["seed"], u32::MAX);
+    let edited = run(&["relight", "film.exr", "--out", "back.png"], true, true);
+    assert_eq!(edited["capture"]["seed"], u32::MAX);
+    assert_eq!(read("max.png"), read("back.png"));
+    assert_ne!(read("max.png"), still);
+    std::fs::write(dir.join("kept.glb"), b"keep").unwrap();
+    for invalid in [
+        &["--seed", "2"][..],
+        &["--pt", "still.png", "--seed"],
+        &["--pt", "still.png", "--seed", "-1"],
+        &["--pt", "still.png", "--seed", "4294967296"],
+        &["--pt", "still.png", "--seed", "0", "--seed", "9"],
+        &["--pt", "still.png", "--device", "gpu", "--seed", "3"],
+        &["--mp4", "hold.mp4", "--mp4-pathtrace", "--no-temporal", "--seed", "3"],
+    ] {
+        let r = eval(&[&["--out", "kept.glb"][..], invalid].concat(), true, false);
+        assert_eq!(r["error"]["code"], "ARGUMENT", "{r}");
+        assert_eq!(read("kept.glb"), b"keep");
+        assert_eq!(read("still.png"), still);
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
