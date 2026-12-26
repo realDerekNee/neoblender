@@ -1,0 +1,119 @@
+# neoblender eval amber-motion.nb --device cpu -W 960 -H 600 -s 16 --seed 120 --look agx-punchy --exposure 0.35 --mp4-pathtrace --mp4 amber.mp4
+# NeoBlender · Amber / Saddle leather dolly study adapted from examples/08_amber.nb
+units("m")
+env("solid",color=#ebf5ff,strength=.33)
+
+# Satin sweep tangent to the bottom plate at z=0.
+backdrop = extrude(pts=[
+    (-15,-0.15), (4.65,-0.15), (4.65,12), (4.5,12), (4.5,2.25),
+    (4.4973,2.1396), (4.4892,2.0295), (4.4756,1.9199), (4.4568,1.811), (4.4326,1.7033),
+    (4.4031,1.5969), (4.3685,1.492), (4.3287,1.389), (4.284,1.288), (4.2343,1.1894),
+    (4.1799,1.0933), (4.1208,1), (4.0572,0.9097), (3.9893,0.8226), (3.9171,0.739),
+    (3.841,0.659), (3.761,0.5829), (3.6774,0.5107), (3.5903,0.4428), (3.5,0.3792),
+    (3.4067,0.3201), (3.3106,0.2657), (3.212,0.216), (3.111,0.1713), (3.008,0.1315),
+    (2.9031,0.0969), (2.7967,0.0674), (2.689,0.0432), (2.5801,0.0244), (2.4705,0.0108),
+    (2.3604,0.0027), (2.25,0), (-15,0)
+],h=28) | rot(90,0,90) | mat("matte_white",base_color=#50616f,roughness=.71)
+
+body = box(2.68,.90,1.34) | bevel(.114,sel="all",segs=6) | move(0,0,.73) | mat("leather",base_color=#895039,tex="noise",color2=#321813,scale=52,bump=1,roughness=.42,clearcoat=.19,coat_roughness=.37)
+upper = box(2.68,.91,.30) | bevel(.061,sel="all",segs=5) | move(0,0,1.38) | mat("matte_white",base_color=#d9d5ce, metallic=.86, roughness=.24)
+lower = box(2.68,.91,.17) | bevel(.058,sel="all",segs=4) | move(0,0,.085) | mat("matte_white",base_color=#cec9c4, metallic=.9, roughness=.29)
+grip = box(.64,.29,1.067) | bevel(.091,sel="all",segs=6) | move(-.995,-.441,.691) | mat("leather",base_color=#51433b,tex="noise",color2=#171312,scale=54,bump=.9,roughness=.52,clearcoat=.12)
+ribs = box(.016,.042,.856) | bevel(.007,segs=2) | array_linear(13,offset=(.032,0,0)) | move(-1.17,-.58,.69) | mat("leather",base_color=#534238,tex="noise",color2=#12181c,scale=68,bump=.66,roughness=.55,clearcoat=.1)
+
+bayonet = cyl(.642,.105,segs=96) | bevel(.011,segs=2) | rot(90,0,0) | move(.14,-.49,.763) | mat("matte_white",base_color=#bbb9b2,roughness=.21,metallic=.90)
+barrel = cyl(.607,.48,segs=96) | bevel(.018,segs=3) | rot(90,0,0) | move(.14,-.77,.763) | mat("matte_black",base_color=#2d3642,metallic=.57,roughness=.27)
+focus = cyl(.633,.194,segs=96) | bevel(.012,segs=3) | rot(90,0,0) | move(.14,-.77,.763) | mat("matte_black",base_color=#38424a,roughness=.33,metallic=.72)
+edge = torus(.604,.014,segs=96,minor_segs=10) | rot(90,0,0) | move(.14,-.91,.763) | mat("car_paint",base_color=#d34920,roughness=.29)
+rim = torus(.576,.03,segs=112,minor_segs=12) | rot(90,0,0) | move(.14,-1.011,.763) | mat("matte_black",base_color=#2c3134,roughness=.33,metallic=.76)
+bezel = torus(.446,.018,segs=112,minor_segs=10) | rot(90,0,0) | move(.14,-1.013,.763) | mat("gold",roughness=.22)
+glass = sphere(.424,segs=84,rings=46) | move(.14,-.76,.763) | mat("clear_glass",color=#3abbbd,alpha=1,ior=1.61,roughness=.014,transmission=.96)
+element = sphere(.315,segs=64,rings=36) | move(.14,-.824,.763) | mat("matte_white",base_color=#031f31,metallic=.76,roughness=.11)
+dot = cyl(.069,.024,segs=40) | rot(90,0,0) | move(.995,-.457,1.053) | mat("car_paint",base_color=#e85227,roughness=.2)
+finder = box(.53,.04,.217) | bevel(.018,segs=3) | move(.922,-.457,1.379) | mat("matte_black",base_color=#192022,roughness=.32)
+finder_lens = box(.314,.04,.138) | bevel(.017,segs=3) | move(.969,-.465,1.379) | mat("glossy_ceramic",base_color=#11303a,metallic=.49,roughness=.095)
+meter = cyl(.061,.026,segs=36) | rot(90,0,0) | move(-.718,-.455,1.377) | mat("matte_black",base_color=#08121b,roughness=.2)
+
+shoe = box(.44,.44,.053) | bevel(.021,segs=2) | move(.09,.039,1.552) | mat("matte_black",base_color=#282d33,metallic=.72,roughness=.4)
+dial = cyl(.27,.142,segs=64) | bevel(.012,segs=2) | move(.909,.04,1.594) | mat("matte_black",base_color=#38424a,metallic=.7,roughness=.37)
+dial_top = cyl(.243,.019,segs=64) | bevel(.004,segs=2) | move(.909,.04,1.669) | mat("matte_white",base_color=#c6c3be,metallic=.90,roughness=.24)
+shutter = cyl(.197,.103,segs=64) | bevel(.01,segs=3) | move(-.949,-.159,1.57) | mat("matte_black",base_color=#161b21,roughness=.30)
+button = cyl(.142,.055,segs=64) | bevel(.018,segs=3) | move(-.949,-.159,1.643) | mat("car_paint",base_color=#c74017,roughness=.34)
+knurl = cyl(.009,.148,segs=8) | rot(90,0,0) | move(.632,0,0) | array_radial(96,axis="y") | move(.14,-.77,.763) | mat("matte_black",base_color=#53595f,metallic=.66,roughness=.31)
+teeth = cyl(.009,.073,segs=8) | move(.269,0,0) | array_radial(64,axis="z") | move(.909,.04,1.594) | mat("matte_black",base_color=#353734,metallic=.67,roughness=.27)
+markers = box(.006,.048,.004) | move(0,.192,0) | array_radial(24,axis="z") | move(.909,.04,1.678) | mat("matte_black")
+index_mark = box(.019,.042,.005) | move(0,-.19,0) | move(.909,.04,1.68) | mat("car_paint",base_color=#f45d24)
+lip = torus(.374,.012,segs=96,minor_segs=12) | rot(90,0,0) | move(.14,-1.026,.763) | mat("matte_black",base_color=#545960,metallic=.84,roughness=.22)
+
+# Leather edge piping and waxed saddle thread.
+welts = tube(path=[(1.226,-0.45,0.183),(1.25551,-0.44612,0.183),(1.283,-0.43473,0.183),(1.30661,-0.41661,0.183),(1.32473,-0.393,0.183),(1.33612,-0.36551,0.183),(1.34,-0.336,0.183),(1.34,0.336,0.183),(1.33612,0.36551,0.183),(1.32473,0.393,0.183),(1.30661,0.41661,0.183),(1.283,0.43473,0.183),(1.25551,0.44612,0.183),(1.226,0.45,0.183),(-1.226,0.45,0.183),(-1.25551,0.44612,0.183),(-1.283,0.43473,0.183),(-1.30661,0.41661,0.183),(-1.32473,0.393,0.183),(-1.33612,0.36551,0.183),(-1.34,0.336,0.183),(-1.34,-0.336,0.183),(-1.33612,-0.36551,0.183),(-1.32473,-0.393,0.183),(-1.30661,-0.41661,0.183),(-1.283,-0.43473,0.183),(-1.25551,-0.44612,0.183),(-1.226,-0.45,0.183),(1.226,-0.45,0.183)],r=0.007,segs=6)
+  | merge(tube(path=[(1.226,-0.45,1.217),(1.25551,-0.44612,1.217),(1.283,-0.43473,1.217),(1.30661,-0.41661,1.217),(1.32473,-0.393,1.217),(1.33612,-0.36551,1.217),(1.34,-0.336,1.217),(1.34,0.336,1.217),(1.33612,0.36551,1.217),(1.32473,0.393,1.217),(1.30661,0.41661,1.217),(1.283,0.43473,1.217),(1.25551,0.44612,1.217),(1.226,0.45,1.217),(-1.226,0.45,1.217),(-1.25551,0.44612,1.217),(-1.283,0.43473,1.217),(-1.30661,0.41661,1.217),(-1.32473,0.393,1.217),(-1.33612,0.36551,1.217),(-1.34,0.336,1.217),(-1.34,-0.336,1.217),(-1.33612,-0.36551,1.217),(-1.32473,-0.393,1.217),(-1.30661,-0.41661,1.217),(-1.283,-0.43473,1.217),(-1.25551,-0.44612,1.217),(-1.226,-0.45,1.217),(1.226,-0.45,1.217)],r=0.007,segs=6))
+  | mat("leather",base_color=#281811,roughness=.48)
+stitch = cyl(.0045,.028,segs=8) | array_linear(18,offset=(0,0,.052)) | move(1.171,-.451,.259) | mat("matte_white",base_color=#d59761,roughness=.81)
+hemming = cyl(.0045,.028,segs=8) | rot(0,90,0) | array_linear(7,offset=(.052,0,0)) | array_linear(2,offset=(0,0,.93)) | move(.837,-.451,.235) | mat("matte_white",base_color=#d59761,roughness=.81)
+lug = cyl(.081,.068,segs=48) | bevel(.012,segs=2) | rot(0,90,0) | move(1.345,-.021,1.103) | mat("matte_white",base_color=#a5a39f,metallic=.92,roughness=.25)
+lug_pin = cyl(.045,.079,segs=32) | bevel(.009,segs=2) | rot(0,90,0) | move(1.405,-.021,1.103) | mat("matte_black",base_color=#25272c,metallic=.71,roughness=.3)
+lug_end = cyl(.067,.029,segs=36) | bevel(.006,segs=2) | rot(0,90,0) | move(1.449,-.021,1.103) | mat("matte_white",base_color=#cbc8bf,metallic=.96,roughness=.22)
+
+# Retaining rings, shoe contacts and meter glass.
+dot_rim = torus(.072,.006,segs=56,minor_segs=8) | rot(90,0,0) | move(.995,-.46,1.053) | mat("gold",roughness=.31)
+meter_bezel = torus(.062,.009,segs=56,minor_segs=8) | rot(90,0,0) | move(-.718,-.465,1.377) | mat("matte_white",base_color=#989c9c,metallic=.9,roughness=.31)
+meter_eye = sphere(.049,32,18) | scale(1,.3,1) | move(-.718,-.466,1.377) | mat("glossy_ceramic",base_color=#264e62,metallic=.71,roughness=.21)
+sensor = box(.063,.02,.09) | bevel(.006,segs=2) | move(.741,-.473,1.379) | mat("glossy_ceramic",base_color=#445e6e,metallic=.37,roughness=.15)
+runner = box(.048,.407,.045) | bevel(.007,segs=2) | array_linear(2,offset=(.383,0,0)) | move(-.1015,.039,1.588) | mat("matte_white",base_color=#c6c3be,metallic=.91,roughness=.21)
+runner_lip = box(.088,.405,.017) | bevel(.004,segs=2) | array_linear(2,offset=(.343,0,0)) | move(-.0815,.039,1.61) | mat("matte_white",base_color=#c6c3be,metallic=.91,roughness=.21)
+shoe_pin = cyl(.046,.012,segs=28) | move(.09,.01,1.58) | mat("gold",roughness=.33)
+shoe_bank = cyl(.013,.008,segs=20) | array_linear(4,offset=(.046,0,0)) | move(.021,.135,1.58) | mat("gold",roughness=.33)
+upper_tick = box(.018,.028,.006) | move(.909,-.274,1.53) | mat("matte_black")
+
+# Enamel markings on the top plate and lens retaining ring.
+logotype = tube(path=[(-1.2318,-0.4548,1.34),(-1.2078,-0.4548,1.42),(-1.1838,-0.4548,1.34)],r=0.00544,segs=6)
+  | merge(tube(path=[(-1.2222,-0.4548,1.372),(-1.1934,-0.4548,1.372)],r=0.00544,segs=6))
+  | merge(tube(path=[(-1.1454,-0.4548,1.34),(-1.1454,-0.4548,1.42),(-1.1214,-0.4548,1.372),(-1.0974,-0.4548,1.42),(-1.0974,-0.4548,1.34)],r=0.00544,segs=6))
+  | merge(tube(path=[(-1.059,-0.4548,1.34),(-1.059,-0.4548,1.42),(-1.023,-0.4548,1.42),(-1.011,-0.4548,1.4088),(-1.011,-0.4548,1.392),(-1.023,-0.4548,1.38),(-1.059,-0.4548,1.38)],r=0.00544,segs=6))
+  | merge(tube(path=[(-1.023,-0.4548,1.38),(-1.011,-0.4548,1.3688),(-1.011,-0.4548,1.3512),(-1.023,-0.4548,1.34),(-1.059,-0.4548,1.34)],r=0.00544,segs=6))
+  | merge(tube(path=[(-0.9246,-0.4548,1.42),(-0.9726,-0.4548,1.42),(-0.9726,-0.4548,1.34),(-0.9246,-0.4548,1.34)],r=0.00544,segs=6))
+  | merge(tube(path=[(-0.9726,-0.4548,1.38),(-0.9302,-0.4548,1.38)],r=0.00544,segs=6))
+  | merge(tube(path=[(-0.8862,-0.4548,1.34),(-0.8862,-0.4548,1.42),(-0.8502,-0.4548,1.42),(-0.8382,-0.4548,1.408),(-0.8382,-0.4548,1.392),(-0.8502,-0.4548,1.38),(-0.8862,-0.4548,1.38)],r=0.00544,segs=6))
+  | merge(tube(path=[(-0.8638,-0.4548,1.38),(-0.8382,-0.4548,1.34)],r=0.00544,segs=6))
+  | mat("matte_white",base_color=#181d23,roughness=.56)
+spec = tube(path=[(-0.15942,-1.0098,1.19753),(-0.13476,-1.0098,1.21353),(-0.1392,-1.0098,1.18437),(-0.12892,-1.0098,1.19103),(-0.11876,-1.0098,1.18887),(-0.11209,-1.0098,1.17859),(-0.11426,-1.0098,1.16843),(-0.12659,-1.0098,1.16043),(-0.13675,-1.0098,1.16259)],r=0.003332,segs=6)
+  | merge(tube(path=[(-0.08593,-1.0098,1.2399),(-0.11213,-1.0098,1.22657),(-0.10103,-1.0098,1.20473),(-0.08138,-1.0098,1.21472),(-0.07149,-1.0098,1.2115),(-0.06705,-1.0098,1.20277),(-0.07027,-1.0098,1.19288),(-0.08338,-1.0098,1.18622),(-0.09326,-1.0098,1.18945)],r=0.003332,segs=6))
+  | merge(tube(path=[(-0.02061,-1.0098,1.21398),(-0.03562,-1.0098,1.26062),(-0.01262,-1.0098,1.23714),(-0.00764,-1.0098,1.26963),(0.00738,-1.0098,1.22299)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.02764,-1.0098,1.22835),(0.01761,-1.0098,1.27631),(0.03801,-1.0098,1.25055),(0.04638,-1.0098,1.28233),(0.05642,-1.0098,1.23437)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.18517,-1.0098,1.23959),(0.19128,-1.0098,1.28821),(0.22045,-1.0098,1.28454)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.18823,-1.0098,1.2639),(0.21448,-1.0098,1.26059)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.23497,-1.0098,1.23221),(0.27478,-1.0098,1.2732)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.29501,-1.0098,1.25203),(0.31373,-1.0098,1.26107),(0.29759,-1.0098,1.2148)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.28371,-1.0098,1.21964),(0.31147,-1.0098,1.20996)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.33272,-1.0098,1.20098),(0.33489,-1.0098,1.20591)],r=0.003332,segs=6))
+  | merge(tube(path=[(0.37181,-1.0098,1.20947),(0.36903,-1.0098,1.21876),(0.37414,-1.0098,1.22825),(0.38344,-1.0098,1.23103),(0.39724,-1.0098,1.22359),(0.40002,-1.0098,1.2143),(0.39491,-1.0098,1.20481),(0.38561,-1.0098,1.20203),(0.37181,-1.0098,1.20947),(0.36252,-1.0098,1.20669),(0.3574,-1.0098,1.1972),(0.36018,-1.0098,1.1879),(0.37399,-1.0098,1.18046),(0.38328,-1.0098,1.18324),(0.38839,-1.0098,1.19273),(0.38561,-1.0098,1.20203)],r=0.003332,segs=6))
+  | mat("matte_white",base_color=#e6c9a1,roughness=.56)
+
+ring_bolts = cyl(.013,.006,segs=20) | rot(90,0,0) | move(.50,0,0) | array_radial(2,axis="y") | move(.14,-1.01,.763) | mat("matte_white",base_color=#777470,metallic=.82,roughness=.27)
+fastener = box(.018,.002,.003) | move(.5,0,0) | array_radial(2,axis="y") | move(.14,-1.013,.763) | mat("matte_black")
+
+# Padded grip seam and the second strap lug.
+seam = cyl(.0038,.019,segs=8) | rot(0,90,0) | array_linear(12,offset=(.037,0,0)) | array_linear(2,offset=(0,0,.911)) | move(-1.197,-.586,.235) | mat("matte_white",base_color=#b18b66,roughness=.76)
+lug_left = cyl(.081,.068,segs=48) | bevel(.012,segs=2) | rot(0,90,0) | move(-1.345,-.021,1.103) | mat("matte_white",base_color=#a5a39f,metallic=.92,roughness=.25)
+lug_left_pin = cyl(.045,.079,segs=32) | bevel(.009,segs=2) | rot(0,90,0) | move(-1.405,-.021,1.103) | mat("matte_black",base_color=#25272c,metallic=.71,roughness=.3)
+lug_left_end = cyl(.067,.029,segs=36) | bevel(.006,segs=2) | rot(0,90,0) | move(-1.449,-.021,1.103) | mat("matte_white",base_color=#cbc8bf,metallic=.96,roughness=.22)
+# Dial retainer, shutter release socket and its polished collar.
+dial_ring = torus(.135,.004,segs=64,minor_segs=8) | move(.909,.04,1.678) | mat("matte_black",base_color=#49443f,metallic=.8,roughness=.26)
+dial_lock = cyl(.06,.014,segs=48) | bevel(.005,segs=2) | move(.909,.04,1.683) | mat("matte_white",base_color=#b4aca1,metallic=.94,roughness=.27)
+dial_slot = box(.082,.009,.0015) | rot(0,0,-45) | move(.909,.04,1.69) | mat("matte_black")
+release_ring = torus(.17,.008,segs=64,minor_segs=8) | move(-.949,-.159,1.62) | mat("gold",roughness=.27)
+release_socket = cyl(.042,.009,segs=40) | bevel(.002,segs=2) | move(-.949,-.159,1.671) | mat("matte_black",base_color=#181d23,roughness=.44)
+release_thread = torus(.041,.005,segs=40,minor_segs=8) | move(-.949,-.159,1.675) | mat("gold",roughness=.27)
+
+light_area("key",pos=(-3.4,-1.3,4.8),target=(0,0,.65),size=(2.6,2.2),energy=525,color=#fff0db)
+light_area("window",pos=(3.8,-1.04,2.1),target=(0,0,.8),size=(.83,3.4),energy=135,color=#e9f5ff)
+light_area("rim",pos=(-.87,2.24,3.4),target=(0,0,.87),size=(3.1,.75),energy=380,color=#ffe2bc)
+light_area("bounce",pos=(-.54,-4.73,3.52),target=(0,0,.71),size=(3.6,.88),energy=119,color=#dae8ff)
+light_area("strip",pos=(2.64,-1.35,1.1),target=(.96,-.42,.74),size=(.35,1.53),energy=22,color=#ffe7c7)
+light_area("wall",pos=(-2.4,2.1,3.6),target=(.9,4.4,.55),size=(1.4,1.22),energy=190,color=#bfdeff)
+
+cam("still",pos=(3.07,-6.3,3.12),target=(.045,-.21,.77),lens=60.5)
+dolly_cam("still",0..60,from=(3.07,-6.3,3.12),to=(-1.92,-5.57,2.1),target=(.045,-.21,.77),ease="smooth")
+anim_cam("still",0..60,lens=(60.5,54),ease="smooth")
+timeline(fps=24,start=0,end=60)
