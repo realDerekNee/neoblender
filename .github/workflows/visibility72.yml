@@ -40,3 +40,6 @@ jobs:
       - name: Compare hidden, removed and visible cover on the CPU
         if: always()
         run: python3 visibility72/movies.py
+      - name: Require the product's CUDA CLI regression to pass with an available backend
+        if: always()
+        run: cargo test --locked -p neoblender-cli --features cuda --test agent_cli cuda_visibility_checks_precede_still_and_movie_exports -- --exact --nocapture

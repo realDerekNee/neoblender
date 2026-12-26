@@ -62,6 +62,23 @@ shading formula to select between the two tips here.
   resolution as the CPU still. The evaluated lens, focus and f-stop
   are checked in `gpu_camera_uses_the_evaluated_lens_focus_and_aperture`.
 
+### Animation cases outside the default stills
+
+* **Step keys.** The shared evaluator holds the left value until the
+  actual right key, even when dividing the elapsed time by the interval
+  rounds to 1. This can change CPU and Web poses immediately before a
+  cut. At the key itself both scalar and vector tracks use the new value.
+* **Visibility.** The incremental geometry path now copies the still
+  path's ray mask for each object. Two boxes sharing a material can have
+  different visibility. This also corrects CPU animation paths that use
+  the incremental triangles. A frame with no masks keeps its original
+  material table.
+
+The six default still fixtures do not exercise either case. Their
+regressions use the authored step times and the fully rebuilt triangles
+as controls. These checks establish timeline and visibility semantics,
+not numerical parity with a Cycles frame.
+
 ## GPU feature coverage
 
 | Native path-traced request with explicit GPU | Behavior |
@@ -72,6 +89,13 @@ shading formula to select between the two tips here.
 | Motion blur | Allocate no more poses than paths and span the requested interval. With only endpoint cameras, interpolate optics and pose while geometry stays fixed. |
 | Lens animation | Metal and CUDA interpolate focal length, aperture and focus within the shutter. Reset display history on depth-of-field cuts. |
 | Temporal filtering | Keep native video stabilization. The explicit CPU reproject and centered filters reject GPU requests. |
+
+For an evaluated timeline the GPU planner splits the shutter at
+representable Step changes, including jumps of auto-framed subjects.
+The grid has at most 16 equal intervals and needs a sample per interval.
+When a cut cannot be represented exactly, an explicit GPU request fails
+before export. Automatic selection can use the CPU. CUDA also rejects
+unsupported ray visibility masks.
 
 The device-specific behavior above describes source paths. A green build on a
 host without ray-tracing hardware cannot certify device behavior. In particular,

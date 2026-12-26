@@ -1,4 +1,4 @@
-"""Replay the optics controls after the Step and decimal shutter fixes."""
+"""Replay camera and decimal thirds controls at d9ad7ba9."""
 from pathlib import Path
 
 src = Path('crates/neoblender-render/src')

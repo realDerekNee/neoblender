@@ -1135,6 +1135,7 @@ fn eval_with_sheet(
     // Validate exactly the policy passed to the encoder, including GPU seeds and
     // unseeded explicit devices, before prewarming or writing any companion file.
     let traced_movie = mp4_out.is_some() && mp4_pathtrace;
+    let traced_still = pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || shots_out.is_some();
     let (movie_mode, movie_policy) = if traced_movie {
         let (samples, default_policy) = movie_sampling(samples)?;
         let mode = VideoMode::PathTrace {
@@ -1162,7 +1163,7 @@ fn eval_with_sheet(
         }
         (mode, policy)
     } else {
-        if pathtrace_out.is_some() || lightmix_out.is_some() || lights_out.is_some() || shots_out.is_some() {
+        if traced_still {
             requests::check_still_device(device)?;
         }
         (VideoMode::Studio, VideoSampling::Preview)
@@ -1221,6 +1222,7 @@ fn eval_with_sheet(
         let range = movie.as_ref().ok_or("missing path-traced movie range")?;
         neoblender_render::video::validate_gpu_shutter(&session.scene, range, movie_mode, vopts)?;
         movie_policy.validate_filter(width, height, movie_mode, vopts, device)?;
+        neoblender_render::pathtracer::validate_gpu_visibility(&session.scene, device)?;
         requests::check_gpu_movie_size(
             (width, height),
             movie_mode,
@@ -1230,6 +1232,8 @@ fn eval_with_sheet(
             Path::new(path),
         )?;
         neoblender_render::prepare_persistent();
+    } else if traced_still {
+        neoblender_render::pathtracer::validate_gpu_visibility(&session.scene, device)?;
     }
     write_ir(&session.scene)?;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);

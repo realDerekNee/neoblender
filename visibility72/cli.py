@@ -21,5 +21,5 @@ with tempfile.TemporaryDirectory() as d:
             msg=result.get('error',{}).get('message','')
             updated=glb.read_bytes() if glb.exists() else b''
             print(tag,kind,'rc',rc,'GLB',len(original),'->',len(updated),'same',updated==original,'artifacts',len(result.get('artifacts',[])),msg,flush=True)
-            if rc!=1 or 'ray_visibility' not in msg or updated!=original:failed.append((tag,kind))
+            if rc!=1 or 'ray_visibility' not in msg or updated!=original or result.get('artifacts')!=[]:failed.append((tag,kind))
 assert not failed,failed
