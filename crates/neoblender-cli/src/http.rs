@@ -1,6 +1,5 @@
 use crate::{mcp::render_preview_sampled, requests};
 use neoblender_dsl::EditorSession;
-use neoblender_render::{render_pathtrace, PathTraceOptions};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -93,33 +92,12 @@ fn post(session: &mut EditorSession, path: &str, args: &Value) -> Result<Respons
                 Some(v) => v.as_str().ok_or("mode must be a string")?,
                 None => "quad",
             };
-            let samples = requests::number(args, "samples")?.unwrap_or(neoblender_render::PREVIEW_SPP);
             let studio_samples = requests::studio_samples(args, mode != "pathtrace")?;
-            let requested = requests::number(args, "glass_samples")?;
-            if requested.is_some() && mode != "pathtrace" {
-                return Err("glass_samples requires pathtrace mode".into());
-            }
-            let mut device = neoblender_render::RenderDevice::default();
-            let seed = requests::request_seed(args, mode == "pathtrace", &mut device)?;
-            let glass_samples = requests::glass_budget(requested, samples, "glass_samples", &mut device)?;
+            let (background, opts) = requests::render_options(&session.scene, args, mode, (w, h))?;
             let png = if mode == "pathtrace" {
-                let denoise = requests::flag(args, "denoise", true)?;
                 let ev = session.evaluate_frame(frame.unwrap_or(session.scene.timeline.start_frame as f64));
-                render_pathtrace(
-                    &session.scene,
-                    &ev,
-                    &PathTraceOptions {
-                        width: w,
-                        height: h,
-                        samples,
-                        glass_samples,
-                        seed,
-                        device,
-                        denoise,
-                        ..Default::default()
-                    },
-                )
-                .encode_png()
+                let (img, _) = background.render(&session.scene, &ev, &opts)?;
+                img.encode_png()
             } else {
                 render_preview_sampled(
                     &session.scene,
@@ -248,6 +226,62 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pathtrace_uses_the_requested_film_budget_device_and_display() {
+        use neoblender_render::{FilmBackground, PathTraceOptions, RenderDevice, ViewTransform};
+        let mut s = EditorSession::new();
+        let src = r#"body=sphere(.75,24,12) | mat("clear_glass",alpha=1,transmission=.98)
+cam("front",pos=(.3,-3.7,.2),target=(0,0,0),lens=42)"#;
+        post(&mut s, "/eval", &json!({"code":src})).unwrap();
+        let mut args = json!({"mode":"pathtrace","width":97,"height":71,
+            "transparent":true,"quality":"draft","glass_samples":9,"denoise":false,
+            "device":"auto","seed":0,"look":"standard","exposure":-0.75});
+        let result = post(&mut s, "/render", &args).unwrap();
+        let frame = s.evaluate_frame(s.scene.timeline.start_frame as f64);
+        let opts = PathTraceOptions {
+            width: 97,
+            height: 71,
+            samples: neoblender_render::quality_samples("draft").unwrap(),
+            device: RenderDevice::Cpu,
+            denoise: false,
+            glass_samples: 9,
+            seed: 0,
+            view: ViewTransform::Standard,
+            exposure: -0.75,
+            ..Default::default()
+        };
+        let img = FilmBackground::Transparent.render(&s.scene, &frame, &opts).unwrap().0;
+        assert_eq!(result.1, "image/png");
+        assert!(result.2 == img.encode_png());
+        assert!(img.rgba.chunks_exact(4).any(|px| px[3] == 0));
+        assert!(img.rgba.chunks_exact(4).any(|px| px[3] == 255));
+        let invalid = [
+            json!({"transparent":"true"}),
+            json!({"transparent":null}),
+            json!({"transparent":1}),
+            json!({"mode":"iso"}),
+            json!({"device":"gpu"}),
+            json!({"device":"unavailable"}),
+            json!({"device":false}),
+            json!({"look":"bad"}),
+            json!({"exposure":"1"}),
+            json!({"look":false}),
+            json!({"quality":"bad"}),
+            json!({"quality":1}),
+        ];
+        for edit in invalid {
+            let mut bad = args.clone();
+            bad.as_object_mut().unwrap().extend(edit.as_object().unwrap().clone());
+            assert!(post(&mut s, "/render", &bad).is_err(), "{bad}");
+        }
+        args["transparent"] = json!(false);
+        let opaque = post(&mut s, "/render", &args).unwrap();
+        assert!(opaque.2 == neoblender_render::render_pathtrace(&s.scene, &frame, &opts).encode_png());
+        assert!(opaque.2 != result.2);
+        args["exposure"] = json!(0.);
+        assert!(opaque.2 != post(&mut s, "/render", &args).unwrap().2);
+    }
 
     #[test]
     fn http_glass_budget_requires_tracing_and_respects_the_base() {

@@ -73,7 +73,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 | **Render time at equal quality** | Cycles = 1× | <!-- results:why-inline -->up to 3.7× faster at equal quality ([benchmarks](#benchmarks))<!-- /results:why-inline --> |
 | **Start-up** | a Blender process per job, or a daemon you manage | `neoblender daemon` keeps the GPU warm (flange render 82.0 → 50.6 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
-| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,200 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
+| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,300 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
 | **Code an agent writes** | bpy, 532–785 tokens per task | DSL, 177–244 tokens per task, 98.6–100% first-try pass |
 | **Existing bpy scripts** | run | run natively when supported (346/363), 1.04–4.63× faster than a warm Blender; anything else goes to real Blender automatically |
 | **Blender compatibility** | — | Cycles-matched shading (converged images agree to 52–58 dB), Blender's IK to < 0.001 mm, native `.blend` export for hand edits |
@@ -373,7 +373,7 @@ A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and th
 
 **Agent integration**
 - `--json` on every command: one stdout document (`schema: "neoblender-cli-v1"`), artifacts with real paths, byte counts and render statistics, error codes with a repair hint, partial artifacts kept when a later step fails.
-- MCP server (`neoblender mcp`, 5 fused tools, about 1,200 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
+- MCP server (`neoblender mcp`, 5 fused tools, about 1,300 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
 - [SKILL.md](SKILL.md) (agent guide, also `neoblender skill`), [llms.txt](llms.txt), [GBNF grammar](grammar/neoblender.gbnf) for constrained decoding, and a private WebAssembly / npm build in [npm/](npm/README.md).
 - [Progressive previews](npm/README.md#progressive-previews) refine an authored camera and let you change exposure without retracing. The [CPU guide](docs/CPU_RENDERING.md) covers cache behavior and reproducible comparisons.
 

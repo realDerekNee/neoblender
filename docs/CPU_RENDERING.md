@@ -249,6 +249,18 @@ edge during filtering. Fully transparent pixels are stored as zero RGBA.
   active bloom and LightMix requests are rejected. Studio previews and
   movies retain their usual backgrounds. `artifacts[].details.transparent`
   reports the film mode of a path-traced PNG.
+- MCP `nb_render` and HTTP `/render` accept the same request for a still.
+
+  ```json
+  {"mode":"pathtrace","device":"cpu","transparent":true,"quality":"draft",
+   "seed":42,"look":"agx","exposure":0,"width":720,"height":576}
+  ```
+
+  Set `samples` to override the quality tier. Omitting the look and
+  exposure uses the scene grade. HTTP returns PNG bytes. MCP can return
+  an inline image or write `out`. To patch that file, repeat its options
+  with `region: [x, y, width, height]` in MCP. Keep the same transparency
+  setting for every patch.
 - A full WebAssembly build exposes `scene.renderPathtrace({ transparent: true })`
   and the same Node CLI flag. Check for
   [transparent-film](../npm/README.md#transparent-product-pngs) in `features()`.
