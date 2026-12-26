@@ -80,12 +80,39 @@ fn sample(img: &[[f32; 3]], w: usize, h: usize, x: f32, y: f32, c: usize) -> f32
     a * (1.0 - fy) + b * fy
 }
 
+fn box_radius(sigma: f32) -> usize {
+    // Box width for 3 passes (Wells / Kovesi): w_ideal = sqrt(12 sigma² / n + 1).
+    (((12.0 * sigma * sigma / 3.0 + 1.0).sqrt() - 1.0) / 2.0)
+        .round()
+        .max(1.0) as usize
+}
+
+fn half_diagonal(w: u32, h: u32) -> f32 {
+    let (w, h) = (f64::from(w), f64::from(h));
+    0.5 * ((w * w + h * h) as f32).sqrt()
+}
+
+/// Source pixels outside a region needed after denoising. Each glow pass
+/// reads the previous one, which in turn relies on the displaced channels.
+/// The 3x3 grain filter reads only its own coordinate-based noise.
+pub(crate) fn region_margin(look: &LookSettings, w: u32, h: u32) -> u32 {
+    if look.is_off() || w < 2 || h < 2 {
+        return 0;
+    }
+    let hd = half_diagonal(w, h);
+    let fringe = (hd * CA_MAX * look.chromatic.clamp(0., 1.)).ceil() as u32;
+    let glow = if look.halation > 0. {
+        3 * box_radius((HALATION_SIGMA * hd).max(1.)) as u32
+    } else {
+        0
+    };
+    // Also keep a one-pixel edge crop on the normal look path.
+    (fringe + glow).max(1)
+}
+
 /// Three box blurs approximating a Gaussian of `sigma` pixels, in place, on a single-channel image.
 fn gaussian_blur(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
-    // Box width for 3 passes (Wells / Kovesi): w_ideal = sqrt(12 sigma² / n + 1).
-    let r = (((12.0 * sigma * sigma / 3.0 + 1.0).sqrt() - 1.0) / 2.0)
-        .round()
-        .max(1.0) as usize;
+    let r = box_radius(sigma);
     let mut tmp = vec![0.0f32; buf.len()];
     for _ in 0..3 {
         box_rows(buf, &mut tmp, w, h, r);
@@ -160,7 +187,7 @@ pub fn apply_look_in_frame(img: &mut ImageBuffer, look: &LookSettings, seed: u64
         return;
     }
     let (ox, oy) = (frame[0] as f32, frame[1] as f32);
-    let (fw, fh) = (frame[2].max(img.width) as usize, frame[3].max(img.height) as usize);
+    let (fw, fh) = (frame[2].max(img.width), frame[3].max(img.height));
     let lut: Vec<f32> = (0..256).map(|v| srgb_to_linear(v as f32 / 255.0)).collect();
     let lin: Vec<[f32; 3]> = img
         .rgba
@@ -169,7 +196,7 @@ pub fn apply_look_in_frame(img: &mut ImageBuffer, look: &LookSettings, seed: u64
         .collect();
     // Frame centre and half diagonal, in window pixel coordinates.
     let (cx, cy) = ((fw as f32 - 1.0) * 0.5 - ox, (fh as f32 - 1.0) * 0.5 - oy);
-    let hd = 0.5 * ((fw * fw + fh * fh) as f32).sqrt();
+    let hd = half_diagonal(fw, fh);
     let ca = look.chromatic.clamp(0.0, 1.0) * CA_MAX;
     let vig = look.vignette.clamp(0.0, 1.0);
 
@@ -184,8 +211,15 @@ pub fn apply_look_in_frame(img: &mut ImageBuffer, look: &LookSettings, seed: u64
             if ca > 0.0 {
                 // Red imaged slightly larger, blue slightly smaller; displacement grows with r³.
                 let s = ca * r2;
-                c[0] = sample(&lin, w, h, cx + (x - cx) * (1.0 - s), cy + (y - cy) * (1.0 - s), 0);
-                c[2] = sample(&lin, w, h, cx + (x - cx) * (1.0 + s), cy + (y - cy) * (1.0 + s), 2);
+                // Round the sample position in frame space before converting
+                // to a window offset, as in the full-frame bilinear lookup.
+                let channel = |scale, k| {
+                    let u = (cx + ox) + (x - cx) * scale - ox;
+                    let v = (cy + oy) + (y - cy) * scale - oy;
+                    sample(&lin, w, h, u, v, k)
+                };
+                c[0] = channel(1.0 - s, 0);
+                c[2] = channel(1.0 + s, 2);
             }
             let v = vignette_factor(r2.sqrt(), vig);
             [c[0] * v, c[1] * v, c[2] * v]
@@ -411,6 +445,38 @@ mod tests {
             "warm glow next to the highlight: {near:?}"
         );
         assert_eq!(img.get_pixel(10, 10), dim_far, "no glow far away");
+    }
+
+    #[test]
+    fn region_sees_highlights_beyond_the_crop_and_their_displaced_channels() {
+        let (w, h) = (384, 128);
+        let mut full = flat(w, h, 15);
+        for y in 25..75 {
+            for x in 282..288 {
+                full.set_pixel(x, y, [255; 4]);
+            }
+        }
+        let settings = look(0., 1., 1., 0.);
+        let margin = region_margin(&settings, w, h);
+        let mut patch = crate::region::crop(
+            &full,
+            crate::pathtracer::PixelRect {
+                x: 288 - margin,
+                y: 32 - margin,
+                w: 16 + 2 * margin,
+                h: 16 + 2 * margin,
+            },
+        );
+        apply_look(&mut full, &settings, 9);
+        apply_look_in_frame(&mut patch, &settings, 9, [288 - margin, 32 - margin, w, h]);
+        assert!(full.get_pixel(288, 40)[0] > 25);
+        for y in 0..16 {
+            for x in 0..16 {
+                let actual = patch.get_pixel(x + margin, y + margin);
+                let expected = full.get_pixel(288 + x, 32 + y);
+                assert!(actual.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 1));
+            }
+        }
     }
 
     #[test]

@@ -14,8 +14,8 @@
 //!   per convergence check. Window edges are aligned to the UNet's 16-pixel pooling grid;
 //! * the denoiser runs at the full frame's input scale (its autoexposure, which is measured over the whole
 //!   frame), taken from the record kept of the last render ([`remember`]);
-//! * the display transform is per pixel. Bloom spreads light over the whole frame, so scenes with bloom are
-//!   refused.
+//! * the display transform is per pixel. The subsequent look gets its own margin for chromatic
+//!   aberration, halation and grain. Bloom spreads light over the whole frame, so scenes with bloom are refused.
 //!
 //! Records: after every still path-trace the CLI and MCP call [`remember`], which keeps a small JSON file
 //! (`<cache>/renders/<pixel hash>.json`: size, samples, view, camera, device, denoiser and its input scale). A region
@@ -567,7 +567,12 @@ pub fn render_over_with_background(
         None if denoise => "metal-nn".into(),
         None => "none".into(),
     };
-    let border = background.border(scene, denoise);
+    let look = scene
+        .environment
+        .look
+        .as_ref()
+        .map_or(0, |l| crate::look::region_margin(l, w, h));
+    let border = background.border(scene, denoise).saturating_add(look);
     let checks = adaptive_checks(opts.samples.max(1), denoise);
     let margin = margin_for(&denoiser, checks).saturating_add(border);
     let window = window_for(region, margin, w, h);
@@ -798,6 +803,44 @@ mod tests {
         }
         // Laying in the same pixels changes nothing.
         assert_eq!(composite(&mut base, &patch, at), 0);
+    }
+
+    #[test]
+    fn aligned_region_without_denoising_keeps_the_full_frames_grain() {
+        let mut scene = Scene::new();
+        scene.environment.camera_background = Some([0.18; 3]);
+        scene.environment.look = Some(neoblender_ir::LookSettings {
+            vignette: 0.,
+            chromatic: 0.,
+            halation: 0.,
+            grain: 1.,
+        });
+        let opts = PathTraceOptions {
+            width: 96,
+            height: 96,
+            samples: 1,
+            denoise: false,
+            view: crate::tonemap::ViewTransform::Standard,
+            device: RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let frame = neoblender_kernel::evaluate_frame(&scene, 0.);
+        let (full, stats) = FilmBackground::Scene.render(&scene, &frame, &opts).unwrap();
+        let out = std::env::temp_dir().join(format!("nb-region-grain-{}.png", std::process::id()));
+        full.save_png(&out).unwrap();
+        remember(&full, &scene, &frame, &opts, &stats);
+        // No accidental margin from alignment or adaptive sampling.
+        let patch = PixelRect {
+            x: 32,
+            y: 32,
+            w: 16,
+            h: 16,
+        };
+        let result = render_over(&scene, &frame, &opts, patch, &out, None).unwrap();
+        std::fs::remove_file(prev_path(&out)).unwrap();
+        std::fs::remove_file(out).unwrap();
+        assert_eq!(result.changed, 0);
+        assert!(result.window.w < opts.width && result.window.h < opts.height);
     }
 
     #[test]
