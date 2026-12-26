@@ -207,6 +207,22 @@ fn cpu_poses<'a>(
     })
 }
 
+// Metal and CUDA interpolate the camera between consecutive shutter poses.
+// The exposure is half-open. A stepped key at the cut belongs only to
+// the next frame. Evaluate its left limit for the final interpolation.
+fn gpu_shutter_poses(
+    frame: f64,
+    shutter: f64,
+    steps: usize,
+    evaluate: &dyn Fn(f64) -> EvaluatedFrame,
+) -> (EvaluatedFrame, Vec<EvaluatedFrame>) {
+    let poses = (0..steps)
+        .map(|m| evaluate(frame + shutter * (m as f64 / steps as f64)))
+        .collect();
+    let end = (frame + shutter).next_down().max(frame);
+    (evaluate(end), poses)
+}
+
 fn camera_pose(frame: &EvaluatedFrame, to: &EvaluatedFrame, t: f64) -> EvaluatedFrame {
     // An evaluator-free clip supplies only an end camera. Keep
     // geometry fixed throughout this exposure.
@@ -386,6 +402,26 @@ impl VideoSampling {
 
     /// Reject conflicting sampling and device requests before producing companion assets.
     pub fn validate_filter(
+        self,
+        width: u32,
+        height: u32,
+        mode: VideoMode,
+        options: VideoOptions,
+        device: RenderDevice,
+    ) -> Result<(), String> {
+        self.validate_settings(width, height, mode, options, device)?;
+        // Auto probes Metal lazily. An explicit GPU request must fail before
+        // collecting the timeline, starting FFmpeg or writing companion assets.
+        if device == RenderDevice::Gpu
+            && matches!(mode, VideoMode::PathTrace { .. })
+            && (!crate::pathtracer::gpu_backend_available() || crate::pathtracer::gpu_device_name().is_none())
+        {
+            return Err("no GPU backend available for path-traced video".into());
+        }
+        Ok(())
+    }
+
+    fn validate_settings(
         self,
         width: u32,
         height: u32,
@@ -853,13 +889,16 @@ fn render_clip(
             .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
             renderer.glass_samples = sampling.glass_samples();
             renderer.locked_seed = sampling.seed();
-            let strict_seed = matches!(sampling, VideoSampling::GpuSeeded(_));
-            if strict_seed && !renderer.stats.used_gpu {
-                return encoder.finish(
-                    stdin,
-                    Err("no compatible GPU session for seeded video".into()),
-                    anim_stats,
-                );
+            let require_gpu = device == RenderDevice::Gpu;
+            if require_gpu && !renderer.stats.used_gpu {
+                let error = renderer.gpu_session_error.unwrap_or_else(|| {
+                    if scene.environment.bloom.is_some() {
+                        "GPU animation does not support bloom".into()
+                    } else {
+                        "no compatible GPU session for path-traced video".into()
+                    }
+                });
+                return encoder.finish(stdin, Err(error), anim_stats);
             }
             renderer.prepare_cpu_movie(scene, frames);
             if paired {
@@ -936,7 +975,7 @@ fn render_clip(
                             other => other,
                         };
                         let mut img = match &mut post {
-                            Some(post) => post.finish(pending)?,
+                            Some(post) => post.finish_for_video(pending, require_gpu)?,
                             None => match pending {
                                 PendingAnimFrame::Ready(img) => img,
                                 PendingAnimFrame::CpuHold(shared) => std::sync::Arc::unwrap_or_clone(shared),
@@ -1016,10 +1055,7 @@ fn render_clip(
                     let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
                         if !cpu_shutter && shutter > 1e-4 {
                             if let Some(ev_fn) = eval_at {
-                                let subs: Vec<EvaluatedFrame> = (0..m_steps)
-                                    .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
-                                    .collect();
-                                let end_fr = ev_fn(fr.frame + shutter);
+                                let (end_fr, subs) = gpu_shutter_poses(fr.frame, shutter, m_steps, ev_fn);
                                 (Some(end_fr), subs)
                             } else {
                                 (
@@ -1046,7 +1082,14 @@ fn render_clip(
                     }
                     let sample_index = first_index + i;
                     let seed = renderer.frame_seed(sample_index);
-                    let pending = if let Some(image) = holds.as_ref().and_then(|cache| cache.get(seed)) {
+                    let pending = if require_gpu {
+                        // Fail before either the single-frame renderer or the CPU
+                        // shutter can retry a failed submission. The scope drops
+                        // tx and joins the writer before Encoder::finish runs.
+                        renderer
+                            .try_gpu_frame(scene, fr, cam_end_owned.as_ref(), &subframes, sample_index, pipeline)
+                            .map_err(|e| format!("GPU video frame {i} failed: {e}"))?
+                    } else if let Some(image) = holds.as_ref().and_then(|cache| cache.get(seed)) {
                         renderer.stats.frames_rendered += 1;
                         renderer.stats.cpu_frames += 1;
                         renderer.stats.static_reuse_frames += 1;
@@ -1067,13 +1110,6 @@ fn render_clip(
                             sample_index,
                         ))
                     };
-                    if strict_seed && renderer.stats.cpu_frames > 0 {
-                        drop(tx);
-                        writer
-                            .join()
-                            .map_err(|_| "video writer thread panicked".to_string())??;
-                        return Err(format!("seeded GPU video lost its device at frame {i}"));
-                    }
                     if tune && (renderer.stats.cpu_frames > 0 || renderer.stats.single_frame_gpu_frames > 0) {
                         // The incremental Metal session cannot resume. Discard
                         // partial counts so fallback frames never look dual.
@@ -1238,7 +1274,7 @@ mod tests {
                 .validate_filter(16, 16, mode, VideoOptions::default(), RenderDevice::Cpu)
                 .is_err());
             assert!(sampling
-                .validate_filter(16, 16, mode, VideoOptions::default(), RenderDevice::Gpu)
+                .validate_settings(16, 16, mode, VideoOptions::default(), RenderDevice::Gpu)
                 .is_ok());
         }
     }
@@ -1251,6 +1287,136 @@ mod tests {
             assert!(!mode.reuse(Some("0")));
             assert!(mode.reuse(Some("1")));
             assert!(!mode.reuse(Some("invalid")));
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", feature = "cuda")))]
+    #[test]
+    fn explicit_gpu_movie_fails_before_timeline_or_encoder_without_a_backend() {
+        struct Unevaluated;
+        impl From<Unevaluated> for VideoRange {
+            fn from(_: Unevaluated) -> Self {
+                panic!("backend must be checked before reading the timeline")
+            }
+        }
+        let mode = VideoMode::PathTrace {
+            samples: 4,
+            denoise: false,
+        };
+        let scene = Scene::default();
+        for sampling in [
+            VideoSampling::Full,
+            VideoSampling::Preview,
+            VideoSampling::GpuSeeded(0),
+            VideoSampling::GpuSeeded(u32::MAX),
+        ] {
+            let options = VideoOptions {
+                shutter: 0.5,
+                ..Default::default()
+            };
+            let expected = "no GPU backend available for path-traced video";
+            let timeline = render_timeline_mp4_with_sampling(
+                &scene,
+                Unevaluated,
+                8,
+                8,
+                mode,
+                options,
+                RenderDevice::Gpu,
+                crate::ViewTransform::AgX,
+                0.,
+                sampling,
+                Path::new(""),
+            );
+            assert_eq!(timeline.unwrap_err(), expected);
+            let supplied = render_video_mp4_with_sampling(
+                &scene,
+                &[],
+                None,
+                8,
+                8,
+                mode,
+                options,
+                RenderDevice::Gpu,
+                crate::ViewTransform::AgX,
+                0.,
+                sampling,
+                Path::new(""),
+            );
+            assert_eq!(supplied.unwrap_err(), expected);
+        }
+        for device in [RenderDevice::Cpu, RenderDevice::Auto] {
+            assert!(VideoSampling::Full
+                .validate_filter(8, 8, mode, VideoOptions::default(), device)
+                .is_ok());
+        }
+    }
+
+    #[cfg(not(any(target_os = "macos", feature = "cuda")))]
+    #[test]
+    fn lost_gpu_session_never_retraces_the_frame_or_shutter_on_cpu() {
+        let scene = Scene::default();
+        let frame = EvaluatedFrame::default();
+        let mut renderer =
+            AnimSequenceRenderer::new_for_video(&scene, &frame, 8, 8, 2, false, true, false, false, RenderDevice::Gpu);
+        // Model a previously active session disappearing between frames.
+        renderer.stats.used_gpu = true;
+        for pipeline in [false, true] {
+            for seed in [None, Some(0)] {
+                renderer.locked_seed = seed;
+                for poses in [&[][..], &[frame.clone(), frame.clone()][..]] {
+                    let result = renderer.try_gpu_frame(&scene, &frame, None, poses, 1, pipeline);
+                    assert!(matches!(result, Err(e) if e.contains("GPU animation session lost")));
+                    assert_eq!(renderer.stats.frames_rendered, 0);
+                    assert_eq!(renderer.stats.cpu_frames, 0);
+                    assert_eq!(renderer.stats.single_frame_gpu_frames, 0);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gpu_shutter_holds_a_cut_but_keeps_a_continuous_zoom() {
+        use neoblender_ir::{AnimChannel, AnimTrack, Easing, Keyframe};
+        for easing in [Easing::Step, Easing::Linear] {
+            let track = AnimTrack {
+                target_id: "hero".into(),
+                channel: AnimChannel::CameraLens,
+                keyframes: vec![
+                    Keyframe {
+                        frame: 0.,
+                        value: [24.; 3],
+                        easing,
+                    },
+                    Keyframe {
+                        frame: 1.,
+                        value: [96.; 3],
+                        easing: Easing::Linear,
+                    },
+                ],
+            };
+            let evaluate = |frame| {
+                let mut pose = EvaluatedFrame {
+                    frame,
+                    ..Default::default()
+                };
+                pose.camera_optics.sample_track(&track, frame);
+                pose
+            };
+            for steps in [1, 4] {
+                let (end, poses) = gpu_shutter_poses(0., 1., steps, &evaluate);
+                assert_eq!(poses.len(), steps);
+                for pose in poses.iter().chain([&end]) {
+                    let expected = if matches!(easing, Easing::Step) {
+                        24.
+                    } else {
+                        24. + 72. * pose.frame
+                    };
+                    assert!((pose.camera_optics.lens_mm.unwrap() - expected).abs() < 1e-10);
+                }
+                assert_eq!(evaluate(1.).camera_optics.lens_mm, Some(96.));
+                assert!(end.frame < 1. && end.frame > 0.999999);
+            }
         }
     }
 

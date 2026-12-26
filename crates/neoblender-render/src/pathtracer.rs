@@ -8261,12 +8261,21 @@ impl AnimPostprocess {
         }
     }
 
+    #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn finish(&mut self, pending: PendingAnimFrame) -> Result<ImageBuffer, String> {
+        self.finish_for_video(pending, false)
+    }
+
+    pub(crate) fn finish_for_video(
+        &mut self,
+        pending: PendingAnimFrame,
+        _require_gpu: bool,
+    ) -> Result<ImageBuffer, String> {
         match pending {
             PendingAnimFrame::Ready(img) => Ok(img),
             PendingAnimFrame::CpuHold(shared) => Ok(std::sync::Arc::unwrap_or_clone(shared)),
             #[cfg(target_os = "macos")]
-            PendingAnimFrame::Gpu(frame, cam) => Ok(self.finish_gpu(frame.finish()?, cam)),
+            PendingAnimFrame::Gpu(frame, cam) => self.finish_gpu(frame.finish()?, cam, _require_gpu),
             #[cfg(target_os = "macos")]
             PendingAnimFrame::GpuRgba(mut frame) => frame.finish_image(),
             #[cfg(target_os = "macos")]
@@ -8285,7 +8294,7 @@ impl AnimPostprocess {
                         .ok_or("missing static radiance frame")?
                         .clone()
                 };
-                Ok(self.finish_gpu(frame, cam))
+                self.finish_gpu(frame, cam, _require_gpu)
             }
             #[cfg(feature = "cuda")]
             PendingAnimFrame::Cuda(frame_out, camera) => Ok(self.finish_cuda(frame_out, camera)),
@@ -8293,15 +8302,21 @@ impl AnimPostprocess {
     }
 
     #[cfg(target_os = "macos")]
-    fn finish_gpu(&mut self, frame_out: crate::metal_pt::AnimFrameGpu, (cam_main, lens): PostCamera) -> ImageBuffer {
+    fn finish_gpu(
+        &mut self,
+        frame_out: crate::metal_pt::AnimFrameGpu,
+        (cam_main, lens): PostCamera,
+        require_gpu: bool,
+    ) -> Result<ImageBuffer, String> {
         if let Some(post) = &mut self.metal_post {
             let start = Instant::now();
             post.prepare_lens(lens);
             match post.render(&frame_out, cam_main) {
                 Ok(image) => {
                     self.tone_ms += start.elapsed().as_secs_f64() * 1e3;
-                    return image;
+                    return Ok(image);
                 }
+                Err(e) if require_gpu => return Err(format!("Metal video postprocess failed: {e}")),
                 Err(e) => {
                     eprintln!("hb: GPU postprocess fallback: {e}");
                     self.metal_post = None;
@@ -8328,7 +8343,7 @@ impl AnimPostprocess {
         let tone_start = Instant::now();
         let img = crate::tonemap::display_image(self.width, self.height, final_hdr, self.display.0, self.display.1);
         self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
-        img
+        Ok(img)
     }
 
     /// Temporal filtering (optional) and the AgX display transform of an NVIDIA frame (same as `finish_gpu`).
@@ -8388,6 +8403,7 @@ pub struct AnimSequenceRenderer {
     /// NVIDIA session (`--features cuda`), used when there is no Metal session.
     #[cfg(feature = "cuda")]
     cuda: Option<crate::cuda_pt::GpuAnimSession>,
+    pub(crate) gpu_session_error: Option<String>,
     device: RenderDevice,
     temporal_enabled: bool,
     pub(crate) locked_seed: Option<u32>,
@@ -8485,6 +8501,8 @@ impl AnimSequenceRenderer {
         _allow_zero_copy: bool,
         device: RenderDevice,
     ) -> Self {
+        #[cfg(feature = "cuda")]
+        let require_gpu = device == RenderDevice::Gpu;
         let device = device.resolve();
         let w = width.max(1);
         let h = height.max(1);
@@ -8505,6 +8523,8 @@ impl AnimSequenceRenderer {
             (inc, count)
         };
         let denoise = denoise && !denoise_disabled_by_env() && w >= 4 && h >= 4;
+        #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_mut))]
+        let mut gpu_session_error = None;
         // The resident fast network is the normal animation filter. A requested
         // OIDN or wavelet pass needs linear colour and guides, even without TAA.
         #[cfg(target_os = "macos")]
@@ -8577,7 +8597,13 @@ impl AnimSequenceRenderer {
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
                 _p: std::marker::PhantomData,
             };
-            let gpu = crate::metal_pt::GpuAnimSession::new(&ctx, inc.had_opaque_ties).ok();
+            let gpu = match crate::metal_pt::GpuAnimSession::new(&ctx, inc.had_opaque_ties) {
+                Ok(gpu) => Some(gpu),
+                Err(e) => {
+                    gpu_session_error = Some(format!("Metal animation session unavailable: {e}"));
+                    None
+                }
+            };
             // Bound memory of two geometry/AS slots and the leased per-frame
             // NN activations. Large scenes and shutter substeps retain the
             // synchronous path. This can be disabled for exact A/B tests.
@@ -8618,7 +8644,11 @@ impl AnimSequenceRenderer {
             match crate::cuda_pt::GpuAnimSession::new(&ctx) {
                 Ok(s) => Some(s),
                 Err(e) => {
-                    eprintln!("hb: NVIDIA animation session unavailable ({e}); using CPU");
+                    if require_gpu {
+                        gpu_session_error = Some(format!("NVIDIA animation session unavailable: {e}"));
+                    } else {
+                        eprintln!("hb: NVIDIA animation session unavailable ({e}); using CPU");
+                    }
                     None
                 }
             }
@@ -8664,6 +8694,7 @@ impl AnimSequenceRenderer {
             alternate_slots: true,
             #[cfg(feature = "cuda")]
             cuda,
+            gpu_session_error,
             device,
             temporal_enabled: temporal_stability,
             locked_seed: None,
@@ -8740,12 +8771,7 @@ impl AnimSequenceRenderer {
         frame_index: usize,
     ) -> ImageBuffer {
         let pending = self.trace_frame(scene, frame, next_frame_for_cam_blur, shutter_subframes, frame_index);
-        let postprocess = self.postprocess.as_mut().expect("postprocess not detached");
-        let img = postprocess.finish(pending);
-        self.stats.temporal_ms = postprocess.temporal_ms;
-        self.stats.tone_ms = postprocess.tone_ms;
-        self.sync_gpu_stats();
-        img.unwrap_or_else(|error| {
+        self.finish_sync(pending, false).unwrap_or_else(|error| {
             eprintln!("nb: animation frame {frame_index} failed ({error}), invalidating temporal history");
             #[cfg(target_os = "macos")]
             {
@@ -8774,6 +8800,41 @@ impl AnimSequenceRenderer {
             self.stats.cpu_frames += 1;
             image
         })
+    }
+
+    /// An explicit GPU movie must propagate both submission and completion
+    /// errors, including when NB_ANIM_PIPELINE=0 keeps the writer synchronous.
+    pub(crate) fn try_gpu_frame(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        frame_index: usize,
+        pipeline: bool,
+    ) -> Result<PendingAnimFrame, String> {
+        let pending = self.try_trace_frame(
+            scene,
+            frame,
+            next_frame_for_cam_blur,
+            shutter_subframes,
+            frame_index,
+            true,
+        )?;
+        if pipeline {
+            Ok(pending)
+        } else {
+            self.finish_sync(pending, true).map(PendingAnimFrame::Ready)
+        }
+    }
+
+    fn finish_sync(&mut self, pending: PendingAnimFrame, require_gpu: bool) -> Result<ImageBuffer, String> {
+        let postprocess = self.postprocess.as_mut().expect("postprocess not detached");
+        let img = postprocess.finish_for_video(pending, require_gpu);
+        self.stats.temporal_ms = postprocess.temporal_ms;
+        self.stats.tone_ms = postprocess.tone_ms;
+        self.sync_gpu_stats();
+        img
     }
 
     pub(crate) fn sync_gpu_stats(&mut self) {
@@ -8835,6 +8896,26 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         frame_index: usize,
     ) -> PendingAnimFrame {
+        self.try_trace_frame(
+            scene,
+            frame,
+            next_frame_for_cam_blur,
+            shutter_subframes,
+            frame_index,
+            false,
+        )
+        .expect("animation fallback enabled")
+    }
+
+    fn try_trace_frame(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        frame_index: usize,
+        require_gpu: bool,
+    ) -> Result<PendingAnimFrame, String> {
         #[cfg(any(target_os = "macos", feature = "cuda"))]
         let (w, h) = (self.width, self.height);
         #[cfg(any(target_os = "macos", feature = "cuda"))]
@@ -8960,6 +9041,7 @@ impl AnimSequenceRenderer {
                 );
                 match shutter {
                     Ok(out) => result_gpu = Some(out),
+                    Err(e) if require_gpu => return Err(format!("Metal shutter failed: {e}")),
                     Err(e) => eprintln!("nb: Metal shutter failed ({e}), switching to individual frames"),
                 }
             } else {
@@ -8967,8 +9049,11 @@ impl AnimSequenceRenderer {
                 let upd = inc.update_frame(scene, frame);
                 if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
                     // CPU transforms have already advanced. Never reuse a partially updated AS.
-                    eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
                     self.metal_failed = true;
+                    if require_gpu {
+                        return Err(format!("Metal geometry update failed: {e}"));
+                    }
+                    eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
                     break 'incremental;
                 }
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
@@ -9011,6 +9096,7 @@ impl AnimSequenceRenderer {
                     zc,
                 ) {
                     Ok(out) => result_gpu = out,
+                    Err(error) if require_gpu => return Err(format!("Metal animation trace failed: {error}")),
                     Err(error) => eprintln!("nb: Metal animation trace failed ({error})"),
                 }
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
@@ -9046,28 +9132,35 @@ impl AnimSequenceRenderer {
             }
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
-                return match frame_out {
+                return Ok(match frame_out {
                     crate::metal_pt::PendingGpuFrame::Rgba(rgba) => PendingAnimFrame::GpuRgba(rgba),
                     other => PendingAnimFrame::Gpu(other, (cam_main, [ap_main, foc_main])),
-                };
+                });
             }
             // A failed submission may already have advanced the sample or display history.
             self.metal_failed = true;
         }
 
         #[cfg(feature = "cuda")]
-        if let Some(pending) =
+        if let Some(result) =
             self.trace_frame_cuda(scene, frame, next_frame_for_cam_blur, shutter_subframes, seed, aspect)
         {
-            return pending;
+            match result {
+                Ok(frame) => return Ok(frame),
+                Err(e) if require_gpu => return Err(format!("NVIDIA frame failed: {e}")),
+                Err(e) => eprintln!("hb: NVIDIA frame failed ({e}); using CPU"),
+            }
         }
 
-        self.trace_exposure(
+        if require_gpu {
+            return Err("GPU animation session lost or did not return a frame".into());
+        }
+        Ok(self.trace_exposure(
             scene,
             frame,
             shutter_subframes.iter().map(std::borrow::Cow::Borrowed),
             frame_index,
-        )
+        ))
     }
 
     pub(crate) fn frame_seed(&self, frame_index: usize) -> u32 {
@@ -9156,8 +9249,8 @@ impl AnimSequenceRenderer {
         }
         PendingAnimFrame::Ready(image)
     }
-    /// NVIDIA path of [`Self::trace_frame`] (same sub-step scheme as the Metal session). `None` when there is no
-    /// NVIDIA session or it failed (the caller falls back to the CPU).
+    /// NVIDIA path of [`Self::trace_frame`]. A missing session or frame returns
+    /// `None`. Keep device errors so the caller can enforce explicit GPU requests.
     #[cfg(feature = "cuda")]
     fn trace_frame_cuda(
         &mut self,
@@ -9167,7 +9260,7 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         seed: u32,
         aspect: f64,
-    ) -> Option<PendingAnimFrame> {
+    ) -> Option<Result<PendingAnimFrame, String>> {
         let w = self.width;
         let h = self.height;
         let gpu = self.cuda.as_mut()?;
@@ -9184,7 +9277,7 @@ impl AnimSequenceRenderer {
         };
         let need_aovs = self.temporal_enabled;
         let mut result_gpu = None;
-        let mut failed = false;
+        let mut failure = None;
         if shutter_subframes.len() >= 2 && self.samples >= 2 {
             let m = shutter_subframes.len().min(self.samples as usize);
             let base_spp = self.samples / m as u32;
@@ -9196,11 +9289,8 @@ impl AnimSequenceRenderer {
                 let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
                 let tu = Instant::now();
                 let upd = self.inc.update_frame(scene, sf0);
-                if gpu
-                    .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
-                    .is_err()
-                {
-                    failed = true;
+                if let Err(e) = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges) {
+                    failure = Some(e);
                     break;
                 }
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
@@ -9231,8 +9321,7 @@ impl AnimSequenceRenderer {
                     Ok(Some(out)) => result_gpu = Some(out),
                     Ok(None) => {}
                     Err(e) => {
-                        eprintln!("hb: NVIDIA frame failed ({e}); using CPU");
-                        failed = true;
+                        failure = Some(e);
                         break;
                     }
                 }
@@ -9242,12 +9331,12 @@ impl AnimSequenceRenderer {
         } else {
             let tu = Instant::now();
             let upd = self.inc.update_frame(scene, frame);
-            failed = gpu
+            failure = gpu
                 .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
-                .is_err();
+                .err();
             self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
             self.stats.total_moved_tris += upd.moved_tris;
-            if !failed {
+            if failure.is_none() {
                 let pt_c0 = to_pt_cam(&cam_main, ap_main, foc_main);
                 let pt_c1 = next_frame_for_cam_blur.map(|f1| {
                     let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
@@ -9270,10 +9359,7 @@ impl AnimSequenceRenderer {
                     &cam_main,
                 ) {
                     Ok(out) => result_gpu = out,
-                    Err(e) => {
-                        eprintln!("hb: NVIDIA frame failed ({e}); using CPU");
-                        failed = true;
-                    }
+                    Err(e) => failure = Some(e),
                 }
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
             }
@@ -9285,14 +9371,14 @@ impl AnimSequenceRenderer {
         self.stats.readback_cpu_ms = gpu.profile.readback_cpu_ms;
         self.stats.builds = gpu.profile.builds;
         self.stats.refits = gpu.profile.refits;
-        if failed {
+        if let Some(error) = failure {
             // Do not keep a half-updated session around; later frames go to the CPU.
             self.cuda = None;
-            return None;
+            return Some(Err(error));
         }
         let frame_out = result_gpu?;
         self.stats.frames_rendered += 1;
-        Some(PendingAnimFrame::Cuda(frame_out, (cam_main, [ap_main, foc_main])))
+        Some(Ok(PendingAnimFrame::Cuda(frame_out, (cam_main, [ap_main, foc_main]))))
     }
 }
 

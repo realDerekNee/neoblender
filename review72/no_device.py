@@ -39,3 +39,5 @@ for path in sys.argv[1:]:
             touched={f:((d/f).stat().st_size if (d/f).exists() else 'deleted') for f in ['kept.glb','x.mp4','x.png','x.exr'] if not (d/f).is_file() or (d/f).read_bytes()!=sentinel}
             print(json.dumps(dict(binary=path,case=key,rc=p.returncode,ok=report.get('ok'),error=report.get('error'),
                              changed=touched,details=[a.get('details') for a in report.get('artifacts',[]) if a.get('details')],stderr=p.stderr[:150]),ensure_ascii=False),flush=True)
+            if not path.startswith("baseline/") and flags[:2] == movie[:2] and gpu[1] in flags:
+                assert p.returncode == 1 and not touched, (key, report, touched)
