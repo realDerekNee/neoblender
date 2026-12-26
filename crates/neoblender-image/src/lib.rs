@@ -114,10 +114,13 @@ fn decode_jpeg(bytes: &[u8], max_texels: u64) -> Result<Image, String> {
                 rgba.extend_from_slice(&[v, v, v, 255])
             }
         }
-        // 16-bit grayscale (lossless JPEG), big-endian: keep the high byte like PNG STRIP_16.
+        // jpeg-decoder returns right-aligned native-endian samples for
+        // lossless grayscale at any precision between 9 and 16 bits.
         jpeg_decoder::PixelFormat::L16 => {
+            let bits = lossless_precision(bytes).ok_or("JPEG: missing lossless sample precision")?;
             for p in data.chunks_exact(2) {
-                rgba.extend_from_slice(&[p[0], p[0], p[0], 255])
+                let v = (u16::from_ne_bytes([p[0], p[1]]) >> (bits - 8)) as u8;
+                rgba.extend_from_slice(&[v, v, v, 255])
             }
         }
         // jpeg-decoder has already undone Adobe's inverted storage.
@@ -138,6 +141,28 @@ fn decode_jpeg(bytes: &[u8], max_texels: u64) -> Result<Image, String> {
         height: h,
         rgba,
     })
+}
+
+// ImageInfo exposes L16 but not the original precision. Read it from
+// SOF3, skipping length-delimited segments (including nested thumbnails).
+fn lossless_precision(bytes: &[u8]) -> Option<u8> {
+    let mut data = bytes.strip_prefix(&[0xff, 0xd8])?;
+    loop {
+        data = data.strip_prefix(&[0xff])?;
+        while data.first() == Some(&0xff) {
+            data = data.get(1..)?;
+        }
+        let (&marker, rest) = data.split_first()?;
+        match marker {
+            0xc3 => return rest.get(2).copied().filter(|n| (9..=16).contains(n)),
+            0xda | 0xd9 => return None,
+            0x01 | 0xd0..=0xd7 => data = rest,
+            _ => {
+                let len = u16::from_be_bytes(rest.get(..2)?.try_into().ok()?) as usize;
+                data = rest.get(len..)?;
+            }
+        }
+    }
 }
 
 /// Map color bytes to linear values before filtering. Alpha is always linear.
@@ -266,6 +291,20 @@ mod tests {
         }
         jpg.extend_from_slice(b"\xff\xda\x00\x0e\x04C\x00M\x00Y\x00K\x00\x00\x3f\x00\x7f\x00\x00\x0f\xef\xff\xd9");
         assert_eq!(decode_image(&jpg).unwrap().rgba, [255, 1, 1, 255]);
+    }
+
+    #[test]
+    fn lossless_grayscale_jpegs_keep_the_most_significant_bits() {
+        // A 1x1 SOF3 image with a zero difference from the initial mid-grey
+        // predictor. Skip a fake frame marker inside an APP segment.
+        for bits in [9, 12, 16] {
+            let mut jpg = b"\xff\xd8\xff\xe1\x00\x07\xff\xc3\x00\x0b\x0a\xff\xc3\x00\x0b".to_vec();
+            jpg.push(bits);
+            jpg.extend_from_slice(b"\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4\x00\x14\x00\x01");
+            jpg.extend([0; 16]);
+            jpg.extend_from_slice(b"\xff\xda\x00\x08\x01\x01\x00\x01\x00\x00\x7f\xff\xd9");
+            assert_eq!(decode_image(&jpg).unwrap().rgba, [128, 128, 128, 255]);
+        }
     }
 
     #[test]
