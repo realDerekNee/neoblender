@@ -29,6 +29,7 @@ pub fn baked_world_hdr(scene: &Scene) -> Option<PathBuf> {
     let mut h = DefaultHasher::new();
     key.hash(&mut h);
     "envmap-v1-1024x512".hash(&mut h);
+    crate::cache_dir::math_profile().hash(&mut h);
     if env.preset == EnvPreset::Sky {
         neoblender_ir::sky::SKY_MODEL_VERSION.hash(&mut h);
     }

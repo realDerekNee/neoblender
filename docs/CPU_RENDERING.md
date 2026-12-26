@@ -489,9 +489,13 @@ LUT between machines can affect appearance. The unfiltered layers stay intact.
   use checked, atomic on-disk storage. Importance sampling builds its
   probability and alias arrays in their final allocation. Both running
   masses stay in double precision.
-- The GGX tables are deterministic. A process first checks its versioned
-  cache in `NB_CACHE_DIR` (or the platform default), including byte length,
-  CRC and finite values. Invalid or unavailable entries are rebuilt.
+- GGX tables, preset worlds and physical skies are baked per math library.
+  Native CLI builds use `tables/<os>-<arch>-system-v1` below `NB_CACHE_DIR`
+  (or the platform default). A CLI built with `--features portable-math`
+  uses `tables/<os>-<arch>-libm-v1` so either build can run first. Old
+  flat files are left in place. The first use of each profile pays for a
+  fresh bake. The renderer checks byte length, CRC and finite values
+  before reuse. Invalid or unavailable entries are rebuilt.
   Atomic publication keeps concurrent readers from seeing partial data.
   Cache files are optional. Reuse them between processes to measure a
   normal restart, or use a fresh directory to measure initial setup.

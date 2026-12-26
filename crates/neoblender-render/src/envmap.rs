@@ -209,7 +209,7 @@ impl EnvMap {
     }
 
     fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
-        Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v3.bin")))
+        Some(crate::cache_dir::table_dir().join(format!("env_{preset:?}_{w}x{h}_v3.bin")))
     }
 
     /// `env("sky")`: the physical sky ([`neoblender_ir::sky::SkyModel`]) baked row-parallel, cached on disk by
@@ -221,8 +221,7 @@ impl EnvMap {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         format!("{sky:?}|{}", neoblender_ir::sky::SKY_MODEL_VERSION).hash(&mut hasher);
-        let path =
-            crate::cache_dir::neoblender_cache_dir().join(format!("env_sky_{:016x}_{w}x{h}_v3.bin", hasher.finish()));
+        let path = crate::cache_dir::table_dir().join(format!("env_sky_{:016x}_{w}x{h}_v3.bin", hasher.finish()));
         if let Some(cached) = Self::load_cached(&path, w, h, strength) {
             return cached;
         }

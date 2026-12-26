@@ -224,6 +224,79 @@ fn json_reports_real_geometry_and_artifacts() {
     std::fs::remove_dir_all(d).unwrap();
 }
 #[test]
+fn cpu_table_cache_follows_the_cli_math_library() {
+    let dir = std::env::temp_dir().join(format!("nb-cache-math-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = dir.join("cache");
+    let tables = root.join("tables");
+    let profile = if cfg!(feature = "portable-math") {
+        "libm"
+    } else {
+        "system"
+    };
+    let path = tables.join(format!(
+        "{}-{}-{profile}-v1",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
+    let render = |preset: &str| {
+        std::fs::write(
+            dir.join("scene.nb"),
+            format!("env(\"{preset}\")\np=sphere(.7,12,8) | mat(\"gold\")"),
+        )
+        .unwrap();
+        let mut cmd = Command::new(CLI);
+        cmd.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_CACHE_DIR", &root)
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_OIDN_DEVICE", "cpu");
+        run_cli(
+            &mut cmd,
+            &[
+                "eval",
+                "scene.nb",
+                "--pathtrace",
+                "out.png",
+                "-W",
+                "44",
+                "-H",
+                "35",
+                "-s",
+                "2",
+                "--no-denoise",
+                "--device",
+                "cpu",
+                "--look",
+                "standard",
+                "--json",
+            ],
+            true,
+        );
+        std::fs::read(dir.join("out.png")).unwrap()
+    };
+    let dark = render("dark_studio");
+    let names: Vec<_> = std::fs::read_dir(&path)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().any(|f| f.starts_with("ggx_")), "{names:?}");
+    let source = names.iter().find(|f| f.starts_with("env_DarkStudio_")).unwrap();
+    // Seed a valid, checksummed world under the legacy flat name. A
+    // misplaced read would light the softbox scene with the dark studio.
+    let target = source.replace("DarkStudio", "StudioSoftbox");
+    let flat = root.join(&target);
+    std::fs::copy(path.join(source), &flat).unwrap();
+    let soft = render("studio_softbox");
+    assert!(path.join(&target).is_file());
+    assert!(soft != dark);
+    assert_eq!(render("studio_softbox"), soft);
+    assert_eq!(std::fs::read_dir(&tables).unwrap().count(), 1);
+    assert!(std::fs::read(&flat).unwrap() == std::fs::read(path.join(source)).unwrap());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn cpu_glass_samples_follow_the_capture_region_and_movie() {
     let dir = std::env::temp_dir().join(format!("nb-glass-samples-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
