@@ -17,8 +17,10 @@ const MIN_BYTES_PER_TRI: usize = size_of::<TriV>() + size_of::<u32>() + size_of:
 // Include the strong and weak counters of up to five retained Arc allocations.
 const CAP: usize = (32 << 20) - 10 * size_of::<usize>();
 const OVERHEAD: usize = size_of::<Layout>() + size_of::<Vec<TriV>>();
-// Even the largest binary tree for this many triangles fits the node code.
-const MAX_PREDICTED: usize = (PackedNode::INDEX_MASK as usize + 1) / 2;
+// Indices inside the actual tree must fit, including both children
+// of each inner node. A balanced tree with nontrivial leaves can fit
+// many more faces than the worst-case two nodes per face.
+const MAX_PREDICTED: usize = PackedNode::INDEX_MASK as usize + 1;
 
 const fn max_direct(cap: usize) -> usize {
     (cap + size_of::<PackedNode>()).saturating_sub(OVERHEAD) / MIN_BYTES_PER_TRI
@@ -77,7 +79,7 @@ impl Nodes {
     }
 }
 
-// 21 bits cover even 2 * MAX_PREDICTED - 1 nodes, then three bits for
+// 21 bits for a triangle or node index, then three bits for
 // the leaf size (zero is an inner node). The builder scans primitives
 // before splitting them. Merging in tree order can change which signed
 // zero survives an equal min/max, so retain those six signs explicitly.
@@ -395,7 +397,7 @@ impl Cache {
             }
             None => {}
         }
-        let save = raw.len() <= max_direct(self.cap) || Predicted::promising(&raw);
+        let save = raw.len() <= max_direct(self.cap) || Predicted::promising(&raw, self.cap);
         let mut order = save.then(|| Vec::with_capacity(raw.len()));
         let tree = if core {
             Bvh::build_impl::<true>(raw, order.as_mut())
@@ -445,13 +447,42 @@ impl Cache {
     }
 }
 
+thread_local! {
+    // A single output can still own a movie context and reuse it across
+    // frames. Only the process-wide copy for subsequent edits is optional.
+    static SINGLE_OUTPUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run a one-shot export without preparing an additional compressed layout
+/// for future edits on this thread. Persistent hosts normally omit this.
+/// An explicit CPU BVH cache setting still takes precedence.
+pub fn with_single_output<R>(run: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SINGLE_OUTPUT.set(self.0);
+        }
+    }
+    let _restore = Reset(SINGLE_OUTPUT.replace(true));
+    run()
+}
+
+fn keep_layout(count: usize) -> bool {
+    if cfg!(target_arch = "wasm32") || !(256..=MAX_PREDICTED).contains(&count) {
+        return false;
+    }
+    match neoblender_ir::envvar::var("CPU_BVH_CACHE") {
+        Ok(value) => value != "0",
+        // Direct layouts also supply the wide tree's traversal vertices.
+        // The large compressed snapshot only benefits another build.
+        Err(_) => count <= max_direct(CAP) || !SINGLE_OUTPUT.get(),
+    }
+}
+
 impl Bvh {
     pub(crate) fn build_still(raw: Vec<PackedTri>) -> CpuBvh {
         static CACHE: Cache = Cache::new(CAP);
-        if cfg!(target_arch = "wasm32")
-            || !(256..=MAX_PREDICTED).contains(&raw.len())
-            || neoblender_ir::envvar::var("CPU_BVH_CACHE").as_deref() == Ok("0")
-        {
+        if !keep_layout(raw.len()) {
             return Self::build(raw).into();
         }
         let (built, reused) = CACHE.build(raw, crate::renderer_core_enabled());
@@ -465,6 +496,17 @@ impl Bvh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_output_does_not_change_nested_or_other_render_hosts() {
+        assert!(!SINGLE_OUTPUT.get());
+        with_single_output(|| {
+            with_single_output(|| assert!(SINGLE_OUTPUT.get()));
+            assert!(SINGLE_OUTPUT.get());
+            std::thread::spawn(|| assert!(!SINGLE_OUTPUT.get())).join().unwrap();
+        });
+        assert!(!SINGLE_OUTPUT.get());
+    }
 
     fn mesh() -> Vec<PackedTri> {
         (0..1024u32)
@@ -613,7 +655,7 @@ mod tests {
                 i += 1;
             }
         }
-        assert!(!Predicted::promising(&raw));
+        assert!(!Predicted::promising(&raw, CAP));
         verify(&cache, &raw, false, Some(false));
         verify(&cache, &raw, false, Some(false));
         assert!(cache.last.lock().unwrap().is_none());
@@ -671,8 +713,8 @@ mod tests {
         }
         for core in [false, true] {
             let sphere = neoblender_kernel::make_sphere(0.45, 48, 24);
-            let mut spheres = Vec::with_capacity(847_872);
-            for i in 0..384 {
+            let mut spheres = Vec::with_capacity(1_068_672);
+            for i in 0..484 {
                 for tri in &sphere.indices {
                     spheres.push(face(tri.map(|index| {
                         let [x, y, z] = sphere.positions[index as usize];
@@ -680,7 +722,7 @@ mod tests {
                     })));
                 }
             }
-            assert_eq!(spheres.len(), 847_872);
+            assert_eq!(spheres.len(), 1_068_672);
             compare(spheres, core);
 
             let p = |x: u32, y: u32| {
@@ -732,7 +774,7 @@ mod tests {
     #[test]
     fn packed_budget_accounts_for_actual_splits_and_keeps_full_copies_first() {
         assert_eq!(size_of::<PackedNode>(), 4);
-        const _: () = assert!(2 * MAX_PREDICTED - 1 <= PackedNode::INDEX_MASK as usize);
+        const _: () = assert!(MAX_PREDICTED - 1 <= PackedNode::INDEX_MASK as usize);
         let raw = mesh();
         let nodes = Bvh::build_impl::<false>(raw.clone(), None).nodes.len();
         let fixed = geometry_bytes(raw.len(), raw.len());

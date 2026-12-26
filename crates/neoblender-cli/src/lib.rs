@@ -207,6 +207,24 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         ("EXECUTION", "Confirm input paths, output directories and supported DSL syntax with neoblender --help and neoblender skill; retry the failing stage separately.")
     }
 }
+// Movies own their prepared context. A second traced output can also
+// reuse the layout after the movie releases that context. Keep the
+// normal cache policy in persistent commands and the daemon worker.
+fn single_output(args: &[String]) -> bool {
+    if !matches!(args.get(1).map(String::as_str), Some("eval" | "render" | "bpy")) {
+        return false;
+    }
+    let mut traces = 0;
+    for arg in &args[2..] {
+        match arg.as_str() {
+            "--shots" => return false,
+            "--mp4" | "--pathtrace" | "--pt" | "--lights" | "--lightmix" => traces += 1,
+            _ => {}
+        }
+    }
+    traces <= 1
+}
+
 /// CLI entry point shared by the `neoblender` binary and the legacy `hb` alias.
 pub fn main() {
     #[cfg(feature = "portable-math")]
@@ -217,7 +235,11 @@ pub fn main() {
     if let Some(code) = daemon::forward(&args) {
         std::process::exit(code);
     }
-    let code = run_main(args);
+    let code = if single_output(&args) {
+        neoblender_render::bvh::with_single_output(|| run_main(args))
+    } else {
+        run_main(args)
+    };
     if code != 0 {
         std::process::exit(code);
     }
@@ -1997,6 +2019,23 @@ USAGE:
 #[cfg(test)]
 mod video_tests {
     use super::*;
+
+    #[test]
+    fn only_one_shot_exports_skip_large_layout_retention() {
+        let one = |line: &str| single_output(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        assert!(one("nb render scene.json --mp4 a.mp4 --out b.glb --filmstrip c.png"));
+        assert!(one("nb eval scene.nb --pt still.png --device cpu"));
+        for many in [
+            "nb mcp",
+            "nb daemon start",
+            "nb serve",
+            "nb eval scene.nb --shots out",
+            "nb render scene.json --mp4 a.mp4 --pt b.png",
+            "nb bpy x.py --lights lights --pathtrace shot.png",
+        ] {
+            assert!(!one(many), "{many}");
+        }
+    }
 
     #[test]
     fn movie_windows_use_original_positions_and_are_inclusive() {

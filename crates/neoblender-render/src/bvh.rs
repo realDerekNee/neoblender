@@ -5,6 +5,7 @@ mod frame_batch;
 pub(crate) mod motion;
 pub(crate) use frame_batch::{FrameBatch, Triangles};
 mod still;
+pub use still::with_single_output;
 pub(crate) use still::CpuBvh;
 
 #[derive(Debug, Clone, Copy, Default)]

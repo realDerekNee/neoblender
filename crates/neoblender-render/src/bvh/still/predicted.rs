@@ -57,15 +57,15 @@ pub(super) struct Predicted {
 }
 
 impl Predicted {
-    pub(super) fn promising(raw: &[PackedTri]) -> bool {
+    pub(super) fn promising(raw: &[PackedTri], cap: usize) -> bool {
         // Reject nearly incompressible input cheaply. A sample can only
         // skip a capture, never authorize a hit. Even the smallest topology
         // and permutation need 6 bytes/face on top of the three tags.
         let sample = raw
             .chunks(raw.len().div_ceil(16).max(1))
             .flat_map(|c| c.iter().take(128));
-        let mut faces = 0;
-        let mut words = 0;
+        let mut faces = 0u64;
+        let mut words = 0u64;
         encode(
             sample,
             |_| {
@@ -77,10 +77,13 @@ impl Predicted {
                 true
             },
         );
-        words <= 8 * faces
+        words <= 8 * faces && (9 * faces + 4 * words) * raw.len() as u64 <= cap as u64 * faces
     }
 
     pub(super) fn capture(tree: &Bvh, order: Vec<u32>, core: bool, cap: usize) -> Option<Self> {
+        if tree.nodes.len() > PackedNode::INDEX_MASK as usize + 1 {
+            return None;
+        }
         // Charge exact boxed lengths. CAP already reserves the Arc counters.
         let fixed = size_of::<Self>()
             + order.len() * (size_of::<u32>() + size_of::<Tags>())
