@@ -1,0 +1,27 @@
+name: PR 72 analytic light order
+on:
+  push:
+    branches: [audit/probe-72-dec26]
+    paths: ['lamps72/**','.github/workflows/lamps72.yml']
+permissions:
+  contents: read
+jobs:
+  lights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Generate host scalar branch from the checked-out device code
+        run: |
+          python3 lamps72/check.py
+          cat lamps72/actual.cpp
+          c++ -std=c++20 -O2 lamps72/actual.cpp -o lamps72/actual
+      - name: Verify the test with a half-open interval positive control
+        run: |
+          sed 's/if(f>0.f)continue;/if(f>=0.f)continue;/' lamps72/actual.cpp > lamps72/control-interval.cpp
+          c++ -std=c++20 -O2 lamps72/control-interval.cpp -o lamps72/check
+          lamps72/check
+      - name: Assert order-independent lamp mass on product intervals
+        run: lamps72/actual
