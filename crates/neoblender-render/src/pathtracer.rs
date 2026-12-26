@@ -9155,6 +9155,8 @@ impl AnimSequenceRenderer {
 
     /// Render one frame of the sequence. Pass `shutter_subframes` (1..N frames spanning `[t, t + shutter]`)
     /// to enable true camera + object motion blur; pass `&[]` for crisp shutter=0 rendering.
+    /// For one CPU sample pose, supply the evaluated midpoint yourself.
+    /// Only GPU camera interpolation uses `next_frame_for_cam_blur` as an endpoint.
     pub fn render_frame(
         &mut self,
         scene: &Scene,

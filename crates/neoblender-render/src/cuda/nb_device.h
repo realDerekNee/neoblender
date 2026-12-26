@@ -1217,7 +1217,7 @@ NB_INLINE float env_pdf(float3 d) {
     uint32_t j = min((uint32_t)((1.0f - uv.y) * (float)PP().env_h), PP().env_h - 1);
     return env_pdf_texel(i, j);
 }
-NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf) {
+NB_INLINE bool env_sample(float u1, float u2, float coin, float3 &d, float3 &le, float &pdf) {
     if (env_black()) return false;
     if (PP().env_solid == 1u) {
         float z = 1.0f - 2.0f * u1;
@@ -1229,21 +1229,16 @@ NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf)
         return true;
     }
     uint32_t w = PP().env_w, h = PP().env_h;
-    uint32_t n = w * h;
-    float scaled = u1 * (float)n;
-    uint32_t idx = min((uint32_t)scaled, n - 1u);
-    float rem = clampf(scaled - (float)idx, 0.0f, 1.0f);
+    // A single 24-bit draw cannot address every 8K texel, let alone
+    // supply an alias decision too. Pick the axes independently, keeping
+    // the sub-texel fractions for jitter and a separate draw for the coin.
+    float sx = u1 * float(w), sy = u2 * float(h);
+    uint32_t col = min(uint32_t(sx), w - 1u), row_index = min(uint32_t(sy), h - 1u);
+    uint32_t idx = row_index * w + col;
     NbAlias e = ENV_ALIAS(idx);
-    uint32_t k;
-    float fx;
-    if (rem < e.prob) {
-        k = idx;
-        fx = e.prob > 0.0f ? clampf(rem / e.prob, 0.0f, 1.0f) : 0.5f;
-    } else {
-        k = e.alias;
-        float denom = 1.0f - e.prob;
-        fx = denom > 0.0f ? clampf((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
-    }
+    uint32_t k = coin < e.prob ? idx : e.alias;
+    float fx = sx - float(col);
+    u2 = sy - float(row_index);
     // Invert the Mapping rotation for source-to-world sampling.
     fx += PP().env_solid_color[3] * (float)w;
     uint32_t j = k / w;
@@ -1455,7 +1450,7 @@ NB_INLINE bool sample_light(float3 p, float4 u, LightSample &out) {
     if (!select_light(p, u.x, idx, psel)) return false;
     if ((int)idx == PP().env_entry) {
         float3 d, le; float pdf;
-        if (!env_sample(u.y, u.z, d, le, pdf)) return false;
+        if (!env_sample(u.y, u.z, u.w, d, le, pdf)) return false;
         out.dir = d; out.dist = NB_INF; out.le = le; out.pdf = pdf * psel; out.mis = true;
         return true;
     }
