@@ -4,7 +4,7 @@
   "type": "module",
   "version": "0.1.0",
   "scripts": {
-    "test": "node test.mjs"
+    "test": "node camera-zoom.test.mjs && node test.mjs"
   },
   "engines": {
     "node": ">=20"

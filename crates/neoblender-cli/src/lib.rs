@@ -207,6 +207,27 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         ("EXECUTION", "Confirm input paths, output directories and supported DSL syntax with neoblender --help and neoblender skill; retry the failing stage separately.")
     }
 }
+// Movies own their prepared context. A second traced output can also
+// reuse the layout after the movie releases that context. Keep the
+// normal cache policy in persistent commands and the daemon worker.
+fn single_output(args: &[String]) -> bool {
+    if !matches!(args.get(1).map(String::as_str), Some("eval" | "render" | "bpy")) {
+        return false;
+    }
+    let mut captures = 0;
+    let mut still = false;
+    for arg in &args[2..] {
+        match arg.as_str() {
+            "--shots" => return false,
+            "--mp4" | "--lights" => captures += 1,
+            // A LightMix capture can also deliver its own path-traced PNG.
+            "--pathtrace" | "--pt" | "--lightmix" => still = true,
+            _ => {}
+        }
+    }
+    captures + usize::from(still) <= 1
+}
+
 /// CLI entry point shared by the `neoblender` binary and the legacy `hb` alias.
 pub fn main() {
     #[cfg(feature = "portable-math")]
@@ -217,7 +238,11 @@ pub fn main() {
     if let Some(code) = daemon::forward(&args) {
         std::process::exit(code);
     }
-    let code = run_main(args);
+    let code = if single_output(&args) {
+        neoblender_render::bvh::with_single_output(|| run_main(args))
+    } else {
+        run_main(args)
+    };
     if code != 0 {
         std::process::exit(code);
     }
@@ -642,6 +667,14 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 // A capture can render a movie, then export the very same timeline.
 // Return ownership after this pass instead of cloning the scene for each output.
 fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<neoblender_ir::Scene, String> {
+    eval_with_sheet(args, ir, None)
+}
+
+fn eval_with_sheet(
+    args: &[String],
+    mut ir: Option<neoblender_ir::Scene>,
+    sheet: Option<three::CaptureSheet>,
+) -> Result<neoblender_ir::Scene, String> {
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
     let mut outs: Vec<String> = Vec::new();
@@ -958,8 +991,9 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
     {
         requests::check_image(width.max(2), height.max(2))?;
     }
+    let (cell_w, cell_h) = ((width / 3).max(200), (height / 3).max(150));
     if filmstrip_out.is_some() {
-        requests::check_image((width / 3).max(200) * 3, (height / 3).max(150) * 3)?;
+        requests::check_image(cell_w * 3, cell_h * 3)?;
     }
     if let Some(file) = lightmix_out.as_ref() {
         if region_arg.is_some() || revert {
@@ -1110,12 +1144,23 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
         );
     }
 
+    let (captured_sheet, sheet_time) = match (sheet, ir.as_mut()) {
+        (Some(capture), Some(scene)) => {
+            let t = Instant::now();
+            let image = capture.render(scene, cell_w, cell_h, studio_samples)?;
+            (Some(image), t.elapsed())
+        }
+        _ => (None, std::time::Duration::ZERO),
+    };
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
     let mut script_src: Option<String> = None;
-    let (mut summary, _) = if let Some(scene) = ir {
+    let mut summary = if let Some(scene) = ir {
+        // This pass consumes a complete IR and has no subsequent edit.
+        // A persistent observation would also fingerprint every attribute
+        // and retain the animation tracks to diff the next revision.
         session.scene = scene;
-        session.observe_delta()
+        neoblender_ir::SceneSummary::from_scene(&session.scene)
     } else {
         let src = match script_path.as_deref() {
             None | Some("-") => {
@@ -1130,7 +1175,7 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
 
         let r = session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?;
         script_src = Some(src);
-        r
+        r.0
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let movie = movie_plan(&session.scene.timeline, args)?;
@@ -1344,12 +1389,8 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
 
     if let Some(ref p) = filmstrip_out {
         let t = Instant::now();
-        let img = render_timeline_filmstrip(
-            &session.scene,
-            (width / 3).max(200),
-            (height / 3).max(150),
-            studio_samples,
-        );
+        let img =
+            captured_sheet.unwrap_or_else(|| render_timeline_filmstrip(&session.scene, cell_w, cell_h, studio_samples));
         img.save_png(Path::new(p))?;
         artifact(
             Path::new(p),
@@ -1362,7 +1403,7 @@ fn eval_returning_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Re
                 p,
                 img.width,
                 img.height,
-                t.elapsed().as_secs_f64() * 1000.0
+                (sheet_time + t.elapsed()).as_secs_f64() * 1000.0
             );
         }
     }
@@ -1981,6 +2022,24 @@ USAGE:
 #[cfg(test)]
 mod video_tests {
     use super::*;
+
+    #[test]
+    fn only_one_shot_exports_defer_layout_retention() {
+        let one = |line: &str| single_output(&line.split_whitespace().map(str::to_owned).collect::<Vec<_>>());
+        assert!(one("nb render scene.json --mp4 a.mp4 --out b.glb --filmstrip c.png"));
+        assert!(one("nb eval scene.nb --pt still.png --device cpu"));
+        assert!(one("nb eval scene.nb --pt still.png --lightmix mix.exr"));
+        for many in [
+            "nb mcp",
+            "nb daemon start",
+            "nb serve",
+            "nb eval scene.nb --shots out",
+            "nb render scene.json --mp4 a.mp4 --pt b.png",
+            "nb bpy x.py --lights lights --pathtrace shot.png",
+        ] {
+            assert!(!one(many), "{many}");
+        }
+    }
 
     #[test]
     fn movie_windows_use_original_positions_and_are_inclusive() {

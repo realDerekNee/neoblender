@@ -57,6 +57,36 @@ The temporal filter needs zero shutter. GLB zoom playback needs
 remains available without it. USDA includes focal length, f-stop and
 focus distance samples.
 
+The bundled `neoblender three export` viewer plays vertical field-of-view
+tracks in both raw and meshopt-compressed GLB files. The CLI computes the
+vertical angles at the recorded width and height. Match that aspect in the
+viewport to see the same horizontal framing. A recorded static FOV applies
+only to the first camera. Orbit controls follow changes in roll between
+gestures. Compression remaps the camera index and keeps the first projection
+as the fallback. Three.js r185
+skips these channels by default. For a custom Three.js viewer, copy
+`camera-zoom.mjs` alongside the application and bind it before the first
+mixer action.
+
+```js
+import {bindCameraZoom} from './camera-zoom.mjs';
+
+const gltf = await loader.loadAsync('./scene.glb');
+const updateProjection = await bindCameraZoom(THREE, gltf);
+const mixer = new THREE.AnimationMixer(gltf.scene);
+mixer.clipAction(gltf.animations[0]).play();
+// In the animation loop, or after mixer.setTime(t) when seeking
+mixer.update(deltaSeconds);
+updateProjection();
+renderer.render(gltf.scene, camera);
+```
+
+The helper handles LINEAR and STEP `/cameras/{index}/perspective/yfov`
+channels in the active scene. It updates every instance of each camera.
+The packer rejects other pointer targets to prevent losing their binding.
+The WebGL viewer uses a pinhole projection. GLB focus and aperture metadata
+remain available to applications that implement depth of field.
+
 Changing the sensor, camera identity or presence of a depth-of-field
 field requires individual snapshots. Such clips support zero-shutter
 video and selected-frame GLB/USD export. The renderer rejects a
@@ -79,6 +109,15 @@ the full timeline regardless of the video range. When the clip needs
 individual snapshots, those two formats receive frame 7 only. The CLI
 warns about that choice.
 
+Use `--filmstrip sheet.png` for a nine-view Studio preview of the entire
+capture, independently of `--frame`, `--mp4-range` and other outputs.
+Rigid motion uses the ordinary timeline, including subframes. When the
+scene needs individual snapshots, each cell uses the nearest recorded
+frame, rounding halfway cases up. A short recording can repeat a frame.
+Each badge gives the source frame number. Studio previews use their own
+lighting and a pinhole camera. Path-tracing exposure and depth of field
+apply to the traced outputs.
+
 The command transfers existing mesh and material buffers from the capture
 pool to the stage and back as needed. A sampled movie can share CPU geometry
 between views with changing lights, exposure or camera. A mesh, object,
@@ -86,9 +125,20 @@ material assignment or environment change starts a new stage. Each view
 has its own image. Native GLB verification still reopens the actual file,
 and checks triangle membership and transformed vertex bounds. The common
 rigid path reads the vertex and index streams through checked buffer views.
+Large native GLBs can write and reopen consecutive groups of buffer views
+in separate allocations. This lets the reader reuse memory from the writer.
+The file still contains one standard BIN chunk. Other layouts use the
+ordinary GLB reader.
 Skinning, morph targets and unusual accessor layouts retain full decoding.
 USDA file output streams geometry in bounded batches. Exporting a string
 still requires storage for the entire text.
+
+For `neoblender three export`, the CLI sends the selected source projection,
+texture references and texture manifest to the packer through stdin. The
+packer reads geometry from `raw.glb` and resolves thumbnails relative to the
+original capture. It can skip reparsing the meshes and the rest of the
+animation from the input JSON. Native scene JSON needs no extra metadata.
+Direct calls to `pack.mjs` with a source path still read the file.
 
 ### Measuring the pipeline
 

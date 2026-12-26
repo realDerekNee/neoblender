@@ -221,3 +221,32 @@ fn index_width_uses_the_exported_vertex_count() {
         assert_eq!(bytes.len() % 4, 0);
     }
 }
+
+#[test]
+fn large_split_blocks_match_authored_mesh_and_both_delivery_paths() {
+    // The first pass through the triangles introduces vertices in order.
+    // Reuse each triangle three times so the wide index block is tight
+    // while the normal allocation has excess capacity. Skins follow.
+    let mut scene = scene(true);
+    let mesh = TriMesh {
+        positions: [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]].repeat(30_000),
+        normals: vec![[0., 0., 1.]; 90_000],
+        uvs: vec![[0.125, 0.25]; 90_000],
+        extra_uvs: vec![[0.5, 0.75]; 90_000],
+        indices: (0..90_000u32)
+            .step_by(3)
+            .map(|i| [i, i + 1, i + 2])
+            .collect::<Vec<_>>()
+            .repeat(3),
+        ..TriMesh::default()
+    };
+    scene.meshes.insert("flat".into(), mesh);
+    scene.objects.insert("0".into(), object("0", "flat"));
+    let parts = build_glb(&scene, &BTreeMap::new()).unwrap();
+    let mut bytes = Vec::new();
+    let size = parts.write_to(&mut bytes).unwrap();
+    assert_eq!(size, bytes.len());
+    assert!(parts.into_bytes() == bytes);
+    scene.meshes.get_mut("flat").unwrap().source_normals = true;
+    assert!(export_glb_bytes(&scene).unwrap() == bytes);
+}

@@ -1307,7 +1307,7 @@ fn scene_meshes<'de, D: serde::Deserializer<'de>>(input: D) -> Result<BTreeMap<S
         for (face, triangle) in mesh.indices.iter().enumerate() {
             if let Some(index) = triangle.iter().find(|&&index| index as usize >= count) {
                 return Err(serde::de::Error::custom(format!(
-                    "invalid mesh '{id}': triangle {face} references vertex index {index} with only {count} vertices (indices start at 0)"
+                    "invalid mesh {id}: face {face} references vertex {index}, expected 0..{count}"
                 )));
             }
         }
