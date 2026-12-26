@@ -347,7 +347,13 @@ pub fn version() -> String {
 pub fn features() -> String {
     let mut f = vec!["eval", "lint", "glb", "studio", "filmstrip", "svg", "images"];
     if cfg!(feature = "pathtrace") {
-        f.extend(["pathtrace", "glass-samples", "pathtrace-seed", "transparent-film"]);
+        f.extend([
+            "pathtrace",
+            "glass-samples",
+            "pathtrace-seed",
+            "transparent-film",
+            "contact-shadow",
+        ]);
         if cfg!(target_arch = "wasm32") {
             f.push("agx-lut");
         }
@@ -618,38 +624,56 @@ impl Session {
         } else {
             FilmBackground::Scene
         };
-        let (png, trace_ms, denoise_ms, denoiser) = self
-            .core
-            .render_pathtrace_budget_png(
-                width,
-                height,
-                samples,
-                frame,
-                denoise,
-                look,
-                exposure,
-                glass_samples,
-                seed,
-                background,
-            )
-            .map_err(|e| JsError::new(&e))?;
-        PT_STATS.with(|s| {
-            let mut stats = serde_json::json!({
-                "trace_ms": trace_ms, "denoise_ms": denoise_ms, "denoiser": denoiser
-            });
-            if transparent {
-                stats["transparent"] = true.into();
-            }
-            if let Some(seed) = seed {
-                stats["seed"] = seed.into();
-            }
-            if glass_samples > samples {
-                stats["requested_spp"] = samples.into();
-                stats["requested_glass_spp"] = glass_samples.into();
-            }
-            *s.borrow_mut() = stats.to_string()
-        });
-        Ok(png)
+        self.trace_film(
+            width,
+            height,
+            samples,
+            frame,
+            denoise,
+            look,
+            exposure,
+            glass_samples,
+            seed,
+            background,
+        )
+    }
+
+    /// A transparent still with ambient occlusion on a virtual XY plane.
+    #[cfg(feature = "pathtrace")]
+    #[wasm_bindgen(js_name = renderPathtraceContact)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_pathtrace_contact(
+        &mut self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        denoise: bool,
+        look: &str,
+        exposure: f32,
+        glass_samples: u32,
+        seed: Option<u32>,
+        z: f64,
+        radius: f64,
+        opacity: f64,
+    ) -> Result<Vec<u8>, JsError> {
+        use neoblender_render::{ContactShadow, FilmBackground};
+        if !(0.0..=1.0).contains(&opacity) {
+            return Err(JsError::new("contact shadow opacity must be in 0..=1"));
+        }
+        let plane = ContactShadow::new(z as f32, radius as f32, opacity as f32).map_err(|e| JsError::new(&e))?;
+        self.trace_film(
+            width,
+            height,
+            samples,
+            frame,
+            denoise,
+            look,
+            exposure,
+            glass_samples,
+            seed,
+            FilmBackground::Contact(plane),
+        )
     }
 
     /// Capture an independent, scene-linear frame for repeated lighting edits.
@@ -764,6 +788,60 @@ impl Session {
         self.core.session.rollback(name).map_err(|e| JsError::new(&e))?;
         self.core.summary = self.core.session.summary();
         Ok(())
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+impl Session {
+    #[allow(clippy::too_many_arguments)]
+    fn trace_film(
+        &self,
+        width: u32,
+        height: u32,
+        samples: u32,
+        frame: Option<f64>,
+        denoise: bool,
+        look: &str,
+        exposure: f32,
+        glass_samples: u32,
+        seed: Option<u32>,
+        background: neoblender_render::FilmBackground,
+    ) -> Result<Vec<u8>, JsError> {
+        let (png, trace_ms, denoise_ms, denoiser) = self
+            .core
+            .render_pathtrace_budget_png(
+                width,
+                height,
+                samples,
+                frame,
+                denoise,
+                look,
+                exposure,
+                glass_samples,
+                seed,
+                background,
+            )
+            .map_err(|e| JsError::new(&e))?;
+        PT_STATS.with(|s| {
+            let mut stats = serde_json::json!({
+                "trace_ms": trace_ms, "denoise_ms": denoise_ms, "denoiser": denoiser
+            });
+            if background.is_transparent() {
+                stats["transparent"] = true.into();
+            }
+            if let Some(plane) = background.contact_shadow() {
+                stats["contact_shadow"] = serde_json::json!(plane);
+            }
+            if let Some(seed) = seed {
+                stats["seed"] = seed.into();
+            }
+            if glass_samples > samples {
+                stats["requested_spp"] = samples.into();
+                stats["requested_glass_spp"] = glass_samples.into();
+            }
+            *s.borrow_mut() = stats.to_string()
+        });
+        Ok(png)
     }
 }
 

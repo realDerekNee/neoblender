@@ -147,6 +147,12 @@ try {
   for (const args of [['-W', '9px'], ['-H', '-1'], ['-s', '1.2'], ['--frame', 'NaN'], ['--exposure', '1e80'],
     ['--studio-samples', '4'], ['--studio-samples', '8', '--render', join(dir, 'bad.png')],
     ['--transparent'], ['--transparent', '--render', join(dir, 'bad.png')],
+    ['--contact-shadow'], ['--contact-shadow', '0,.3,.8', '--pt', join(dir, 'bad.png')],
+    ['--transparent', '--pt', join(dir, 'bad.png'), '-W', '8192', '-H', '8192'],
+    ...['0,0,1', '0,,1', '.5,1', '0,.1,1,1', 'NaN,1,0', '0,.5,1.00000001', '1e60,1,0',
+        '0,1e-90,0', '0,.5,-1e-90', '0,0x1,1', '0,.5,'].map(v => [
+      '--transparent', '--pt', join(dir, 'bad.png'), '--contact-shadow', v]),
+    ['--transparent', '--pt', join(dir, 'bad.png'), '--contact-shadow', '0,1,1', '--contact-shadow', '0,1,1'],
     ['--seed'], ['--seed', '42'], ['--pt', join(dir, 'bad.png'), '--seed', '-1'],
     ['--pt', join(dir, 'bad.png'), '--seed', '4e3'], ['--pt', join(dir, 'bad.png'), '--seed', '4294967296'],
     ['--pt', join(dir, 'bad.png'), '--seed', '0', '--seed', '9'],
@@ -188,6 +194,18 @@ try {
     pathtrace: { transparent: true, seed: 0, samples: 2, glassSamples: 7 } });
   assert.equal(rgba.pathtrace.stats.transparent, true);
   assert.deepEqual(readFileSync(clear), Buffer.from(rgba.pathtrace.png));
+  await assert.rejects(evaluate(script, { contactShadow: {} }), /inside the pathtrace/);
+  const shaded = spawnSync(process.execPath, [cli, 'eval', '-', '--pt', clear, '--json', '--transparent',
+    '--contact-shadow', '-.5, 5e-1,0.75', '--glass-samples', '7', '--seed', '0', '-s', '2', '-W', '51', '-H', '31'],
+    { input: script, encoding: 'utf8' });
+  assert.equal(shaded.status, 0, shaded.stderr);
+  const contactShadow = { z: -.5, radius: .5, opacity: .75 };
+  assert.deepEqual(JSON.parse(shaded.stdout).pathtrace, { ...report.pathtrace, seed: 0, transparent: true,
+    contact_shadow: contactShadow });
+  const contact = await evaluate(script, { glb: false, width: 51, height: 31,
+    pathtrace: { transparent: true, seed: 0, samples: 2, glassSamples: 7, contactShadow } });
+  assert.deepEqual(contact.pathtrace.stats.contact_shadow, contactShadow);
+  assert.deepEqual(readFileSync(clear), Buffer.from(contact.pathtrace.png));
   for (const seed of [0, 4294967295]) {
     const shotPath = join(dir, 'seed.png');
     const cliSeed = spawnSync(process.execPath, [cli, 'eval', '-', '--pathtrace', shotPath, '--json',

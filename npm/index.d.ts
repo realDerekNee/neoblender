@@ -128,7 +128,7 @@ export function openLightMix(bytes: Uint8Array): LightMix;
 export interface LightMix {
   /** glassSamples is present for larger glass budgets. Native seeds outside
    *  the JS sampling range are returned as exact decimal strings in seed64. */
-  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples' | 'seed' | 'transparent'>> &
+  readonly settings: Readonly<Required<Omit<PathtraceOptions, 'frame' | 'glassSamples' | 'seed' | 'transparent' | 'contactShadow'>> &
     Pick<PathtraceOptions, 'glassSamples'> &
     ({ seed: number; seed64?: never } | { seed?: never; seed64: string })>;
   /** Original layered capture and display settings, without preview edits. */
@@ -142,6 +142,16 @@ export interface LightMix {
   free(): void;
 }
 
+/** Ambient contact on an invisible horizontal plane. */
+export interface ContactShadow {
+  /** Height of the receiver in world units. */
+  z: number;
+  /** Maximum occluder distance in world units, strictly positive. */
+  radius: number;
+  /** Shadow strength from zero to one, inclusive. */
+  opacity: number;
+}
+
 export interface PathtraceOptions {
   width?: number;
   height?: number;
@@ -150,6 +160,8 @@ export interface PathtraceOptions {
   glassSamples?: number;
   /** Straight-alpha still. The world remains visible through glass and in reflections. */
   transparent?: boolean;
+  /** Requires transparent: true and the "contact-shadow" feature. */
+  contactShadow?: ContactShadow;
   /** CPU sample pattern, 0 through 4294967295. Default 42. */
   seed?: number;
   frame?: number;
@@ -167,6 +179,8 @@ export interface PathtraceResult {
     agx_profile?: string;
     /** Present when a transparent film was requested. */
     transparent?: true;
+    /** Actual settings in single precision, only for a contact shadow. */
+    contact_shadow?: ContactShadow;
     /** Present for an explicitly selected sample pattern. */
     seed?: number;
     /** Both counts are present only when the glass budget exceeds the base. */

@@ -10,6 +10,7 @@ if (!features().includes('pathtrace')) {
   assert.equal(features().includes('glass-samples'), false);
   assert.equal(features().includes('pathtrace-seed'), false);
   assert.equal(features().includes('transparent-film'), false);
+  assert.equal(features().includes('contact-shadow'), false);
   assert.throws(() => scene.renderPathtrace({ transparent: true }), /path tracer/);
   assert.throws(() => scene.renderPathtrace({ samples: 1, seed: 0 }), /path tracer/);
   assert.equal(features().includes('agx-lut'), false);
@@ -30,6 +31,17 @@ scene.eval(script);
 assert.ok(features().includes('glass-samples'));
 assert.ok(features().includes('pathtrace-seed'));
 assert.ok(features().includes('transparent-film'));
+assert.ok(features().includes('contact-shadow'));
+const plane = { z: -.75, radius: .5, opacity: .875 };
+assert.throws(() => scene.renderPathtrace({ ...size, contactShadow: plane }), /transparent/);
+assert.throws(() => scene.captureLightMix({ ...size, contactShadow: plane }), /contactShadow/);
+assert.throws(() => scene.createPreview({ contactShadow: plane }), /contactShadow/);
+for (const contactShadow of [null, 1, false, {}, [], [0, 1, .5], { ...plane, x: 0 },
+  { z: 0, height: 1, opacity: 1 }, { ...plane, z: Infinity }, { ...plane, z: 1e60 },
+  { ...plane, radius: 1e-80 }, { ...plane, radius: -1 }, { ...plane, radius: '.5' },
+  { ...plane, opacity: null }, { ...plane, opacity: -1e-80 }, { ...plane, opacity: 1.00000001 }]) {
+  assert.throws(() => scene.renderPathtrace({ ...size, transparent: true, contactShadow }), /contactShadow/);
+}
 for (const transparent of [null, 0, 1, 'true', 'false', {}]) {
   assert.throws(() => scene.renderPathtrace({ ...size, transparent }), /transparent must be a boolean/);
 }
@@ -50,6 +62,18 @@ try {
   assert.deepEqual(a.png, b.png);
   const alpha = data => decodePng(data.png).rgba.filter((_, i) => i % 4 === 3);
   const cover = alpha(a);
+  assert.ok(!('contact_shadow' in a.stats));
+  const matte = product.renderPathtrace({ ...options, contactShadow: plane, seed: 42 });
+  assert.deepEqual(matte.stats.contact_shadow, plane);
+  assert.equal(matte.stats.seed, 42);
+  assert.equal(matte.stats.transparent, true);
+  assert.equal(matte.stats.requested_glass_spp, 17);
+  const grounded = alpha(matte);
+  assert.ok(grounded.some((v, i) => v > 0 && cover[i] === 0));
+  assert.ok(grounded.every((v, i) => v >= cover[i]));
+  assert.deepEqual(matte.png, product.renderPathtrace({ ...options, contactShadow: plane }).png);
+  assert.deepEqual(a.png, product.renderPathtrace({ ...options, contactShadow: { ...plane, opacity: 0 } }).png);
+  assert.ok(!('contact_shadow' in product.renderPathtrace(options).stats));
   assert.ok(cover.includes(0) && cover.includes(255) && cover.some(v => v > 0 && v < 255));
   assert.deepEqual(cover, alpha(product.renderPathtrace({ ...options, denoise: false })));
   const bg = product.renderPathtrace({ ...options, transparent: false });
