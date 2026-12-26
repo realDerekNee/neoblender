@@ -9,6 +9,8 @@ neoblender-image = { path = "../neoblender-image" }
 neoblender-kernel = { path = "../neoblender-kernel" }
 rayon.workspace = true
 flate2.workspace = true
+memchr = "2"
+miniz_oxide = { version = "0.9", features = ["block-boundary"] }
 adler2 = "2"
 arrayvec = "0.7"
 crc32fast = "1.5"
