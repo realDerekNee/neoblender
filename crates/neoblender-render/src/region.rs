@@ -227,6 +227,8 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions, back
         // units. An absent focus distance uses the target, not zero.
         "thin_lens": cam.dof_fstop.filter(|fs| *fs > 0.0)
             .map(|_| (cam.lens_mm, scene.units.to_meters_scale(), cam.dof_focus_dist)),
+        "defocus_revision": (denoise && !background.is_transparent()
+            && cam.dof_fstop.is_some_and(|s| s > 0.)).then_some(1),
         // Frame-wide looks: a region with another look, haze or sky than its surroundings would show a seam.
         "look": scene.environment.look,
         "haze": scene.environment.haze,
@@ -332,6 +334,12 @@ fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
 /// Differences between the last render's settings and this render's (empty when they agree).
 fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
     let mut out = Vec::new();
+    if last["device"] == "cpu"
+        && matches!(last["denoiser"].as_str(), Some("atrous" | "guided"))
+        && last["defocus_revision"] != now["defocus_revision"]
+    {
+        out.push("depth-of-field filter".to_string());
+    }
     for (key, what) in [
         ("width", "width"),
         ("height", "height"),
@@ -572,7 +580,10 @@ pub fn render_over_with_background(
         .look
         .as_ref()
         .map_or(0, |l| crate::look::region_margin(l, w, h));
-    let border = background.border(scene, denoise).saturating_add(look);
+    let mut border = background.border(scene, denoise).saturating_add(look);
+    if !now["defocus_revision"].is_null() && matches!(denoiser.as_str(), "atrous" | "guided") {
+        border = border.saturating_add(crate::pathtracer::defocus::SUPPORT);
+    }
     let checks = adaptive_checks(opts.samples.max(1), denoise);
     let margin = margin_for(&denoiser, checks).saturating_add(border);
     let window = window_for(region, margin, w, h);
@@ -709,6 +720,16 @@ mod tests {
             *v = (k as u32).wrapping_mul(2654435761).rotate_left(seed as u32) as u8;
         }
         i
+    }
+
+    #[test]
+    fn old_guided_lens_records_cannot_be_patched_across_filters() {
+        let old = json!({"device":"cpu","denoiser":"guided"});
+        let now = json!({"defocus_revision":1});
+        assert_eq!(setting_mismatches(&old, &now), ["depth-of-field filter"]);
+        assert!(setting_mismatches(&old, &json!({"defocus_revision":null})).is_empty());
+        assert!(setting_mismatches(&json!({"device":"cpu","denoiser":"oidn"}), &now).is_empty());
+        assert!(setting_mismatches(&json!({"device":"metal","denoiser":"guided"}), &now).is_empty());
     }
 
     #[test]

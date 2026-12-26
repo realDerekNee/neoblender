@@ -19,6 +19,8 @@ pub(super) trait Record {
     fn pixel(&mut self, _index: usize) {}
     fn contribution(&mut self, _source: Emitter, _rgb: [f32; 3]) {}
     fn depth(&mut self, _distance: f32) {}
+    // First visible surface after null or camera-invisible events.
+    fn primary(&mut self, _distance: f32, _direction: [f32; 3]) {}
     // Replace the full sample prefix, including prior adaptive passes.
     fn world_sums(&mut self, _index: usize, _color: [f32; 3], _depth: f32) {}
     fn clear_background(&self) -> bool {
