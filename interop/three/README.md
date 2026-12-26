@@ -58,8 +58,12 @@ remains available without it. USDA includes focal length, f-stop and
 focus distance samples.
 
 The bundled `neoblender three export` viewer plays vertical field-of-view
-tracks in both raw and meshopt-compressed GLB files. Compression remaps the
-camera index and keeps the first projection as the fallback. Three.js r185
+tracks in both raw and meshopt-compressed GLB files. The CLI computes the
+vertical angles at the recorded width and height. Match that aspect in the
+viewport to see the same horizontal framing. A recorded static FOV applies
+only to the first camera. Orbit controls follow changes in roll between
+gestures. Compression remaps the camera index and keeps the first projection
+as the fallback. Three.js r185
 skips these channels by default. For a custom Three.js viewer, copy
 `camera-zoom.mjs` alongside the application and bind it before the first
 mixer action.

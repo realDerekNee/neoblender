@@ -383,6 +383,17 @@ impl Capture {
         Ok(scene)
     }
 
+    // Use the capture gate for both the fallback projection and every
+    // zoom key, even when the viewer only gets a selected snapshot.
+    fn into_viewer_scene(self, i: usize) -> Result<(Scene, f64), String> {
+        let aspect = self.width as f64 / self.height as f64;
+        let scene = match self.rigid() {
+            Some(timeline) => self.into_timeline(timeline)?,
+            None => self.into_scene(i)?,
+        };
+        Ok((scene, aspect))
+    }
+
     fn rigid(&self) -> Option<RigidTimeline> {
         let first = &self.frames[0];
         // Timeline targets are names. Never let overlapping identities
@@ -1002,19 +1013,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 b.exec_bpy(&format!("import bpy\nbpy.ops.wm.open_mainfile(filepath={src}, use_scripts=False)\nbpy.ops.export_scene.gltf(filepath={dst}, export_format='GLB', export_cameras=True, export_lights=True, export_animations=True, export_import_convert_lighting_mode='COMPAT')"), None)?;
             } else {
                 let input = std::fs::read(source).map_err(|e| e.to_string())?;
-                let scene = match Document::read(&input, |_| Ok(()))? {
-                    Document::Native(scene) => *scene,
+                let (scene, aspect) = match Document::read(&input, |_| Ok(()))? {
+                    Document::Native(scene) => (*scene, 4. / 3.),
                     Document::Capture(b) => {
                         let i = frame_index(args, b.frames.len())?;
                         hints = Some(viewer_hints(&input, i)?);
-                        match b.rigid() {
-                            Some(timeline) => b.into_timeline(timeline)?,
-                            None => b.into_scene(i)?,
-                        }
+                        b.into_viewer_scene(i)?
                     }
                 };
                 drop(input);
-                neoblender_export::export_glb(&scene, &glb)?;
+                neoblender_export::export_with_aspect(&scene, &glb, None, aspect)?;
                 // Three.js PMREM needs a non-degenerate, power-of-two
                 // equirectangular map, even for a constant world. Bake strength
                 // into the texels instead of exporting the pre-strength cache.
@@ -1121,6 +1129,22 @@ mod tests {
             materials: BTreeMap::new(),
             frames,
         }
+    }
+
+    #[test]
+    fn viewer_preserves_capture_gate_for_zoom_and_selected_snapshot() {
+        let (scene, aspect) = zoom_capture().into_viewer_scene(1).unwrap();
+        assert_eq!(aspect, 1.5);
+        assert_eq!(scene.timeline.start_frame, 0);
+        assert_eq!(scene.timeline.end_frame, 2);
+        let mut capture = zoom_capture();
+        (capture.width, capture.height) = (90, 160);
+        capture.frames[1].render.exposure = 1.;
+        let (scene, aspect) = capture.into_viewer_scene(1).unwrap();
+        assert_eq!(aspect, 9. / 16.);
+        assert_eq!(scene.timeline.start_frame, 1);
+        assert_eq!(scene.timeline.end_frame, 1);
+        assert_eq!(scene.cameras[0].lens_mm, 47.);
     }
 
     #[test]
