@@ -1,6 +1,9 @@
 """Synthetic receipts and arrays only. No device, worker or queue access."""
 import json
 import unittest
+from unittest.mock import Mock
+from pathlib import Path
+import tempfile
 
 import numpy as np
 
@@ -22,6 +25,19 @@ def fixture(cpu=False):
 
 
 class MotionTest(unittest.TestCase):
+    def test_stop_while_running(self):
+        with tempfile.TemporaryDirectory() as folder:
+            monitor = motion.DiskFloor(Mock(), Path(folder))
+            monitor.attach("native", 1)
+            worker = Mock()
+            msg = "nb: Metal shutter failed (incomplete), switching to individual frames"
+            (Path(folder) / "native.log").write_text(msg)
+            with self.assertRaises(ValueError):
+                monitor.wait(worker, .25)
+            worker.wait.assert_not_called()
+            with self.assertRaises(ValueError):
+                motion.verify(fixture() + msg, False)
+
     def test_worker_proof(self):
         self.assertEqual(motion.verify(fixture(), False)["verified_shutter_frames"], motion.N)
         self.assertEqual(motion.verify(fixture(True), True)["commands"], 0)

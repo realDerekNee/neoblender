@@ -35,6 +35,40 @@ names. `review.json` supplies human findings, preferred zoom centers,
 version labels and optional scene-directory overrides. The page and CSV
 are generated in `review/` using original images and actual worker results.
 
+## Small device regressions
+
+Use [the pinned fixtures](https://github.com/realDerekNee/neoblender/tree/9f7476a1f47eb5bef40485c7785654f0afc7a3df/fixtures72)
+in a private folder. Verify them against the tree before running any code.
+Run `python3 -B hdr73.py` there to make the standard HDR pair. Use the
+same validated candidate and a fresh result directory per case. Inspect
+the ticket and result before starting another case.
+
+* `lens72.py --scene lens` runs the 24 mm hold, stepped cut and linear
+  zoom in that order at one and four shutter steps. The stepped frame
+  should match the hold. The linear zoom must produce a different silhouette.
+* `audit73.py --scene mask`, `hidden` or `hdr` checks the masked emitter,
+  the three center EXR passes or the actual shader selection respectively.
+  Equal HDR images alone do not prove use of two shader paths.
+* `lens72.py --scene dump` requires an intact sibling `lens` with a
+  working positive control. The requested local write targets a nonexistent
+  folder under this ticket's own scratch directory. It must never be used
+  to retry a failed GPU command. The other individual cases are `weight`,
+  `area` and `instanced`. The area test includes display history.
+* `adaptive72.py --scene adaptive` uses a zero shutter, NN denoising and
+  16 spp on the focus clip. Only the first frame exposes raw per-pixel
+  counters. Check the full-rate arm and the seven adjacent frame errors.
+  The two ordinary half-frame exposures do not exercise early stopping.
+
+Example invocation following a successful paired hardware probe
+
+```sh
+python3 -B scripts/gpu_review/lens72.py --artifacts "$PAIR" --inputs "$FIXTURES" \
+  --scene lens --out "$BATCH/work/lens"
+```
+
+Use the same flags for the other cases, changing the script, scene and
+output folder. Omit `--inputs` for `adaptive72.py`.
+
 ## Ten README scenes, offline inventory
 
 Run `python3 -B scripts/gpu_review/inventory.py` with Python 3.11 or newer.

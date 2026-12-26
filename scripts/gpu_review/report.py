@@ -22,13 +22,26 @@ def median(items):
     return statistics.median(values) if values else None
 
 
+def evidence(values):
+    """Keep the sampling and timing receipts, leaving local machine paths out."""
+    if isinstance(values, dict):
+        return {k: evidence(v) for k, v in values.items() if k not in ("missing_inputs", "camera_log")}
+    if isinstance(values, list):
+        return [evidence(v) for v in values]
+    if isinstance(values, str) and values.startswith("/"):
+        return Path(values).name
+    return values
+
+
 def describe(folder, scene, title, target, notes):
     source = folder / notes.get("path", scene)
     doc = load(source / "summary.json")
     metadata = {"scene": scene, "name": title, "size": " × ".join(map(str, target["res"])),
                 "frame": target["frame"], "notes": notes.get("notes", ""),
                 "state": notes.get("state", "未测"), "cap": doc.get("cap"), "images": {},
-                "rows": [], "extra": notes.get("extra", ""), "focus": notes.get("focus", [.5, .5])}
+                "rows": [], "extra": notes.get("extra", ""), "focus": notes.get("focus", [.5, .5]),
+                "blocked": doc.get("main", {}).get("status") == "blocked",
+                "reference": evidence(doc.get("reference")), "target": target}
     projects = "rounds" in doc
     samples = doc.get("rounds" if projects else "rows", [])
     if projects:
@@ -42,7 +55,9 @@ def describe(folder, scene, title, target, notes):
             metadata["images"][role] = source / str(choice) / (role + ".png")
     metadata["shown"] = choice
     for i, row in enumerate(samples):
-        entry = {"seed": row["seed"], "order": row["order"], "values": {}}
+        entry = {"seed": row["seed"], "order": row["order"], "values": {},
+                 "gates": evidence(row.get("gates")), "linear_pass": row.get("linear_pass"),
+                 "quality": row.get("quality"), "display_ms": row.get("process_ms", {}).get("display")}
         for role in ROLES:
             if projects:
                 arm = row["arms"].get(role, {})
@@ -50,11 +65,13 @@ def describe(folder, scene, title, target, notes):
                     continue
                 entry["values"][role] = dict(first=arm["first_ms"], warm=arm["warm_ms"],
                                              process=arm["process_ms"], linear=arm.get("linear"),
-                                             spp=arm["controls"].get("actual_mean_spp"))
+                                             spp=arm["controls"].get("actual_mean_spp"),
+                                             frames_ms=arm["raw_ms"], controls=evidence(arm["controls"]))
             else:
                 entry["values"][role] = dict(first=row["raw_ms"][role][0], warm=row["warm_ms"][role],
                                              process=row["process_ms"][role], linear=row["linear"][role],
-                                             spp=row["receipts"][role].get("actual_mean_spp"))
+                                             spp=row["receipts"][role].get("actual_mean_spp"),
+                                             frames_ms=row["raw_ms"][role], controls=evidence(row["receipts"][role]))
         metadata["rows"].append(entry)
     metadata["times"] = {role: median(r["values"][role]["warm"] for r in metadata["rows"]
                                        if role in r["values"]) for role in ROLES}
@@ -84,7 +101,7 @@ def make(root):
         figures = []
         for role in ROLES:
             p = s["images"][role]
-            if p.is_file():
+            if p.is_file() and p.stat().st_size > 32:
                 filename = name + "-" + role + ".png"
                 target_path = out / filename
                 if not target_path.exists():
@@ -93,7 +110,7 @@ def make(root):
                     raise RuntimeError(f"stale comparison file {filename}")
                 body = f'<img decoding="async" loading="lazy" src="{filename}" alt="{title} {labels[role]}">'
             else:
-                msg = "该接口不支持" if role == "main" and name not in ("phone_dark","perfume_glass","speaker_light") else "无本轮成片"
+                msg = "该接口不支持" if role == "main" and s["blocked"] else "无本轮成片"
                 body = f'<div class="empty">{msg}</div>'
             figures.append(f'<figure><div class="frame">{body}</div><figcaption>{labels[role]}</figcaption></figure>')
         times = "".join('<td>'+number(s["times"][r],1000,3)+'</td>' for r in ROLES)
@@ -104,9 +121,11 @@ def make(root):
                 v = row["values"].get(role, {})
                 linear = v.get("linear") or {}
                 metrics = [v.get(k) for k in ("first","warm","process")] + [linear.get(k) for k in ("noise_pct","bias_pct","worst_pct")]
+                status = "该接口不支持" if role == "main" and s["blocked"] else s["state"]
                 csvdata.append([title,s["size"],s["frame"],n if row["seed"] is not None else None,
-                                row["seed"]," / ".join(row["order"]),role,s["cap"],json.dumps(v.get("spp")),
-                                *metrics,s["state"],s["notes"]])
+                                row["seed"]," / ".join(row["order"]),role,s["cap"],
+                                "未知" if v.get("spp") is None else json.dumps(v["spp"]),
+                                *metrics,status,s["notes"]])
                 if v:
                     measures.append(f'<tr><th>{n} · {row["seed"]} · {labels[role]}</th>'+''.join(f'<td>{number(x)}</td>' for x in metrics)+'</tr>')
         data = ""

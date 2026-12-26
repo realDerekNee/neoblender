@@ -3,6 +3,8 @@ import argparse
 import json
 import re
 import shutil
+import subprocess
+import time
 from pathlib import Path
 
 import numpy as np
@@ -17,25 +19,36 @@ W, H, N, SPP = 224, 128, 8, 8
 MINIMUM = 4_000_000_000
 LIMIT = 100
 ORDER = {"zoom": ("main", "candidate"), "focus": ("candidate", "main")}
+FAILED = re.compile(r"NB_REVIEW_LIMIT|retrying|fallback|unavailable|falling back|"
+                    r"animation frame \d+ failed|Metal [^\n]*failed|switching to individual frames", re.I)
 
 
 class DiskFloor:
     """Ticket.call polls this hook while it owns the worker's process group."""
 
-    def __init__(self, queue):
+    def __init__(self, queue, folder):
         self.queue = queue
+        self.folder = folder
 
     def attach(self, tag, pid):
         self.queue.check_space()
+        self.log = self.folder / "native.log" if tag == "native" else None
 
     def wait(self, process, timeout):
         self.queue.check_space()
-        process.wait(timeout=min(.25, timeout))
+        end = time.monotonic() + min(.25, timeout)
+        while True:
+            if self.log:
+                check(not FAILED.search(self.log.read_text(errors="replace")), "aborting failed animation")
+            try:
+                return process.wait(timeout=max(0, min(.02, end - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= end:
+                    raise
 
 
 def verify(text, cpu):
-    check(not re.search(r"NB_REVIEW_LIMIT|retrying|fallback|unavailable|falling back|"
-                        r"animation frame \d+ failed", text, re.I), "worker warning or GPU error")
+    check(not FAILED.search(text), "worker warning or GPU error")
     devices = re.findall(r"^NB_REVIEW_DEVICE rt=(\d+) limit_ms=([\d.]+) name=(.+) registry=([1-9]\d*)$", text, re.M)
     commands = re.findall(r"^NB_REVIEW_COMMANDS count=(\d+) peak_ms=([\d.]+) submitted=(\d+)$", text, re.M)
     check(len(devices) == len(commands) == text.count("NB_REVIEW_DEVICE") == text.count("NB_REVIEW_COMMANDS") == 1,
@@ -75,7 +88,7 @@ def render(queue, scene, role, worker, out, ffmpeg):
     target.mkdir()
     video = target / "shot.mp4"
     env = clean_env()
-    env.update(TMPDIR=str(target), NB_CACHE_DIR=str(target / "cache"),
+    env.update(HOME=str(target), TMPDIR=str(target), NB_CACHE_DIR=str(target / "cache"),
                NB_REVIEW_GUARD_MS=str(LIMIT), NB_BENCH_STOP_ON_RESET="1",
                NB_ANIM_LOG_COUNTS="1", NB_VIDEO_RGB="1", NB_DENOISER="guided" if cpu else "metal-nn")
     args = [worker, "eval", scene, "--mp4", video, "--mp4-pathtrace", "--json",
@@ -83,7 +96,7 @@ def render(queue, scene, role, worker, out, ffmpeg):
             "--shutter", "0.5", "--motion-steps", 8 if cpu else 2]
     with queue.take(f"{scene.stem}-{role}") as t:
         check(t.memory is None, "unexpected memory monitor")
-        t.memory = DiskFloor(queue)
+        t.memory = DiskFloor(queue, t.path)
         try:
             receipt = verify(t.call("native", args, env), cpu)
             queue.check_space()

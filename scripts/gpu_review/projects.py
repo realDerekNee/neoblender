@@ -121,6 +121,8 @@ def worker(artifacts, scratch, summary):
         shutil.copyfile(path, huge / path.name)
     (huge / "bridge").symlink_to(HUGE / "bridge", target_is_directory=True)
     (root / "bench/integrated").symlink_to(ROOT / "bench/integrated", target_is_directory=True)
+    # mesh_displacement imports surface_maps relative to its worker copy.
+    (root / "bench/production").symlink_to(ROOT / "bench/production", target_is_directory=True)
     shutil.copyfile(ROOT / "bench/first_frame/bulk_mesh.py", first / "bulk_mesh.py")
     binary = artifacts / "candidate/instanced"
     check(os.access(binary, os.X_OK), "candidate/instanced is absent or not executable")

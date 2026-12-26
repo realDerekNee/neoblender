@@ -130,7 +130,7 @@ def render_neo(ctx, folder, binary, role, seed, index, receipt):
     env = dict(ctx.env, NB_RENDER_CORE="1", NB_DEBUG="1", NB_DENOISER="quality",
                NB_OIDN_DEVICE="metal", NB_ADAPTIVE="0.01", NB_ADAPTIVE_MIN="0",
                NB_FILTER_GLOSSY="1", NB_CACHE_DIR=str(ctx.scratch / ("cache-" + role)),
-               TMPDIR=str(ctx.scratch))
+               HOME=str(dest), TMPDIR=str(ctx.scratch))
     receipt.update(ticket=label, role=role, status="incomplete", request=job)
     try:
         with ctx.queue.take(label) as ticket:

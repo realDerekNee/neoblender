@@ -83,7 +83,8 @@ def probe(args, report):
     q = studio_fifo(CONTEXT).Queue(args.out, minimum=FLOOR)
     env = dict(clean_env(), **PACED, BENCH_REQUIRE_GPU="1", BENCH_DEVICE="gpu", NB_DEBUG="1",
                NB_REVIEW_GUARD_MS="100", NB_STILL_METALLIB="1", DENOISE="0", NB_WAVEFRONT="1",
-               NB_RENDER_CORE="0", NB_CORE_TRACE="0", TMPDIR=str(args.out), NB_CACHE_DIR=str(args.out / "cache"))
+               NB_RENDER_CORE="0", NB_CORE_TRACE="0", HOME=str(args.out),
+               TMPDIR=str(args.out), NB_CACHE_DIR=str(args.out / "cache"))
     saved = data(ROOT / "bench/unified/controls.json")["phone_dark"]
     scene = ROOT / "bench/scenes/q01_glass_transmission.nb"
     with q.take("pair-rt-preflight") as t:
@@ -98,6 +99,9 @@ def probe(args, report):
             report["embedded"] = compiled
             for side in SIDES:
                 opts = env.copy()
+                home = args.out / ("home-" + side)
+                home.mkdir()
+                opts.update(HOME=str(home), NB_CACHE_DIR=str(home / "cache"))
                 if side == "candidate":
                     opts["NB_SCENE_TRANSPORT"] = flag(saved)
                 log = t.call(side, [args.artifacts / side / "gpu_bench", "still", scene,
@@ -131,7 +135,9 @@ def main():
     args = parser.parse_args()
     args.artifacts = args.artifacts.resolve()
     args.out = args.out.resolve()
-    check(shutil.disk_usage(args.artifacts).free >= FLOOR, "less than 4 GB")
+    # The floor is for rendering. Static inspection never launches a packaged executable.
+    if args.probe:
+        check(shutil.disk_usage(args.out.parent).free >= FLOOR, "less than 4 GB")
     args.out.mkdir()
     report = verify_package(args)
     report["status"] = "package_verified"

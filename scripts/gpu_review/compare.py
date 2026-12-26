@@ -229,7 +229,9 @@ def measure(ctx, ref, binaries, folder, index, seed, *, process_guard=None):
                                   sampling=cy["sampling"], adaptive_checks=None)
         for role in order:
             if process_guard is not None:
-                ctx.env["NB_CACHE_DIR"] = str(folder / "cache" / role)
+                home = folder / "cache" / role
+                home.mkdir(parents=True, exist_ok=True)
+                ctx.env.update(HOME=str(home), NB_CACHE_DIR=str(home))
             if role == "main":
                 films[role], hashes[role], clocks[role], peaks[role], receipts[role] = main_film(
                     ctx, t, binaries[role], seed)
