@@ -10,6 +10,48 @@ fn position(s: &SceneSession) -> &AnimTrack {
 }
 
 #[test]
+fn replaying_a_continuation_keeps_the_previous_motion() {
+    let mut s = EditorSession::new();
+    s.eval_script(
+        r#"a=cube(1)|ground()
+           anim(a,0..10,move=(2,0,0),ease="linear")"#,
+        true,
+    )
+    .unwrap();
+    let second = r#"anim(a,10..20,move=(8,0,0),ease="linear")"#;
+    s.eval_script(second, false).unwrap();
+    let before = s.scene.animations.clone();
+    let (_, diff) = s.eval_script(second, false).unwrap();
+    assert_eq!(position(&s).sample(5.), Some([1., 0., 0.]));
+    assert_eq!(position(&s).sample(10.), Some([2., 0., 0.]));
+    assert_eq!(position(&s).sample(15.), Some([5., 0., 0.]));
+    assert_eq!(s.scene.animations, before);
+    assert!(!diff.anim_changed);
+}
+
+#[test]
+fn appending_explicit_endpoints_matches_replacing_the_same_span() {
+    let mut s = EditorSession::new();
+    s.eval_script(
+        r#"a=cube(1)|ground()
+           anim(a,0..10,move=(2,0,0))
+           cam("c",lens=30)
+           anim_cam("c",0..10,lens=(30,50))"#,
+        true,
+    )
+    .unwrap();
+    let second = r#"anim(a,10..20,from_pos=(3,0,0),to_pos=(8,0,0))
+                    anim_cam("c",10..20,lens=(60,80),ease="linear")"#;
+    s.eval_script(second, false).unwrap();
+    assert_eq!(s.evaluate_frame(10.).camera_optics.lens_mm, Some(60.));
+    assert_eq!(s.evaluate_frame(15.).camera_optics.lens_mm, Some(70.));
+    assert_eq!(position(&s).sample(10.), Some([3., 0., 0.]));
+    let before = s.scene.animations.clone();
+    s.eval_script(second, false).unwrap();
+    assert_eq!(s.scene.animations, before);
+}
+
+#[test]
 fn repeated_ranges_replace_their_interior_and_keep_the_following_ease() {
     let mut s = EditorSession::new();
     s.eval_script(

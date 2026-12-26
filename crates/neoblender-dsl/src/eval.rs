@@ -21,6 +21,7 @@ mod snapshot;
 mod tracks;
 mod transaction;
 use placement::Support;
+use tracks::Start;
 
 #[derive(Debug, Clone)]
 pub struct MeshPart {
@@ -2970,7 +2971,16 @@ impl SceneSession {
                     "y" => end[1] += deg,
                     _ => end[2] += deg,
                 }
-                self.push_track(&target_id, AnimChannel::RotationDeg, f0, base, f1, end, ease);
+                self.push_track(
+                    &target_id,
+                    AnimChannel::RotationDeg,
+                    f0,
+                    base,
+                    f1,
+                    end,
+                    ease,
+                    Start::Continue,
+                );
                 Ok(Value::Unit)
             }
             "orbit_cam" => {
@@ -3011,7 +3021,7 @@ impl SceneSession {
                         easing: Easing::Linear,
                     });
                 }
-                self.put_keys(&cam_id, AnimChannel::CameraPos, pos_kfs);
+                self.put_keys(&cam_id, AnimChannel::CameraPos, pos_kfs, a.track_start("start_angle"));
                 self.push_track(
                     &cam_id,
                     AnimChannel::CameraTarget,
@@ -3020,6 +3030,7 @@ impl SceneSession {
                     f1,
                     target,
                     Easing::Linear,
+                    a.track_start("target"),
                 );
                 Ok(Value::Unit)
             }
@@ -3041,7 +3052,7 @@ impl SceneSession {
                         .unwrap_or([0.0, 0.0, 0.5]);
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
                 self.extend_timeline(f1);
-                self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease);
+                self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease, Start::Explicit);
                 self.push_track(
                     &cam_id,
                     AnimChannel::CameraTarget,
@@ -3050,6 +3061,7 @@ impl SceneSession {
                     f1,
                     target,
                     Easing::Linear,
+                    a.track_start("target"),
                 );
                 Ok(Value::Unit)
             }
@@ -3079,7 +3091,7 @@ impl SceneSession {
                         easing: ease,
                     });
                 }
-                self.put_keys(&target_id, AnimChannel::Translation, kfs);
+                self.put_keys(&target_id, AnimChannel::Translation, kfs, Start::Explicit);
                 Ok(Value::Unit)
             }
             "oscillate" => {
@@ -3115,7 +3127,7 @@ impl SceneSession {
                         easing: Easing::Linear,
                     });
                 }
-                self.put_keys(&target_id, AnimChannel::Translation, kfs);
+                self.put_keys(&target_id, AnimChannel::Translation, kfs, Start::Continue);
                 Ok(Value::Unit)
             }
             "pose" => {
@@ -3138,7 +3150,16 @@ impl SceneSession {
                         .as_vec3("to")?;
                 let ease = Easing::from_name(&a.str_or(99, "interpolation", &a.str_or(99, "ease", "cubic_in_out")?)?);
                 self.extend_timeline(f1);
-                self.push_track(&rig_id, AnimChannel::BoneRotDeg { bone }, f0, from, f1, to, ease);
+                self.push_track(
+                    &rig_id,
+                    AnimChannel::BoneRotDeg { bone },
+                    f0,
+                    from,
+                    f1,
+                    to,
+                    ease,
+                    a.track_start("from"),
+                );
                 Ok(Value::Unit)
             }
             "ik" => {
@@ -3188,6 +3209,7 @@ impl SceneSession {
                     f1,
                     to,
                     ease,
+                    a.track_start("from"),
                 );
                 Ok(Value::Unit)
             }

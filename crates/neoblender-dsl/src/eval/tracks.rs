@@ -4,6 +4,14 @@ use super::{EvalArgs, SceneSession, Value};
 use neoblender_ir::{AnimChannel, AnimTrack, Easing, Keyframe, Timeline};
 use std::collections::HashMap;
 
+// At an existing key, an implicit start continues the previous leg.
+// A start supplied by the author replaces the value at that frame.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Start {
+    Continue,
+    Explicit,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(super) struct Index(Option<HashMap<(String, AnimChannel), usize>>);
 
@@ -46,6 +54,14 @@ impl Index {
 }
 
 impl EvalArgs {
+    pub(super) fn track_start(&self, name: &str) -> Start {
+        if self.kw.contains_key(name) {
+            Start::Explicit
+        } else {
+            Start::Continue
+        }
+    }
+
     fn leg(
         &self,
         rest: [f64; 3],
@@ -177,24 +193,27 @@ impl SceneSession {
         let channels = [
             (
                 AnimChannel::Translation,
+                a.track_start("from_pos"),
                 a.leg(rest.translation, "from_pos", "move", "to_pos")?,
             ),
             (
                 AnimChannel::RotationDeg,
+                a.track_start("from_rot"),
                 a.leg(rest.rotation_deg, "from_rot", "rot", "to_rot")?,
             ),
             (
                 AnimChannel::Scale,
+                a.track_start("from_scale"),
                 a.leg(rest.scale, "from_scale", "scale", "to_scale")?,
             ),
         ];
-        if channels.iter().all(|(_, leg)| leg.is_none()) {
+        if channels.iter().all(|(_, _, leg)| leg.is_none()) {
             return Err("anim: expected move, rot, scale, to_pos, to_rot or to_scale".into());
         }
         self.extend_timeline(f1);
-        for (channel, leg) in channels {
+        for (channel, boundary, leg) in channels {
             if let Some((start, end)) = leg {
-                self.push_track(&target, channel, f0, start, f1, end, ease);
+                self.push_track(&target, channel, f0, start, f1, end, ease, boundary);
             }
         }
         Ok(Value::Unit)
@@ -293,7 +312,7 @@ impl SceneSession {
         }
         self.extend_timeline(f1);
         for (channel, start, end) in legs {
-            self.push_track(&id, channel, f0, [start; 3], f1, [end; 3], easing);
+            self.push_track(&id, channel, f0, [start; 3], f1, [end; 3], easing, Start::Explicit);
         }
         Ok(Value::Unit)
     }
@@ -325,6 +344,7 @@ impl SceneSession {
         f1: f64,
         to: [f64; 3],
         easing: Easing,
+        boundary: Start,
     ) {
         let mut keys = Vec::with_capacity(2);
         if f0 != f1 {
@@ -339,10 +359,10 @@ impl SceneSession {
             value: to,
             easing: if f0 == f1 { easing } else { Easing::Linear },
         });
-        self.put_keys(id, channel, keys);
+        self.put_keys(id, channel, keys, boundary);
     }
 
-    pub(super) fn put_keys(&mut self, id: &str, channel: AnimChannel, mut keys: Vec<Keyframe>) {
+    pub(super) fn put_keys(&mut self, id: &str, channel: AnimChannel, mut keys: Vec<Keyframe>, boundary: Start) {
         // A generated path with zero duration can contain many coincident
         // samples. The last requested value wins, as it does on export.
         keys.dedup_by(|next, earlier| {
@@ -377,8 +397,9 @@ impl SceneSession {
                 return;
             }
             if last.frame == start && start < end {
-                // Continue from the previous pose. The new easing governs
-                // the following interval, not the one that led up to it.
+                if boundary == Start::Explicit {
+                    last.value = keys[0].value;
+                }
                 last.easing = keys[0].easing;
                 old.extend(keys.into_iter().skip(1));
                 return;
@@ -388,6 +409,11 @@ impl SceneSession {
         // unrelated earlier and later legs, including the outgoing easing.
         let lo = old.partition_point(|k| k.frame < start);
         let hi = old.partition_point(|k| k.frame <= end);
+        // Replaying an appended interval must not reset its shared start
+        // to the rest pose. Single keys are always explicit corrections.
+        if boundary == Start::Continue && start < end && lo < hi && old[lo].frame == start {
+            keys[0].value = old[lo].value;
+        }
         if hi < old.len() && hi > lo && old[hi - 1].frame == end {
             keys.last_mut().unwrap().easing = old[hi - 1].easing;
         }
