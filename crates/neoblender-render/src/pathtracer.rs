@@ -4750,10 +4750,12 @@ fn trace_recorded<const SPLIT: bool>(
                 continue;
             }
         }
-
+        // Only accepted camera hits contribute a lens footprint. Resolve
+        // it after all null-surface continuations, before recording coverage.
         if !covered && camera_ray {
             band.primary(path_len, d);
         }
+
         covered = true;
         if band.coverage_only() {
             break;
