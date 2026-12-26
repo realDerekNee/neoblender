@@ -79,6 +79,15 @@ the full timeline regardless of the video range. When the clip needs
 individual snapshots, those two formats receive frame 7 only. The CLI
 warns about that choice.
 
+Use `--filmstrip sheet.png` for a nine-view Studio preview of the entire
+capture, independently of `--frame`, `--mp4-range` and other outputs.
+Rigid motion uses the ordinary timeline, including subframes. When the
+scene needs individual snapshots, each cell uses the nearest recorded
+frame, rounding halfway cases up. A short recording can repeat a frame.
+Each badge gives the source frame number. Studio previews use their own
+lighting and a pinhole camera. Path-tracing exposure and depth of field
+apply to the traced outputs.
+
 The command transfers existing mesh and material buffers from the capture
 pool to the stage and back as needed. A sampled movie can share CPU geometry
 between views with changing lights, exposure or camera. A mesh, object,
