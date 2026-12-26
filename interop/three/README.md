@@ -36,6 +36,33 @@ The browser executes the supplied project's JavaScript: use trusted projects.
 A compiled renderer whose render function cannot be intercepted is reported as
 a failure, rather than an empty conversion.
 
+## Zoom, focus and shutter
+
+For a rigid capture, a changing perspective FOV uses a focal-length
+track. The browser captures the effective FOV, including camera zoom.
+The format also accepts per-frame positive `dof_focus_dist` (scene units)
+and `dof_fstop` values. Ordinary browser captures leave both unset.
+A post-processing depth-of-field effect is not converted automatically.
+
+```sh
+neoblender render captured.json --device cpu --mp4 zoom.mp4 -s 12 --shutter 0.5 --motion-steps 4
+neoblender render captured.json --device cpu --mp4 clean.mp4 -s 12 --temporal-filter=centered
+neoblender render captured.json --out zoom.glb --out zoom.usda
+```
+
+The sampled camera values are exact at integer frames. The renderer
+interpolates optical properties linearly between them for shutter samples.
+The temporal filter needs zero shutter. GLB zoom playback needs
+`KHR_animation_pointer` support in the viewer. The first projection
+remains available without it. USDA includes focal length, f-stop and
+focus distance samples.
+
+Changing the sensor, camera identity or presence of a depth-of-field
+field requires individual snapshots. Such clips support zero-shutter
+video and selected-frame GLB/USD export. The renderer rejects a
+nonzero shutter or a temporal filter before writing a movie when the
+source does not provide a stable rig.
+
 ## Contract and limitations
 
 The capture JSON has format `neoblender-three-capture-v1`: pooled IR meshes and

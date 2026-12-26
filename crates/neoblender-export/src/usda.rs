@@ -1,3 +1,5 @@
+mod camera;
+
 use neoblender_ir::{AnimChannel, AnimTrack, Easing, LightKind, Material, Scene, Vec3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as FmtWrite;
@@ -167,6 +169,11 @@ fn write_time_samples(out: &mut String, indent: &str, type_name: &str, attr_name
 
 /// Generate a complete OpenUSD ASCII (`.usda` 1.0) stage document as a String.
 pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
+    export_usda_string_with_aspect(scene, 4. / 3.)
+}
+
+/// Set the camera's film aspect to match the intended render gate.
+pub fn export_usda_string_with_aspect(scene: &Scene, aspect: f64) -> Result<String, String> {
     let fps = if scene.timeline.fps > 0.0 {
         scene.timeline.fps
     } else {
@@ -200,6 +207,7 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
     let _ = writeln!(out, "    endTimeCode = {}", fmt_num(end_tc));
     let _ = writeln!(out, "    metersPerUnit = {}", fmt_num(scene.units.to_meters_scale()));
     let _ = writeln!(out, "    startTimeCode = {}", fmt_num(start_tc));
+    let _ = writeln!(out, "    framesPerSecond = {}", fmt_num(fps));
     let _ = writeln!(out, "    timeCodesPerSecond = {}", fmt_num(fps));
     let _ = writeln!(out, r#"    upAxis = "Z""#);
     let _ = writeln!(out, ")\n");
@@ -399,6 +407,12 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
     let mut anim_scale: HashMap<String, Vec<(f64, [f64; 3])>> = HashMap::new();
 
     for track in &scene.animations {
+        if !matches!(
+            track.channel,
+            AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale
+        ) {
+            continue;
+        }
         let samples = sample_track_for_usd(track);
         if samples.is_empty() {
             continue;
@@ -579,34 +593,8 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
         }
     }
 
-    // 6. Export Cameras (if present)
-    if !scene.cameras.is_empty() {
-        let mut cam_names = HashSet::new();
-        let _ = writeln!(out, r#"    def Scope "Cameras""#);
-        out.push_str("    {\n");
-        for cam in &scene.cameras {
-            let ident = sanitize_usd_ident(&cam.id, &mut cam_names);
-            let _ = writeln!(out, r#"        def Camera "{}""#, ident);
-            out.push_str("        {\n");
-            let _ = writeln!(out, "            float focalLength = {}", fmt_num(cam.lens_mm));
-            let _ = writeln!(
-                out,
-                "            float horizontalAperture = {}",
-                fmt_num(cam.sensor_width_mm)
-            );
-            let _ = writeln!(
-                out,
-                "            double3 xformOp:translate = {}",
-                fmt_vec3(cam.position)
-            );
-            let _ = writeln!(
-                out,
-                r#"            uniform token[] xformOpOrder = ["xformOp:translate"]"#
-            );
-            out.push_str("        }\n");
-        }
-        out.push_str("    }\n\n");
-    }
+    // 6. Resolve camera orientation, depth of field and lens units.
+    camera::write(&mut out, scene, start_tc, end_tc, aspect)?;
 
     // 7. Export Lights (if present)
     if !scene.lights.is_empty() {
@@ -696,7 +684,12 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
 
 /// Export a NeoBlender `Scene` to an OpenUSD ASCII (`.usda`) file.
 pub fn export_usda(scene: &Scene, out_path: &Path) -> Result<(), String> {
-    let text = export_usda_string(scene)?;
+    export_usda_with_aspect(scene, out_path, 4. / 3.)
+}
+
+/// Export the stage with an explicit width-to-height camera ratio.
+pub fn export_usda_with_aspect(scene: &Scene, out_path: &Path, aspect: f64) -> Result<(), String> {
+    let text = export_usda_string_with_aspect(scene, aspect)?;
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)

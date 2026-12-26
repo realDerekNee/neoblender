@@ -441,6 +441,35 @@ With either option and dimensions of at least 4 × 4, call
 requires a new preview. The separate `renderPathtrace` method still takes a
 boolean for `denoise`.
 
+#### Click to focus
+
+Pass integer pixel coordinates in the preview's resolution, measured from
+the top left. Convert CSS coordinates to image pixels first if the canvas
+is scaled. You can pick before the first pass or while a pass is paused.
+
+```js
+function focusAt(frame, x, y) {
+  const distance = frame.focusDistance(x, y);
+  if (distance === undefined) return false;  // sky
+  return frame.setFocus({ distance, fstop: 1.4 });
+}
+```
+
+`focusDistance` casts one ray through the pixel center without lens blur
+or sampling the film. It skips camera-hidden surfaces and fully transparent
+texels. Partially transparent surfaces and glass can be picked. The distance
+is measured along the camera axis in scene units, so a front-facing wall
+has the same focus distance across the image.
+
+Use a positive distance and an f-stop of at least 0.1. Both must fit the
+normal range of a 32-bit float.
+`frame.setFocus(null)` disables depth of field. The preview keeps the frame's
+focal length, geometry and denoising mode. When the focus plane or aperture
+changes, `setFocus` returns `true` and resets both `samples` and `partialPixels`
+to zero. Complete a new pass before displaying the image. Equivalent settings
+return `false` and preserve all progress. Invalid settings and out-of-bounds
+pixels throw without changing the film.
+
 #### Pausing a pass
 
 A Worker can yield between short batches. `step(maxPixels)` traces the

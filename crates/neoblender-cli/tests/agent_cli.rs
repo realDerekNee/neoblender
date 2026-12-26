@@ -565,6 +565,74 @@ cam("c",pos=(0,-3,0),target=(0,0,0),lens=38)"#,
 }
 
 #[test]
+fn three_zoom_preserves_rigid_exports_and_checks_motion_before_writing() {
+    let dir = std::env::temp_dir().join(format!("nb-three-zoom-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            r#"p = cube(1)
+cam("c",pos=(0,-3,0),target=(0,0,0),lens=38,dof_focus=3,dof_fstop=2)"#,
+            true,
+        )
+        .unwrap();
+    let s = &session.scene;
+    let frame = |lens, focus, stop| {
+        let mut camera = s.cameras[0].clone();
+        camera.lens_mm = lens;
+        camera.dof_focus_dist = Some(focus);
+        camera.dof_fstop = Some(stop);
+        serde_json::json!({
+            "objects":s.objects,"cameras":[camera],"lights":s.lights,"environment":s.environment,
+            "render":{"look":"agx","exposure":0.}
+        })
+    };
+    let mut capture = serde_json::json!({
+        "format":"neoblender-three-capture-v1","fps":24,"width":80,"height":48,
+        "meshes":s.meshes,"materials":s.materials,"frames":[frame(38.,3.,2.),frame(56.,4.,4.)]
+    });
+    let path = dir.join("clip.json");
+    std::fs::write(&path, capture.to_string()).unwrap();
+    let run = |args: &[&str], success| {
+        let mut cli = Command::new(CLI);
+        cli.current_dir(&dir)
+            .env("NEOBLENDER_DAEMON", "0")
+            .env("NB_DEVICE", "cpu")
+            .env("NB_DISABLE_METAL", "1")
+            .env("NB_DENOISER", "atrous")
+            .args(["render", "clip.json", "--json", "--device", "cpu", "-s", "2"]);
+        run_cli(&mut cli, args, success)
+    };
+    run(&["--out", "shot.glb", "--out", "shot.usda", "--frame", "1"], true);
+    let glb = std::fs::read(dir.join("shot.glb")).unwrap();
+    let size = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let header = std::str::from_utf8(&glb[20..20 + size]).unwrap();
+    assert!(header.contains("/cameras/0/perspective/yfov"));
+    let usd = std::fs::read_to_string(dir.join("shot.usda")).unwrap();
+    for prop in ["focalLength", "focusDistance", "fStop"] {
+        assert!(usd.contains(&format!("{prop}.timeSamples")));
+    }
+    let filtered = run(&["--mp4", "out.mp4", "--temporal-filter"], true);
+    assert_eq!(filtered["artifacts"][0]["details"]["temporal_filter"], "cpu-reproject");
+    let dest = dir.join("out.mp4");
+    let original = std::fs::read(&dest).unwrap();
+    for args in [
+        vec!["--mp4", "out.mp4", "--temporal-filter", "--shutter", ".5"],
+        vec!["--mp4", "out.mp4", "--motion-steps", "0"],
+        vec!["--mp4", "out.mp4", "--shutter"],
+    ] {
+        run(&args, false);
+        assert_eq!(std::fs::read(&dest).unwrap(), original);
+    }
+    capture["frames"][1]["cameras"][0]["dof_fstop"] = Value::Null;
+    std::fs::write(path, capture.to_string()).unwrap();
+    let invalid = run(&["--mp4", "out.mp4", "--shutter", ".5"], false);
+    assert!(invalid["error"]["message"].as_str().unwrap().contains("rigid"));
+    assert_eq!(std::fs::read(dest).unwrap(), original);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn video_timings_cover_studio_and_explicit_cpu() {
     let dir = std::env::temp_dir().join(format!("nb-video-timing-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

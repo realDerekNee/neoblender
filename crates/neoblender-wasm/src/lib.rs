@@ -1035,6 +1035,23 @@ impl Preview {
         self.inner.partial_pixels()
     }
 
+    /// Axial distance in scene units at a top-left-origin pixel, or undefined for sky.
+    #[wasm_bindgen(js_name = focusDistance)]
+    pub fn focus_distance(&self, x: u32, y: u32) -> Result<Option<f32>, JsError> {
+        self.inner.focus_distance(x, y).map_err(|e| JsError::new(&e))
+    }
+
+    /// Supply both values to focus, or omit both to switch to a pinhole.
+    #[wasm_bindgen(js_name = setFocus)]
+    pub fn set_focus(&mut self, distance: Option<f64>, fstop: Option<f64>) -> Result<bool, JsError> {
+        let dof = match (distance, fstop) {
+            (Some(distance), Some(fstop)) => Some((distance, fstop)),
+            (None, None) => None,
+            _ => return Err(JsError::new("setFocus needs both distance and fstop")),
+        };
+        self.inner.set_focus(dof).map_err(|e| JsError::new(&e))
+    }
+
     /// Trace up to max_pixels. Returns zero on reaching the next full pass.
     pub fn step(&mut self, max_pixels: u32) -> Result<u32, JsError> {
         self.inner.step(max_pixels).map_err(|e| JsError::new(&e))

@@ -500,15 +500,23 @@ This is optional and adds work. The filter requires a denoised
 path-traced movie, zero shutter and at least 4 × 4 pixels. It selects
 the CPU on auto and rejects an explicit GPU, `--no-temporal`,
 `--no-denoise` or a positive shutter. For Three.js captures, use it
-with a rigid movie. A clip composed of separately sampled scenes
+with a rigid movie. A [Three.js capture](../interop/three/README.md#zoom-focus-and-shutter)
+can retain its rigid timeline through a perspective zoom, focus pull or
+aperture change. Set `--shutter` and `--motion-steps` to sample fractional
+poses instead of filtering. A clip composed of separately sampled scenes
 cannot guarantee stable object identities.
 
 The one-sided filter leaves the first frame unchanged. The centred
 filter uses the next frame at the start and the preceding frame at
 the end. A self-contained clip of one frame stays unchanged.
 Both match a centre ray against each neighbour's camera and rigid
-object pose, rejecting depth
-disagreements, other objects, off-screen points and skinned surfaces.
+object pose. They reject incompatible depth, other objects, off-screen
+points and skinned surfaces. For depth of field, they also compare the
+blur circles at the matched point. This stops a sharp surface from
+inheriting stale blur after a focus cut. The test uses depth along
+each optical axis, measures both radii in the wider view's pixels and
+allows a change of 1.5 pixels plus half the smaller radius. It uses two
+numbers per observation and reuses the surface map.
 A 3 × 3 neighbourhood tests the projected image against the current one.
 A reflection may be more stable at the original screen coordinates.
 That candidate needs matching object identities and a smaller patch
@@ -629,9 +637,19 @@ timeline(fps=24,start=0,end=47)
 - Studio views, filmstrips and Studio movies render the zoom with a
   pinhole camera. Use path tracing or a progressive preview to see depth
   of field. The Blender bridge writes lens and depth-of-field keyframes.
-  The core GLB projection uses the first playback frame. The exported
-  camera retains the source tracks, clock, scale and sensor width in
-  `extras.neoblenderOptics` for readers that understand them.
+- GLB uses the first playback frame for its core projection. Viewers
+  with `KHR_animation_pointer` support can animate perspective `yfov`.
+  Camera motion and zoom are sampled at frame boundaries and authored
+  keys. Focus and aperture stay in `extras.neoblenderOptics` with the
+  original tracks, clock, scale and sensor width.
+- OpenUSD cameras carry position, orientation, focal length, film gate,
+  focus distance and f-stop. The writer converts the lens and gate from
+  millimetres to tenths of a stage unit. Focus stays in scene units.
+  On each format, use `-W` and `-H` to set the aspect for CLI exports.
+  The Rust `export_with_aspect` variant also accepts an explicit ratio.
+  Legacy entry points use 4:3. Very long, densely sampled camera curves
+  are capped at 1,048,576 samples per stream. Between authored samples
+  a viewer can approximate the original curve, particularly near cuts.
 
 Try [Relay](../examples/09_relay.nb). The three wheels sit at different
 depths. Inspect the stops with `--frame 0`, `--frame 36` and `--frame 71`.

@@ -105,6 +105,16 @@ pub fn export_by_extension_at(
     out_path: &Path,
     frame: Option<&EvaluatedFrame>,
 ) -> Result<String, String> {
+    export_with_aspect(scene, out_path, frame, 4. / 3.)
+}
+
+/// As [`export_by_extension_at`], with a render aspect for the USD and GLB camera gates.
+pub fn export_with_aspect(
+    scene: &Scene,
+    out_path: &Path,
+    frame: Option<&EvaluatedFrame>,
+    aspect: f64,
+) -> Result<String, String> {
     let ext = out_path
         .extension()
         .and_then(|e| e.to_str())
@@ -113,7 +123,7 @@ pub fn export_by_extension_at(
 
     match ext.as_str() {
         "glb" => {
-            let size = export_glb(scene, out_path)?;
+            let size = glb::export_glb_with_aspect(scene, out_path, aspect)?;
             Ok(format!("Exported GLB ({} bytes) to {}", size, out_path.display()))
         }
         "obj" => {
@@ -129,7 +139,7 @@ pub fn export_by_extension_at(
             Ok(format!("Exported 3MF to {}", out_path.display()))
         }
         "usda" | "usd" => {
-            export_usda(scene, out_path)?;
+            usda::export_usda_with_aspect(scene, out_path, aspect)?;
             Ok(format!("Exported USDA to {}", out_path.display()))
         }
         other => Err(format!(
@@ -1558,7 +1568,12 @@ endsolid tetra
         assert_eq!(meta["timeline"], serde_json::json!(scene.timeline));
         assert_eq!(meta["tracks"], serde_json::json!(scene.animations));
         assert!(gltf["cameras"][1].get("extras").is_none());
-        assert!(gltf.get("animations").is_none());
+        let target = &gltf["animations"][0]["channels"][0]["target"];
+        assert_eq!(target["path"], "pointer");
+        assert_eq!(
+            target["extensions"]["KHR_animation_pointer"]["pointer"],
+            "/cameras/0/perspective/yfov"
+        );
     }
 
     #[test]

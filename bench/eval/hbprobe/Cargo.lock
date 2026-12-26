@@ -392,6 +392,7 @@ dependencies = [
  "itoa",
  "neoblender-image",
  "neoblender-ir",
+ "neoblender-kernel",
  "serde",
  "serde_json",
 ]

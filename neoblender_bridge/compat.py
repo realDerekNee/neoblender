@@ -277,7 +277,9 @@ class Registry(list):
         if self.factory is None:
             Registry.attempted_custom_nodes=True
             raise Unsupported("custom node graph")
-        obj=self.factory(*args, **kwargs)
+        return self._append_unique(self.factory(*args, **kwargs))
+
+    def _append_unique(self,obj):
         base=obj.name; suffix=1
         while self.get(obj.name) is not None:
             obj.name=f"{base}.{suffix:03d}"; suffix+=1
@@ -1142,6 +1144,110 @@ class FCurve(Record):
         pass
 
 
+class Animated(Record):
+    """One action slot per ID. A camera object and its data own separate actions."""
+    def _insert_key(self,data_path,frame,index,value):
+        interpolation=Object.keyframe_interpolation.keyframe_new_interpolation_type
+        if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
+        if '_action' not in self.__dict__:
+            action=Record(name=self.name+'Action',users=1,_fcurves=[],slot=Record())
+            self.__dict__['_action']=Object.action_registry._append_unique(action)
+            self.__dict__['_curve_views']={}
+        if data_path not in self.tracks:
+            self.tracks[data_path]={}
+            curve=FCurve(data_path,self.tracks[data_path])
+            self._curve_views[data_path]=curve
+            self._action._fcurves.append(curve)
+        points=self.tracks[data_path]
+        if points and next(iter(points.values())).index!=index:raise Unsupported('mixed keyframe component indices')
+        points[float(frame)]=Record(value=value,interpolation=interpolation,index=index)
+        return True
+
+    @property
+    def animation_data(self):
+        if self.type=='ARMATURE' and any(pb._tracks for pb in self.pose.bones):raise Unsupported('armature action access')
+        if not self.tracks:return None
+        return Record(action=self._action,action_slot=self._action.slot)
+
+
+class CameraDOFSettings(Record):
+    def __init__(self,owner):
+        super().__init__(id_data=owner,use_dof=False,focus_object=None,focus_distance=10.,aperture_fstop=2.8)
+
+    def __setattr__(self,key,value):
+        if key=='id_data' or (key=='focus_object' and value is not None):
+            raise Unsupported(f'camera dof.{key}')
+        if key=='use_dof':
+            if value not in (True,False):raise Unsupported('camera dof.use_dof boolean')
+            value=bool(value)
+        if key in ('focus_distance','aperture_fstop'):value=_optic_value('dof.'+key,value)
+        super().__setattr__(key,value)
+
+    def keyframe_insert(self,data_path,**kwargs):
+        return self.id_data.keyframe_insert('dof.'+data_path,**kwargs)
+
+
+def _optic_value(path,value):
+    # Reject values that Blender would clamp or the native renderer cannot represent.
+    minimum={'lens':1.,'dof.focus_distance':2.0 ** -126,'dof.aperture_fstop':.1}[path]
+    if not isinstance(value,(int,float)) or not minimum<=value<=3.4028234663852886e38:
+        raise Unsupported(f'invalid camera {path}')
+    return float(value)
+
+
+class CameraData(Animated):
+    def __init__(self,name,scene):
+        super().__init__(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',
+            sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.,dof=CameraDOFSettings(self),tracks={},_scene=scene)
+
+    def __setattr__(self,key,value):
+        if key=='dof':raise Unsupported('camera dof replacement')
+        if key=='lens':value=_optic_value(key,value)
+        super().__setattr__(key,value)
+
+    def _property(self,path):
+        if path=='lens':return self,'lens'
+        if path in ('dof.focus_distance','dof.aperture_fstop'):return self.dof,path[4:]
+        raise Unsupported(f'camera data keyframe channel {path}')
+
+    def keyframe_insert(self,data_path,*,frame=None,index=-1,**kwargs):
+        if index!=-1 or kwargs:raise Unsupported('camera scalar keyframe options')
+        if frame is None:frame=self._scene.frame_current
+        if not isinstance(frame,(int,float)) or not math.isfinite(frame):raise Unsupported('invalid camera key time')
+        owner,key=self._property(data_path)
+        return self._insert_key(data_path,frame,index,[getattr(owner,key)]*3)
+
+    def evaluate_frame(self,frame):
+        for path,points in self.tracks.items():
+            owner,key=self._property(path)
+            setattr(owner,key,_sample_keys(points,frame,self._curve_views[path].extrapolation=='CONSTANT')[0])
+
+    def dump(self):
+        if self.lens_unit!='MILLIMETERS' or self.sensor_fit!='AUTO':raise Unsupported('camera lens unit')
+        if self.tracks and self._action._fcurves!=list(self._curve_views.values()):
+            raise Unsupported('camera action curve removal or replacement')
+        tracks={}
+        for path,points in self.tracks.items():
+            if path.startswith('dof.') and not self.dof.use_dof:
+                raise Unsupported('camera DOF keyframes require dof.use_dof=True')
+            fc=self._curve_views[path]
+            if fc.data_path!=path or fc.extrapolation!='CONSTANT':
+                raise Unsupported('camera FCurve path or extrapolation')
+            keys=sorted(points.items())
+            if any(p.interpolation not in ('LINEAR','CONSTANT','BEZIER') for _,p in keys):
+                raise Unsupported(f'unsupported camera {path} interpolation')
+            # Two default auto-clamped keys match smoothstep. With more keys,
+            # neighbouring handles affect interior slopes the IR cannot infer.
+            if len(keys)>2 and any(p.interpolation=='BEZIER' for _,p in keys[:-1]):
+                raise Unsupported(f'multi-key Bezier camera {path} curve')
+            tracks[path]=[dict(frame=f,value=p.value,interpolation=p.interpolation) for f,p in keys]
+        # Keep ID metadata for the deferred-export snapshot, excluding Python references.
+        data={k:v for k,v in self.__dict__.items() if not k.startswith('_') and k not in ('tracks','dof')}
+        data['dof']=dict(use_dof=self.dof.use_dof,focus_distance=self.dof.focus_distance,
+                         aperture_fstop=self.dof.aperture_fstop)
+        return data,tracks
+
+
 class Depsgraph(Record):
     pass
 
@@ -1156,7 +1262,7 @@ class TrackConstraint(Record):
         super().__init__(name='Track To',type=type,target=None,track_axis='TRACK_NEGATIVE_Z',up_axis='UP_Y',use_target_z=False,influence=1.,owner_space='WORLD',target_space='WORLD',mute=False)
 
 
-class Object(Record):
+class Object(Animated):
     keyframe_interpolation = "BEZIER"
     action_registry = None
     def __init__(self,name,object_data=None):
@@ -1333,27 +1439,9 @@ class Object(Record):
             if data_path=='rotation_quaternion' and self.rotation_mode!='QUATERNION':raise Unsupported('quaternion keyframes on non-quaternion rotation')
         elif self.type not in ('MESH','EMPTY') or data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2):raise Unsupported('keyframe channel')
         if data_path=='rotation_euler' and self.rotation_mode!='XYZ':raise Unsupported('Euler keyframes on non-Euler rotation')
-        points=self.tracks.setdefault(data_path, {})
         # A single scalar curve is equivalent to a vector curve only if the
         # unkeyed components remain constant. Validate at serialization below.
-        if points and next(iter(points.values())).index != index: raise Unsupported('mixed keyframe component indices')
-        interpolation=Object.keyframe_interpolation.keyframe_new_interpolation_type
-        if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
-        points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation=interpolation,index=index)
-        if '_action' not in self.__dict__:
-            self.__dict__['_action']=Record(name=self.name+'Action',users=1, _fcurves=[],slot=Record())
-            Object.action_registry.append(self.__dict__['_action'])
-        return True
-
-    @property
-    def animation_data(self):
-        if self.type=='ARMATURE' and any(pb._tracks for pb in self.pose.bones):raise Unsupported('armature action access')
-        if not self.tracks:return None
-        action=self.__dict__['_action']; slot=action.slot
-        curves=self.__dict__.setdefault('_curve_views',{})
-        for k,p in self.tracks.items():
-            if k not in curves:curves[k]=FCurve(k,p)
-        action._fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
+        return self._insert_key(data_path,frame,index,list(getattr(self,data_path)))
 
     def evaluate_frame(self,frame):
         views=self.__dict__.get('_curve_views',{})
@@ -1778,7 +1866,7 @@ def capture(src):
         if not bm.operations:recalc_face_normals(bm,list(bm.faces))
         return {}
     data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),armatures=Registry(Armature),actions=Registry(None),curves=Registry(Curve),worlds=Registry(World),
-        cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
+        cameras=Registry(lambda name:CameraData(name,scene)),
         lights=Registry(lambda name,type:Record(name=name,users=0,kind='LIGHT',type=type,energy=10.,color=(1,1,1),shape='DISK',size=.25,size_y=.25,shadow_soft_size=.1,spot_size=math.pi/4,spot_blend=.15,angle=math.radians(.526))))
     def relink(o):
         # In the scene iff some collection reachable from the scene collection holds it.
@@ -1791,6 +1879,8 @@ def capture(src):
     id_registries=('objects','meshes','materials','armatures','curves','cameras','lights','actions','worlds')
     def on_remove(item):
         if not any(any(x is item for x in getattr(data,k)) for k in id_registries):return
+        if isinstance(item,CameraData) and item.tracks:item._action.users-=1
+        if any(c.tracks and c._action is item for c in data.cameras):raise Unsupported('removing a camera data action in use')
         # Blender's ID removal (do_unlink): objects using removed object data are
         # deleted with it; material slots referencing a removed material empty out.
         for o in list(data.objects):
@@ -1823,6 +1913,7 @@ def capture(src):
         if subframe!=0. or frame!=int(frame) or frame<0:raise Unsupported('noninteger or negative scene frame')
         scene.frame_current=int(frame)
         for o in data.objects:o.evaluate_frame(frame)
+        for c in {o.data for o in data.objects if o.linked and o.type=='CAMERA'}:c.evaluate_frame(frame)
         update_world()
     scene.__dict__['frame_set']=frame_set
     active=LayerObjects(data.objects)
@@ -2107,7 +2198,7 @@ def capture(src):
         # Blender glTF exports no area lights even with export_lights=True.
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
         ik_target_ids={id(c.target) for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None}
-        if not kwargs.get('export_animations',True) and (any(o.tracks for o in data.objects) or ik_target_ids):raise Unsupported('animation export disabled with animated scene')
+        if not kwargs.get('export_animations',True) and (any(o.tracks for o in data.objects) or ik_target_ids or any(c.tracks for c in data.cameras)):raise Unsupported('animation export disabled with animated scene')
         # An armature action is sampled with its constraints (IK) evaluated, like a baked export.
         sample_pose=any_pose_keyed()
         if sample_pose and not kwargs.get('export_force_sampling',True):raise Unsupported('unsampled glTF export of pose keyframes')
@@ -2130,6 +2221,8 @@ def capture(src):
                     if kwargs.get('export_frame_range',False) and (frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end):raise Unsupported('animation clip requires additional sampling')
                     if frames[0]!=scene.frame_start:raise Unsupported('animation first frame differs from scene start')
         include_cameras=bool(kwargs.get('export_cameras',False))
+        if include_cameras and kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='CAMERA'):
+            raise Unsupported('selection-only export of partial camera set')
         if include_cameras and any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):
             raise Unsupported('glTF camera export of a rolling camera')
         if any(e[0]=='--out' and ('--include-cameras-glb' in e[2:])!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
@@ -2379,11 +2472,13 @@ def capture(src):
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
                 obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(slot0.dump() if slot0 is not None else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+            elif o.type=='CAMERA':
+                obj['data'],obj['tracks']=o.data.dump()
+                obj['active_camera']=o is scene.camera
+                obj['camera_samples']=camera_samples(o)
             else:
-                if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
-                obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
-                if o.type=='CAMERA':obj['camera_samples']=camera_samples(o)
-                elif o.tracks:raise Unsupported('animated light')
+                if o.tracks:raise Unsupported('animated light')
+                obj['data']=o.data.__dict__
             objects.append(obj)
         if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
         if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard'): raise Unsupported('unmapped render/color settings')

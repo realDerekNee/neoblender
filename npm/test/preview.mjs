@@ -151,10 +151,74 @@ try {
   at.advance(1);
   at.advance(3);
   assert.deepEqual(at.png(), target);
+
+  const distance = at.focusDistance(32, 17);
+  assert.ok(Math.abs(distance - 1.8) < 1e-5);
+  assert.equal(at.focusDistance(0, 0), undefined);
+  at.step(75);
+  for (const v of [-1, 0.5, NaN, Infinity, 2 ** 32, '0']) {
+    assert.throws(() => at.focusDistance(v, 0), RangeError);
+    assert.throws(() => at.focusDistance(0, v), RangeError);
+  }
+  assert.throws(() => at.focusDistance(opts.width, 0), /bounds/);
+  assert.throws(() => at.focusDistance(0, opts.height), /bounds/);
+  for (const v of [undefined, false, [], {}, { distance }, { fstop: 2 }]) {
+    assert.throws(() => at.setFocus(v), TypeError);
+  }
+  for (const v of [null, '2', -1, 0, NaN, Infinity, Number.MAX_VALUE, Number.MIN_VALUE]) {
+    assert.throws(() => at.setFocus({ distance: v, fstop: 1 }), RangeError);
+    assert.throws(() => at.setFocus({ distance, fstop: v }), RangeError);
+  }
+  assert.throws(() => at.setFocus({ distance, fstop: 0.099999999 }), RangeError);
+  assert.equal(at.setFocus({ distance: 1.125, fstop: 1.125 }), false);
+  assert.equal(at.samples, 4);
+  assert.equal(at.partialPixels, 75);
+  assert.equal(at.advance(), 5);
+  assert.deepEqual(at.png(), fixed.renderPathtrace({ ...opts, samples: 5 }).png);
+
+  at.step(79);
+  assert.equal(at.setFocus({ distance, fstop: 0.5 }), true);
+  assert.equal(at.samples, 0);
+  assert.equal(at.partialPixels, 0);
+  assert.throws(() => at.png(), /advance/);
+  assert.equal(at.focusDistance(32, 17), distance);
+  fixed.eval(subject + `52,dof_focus=${distance},dof_fstop=.5)`);
+  at.step(61);
+  at.advance(4);
+  assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
+  assert.equal(at.setFocus(null), true);
+  at.advance(4);
+  assert.equal(at.setFocus(null), false);
+  assert.equal(at.samples, 4);
+  fixed.eval(subject + '52)');
+  assert.deepEqual(at.png(), fixed.renderPathtrace(opts).png);
 } finally {
   at?.free();
   fixed.free();
   optics.free();
+}
+assert.throws(() => at.focusDistance(0, 0), /freed/);
+assert.throws(() => at.setFocus(null), /freed/);
+
+// A masked texture can expose the sky. Picks use the snapshotted maps
+// even after the scene has been edited and freed.
+const cutout = new Scene();
+let masked, opaque;
+try {
+  cutout.addImage('ink', 1, 1, Uint8Array.of(255, 0, 0, 64));
+  cutout.eval(`label=box(2,.1,1) | mat("print",base_color_map="ink",alpha_mode="mask",project="flat")
+cam("hero",pos=(0,-4,0),target=(0,0,0),lens=50)`);
+  masked = cutout.createPreview(size);
+  cutout.addImage('ink', 1, 1, Uint8Array.of(255, 0, 0, 255));
+  opaque = cutout.createPreview(size);
+  cutout.free();
+  assert.equal(masked.focusDistance(21, 13), undefined);
+  assert.ok(Math.abs(opaque.focusDistance(21, 13) - 3.95) < 1e-5);
+  assert.equal(opaque.samples, 0);
+} finally {
+  masked?.free();
+  opaque?.free();
+  cutout.free();
 }
 
 const snapshot = scene.createPreview(size);
@@ -167,4 +231,4 @@ assert.throws(() => scene.createPreview(size), /freed/);
 assert.equal(snapshot.advance(2), 3);
 assert.deepEqual(snapshot.png(), expected);
 snapshot.free();
-console.log('Preview snapshots and 16 progressive PNG comparisons passed');
+console.log('Preview snapshots, focus changes and progressive PNG comparisons passed');

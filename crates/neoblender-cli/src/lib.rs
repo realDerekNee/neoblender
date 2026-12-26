@@ -34,7 +34,7 @@ mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::SceneSession;
-use neoblender_export::export_by_extension_at;
+use neoblender_export::export_with_aspect;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_studio_sampled, render_timeline_filmstrip, AnimRenderStats,
@@ -308,16 +308,15 @@ fn run(args: &[String]) -> Result<(), String> {
             let path = args
                 .get(2)
                 .ok_or("usage: neoblender render scene.json [eval options]")?;
-            let value: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let input = std::fs::read(path).map_err(|e| e.to_string())?;
+            let capture = three::is_capture(&input)?;
             destinations::scene(Some(path), &args[3..], None)?;
-            if three::is_capture(&value) {
-                three::render_capture(value, &args[3..])
+            if capture {
+                three::render_capture(input, &args[3..])
             } else {
-                cmd_eval_scene(
-                    &args[3..],
-                    Some(serde_json::from_value(value).map_err(|e| e.to_string())?),
-                )
+                let scene = serde_json::from_slice(&input).map_err(|e| e.to_string())?;
+                drop(input);
+                cmd_eval_scene(&args[3..], Some(scene))
             }
         }
         "relight" => relight::run(&args[2..]),
@@ -456,6 +455,7 @@ fn export_native<'a>(
     path: &Path,
     pose: Option<&neoblender_ir::EvaluatedFrame>,
     bake_materials: Option<u32>,
+    aspect: f64,
 ) -> Result<(String, std::borrow::Cow<'a, neoblender_ir::Scene>), String> {
     let prepared = if readback::Format::of(path) == Some(readback::Format::Glb) {
         let ready = neoblender_kernel::try_scene_for_glb(scene)?;
@@ -466,7 +466,7 @@ fn export_native<'a>(
     } else {
         std::borrow::Cow::Borrowed(scene)
     };
-    Ok((export_by_extension_at(&prepared, path, pose)?, prepared))
+    Ok((export_with_aspect(&prepared, path, pose, aspect)?, prepared))
 }
 
 fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
@@ -1282,7 +1282,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 exported = Some(std::borrow::Cow::Owned(mesh_scene));
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
             } else {
-                let (info, prepared) = export_native(&session.scene, p, explicit, bake_materials)?;
+                let (info, prepared) = export_native(
+                    &session.scene,
+                    p,
+                    explicit,
+                    bake_materials,
+                    width as f64 / height as f64,
+                )?;
                 exported = Some(prepared);
                 info
             };

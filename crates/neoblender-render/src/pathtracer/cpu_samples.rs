@@ -222,7 +222,7 @@ cam("hero", pos=(0,-3.6,0), target=(0,0,0), lens=42)
         for extra in [0, opts.samples, opts.glass_samples] {
             let mut observed = CpuSamples::still(&ctx, opts.samples, extra);
             let mut direct = CpuSamples::still(&ctx, opts.samples, extra);
-            history.observe(&scene, &frame, &ctx, &rays, &mut observed);
+            history.observe(&scene, &frame, &ctx, &rays, (aperture, focus), &mut observed);
             assert_eq!(
                 observed.observed.is_some(),
                 extra > opts.samples || ctx.mats.iter().any(wants_ideal_guide)

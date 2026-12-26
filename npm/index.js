@@ -377,6 +377,30 @@ class Preview {
   get partialPixels() {
     return this._live().partialPixels;
   }
+  focusDistance(x, y) {
+    const p = this._live();
+    uint(x, 'x');
+    uint(y, 'y');
+    return call(() => p.focusDistance(x, y));
+  }
+  setFocus(value) {
+    const p = this._live();
+    if (value === null) return call(() => p.setFocus());
+    if (typeof value !== 'object' || Array.isArray(value) ||
+        !Object.hasOwn(value, 'distance') || !Object.hasOwn(value, 'fstop')) {
+      throw new TypeError('setFocus requires { distance, fstop } or null');
+    }
+    const { distance, fstop } = value;
+    // Match the renderer's positive, normal f32 range. Keep the original
+    // double for computing the lens just as an authored camera would.
+    if (!Number.isFinite(distance) || Math.fround(distance) < 2 ** -126 || !Number.isFinite(Math.fround(distance))) {
+      throw new RangeError('focus distance must be finite, positive and representable as f32');
+    }
+    if (!Number.isFinite(fstop) || fstop < 0.1 || !Number.isFinite(Math.fround(fstop))) {
+      throw new RangeError('fstop must be finite, at least 0.1 and representable as f32');
+    }
+    return call(() => p.setFocus(distance, fstop));
+  }
   step(maxPixels) {
     const p = this._live();
     uint(maxPixels, 'maxPixels', 1);

@@ -5388,13 +5388,18 @@ pub use prepared::{AreaProfile, PreparedMetalStill, ScatterProfile, StillFilter,
 
 // Both the lens displacement and the focus plane live in the same coordinates as the mesh.
 fn lens_in_scene_units(cam: &neoblender_ir::Camera, units: neoblender_ir::Units, distance: f64) -> (f32, f32) {
-    match cam.dof_fstop {
-        Some(fs) if fs > 0.0 => {
+    let dof = cam.dof_fstop.map(|fs| (cam.dof_focus_dist.unwrap_or(distance), fs));
+    lens_settings(cam.lens_mm, units, dof)
+}
+
+fn lens_settings(lens_mm: f64, units: neoblender_ir::Units, dof: Option<(f64, f64)>) -> (f32, f32) {
+    match dof {
+        Some((distance, fs)) if fs > 0.0 => {
             let metres_per_unit = units.to_meters_scale();
-            let focal = (cam.lens_mm * 0.001).max(1e-3) / metres_per_unit;
+            let focal = (lens_mm * 0.001).max(1e-3) / metres_per_unit;
             // A user-specified macro focus can be closer than 5 cm. Guard
             // degenerate inputs without pushing a positive focus plane away.
-            let focus = cam.dof_focus_dist.unwrap_or(distance).max(1e-6 / metres_per_unit);
+            let focus = distance.max(1e-6 / metres_per_unit);
             ((0.5 * focal / fs.max(0.1)) as f32, focus as f32)
         }
         _ => (0.0, 1.0),
@@ -5843,7 +5848,7 @@ fn try_trace(
                 // Keep the shared BVH build in the trace timings. Warm
                 // the wide tree before the first parallel centre query.
                 let _ = ctx.bvh4();
-                observation_ms = history.observe(scene, frame, ctx, &post_rays, &mut samples);
+                observation_ms = history.observe(scene, frame, ctx, &post_rays, (aperture, focus), &mut samples);
             }
             render_cpu(
                 ctx,
