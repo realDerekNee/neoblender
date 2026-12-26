@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   compare-web:
-    if: github.event.before == '26e7dcdb0b588df886b5d228ed003de88e7a33e6' && github.repository == 'realDerekNee/neoblender'
+    if: github.event.before == 'bd544743f084077ab3ea0bf0701d536a49264864' && github.repository == 'realDerekNee/neoblender'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: c37b3588cfcc857e949fcb4aff4b4ba3f35882a9
+          ref: 1314b2ce3b1355d4f61e641ed4cddd5e93e52b2a
           path: candidate
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
@@ -42,7 +42,7 @@ jobs:
       - name: Pin matching WebAssembly tools and verify the product revision
         run: |
           set -euo pipefail
-          test "$(git -C candidate rev-parse HEAD)" = c37b3588cfcc857e949fcb4aff4b4ba3f35882a9
+          test "$(git -C candidate rev-parse HEAD)" = 1314b2ce3b1355d4f61e641ed4cddd5e93e52b2a
           git diff --exit-code HEAD~1 -- . ':!.github/workflows/shutter-x86-dec26.yml' ':!bench/optics/host'
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("crates/neoblender-wasm/Cargo.toml","rb"))["dependencies"]["wasm-bindgen"].removeprefix("="))')
           cargo install --locked --debug --version "=$version" wasm-bindgen-cli --bin wasm-bindgen
