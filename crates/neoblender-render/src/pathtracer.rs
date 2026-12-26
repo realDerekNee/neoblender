@@ -2942,6 +2942,58 @@ pub(crate) struct Ctx<'a> {
     _p: std::marker::PhantomData<&'a ()>,
 }
 
+/// All CPU traversal inputs for a render pass. Borrow the tables
+/// together after lazy construction, before launching pixel workers.
+struct CpuTrace<'a> {
+    ctx: &'a Ctx<'a>,
+    bvh: &'a Bvh4,
+    tris: &'a [PackedTri],
+    pairs: &'a crate::contact_pair::ContactPairs,
+    shadow: Option<(&'a [PackedTri], &'a [MatInfo])>,
+}
+
+impl<'a> CpuTrace<'a> {
+    fn new(ctx: &'a Ctx<'a>) -> Self {
+        // The first contact-table query may build and reorder the BVH.
+        // Only read its triangle slice and material lookup afterwards.
+        let pairs = ctx.contact_pairs();
+        Self {
+            ctx,
+            bvh: ctx.bvh4(),
+            tris: ctx.cpu_tris(),
+            pairs,
+            shadow: ctx.shadow_materials(),
+        }
+    }
+
+    /// Exact substrate/dielectric ordering, with zero-distance partner hits
+    /// generated only at validated overlapping points.
+    fn beauty_hit(&self, o: [f32; 3], d: [f32; 3], skip: u32, source: Option<u32>) -> Option<Hit> {
+        let pairs = self.pairs;
+        let tris = self.tris;
+        if let Some(source) = source {
+            if let Some((tri, u, v)) = crate::contact_pair::partner_at(tris, pairs, source, o) {
+                if dot(tris[source as usize].geo_n, d) > 0. {
+                    return Some(Hit { t: 0., u, v, tri });
+                }
+            }
+        }
+        let h = intersect(self.bvh, o, d, f32::INFINITY, skip)?;
+        if pairs.flags[h.tri as usize] > 1.5
+            && self.ctx.mats[tris[h.tri as usize].mat_idx as usize].m.transmission <= WEIGHT_CUTOFF
+        {
+            let t = &tris[h.tri as usize];
+            let p = add(t.v0, add(scale(t.e1, h.u), scale(t.e2, h.v)));
+            if let Some((tri, u, v)) = crate::contact_pair::partner_at(tris, pairs, h.tri, p) {
+                if dot(d, tris[tri as usize].geo_n) > 0. {
+                    return Some(Hit { t: h.t, u, v, tri });
+                }
+            }
+        }
+        Some(h)
+    }
+}
+
 impl Ctx<'_> {
     fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
         self.contacts.get_or_init(|| {
@@ -2967,33 +3019,6 @@ impl Ctx<'_> {
         } else {
             self.camera_background.unwrap_or_else(|| self.env.eval(d))
         }
-    }
-
-    /// Exact substrate/dielectric ordering, with zero-distance partner hits
-    /// generated only at validated overlapping points.
-    fn beauty_hit(&self, o: [f32; 3], d: [f32; 3], skip: u32, source: Option<u32>) -> Option<Hit> {
-        let pairs = self.contact_pairs();
-        let tris = self.cpu_tris();
-        if let Some(source) = source {
-            if let Some((tri, u, v)) = crate::contact_pair::partner_at(tris, pairs, source, o) {
-                if dot(tris[source as usize].geo_n, d) > 0. {
-                    return Some(Hit { t: 0., u, v, tri });
-                }
-            }
-        }
-        let h = intersect(self.bvh4(), o, d, f32::INFINITY, skip)?;
-        if pairs.flags[h.tri as usize] > 1.5
-            && self.mats[tris[h.tri as usize].mat_idx as usize].m.transmission <= WEIGHT_CUTOFF
-        {
-            let t = &tris[h.tri as usize];
-            let p = add(t.v0, add(scale(t.e1, h.u), scale(t.e2, h.v)));
-            if let Some((tri, u, v)) = crate::contact_pair::partner_at(tris, pairs, h.tri, p) {
-                if dot(d, tris[tri as usize].geo_n) > 0. {
-                    return Some(Hit { t: h.t, u, v, tri });
-                }
-            }
-        }
-        Some(h)
     }
 
     #[inline]
@@ -3552,11 +3577,12 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
     let mut hit = first;
     let mut have_hit = true;
     let mut budget = 0u32;
+    let trace = CpuTrace::new(ctx);
 
     while budget < 32 {
         budget += 1;
         if !have_hit {
-            hit = ctx.beauty_hit(o, d, skip, contact.take());
+            hit = trace.beauty_hit(o, d, skip, contact.take());
             have_hit = true;
         }
         let mut pop = false;
@@ -3588,9 +3614,9 @@ fn specular_guide(ctx: &Ctx, o0: [f32; 3], d0: [f32; 3], first: Option<Hit>) -> 
         }
         if !pop {
             let h = hit.as_ref().unwrap();
-            let tri = &ctx.cpu_tris()[h.tri as usize];
+            let tri = &trace.tris[h.tri as usize];
             let mi = &ctx.mats[tri.mat_idx as usize];
-            let contact_flag = ctx.contact_pairs().flags[h.tri as usize];
+            let contact_flag = trace.pairs.flags[h.tri as usize];
             let p = if contact_flag > 1.5 {
                 add(tri.v0, add(scale(tri.e1, h.u), scale(tri.e2, h.v)))
             } else {
@@ -4123,7 +4149,7 @@ mod guide_tests {
                 let mut sample = Sampler::new(0, 0, 0x2dc842a9, si);
                 let mut split = GlassSplitSample::default();
                 sum += trace_path::<false>(
-                    &ctx,
+                    &CpuTrace::new(&ctx),
                     [0., 0., 0.5],
                     [0., 0., -1.],
                     &mut sample,
@@ -4326,18 +4352,18 @@ fn hdr_guide_keeps_throughput_before_half_conversion() {
 
 #[inline]
 fn trace_path<const SPLIT: bool>(
-    ctx: &Ctx,
+    trace: &CpuTrace,
     o: [f32; 3],
     d: [f32; 3],
     s: &mut Sampler,
     split: &mut GlassSplitSample,
     guides: CpuGuideMode,
 ) -> PathOut {
-    trace_recorded::<SPLIT>(ctx, o, d, s, split, guides, &mut ())
+    trace_recorded::<SPLIT>(trace, o, d, s, split, guides, &mut ())
 }
 
 fn trace_recorded<const SPLIT: bool>(
-    ctx: &Ctx,
+    trace: &CpuTrace,
     mut o: [f32; 3],
     mut d: [f32; 3],
     s: &mut Sampler,
@@ -4345,6 +4371,7 @@ fn trace_recorded<const SPLIT: bool>(
     guides: CpuGuideMode,
     band: &mut impl Record,
 ) -> PathOut {
+    let ctx = trace.ctx;
     let mut depth = 65000.0f32;
     let hdr = guides == CpuGuideMode::Hdr;
     let mut out = PathOut {
@@ -4380,7 +4407,7 @@ fn trace_recorded<const SPLIT: bool>(
 
     loop {
         let mut interval_mass = None;
-        let hit = ctx.beauty_hit(o, d, skip, contact_source.take());
+        let hit = trace.beauty_hit(o, d, skip, contact_source.take());
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
         // Homogeneous world volume matching Cycles `ShaderNodeVolumeScatter`:
@@ -4500,14 +4527,14 @@ fn trace_recorded<const SPLIT: bool>(
                 let u_light = s.next4();
                 if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
                     let pv = add(o, scale(d, t_vol));
-                    if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
+                    if let Some(ls) = sample_light(&ctx.lights, &ctx.env, trace.tris, pv, u_light) {
                         if ls.pdf > 0.0 && !is_zero(ls.le) {
                             let tr_med = volume::transmit(medium, sigma_t, pv, ls.dir, ls.dist);
                             if maxc(tr_med) > 1e-6 {
                                 let tmax = ls.dist * (1.0 - 1e-4);
                                 let vis = shadow(
-                                    ctx.bvh4(),
-                                    ctx.shadow_materials(),
+                                    trace.bvh,
+                                    trace.shadow,
                                     pv,
                                     ls.dir,
                                     tmax,
@@ -4628,9 +4655,9 @@ fn trace_recorded<const SPLIT: bool>(
         if camera_ray {
             depth = h.t.min(65000.);
         }
-        let tri = &ctx.cpu_tris()[h.tri as usize];
+        let tri = &trace.tris[h.tri as usize];
         let mi = &ctx.mats[tri.mat_idx as usize];
-        let contact_flag = ctx.contact_pairs().flags[h.tri as usize];
+        let contact_flag = trace.pairs.flags[h.tri as usize];
         let p = if contact_flag > 1.5 {
             add(tri.v0, add(scale(tri.e1, h.u), scale(tri.e2, h.v)))
         } else {
@@ -4891,7 +4918,7 @@ fn trace_recorded<const SPLIT: bool>(
         let light = if delta {
             None
         } else {
-            sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light)
+            sample_light(&ctx.lights, &ctx.env, trace.tris, p, u_light)
         };
         if let Some(ls) = light {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
@@ -4915,8 +4942,8 @@ fn trace_recorded<const SPLIT: bool>(
                     };
                     if maxc(tr_med) > 1e-6 {
                         let vis = shadow(
-                            ctx.bvh4(),
-                            ctx.shadow_materials(),
+                            trace.bvh,
+                            trace.shadow,
                             p,
                             ls.dir,
                             tmax,
@@ -5023,7 +5050,7 @@ fn trace_recorded<const SPLIT: bool>(
         };
         if contact_flag > 1.5
             && dot(tri.geo_n, wo) > 0.
-            && crate::contact_pair::partner_at(ctx.cpu_tris(), ctx.contact_pairs(), h.tri, p).is_some()
+            && crate::contact_pair::partner_at(trace.tris, trace.pairs, h.tri, p).is_some()
         {
             o = p;
             contact_source = Some(h.tri);
@@ -5962,6 +5989,7 @@ impl Progressive {
         let rows = y1.saturating_sub(y0) as usize;
         let wu = w as usize;
         let mut out = vec![0.0f32; rows * wu * 9];
+        let trace = CpuTrace::new(&self.ctx);
         for (r, py) in (y0..y1).enumerate() {
             for px in 0..wu {
                 let mut sc = [0.0f32; 3];
@@ -5970,7 +5998,7 @@ impl Progressive {
                 for si in sample_base..sample_base.saturating_add(spp) {
                     let (mut s, o, d) = c.ray(px, py as usize, seed, si);
                     let mut split = GlassSplitSample::default();
-                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, CpuGuideMode::Standard);
+                    let p = trace_path::<false>(&trace, o, d, &mut s, &mut split, CpuGuideMode::Standard);
                     if p.l.iter().all(|v| v.is_finite()) {
                         sc = add(sc, p.l);
                     }
@@ -6358,6 +6386,7 @@ fn render_cpu_adaptive(
     samples.prepare_adaptive(ctx, cam);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
+    let trace = CpuTrace::new(ctx);
     let mut world = layers.world_tiles(ctx, cam, mode);
     let mut done = 0u32;
     while done < spp {
@@ -6411,7 +6440,7 @@ fn render_cpu_adaptive(
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(fx, fy, seed, si);
                         let r = trace_recorded::<false>(
-                            ctx,
+                            &trace,
                             o,
                             d,
                             &mut s,
@@ -6465,7 +6494,7 @@ fn render_cpu_adaptive(
                 let index = chunk * span + x;
                 let p = &px[index];
                 let n = band.adaptive_samples(x, p.count.max(1), spp, || {
-                    cpu_film::extra_hits(ctx, cam, index, seed, p.count..spp)
+                    cpu_film::extra_hits(&trace, cam, index, seed, p.count..spp)
                 }) as f32;
                 rc[x] = scale(p.c, 1.0 / n);
                 band.normalize(x, 1.0 / n);
@@ -6598,6 +6627,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     // The diagnostic and volume history own whole rows.
     let span = if SPLIT || primary { wu } else { cam.work_span() };
     let count = npx.div_ceil(span);
+    let trace = CpuTrace::new(ctx);
     let mut world = if SPLIT {
         None
     } else {
@@ -6654,7 +6684,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                         if primary {
                             path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[index] });
                         }
-                        let r = trace_recorded::<SPLIT>(ctx, o, d, &mut s, &mut path_split, mode, &mut band);
+                        let r = trace_recorded::<SPLIT>(&trace, o, d, &mut s, &mut path_split, mode, &mut band);
                         if primary && end < spp {
                             history_row[px].record(&path_split.primary, r.l);
                         }

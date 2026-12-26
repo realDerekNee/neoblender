@@ -145,14 +145,20 @@ impl Record for Visibility {
 
 // Share camera visibility, stochastic alpha, transparent bounce limits
 // and contact handling with shaded rays. Stop at the first real surface.
-pub(super) fn extra_hits(ctx: &Ctx, cam: &CpuCam, index: usize, seed: u32, samples: std::ops::Range<u32>) -> u32 {
+pub(super) fn extra_hits(
+    trace: &CpuTrace,
+    cam: &CpuCam,
+    index: usize,
+    seed: u32,
+    samples: std::ops::Range<u32>,
+) -> u32 {
     let (fx, fy) = cam.frame_xy(index);
     let mut hits = 0;
     for si in samples {
         let (mut s, o, d) = cam.ray(fx, fy, seed, si);
         let mut visible = Visibility(false);
         trace_recorded::<false>(
-            ctx,
+            trace,
             o,
             d,
             &mut s,

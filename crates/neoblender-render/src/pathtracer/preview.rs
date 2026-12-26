@@ -175,6 +175,7 @@ impl CpuPreview {
         self.resolved = [None, None, None];
         let fixed = &self.fixed;
         let (cam, ctx, mode, seed) = (&self.cam, &self.ctx, self.mode, self.opts.seed as u32);
+        let trace = CpuTrace::new(ctx);
         let span = cam.work_span();
         let chunks = pixels.len().div_ceil(span);
         let begin = pixels.start;
@@ -196,7 +197,7 @@ impl CpuPreview {
                     for si in start..end {
                         let (mut sampler, o, d) = cam.ray(x, y, seed, si);
                         let mut split = GlassSplitSample::default();
-                        let p = trace_path::<false>(ctx, o, d, &mut sampler, &mut split, mode);
+                        let p = trace_path::<false>(&trace, o, d, &mut sampler, &mut split, mode);
                         sum = add(sum, p.l);
                         if mode != CpuGuideMode::Off {
                             a = add(a, p.albedo);
