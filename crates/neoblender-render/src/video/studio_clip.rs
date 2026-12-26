@@ -30,8 +30,15 @@ pub fn render_studio_video<F: Borrow<EvaluatedFrame> + Sync>(
         return Err("transport requires an isolated, denoised Metal video with zero shutter".into());
     }
     let gif = encoder::destination(width, height, out_path)?;
-    let (encoder, mut stdin) =
-        encoder::Encoder::start(scene, (width, height), VideoMode::Studio, 0, gif, false, out_path)?;
+    let (encoder, mut stdin) = encoder::Encoder::start(
+        scene.timeline.fps,
+        (width, height),
+        VideoMode::Studio,
+        0,
+        gif,
+        false,
+        out_path,
+    )?;
     let mut stats = AnimRenderStats::default();
     let result = write_frames(scene, frames, width, height, &mut stdin, &mut stats);
     encoder.finish(stdin, result, stats)

@@ -1,5 +1,5 @@
 //! FFmpeg transport shared by prepared frames and streaming studio clips.
-use super::{pathtrace_lookahead, AnimRenderStats, Scene, VideoMode};
+use super::{movie_file::MovieFile, pathtrace_lookahead, AnimRenderStats, VideoMode};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -35,24 +35,62 @@ pub(super) fn destination(width: u32, height: u32, out_path: &Path) -> Result<bo
     Ok(is_gif)
 }
 
+/// Encode pre-rendered display images in order. The frame iterator may
+/// report a scene error after earlier images have already reached FFmpeg.
+/// Only a complete, nonempty sequence replaces the output file.
+pub fn encode_rgba_video(
+    frames: impl IntoIterator<Item = Result<crate::ImageBuffer, String>>,
+    width: u32,
+    height: u32,
+    fps: f64,
+    out_path: &Path,
+) -> Result<usize, String> {
+    use std::io::Write;
+    let gif = destination(width, height, out_path)?;
+    let (encoder, mut stdin) = Encoder::start(fps, (width, height), VideoMode::Studio, 0, gif, false, out_path)?;
+    let mut stats = AnimRenderStats::default();
+    let result = (|| {
+        for frame in frames {
+            let frame = frame?;
+            let i = stats.frames_rendered;
+            if (frame.width, frame.height) != (width, height)
+                || frame.rgba.len() != width as usize * height as usize * 4
+            {
+                return Err(format!("invalid RGBA buffer at frame {i}, expected {width}x{height}"));
+            }
+            stdin
+                .write_all(&frame.rgba)
+                .map_err(|e| format!("ffmpeg frame {i}: {e}"))?;
+            stats.frames_rendered += 1;
+        }
+        if stats.frames_rendered == 0 {
+            return Err("Cannot encode an empty video".into());
+        }
+        Ok(())
+    })();
+    encoder.finish(stdin, result, stats).map(|s| s.frames_rendered)
+}
+
 pub(super) struct Encoder {
     child: Child,
+    output: MovieFile,
     errors: std::thread::JoinHandle<Vec<u8>>,
 }
 
 impl Encoder {
     pub(super) fn start(
-        scene: &Scene,
+        fps: f64,
         size: (u32, u32),
         mode: VideoMode,
         n: usize,
         is_gif: bool,
-        rgb: bool,
+        rgb_default: bool,
         out_path: &Path,
     ) -> Result<(Self, ChildStdin), String> {
         let (width, height) = size;
-        let fps = if scene.timeline.fps.is_finite() && scene.timeline.fps > 0.0 {
-            scene.timeline.fps.clamp(1.0, 120.0)
+        let rgb = neoblender_ir::envvar::var("VIDEO_RGB").map_or(rgb_default, |v| v == "1");
+        let fps = if fps.is_finite() && fps > 0.0 {
+            fps.clamp(1.0, 120.0)
         } else {
             30.0
         };
@@ -122,7 +160,8 @@ impl Encoder {
             }
         }
 
-        cmd.arg(out_path)
+        let output = MovieFile::new(out_path)?;
+        cmd.arg(output.path())
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
@@ -146,7 +185,7 @@ impl Encoder {
             bytes
         });
         match errors {
-            Ok(errors) => Ok((Self { child, errors }, stdin)),
+            Ok(errors) => Ok((Self { child, errors, output }, stdin)),
             Err(e) => {
                 drop(stdin);
                 let _ = child.wait();
@@ -176,6 +215,7 @@ impl Encoder {
             return Err(format!("{detail}ffmpeg exited with status {status}: {}", stderr.trim()));
         }
         result?;
+        self.output.commit()?;
         Ok(stats)
     }
 }

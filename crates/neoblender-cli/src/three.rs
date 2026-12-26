@@ -9,9 +9,8 @@ use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTrans
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
-    io::Write,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
     time::Instant,
 };
 
@@ -297,74 +296,33 @@ impl Capture {
         let samples = opt(args, &["--samples", "-s"])
             .and_then(|s| s.parse().ok())
             .unwrap_or(neoblender_render::PREVIEW_SPP);
-        if w % 2 != 0 || h % 2 != 0 || w == 0 || h == 0 {
-            return Err("MP4 requires positive even width and height".into());
-        }
-        let mut ff = Command::new("ffmpeg")
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-y",
-                "-f",
-                "rawvideo",
-                "-pixel_format",
-                "rgba",
-                "-video_size",
-                &format!("{w}x{h}"),
-                "-framerate",
-                &self.fps.to_string(),
-                "-i",
-                "-",
-                "-an",
-                "-c:v",
-                "libx264",
-                "-preset",
-                "fast",
-                "-pix_fmt",
-                "yuv420p",
-                path,
-            ])
-            .stdin(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("ffmpeg: {e}"))?;
+        super::requests::check_image(w, h)?;
         let t = Instant::now();
-        let result = (|| {
-            let mut pipe = ff.stdin.take().ok_or("ffmpeg stdin")?;
-            for i in first..=last {
-                let f = &self.frames[i];
-                let scene = self.scene(i)?;
-                let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
-                let opts = PathTraceOptions {
-                    width: w,
-                    height: h,
-                    samples,
-                    view: ViewTransform::from_str_loose(
-                        opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
-                    )
+        let frames = (first..=last).map(|i| {
+            let f = &self.frames[i];
+            let scene = self.scene(i)?;
+            let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
+            let opts = PathTraceOptions {
+                width: w,
+                height: h,
+                samples,
+                view: ViewTransform::from_str_loose(
+                    opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
+                )
+                .unwrap_or_default(),
+                exposure: opt(args, &["--exposure"])
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(f.render.exposure),
+                denoise: !args.iter().any(|x| x == "--no-denoise"),
+                device: opt(args, &["--device"])
+                    .and_then(neoblender_render::RenderDevice::parse)
                     .unwrap_or_default(),
-                    exposure: opt(args, &["--exposure"])
-                        .and_then(|s| s.parse().ok())
-                        .unwrap_or(f.render.exposure),
-                    denoise: !args.iter().any(|x| x == "--no-denoise"),
-                    device: opt(args, &["--device"])
-                        .and_then(neoblender_render::RenderDevice::parse)
-                        .unwrap_or_default(),
-                    ..PathTraceOptions::default()
-                };
-                let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
-                pipe.write_all(&im.rgba).map_err(|e| format!("ffmpeg frame {i}: {e}"))?;
-            }
-            Ok::<(), String>(())
-        })();
-        if result.is_err() {
-            let _ = ff.kill();
-        }
-        let status = ff.wait().map_err(|e| e.to_string())?;
-        result?;
-        if !status.success() {
-            return Err(format!("ffmpeg: {status}"));
-        }
+                ..PathTraceOptions::default()
+            };
+            let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
+            Ok(im)
+        });
+        neoblender_render::video::encode_rgba_video(frames, w, h, self.fps, Path::new(path))?;
         super::artifact(
             Path::new(path),
             "mp4",
