@@ -104,7 +104,7 @@ def render(world,spp,w=320,h=200,seed=1):
             row['png_srgb_linear']['mean'],row.get('pr_max_delta','-')),flush=True)
 
 Path('hdr.nb').write_text(hdr73.SCENE)
-for width in [4096,1024,2048,8192,512]:
+for width in [4096,1024,2048,8192,512,256]:
     write_world(width)
     if width==4096:
         render(width,16)
@@ -113,5 +113,7 @@ for width in [4096,1024,2048,8192,512]:
 for preset in ['studio','overcast','sunset','night_neon','dark_studio','sky','solid']:
     lines=hdr73.SCENE.splitlines()
     lines[2]='env("'+preset+'", strength=1'+(', color=#8099bb' if preset=='solid' else '')+')'
+    if preset=='sky':
+        lines.insert(2,'light_sun("sun", dir=(0,1,-1))')
     Path('hdr.nb').write_text('\n'.join(lines)+'\n')
     render(preset,512,128,80)
