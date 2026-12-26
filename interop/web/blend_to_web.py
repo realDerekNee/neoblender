@@ -31,6 +31,7 @@ from node_groups import open_groups  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
 from rays import Unseen, unseen  # noqa: E402
 from light_nodes import blackbody, light_shader  # noqa: E402
+from facing import behind, patches, viewpoints  # noqa: E402
 
 import numpy as np
 
@@ -584,6 +585,127 @@ for o in meshes:
     lm = LIGHTMAP and o.name not in animated
     if uses_bake or lm:
         needs_atlas.append(o)
+
+
+def see_through(mat):
+    if uses_transparency(mat):
+        return True
+    return bool(mat and mat.use_nodes and mat.node_tree) and any(
+        n.bl_idname in ("ShaderNodeBsdfGlass", "ShaderNodeBsdfRefraction")
+        or (n.bl_idname == "ShaderNodeBsdfPrincipled"
+            and (n.inputs["Transmission Weight"].links or n.inputs["Transmission Weight"].default_value > 0.01))
+        for n in mat.node_tree.nodes)
+
+
+def turn_to_viewer(objs, samples=12):
+    """Turns round the faces a visitor sees from behind (facing.py), so their light is baked on the side in view.
+
+    Glass doesn't hide what is in it and isn't turned itself: its front tells rays whether they enter or leave."""
+    from mathutils import Vector as _V
+    from mathutils.bvhtree import BVHTree
+
+    clear_mat = {n: see_through(m) for n, m in mats.items()}
+    both = {n for n, m in mats.items() if m.use_nodes and m.node_tree and any(
+        x.bl_idname == "ShaderNodeNewGeometry" and x.outputs["Backfacing"].links for x in m.node_tree.nodes)}
+    rng = np.random.default_rng(1)
+    verts, tris, base = [], [], 0
+    pts, nrm, own, area, where = [], [], [], [], []
+    turnable, count = set(objs), 0
+    for o in meshes:
+        me = o.data
+        nv, nf, nl = len(me.vertices), len(me.polygons), len(me.loops)
+        read = lambda coll, name, n, t: (lambda a: (coll.foreach_get(name, a), a)[1])(np.empty(n, t))  # noqa: E731
+        M = np.array(o.matrix_world, dtype=np.float64)
+        co = read(me.vertices, "co", nv * 3, np.float32).reshape(-1, 3) @ M[:3, :3].T + M[:3, 3]
+        slot = read(me.polygons, "material_index", nf, np.int32)
+        names = [s.material.name if s.material else "" for s in o.material_slots] or [""]
+        glass = np.array([clear_mat.get(n, False) for n in names])[np.minimum(slot, len(names) - 1)]
+        me.calc_loop_triangles()
+        nt = len(me.loop_triangles)
+        t = read(me.loop_triangles, "vertices", nt * 3, np.int32).reshape(-1, 3)
+        t = t[~glass[read(me.loop_triangles, "polygon_index", nt, np.int32)]]
+        verts.append(co)
+        tris.append(t + base)
+        base += nv
+        if o not in turnable or glass.all():
+            continue
+        lv = read(me.loops, "vertex_index", nl, np.int32)
+        starts = read(me.polygons, "loop_start", nf, np.int32)
+        face = np.repeat(np.arange(nf), np.diff(np.r_[starts, nl]))
+        edges = read(me.edges, "vertices", len(me.edges) * 2, np.int32).reshape(-1, 2)
+        label = patches(read(me.loops, "edge_index", nl, np.int32), lv, edges[:, 0], face, nf)
+        # samples: the middles of triangles (a concave face's own middle can lie outside it)
+        ti = read(me.loop_triangles, "vertices", nt * 3, np.int32).reshape(-1, 3)
+        tf = read(me.loop_triangles, "polygon_index", nt, np.int32)
+        n = np.cross(co[ti[:, 1]] - co[ti[:, 0]], co[ti[:, 2]] - co[ti[:, 0]]) * np.sign(np.linalg.det(M[:3, :3]))
+        a = np.linalg.norm(n, axis=1) / 2
+        n /= np.maximum(2 * a, 1e-30)[:, None]
+        skip = (glass | np.array([x in both for x in names])[np.minimum(slot, len(names) - 1)])[tf] | (a <= 0)
+        # up to `samples` triangles of each patch, bigger ones likelier
+        ids = np.flatnonzero(~skip)
+        ids = ids[np.lexsort((rng.exponential(size=len(ids)) / a[ids], label[tf[ids]]))]
+        first = np.flatnonzero(np.r_[True, np.diff(label[tf[ids]]) != 0]) if len(ids) else np.zeros(0, int)
+        rank = np.arange(len(ids)) - np.repeat(first, np.diff(np.r_[first, len(ids)]))
+        size = np.bincount(label[tf], a, nf)
+        ids = ids[rank < samples]
+        pts.append(co[ti[ids]].mean(axis=1))
+        nrm.append(n[ids])
+        own.append(label[tf[ids]] + count)
+        area.append(size[label[tf[ids]]])
+        where.append((count, o, label))
+        count += nf
+    if not where:
+        return
+    allv = np.concatenate(verts)
+    lo_, hi_ = allv.min(axis=0), allv.max(axis=0)
+    diag = float(np.linalg.norm(hi_ - lo_))
+    cm = sc.camera.matrix_world
+    fwd = np.array(cm.to_3x3() @ _V((0, 0, -1)))
+    cam_ = np.array(cm.translation) - (fwd * 30 * diag if sc.camera.data.type == "ORTHO" else 0)
+    cam_, ring = viewpoints(cam_, fwd, (lo_ + hi_) / 2, ORBIT_LIMIT)
+    tree = BVHTree.FromPolygons(allv.tolist(), np.concatenate(tris).tolist(), all_triangles=True)
+    eps = 1e-5 * diag
+
+    def clear(p, v):
+        d = _V(v) - _V(p)
+        far = d.length
+        d.normalize()
+        return tree.ray_cast(_V(p) + d * eps, d, far - 2 * eps)[0] is None
+
+    pts, nrm, own, area = (np.concatenate(x) for x in (pts, nrm, own, area))
+    big = area > 1e-9 * diag * diag  # specks don't matter, and there can be a great many
+    turned = behind(pts[big], nrm[big], own[big], cam_, ring, clear)
+    total, names = 0, []
+    for start, o, label in where:
+        faces = np.flatnonzero(np.isin(label + start, list(turned))) if turned else []
+        if not len(faces):
+            continue
+        if o.data.users > 1:
+            o.data = o.data.copy()
+        me = o.data
+        custom = None
+        if me.has_custom_normals:
+            custom = read(me.corner_normals, "vector", len(me.loops) * 3, np.float32).reshape(-1, 3)
+        for f in faces:
+            p = me.polygons[int(f)]
+            p.flip()  # keeps the first corner and reverses the rest, UVs and all
+            if custom is not None:
+                a, b = p.loop_start, p.loop_start + p.loop_total
+                custom[a:b] = -np.r_[custom[a:a + 1], custom[a + 1:b][::-1]]
+        if custom is not None:
+            me.normals_split_custom_set(custom.tolist())
+        me.update()
+        total += len(faces)
+        names.append(o.name)
+    if total:
+        note(f"{total} faces on {len(names)} objects turned to where they are seen from: " + ", ".join(names[:12]))
+
+
+if needs_atlas and sc.camera:
+    try:
+        turn_to_viewer([o for o in needs_atlas if o.name not in animated])
+    except Exception as e:  # a scene this can't read is baked as it was modelled
+        note(f"check for faces seen from behind skipped: {e}")
 
 # ------------------------------------------------------------------ atlas UVs
 def world_area(o):
