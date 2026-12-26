@@ -120,7 +120,7 @@ class SceneQueue(p.CheckedQueue):
         done = False
         try:
             with super().take(label) as t:
-                with Monitor(self.out / (label+".jsonl"), interval=0.35) if observe else nullcontext():
+                with Monitor(self.out / (label+".jsonl")) if observe else nullcontext():
                     if observe:
                         check(load_percent() <= 35, "GPU busy again after FIFO, no worker started")
                     yield SingleWorker(t, visual)
@@ -140,14 +140,55 @@ class SceneQueue(p.CheckedQueue):
         self.report["tickets"][label] = dict(sha256=digest(path), contested=contested)
 
 
+def quiet_pair(a, b, elapsed):
+    """Reject busy readings, new/departed clients and resets. Not a GPU clock adjustment."""
+    u, first = a
+    v, second = b
+    if min(u, v) < 0 or max(u, v) > 25 or first.keys() != second.keys() or not first or elapsed <= 0:
+        return False
+    increments = [second[k] - first[k] for k in first]
+    return min(increments) >= 0 and sum(increments) <= elapsed / 4
+
+
 class UnissuedQueue(SceneQueue):
-    """A first launch only. Check a full set of fresh samples before taking the FIFO."""
+    """Ask for the first ticket only during a measured gap, then recheck on acquisition."""
     def opening(self):
+        from studio.load import sample
         check(not list((self.out / "tickets").glob("*-candidate*")), "candidate already claimed")
-        check(data(self.out / "busy.json")["ticket_requested"] is False, "missing passive receipt")
+        first_wait = self.out / "busy.json"
+        evidence = data(first_wait) if first_wait.exists() else data(self.out / "summary.json").get("stop", {})
+        if evidence.get("ticket_requested") is not False:
+            previous = self.out / "preflight-monitor" / "lease.json"
+            check(previous.is_file() and digest(previous) == evidence.get("sha256"), "missing preflight record")
+            failed = data(previous)
+            check(failed["error"] == "expected a 100 to 200 ms polling interval" and failed["commands"] == []
+                  and failed["device"] is False and not failed["events"] and not failed["competitors"]
+                  and failed["ticket"] == evidence["ticket"], "previous worker or GPU event")
+        check(not (self.out / "first-opening.json").exists(), "already evaluated this admission")
         lease = p.studio_fifo(self.context)
-        return before_native(self.out, lambda: 100 if lease.competitors() else load_percent(),
-                             seconds=3000, interval=.25, maximum=25)
+        since = time.monotonic()
+        record = []
+        while time.monotonic() - since < 720:
+            p.check_space(self.out)
+            if lease.competitors():
+                time.sleep(.4)
+                continue
+            a = sample()
+            mark = time.monotonic_ns()
+            record.append(a[0])
+            time.sleep(.2)
+            if a[0] > 25:
+                continue
+            b = sample()
+            elapsed = time.monotonic_ns() - mark
+            record.append(b[0])
+            if quiet_pair(a, b, elapsed) and not lease.competitors():
+                evidence = dict(load_pct=record, elapsed_ns=elapsed, client_delta=sum(b[1].values())-sum(a[1].values()),
+                                wait_s=time.monotonic()-since, requested=True)
+                write(self.out / "first-opening.json", evidence)
+                return record
+        write(self.out / "first-opening.json", dict(load_pct=record, wait_s=time.monotonic()-since, requested=False))
+        raise TimeoutError("no quiet GPU window before candidate, no ticket requested")
 
     def __init__(self, context, out):
         super().__init__(context, out)

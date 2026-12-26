@@ -48,12 +48,27 @@ class ProjectStills(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "already claimed"):
             q.opening()
 
-    def test_first_launch_keeps_six_consecutive_quiet_reads(self):
-        sample = iter([1, 2, 3, 4, 5, 26, 24, 24, 24, 24, 24, 24])
-        with patch.object(s.time, "sleep") as sleep, patch.object(s.p, "check_space"):
-            values = s.before_native(self.root, sample.__next__, interval=.25, maximum=25)
-        self.assertEqual(len(values), 12)
-        self.assertEqual(sleep.call_count, 11)
+    def test_unissued_checks_device_and_real_client_deltas(self):
+        first = (13, {11: 30, 72: 50})
+        self.assertTrue(s.quiet_pair(first, (20, {11: 45, 72: 60}), 100))
+        for second in [(26, {11: 30, 72: 50}), (10, {11: 29, 72: 51}),
+                       (0, {11: 40}), (1, {11: 45, 72: 61}), (10, {11: 30, 72: 51, 13: 1})]:
+            self.assertFalse(s.quiet_pair(first, second, 100))
+
+    def test_scene_queue_opens_real_monitor_with_supported_interval(self):
+        @contextmanager
+        def lease(_):
+            yield SimpleNamespace(path=self.path, meta=self.meta)
+
+        q = object.__new__(s.SceneQueue)
+        q.report, q.out = dict(phase="capture"), self.root
+        with patch.object(q, "opening", return_value=[10] * 6), patch.object(s, "load_percent", return_value=10), \
+             patch.object(s.p.CheckedQueue, "take", side_effect=lease), \
+             patch.object(s.Monitor, "__enter__", autospec=True) as enter, patch.object(s.Monitor, "__exit__", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "would launch"):
+                with q.take("spring-000-1-candidate"):
+                    self.assertTrue(.1 <= enter.call_args.args[0].interval <= .2)
+                    raise RuntimeError("would launch")
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
