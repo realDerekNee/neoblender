@@ -61,7 +61,7 @@ mod review_large72_animation {
             let need_paths=lanes*batch as usize;
             for cap in [need_paths,npx]{
                 let available=need_paths.max(cap.min(npx));
-                let sizes:Vec<_>=batches(Some(&plan),npx,8,batch,full,available).map(|s|s.samples).collect();
+                let sizes:Vec<_>=batches(Some(&plan),npx,8,batch,full,available,batch).map(|s|s.samples).collect();
                 eprintln!("paced pixels={npx} live={lanes} capacity={cap} samples={sizes:?}");
                 assert_eq!(sizes.iter().sum::<u32>(),8);
                 if sizes.iter().any(|&s|s>1){gaps+=1;}

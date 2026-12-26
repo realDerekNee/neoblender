@@ -1,7 +1,7 @@
 //! Bounded synchronous Metal OIDN filters. Keep the same three RT networks
 //! as the full film. OIDN's memory limit alone does not bound the amount
 //! of work its Metal backend may encode into a single command buffer.
-use super::{as_bytes, device_error, Api, Guides, Handle, Key, Plan};
+use super::{as_bytes, device_error, Api, GuideInputs, Guides, Handle, Key, Plan};
 use std::ffi::c_void;
 
 type Pixel = [f32; 3];
@@ -83,6 +83,17 @@ impl Layout {
         (self.x.width, self.y.width)
     }
 
+    fn one_window(&self) -> Self {
+        let (w, h) = self.shape();
+        Self {
+            w,
+            h,
+            x: Axis::new(w),
+            y: Axis::new(h),
+            scale: self.scale,
+        }
+    }
+
     fn collect(&self, mut filter: impl FnMut(usize, &mut [Pixel]) -> Option<()>) -> Option<Vec<Pixel>> {
         let (tw, th) = self.shape();
         let mut block = vec![[0.; 3]; tw * th];
@@ -118,29 +129,24 @@ pub(super) unsafe fn execute(
     color: &[Pixel],
     albedo: &[Pixel],
     normal: &[Pixel],
+    warm: bool,
 ) -> Option<Vec<Pixel>> {
     let layout = plan.tiles.as_mut()?;
     let [alb, nrm, rgb]: [Handle; 3] = plan.filters.as_slice().try_into().ok()?;
     let (ba, bn) = (plan.albedo?, plan.normal?);
-    let scale = plan
-        .key
-        .6
-        .map(f32::from_bits)
-        .unwrap_or_else(|| crate::denoiser::oidn_autoexposure(layout.w, layout.h, color));
+    let scale = plan.key.6.map(f32::from_bits).unwrap_or_else(|| {
+        if warm {
+            1.0 // The synthetic black window has no luminance above the threshold.
+        } else {
+            crate::denoiser::oidn_autoexposure(layout.w, layout.h, color)
+        }
+    });
     if !scale.is_finite() || scale <= 0. {
         return None;
     }
     let verbose = neoblender_ir::envvar::var_os("DEBUG").is_some()
         || neoblender_ir::envvar::var_os("OIDN_DEBUG").is_some()
         || neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1");
-    let (tw, th) = layout.shape();
-    if verbose {
-        eprintln!(
-            "nb: OIDN Metal tiles={}x{} window={tw}x{th} halo={HALO} inputScale={scale}",
-            layout.x.spans.len(),
-            layout.y.spans.len()
-        );
-    }
     // Set the actual full-frame scale once. Never let a tile meter its
     // own exposure or pre-multiply half precision network inputs on the host.
     if layout.scale != Some(scale.to_bits()) {
@@ -150,6 +156,16 @@ pub(super) unsafe fn execute(
             return None;
         }
         layout.scale = Some(scale.to_bits());
+    }
+    let window = warm.then(|| layout.one_window());
+    let layout = window.as_ref().unwrap_or(layout);
+    let (tw, th) = layout.shape();
+    if verbose {
+        eprintln!(
+            "nb: OIDN Metal tiles={}x{} window={tw}x{th} halo={HALO} inputScale={scale} warm={warm}",
+            layout.x.spans.len(),
+            layout.y.spans.len()
+        );
     }
 
     let upload = |buf, source: &[Pixel], offset, block: &mut [Pixel]| {
@@ -178,17 +194,26 @@ pub(super) unsafe fn execute(
             dispatch(filter, buf, block)
         })
     };
-    let clean_albedo = guide("albedo", alb, ba, albedo)?;
-    let clean_normal = guide("normal", nrm, bn, normal)?;
+    let clean = match plan.guides.as_mut().and_then(|snapshot| snapshot.clean.take()) {
+        Some(cached) => cached,
+        None => GuideInputs {
+            albedo: guide("albedo", alb, ba, albedo)?,
+            normal: guide("normal", nrm, bn, normal)?,
+        },
+    };
     if verbose {
         eprintln!("nb: OIDN Metal tiled pass=color");
     }
-    layout.collect(|offset, block| {
+    let result = layout.collect(|offset, block| {
         upload(plan.color, color, offset, block)?;
-        upload(ba, &clean_albedo, offset, block)?;
-        upload(bn, &clean_normal, offset, block)?;
+        upload(ba, &clean.albedo, offset, block)?;
+        upload(bn, &clean.normal, offset, block)?;
         dispatch(rgb, plan.output, block)
-    })
+    })?;
+    if let Some(snapshot) = &mut plan.guides {
+        snapshot.clean = Some(clean);
+    }
+    Some(result)
 }
 
 #[cfg(test)]
@@ -197,6 +222,30 @@ mod tests {
 
     fn key(w: usize, h: usize) -> Key {
         (w, h, 6, Guides::Prefilter, true, true, None)
+    }
+
+    #[test]
+    fn warmup_covers_one_physical_window_per_network_without_resizing_the_film() {
+        for (w, h) in [(321, 320), (1280, 720), (1920, 1080)] {
+            let film = Layout::new("metal", key(w, h)).unwrap();
+            let warm = film.one_window();
+            assert_eq!(warm.shape(), film.shape());
+            let mut dispatches = 0;
+            for _ in 0..3 {
+                let result = warm
+                    .collect(|offset, block| {
+                        assert_eq!(offset, 0);
+                        assert_eq!(block.len(), warm.w * warm.h);
+                        dispatches += 1;
+                        Some(())
+                    })
+                    .unwrap();
+                assert_eq!(result.len(), warm.w * warm.h);
+            }
+            assert_eq!(dispatches, 3);
+            assert_eq!((film.w, film.h), (w, h));
+            assert!(film.x.spans.len() * film.y.spans.len() > 1);
+        }
     }
 
     #[test]

@@ -30,6 +30,7 @@ for marker, text in {
     "AREAS":between(inst,"fn triangle_light_areas(","// The light draw"),
     "EMITTERS":between(inst,"#[derive(Default)]\nstruct Emitters","fn mesh_emission("),
     "BUDGET":source("huge/instanced/build_budget.rs"),
+    "BOUNDARY":(here/"boundary.rs").read_text(),
     "MOTION":between(motion,"#[derive(Deserialize)]","pub(super) fn patch("),
     "DENSITY":between(inst,"let (lamps, inv_area) = if emitter_area","camera.push(")
 }.items():
@@ -49,6 +50,8 @@ pt=source("metal_pt.rs")
 temporal=source("metal_temporal.rs")
 assert "let available = need_paths.max(wf.cap_paths.min(npx));" in pt
 assert "params.sample_count = step.samples;" in pt
+assert "let compact_limit = if paced { batch } else { u32::MAX };" in pt
+assert "batch, full_batch, available, compact_limit)" in pt
 assert "const TIERS: usize = 4;" in temporal
 anim=(here/"animation.rs").read_text()
 for marker, text in {

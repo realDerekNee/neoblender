@@ -36,7 +36,7 @@ mod review_cpu_oidn72 {
                 if case=="relit"{for px in &mut c {for v in px{*v*=8.;}}}
                 let mut key=k;
                 key.6=scale.map(f32::to_bits);
-                let compare=|d:&mut Device|unsafe{run(d,false,key,&c,Some(&a),Some(&n),None)}.unwrap();
+                let compare=|d:&mut Device|unsafe{run(d,true,key,&c,Some(&a),Some(&n),None)}.unwrap();
                 let left=compare(&mut full);
                 let right=compare(&mut tiled);
                 let exposure=scale.unwrap_or_else(||crate::denoiser::oidn_autoexposure(w,h,&c));
