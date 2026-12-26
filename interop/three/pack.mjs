@@ -101,7 +101,7 @@ await fs.writeFile(path.join(out,'index.html'),`<!doctype html><html><meta chars
 <script type="importmap">{"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/addons/"}}</script>
 <script type="module">
 import * as THREE from 'three';
-import {bindCameraZoom} from './camera-zoom.mjs';
+import {attachCameraControls,bindCameraZoom} from './camera-zoom.mjs';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
@@ -117,9 +117,9 @@ const box=new THREE.Box3().setFromObject(g.scene), center=box.getCenter(new THRE
 let importedCamera=null;g.scene.traverse(o=>{if(o.isCamera&&!importedCamera)importedCamera=o;});
 const cam=importedCamera||new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.001,Math.max(100,d*10));if(!importedCamera){cam.position.copy(center).add(new THREE.Vector3(d,d*.65,d));cam.lookAt(center);}
 if(cam.isPerspectiveCamera){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}
-const controls=new OrbitControls(cam,r.domElement);controls.target.copy(center);if(!importedCamera)controls.update();
 const updateProjection=await bindCameraZoom(THREE,g);
 let mixer=null;if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);mixer.clipAction(g.animations[0]).play();mixer.update(0);updateProjection();}
+attachCameraControls(OrbitControls,cam,r.domElement,center);
 let last=performance.now();r.setAnimationLoop(now=>{const dt=Math.min(.1,(now-last)/1000);last=now;mixer?.update(dt);updateProjection();r.render(s,cam);});
 window.addEventListener('resize',()=>{r.setSize(innerWidth,innerHeight);if(cam.isPerspectiveCamera){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}});
 r.render(s,cam);const pixel=new Uint8Array(4);r.getContext().readPixels(Math.floor(r.domElement.width/2),Math.floor(r.domElement.height/2),1,1,r.getContext().RGBA,r.getContext().UNSIGNED_BYTE,pixel);

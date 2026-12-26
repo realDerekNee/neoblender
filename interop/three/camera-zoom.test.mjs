@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {CameraPointers} from './camera-pointer.mjs';
-import {bindCameraZoom, zoomCameraIndex} from './camera-zoom.mjs';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {attachCameraControls, bindCameraZoom, zoomCameraIndex} from './camera-zoom.mjs';
 
 await Promise.all([MeshoptEncoder.ready, MeshoptDecoder.ready]);
 const io = new NodeIO()
@@ -78,6 +79,36 @@ for (const interpolation of ['LINEAR', 'STEP']) {
   action.stop();
   refresh();
   assert.ok(Math.abs(gltf.scene.children[0].projectionMatrix.elements[5] - 1 / Math.tan(0.4)) < 1e-4);
+}
+
+// An off-centre shot must not jump to the origin when orbit controls
+// initialize, when applying the first dolly, or when resetting the controls.
+for (const Camera of [THREE.PerspectiveCamera, THREE.OrthographicCamera]) {
+  const camera = new Camera();
+  const parent = new THREE.Group();
+  parent.position.set(1, 0.5, -2);
+  parent.rotation.set(0, 0.5, 0.3);
+  parent.scale.setScalar(1.5);
+  parent.add(camera);
+  camera.position.set(1.3, 2, 3);
+  camera.lookAt(0, 1.2, -1);
+  camera.rotateZ(0.31);
+  const eye = camera.position.clone(), rotation = camera.quaternion.clone();
+  const center = new THREE.Vector3(0.5, -0.3, 0);
+  const controls = attachCameraControls(OrbitControls, camera, null, center);
+  assert.ok(camera.quaternion.equals(rotation) && camera.position.equals(eye));
+  controls.update();
+  assert.ok(camera.quaternion.angleTo(rotation) < 1e-6);
+  assert.ok(camera.position.distanceTo(eye) < 1e-8);
+  controls.dollyIn(0.9);
+  controls.update();
+  assert.ok(camera.quaternion.angleTo(rotation) < 1e-6);
+  controls.rotateLeft(0.1);
+  controls.update();
+  assert.ok(camera.quaternion.angleTo(rotation) > 0.09);
+  controls.reset();
+  assert.ok(camera.quaternion.angleTo(rotation) < 1e-6);
+  assert.ok(camera.position.distanceTo(eye) < 1e-8);
 }
 
 const unsupported = fixture();

@@ -7,6 +7,52 @@ export function zoomCameraIndex(target) {
   return match && Number.isSafeInteger(+match[1]) ? +match[1] : undefined;
 }
 
+// OrbitControls aims at the origin during construction and assumes an
+// unparented camera. Orbit a childless copy in the original camera's local
+// space so a transformed parent, a non-centred shot or a roll stays intact.
+export function attachCameraControls(OrbitControls, camera, element, center) {
+  const orbit = camera.clone(false);
+  const ray = orbit.position.clone();
+  const offset = center.clone();
+  const up = orbit.up.clone().set(0, 1, 0).applyQuaternion(camera.quaternion).normalize();
+  const right = orbit.position.clone().set(1, 0, 0).applyQuaternion(camera.quaternion);
+  if (Math.abs(orbit.up.dot(right)) > 1e-7 || orbit.up.dot(up) <= 1e-7) orbit.up.copy(up);
+  const controls = new OrbitControls(orbit, element);
+
+  function align() {
+    orbit.position.copy(camera.position);
+    orbit.quaternion.copy(camera.quaternion);
+    orbit.updateMatrixWorld();
+    ray.set(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
+    offset.copy(center);
+    camera.parent?.worldToLocal(offset);
+    offset.sub(camera.position);
+    const depth = offset.dot(ray);
+    controls.target.copy(camera.position).addScaledVector(ray, depth > 0 ? depth : Math.max(offset.length(), 0.001));
+  }
+  align();
+  controls.saveState();
+  controls.addEventListener('start', () => {
+    // The animation or a resize may have moved the camera since the last drag.
+    if (!camera.position.equals(orbit.position) || !camera.quaternion.equals(orbit.quaternion)) align();
+    if (camera.isPerspectiveCamera) {
+      orbit.fov = camera.fov;
+      orbit.aspect = camera.aspect;
+    }
+    orbit.zoom = camera.zoom;
+    orbit.updateProjectionMatrix();
+  });
+  controls.addEventListener('change', () => {
+    camera.position.copy(orbit.position);
+    camera.quaternion.copy(orbit.quaternion);
+    if (camera.zoom !== orbit.zoom) {
+      camera.zoom = orbit.zoom;
+      camera.updateProjectionMatrix();
+    }
+  });
+  return controls;
+}
+
 // Call once after loading and before creating mixer actions. Call the returned
 // function after mixer.update() or mixer.setTime(), including when scrubbing.
 export async function bindCameraZoom(THREE, gltf) {
